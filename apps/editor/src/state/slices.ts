@@ -34,8 +34,6 @@ export interface SessionState {
     saveAs: boolean;
     /** The source's encoding and the line ending new lines get: `UTF-8 · inserted LF`. */
     encoding: string;
-    /** What the document is to the engine: `Publication`, or its continuous view. */
-    kind: string;
     /** The languages the release knows, with what each gives (edits/languages.ts). */
     languages: readonly ReleaseLanguage[];
     /** The release's font catalogue families (edits/fonts.ts). */
@@ -79,22 +77,9 @@ export interface ObjectSubject {
     page: number;
     publication: string;
 }
-/** One object written in text (TextObject) by `story figure`, what it is (its command's name) and
- * its page number, as read under the publication `publication`. */
-export interface InTextSubject {
-    kind: 'in-text';
-    key: string;
-    what: string;
-    page: number;
-    publication: string;
-}
 /** What the selection is: nothing, text (a caret or range in the source or on the page; `page`
- * when the page holds it), an object, or an object in text. Owners, never byte offsets. */
-export type Subject =
-    | { kind: 'nothing' }
-    | { kind: 'text'; page: boolean }
-    | ObjectSubject
-    | InTextSubject;
+ * when the page holds it), or an object. Owners, never byte offsets. */
+export type Subject = { kind: 'nothing' } | { kind: 'text'; page: boolean } | ObjectSubject;
 
 export interface SelectionState {
     formats: Formats;
@@ -113,8 +98,6 @@ export interface FeedbackState {
 }
 
 export type WorkspaceName = 'write' | 'design' | 'review';
-/** The left panel's tabs. */
-export type LeftTab = 'pages' | 'layers' | 'outline';
 export type ThemeChoice = 'system' | 'light' | 'dark';
 /** How the editor writes the declarations it generates (View › New Declarations). */
 export type SourceFormat = 'readable' | 'compact';
@@ -131,8 +114,6 @@ export interface WorkspaceState {
     /** View › Animate Caret: typing glides the caret and its blink fades (off with reduced
      * motion whatever this says). */
     animateCaret: boolean;
-    /** The left panel's tab: Write opens Outline. */
-    leftTab: LeftTab;
     /** The source pane beside the page; in a narrow window an open pane fills the centre. */
     sourcePane: boolean;
     /** View › Baseline Grid: grid lines drawn over the pages on screen only. */
@@ -140,32 +121,13 @@ export interface WorkspaceState {
     /** The canvas zoom: a scale, or the width of the pane. */
     zoom: number;
     fitWidth: boolean;
-    /** The Properties sections the person left otherwise than they open, each as `kind:title`
-     * (Page:Composition): closed where it opens, open where it starts closed. */
-    toggled: readonly string[];
+    /** Properties' collapsed sections, each as `kind:title` (Page:Composition). */
+    collapsed: readonly string[];
     /** The style the Edit Style dialog shows, '' while it is closed. */
     editingStyle: string;
     /** File › Keep All Languages Offline, which the browser app's service worker keeps; null
      * where every language's patterns are at hand (the native host reads them from the release). */
     keepLanguages: boolean | null;
-}
-
-/** An object written in a story's text (EDITOR_APP "Objects in text"): its story and index among
- * the story's figures, the index of the page its line stands on, its command's name (`rectangle`,
- * `group`, `image`, an artwork's or a command's), whether it stands free or in a line of text,
- * whether its own options size what it draws, its whole command (UTF-16 offsets of the revision
- * read), and the options Properties writes that it writes itself, each as written (null when not
- * text) with where its value starts. */
-export interface TextObject {
-    story: string;
-    figure: number;
-    page: number;
-    command: string;
-    free: boolean;
-    inLine: boolean;
-    sized: boolean;
-    source: [number, number];
-    options: [name: string, value: string | null, start: number][];
 }
 
 /** What a query result was read under: a later revision or publication makes it stale. */
@@ -251,8 +213,6 @@ export interface ModelState {
     composition: CompositionReading | null;
     paragraph: ParagraphReading | null;
     style: StyleReading | null;
-    /** The objects written in text, read for a publication that paints one. */
-    textObjects: { key: ModelKey; objects: readonly TextObject[] } | null;
 }
 
 export interface EditorState {
@@ -283,12 +243,11 @@ export const initialState = (): EditorState => ({
         connection: 'connecting',
         saveAs: false,
         encoding: 'UTF-8 · LF',
-        kind: 'Publication',
         languages: [],
         catalogue: [],
     },
     publication: { id: null, generation: null, revision: null, current: false },
-    model: { publishing: null, composition: null, paragraph: null, style: null, textObjects: null },
+    model: { publishing: null, composition: null, paragraph: null, style: null },
     selection: { formats: { state: 'none' }, subject: { kind: 'nothing' }, page: '' },
     feedback: { outcomes: {} },
     workspace: {
@@ -298,12 +257,11 @@ export const initialState = (): EditorState => ({
         declarations: 'readable',
         steadyCaret: false,
         animateCaret: true,
-        leftTab: 'pages',
         sourcePane: false,
         baselineGrid: false,
         zoom: 1,
         fitWidth: false,
-        toggled: [],
+        collapsed: [],
         editingStyle: '',
         keepLanguages: null,
     },

@@ -115,15 +115,14 @@ litryn_result litryn_text_flow_marker(litryn_text_flow_builder *,
                                       const litryn_typography_fragment *,
                                       const unsigned char *bytes, size_t length);
 /* A block object: one placed line of the object's height, with no text or caret. An image
- * picture's group fit, content-align and clip go with it to paint; `drawn` when it is a shape
- * drawn directly (litryn_text_paragraph.object_drawn); `place` is its `align` in its column (0
- * start, 1 center, 2 end); `wrap` its text wrap, NULL for none. */
+ * picture's group fit, content-align and clip go with it to paint; `place` is its `align` in its
+ * column (0 start, 1 center, 2 end); `wrap` its text wrap, NULL for none. */
 litryn_result litryn_text_flow_object(litryn_text_flow_builder *, litryn_flow_owner,
                                       litryn_authored_handle, size_t context,
                                       litryn_authored_origin, litryn_quantity_length width,
                                       litryn_quantity_length height, const char *resource,
-                                      const unsigned char *digest, bool artwork, bool drawn,
-                                      unsigned fit, unsigned align, bool clip, unsigned place,
+                                      const unsigned char *digest, bool artwork, unsigned fit,
+                                      unsigned align, bool clip, unsigned place,
                                       const litryn_quantity_length *nudge,
                                       const litryn_publishing_wrap *wrap);
 /* Whether a paragraph is open and holds text: an object written after it stands in its line.

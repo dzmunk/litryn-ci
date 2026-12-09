@@ -6439,7 +6439,6 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
             return LITRYN_OK;
         }
     }
-    const bool written_drawn = drawn;
     litryn_authored_handle use = direct || drawn ? visual : litryn_authored_handle_null();
     litryn_authored_handle image = bare ? visual : litryn_authored_handle_null();
     if (!bare && !direct && !drawn)
@@ -6560,8 +6559,6 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
         out->object_artwork = artwork;
-        /* Written directly, its options size it; held by a group, it is drawn as it is. */
-        out->object_drawn = written_drawn;
         if (composed && b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED)
         {
             /* Drawn whole by the graph (figure_site_collect) and found by its own spelling. */

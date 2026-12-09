@@ -426,45 +426,6 @@ try {
         await log('tree: group');
         await b.key('Enter');
         await log('tree open: group');
-        // Formatting controls. An icon group presses each button on its own.
-        await click(`${hook('kit.icon-group')} [data-value="strong"]`);
-        await log('character: strong true');
-        check(
-            await q(
-                `${hook('kit.icon-group')} [data-value="strong"]`,
-                "e.getAttribute('aria-pressed')==='true'",
-            ),
-            'A pressed icon stays pressed',
-        );
-        // A colour well opens its swatches on the current one; a click chooses and closes it.
-        await click(`${hook('kit.colour-well')} button`);
-        await focused(`${hook('kit.colour-well')} [aria-pressed="true"]`);
-        await click(`${hook('kit.colour-well')} [aria-label="Warm"]`);
-        await log('fill: Warm');
-        check(
-            await q(`${hook('kit.colour-well')} [role=dialog]`, 'e.hidden'),
-            'Choosing closes the well',
-        );
-        await click(`${hook('kit.colour-well')} button`);
-        await b.key('Escape');
-        await focused(`${hook('kit.colour-well')} > button`);
-        // A section's Enabled switch turns its effect on.
-        await click(hook('kit.section-enabled'));
-        await log('drop cap: true');
-        // A field with a preview previews each step and commits once, on Enter.
-        await click(`${hook('kit.number-preview')} input`);
-        await b.key('ArrowUp');
-        await log('lines preview: 4');
-        await b.key('Enter');
-        await log('lines: 4');
-        // An inherited field shows the value in force and steps from it.
-        check(
-            await q(
-                `${hook('kit.number-inherited')} input`,
-                "e.value===''&&e.placeholder==='11pt'",
-            ),
-            'An inherited field shows the value in force',
-        );
         // Status: the problems item opens its detail; Escape closes it.
         await click(hook('kit.status-problems'));
         await log('status: problems');

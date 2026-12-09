@@ -74,7 +74,7 @@ window.litrynPaintUnits = (units) => {
     const pages = [];
     let section = opening.slice(sectionAt),
         tail = null;
-    for (let i = first; i < units.length;) {
+    for (let i = first; i < units.length; ) {
         const unit = units[i],
             svg = unit.text,
             open = svg.indexOf('>'),
@@ -290,7 +290,7 @@ const litrynPathData = (path) => {
         pairs = { M: 1, L: 1, Q: 2, C: 3 },
         words = path.split(' ');
     if (words[0] !== 'M') return false;
-    for (let at = 0; at < words.length;) {
+    for (let at = 0; at < words.length; ) {
         const verb = words[at++];
         if (verb === 'Z') continue;
         const count = pairs[verb];
@@ -575,7 +575,7 @@ window.litrynScopeMarkup = (paint, page) => {
         throw Error('Unknown native definition');
     // Brackets balance, a mask holds no text, and every reference names a definition of this page.
     const token = new RegExp(
-        '<g data-scope="1"(?: data-figure="[^" ]+ \\d+")?(?: data-object="[^" ]+ \\d+"(?: data-free="(?:move|size)")?)?(?: transform="matrix\\((' +
+        '<g data-scope="1"(?: data-figure="[^" ]+ \\d+")?(?: data-free="[^" ]+ \\d+")?(?: transform="matrix\\((' +
             number +
             '(?: ' +
             number +
@@ -752,7 +752,7 @@ const litrynLineRecords = (text) => {
         stroke = null,
         shade = 0;
     const commas = new Int32Array(24);
-    for (let at = 0; ;) {
+    for (let at = 0; ; ) {
         let end = text.indexOf(';', at);
         if (end < 0) end = text.length;
         let count = 0;

@@ -16,10 +16,7 @@
 // `\image("resources/star.png")` at the Source caret, painted in its line. Enter just before the
 // green cone, an artwork's use in its line, splits its paragraph there, one Undo step. Enter typed
 // before the heading moves every object down with its text. The amber cone's input, renamed in
-// Source, repaints it. With Select, the can a group draws on the quay's last line moves by its x,
-// the star a group fits into its box is sized by its corner, its fit kept, and the post, an
-// artwork's use, moves by its y; neither the can nor the post takes a corner. Every step checks
-// the exact source bytes.
+// Source, repaints it. Every step checks the exact source bytes.
 // argv: worker, browser.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -807,69 +804,6 @@ try {
         await b.wait(async () => (await painted()).top > top + 0.001);
         await click(hook('edit.undo'));
         await until(example);
-        console.log(`PASS ${stage}`);
-
-        stage = 'Select moves free objects in text and sizes those their options size';
-        // The quay's last line holds a group drawing its can as it is, a group fitting the
-        // star into its box, and the post, an artwork's use: each free.
-        const freeCan = '\\group(anchor: free, x: 50mm, y: -2mm){\\can}';
-        const freeStar =
-            '\\group(anchor: free, x: 56mm, y: -3mm, width: 6mm, height: 6mm, fit: contain){\\image("resources/star.png")}';
-        const freePost = '\\post(anchor: free, x: 50mm, y: 6mm)';
-        assert(
-            example.includes(freeCan + freeStar + freePost),
-            'the quay holds three free objects',
-        );
-        await click(hook('view.workspace-design'));
-        await click(hook('tool.select'));
-        // Each free object's handle, by its key, with its box's centre and its corner's on
-        // screen; the corner only where Select sizes it. The three stand by one line: the
-        // first, scrolled to mid-window, shows them all. Only a handle a point there reaches
-        // counts, so each drag begins where it shows.
-        const handles = () =>
-            b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentDocument,o=f.getBoundingClientRect(),hit=(e)=>{if(!e)return null;const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return e.contains(d.elementFromPoint(x,y))?{x:o.x+x,y:o.y+y}:null};const all=[...d.querySelectorAll('[data-publishing-free^="quay "]')];if(all[0]){const r=all[0].getBoundingClientRect();f.contentWindow.scrollBy(0,r.y+r.height/2-f.contentWindow.innerHeight/2)}return Object.fromEntries(all.map((h)=>[h.dataset.publishingFree,{box:hit(h.querySelector('rect')),corner:hit(h.querySelector('[data-publishing-resize]'))}]).filter(([,e])=>e.box))})()`,
-            );
-        await b.wait(async () => Object.keys(await handles()).length === 3);
-        const inch = await b.evaluate(
-            `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page')[2].getScreenCTM().a`,
-        );
-        const [canKey, starKey, postKey] = Object.keys(await handles()).sort(
-            (a, c) => Number(a.split(' ')[1]) - Number(c.split(' ')[1]),
-        );
-        let held = await handles();
-        assert(!held[canKey].corner, "a group's artwork is drawn as it is: no corner");
-        assert(held[starKey].corner, 'a group fitting its image is sized');
-        assert(!held[postKey].corner, "a use takes its artwork's size: no corner");
-        const dragBy = async (from, dx, dy) => {
-            await queriesQuiet(b);
-            await b.drag(from, { x: from.x + dx * inch, y: from.y + dy * inch });
-        };
-        // The can moves left a quarter inch, clear of the star: its x alone changes, one step.
-        await dragBy(held[canKey].box, -0.25, 0);
-        await b.wait(async () => !(await source()).includes(freeCan));
-        await ready();
-        const movedCan = /\\group\(anchor: free, x: ([^,]+), y: -2mm\)\{\\can\}/.exec(
-            await source(),
-        );
-        assert(movedCan && movedCan[1] !== '50mm', 'the can moves by its x');
-        // The star's corner, dragged out, writes its width and height and keeps its fit.
-        held = await handles();
-        await dragBy(held[starKey].corner, 0.125, 0.125);
-        await b.wait(async () => !(await source()).includes(freeStar));
-        await ready();
-        assert.match(
-            await source(),
-            /\\group\(anchor: free, x: 56mm, y: -3mm, width: (?!6mm)[^,]+, height: (?!6mm)[^,]+, fit: contain\)\{\\image/,
-            'the star is sized, its fit kept',
-        );
-        // The post moves down: its y alone.
-        held = await handles();
-        await dragBy(held[postKey].box, 0, 0.125);
-        await b.wait(async () => !(await source()).includes(freePost));
-        await ready();
-        assert.match(await source(), /\\post\(anchor: free, x: 50mm, y: (?!6mm)[^)]+\)/);
-        await undoTo(example);
         console.log(`PASS ${stage}`);
 
         stage = 'the exported PDF tags an object in its line with alt as a Figure';

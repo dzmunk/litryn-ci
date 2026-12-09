@@ -1,6 +1,6 @@
 // The workspace frame: the workspace, the theme and the caret's settings the store names, written on
-// the page's body and root, where the regions' layout reads them. Write hides the tools rail and
-// Properties' layout sections; Design shows them; Review adds the problems under the canvas.
+// the page's body and root, where the regions' layout reads them. Write hides the tools rail and the
+// layout panels; Design shows them; Review adds the problems under the canvas.
 import type { UiContext } from './context';
 
 export function createWorkspaceFrame(ui: UiContext, body: HTMLElement, root: HTMLElement) {
