@@ -12,9 +12,10 @@ import path from 'node:path';
 import { createNativePublishing, nextCommand } from '../apps/publishing/native.mjs';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { openComposition, withEditorBrowser } from './editor_browser_driver.mjs';
+import { openComposition, withEditorBrowser, awaitShownPage } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
+import { pdfText } from './pdf_streams.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const fontFiles = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
@@ -82,7 +83,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
                 ),
             );
         const click = async (selector) => {
@@ -199,6 +200,10 @@ try {
             await ready();
             const p = await inFrame(object);
             await b.click(p.x, p.y);
+            // A press while a publication is on its way waits for it: the object is selected
+            // once the new one takes the press, and a tool chosen before then ends the press.
+            const pressed = `[data-publishing-object=${JSON.stringify(id)}][aria-pressed=true]`;
+            await b.wait(async () => !!(await inFrame(pressed)));
         };
         const inch = async () => {
             const a = await pagePoint(0, 0, 0),
@@ -223,14 +228,19 @@ try {
             b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(row(key))});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height*${where}}})()`,
             );
-        const gripPoint = (key) =>
-            b.evaluate(
+        // A drag starts in Layers: its tab opens first if another shows.
+        const gripPoint = async (key) => {
+            await b.reveal(row(key));
+            return b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(row(key) + ` ${hook('layers.grip')}`)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
             );
-        const chipPoint = (id) =>
-            b.evaluate(
+        };
+        const chipPoint = async (id) => {
+            await b.reveal(hook('layers.sources'));
+            return b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(`${hook('layers.source')}[data-source=${id}] ${hook('layers.source-grip')}`)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
             );
+        };
 
         // The row is reached once pressed: scrolling to it would leave a grip point computed earlier
         // stale on a shorter viewport.
@@ -254,13 +264,11 @@ try {
             }
         });
         await b.evaluate('window.confirm=()=>true');
-        await b.wait(() =>
-            b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return !!p?.isActive()})()`,
-            ),
-        );
+        await awaitShownPage(b);
         await open(document_);
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
+        // Layers loads when its tab first shows.
+        await click(hook('left.layers'));
         await click(`${hook('pages.list')} button`);
 
         stage = 'place an image';
@@ -1606,7 +1614,7 @@ try {
                 ),
                 'the page as a form of its box',
             );
-            assert(form.includes(Buffer.from('/FontBBox [0 0 700 700]')), 'with its own font');
+            assert(pdfText(form).includes('/FontBBox [0 0 700 700]'), 'with its own font');
             await mutate({ kind: 'undo' }, witness.plain, 'undo the PDF page');
 
             // Output is the document's: an export is the same bytes each time, and non-printing

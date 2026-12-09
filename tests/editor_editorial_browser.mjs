@@ -9,7 +9,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, openSourcePane, closeSourcePane } from './editor_browser_driver.mjs';
+import {
+    withEditorBrowser,
+    openSourcePane,
+    closeSourcePane,
+    downloadCheck,
+} from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
@@ -181,6 +186,8 @@ try {
 
         stage = 'Layers restacks the page written in the feature and nothing else';
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
+        // Layers loads when its tab first shows.
+        await click(hook('left.layers'));
         await click(`${hook('pages.list')} li:nth-child(3) button`);
         const rows = () =>
             b.evaluate(
@@ -296,17 +303,15 @@ try {
                 );
                 throw Error(`Preflight never said 7 pages: ${seen}`, { cause: error });
             });
+        const expected = await compile(original, 'pdf');
+        const downloads = new Set(await fs.readdir(b.downloadDir));
         await click(hook('export.pdf-proof'));
-        await b.wait(async () => (await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.pdf')));
-        const pdfName = (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.pdf'));
-        await b.wait(async () => {
-            const a = (await fs.stat(path.join(b.downloadDir, pdfName))).size;
-            await new Promise((resolve) => setTimeout(resolve, 150));
-            return a > 0 && a === (await fs.stat(path.join(b.downloadDir, pdfName))).size;
-        });
-        const exported = await fs.readFile(path.join(b.downloadDir, pdfName));
+        const whole = downloadCheck(b.downloadDir, downloads, '.pdf', expected.length);
+        let pdf;
+        await b.wait(async () => !!(pdf = await whole()));
+        const exported = await fs.readFile(pdf);
         assert.equal(exported.subarray(0, 5).toString(), '%PDF-');
-        assert(exported.equals(await compile(original, 'pdf')), 'the same document as compile');
+        assert(exported.equals(expected), 'the same document as compile');
         await click(hook('export.close'));
 
         stage = 'a saved project reopens with its closure and is the same document';

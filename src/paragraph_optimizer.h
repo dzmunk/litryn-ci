@@ -621,6 +621,9 @@ typedef struct litryn_paragraph_optimizer_request
     /* Optional immutable fallback for paragraph composition identity. This names
      * callback semantics only; effective numeric search settings are above. */
     const litryn_composition_spec *reuse_composition_defaults;
+    /* Where `reuse_composition_defaults`'s `protrusion-amounts` table is held, which its keys
+     * write whole (litryn_paragraph_input_key). */
+    const litryn_protrusion_tables *reuse_protrusion_tables;
     /* With reuse: a paragraph whose plan inputs are taken from the store because its shaping
      * signature is equal has them keyed afresh too and compared, refusing on a difference. The
      * check that the signature holds every input the key reads. */
@@ -707,6 +710,7 @@ typedef struct litryn_tracking_intrinsic_cluster
     litryn_u32 units_per_em;
     int64_t design_advance;
     litryn_layout_unit natural_advance;
+    litryn_u32 left_glyph, right_glyph; /* Its first and last glyphs in visual order. */
 } litryn_tracking_intrinsic_cluster;
 
 typedef struct litryn_tracking_intrinsic_request
@@ -762,6 +766,9 @@ typedef struct litryn_paragraph_interactive_options
     void *tracking_intrinsic_user;
     litryn_fitting_intrinsic_policy_fn fitting_intrinsic;
     void *fitting_intrinsic_user;
+    /* Whether the fitting policy reads its edge clusters' outermost glyphs (a face's own margin
+     * data): otherwise they are not read, and stay UINT32_MAX. */
+    bool fitting_glyphs;
     /* Separate opt-in for actual reconstructed ORIGINAL-space requests. Same
      * state-specific guarantees, but metrics need not equal original shaping.
      * NULL keeps outgoing reconstruction exact; no old callback is broadened. */
@@ -997,6 +1004,9 @@ typedef struct litryn_paragraph_optimizer_report
      * from the front or the back of the store's last generation, taken there without their inputs
      * keyed again or a probe. */
     size_t reuse_kept;
+    /* Of reuse_hits, plans found elsewhere whose kept lines were placed where they now stand
+     * without their search (litryn_optimizer_reuse_restack). */
+    size_t reuse_restacked;
     size_t kept_spacing_lines;   /* Justified lines kept from the store's last search. */
     size_t kept_expansion_lines; /* Expanded lines kept from the store's last search. */
     /* Paragraphs whose final composition was copied from the story's retained one. */

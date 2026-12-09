@@ -58,7 +58,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
                 ),
             );
         // The preview's pages, and the outline of every heading the book composes.
@@ -68,7 +68,7 @@ try {
             );
         const outline = () =>
             b.evaluate(
-                `[...document.querySelectorAll((${jsHook('outline.list', ' button:not(')}+${jsHook('outline.reference', ')')}))].map((e)=>e.textContent.replace(/\\s+/g,' ').trim())`,
+                `[...document.querySelectorAll(${jsHook('outline.entry')})].map((e)=>e.textContent.replace(/\\s+/g,' ').trim())`,
             );
         const click = async (selector) => {
             await b.reveal(selector);
@@ -132,6 +132,8 @@ try {
 
         stage = "every file's pages, numbered across the files";
         await b.wait(async () => (await pages()) === 5);
+        // The Outline lists them once its tab is open.
+        await click(hook('left.outline'));
         await b.wait(async () => (await outline()).some((e) => /4 The sea wall/.test(e)));
         const headings = await outline();
         for (const label of ['1 The weir', '2 The ford', '3 The tide', '4 The sea wall'])
@@ -331,7 +333,7 @@ try {
         await click(hook('edit.undo'));
         await b.wait(async () => (await source()) === book);
         await ready();
-        await click(hook('pages.close'));
+        await click(hook('pages.toggle'));
 
         stage = "a frame drawn and a shape moved on the main file's own page";
         // A page of the main file's own, pasted before the opening (one Undo step): Draw text
@@ -417,6 +419,8 @@ try {
             ))
         )
             await click(hook('pages.toggle'));
+        // Layers loads when its tab first shows.
+        await click(hook('left.layers'));
         await click(`${hook('pages.list')} li:nth-child(1) button`);
         await b.wait(() =>
             b.evaluate(
@@ -645,9 +649,11 @@ try {
         };
         const entry = (label) =>
             b.evaluate(
-                `(()=>{const e=[...document.querySelectorAll((${jsHook('outline.list', ' button:not(')}+${jsHook('outline.reference', ')')}))].find((x)=>x.textContent.includes(${JSON.stringify(label)}));if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`,
+                `(()=>{const e=[...document.querySelectorAll(${jsHook('outline.entry')})].find((x)=>x.textContent.includes(${JSON.stringify(label)}));if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`,
             );
         await openSourcePane(b);
+        // Its rows are on the left panel's Outline tab.
+        await click(hook('left.outline'));
         await b.wait(async () => !!(await entry('The weir')));
         const weir = await entry('The weir');
         await b.click(weir.x, weir.y);
@@ -681,6 +687,8 @@ try {
         await b.wait(async () => (await source()) === renamedChapter);
         await ready();
         await openSourcePane(b);
+        // Its rows are on the left panel's Outline tab.
+        await click(hook('left.outline'));
         await b.wait(async () => !!(await entry('The weir')));
         const again = await entry('The weir');
         await b.click(again.x, again.y);
@@ -709,7 +717,7 @@ try {
         // chapter, with its files and its book, is restored after the reload instead.
         let recordId = null;
         if (route === 'wasm') {
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             await click(hook('recovery.enabled'));
             await b.wait(
                 () =>
@@ -721,7 +729,7 @@ try {
             recordId = await b.evaluate(
                 `[...document.querySelectorAll('[data-recovery-id]')].find(e=>e.textContent.startsWith('one.litryn — checkpoint with files')).dataset.recoveryId`,
             );
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
         }
         await b.navigate(route === 'wasm' ? await b.evaluate('location.href') : app.url, {
             acceptBeforeUnload: true,
@@ -738,13 +746,13 @@ try {
         await b.evaluate('window.confirm=()=>true');
         if (recordId) {
             await ready();
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             await b.wait(() =>
                 b.evaluate(`!!document.querySelector('[data-recovery-id="${recordId}"] button')`),
             );
             await click(`[data-recovery-id="${recordId}"] button`);
             await b.wait(async () => (await source()) === edited);
-            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.item'));
             if (!(await state()).authorized) await click(hook('scripts.trust'));
             await b.wait(async () => (await state()).authorized);
         }
@@ -945,6 +953,8 @@ try {
         )
             await click(hook('pages.toggle'));
         await click(`${hook('pages.list')} li:last-child button`);
+        // This page was loaded again since Layers last showed (a reloaded chapter session).
+        await click(hook('left.layers'));
         await b.wait(() =>
             b.evaluate(
                 `!!document.querySelector(${jsHook('layers.list', ' li[data-layer=gloss]')})`,

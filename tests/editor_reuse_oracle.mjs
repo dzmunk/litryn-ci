@@ -454,3 +454,47 @@ for (const file of ['examples/paragraph-typography.litryn', 'examples/editor-pro
     await kept(file);
 }
 console.log('PASS kept chunks, view records, signatures and protrusion agree with cold, verified');
+
+// Every bundled example: a keystroke's pages paint the records their displays keep, by reference;
+// verify paints the same publication cold with every record copied into one view
+// (litryn_text_svg_limits.copy_records) and refuses any byte that differs.
+async function referred(file) {
+    const saved = process.env.LITRYN_PUBLICATION_REUSE;
+    process.env.LITRYN_PUBLICATION_REUSE = 'verify';
+    const w = new EditorWorker(worker, ['Tinos', ...fonts]);
+    if (saved === undefined) delete process.env.LITRYN_PUBLICATION_REUSE;
+    else process.env.LITRYN_PUBLICATION_REUSE = saved;
+    try {
+        const source = await fs.readFile(file);
+        assert.equal((await w.request(1, 1, 0, 0, source)).status, 0);
+        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
+        let r = await w.request(19, 1, 0, 1);
+        if (r.renderStatus !== 0) return false; /* Nothing painted to compare. */
+        const text = source.toString('latin1');
+        const paginate = text.indexOf('\\paginate(');
+        const at = paginate < 0 ? -1 : text.indexOf('. ', paginate) + 2;
+        if (at < 2) return false;
+        let revision = 1;
+        for (const [k, change] of [
+            [{ from: at, to: at, text: 'x' }],
+            [{ from: at, to: at + 1, text: '\n\n' }],
+        ].entries()) {
+            const edited = await w.request(2, 1, 2 + k, revision, encodeChanges(change), 1);
+            assert.equal(edited.status, 0);
+            revision = edited.revision;
+            r = await w.request(19, 1, 0, revision);
+            assert.equal(r.status, 0);
+            assert.equal(r.renderStatus, 0, `${file}: edit ${k} paints as the copied records do`);
+        }
+        return true;
+    } finally {
+        w.close?.();
+    }
+}
+
+let compared = 0;
+for (const name of (await fs.readdir('examples')).filter((f) => f.endsWith('.litryn')).sort()) {
+    compared += await referred(path.join('examples', name));
+}
+assert(compared > 40, `${compared} examples compared`);
+console.log(`PASS ${compared} examples paint their kept records as the copied ones, verified`);

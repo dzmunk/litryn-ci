@@ -1,0 +1,44 @@
+-- The Bell Street Papers: a typesetting showcase and the editor's Enter and Backspace walkthrough.
+-- Paragraph composition as LuaLaTeX with microtype sets it: 12/14.4pt, justified,
+-- US English hyphenation, protrusion, ±2% glyph scaling, TeX-like word spacing.
+
+\document(width: 6in, height: 9in, margin: 0.75in,
+  title: "The Bell Street Papers",
+  font-size: 12pt, leading: 14.4pt, language: "en-US",
+  align: justify, first-indent: 18pt, space-after: 0pt,
+  word-spacing: (min: 67%, max: 150%),        -- TeX's glue for an OpenType space
+  glyph-scaling: (min: 98%, max: 102%),       -- microtype expansion=true, ±2%
+  protrusion: true,                           -- microtype protrusion=true
+  orphans: 2, widows: 2,                      -- \clubpenalty = \widowpenalty = 10000
+  footnote-rule: (width: 0.4pt, length: 1.8in), footnote-space: 10.8pt,
+  hyphenate-exceptions: (en-us: ["Hal-vor-sen"]))
+
+\style(for: \heading, font-size: 14.4pt, leading: 18pt, space-before: 0pt,
+  space-after: 6pt, first-indent: 0pt, hyphenate: false)
+\style(for: \quote, start-indent: 30pt, end-indent: 30pt, first-indent: 0pt,
+  space-before: 9pt, space-after: 9pt)
+\style(for: \footnote, font-size: 10pt, leading: 12pt, first-indent: 0pt)
+\style(opening, first-indent: 0pt)
+\style(scene-break, align: center, first-indent: 0pt, space-before: 6pt, space-after: 6pt)
+
+\paginate(story){
+\heading{The Bell Street Papers}
+
+\block(opening){At nine o’clock on a rainy Thursday, the caretaker unlocked the door of the small archive on Bell Street. Inside, twelve cartons stood in a careful row beside the window. Their labels were dated 1908–1914, though the newest box contained a note written only last winter. Nothing about the room was impressive: the lamps buzzed, the floorboards bent, and a kettle clicked in the corner. Yet the papers had drawn visitors from three cities, each certain that one folded page could settle a disagreement that had lasted almost a century.}
+
+“You will want the fourth box,” said Mrs.\nobreak{ }Halvorsen, who had kept the key for thirty-one years and the catalogue for nearly as long. “Everyone wants the fourth box. To be honest, I have never understood why.” She lifted its lid with two fingers, as though it might still be warm, and set it on the long table under the window.
+
+Inside lay the correspondence of the Waverley Avenue office: invoices, affidavits, a ferry timetable, and a bundle of letters tied with a faded ribbon. The first visitor, a professor of comparative jurisprudence, had come to confirm a theory about the municipal waterworks; the second, an unassuming surveyor, hoped to establish the original boundary of a field; the third admitted, somewhat apologetically, that she simply wanted to know what had become of her great-grandmother.\footnote{The catalogue lists her only as “E.\nobreak{ }Marsh, typist,” although the payroll ledger for 1911 spells the surname three different ways.}
+
+The ribbon came away easily. On top of the bundle lay a single sheet, folded twice and initialed in pencil:
+\quote{Do not throw these out. They prove nothing at all, but they prove it very carefully, and someone ought to know the difference.}
+Nobody in the room could say who had written it, or when, and for a while nobody tried.
+
+\block(scene-break){*\space(em)*\space(em)*}
+
+\block(opening){By half past eleven the rain had stopped. The professor had filled nineteen pages with notes—most of them, he conceded, about the wrong decade—and the surveyor had found her boundary on a map folded into an envelope marked \emph{No.\nobreak{ }4, Unsorted}. Only the third visitor sat empty-handed, turning the pencilled sheet over and over, as if the back of it might hold something the front had withheld.}
+
+“It’s her handwriting,” she said at last. “I’m almost certain. She used to cross her sevens like that.” Mrs.\nobreak{ }Halvorsen looked at the sheet, then at the ledger, then out at the wet street, where a tram was grinding slowly past the bakery. “Well,” she said, “then she was right. It doesn’t prove anything. But I think you had better sit down, and I’ll put the kettle on again.”
+
+Outside, the gutters ran clear. Inside, twelve cartons stood in their careful row, and for the first time in a century, one of them was a little lighter.
+}

@@ -435,6 +435,12 @@ typedef struct litryn_line_compose_patch
 
 litryn_result litryn_line_compose_patch_get(const litryn_line_compose_result *,
                                             litryn_line_compose_patch *);
+/* The patch of the build the result's origin names: its lines are this result's in place, so what
+ * was made from the composition that build patched (the origin patch's `from`) fits this result by
+ * that patch, however many builds since kept every line. The result's own patch when it is its
+ * origin. */
+litryn_result litryn_line_compose_origin_patch_get(const litryn_line_compose_result *,
+                                                   litryn_line_compose_patch *);
 /* A result is reference counted: retain adds a holder, destroy removes one and frees the last. */
 void litryn_line_compose_retain(litryn_line_compose_result *result);
 bool litryn_line_compose_same_allocator(const litryn_line_compose_result *result,
