@@ -10,6 +10,11 @@ node tools/editor.mjs --worker build-editor-local/native/litryn_editor_worker \
   --editor-assets build-editor-local/app --inspection-assets build-editor-local/inspection
 ```
 
+On Windows the worker is `litryn_editor_worker.exe` from a MinGW-w64 Clang build
+([DEVELOPMENT](DEVELOPMENT.md#build-profiles)), with the same app and inspection assets (the
+inspection reader is WebAssembly, the same on every system). The `windows` CI lane serves the app
+so and drives its sessions over HTTP; no browser runs there.
+
 [Editor development builds](VALIDATION.md#editor-development-builds) makes that build, the
 browser-owned engine that runs in the tab with no server, and `litryn compile`, which writes the
 same output without the editor. Serving the editor:

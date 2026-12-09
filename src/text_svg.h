@@ -378,10 +378,23 @@ typedef struct litryn_text_svg_page_retained
     size_t frames_length;
 } litryn_text_svg_page_retained;
 
+/* A line's draws as its glyph run wrote them (OUTPUT, Glyph runs), relative to its first draw: its
+ * header's smallest x, y, cluster and logical start less the first draw's (each at most it), its
+ * largest x and y less the first draw's, and how many draws it has. Its records being relative to
+ * its header, these are the same wherever the line stands, so a line moved whole reads its header
+ * and extent from its first draw alone. draws 0: none. shaded: it holds gradient text. */
+typedef struct litryn_text_svg_line_head
+{
+    litryn_u64 x, y, right, bottom;
+    size_t cluster, logical, draws;
+    bool shaded;
+} litryn_text_svg_line_head;
+
 typedef struct litryn_text_svg_line_text
 {
     const unsigned char *bytes, *key; /* Its records, and its part of its page's paint key. */
     size_t length, key_length;
+    litryn_text_svg_line_head head; /* Where it last stood; draws 0: unknown. */
 } litryn_text_svg_line_text;
 
 /* A file's picture defined once in sections paint (litryn_text_svg_paging.image_units). */
@@ -445,6 +458,9 @@ typedef struct litryn_text_svg_paging
      * key in `keys` (its glyphs relative to its header), SIZE_MAX both for none. A copy's key
      * stands for that part, so a moved line's glyphs are not read for the key either. */
     size_t *line_keys;
+    /* Optional output, one per line of the publication: its head where this paint wrote it
+     * (draws 0 for none), kept so a later publication moving the line reads only its first draw. */
+    litryn_text_svg_line_head *line_heads;
     /* Optional, an initialized vector of litryn_text_svg_image_unit: each JPEG or PNG file placed
      * (not an effect's pixels) is written once, by its digest, as a symbol in its own element after
      * the outline definitions, in first-use order over the publication's graphics, and placed by a

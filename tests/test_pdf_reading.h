@@ -31,7 +31,7 @@ static bool tool_available(const char *name, const char *probe)
 {
     char command[256];
     snprintf(command, sizeof(command), "%s > /dev/null 2>&1", probe);
-    if (system(command) == 0)
+    if (run(command) == 0)
     {
         return true;
     }
@@ -47,14 +47,31 @@ static bool tool_read(const char *tool, const char *flags, const char *name, byt
     snprintf(command, sizeof(command), "%s %s '%s/%s.pdf' > '%s' 2>/dev/null", tool, flags, work,
              name, path);
     CHECK(run(command) == 0);
-    return read_file(path, out);
+    if (!read_file(path, out))
+    {
+        return false;
+    }
+    /* Lines as LF alone: a Windows program prints CRLF. */
+    size_t kept = 0;
+    for (size_t k = 0; k < out->length; ++k)
+    {
+        if (out->data[k] != '\r' || k + 1 == out->length || out->data[k + 1] != '\n')
+        {
+            out->data[kept++] = out->data[k];
+        }
+    }
+    out->length = kept;
+    out->data[kept] = 0;
+    return true;
 }
 
 static bool pdftotext_read(const char *flags, const char *name, bytes *out)
 {
     char command[2048], path[1024];
     snprintf(path, sizeof(path), "%s/%s.txt", work, name);
-    snprintf(command, sizeof(command), "pdftotext %s '%s/%s.pdf' '%s'", flags, work, name, path);
+    /* Lines end in LF on every system (Poppler's default on Windows is CRLF). */
+    snprintf(command, sizeof(command), "pdftotext -eol unix %s '%s/%s.pdf' '%s'", flags, work, name,
+             path);
     CHECK(run(command) == 0);
     return read_file(path, out);
 }

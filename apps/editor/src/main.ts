@@ -225,6 +225,7 @@ function createRoot(): RootPorts {
             close: () => shell?.menuBar.menus.close(),
         },
         mirror: () => mirror(parts.session, parts.publication, parts.source.composing),
+        mirrorCommit: () => mirror.commit(parts.session, parts.source.composing),
         showObject: selection.object,
         // The page's text holds a caret or a range: text is the subject, and the typography
         // Properties for text shows is read for it. The page's caret takes the text from Source
