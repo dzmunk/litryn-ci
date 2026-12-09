@@ -1,0 +1,32 @@
+-- Print-ready: a page for a press, in colours a print shop can take. The CMYK profile is the
+-- press the inks are for: resources/litryn-cmyk.icc is a small profile Litryn generates for an
+-- ideal press, and a print shop's own profile replaces it. With a profile, a placed SVG's exact
+-- black (#000) prints as black ink alone (K100), as text does, and a page that blends blends in
+-- CMYK. The photograph and the sky are sRGB; the band is CMYK. Export it as PDF/X-4 (Export,
+-- Download PDF/X-4, or litryn compile --pdf-standard x4): the profile is its output intent, the
+-- sRGB is tagged with an sRGB profile, and the title is required.
+\document(title: "Print-ready", author: "Litryn",
+  description: "A route map, a photograph and a blend on a page for a press",
+  cmyk-profile: "resources/litryn-cmyk.icc", style: basic)
+
+\let(band: (c: 0%, m: 35%, y: 90%, k: 0%))
+\style(basic, font-size: 10pt, leading: 13pt)
+\style(lead, font-size: 14pt)
+
+\page(sheet, size: a5, bleed: 3mm){
+  \rectangle(x: -3mm, y: -3mm, width: 154mm, height: 30mm, fill: (r: 140, g: 190, b: 230))
+  \group(blend: multiply){
+    \rectangle(x: -3mm, y: 20mm, width: 154mm, height: 12mm, fill: band)
+  }
+  \image("resources/harbour.jpg", x: 12mm, y: 40mm, width: 60mm,
+    sha256: "b50ba3afbf995626f1e2ed2a0cf78d6933eb50adaab944cec8779da0954d3111")
+  \image("resources/route-map.svg", x: 80mm, y: 40mm, width: 56mm,
+    sha256: "3a3807acd637796e62c82e674852d1625e23078bd5e8fde44c8167bf341083a1")
+  \frame(text, x: 12mm, y: 90mm, width: 124mm, height: 100mm){
+\block(lead){The coast path}
+
+The route is an SVG drawn in black: its lines, dots and the north arrow are exactly #000, so with
+the CMYK profile they print on the black plate alone, like this text. The grey line along its foot
+is #222, a near black, which stays as drawn. The photograph is sRGB.
+}
+}

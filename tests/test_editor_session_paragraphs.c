@@ -1,0 +1,4135 @@
+/* Paragraph composition: composers, hyphenation, keeps, first lines, indents, drop caps, fields. */
+#include "protrusion_table.h"
+#include "test_editor_session.h"
+
+static bool hyphen_typing(void)
+{
+    static const char source[] = "\\paginate(s){\nHello\n}\n";
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1936, &policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    CHECK(type_at(session, 0, 0, "-", 1));
+    CHECK(bytes_are(session, "\\paginate(s){\n-Hello\n}\n"));
+    CHECK(type_at(session, 1, 0, "-", 2));
+    CHECK(bytes_are(session, "\\paginate(s){\n\\--Hello\n}\n"));
+    CHECK(type_at(session, 6, 0, "-", 3));
+    CHECK(type_at(session, 7, 0, "-", 4));
+    CHECK(bytes_are(session, "\\paginate(s){\n\\--Hell--o\n}\n"));
+    /* Enter before the mid-line pair moves it to a line's start: Source writes `\\--` there. */
+    {
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        litryn_live_edit_target caret;
+        CHECK(caret_nth(session, 6, 0, &caret));
+        litryn_editor_command c = {.sequence = 5,
+                                   .revision = litryn_editor_session_state(session).revision,
+                                   .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                   .target = caret,
+                                   .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(bytes_are(session, "\\paginate(s){\n\\--Hell\n\n\\--o\n}\n"));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    puts("PASS typed hyphens stay as typed; a line-start -- is written \\--");
+    return true;
+}
+
+/* An empty story's caret line is not in source, so it has no Paragraph owner for operation
+ * 33: applying a named paragraph style refuses, with exact bytes and no history step. */
+static bool empty_story_paragraph_style(void)
+{
+    const char source[] =
+        "\\style(accent,font-size:18pt)\n"
+        "\\page(page,width:8in,height:10in,bleed:0in){\n"
+        "  \\frame(f,x:1in,y:1in,width:3in,height:2in,inset:0in,gutter:0in,columns:1)\n"
+        "}\n"
+        "\\story(a,through:[f]){}\n";
+    litryn_live_native_policy native = session_native;
+    litryn_live_policy policy = session_policy();
+    policy.native = &native;
+    policy.editable = true;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 1961, &policy, source,
+                                                  strlen(source), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK);
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    litryn_native_edit_stop stop;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK && geometry.framed &&
+          litryn_native_edit_stop_get(snap.interaction, geometry.identity, 0, &stop) == LITRYN_OK);
+    const litryn_live_edit_target caret = {snap.epoch,
+                                           snap.generation,
+                                           snap.revision,
+                                           snap.attempt,
+                                           snap.publication,
+                                           geometry.identity.evaluation,
+                                           geometry.identity.resources,
+                                           stop.target,
+                                           0,
+                                           0};
+    litryn_editor_command command = {.sequence = 1,
+                                     .revision = snap.revision,
+                                     .kind = LITRYN_EDITOR_PARAGRAPH_STYLE,
+                                     .format_visual = true,
+                                     .style = "accent",
+                                     .target = caret};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &command, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_ERROR_INVALID_ARGUMENT && !receipt.update.committed &&
+          bytes_are(session, source) && !litryn_editor_session_history(session).steps);
+    printf("empty story caret: paragraph style refused, exact bytes, no history\n");
+    litryn_editor_session_destroy(session);
+    return true;
+}
+
+/* An empty line's caret stands where native layout places the line, for every alignment; a click
+ * anywhere on the line's box reaches it. Frame x 1in, width 3in. */
+static bool empty_line_caret_alignment(void)
+{
+    static const struct
+    {
+        const char *name, *body;
+        litryn_native_edit_cell_kind kind;
+    } shapes[] = {
+        {"empty story", "", LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH},
+        {"blank paragraph", "One.\n\n\\blankline{}\n\nTwo.", LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH},
+        {"empty hard line", "One.\\newline{}\\newline{}Two.", LITRYN_NATIVE_EDIT_HARDLINE}};
+
+    static const struct
+    {
+        const char *alignment;
+        litryn_i64 inches_times_two; /* Expected caret x. */
+    } placed[] = {{"start", 2}, {"center", 5}, {"end", 8}};
+
+    for (size_t shape = 0; shape < sizeof(shapes) / sizeof(*shapes); ++shape)
+    {
+        for (size_t row = 0; row < sizeof(placed) / sizeof(*placed); ++row)
+        {
+            char source[512];
+            const int length = snprintf(
+                source, sizeof(source),
+                "\\page(page,width:8in,height:10in,bleed:0in){\n"
+                "  \\frame(f,x:1in,y:1in,width:3in,height:2in,inset:0in,gutter:0in,columns:1)\n"
+                "}\n"
+                "\\story(a,through:[f]){\\block(align:%s){%s}}\n",
+                placed[row].alignment, shapes[shape].body);
+            CHECK(length > 0 && (size_t)length < sizeof(source));
+            litryn_live_native_policy native = session_native;
+            litryn_live_policy policy = session_policy();
+            policy.native = &native;
+            policy.editable = true;
+            litryn_editor_session *session;
+            CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 1962, &policy,
+                                                          source, (size_t)length, NULL, 0, NULL,
+                                                          &session) == LITRYN_OK);
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK);
+            litryn_live_snapshot snap;
+            litryn_native_edit_view geometry;
+            CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+                  litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
+                  geometry.framed);
+            size_t cell = SIZE_MAX;
+            for (size_t i = 0; i < geometry.count && cell == SIZE_MAX; ++i)
+            {
+                cell = test_cell(snap.interaction, i).kind == shapes[shape].kind ? i : SIZE_MAX;
+            }
+            CHECK(cell != SIZE_MAX);
+            const litryn_native_edit_cell c_value = test_cell(snap.interaction, cell);
+            const litryn_native_edit_cell *c = &c_value;
+            const litryn_i64 one = INT64_C(1) << 32;
+            const litryn_i64 expected = placed[row].inches_times_two * (one / 2);
+            litryn_native_edit_stop stop;
+            CHECK(litryn_native_edit_stop_get(snap.interaction, geometry.identity, cell * 2,
+                                              &stop) == LITRYN_OK);
+            if (stop.x != expected)
+            {
+                fprintf(stderr, "%s, %s: caret x %f, expected %f\n", shapes[shape].name,
+                        placed[row].alignment, (double)stop.x / (double)one,
+                        (double)expected / (double)one);
+                return false;
+            }
+            /* Left of the caret and at the box's right end, the line's one caret still answers. */
+            const litryn_i64 middle = c->top + (c->bottom - c->top) / 2;
+            const litryn_i64 points[] = {one + one / 8, 4 * one - one / 8};
+            for (size_t p = 0; p < 2; ++p)
+            {
+                litryn_native_edit_hit hit;
+                CHECK(litryn_native_edit_frame_point(snap.interaction, geometry.identity, c->target,
+                                                     SIZE_MAX, c->page, points[p], middle,
+                                                     &hit) == LITRYN_OK);
+                CHECK(hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.x == expected);
+            }
+            litryn_editor_session_destroy(session);
+        }
+    }
+    printf("empty line caret: start, center and end at the native origin, whole line hit\n");
+    return true;
+}
+
+/* Hyphenation's word rules and exceptions (LANGUAGE §6) as edits: the Edit style writer sets
+ * and resets each count and capitals, Source edits a document's exceptions (which change no
+ * paragraph's text, so a kept shaping must not keep its old breaks); each layout, with and without
+ * plan reuse and its verification, equals composing the same bytes cold. */
+static bool hyphenation_editing(void)
+{
+#define HE_TEXT \
+    "Typography begins with the rhythm of ordinary prose. The same words can form an uneven " \
+    "edge or a carefully justified column, and Copenhagen editors remember Constantinople " \
+    "fondly.}}\n"
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:justify,hyphenate:true)\n"
+        "\\style(body)\n"
+        "\\document(style: basic, hyphenate-exceptions: (en-us: [\"con-stan-ti-no-ple\"]))\n"
+        "\\paginate(t,width:2.6in,height:6in,margin:0.5in){\\block(body){" HE_TEXT;
+    const litryn_live_native_policy saved = session_native;
+    for (unsigned reuse = 0; reuse < 2; ++reuse)
+    {
+        session_native = saved;
+        session_native.reuse_plans = reuse;
+        session_native.verify_pages = reuse;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2271 + reuse,
+                                                      &policy, source, sizeof(source) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+
+        static const struct
+        {
+            litryn_publishing_paragraph_field field;
+            unsigned choice;
+            bool inherit, valid;
+            const char *after;
+            int points; /* A length's, for a zone; negative is refused. */
+        } writes[] = {
+            {LITRYN_PUBLISHING_HYPHENATE_MIN_WORD, 9, false, true,
+             "\\style(body,hyphenate-min-word:9)", 0},
+            {LITRYN_PUBLISHING_HYPHENATE_AFTER, 5, false, true, "hyphenate-after:5", 0},
+            {LITRYN_PUBLISHING_HYPHENATE_CAPITALIZED, 0, false, true, "hyphenate-capitalized:false",
+             0},
+            {LITRYN_PUBLISHING_HYPHENATE_BEFORE, 17, false, false, NULL, 0},
+            {LITRYN_PUBLISHING_HYPHENATE_AFTER, 0, true, true,
+             "\\style(body,hyphenate-capitalized:false,hyphenate-min-word:9)", 0},
+            /* A limit, any count, is written and removed; equal to cold whether or not it binds
+             * here (the vocabulary test moves a page by it). */
+            {LITRYN_PUBLISHING_HYPHENATE_LIMIT, 1, false, true, "hyphenate-limit:1", 0},
+            {LITRYN_PUBLISHING_HYPHENATE_LIMIT, 40, false, true, "hyphenate-limit:40", 0},
+            {LITRYN_PUBLISHING_HYPHENATE_LIMIT, 0, true, true,
+             "\\style(body,hyphenate-capitalized:false,hyphenate-min-word:9)", 0},
+            /* A zone is a length, written and removed; negative is refused. */
+            {LITRYN_PUBLISHING_HYPHENATE_ZONE, 0, false, true, "hyphenate-zone:36pt", 36},
+            {LITRYN_PUBLISHING_HYPHENATE_ZONE, 0, false, false, NULL, -6},
+            {LITRYN_PUBLISHING_HYPHENATE_ZONE, 0, true, true,
+             "\\style(body,hyphenate-capitalized:false,hyphenate-min-word:9)", 0},
+        };
+
+        litryn_u64 sequence = 1;
+        for (size_t i = 0; i < sizeof(writes) / sizeof(*writes); ++i)
+        {
+            litryn_editor_command c = {.kind = LITRYN_EDITOR_STYLE_PARAGRAPH,
+                                       .sequence = sequence++,
+                                       .revision = litryn_editor_session_state(session).revision,
+                                       .text = "body",
+                                       .length = 4,
+                                       .paragraph_field = writes[i].field,
+                                       .paragraph_inherit = writes[i].inherit,
+                                       .paragraph_choice = writes[i].choice,
+                                       .paragraph_length = {{0, 1, false}, {0, 1, false}}};
+            if (writes[i].points)
+            {
+                /* In inches, in lowest terms. */
+                litryn_u64 numerator =
+                    (litryn_u64)(writes[i].points < 0 ? -writes[i].points : writes[i].points);
+                litryn_u64 denominator = 72, a = numerator, d = denominator;
+                while (d)
+                {
+                    const litryn_u64 t = a % d;
+                    a = d;
+                    d = t;
+                }
+                c.paragraph_length.absolute = (litryn_quantity_rational){
+                    numerator / a, denominator / a, writes[i].points < 0};
+            }
+            litryn_vector before = {0};
+            CHECK(litryn_editor_session_proof(session, report.revision, report.publication, false,
+                                              0, SIZE_MAX, false, &before) == LITRYN_OK);
+            litryn_editor_receipt receipt;
+            const litryn_result r = litryn_editor_session_execute(session, &c, &receipt);
+            if (!writes[i].valid)
+            {
+                litryn_vector_destroy(&before);
+            }
+            if (!writes[i].valid)
+            {
+                CHECK(r != LITRYN_OK || receipt.status != LITRYN_OK || !receipt.update.committed);
+                continue;
+            }
+            if (!(r == LITRYN_OK && receipt.status == LITRYN_OK && receipt.update.committed &&
+                  session_holds(session, writes[i].after)))
+            {
+                size_t length = 0;
+                const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+                fprintf(stderr, "hyphenation writer %zu (%d, %d): %.*s\n", i, (int)r,
+                        (int)receipt.status, (int)length, (const char *)bytes);
+                CHECK(false);
+            }
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY);
+            CHECK(equals_cold(session, &report));
+            /* Nine letters to a word, five after a hyphen and capitals whole each move this
+             * text's breaks (it hyphenates or-dinary and un-even, then care-fully and
+             * Constantino-ple); with capitals whole the patterns' three letters after a hyphen
+             * break it as five do (the vocabulary test moves both, and a limit and a zone). */
+            litryn_vector after = {0};
+            CHECK(litryn_editor_session_proof(session, report.revision, report.publication, false,
+                                              0, SIZE_MAX, false, &after) == LITRYN_OK);
+            const bool same =
+                after.length == before.length && !memcmp(after.data, before.data, after.length);
+            /* A zone of half an inch moves this text's breaks (so the reuse key's zone is
+             * exercised); its removal moves them back. */
+            if (writes[i].field == LITRYN_PUBLISHING_HYPHENATE_ZONE && same)
+            {
+                fprintf(stderr, "hyphenation writer %zu: zone page same\n", i);
+                CHECK(false);
+            }
+            if (writes[i].field != LITRYN_PUBLISHING_HYPHENATE_LIMIT &&
+                writes[i].field != LITRYN_PUBLISHING_HYPHENATE_ZONE && same == (i <= 2))
+            {
+                fprintf(stderr, "hyphenation writer %zu: page %s\n", i, same ? "same" : "moved");
+                CHECK(false);
+            }
+            litryn_vector_destroy(&before);
+            litryn_vector_destroy(&after);
+        }
+
+        /* The exceptions alone, in Source: a word added, one changed, then all removed. By then
+         * the style keeps capitals whole and words under nine letters, so only "carefully" and
+         * "Typography" can break: each edit below moves this text's breaks. */
+        static const struct
+        {
+            const char *from, *to;
+        } edits[] = {
+            {"[\"con-stan-ti-no-ple\"]", "[\"con-stan-ti-no-ple\", \"carefully\"]"},
+            {"\"carefully\"", "\"ca-reful-ly\""},
+            {", hyphenate-exceptions: (en-us: [\"con-stan-ti-no-ple\", \"ca-reful-ly\"])", ""}};
+
+        for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
+        {
+            litryn_vector before = {0};
+            CHECK(litryn_editor_session_proof(session, report.revision, report.publication, false,
+                                              0, SIZE_MAX, false, &before) == LITRYN_OK);
+            size_t length = 0;
+            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            const char *found = strstr(bytes, edits[i].from);
+            CHECK(found);
+            const size_t at = (size_t)(found - bytes);
+            const litryn_editor_source_change change = {at, at + strlen(edits[i].from), edits[i].to,
+                                                        strlen(edits[i].to)};
+            litryn_editor_command edit = {.sequence = sequence++,
+                                          .revision = litryn_editor_session_state(session).revision,
+                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                          .changes = &change,
+                                          .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &edit, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY);
+            CHECK(equals_cold(session, &report));
+            litryn_vector after = {0};
+            CHECK(litryn_editor_session_proof(session, report.revision, report.publication, false,
+                                              0, SIZE_MAX, false, &after) == LITRYN_OK);
+            if (after.length == before.length && !memcmp(after.data, before.data, after.length))
+            {
+                fprintf(stderr, "exceptions edit %zu moved no break\n", i);
+                CHECK(false);
+            }
+            litryn_vector_destroy(&before);
+            litryn_vector_destroy(&after);
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    session_native = saved;
+#undef HE_TEXT
+    puts("PASS hyphenation word rules and exceptions, written and edited, equal a cold compile");
+    return true;
+}
+
+/* Keeps (LANGUAGE §6) written by Edit style: `keep-with-next` between two line counts and
+ * `keep-together` on and off, each step moving the page exactly when its keep binds, and each
+ * layout, with and without plan reuse and its verification, equal to composing the same bytes
+ * cold. A page holds four lines: "First.", "Kept." and two of the four-line paragraph after; no
+ * orphans or widows asked, which would move those two on. */
+static bool keeps_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\")\n"
+        "\\style(k)\n"
+        "\\style(t)\n"
+        "\\document(style: basic)\n"
+        "\\paginate(m,width:2in,height:1.75in,margin:0.5in){"
+        "\\block(composer:line,leading:12pt,font-size:10pt,orphans:0,widows:0){First.\n\n"
+        "\\block(k){Kept.}\n\n"
+        "\\block(t){The next paragraph runs over several lines of this narrow frame. It goes "
+        "on.}}}\n";
+    const litryn_live_native_policy saved = session_native;
+    for (unsigned reuse = 0; reuse < 2; ++reuse)
+    {
+        session_native = saved;
+        session_native.reuse_plans = reuse;
+        session_native.verify_pages = reuse;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2281 + reuse,
+                                                      &policy, source, sizeof(source) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+
+        static const struct
+        {
+            const char *style;
+            litryn_publishing_paragraph_field field;
+            unsigned choice;
+            bool inherit, valid, moves;
+            const char *after;
+        } writes[] = {
+            {"k", LITRYN_PUBLISHING_KEEP_WITH_NEXT, 1, false, true, false,
+             "\\style(k,keep-with-next:1)"},
+            {"k", LITRYN_PUBLISHING_KEEP_WITH_NEXT, 2, false, true, true,
+             "\\style(k,keep-with-next:2)"},
+            {"k", LITRYN_PUBLISHING_KEEP_WITH_NEXT, 1, false, true, true,
+             "\\style(k,keep-with-next:1)"},
+            {"t", LITRYN_PUBLISHING_KEEP_TOGETHER, 1, false, true, true,
+             "\\style(t,keep-together:true)"},
+            {"t", LITRYN_PUBLISHING_KEEP_TOGETHER, 2, false, false, false, NULL},
+            {"t", LITRYN_PUBLISHING_KEEP_TOGETHER, 0, true, true, true, "\\style(t)\n"},
+        };
+
+        litryn_u64 sequence = 1;
+        for (size_t i = 0; i < sizeof(writes) / sizeof(*writes); ++i)
+        {
+            litryn_editor_command c = {.kind = LITRYN_EDITOR_STYLE_PARAGRAPH,
+                                       .sequence = sequence++,
+                                       .revision = litryn_editor_session_state(session).revision,
+                                       .text = writes[i].style,
+                                       .length = 1,
+                                       .paragraph_field = writes[i].field,
+                                       .paragraph_inherit = writes[i].inherit,
+                                       .paragraph_choice = writes[i].choice,
+                                       .paragraph_length = {{0, 1, false}, {0, 1, false}}};
+            litryn_vector before = {0};
+            CHECK(litryn_editor_session_proof(session, report.revision, report.publication, false,
+                                              0, SIZE_MAX, false, &before) == LITRYN_OK);
+            litryn_editor_receipt receipt;
+            const litryn_result r = litryn_editor_session_execute(session, &c, &receipt);
+            if (!writes[i].valid)
+            {
+                litryn_vector_destroy(&before);
+                CHECK(r != LITRYN_OK || receipt.status != LITRYN_OK || !receipt.update.committed);
+                continue;
+            }
+            if (!(r == LITRYN_OK && receipt.status == LITRYN_OK && receipt.update.committed &&
+                  session_holds(session, writes[i].after)))
+            {
+                size_t length = 0;
+                const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+                fprintf(stderr, "keep writer %zu (%d, %d): %.*s\n", i, (int)r, (int)receipt.status,
+                        (int)length, (const char *)bytes);
+                CHECK(false);
+            }
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY);
+            CHECK(equals_cold(session, &report));
+            litryn_vector after = {0};
+            CHECK(litryn_editor_session_proof(session, report.revision, report.publication, false,
+                                              0, SIZE_MAX, false, &after) == LITRYN_OK);
+            const bool same =
+                after.length == before.length && !memcmp(after.data, before.data, after.length);
+            if (same == writes[i].moves)
+            {
+                fprintf(stderr, "keep writer %zu: page %s\n", i, same ? "same" : "moved");
+                CHECK(false);
+            }
+            litryn_vector_destroy(&before);
+            litryn_vector_destroy(&after);
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    session_native = saved;
+    puts("PASS keeps written: keep-with-next counts and keep-together equal a cold compile");
+    return true;
+}
+
+/* Relative leading and indents (LANGUAGE §6) as Source edits: an absolute value to the em
+ * that equals it paints the same page, a different em moves it, and every layout, with and
+ * without plan reuse and its verification, equals composing the same bytes cold. */
+static bool relative_lengths_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:10pt,leading:14pt)\n"
+        "\\style(h,font-size:20pt)\n"
+        "\\document(style: basic)\n"
+        "\\paginate(t,width:2.6in,height:6in,margin:0.5in){\\block(h){A heading over two "
+        "lines}\n\n\\block(start-indent:20pt,first-indent:10pt){Typography begins with the "
+        "rhythm of ordinary prose, and the same words can form an uneven edge.}}\n";
+
+    static const struct
+    {
+        const char *from, *to;
+        bool moves;
+    } edits[] = {{"leading:14pt", "leading:1.4em", true}, /* The heading now 28pt apart. */
+                 {"start-indent:20pt", "start-indent:2em", false},
+                 {"first-indent:10pt", "first-indent:1.5em", true},
+                 {"leading:1.4em", "leading:1.2em", true},
+                 {"start-indent:2em", "start-indent:20pt", false}};
+
+    const litryn_live_native_policy saved = session_native;
+    for (unsigned reuse = 0; reuse < 2; ++reuse)
+    {
+        session_native = saved;
+        session_native.reuse_plans = reuse;
+        session_native.verify_pages = reuse;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2291 + reuse,
+                                                      &policy, source, sizeof(source) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+        litryn_u64 sequence = 1;
+        for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
+        {
+            litryn_vector before = {0};
+            CHECK(litryn_editor_session_proof(session, report.revision, report.publication, false,
+                                              0, SIZE_MAX, false, &before) == LITRYN_OK);
+            size_t length = 0;
+            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            const char *found = strstr(bytes, edits[i].from);
+            CHECK(found);
+            const size_t at = (size_t)(found - bytes);
+            const litryn_editor_source_change change = {at, at + strlen(edits[i].from), edits[i].to,
+                                                        strlen(edits[i].to)};
+            litryn_editor_command edit = {.sequence = sequence++,
+                                          .revision = litryn_editor_session_state(session).revision,
+                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                          .changes = &change,
+                                          .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &edit, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+            CHECK(equals_cold(session, &report));
+            litryn_vector after = {0};
+            CHECK(litryn_editor_session_proof(session, report.revision, report.publication, false,
+                                              0, SIZE_MAX, false, &after) == LITRYN_OK);
+            const bool same =
+                after.length == before.length && !memcmp(after.data, before.data, after.length);
+            if (same == edits[i].moves)
+            {
+                fprintf(stderr, "relative edit %zu: page %s\n", i, same ? "same" : "moved");
+                CHECK(false);
+            }
+            litryn_vector_destroy(&before);
+            litryn_vector_destroy(&after);
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    session_native = saved;
+    puts("PASS relative leading and indents edited in Source equal a cold compile");
+    return true;
+}
+
+/* Paragraphs of 400 words whose word spaces kern with the next letter (Tinos kerns " W", " T",
+ * " Y" and " A"), over several pages: every break before such a word needs reshaping. Each composes
+ * (a ragged one ran out of materializations when only documents holding a justified paragraph
+ * prepared such breaks, since width retirement then restarted without retirement and evaluated
+ * each from every earlier start): two texts, set start, centred and justified, with and without
+ * hyphens, in 2.5in and 1.5in. Each layout, and Source edits typing a word, turning hyphenation
+ * and the alignment, and narrowing the measure by half an inch, equals a cold compile (and the
+ * complete search at the first and last), with or without plan reuse and its verification. */
+static bool kerned_ragged_case(const char *sentence, const char *align, bool hyphenate,
+                               const char *width, unsigned reuse)
+{
+    char head[160];
+    const int written = snprintf(head, sizeof(head),
+                                 "\\style(basic,align:%s,hyphenate:%s)\n\\document(style: basic)\n"
+                                 "\\paginate(t,width:%s,height:3in,margin:0.75in){",
+                                 align, hyphenate ? "true" : "false", width);
+    CHECK(written > 0 && (size_t)written < sizeof(head));
+    char source[8192];
+    size_t length = (size_t)written;
+    memcpy(source, head, length);
+    const size_t words = 400;
+    size_t count = 0;
+    while (count < words)
+    {
+        for (const char *w = sentence; *w && count < words;)
+        {
+            const char *e = strchr(w, ' ');
+            const size_t n = e ? (size_t)(e - w) : strlen(w);
+            CHECK(length + n + 4 < sizeof(source));
+            memcpy(source + length, w, n);
+            length += n;
+            source[length++] = ' ';
+            ++count;
+            w += n + (e != NULL);
+        }
+    }
+    source[length - 1] = '}';
+    source[length++] = '\n';
+
+    const struct
+    {
+        const char *from, *to;
+    } edits[] = {{" the ", " the Very "},
+                 {hyphenate ? "hyphenate:true" : "hyphenate:false",
+                  hyphenate ? "hyphenate:false" : "hyphenate:true"},
+                 {strcmp(align, "justify") ? align : "justify",
+                  strcmp(align, "justify") ? "justify" : "start"},
+                 {width, strcmp(width, "4in") ? "2.5in" : "3.5in"}};
+
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    /* Each prepared boundary is held for the search: more live allocations than the default
+     * bookkeeping holds. */
+    static test_allocation tracking[65536];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 65536};
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2311 + reuse,
+                                                  &policy, source, length, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(equals_cold(session, &report) && equals_reference(session, &report));
+    litryn_u64 sequence = 1;
+    for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
+    {
+        size_t now = 0;
+        const char *bytes = (const char *)litryn_editor_session_bytes(session, &now);
+        /* The first match past the header, so " the " is a word in the text. */
+        const char *found = strstr(i ? bytes : bytes + written, edits[i].from);
+        CHECK(found);
+        const size_t at = (size_t)(found - bytes);
+        const litryn_editor_source_change change = {at, at + strlen(edits[i].from), edits[i].to,
+                                                    strlen(edits[i].to)};
+        litryn_editor_command edit = {.sequence = sequence++,
+                                      .revision = litryn_editor_session_state(session).revision,
+                                      .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                      .changes = &change,
+                                      .count = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &edit, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        /* The complete search once more after the last edit; the cold compile after each. */
+        CHECK(equals_cold(session, &report) &&
+              (i + 1 < sizeof(edits) / sizeof(*edits) || equals_reference(session, &report)));
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    return true;
+}
+
+static bool kerned_ragged_editing(void)
+{
+    static const char *const sentences[] = {
+        "Words run on to fill the page and the next.",
+        "We saw Ava, Tom and Yves walk to Washington. Very few would argue. A quiet evening "
+        "followed the day."};
+    static const char *const aligns[] = {"start", "center", "justify"};
+    static const char *const widths[] = {"4in", "3in"};
+    const litryn_live_native_policy saved = session_native;
+    /* Each variant once, plan reuse with its verification on in alternate ones, so both settings
+     * meet every text, alignment, hyphenation and measure. */
+    for (size_t t = 0; t < 2; ++t)
+        for (size_t a = 0; a < 3; ++a)
+            for (unsigned h = 0; h < 2; ++h)
+                for (size_t w = 0; w < 2; ++w)
+                {
+                    session_native = saved;
+                    CHECK(kerned_ragged_case(sentences[t], aligns[a], h, widths[w],
+                                             (unsigned)((t + a + h + w) % 2)));
+                }
+    session_native = saved;
+    puts("PASS kerned paragraphs of 400 words compose and edit equal to cold and the complete "
+         "search");
+    return true;
+}
+
+/* Composing the session's bytes cold selects the lines the warm publication selected; *time is
+ * the processor time cold composition took, in clock ticks. */
+static bool selects_cold(litryn_editor_session *warm, const litryn_live_report *warm_report,
+                         double *time)
+{
+    size_t length = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(warm, &length);
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *cold = NULL;
+    litryn_live_report report;
+    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 7, &policy,
+                                                  (const char *)bytes, length, NULL, 0, NULL,
+                                                  &cold) == LITRYN_OK);
+    const clock_t began = clock();
+    CHECK(litryn_editor_session_prepare(cold, &report) == LITRYN_OK);
+    *time = (double)(clock() - began);
+    const bool same = report.selected_lines == warm_report->selected_lines &&
+                      report.adjusted_spaces == warm_report->adjusted_spaces &&
+                      report.total_overflow == warm_report->total_overflow;
+    litryn_editor_session_destroy(cold);
+    CHECK(same);
+    return true;
+}
+
+/* A 1000-word paragraph set start and hyphenated in a 4in frame, crossing after about 70 lines
+ * into a 3in one beside it, after a short paragraph and eight ordinary ones. Typing in the short
+ * paragraph reuses its plan (in a fifth of the time cold composition takes) and typing inside it
+ * searches it again; each publication, with plan reuse on, selects the lines composing the same
+ * bytes cold selects. */
+static bool crossing_paragraph_editing(void)
+{
+    static const char *const words[] = {
+        "harbour",        "lighthouse",      "breakwater",    "anchorage",
+        "mooring",        "navigation",      "tarpaulin",     "unloading",
+        "quayside",       "longshoreman",    "composition",   "typography",
+        "justification",  "hyphenation",     "paragraph",     "measure",
+        "mysterious",     "recommendation",  "extraordinary", "circumstances",
+        "neighbourhood",  "responsibility",  "independently", "characteristically,",
+        "uncomfortable;", "interpretation.", "administration"};
+    static char source[16384];
+    int n = snprintf(source, sizeof(source),
+                     "\\style(body, font-size: 10pt, align: start, hyphenate: true)\n"
+                     "\\document(style: body)\n"
+                     "\\page(p, width: 9in, height: 171in){\n"
+                     "\\frame(a, x: 0.5in, y: 0.5in, width: 4in, height: 20in)\n"
+                     "\\frame(b, x: 5in, y: 0.5in, width: 3in, height: 156in)\n}\n"
+                     "\\story(s, through: [a, b]){a short neighbour paragraph comes first.\n\n");
+    CHECK(n > 0);
+    size_t length = (size_t)n;
+    /* Ordinary paragraphs before it. */
+    for (size_t p = 0; p < 8; ++p)
+    {
+        n = snprintf(source + length, sizeof(source) - length, "%s\n\n",
+                     "the boats come in at evening and the harbour lights are lit along the "
+                     "quay while the tide turns and the gulls settle on the breakwater for the "
+                     "night as the last of the light goes");
+        CHECK(n > 0 && (size_t)n < sizeof(source) - length);
+        length += (size_t)n;
+    }
+    unsigned long long seed = 7;
+    for (size_t w = 0; w < 1000; ++w)
+    {
+        seed = (seed * 1103515245u + 12345u) % 2147483648u;
+        n = snprintf(source + length, sizeof(source) - length, "%s%s", w ? " " : "",
+                     words[seed % (sizeof(words) / sizeof(*words))]);
+        CHECK(n > 0 && (size_t)n < sizeof(source) - length);
+        length += (size_t)n;
+    }
+    CHECK(length + 3 < sizeof(source));
+    memcpy(source + length, "}\n", 2);
+    length += 2;
+
+    const litryn_live_native_policy saved = session_native;
+    session_native.reuse_plans = true;
+    session_native.verify_pages = false; /* Its cold composition would take the time. */
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2331, &policy, source,
+                                                  length, NULL, 0, NULL, &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    double cold_time = 0;
+    CHECK(selects_cold(session, &report, &cold_time));
+    /* In the short paragraph; inside the long one; in the short one again. */
+    static const char *const after[] = {"neighbour", " measure", "neighbour"};
+    litryn_u64 sequence = 1;
+    for (size_t i = 0; i < sizeof(after) / sizeof(*after); ++i)
+    {
+        size_t now = 0;
+        const char *bytes = (const char *)litryn_editor_session_bytes(session, &now);
+        const char *found = strstr(bytes + 200, after[i]);
+        CHECK(found);
+        const size_t at = (size_t)(found - bytes) + strlen(after[i]);
+        const litryn_editor_source_change change = {at, at, "x", 1};
+        litryn_editor_command edit = {.sequence = sequence++,
+                                      .revision = litryn_editor_session_state(session).revision,
+                                      .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                      .changes = &change,
+                                      .count = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &edit, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        const clock_t before_edit = clock();
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        const clock_t after_edit = clock();
+        CHECK(selects_cold(session, &report, &cold_time));
+        /* Beside it, the long paragraph's plan is reused: a fifth of the time cold takes. */
+        CHECK(i == 1 || (double)(after_edit - before_edit) * 5 < cold_time);
+    }
+    litryn_editor_session_destroy(session);
+    session_native = saved;
+    puts("PASS a crossing paragraph edits around and inside equal to cold");
+    return true;
+}
+
+/* `center-justify` and `full-justify` (LANGUAGE §6) as Source edits: a justified paragraph's
+ * last line moves to the centre and back, the justified lines unchanged, and is justified with the
+ * paragraph's breaks searched again; each layout, with and without plan reuse and its
+ * verification, equals composing the same bytes cold. */
+static bool center_justify_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:justify)\n"
+        "\\document(style: basic)\n"
+        "\\paginate(t,width:2.6in,height:6in,margin:0.5in){Typography begins with the rhythm "
+        "of ordinary prose.\n\nThe same words can form an uneven edge or a justified column.}\n";
+    const litryn_live_native_policy saved = session_native;
+    for (unsigned reuse = 0; reuse < 2; ++reuse)
+    {
+        session_native = saved;
+        session_native.reuse_plans = reuse;
+        session_native.verify_pages = reuse;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2281 + reuse,
+                                                      &policy, source, sizeof(source) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+
+        static const struct
+        {
+            const char *from, *to;
+            bool moves;
+        } edits[] = {{"align:justify", "align:center-justify", true},
+                     {"align:center-justify", "align:start-justify", true},
+                     {"align:start-justify", "align:justify", false},
+                     {"align:justify", "align:full-justify", true},
+                     {"align:full-justify", "align:justify", true}};
+
+        for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
+        {
+            litryn_vector before = {0};
+            CHECK(litryn_editor_session_proof(session, report.revision, report.publication, false,
+                                              0, SIZE_MAX, false, &before) == LITRYN_OK);
+            size_t length = 0;
+            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            const char *found = strstr(bytes, edits[i].from);
+            CHECK(found);
+            const size_t at = (size_t)(found - bytes);
+            const litryn_editor_source_change change = {at, at + strlen(edits[i].from), edits[i].to,
+                                                        strlen(edits[i].to)};
+            litryn_editor_command edit = {.sequence = i + 1,
+                                          .revision = litryn_editor_session_state(session).revision,
+                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                          .changes = &change,
+                                          .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &edit, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY);
+            CHECK(equals_cold(session, &report));
+            litryn_vector after = {0};
+            CHECK(litryn_editor_session_proof(session, report.revision, report.publication, false,
+                                              0, SIZE_MAX, false, &after) == LITRYN_OK);
+            const bool same =
+                after.length == before.length && !memcmp(after.data, before.data, after.length);
+            CHECK(same == !edits[i].moves);
+            litryn_vector_destroy(&before);
+            litryn_vector_destroy(&after);
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    session_native = saved;
+    puts("PASS center-justify centres a justified paragraph's last line and full-justify "
+         "justifies it, equal to cold");
+    return true;
+}
+
+/* One paragraph-fields command on the paragraph holding logical stop `at`; whether it
+ * committed. */
+static bool own_fields_refused(litryn_editor_session *session, size_t *sequence, size_t at,
+                               litryn_editor_command c, bool *committed, unsigned *problem);
+
+static bool own_fields(litryn_editor_session *session, size_t *sequence, size_t at,
+                       litryn_editor_command c, bool *committed)
+{
+    unsigned problem = 0;
+    return own_fields_refused(session, sequence, at, c, committed, &problem);
+}
+
+/* As own_fields, with the problem a refusal names. */
+static bool own_fields_refused(litryn_editor_session *session, size_t *sequence, size_t at,
+                               litryn_editor_command c, bool *committed, unsigned *problem)
+{
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    litryn_live_edit_target a, b;
+    CHECK(stop_target(session, at, false, &a) && stop_target(session, at + 1, true, &b));
+    a.focus = b.anchor;
+    c.sequence = (*sequence)++;
+    c.revision = litryn_editor_session_state(session).revision;
+    c.kind = LITRYN_EDITOR_PARAGRAPH_FIELDS;
+    c.target = a;
+    c.format_visual = true;
+    litryn_editor_receipt receipt;
+    /* A command the session cannot read (a NUL in its text) is refused before it is planned. */
+    const litryn_result r = litryn_editor_session_execute(session, &c, &receipt);
+    CHECK(r == LITRYN_OK || r == LITRYN_ERROR_INVALID_ARGUMENT);
+    *committed = r == LITRYN_OK && receipt.status == LITRYN_OK && receipt.update.committed;
+    *problem = r == LITRYN_OK ? receipt.refusal_problem : 0;
+    return true;
+}
+
+static bool undo_once(litryn_editor_session *session, size_t *sequence)
+{
+    const litryn_editor_command c = {.sequence = (*sequence)++,
+                                     .revision = litryn_editor_session_state(session).revision,
+                                     .kind = LITRYN_EDITOR_UNDO};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    return true;
+}
+
+/* A field bound to a shared value (LANGUAGE §5): the option written as the `\let` value's name, or
+ * an expression reading it, one Undo step each; an expression reading no declared value, one that
+ * could end the option, and a value of another kind than the field takes change nothing. */
+static bool bound_fields_editing(const litryn_live_policy *policy, test_allocator_state *memory,
+                                 litryn_u64 identity)
+{
+#define HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style: basic)\n" \
+    "\\let(gutter: 6pt)\n\\let(accent: (r: 200, g: 0, b: 0))\n\\let(tagline: \"x\")\n" \
+    "\\paginate(t,width:3in,height:4in,margin:0.5in){"
+    static const char source[] = HEAD "First.\n\nSecond.}\n";
+    static const char bound[] = HEAD "\\block(space-after:gutter){First.}\n\nSecond.}\n";
+    static const char twice[] = HEAD "\\block(space-after:gutter * 2){First.}\n\nSecond.}\n";
+#undef HEAD
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    litryn_vector page;
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    litryn_editor_command c = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                               .frame_fields = 7,
+                               .text = "space-after:gutter",
+                               .length = 18};
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
+    CHECK(bytes_are(session, bound));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    c.text = "space-after:gutter * 2";
+    c.length = strlen(c.text);
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
+    CHECK(bytes_are(session, twice));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    static const char *const refused[] = {
+        "space-after:margin",  "space-after:6pt",        "space-after:accent",
+        "nothing:gutter",      "space-after:",           ":gutter",
+        "space-after:(gutter", "space-after:gutter,x:1", "space-after:gutter){",
+        "space-after:gutters", "space-after:tagline"};
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
+    {
+        c.text = refused[i];
+        c.length = strlen(refused[i]);
+        CHECK(own_fields(session, &sequence, 0, c, &committed) && !committed);
+        CHECK(bytes_are(session, source));
+    }
+    /* A value of another kind names its problem. */
+    unsigned problem = 0;
+    c.text = "space-after:tagline";
+    c.length = strlen(c.text);
+    CHECK(own_fields_refused(session, &sequence, 0, c, &committed, &problem) && !committed);
+    CHECK(problem != 0);
+    /* A NUL inside the expression ends nothing: it is refused, not written. */
+    c.text = "space-after:gutter\0";
+    c.length = 19;
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && !committed);
+    CHECK(bytes_are(session, source));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* One `protrusion-amounts` entry as the editor sends it (litryn_protrusion_amounts_spell): its left
+ * and right in thousandths, LITRYN_PROTRUSION_UNSET for a side left out, then its characters'
+ * length and bytes, padded to eight; the bytes written. */
+static size_t amounts_entry(unsigned char *out, litryn_u64 left, litryn_u64 right,
+                            const char *characters)
+{
+    const size_t length = strlen(characters);
+    const litryn_u64 words[3] = {left, right, length};
+    for (size_t w = 0; w < 3; ++w)
+    {
+        for (size_t i = 0; i < 8; ++i)
+        {
+            out[w * 8 + i] = (unsigned char)(words[w] >> (56 - 8 * i));
+        }
+    }
+    const size_t padded = (length + 7) / 8 * 8;
+    memset(out + 24, 0, padded);
+    memcpy(out + 24, characters, length);
+    return 24 + padded;
+}
+
+/* One style composition command with the editor's entries as its text: whether it committed. */
+static bool amounts_style(litryn_editor_session *session, size_t *sequence, const char *style,
+                          const unsigned char *entries, size_t length, bool inherit,
+                          bool *committed)
+{
+    litryn_editor_command c = {.sequence = (*sequence)++,
+                               .revision = litryn_editor_session_state(session).revision,
+                               .kind = LITRYN_EDITOR_STYLE_COMPOSITION,
+                               .composition_field = LITRYN_COMPOSITION_PROTRUSION_AMOUNTS,
+                               .composition_inherit = inherit,
+                               .text = (const char *)entries,
+                               .length = length};
+    c.style = style;
+    litryn_editor_receipt receipt;
+    const litryn_result r = litryn_editor_session_execute(session, &c, &receipt);
+    CHECK(r == LITRYN_OK || r == LITRYN_ERROR_INVALID_ARGUMENT);
+    *committed = r == LITRYN_OK && receipt.status == LITRYN_OK && receipt.update.committed;
+    return true;
+}
+
+/* A `protrusion-amounts` list (LANGUAGE "Justification") written from the editor's entries, which
+ * the session spells: a paragraph's own, a named style's and the document's, the empty list and
+ * its removal, one checked edit and one Undo step each, equal to cold; a side past 100%, an entry
+ * with neither side or no characters, malformed UTF-8 or a control character, an unknown style and
+ * entries with a reset change nothing. */
+static bool protrusion_amounts_editing(const litryn_live_policy *policy,
+                                       test_allocator_state *memory, litryn_u64 identity)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:justify,protrusion:true)\n"
+        "\\document(style: basic)\n\\style(body,font-size:11pt)\n"
+        "\\paginate(t,width:2in,height:4in,margin:0.5in){\\block(body){The pilots read \u201cthe "
+        "channel\u201d from the colour of the water.}\n\nSecond, with a comma.}\n";
+    static const char list[] =
+        "protrusion-amounts:[(characters: \".,\", right: 70%), (characters: \"\u201c\\\"\", "
+        "left: 50.5%)])";
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    litryn_vector page;
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    unsigned char entries[256];
+    size_t length = amounts_entry(entries, LITRYN_PROTRUSION_UNSET, 700, ".,");
+    length += amounts_entry(entries + length, 505, LITRYN_PROTRUSION_UNSET, "\u201c\"");
+    /* The paragraph's own. */
+    litryn_editor_command c = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                               .frame_fields = 8,
+                               .text = (const char *)entries,
+                               .length = length};
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
+    CHECK(session_holds(session, "\\block(body,protrusion-amounts:[") &&
+          session_holds(session, list));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    /* The paragraph's set to the empty list, then removed, as Properties writes and resets it. */
+    for (unsigned step = 0; step < 2; ++step)
+    {
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
+        litryn_live_edit_target a, b;
+        CHECK(stop_target(session, 0, false, &a) && stop_target(session, 1, true, &b));
+        a.focus = b.anchor;
+        const litryn_editor_command own = {
+            .sequence = sequence++,
+            .revision = litryn_editor_session_state(session).revision,
+            .kind = LITRYN_EDITOR_PARAGRAPH_COMPOSITION,
+            .target = a,
+            .format_visual = true,
+            .composition_field = LITRYN_COMPOSITION_PROTRUSION_AMOUNTS,
+            .composition_inherit = step == 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &own, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(session_holds(session, "\\block(body,protrusion-amounts:[]){") == (step == 0));
+        CHECK(proof_of(session, &page));
+        litryn_vector_destroy(&page);
+    }
+    CHECK(session_holds(session, "\\block(body){"));
+    CHECK(undo_once(session, &sequence) && undo_once(session, &sequence) &&
+          undo_once(session, &sequence) && bytes_are(session, source));
+    /* A named style's and the document's, the empty list, then the style's removed. */
+    CHECK(amounts_style(session, &sequence, "body", entries, length, false, &committed) &&
+          committed);
+    CHECK(session_holds(session, "\\style(body,font-size:11pt,protrusion-amounts:[") &&
+          session_holds(session, list));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    unsigned char hyphen[32];
+    const size_t one = amounts_entry(hyphen, 0, 1000, "-");
+    CHECK(amounts_style(session, &sequence, LITRYN_PUBLISHING_DOCUMENT_STYLE, hyphen, one, false,
+                        &committed) &&
+          committed);
+    CHECK(session_holds(session, "\\document(style: basic, protrusion-amounts: [(characters: "
+                                 "\"-\", left: 0%, right: 100%)])"));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    litryn_editor_command empty = {.sequence = sequence++,
+                                   .revision = litryn_editor_session_state(session).revision,
+                                   .kind = LITRYN_EDITOR_STYLE_COMPOSITION,
+                                   .composition_field = LITRYN_COMPOSITION_PROTRUSION_AMOUNTS};
+    empty.style = "body";
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &empty, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    CHECK(session_holds(session, "\\style(body,font-size:11pt,protrusion-amounts:[])"));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    empty.sequence = sequence++;
+    empty.revision = litryn_editor_session_state(session).revision;
+    empty.composition_inherit = true;
+    CHECK(litryn_editor_session_execute(session, &empty, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    CHECK(session_holds(session, "\\style(body,font-size:11pt)"));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    for (unsigned step = 0; step < 4; ++step)
+    {
+        CHECK(undo_once(session, &sequence));
+    }
+    CHECK(bytes_are(session, source));
+
+    /* Refused, nothing written: a side past 100%, neither side, no characters, malformed UTF-8
+     * (a stray byte, a sequence cut short) and a control character. */
+    static const struct
+    {
+        litryn_u64 left, right;
+        const char *characters;
+    } refused[] = {{1001, LITRYN_PROTRUSION_UNSET, "."},
+                   {LITRYN_PROTRUSION_UNSET, LITRYN_PROTRUSION_UNSET, "."},
+                   {0, 0, ""},
+                   {0, 0, "\xff"},
+                   {0, 0, "\xe2\x80"},
+                   {0, 0, "a\tb"},
+                   {0, 2000, "."}};
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
+    {
+        unsigned char bad[32];
+        c.text = (const char *)bad;
+        c.length = amounts_entry(bad, refused[i].left, refused[i].right, refused[i].characters);
+        CHECK(own_fields(session, &sequence, 0, c, &committed) && !committed);
+        CHECK(amounts_style(session, &sequence, "body", bad, c.length, false, &committed) &&
+              !committed);
+        CHECK(bytes_are(session, source));
+    }
+    /* A list cut short, an unknown style and entries with a reset. */
+    c.text = (const char *)entries;
+    c.length = length - 8;
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && !committed);
+    CHECK(amounts_style(session, &sequence, "missing", entries, length, false, &committed) &&
+          !committed);
+    CHECK(amounts_style(session, &sequence, "body", entries, length, true, &committed) &&
+          !committed);
+    CHECK(bytes_are(session, source));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* A paragraph's own values of any length (DEVELOPMENT "No artificial limits"): its colour named
+ * by a `\\let` paint of 300 bytes and its space after bound to a `\\let` length of 1100, each
+ * written whole in one Undo step. */
+static bool long_fields_editing(const litryn_live_policy *policy, test_allocator_state *memory,
+                                litryn_u64 identity)
+{
+    static char paint[301], length[1101];
+    memset(paint, 'p', sizeof(paint) - 1);
+    memset(length, 'g', sizeof(length) - 1);
+    static char head[2048], source[4096], expected[4096];
+    snprintf(head, sizeof(head),
+             "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style: basic)\n"
+             "\\let(%s: (r: 200, g: 0, b: 0))\n\\let(%s: 6pt)\n"
+             "\\paginate(t,width:3in,height:4in,margin:0.5in){",
+             paint, length);
+    snprintf(source, sizeof(source), "%sFirst.\n\nSecond.}\n", head);
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, strlen(source), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    litryn_vector page;
+    litryn_editor_command c = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                               .frame_fields = 1,
+                               .property = {.field = LITRYN_PRESENTATION_COLOR,
+                                            .text = (const unsigned char *)paint,
+                                            .length = sizeof(paint) - 1}};
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
+    snprintf(expected, sizeof(expected), "%s\\block(color:%s){First.}\n\nSecond.}\n", head, paint);
+    CHECK(bytes_are(session, expected));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    static char bound[1200];
+    snprintf(bound, sizeof(bound), "space-after:%s", length);
+    c = (litryn_editor_command){.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                .frame_fields = 7,
+                                .text = bound,
+                                .length = strlen(bound)};
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
+    snprintf(expected, sizeof(expected), "%s\\block(space-after:%s){First.}\n\nSecond.}\n", head,
+             length);
+    CHECK(bytes_are(session, expected));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* A paragraph's first line's style (LANGUAGE §4, §6) set from Properties: its own scope writes
+ * `first-line-style:` naming the style, one Undo step; a style setting what a line cannot take,
+ * or no declared style, is refused, and Reset removes it. */
+static bool first_line_own_editing(const litryn_live_policy *policy, test_allocator_state *memory,
+                                   litryn_u64 identity)
+{
+#define HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style: basic)\n" \
+    "\\style(lead,caps:small)\n\\style(note,space-after:6pt)\n" \
+    "\\paginate(t,width:3in,height:4in,margin:0.5in){"
+    static const char source[] = HEAD "First.\n\nSecond.}\n";
+    static const char led[] = HEAD "\\block(first-line-style:lead){First.}\n\nSecond.}\n";
+    static const char bare[] = HEAD "\\block{First.}\n\nSecond.}\n";
+#undef HEAD
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    litryn_vector page;
+    litryn_editor_command c = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                               .frame_fields = 2,
+                               .paragraph_field = LITRYN_PUBLISHING_FIRST_LINE_STYLE};
+    c.style = "lead";
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
+    CHECK(bytes_are(session, led));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    /* Reset removes it; its scope stays, with no list. */
+    litryn_editor_command reset = c;
+    reset.paragraph_inherit = true;
+    reset.style = NULL;
+    CHECK(own_fields(session, &sequence, 0, reset, &committed) && committed);
+    CHECK(bytes_are(session, bare));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, led));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    /* A style setting a paragraph's spacing, and one not declared, are refused. */
+    c.style = "note";
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && !committed);
+    c.style = "gone";
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && !committed);
+    CHECK(bytes_are(session, source));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* A paragraph's own style removed (the style bar's None, LANGUAGE §6): a \block's subject goes, a
+ * heading's `style:` option goes, its other options stay; one Undo step each. A paragraph whose
+ * scope names no style, or with no scope, has none of its own to remove. */
+static bool own_style_removal(const litryn_live_policy *policy, test_allocator_state *memory,
+                              litryn_u64 identity)
+{
+#define HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style: basic)\n" \
+    "\\style(lead,space-after:12pt)\n\\paginate(t,width:3in,height:8in,margin:0.5in){"
+#define ONE "\\block(lead){First.}"
+#define TWO "\\block(lead, space-after: 6pt){Other.}"
+#define THREE "\\heading(style: lead){Third.}"
+#define REST "\n\n\\block(space-after: 6pt){Forth.}\n\nFifth.\n\n\\block(lead){Sixth.\n\nSeven.}}\n"
+    static const char source[] = HEAD ONE "\n\n" TWO "\n\n" THREE REST;
+    static const char *const removed[] = {
+        HEAD "\\block{First.}\n\n" TWO "\n\n" THREE REST,
+        HEAD ONE "\n\n\\block(space-after: 6pt){Other.}\n\n" THREE REST,
+        HEAD ONE "\n\n" TWO "\n\n\\heading{Third.}" REST,
+    };
+#undef HEAD
+#undef ONE
+#undef TWO
+#undef THREE
+#undef REST
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    const litryn_editor_command c = {.furniture_field = LITRYN_LIVE_PARAGRAPH_NO_STYLE};
+    for (size_t i = 0; i < 3; ++i)
+    {
+        CHECK(own_fields(session, &sequence, 7 * i, c, &committed) && committed);
+        CHECK(bytes_are(session, removed[i]));
+        CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    }
+    /* A scope naming no style, a paragraph with no scope, and one of two a scope round them
+     * names a style for. */
+    static const size_t none[] = {21, 28, 35};
+    for (size_t i = 0; i < sizeof(none) / sizeof(*none); ++i)
+    {
+        CHECK(own_fields(session, &sequence, none[i], c, &committed) && !committed);
+        CHECK(bytes_are(session, source));
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* A table's cells merged (LANGUAGE §8): the cells a source range runs across become one, its
+ * spans written and what they held kept in order, one Undo step; a range in one cell, and one
+ * reaching outside the table, change nothing. */
+static bool table_cells_merged(const litryn_live_policy *policy, test_allocator_state *memory,
+                               litryn_u64 identity)
+{
+#define HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style: basic)\n" \
+    "\\paginate(t,width:4in,height:4in,margin:0.5in){Before.\n\n\\table{\n  "
+    static const char source[] = HEAD "\\row{Aa | Bb | Cc}\n  \\row{Dd | Ee | Ff}}}\n";
+    static const char merged[] =
+        HEAD "\\row{\\cell(span: 2){Aa\n\nBb} | Cc}\n  \\row{Dd | Ee | Ff}}}\n";
+#undef HEAD
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    const size_t a = (size_t)(strstr(source, "Aa") - source);
+    const size_t b = (size_t)(strstr(source, "Bb") - source);
+    const size_t before = (size_t)(strstr(source, "Before") - source);
+
+    /* Each source text is ASCII: its UTF-16 offsets are its bytes'. */
+    const struct
+    {
+        size_t from, to;
+        bool merges;
+    } cases[] = {{a, b + 2, true}, {a, a + 2, false}, {before, b, false}};
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+    {
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
+        const litryn_editor_command c = {.sequence = sequence++,
+                                         .revision = litryn_editor_session_state(session).revision,
+                                         .kind = LITRYN_EDITOR_TABLE_JOIN,
+                                         .from = cases[i].from,
+                                         .to = cases[i].to};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+        CHECK((receipt.status == LITRYN_OK && receipt.update.committed) == cases[i].merges);
+        CHECK(bytes_are(session, cases[i].merges ? merged : source));
+        if (cases[i].merges)
+        {
+            litryn_vector page;
+            CHECK(proof_of(session, &page));
+            litryn_vector_destroy(&page);
+            CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+        }
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* One language's hyphenation exceptions (LANGUAGE §6) from Properties: written into \document's
+ * record, another language added after it, the record removed with its last language, and a
+ * \document declared where there is none; a list the graph refuses names its problem (3260).
+ * One Undo step each. */
+static bool exceptions_editing(const litryn_live_policy *policy, test_allocator_state *memory,
+                               litryn_u64 identity)
+{
+#define STYLE "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+#define BODY "\\paginate(t,width:4in,height:4in,margin:0.5in){The harbourmaster.}\n"
+    static const char source[] = STYLE
+        "\\document(style: basic, hyphenate-exceptions: (en-us: [\"harbour-master\"]))\n" BODY;
+    static const char bare[] = STYLE "\\document(style: basic)\n" BODY;
+    static const char none[] = STYLE BODY;
+
+    static const struct
+    {
+        const char *before, *value, *after;
+        unsigned problem;
+    } cases[] = {
+        {source, "en-us\0harbour-master, light-house",
+         STYLE "\\document(style: basic, hyphenate-exceptions: (en-us: [\"harbour-master\", "
+               "\"light-house\"]))\n" BODY,
+         0},
+        {source, "de\0Schiff-fahrt",
+         STYLE "\\document(style: basic, hyphenate-exceptions: (en-us: [\"harbour-master\"], de: "
+               "[\"Schiff-fahrt\"]))\n" BODY,
+         0},
+        {source, "en-us\0", bare, 0},
+        {none, "en-us\0tide-way",
+         STYLE BODY "\\document(hyphenate-exceptions: (en-us: [\"tide-way\"]))\n", 0},
+        {source, "en-us\0-tide", NULL, 3260},
+        {source, "en-us\0tide-way tide-way", NULL, 3260},
+    };
+
+#undef STYLE
+#undef BODY
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+    {
+        litryn_editor_session *session;
+        const char *before = cases[i].before;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                      before, strlen(before), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        size_t sequence = 1;
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
+        const char *value = cases[i].value;
+        const litryn_editor_command c = {.sequence = sequence++,
+                                         .revision = litryn_editor_session_state(session).revision,
+                                         .kind = LITRYN_EDITOR_DOCUMENT_IDENTITY,
+                                         .furniture_field = 9,
+                                         .text = value,
+                                         .length =
+                                             strlen(value) + 1 + strlen(value + strlen(value) + 1)};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+        if (cases[i].after)
+        {
+            CHECK(receipt.status == LITRYN_OK && receipt.update.committed);
+            CHECK(bytes_are(session, cases[i].after));
+            litryn_vector page;
+            CHECK(proof_of(session, &page));
+            litryn_vector_destroy(&page);
+            CHECK(undo_once(session, &sequence) && bytes_are(session, before));
+        }
+        else
+        {
+            CHECK(receipt.status != LITRYN_OK && receipt.refusal_problem == cases[i].problem);
+            CHECK(bytes_are(session, before));
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory->live_count);
+    }
+    return true;
+}
+
+/* A paragraph's box stroke and its rules (LANGUAGE §6): its edges' paint and width set from
+ * Properties, one Undo step each. A paragraph with no scope gains one holding the new stroke; a
+ * scope's own stroke changes as a frame's does; one its style draws is copied onto the scope and
+ * changed, the style's other edges kept. A width with nothing painted, `none` with nothing
+ * written and a paint naming no colour change nothing. */
+static bool box_stroke_editing(const litryn_live_policy *policy, test_allocator_state *memory,
+                               litryn_u64 identity)
+{
+#define HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style: basic)\n" \
+    "\\let(rust: (r: 180, g: 80, b: 40))\n\\style(callout, stroke: (top: rust))\n" \
+    "\\paginate(t,width:3in,height:4in,margin:0.5in){"
+#define TAIL "\n\n\\block(callout){Second.}\n\n\\block(space-after: 6pt){Third.}}\n"
+    static const char source[] = HEAD "First." TAIL;
+    static const char ruled[] = HEAD "\\block(stroke:(bottom: rust)){First.}" TAIL;
+    static const char copied[] = HEAD "First.\n\n\\block(callout, stroke: (top: rust, bottom: "
+                                      "rust)){Second.}\n\n\\block(space-after: 6pt){Third.}}\n";
+    static const char thick[] = HEAD "First.\n\n\\block(callout, stroke: (top: rust, bottom: "
+                                     "(paint: rust, width: 2pt))){Second.}\n\n\\block(space-after: "
+                                     "6pt){Third.}}\n";
+    static const char stroked[] = HEAD "First.\n\n\\block(callout){Second.}\n\n\\block(stroke: "
+                                       "rust, space-after: 6pt){Third.}}\n";
+    static const char wide[] = HEAD "First.\n\n\\block(callout){Second.}\n\n\\block(stroke: "
+                                    "(paint: rust, width: 2pt), space-after: 6pt){Third.}}\n";
+#undef HEAD
+#undef TAIL
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    litryn_vector page;
+    /* The bottom rule's paint on a paragraph with no scope. */
+    litryn_editor_command c = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                               .frame_fields = 3,
+                               .frame_columns = 8,
+                               .text = "rust",
+                               .length = 4};
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
+    CHECK(bytes_are(session, ruled));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    /* On a paragraph whose style draws the top rule: the style's stroke, with the bottom. */
+    CHECK(own_fields(session, &sequence, 7, c, &committed) && committed);
+    CHECK(bytes_are(session, copied));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    /* Then its width, in the paragraph's own stroke. */
+    litryn_editor_command width = c;
+    width.frame_columns = 9;
+    width.text = "2";
+    width.length = 1;
+    CHECK(own_fields(session, &sequence, 7, width, &committed) && committed);
+    CHECK(bytes_are(session, thick));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, copied));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    /* The whole stroke's paint, then its width, on a scope with none. */
+    c.frame_columns = 4;
+    CHECK(own_fields(session, &sequence, 15, c, &committed) && committed);
+    CHECK(bytes_are(session, stroked));
+    c.frame_columns = 5;
+    c.text = "2";
+    c.length = 1;
+    CHECK(own_fields(session, &sequence, 15, c, &committed) && committed);
+    CHECK(bytes_are(session, wide));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    /* Its default width (Reset) leaves the line its paint. */
+    c.text = "1";
+    CHECK(own_fields(session, &sequence, 15, c, &committed) && committed);
+    CHECK(bytes_are(session, stroked));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, wide));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, stroked));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    /* Refused: a width with nothing painted, `none` with nothing written, an unknown paint. */
+    c.frame_columns = 9;
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && !committed);
+    c.frame_columns = 8;
+    c.text = "none";
+    c.length = 4;
+    CHECK(own_fields(session, &sequence, 0, c, &committed) && !committed);
+    unsigned problem = 0;
+    c.text = "linen";
+    c.length = 5;
+    CHECK(own_fields_refused(session, &sequence, 0, c, &committed, &problem) && !committed);
+    CHECK(problem == LITRYN_PUBLISHING_HINT_PROBLEM_BASE + LITRYN_PUBLISHING_HINT_PAINT_NAME);
+    CHECK(bytes_are(session, source));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* The options of the list round an item's paragraph (LANGUAGE §6 "Lists", §8), written on the
+ * `\list` as given and read back as written: a numbering and a marker gap set, one removed, one
+ * Undo step each; a value the graph refuses and a paragraph in no list change nothing. */
+static bool list_options_editing(const litryn_live_policy *policy, test_allocator_state *memory,
+                                 litryn_u64 identity)
+{
+    static const char source[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                                 "\\document(style: basic)\n"
+                                 "\\paginate(t,width:3in,height:4in,margin:0.5in){Steps:\n\n"
+                                 "\\list(kind:numbered){\\item{Read the gauge.}\n"
+                                 "\\item{Write it down.}}}\n";
+    static const char numbered[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                                   "\\document(style: basic)\n"
+                                   "\\paginate(t,width:3in,height:4in,margin:0.5in){Steps:\n\n"
+                                   "\\list(kind:numbered,numbering:roman){\\item{Read the gauge.}\n"
+                                   "\\item{Write it down.}}}\n";
+    static const char gapped[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                                 "\\document(style: basic)\n"
+                                 "\\paginate(t,width:3in,height:4in,margin:0.5in){Steps:\n\n"
+                                 "\\list(kind:numbered,numbering:roman,marker-gap:4pt){"
+                                 "\\item{Read the gauge.}\n"
+                                 "\\item{Write it down.}}}\n";
+    static const char removed[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                                  "\\document(style: basic)\n"
+                                  "\\paginate(t,width:3in,height:4in,margin:0.5in){Steps:\n\n"
+                                  "\\list(kind:numbered,marker-gap:4pt){"
+                                  "\\item{Read the gauge.}\n"
+                                  "\\item{Write it down.}}}\n";
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    litryn_vector page;
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    /* A stop inside the item "Write it down.", the third paragraph. */
+    const size_t item = 30;
+    litryn_editor_command numbering = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                       .frame_fields = 4,
+                                       .frame_columns = 2,
+                                       .text = "roman",
+                                       .length = 5};
+    CHECK(own_fields(session, &sequence, item, numbering, &committed) && committed);
+    CHECK(bytes_are(session, numbered));
+    litryn_editor_command gap = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                 .frame_fields = 4,
+                                 .frame_columns = 1,
+                                 .text = "4pt",
+                                 .length = 3};
+    CHECK(own_fields(session, &sequence, item, gap, &committed) && committed);
+    CHECK(bytes_are(session, gapped));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    {
+        litryn_live_edit_target a;
+        CHECK(stop_target(session, item, false, &a));
+        litryn_vector json;
+        CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
+        static const char read[] =
+            "{\"scopes\":[{\"own\":true,\"cell\":false,\"after\":null,\"style\":\"\","
+            "\"fields\":[]}],\"list\":[[\"kind\",\"numbered\",139],"
+            "[\"numbering\",\"roman\",158],[\"marker-gap\",\"4pt\",175]],"
+            "\"counted\":null}";
+        if (json.length != sizeof(read) - 1 || memcmp(json.data, read, json.length))
+        {
+            fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);
+        }
+        CHECK(json.length == sizeof(read) - 1 && !memcmp(json.data, read, json.length));
+        litryn_vector_destroy(&json);
+    }
+    /* A gap the graph refuses changes nothing; the paragraph before the list stands in none. */
+    litryn_editor_command wide = gap;
+    wide.text = "wide";
+    wide.length = 4;
+    CHECK(own_fields(session, &sequence, item, wide, &committed) && !committed);
+    CHECK(own_fields(session, &sequence, 0, gap, &committed) && !committed);
+    CHECK(bytes_are(session, gapped));
+    /* An empty value removes the option. */
+    litryn_editor_command none = numbering;
+    none.text = NULL;
+    none.length = 0;
+    CHECK(own_fields(session, &sequence, item, none, &committed) && committed);
+    CHECK(bytes_are(session, removed));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    CHECK(undo_once(session, &sequence) && bytes_are(session, gapped));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* The numbered element round a heading's paragraph (LANGUAGE §8): read with its kind, label, own
+ * options and its kind's `for:` style's; its own start written on it and its kind's numbering in
+ * that style, one Undo step each; a value the graph refuses and a paragraph in no numbered element
+ * change nothing. */
+static bool counted_options_editing(const litryn_live_policy *policy, test_allocator_state *memory,
+                                    litryn_u64 identity)
+{
+    static const char source[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                                 "\\style(for:\\heading(level:1),numbering:upper-roman)\n"
+                                 "\\document(style: basic)\n"
+                                 "\\paginate(t,width:3in,height:4in,margin:0.5in){Notes.\n\n"
+                                 "\\heading{Tides}\n\nHigh water.}\n";
+    static const char started[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                                  "\\style(for:\\heading(level:1),numbering:upper-roman)\n"
+                                  "\\document(style: basic)\n"
+                                  "\\paginate(t,width:3in,height:4in,margin:0.5in){Notes.\n\n"
+                                  "\\heading(start:4){Tides}\n\nHigh water.}\n";
+    static const char roman[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                                "\\style(for:\\heading(level:1),numbering:roman)\n"
+                                "\\document(style: basic)\n"
+                                "\\paginate(t,width:3in,height:4in,margin:0.5in){Notes.\n\n"
+                                "\\heading{Tides}\n\nHigh water.}\n";
+    static const char bare[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                               "\\document(style: basic)\n"
+                               "\\paginate(t,width:3in,height:4in,margin:0.5in){Notes.\n\n"
+                               "\\heading{Tides}\n\nHigh water.}\n";
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    litryn_vector page;
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    /* A stop inside "Tides", the second paragraph. */
+    const size_t heading = 9;
+    {
+        litryn_live_edit_target a;
+        CHECK(stop_target(session, heading, false, &a));
+        litryn_vector json;
+        CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
+        static const char read[] =
+            "\"counted\":{\"element\":\"heading\",\"level\":1,\"kind\":\"\",\"number\":\"I\","
+            "\"own\":[],\"style\":[[\"numbering\",\"upper-roman\",88]],\"caption\":null}}";
+        const size_t tail = sizeof(read) - 1;
+        if (json.length < tail || memcmp((const char *)json.data + json.length - tail, read, tail))
+        {
+            fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);
+        }
+        CHECK(json.length >= tail &&
+              !memcmp((const char *)json.data + json.length - tail, read, tail));
+        litryn_vector_destroy(&json);
+    }
+    litryn_editor_command start = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                   .frame_fields = 5,
+                                   .frame_columns = 1,
+                                   .text = "4",
+                                   .length = 1};
+    CHECK(own_fields(session, &sequence, heading, start, &committed) && committed);
+    CHECK(bytes_are(session, started));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    /* A start the graph refuses changes nothing; the first paragraph stands in no heading. */
+    litryn_editor_command bad = start;
+    bad.text = "x";
+    CHECK(own_fields(session, &sequence, heading, bad, &committed) && !committed);
+    CHECK(own_fields(session, &sequence, 0, start, &committed) && !committed);
+    CHECK(bytes_are(session, started));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    /* Its own style: a declared style's name; a name no style has, or one that is no name,
+     * changes nothing. */
+    litryn_editor_command styled = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                    .frame_fields = 5,
+                                    .frame_columns = 2,
+                                    .text = "basic",
+                                    .length = 5};
+    CHECK(own_fields(session, &sequence, heading, styled, &committed) && committed);
+    size_t styled_length = 0;
+    CHECK(strstr((const char *)litryn_editor_session_bytes(session, &styled_length),
+                 "\\heading(style:basic){Tides}"));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    static const char *const unstyled[] = {"absent", "basic,start:2", "2basic", "basic."};
+    for (size_t i = 0; i < sizeof(unstyled) / sizeof(*unstyled); ++i)
+    {
+        litryn_editor_command wrong = styled;
+        wrong.text = unstyled[i];
+        wrong.length = strlen(unstyled[i]);
+        CHECK(own_fields(session, &sequence, heading, wrong, &committed) && !committed);
+        CHECK(bytes_are(session, source));
+    }
+    /* Its kind's numbering, in the kind's `for:` style; removing the style's one option removes
+     * the declaration. */
+    litryn_editor_command kind = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                  .frame_fields = 6,
+                                  .frame_columns = 0,
+                                  .text = "roman",
+                                  .length = 5};
+    CHECK(own_fields(session, &sequence, heading, kind, &committed) && committed);
+    CHECK(bytes_are(session, roman));
+    litryn_editor_command removed = kind;
+    removed.text = NULL;
+    removed.length = 0;
+    CHECK(own_fields(session, &sequence, heading, removed, &committed) && committed);
+    CHECK(bytes_are(session, bare));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    CHECK(undo_once(session, &sequence) && bytes_are(session, roman));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* A numbered kind's label style (LANGUAGE "Numbering, logical order and the outline"), a declared
+ * style's name written into the kind's `for:` style: one checked edit, one Undo step. */
+static bool counted_label_style_editing(const litryn_live_policy *policy,
+                                        test_allocator_state *memory, litryn_u64 identity)
+{
+    static const char source[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                                 "\\style(for:\\heading(level:1),numbering:upper-roman)\n"
+                                 "\\document(style: basic)\n"
+                                 "\\paginate(t,width:3in,height:4in,margin:0.5in){Notes.\n\n"
+                                 "\\heading{Tides}\n\nHigh water.}\n";
+    static const char labelled[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+        "\\style(for:\\heading(level:1),label-style:basic,numbering:upper-roman)\n"
+        "\\document(style: basic)\n"
+        "\\paginate(t,width:3in,height:4in,margin:0.5in){Notes.\n\n"
+        "\\heading{Tides}\n\nHigh water.}\n";
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    litryn_vector page;
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    const size_t heading = 9; /* A stop inside "Tides". */
+    const litryn_editor_command label = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                         .frame_fields = 6,
+                                         .frame_columns = 3,
+                                         .text = "basic",
+                                         .length = 5};
+    CHECK(own_fields(session, &sequence, heading, label, &committed) && committed);
+    CHECK(bytes_are(session, labelled));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* Whether `json` holds `text`. */
+static bool holds(const litryn_vector *json, const char *text)
+{
+    const size_t n = strlen(text);
+    for (size_t i = 0; n <= json->length && i <= json->length - n; ++i)
+    {
+        if (!memcmp((const char *)json->data + i, text, n))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The first stop whose paragraph's fields hold `read`, which the first paragraph's do not. */
+static bool caption_stop(litryn_editor_session *session, const char *read, size_t *caption)
+{
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    *caption = 0;
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    for (size_t i = 0; i < geometry.count * 2 && !*caption; ++i)
+    {
+        litryn_native_edit_stop stop;
+        if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) !=
+                LITRYN_OK ||
+            stop.after)
+        {
+            continue;
+        }
+        litryn_live_edit_target a;
+        CHECK(stop_target(session, stop.logical, false, &a));
+        litryn_vector json;
+        CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
+        const bool shown = holds(&json, read);
+        CHECK(stop.logical || (!shown && holds(&json, "\"counted\":null")));
+        *caption = shown ? stop.logical : 0;
+        litryn_vector_destroy(&json);
+    }
+    CHECK(*caption);
+    return true;
+}
+
+/* A caption's label separator (LANGUAGE §8): read from, and written into, the `for: \\caption`
+ * style, its text spelled as a String; one checked edit, one Undo step. Only in a caption. */
+static bool caption_separator_editing(const litryn_live_policy *policy,
+                                      test_allocator_state *memory, litryn_u64 identity)
+{
+#define HEAD "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+#define TAIL \
+    "\\document(style: basic)\n" \
+    "\\paginate(t,width:3in,height:4in,margin:0.5in){Notes.\n\n" \
+    "\\figure{\\rectangle(width:1in,height:1in,fill:black)\\caption{Ford.}}\n\nHigh water.}\n"
+    static const char source[] = HEAD "\\style(for:\\caption,label-separator:\": \")\n" TAIL;
+    static const char dashed[] = HEAD "\\style(for:\\caption,label-separator:\" - \")\n" TAIL;
+    static const char bare[] = HEAD TAIL;
+#undef HEAD
+#undef TAIL
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    litryn_vector page;
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    /* The first stop whose paragraph is the caption reads its captions' separator; "Notes."
+     * reads none. */
+    static const char read[] = "\"caption\":[[\"label-separator\",\"\\\": \\\"\",";
+    size_t caption = 0;
+    CHECK(caption_stop(session, read, &caption));
+    litryn_editor_command separator = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                       .frame_fields = 6,
+                                       .frame_columns = 4,
+                                       .text = " - ",
+                                       .length = 3};
+    CHECK(own_fields(session, &sequence, caption, separator, &committed) && committed);
+    CHECK(bytes_are(session, dashed));
+    CHECK(proof_of(session, &page));
+    litryn_vector_destroy(&page);
+    /* Its label is a byte longer now. */
+    CHECK(caption_stop(session, "\"caption\":[[\"label-separator\",\"\\\" - \\\"\",", &caption));
+    /* Outside a caption, or out of range, it changes nothing. */
+    CHECK(own_fields(session, &sequence, 0, separator, &committed) && !committed);
+    litryn_editor_command wrong = separator;
+    wrong.text = "0123456789abcdef";
+    wrong.length = 16;
+    CHECK(own_fields(session, &sequence, caption, wrong, &committed) && !committed);
+    CHECK(bytes_are(session, dashed));
+    litryn_editor_command removed = separator;
+    removed.text = NULL;
+    removed.length = 0;
+    CHECK(own_fields(session, &sequence, caption, removed, &committed) && committed);
+    CHECK(bytes_are(session, bare));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, dashed));
+    CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* A value of a numbered element's or its kind's option is held at its length, however long: a
+ * style name of 300 bytes written as the kind's label style and as the element's own style, each
+ * one checked edit, undone and redone to the same bytes. */
+static bool counted_long_value_editing(const litryn_live_policy *policy,
+                                       test_allocator_state *memory, litryn_u64 identity)
+{
+    char name[301];
+    name[0] = 's';
+    memset(name + 1, 'a', sizeof(name) - 2);
+    name[sizeof(name) - 1] = 0;
+#define STYLES "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\style(%s,font-weight:700)\n"
+#define BODY(heading) \
+    "\\document(style: basic)\n\\paginate(t,width:3in,height:4in,margin:0.5in){Notes.\n\n" \
+    "\\heading" heading "{Tides}\n\nHigh water.}\n"
+    char source[1024], labelled[1024], owned[1024];
+    CHECK(snprintf(source, sizeof(source),
+                   STYLES "\\style(for:\\heading(level:1),numbering:upper-roman)\n" BODY(""),
+                   name) < (int)sizeof(source));
+    CHECK(
+        snprintf(labelled, sizeof(labelled),
+                 STYLES
+                 "\\style(for:\\heading(level:1),label-style:%s,numbering:upper-roman)\n" BODY(""),
+                 name, name) < (int)sizeof(labelled));
+    CHECK(snprintf(owned, sizeof(owned),
+                   STYLES
+                   "\\style(for:\\heading(level:1),numbering:upper-roman)\n" BODY("(style:%s)"),
+                   name, name) < (int)sizeof(owned));
+#undef BODY
+#undef STYLES
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), identity, policy,
+                                                  source, strlen(source), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    size_t sequence = 1;
+    bool committed = false;
+    const size_t heading = 9; /* A stop inside "Tides". */
+    const litryn_editor_command written[2] = {{.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                               .frame_fields = 6,
+                                               .frame_columns = 3,
+                                               .text = name,
+                                               .length = strlen(name)},
+                                              {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                               .frame_fields = 5,
+                                               .frame_columns = 2,
+                                               .text = name,
+                                               .length = strlen(name)}};
+    const char *const expected[2] = {labelled, owned};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        CHECK(own_fields(session, &sequence, heading, written[i], &committed) && committed);
+        CHECK(bytes_are(session, expected[i]));
+        CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+        const litryn_editor_command redo = {.sequence = sequence++,
+                                            .revision =
+                                                litryn_editor_session_state(session).revision,
+                                            .kind = LITRYN_EDITOR_REDO};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &redo, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(bytes_are(session, expected[i]));
+        CHECK(undo_once(session, &sequence) && bytes_are(session, source));
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory->live_count);
+    return true;
+}
+
+/* A paragraph's own fields (LANGUAGE §6) as one checked edit and one Undo step each: a paragraph
+ * field and a box option set among its scope's options, or in a new \block round a paragraph
+ * with none; moved into its style; moved into a new style based on its style, which it takes;
+ * all removed. A paragraph without a style of its own has none to update, and a declared name is
+ * no new style's. Each state equals a cold compile, with and without plan reuse. */
+static bool paragraph_fields_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+        "\\style(Body,base:basic,space-after:6pt)\n"
+        "\\document(style: basic)\n"
+        "\\paginate(t,width:3in,height:4in,margin:0.5in){\\block(Body){First paragraph.}\n\n"
+        "Second paragraph.}\n";
+    static const char set[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+        "\\style(Body,base:basic,space-after:6pt)\n"
+        "\\document(style: basic)\n"
+        "\\paginate(t,width:3in,height:4in,margin:0.5in){\\block(Body,keep-together:true,"
+        "inset:4pt){First paragraph.}\n\nSecond paragraph.}\n";
+    static const char updated[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+        "\\style(Body,base:basic,space-after:6pt,keep-together:true,inset:4pt)\n"
+        "\\document(style: basic)\n"
+        "\\paginate(t,width:3in,height:4in,margin:0.5in){\\block(Body){First paragraph.}\n\n"
+        "Second paragraph.}\n";
+    static const char created[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+        "\\style(Body,base:basic,space-after:6pt)\n"
+        "\\document(style: basic)\n"
+        "\\paginate(t,width:3in,height:4in,margin:0.5in){\\block(Lead){First paragraph.}\n\n"
+        "Second paragraph.}\n"
+        "\\style(Lead, base: Body, keep-together: true, inset: 4pt)\n";
+    static const char second[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+        "\\style(Body,base:basic,space-after:6pt)\n"
+        "\\document(style: basic)\n"
+        "\\paginate(t,width:3in,height:4in,margin:0.5in){\\block(Body){First paragraph.}\n\n"
+        "\\block(keep-together:true){Second paragraph.}}\n";
+    const litryn_live_native_policy saved = session_native;
+    for (unsigned reuse = 0; reuse < 2; ++reuse)
+    {
+        session_native = saved;
+        session_native.reuse_plans = reuse;
+        session_native.verify_pages = reuse;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2301 + reuse,
+                                                      &policy, source, sizeof(source) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        size_t sequence = 1;
+        bool committed = false;
+        litryn_vector page;
+        CHECK(proof_of(session, &page));
+        litryn_vector_destroy(&page);
+        /* Set: a paragraph field, then a box option. */
+        litryn_editor_command keep = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                      .frame_fields = 2,
+                                      .paragraph_field = LITRYN_PUBLISHING_KEEP_TOGETHER,
+                                      .paragraph_choice = 1,
+                                      .paragraph_length = {{0, 1, false}, {0, 1, false}}};
+        CHECK(own_fields(session, &sequence, 0, keep, &committed) && committed);
+        litryn_editor_command inset = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                       .frame_fields = 3,
+                                       .frame_columns = 2,
+                                       .text = "4",
+                                       .length = 1};
+        CHECK(own_fields(session, &sequence, 0, inset, &committed) && committed);
+        CHECK(bytes_are(session, set));
+        /* A fill naming no paint is refused with its problem, the source unchanged. */
+        litryn_editor_command fill = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
+                                      .frame_fields = 3,
+                                      .text = "linen",
+                                      .length = 5};
+        unsigned problem = 0;
+        CHECK(own_fields_refused(session, &sequence, 0, fill, &committed, &problem) && !committed);
+        CHECK(problem == LITRYN_PUBLISHING_HINT_PROBLEM_BASE + LITRYN_PUBLISHING_HINT_PAINT_NAME);
+        CHECK(bytes_are(session, set));
+        CHECK(proof_of(session, &page));
+        litryn_vector_destroy(&page);
+        /* A box option's empty value removes it (Reset), one Undo step. */
+        litryn_editor_command unset = inset;
+        unset.text = "";
+        unset.length = 0;
+        CHECK(own_fields(session, &sequence, 0, unset, &committed) && committed);
+        size_t unset_length = 0;
+        CHECK(strstr((const char *)litryn_editor_session_bytes(session, &unset_length),
+                     "\\block(Body,keep-together:true){First paragraph.}"));
+        CHECK(proof_of(session, &page));
+        litryn_vector_destroy(&page);
+        CHECK(undo_once(session, &sequence) && bytes_are(session, set));
+        CHECK(proof_of(session, &page));
+        litryn_vector_destroy(&page);
+        /* Read back: its own scope's fields as written, each with the byte its value starts at,
+         * and its style. */
+        {
+            litryn_live_edit_target a;
+            CHECK(stop_target(session, 0, false, &a));
+            litryn_vector json;
+            CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
+            static const char read[] =
+                "{\"scopes\":[{\"own\":true,\"cell\":false,\"after\":true,\"style\":"
+                "\"Body\",\"fields\":[[\"keep-together\",\"true\",186],"
+                "[\"inset\",\"4pt\",197]]}],\"list\":null,\"counted\":null}";
+            if (json.length != sizeof(read) - 1 || memcmp(json.data, read, json.length))
+            {
+                fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);
+            }
+            CHECK(json.length == sizeof(read) - 1 && !memcmp(json.data, read, json.length));
+            litryn_vector_destroy(&json);
+        }
+        /* Update Style from Selection, one Undo step. */
+        litryn_editor_command update = {.furniture_field = LITRYN_LIVE_PARAGRAPH_UPDATE_STYLE};
+        CHECK(own_fields(session, &sequence, 0, update, &committed) && committed);
+        CHECK(bytes_are(session, updated));
+        CHECK(proof_of(session, &page));
+        litryn_vector_destroy(&page);
+        CHECK(undo_once(session, &sequence) && bytes_are(session, set));
+        /* New Style from Selection: a declared name refuses; a new one is based on Body. */
+        litryn_editor_command fresh = {.furniture_field = LITRYN_LIVE_PARAGRAPH_NEW_STYLE};
+        fresh.style = "Body";
+        CHECK(own_fields(session, &sequence, 0, fresh, &committed) && !committed);
+        CHECK(bytes_are(session, set));
+        fresh.style = "Lead";
+        CHECK(own_fields(session, &sequence, 0, fresh, &committed) && committed);
+        CHECK(bytes_are(session, created));
+        CHECK(proof_of(session, &page));
+        litryn_vector_destroy(&page);
+        CHECK(undo_once(session, &sequence) && bytes_are(session, set));
+        /* Clear Overrides keeps the style. */
+        litryn_editor_command clear = {.furniture_field = LITRYN_LIVE_PARAGRAPH_CLEAR};
+        CHECK(own_fields(session, &sequence, 0, clear, &committed) && committed);
+        CHECK(bytes_are(session, source));
+        /* A paragraph with no scope gains one; it has no style of its own to update. */
+        CHECK(own_fields(session, &sequence, 17, keep, &committed) && committed);
+        CHECK(bytes_are(session, second));
+        CHECK(proof_of(session, &page));
+        litryn_vector_destroy(&page);
+        CHECK(own_fields(session, &sequence, 17, update, &committed) && !committed);
+        /* Removing what it set leaves its scope's list empty: the list goes. */
+        keep.paragraph_inherit = true;
+        keep.paragraph_choice = 0;
+        CHECK(own_fields(session, &sequence, 17, keep, &committed) && committed);
+        size_t length = 0;
+        CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length),
+                     "\\block{Second paragraph.}"));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+        /* A heading's style is its `style:` option. */
+        static const char heading[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                                      "\\document(style: basic)\n"
+                                      "\\paginate(t,width:3in,height:4in,margin:0.5in){"
+                                      "\\heading(level:1,keep-together:true){Title}}\n";
+        static const char styled[] = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+                                     "\\document(style: basic)\n"
+                                     "\\paginate(t,width:3in,height:4in,margin:0.5in){"
+                                     "\\heading(level:1,style:H){Title}}\n"
+                                     "\\style(H,keep-together:true)\n";
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2311 + reuse,
+                                                      &policy, heading, sizeof(heading) - 1, NULL,
+                                                      0, NULL, &session) == LITRYN_OK);
+        litryn_editor_command named = {.furniture_field = LITRYN_LIVE_PARAGRAPH_NEW_STYLE,
+                                       .compact_source = true};
+        named.style = "H";
+        CHECK(own_fields(session, &sequence, 0, named, &committed) && committed);
+        CHECK(bytes_are(session, styled));
+        CHECK(proof_of(session, &page));
+        litryn_vector_destroy(&page);
+        CHECK(undo_once(session, &sequence) && bytes_are(session, heading));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+        CHECK(list_options_editing(&policy, &memory, 2321 + reuse));
+        CHECK(bound_fields_editing(&policy, &memory, 2391 + reuse));
+        CHECK(long_fields_editing(&policy, &memory, 2403 + reuse));
+        CHECK(protrusion_amounts_editing(&policy, &memory, 2409 + reuse));
+        CHECK(box_stroke_editing(&policy, &memory, 2393 + reuse));
+        CHECK(first_line_own_editing(&policy, &memory, 2395 + reuse));
+        CHECK(own_style_removal(&policy, &memory, 2397 + reuse));
+        CHECK(table_cells_merged(&policy, &memory, 2399 + reuse));
+        CHECK(exceptions_editing(&policy, &memory, 2401 + reuse));
+        CHECK(counted_options_editing(&policy, &memory, 2381 + reuse));
+        CHECK(counted_label_style_editing(&policy, &memory, 2403 + reuse));
+        CHECK(counted_long_value_editing(&policy, &memory, 2405 + reuse));
+        CHECK(caption_separator_editing(&policy, &memory, 2407 + reuse));
+    }
+    session_native = saved;
+    puts("PASS a paragraph's own fields set, moved into its style or a new one and cleared, and "
+         "its list's and numbered element's options set and removed, a table's cells merged, a "
+         "language's hyphenation exceptions written, protrusion amounts written from entries, "
+         "one checked edit and one Undo step each, equal to cold");
+    return true;
+}
+
+/* `direction` (LANGUAGE §6): Latin text set right to left starts at the right edge, its
+ * closing full stop at the left. Source edits write it on the style, turn it and remove it (the
+ * text's own direction is left to right, so removing `ltr` paints the same page); the paragraph
+ * controls' writer sets it on one paragraph and inherits it again, refusing "from its text" as a
+ * value; typing into the right-to-left paragraph. Each step equals a cold compile, with and
+ * without plan reuse and its verification. */
+static bool direction_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:start)\n"
+        "\\document(style: basic)\n"
+        "\\paginate(t,width:3in,height:4in,margin:0.5in){Right to left Latin text starts at the "
+        "right.\n\nThe second paragraph follows the first.}\n";
+    const litryn_live_native_policy saved = session_native;
+    for (unsigned reuse = 0; reuse < 2; ++reuse)
+    {
+        session_native = saved;
+        session_native.reuse_plans = reuse;
+        session_native.verify_pages = reuse;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2291 + reuse,
+                                                      &policy, source, sizeof(source) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        litryn_vector plain;
+        CHECK(proof_of(session, &plain));
+        size_t sequence = 1;
+
+        static const struct
+        {
+            const char *from, *to;
+            int same_as_plain; /* 1 the plain page, 0 another, -1 the step before's. */
+        } edits[] = {{"align:start", "align:start,direction:rtl", 0},
+                     {"direction:rtl", "direction:ltr", 1},
+                     {",direction:ltr", "", 1}};
+
+        for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
+        {
+            size_t length = 0;
+            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            const char *found = strstr(bytes, edits[i].from);
+            CHECK(found);
+            const size_t at = (size_t)(found - bytes);
+            const litryn_editor_source_change change = {at, at + strlen(edits[i].from), edits[i].to,
+                                                        strlen(edits[i].to)};
+            litryn_editor_command edit = {.sequence = sequence++,
+                                          .revision = litryn_editor_session_state(session).revision,
+                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                          .changes = &change,
+                                          .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &edit, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+            litryn_vector after;
+            CHECK(proof_of(session, &after));
+            CHECK(same_proof(&after, &plain) == (edits[i].same_as_plain == 1));
+            litryn_vector_destroy(&after);
+        }
+        CHECK(bytes_are(session, source));
+        /* The paragraph controls' writer: the first paragraph right to left, then inherited. */
+        for (long value = 0; value <= 2; value += 2)
+        {
+            litryn_live_edit_target a, b;
+            CHECK(stop_target(session, 0, false, &a) && stop_target(session, 5, true, &b));
+            a.focus = b.anchor;
+            const litryn_editor_command c = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_PARAGRAPH_COMPOSITION,
+                                             .target = a,
+                                             .format_visual = true,
+                                             .composition_field = LITRYN_COMPOSITION_DIRECTION,
+                                             .composition_amount = value};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+            CHECK((receipt.status == LITRYN_OK && receipt.update.committed) == (value == 2));
+        }
+        size_t length = 0;
+        CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length),
+                     "direction:rtl){Right to left"));
+        litryn_vector turned;
+        CHECK(proof_of(session, &turned));
+        CHECK(!same_proof(&turned, &plain));
+        CHECK(type_at(session, 6, 0, "Z", sequence++));
+        litryn_vector typed;
+        CHECK(proof_of(session, &typed));
+        CHECK(!same_proof(&typed, &turned));
+        litryn_vector_destroy(&typed);
+        {
+            litryn_live_edit_target a, b;
+            CHECK(stop_target(session, 0, false, &a) && stop_target(session, 5, true, &b));
+            a.focus = b.anchor;
+            const litryn_editor_command c = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_PARAGRAPH_COMPOSITION,
+                                             .target = a,
+                                             .format_visual = true,
+                                             .composition_field = LITRYN_COMPOSITION_DIRECTION,
+                                             .composition_inherit = true};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+        }
+        CHECK(!strstr((const char *)litryn_editor_session_bytes(session, &length), "direction"));
+        litryn_vector back;
+        CHECK(proof_of(session, &back));
+        /* Edit style's Writing direction: the style right to left (both paragraphs move), a
+         * third value refused, then inherited again. */
+        for (unsigned step = 0; step < 3; ++step)
+        {
+            litryn_editor_command c = {.sequence = sequence++,
+                                       .revision = litryn_editor_session_state(session).revision,
+                                       .kind = LITRYN_EDITOR_STYLE_COMPOSITION,
+                                       .composition_field = LITRYN_COMPOSITION_DIRECTION,
+                                       .composition_amount = step == 1 ? 3 : 2,
+                                       .composition_inherit = step == 2};
+            c.style = "basic";
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+            CHECK((receipt.status == LITRYN_OK && receipt.update.committed) == (step != 1));
+            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            CHECK(!!strstr(bytes, "direction:rtl") == (step < 2));
+            litryn_vector styled;
+            CHECK(proof_of(session, &styled));
+            CHECK(same_proof(&styled, &back) == (step == 2));
+            litryn_vector_destroy(&styled);
+        }
+        litryn_vector_destroy(&back);
+        litryn_vector_destroy(&turned);
+        litryn_vector_destroy(&plain);
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    session_native = saved;
+    puts("PASS direction sets Latin text right to left from Source, the paragraph controls and "
+         "Edit style, equal to cold");
+    return true;
+}
+
+/* `composer` is one composition field (LANGUAGE §6): a justified paragraph in a narrow measure
+ * breaks otherwise line by line. Source writes it on the document's style and takes it back; the
+ * paragraph controls' writer sets it on one paragraph and inherits it again; Edit style sets it
+ * on the style, refusing a third value. Each step equals a cold compile, with and without plan
+ * reuse and its verification. */
+static bool composer_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:justify)\n"
+        "\\document(style: basic)\n"
+        "\\paginate(t,width:2.5in,height:6in,margin:0.4in){Composition decides where lines "
+        "break; a paragraph-wide composer weighs every break together while a line composer "
+        "takes each line as it comes, so their results differ in narrow justified measures with "
+        "long words like incomprehensibility and characteristically.\n\nA second paragraph "
+        "follows.}\n";
+    const litryn_live_native_policy saved = session_native;
+    for (unsigned reuse = 0; reuse < 2; ++reuse)
+    {
+        session_native = saved;
+        session_native.reuse_plans = reuse;
+        session_native.verify_pages = reuse;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2297 + reuse,
+                                                      &policy, source, sizeof(source) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        litryn_vector plain;
+        CHECK(proof_of(session, &plain));
+        size_t sequence = 1;
+
+        static const struct
+        {
+            const char *from, *to;
+            bool same_as_plain;
+        } edits[] = {{"align:justify", "align:justify,composer:line", false},
+                     {"composer:line", "composer:paragraph", true},
+                     {",composer:paragraph", "", true}};
+
+        for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
+        {
+            size_t length = 0;
+            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            const char *found = strstr(bytes, edits[i].from);
+            CHECK(found);
+            const size_t at = (size_t)(found - bytes);
+            const litryn_editor_source_change change = {at, at + strlen(edits[i].from), edits[i].to,
+                                                        strlen(edits[i].to)};
+            litryn_editor_command edit = {.sequence = sequence++,
+                                          .revision = litryn_editor_session_state(session).revision,
+                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                          .changes = &change,
+                                          .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &edit, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+            litryn_vector after;
+            CHECK(proof_of(session, &after));
+            CHECK(same_proof(&after, &plain) == edits[i].same_as_plain);
+            litryn_vector_destroy(&after);
+        }
+        CHECK(bytes_are(session, source));
+        /* The paragraph controls' writer: a third value refused, then line by line. */
+        for (long value = 2; value >= 1; --value)
+        {
+            litryn_live_edit_target a, b;
+            CHECK(stop_target(session, 0, false, &a) && stop_target(session, 5, true, &b));
+            a.focus = b.anchor;
+            const litryn_editor_command c = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_PARAGRAPH_COMPOSITION,
+                                             .target = a,
+                                             .format_visual = true,
+                                             .composition_field = LITRYN_COMPOSITION_COMPOSER,
+                                             .composition_amount = value};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+            CHECK((receipt.status == LITRYN_OK && receipt.update.committed) == (value == 1));
+        }
+        size_t length = 0;
+        CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length),
+                     "composer:line){Composition"));
+        litryn_vector lined;
+        CHECK(proof_of(session, &lined));
+        CHECK(!same_proof(&lined, &plain));
+        {
+            litryn_live_edit_target a, b;
+            CHECK(stop_target(session, 0, false, &a) && stop_target(session, 5, true, &b));
+            a.focus = b.anchor;
+            const litryn_editor_command c = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_PARAGRAPH_COMPOSITION,
+                                             .target = a,
+                                             .format_visual = true,
+                                             .composition_field = LITRYN_COMPOSITION_COMPOSER,
+                                             .composition_inherit = true};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+        }
+        CHECK(!strstr((const char *)litryn_editor_session_bytes(session, &length), "composer:"));
+        litryn_vector back;
+        CHECK(proof_of(session, &back));
+        CHECK(same_proof(&back, &plain));
+        /* Edit style's composer: the style line by line, a third value refused, then inherited. */
+        for (unsigned step = 0; step < 3; ++step)
+        {
+            litryn_editor_command c = {.sequence = sequence++,
+                                       .revision = litryn_editor_session_state(session).revision,
+                                       .kind = LITRYN_EDITOR_STYLE_COMPOSITION,
+                                       .composition_field = LITRYN_COMPOSITION_COMPOSER,
+                                       .composition_amount = step == 1 ? 2 : 1,
+                                       .composition_inherit = step == 2};
+            c.style = "basic";
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+            CHECK((receipt.status == LITRYN_OK && receipt.update.committed) == (step != 1));
+            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            CHECK(!!strstr(bytes, "composer:line") == (step < 2));
+            litryn_vector styled;
+            CHECK(proof_of(session, &styled));
+            CHECK(same_proof(&styled, &back) == (step == 2));
+            litryn_vector_destroy(&styled);
+        }
+        litryn_vector_destroy(&back);
+        litryn_vector_destroy(&lined);
+        litryn_vector_destroy(&plain);
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    session_native = saved;
+    puts("PASS composer is a composition field: Source, the paragraph controls and Edit style set "
+         "it, equal to cold");
+    return true;
+}
+
+static bool nested_composition_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+        "\\document(style: basic)\n"
+        "\\paginate(t,width:3.2in,height:6in,margin:0.4in){Intro.\n\n"
+        "\\block(align:justify){Body text here.\n\n"
+        "\\heading(level: 2){Headings long enough to wrap in a narrow justified measure, as "
+        "headings sometimes are.}\n\n\\list{\\item{Listed.}}\n\n\\quote{Quoted.}\n\n"
+        "\\block(hyphenate:false){Inner.}\n\n\\table{\\row{\\cell{Cell.}}}}\n\nOutro.}\n";
+    const litryn_live_native_policy saved = session_native;
+    for (unsigned reuse = 0; reuse < 2; ++reuse)
+    {
+        session_native = saved;
+        session_native.reuse_plans = reuse;
+        session_native.verify_pages = reuse;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2311 + reuse,
+                                                      &policy, source, sizeof(source) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        litryn_vector plain;
+        CHECK(proof_of(session, &plain));
+        size_t sequence = 1;
+        /* Logical offsets: "Intro." 0, "Body text here." 7, the heading 23. */
+        const unsigned align = 1u << LITRYN_COMPOSITION_ALIGNMENT;
+        litryn_live_edit_target body, heading;
+        litryn_editor_composition_state state;
+        CHECK(stop_target(session, 8, false, &body) && stop_target(session, 24, false, &heading));
+        CHECK(litryn_editor_session_paragraph_settings(session, body, &state) == LITRYN_OK);
+        CHECK(state.spec.justify && (state.specified & align) &&
+              state.scopes[LITRYN_COMPOSITION_ALIGNMENT] == LITRYN_COMPOSITION_LOCAL_SCOPE);
+        CHECK(litryn_editor_session_paragraph_settings(session, heading, &state) == LITRYN_OK);
+        CHECK(state.spec.justify && !(state.specified & align) &&
+              state.scopes[LITRYN_COMPOSITION_ALIGNMENT] == LITRYN_COMPOSITION_ENCLOSING_SCOPE &&
+              state.spec.composer == LITRYN_COMPOSER_PARAGRAPH);
+        /* A list item, a quote and a nested block take the block's alignment too, the nested
+         * block its own hyphenation over it, and a table's cell as much (LANGUAGE §6 step 4).
+         * Logical offsets inside "Listed." 111, "Quoted." 120, "Inner." 126 and "Cell." 132. */
+        {
+            static const size_t at[] = {111, 120, 126};
+            for (size_t i = 0; i < 3; ++i)
+            {
+                litryn_live_edit_target nested;
+                CHECK(stop_target(session, at[i], false, &nested));
+                CHECK(litryn_editor_session_paragraph_settings(session, nested, &state) ==
+                      LITRYN_OK);
+                CHECK(state.spec.justify && state.scopes[LITRYN_COMPOSITION_ALIGNMENT] ==
+                                                LITRYN_COMPOSITION_ENCLOSING_SCOPE);
+                CHECK((i == 2) == (state.scopes[LITRYN_COMPOSITION_HYPHENATION] ==
+                                   LITRYN_COMPOSITION_LOCAL_SCOPE));
+            }
+            litryn_live_edit_target cell;
+            CHECK(stop_target(session, 132, false, &cell));
+            CHECK(litryn_editor_session_paragraph_settings(session, cell, &state) == LITRYN_OK);
+            CHECK(state.spec.justify && !(state.specified & align) &&
+                  state.scopes[LITRYN_COMPOSITION_ALIGNMENT] == LITRYN_COMPOSITION_ENCLOSING_SCOPE);
+        }
+        /* The block's composer, written in Source (the controls refuse a paragraph of a block
+         * holding several), reaches the heading. */
+        {
+            size_t length = 0;
+            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            const size_t at = (size_t)(strstr(bytes, "align:justify)") - bytes) + 13;
+            const litryn_editor_source_change change = {at, at, ",composer:line", 14};
+            const litryn_editor_command c = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                             .changes = &change,
+                                             .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+        }
+        size_t length = 0;
+        CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length),
+                     "\\block(align:justify,composer:line){Body"));
+        litryn_vector lined;
+        CHECK(proof_of(session, &lined));
+        CHECK(!same_proof(&lined, &plain));
+        CHECK(stop_target(session, 24, false, &heading));
+        CHECK(litryn_editor_session_paragraph_settings(session, heading, &state) == LITRYN_OK);
+        CHECK(state.spec.composer == LITRYN_COMPOSER_LINE &&
+              state.scopes[LITRYN_COMPOSITION_COMPOSER] == LITRYN_COMPOSITION_ENCLOSING_SCOPE);
+        /* The heading's own value over the block's, written in Source here (the paragraph
+         * controls write it too: heading_composition_editing). */
+        {
+            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            const size_t at = (size_t)(strstr(bytes, "level: 2)") - bytes) + 8;
+            const litryn_editor_source_change change = {at, at, ", composer: paragraph", 21};
+            const litryn_editor_command c = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                             .changes = &change,
+                                             .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+        }
+        CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length),
+                     "level: 2, composer: paragraph)"));
+        litryn_vector own;
+        CHECK(proof_of(session, &own));
+        CHECK(stop_target(session, 24, false, &heading));
+        CHECK(litryn_editor_session_paragraph_settings(session, heading, &state) == LITRYN_OK);
+        CHECK(state.spec.composer == LITRYN_COMPOSER_PARAGRAPH &&
+              state.scopes[LITRYN_COMPOSITION_COMPOSER] == LITRYN_COMPOSITION_LOCAL_SCOPE &&
+              state.scopes[LITRYN_COMPOSITION_ALIGNMENT] == LITRYN_COMPOSITION_ENCLOSING_SCOPE);
+        /* Undo twice: the bytes and pages as they were. */
+        litryn_live_report report;
+        CHECK(undo_step(session, sequence++, false, &report));
+        CHECK(undo_step(session, sequence++, false, &report));
+        CHECK(bytes_are(session, source));
+        litryn_vector back;
+        CHECK(proof_of(session, &back));
+        CHECK(same_proof(&back, &plain));
+        litryn_vector_destroy(&back);
+        litryn_vector_destroy(&own);
+        litryn_vector_destroy(&lined);
+        litryn_vector_destroy(&plain);
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    session_native = saved;
+    puts("PASS a nested heading, item, quote and block take their block's composition field by "
+         "field and a table's cell none: the supplier, the block's composer reaching the heading, "
+         "its own value over it and Undo, equal to cold");
+    return true;
+}
+
+/* A text owner's composition (LANGUAGE §6): the Story composer's command writes a field into
+ * the \block wrapping all of its text, wrapping the text in a new one when there is none, and a
+ * reset removes the field, and the wrapper with it once nothing else remains; a value the text
+ * already resolves changes nothing. The story's settings name the wrapper as each field's local
+ * supplier and equal what the paragraph controls read at the top of its text. A styled wrapper
+ * keeps its style; a frame's own text and an unknown story are refused. Each step equals a cold
+ * compile, with and without plan reuse and its verification; Undo restores the exact bytes. */
+static bool story_settings_match(litryn_editor_session *session, const char *story,
+                                 litryn_editor_composition_state *out)
+{
+    litryn_live_edit_target top;
+    litryn_editor_composition_state paragraph;
+    CHECK(litryn_editor_session_story_settings(
+              session, litryn_editor_session_state(session).revision, story, out) == LITRYN_OK);
+    CHECK(stop_target(session, 1, false, &top));
+    CHECK(litryn_editor_session_paragraph_settings(session, top, &paragraph) == LITRYN_OK);
+    CHECK(!memcmp(&out->spec, &paragraph.spec, sizeof(out->spec)) &&
+          !memcmp(out->scopes, paragraph.scopes, sizeof(out->scopes)));
+    return true;
+}
+
+static bool story_composition_step(litryn_editor_session *session, size_t sequence,
+                                   const char *story, litryn_composition_field field, long value,
+                                   bool inherit, bool commits, const char *holds)
+{
+    const litryn_editor_command c = {.sequence = sequence,
+                                     .revision = litryn_editor_session_state(session).revision,
+                                     .kind = LITRYN_EDITOR_STORY_COMPOSITION,
+                                     .text = story,
+                                     .length = strlen(story),
+                                     .composition_field = field,
+                                     .composition_amount = value,
+                                     .composition_inherit = inherit};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed == commits);
+    CHECK(!holds || session_holds(session, holds));
+    litryn_vector proof;
+    CHECK(proof_of(session, &proof)); /* Equal to cold. */
+    litryn_vector_destroy(&proof);
+    return true;
+}
+
+static bool story_style_step(litryn_editor_session *session, size_t sequence, const char *story,
+                             const char *style)
+{
+    litryn_editor_command c = {.sequence = sequence,
+                               .revision = litryn_editor_session_state(session).revision,
+                               .kind = LITRYN_EDITOR_STORY_STYLE,
+                               .text = story,
+                               .length = strlen(story)};
+    c.style = style;
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    return true;
+}
+
+static bool story_composition_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+        "\\style(body,leading:15pt)\n"
+        "\\document(style: basic)\n"
+        "\\page(p,width:4in,height:4in,bleed:0in){\n"
+        "  \\frame(f,x:0.5in,y:0.5in,width:3in,height:1.5in,inset:0in,gutter:0in,columns:1)\n"
+        "  \\frame(g,x:0.5in,y:2.2in,width:3in,height:1.5in,inset:0in,gutter:0in,columns:1)"
+        "{Own text.}\n"
+        "}\n"
+        "\\story(s,through:[f]){Composition decides where lines break in a narrow measure.\n\n"
+        "A second paragraph.}\n";
+    const litryn_live_native_policy saved = session_native;
+    for (unsigned reuse = 0; reuse < 2; ++reuse)
+    {
+        session_native = saved;
+        session_native.reuse_plans = reuse;
+        session_native.verify_pages = reuse;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2341 + reuse,
+                                                      &policy, source, sizeof(source) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        litryn_vector plain;
+        CHECK(proof_of(session, &plain));
+        size_t sequence = 1;
+        litryn_editor_composition_state state;
+        const unsigned composer = 1u << LITRYN_COMPOSITION_COMPOSER;
+        CHECK(story_settings_match(session, "s", &state));
+        CHECK(state.spec.composer == LITRYN_COMPOSER_PARAGRAPH && !state.specified &&
+              state.scopes[LITRYN_COMPOSITION_COMPOSER] != LITRYN_COMPOSITION_LOCAL_SCOPE);
+        /* The composer it resolves already, and a reset of a field nothing sets: no change. */
+        CHECK(story_composition_step(session, sequence++, "s", LITRYN_COMPOSITION_COMPOSER,
+                                     LITRYN_COMPOSER_PARAGRAPH, false, false, NULL));
+        CHECK(story_composition_step(session, sequence++, "s", LITRYN_COMPOSITION_ALIGNMENT, 0,
+                                     true, false, NULL));
+        CHECK(bytes_are(session, source));
+        /* Line by line: a new wrapper; then justified beside it. */
+        CHECK(story_composition_step(session, sequence++, "s", LITRYN_COMPOSITION_COMPOSER,
+                                     LITRYN_COMPOSER_LINE, false, true,
+                                     "{\\block(composer:line){Composition decides"));
+        CHECK(story_settings_match(session, "s", &state));
+        CHECK(state.spec.composer == LITRYN_COMPOSER_LINE && state.specified == composer);
+        CHECK(story_composition_step(session, sequence++, "s", LITRYN_COMPOSITION_ALIGNMENT, 1,
+                                     false, true,
+                                     "{\\block(align:justify,composer:line){Composition"));
+        CHECK(story_settings_match(session, "s", &state));
+        CHECK(state.spec.justify &&
+              state.specified == (composer | 1u << LITRYN_COMPOSITION_ALIGNMENT));
+        /* Each reset in turn; the last takes the wrapper. */
+        CHECK(story_composition_step(session, sequence++, "s", LITRYN_COMPOSITION_COMPOSER, 0, true,
+                                     true, "{\\block(align:justify){Composition"));
+        CHECK(story_composition_step(session, sequence++, "s", LITRYN_COMPOSITION_ALIGNMENT, 0,
+                                     true, true, NULL));
+        CHECK(bytes_are(session, source));
+        litryn_vector back;
+        CHECK(proof_of(session, &back));
+        CHECK(same_proof(&back, &plain));
+        litryn_vector_destroy(&back);
+        /* A story's `text-style:` stays when a composer comes and goes round its text. */
+        CHECK(story_style_step(session, sequence++, "s", "body"));
+        CHECK(
+            story_composition_step(session, sequence++, "s", LITRYN_COMPOSITION_COMPOSER,
+                                   LITRYN_COMPOSER_LINE, false, true,
+                                   "\\story(s,text-style:body,through:[f]){\\block(composer:line){"
+                                   "Composition"));
+        CHECK(story_settings_match(session, "s", &state));
+        CHECK(state.style && state.specified == composer);
+        CHECK(story_composition_step(session, sequence++, "s", LITRYN_COMPOSITION_COMPOSER, 0, true,
+                                     true, "\\story(s,text-style:body,through:[f]){Composition"));
+        /* A frame's own text and an unknown story are refused. */
+        for (unsigned i = 0; i < 2; ++i)
+        {
+            const char *story = i ? "missing" : "@g";
+            const litryn_editor_command c = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_STORY_COMPOSITION,
+                                             .text = story,
+                                             .length = strlen(story),
+                                             .composition_field = LITRYN_COMPOSITION_COMPOSER,
+                                             .composition_amount = LITRYN_COMPOSER_LINE};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_ERROR_INVALID_ARGUMENT && !receipt.update.committed);
+            CHECK(litryn_editor_session_story_settings(
+                      session, litryn_editor_session_state(session).revision, story, &state) ==
+                  LITRYN_ERROR_INVALID_ARGUMENT);
+        }
+        /* Undo every committed step: the exact bytes. */
+        litryn_live_report report;
+        for (unsigned i = 0; i < 7; ++i)
+        {
+            CHECK(undo_step(session, sequence++, false, &report));
+        }
+        CHECK(bytes_are(session, source));
+        litryn_vector_destroy(&plain);
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    session_native = saved;
+    puts("PASS a story's composition: written into its text's wrapper or a new one, reset with the "
+         "wrapper going last, its settings equal to its first paragraph's, a styled wrapper kept, "
+         "a frame's own text refused, equal to cold; Undo exact");
+    return true;
+}
+
+/* A paragraph inside a Lua-made block (doc.block around forwarded authored text, LANGUAGE §6):
+ * its settings are the block's composition as typography made it, supplied by an enclosing scope
+ * with no source to edit (Reset stays off); the paragraph controls refuse it, changing nothing (its
+ * text has no paragraph scope of its own to write); the story's composition, written into its
+ * text's wrapper, reaches the paragraphs around it while the block's own fields win inside it.
+ * Each step equals a cold trusted compile, with and without plan reuse and its verification;
+ * Undo restores the exact bytes. */
+static bool lua_block_composition_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+        "\\document(style: basic)\n"
+        "\\command(lined, takes: inline, returns: blocks){ return doc.block({composer='line', "
+        "align='justify', body=doc.forward(body)}) }\n"
+        "\\paginate(t,width:3.2in,height:6in,margin:0.4in){Intro.\n\n"
+        "\\lined{Forwarded text long enough to wrap in a narrow justified measure, as some "
+        "are.}\n\nOutro.}\n";
+    const litryn_live_native_policy saved = session_native;
+    for (unsigned reuse = 0; reuse < 2; ++reuse)
+    {
+        session_native = saved;
+        session_native.reuse_plans = reuse;
+        session_native.verify_pages = reuse;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2331 + reuse,
+                                                      &policy, source, sizeof(source) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        size_t sequence = 1;
+        litryn_editor_receipt receipt;
+        {
+            const litryn_editor_command c = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_TRUST};
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && litryn_editor_session_trusted(session));
+        }
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK);
+        CHECK(same_as_cold(session, true, &report));
+        /* Logical offsets: "Intro." 0 to 6, the forwarded text 6 to 84, "Outro." 84 to 90. */
+        const unsigned own =
+            (1u << LITRYN_COMPOSITION_COMPOSER) | (1u << LITRYN_COMPOSITION_ALIGNMENT);
+        litryn_live_edit_target intro, inner, outro;
+        litryn_editor_composition_state state;
+        CHECK(stop_target(session, 1, false, &intro) && stop_target(session, 20, false, &inner) &&
+              stop_target(session, 86, false, &outro));
+        CHECK(litryn_editor_session_paragraph_settings(session, inner, &state) == LITRYN_OK);
+        CHECK(state.spec.composer == LITRYN_COMPOSER_LINE && state.spec.justify &&
+              !(state.specified & own) &&
+              state.scopes[LITRYN_COMPOSITION_COMPOSER] == LITRYN_COMPOSITION_ENCLOSING_SCOPE &&
+              state.scopes[LITRYN_COMPOSITION_ALIGNMENT] == LITRYN_COMPOSITION_ENCLOSING_SCOPE &&
+              state.scopes[LITRYN_COMPOSITION_HYPHENATION] == LITRYN_COMPOSITION_ENGINE_SCOPE);
+        for (unsigned i = 0; i < 2; ++i)
+        {
+            CHECK(litryn_editor_session_paragraph_settings(session, i ? outro : intro, &state) ==
+                  LITRYN_OK);
+            CHECK(state.spec.composer == LITRYN_COMPOSER_PARAGRAPH && !state.spec.justify &&
+                  state.scopes[LITRYN_COMPOSITION_COMPOSER] == LITRYN_COMPOSITION_ENGINE_SCOPE);
+        }
+        /* The paragraph controls on the forwarded text refuse; nothing changes. */
+        {
+            litryn_live_edit_target b;
+            CHECK(stop_target(session, 30, true, &b));
+            litryn_live_edit_target range = inner;
+            range.focus = b.anchor;
+            for (unsigned field = 0; field < 2; ++field)
+            {
+                const litryn_editor_command c = {
+                    .sequence = sequence++,
+                    .revision = litryn_editor_session_state(session).revision,
+                    .kind = LITRYN_EDITOR_PARAGRAPH_COMPOSITION,
+                    .target = range,
+                    .format_visual = true,
+                    .composition_field =
+                        field ? LITRYN_COMPOSITION_ALIGNMENT : LITRYN_COMPOSITION_COMPOSER,
+                    .composition_amount = field ? 2 /* center */ : LITRYN_COMPOSER_PARAGRAPH};
+                CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                      receipt.status != LITRYN_OK && !receipt.update.committed);
+                CHECK(bytes_are(session, source));
+            }
+        }
+        /* The story's alignment, centred, wraps its text: the paragraphs around the block take
+         * it, the forwarded one keeps the block's justification and composer. */
+        {
+            const litryn_editor_command c = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_STORY_COMPOSITION,
+                                             .text = "t",
+                                             .length = 1,
+                                             .composition_field = LITRYN_COMPOSITION_ALIGNMENT,
+                                             .composition_amount = 2};
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+            size_t length = 0;
+            CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length),
+                         "margin:0.4in){\\block(align:center){Intro."));
+        }
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK);
+        CHECK(same_as_cold(session, true, &report));
+        CHECK(stop_target(session, 1, false, &intro) && stop_target(session, 20, false, &inner));
+        CHECK(litryn_editor_session_paragraph_settings(session, intro, &state) == LITRYN_OK);
+        /* The wrapper is the intro's own paragraph scope, the block's enclosing one. */
+        CHECK(litryn_composition_value(&state.spec, LITRYN_COMPOSITION_ALIGNMENT) == 2 &&
+              state.scopes[LITRYN_COMPOSITION_ALIGNMENT] == LITRYN_COMPOSITION_LOCAL_SCOPE);
+        CHECK(litryn_editor_session_paragraph_settings(session, inner, &state) == LITRYN_OK);
+        CHECK(state.spec.justify && state.spec.composer == LITRYN_COMPOSER_LINE &&
+              state.scopes[LITRYN_COMPOSITION_ALIGNMENT] == LITRYN_COMPOSITION_ENCLOSING_SCOPE);
+        {
+            const litryn_editor_command c = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_UNDO};
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+        }
+        CHECK(bytes_are(session, source));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK);
+        CHECK(same_as_cold(session, true, &report));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    session_native = saved;
+    puts("PASS a paragraph in a Lua-made block: its settings the block's composition from an "
+         "enclosing scope, the paragraph controls refused, the story's composition around it, "
+         "equal to cold; Undo exact");
+    return true;
+}
+
+/* A styled Lua-made block (doc.block({style=…, composer=…}) around forwarded text): a paragraph
+ * forwarded into it reads its style's fields from that style, revealable at the paragraph style
+ * scope, and only the script's own field from an enclosing scope with no source. Each read
+ * equals a cold trusted compile, with and without plan reuse and its verification. */
+static bool lua_styled_block_composition_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+        "\\style(lead,hyphenate:false)\n"
+        "\\document(style: basic)\n"
+        "\\command(framed, takes: inline, returns: blocks){ return doc.block({style='lead', "
+        "composer='line', body=doc.forward(body)}) }\n"
+        "\\paginate(t,width:3.2in,height:6in,margin:0.4in){Intro.\n\n"
+        "\\framed{Plain forwarded text.}\n\nOutro.}\n";
+    const litryn_live_native_policy saved = session_native;
+    for (unsigned reuse = 0; reuse < 2; ++reuse)
+    {
+        session_native = saved;
+        session_native.reuse_plans = reuse;
+        session_native.verify_pages = reuse;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2341 + reuse,
+                                                      &policy, source, sizeof(source) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        litryn_editor_receipt receipt;
+        {
+            const litryn_editor_command c = {.sequence = 1,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_TRUST};
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && litryn_editor_session_trusted(session));
+        }
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK);
+        CHECK(same_as_cold(session, true, &report));
+        /* Logical offsets: "Intro." 0 to 6, the framed text 6 to 27, "Outro." 27 to 33. */
+        litryn_live_edit_target plain, outro;
+        litryn_editor_composition_state state;
+        CHECK(stop_target(session, 15, false, &plain) && stop_target(session, 30, false, &outro));
+        const size_t lead_at = (size_t)(strstr(source, "hyphenate:false") - source);
+        const unsigned hyphenation = 1u << LITRYN_COMPOSITION_HYPHENATION;
+        CHECK(litryn_editor_session_paragraph_settings(session, plain, &state) == LITRYN_OK);
+        CHECK(state.spec.composer == LITRYN_COMPOSER_LINE && !state.spec.hyphenation &&
+              state.scopes[LITRYN_COMPOSITION_COMPOSER] == LITRYN_COMPOSITION_ENCLOSING_SCOPE &&
+              !(state.revealable & (1u << LITRYN_COMPOSITION_COMPOSER)) &&
+              state.scopes[LITRYN_COMPOSITION_HYPHENATION] == LITRYN_COMPOSITION_PARAGRAPH_SCOPE &&
+              (state.revealable & hyphenation) &&
+              state.from[LITRYN_COMPOSITION_HYPHENATION] == lead_at + strlen("hyphenate:") &&
+              state.to[LITRYN_COMPOSITION_HYPHENATION] == lead_at + strlen("hyphenate:false"));
+        CHECK(litryn_editor_session_paragraph_settings(session, outro, &state) == LITRYN_OK);
+        CHECK(state.spec.composer == LITRYN_COMPOSER_PARAGRAPH &&
+              state.scopes[LITRYN_COMPOSITION_HYPHENATION] == LITRYN_COMPOSITION_ENGINE_SCOPE &&
+              state.scopes[LITRYN_COMPOSITION_COMPOSER] == LITRYN_COMPOSITION_ENGINE_SCOPE);
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    session_native = saved;
+    puts("PASS a styled Lua-made block: its style's fields revealable from that style, its own "
+         "enclosing with no source; equal to cold");
+    return true;
+}
+
+/* Scopes written inside a Lua-made block (LANGUAGE §9, `takes: blocks`: the body is block
+ * text): a heading and a \block forwarded into doc.block read the made block's composition from
+ * an enclosing scope with no source, the nested block's own option locally; the paragraph controls
+ * write a field among the heading's and the block's own options in the forwarded body, its
+ * setting then local, while the plain forwarded paragraph, with no scope of its own, refuses.
+ * Each step equals a cold trusted compile, with and without plan reuse and its verification; Undo
+ * restores the exact bytes. */
+static bool lua_block_nested_scope_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n"
+        "\\document(style: basic)\n"
+        "\\command(boxed, takes: blocks, returns: blocks){ return doc.block({composer='line', "
+        "align='justify', body=doc.forward(body)}) }\n"
+        "\\paginate(t,width:3.2in,height:6in,margin:0.4in){Intro.\n\n"
+        "\\boxed{Plain.\n\n\\heading(level: 2){Head}\n\n\\block(align: start){Nested.}}\n\n"
+        "Outro.}\n";
+    const litryn_live_native_policy saved = session_native;
+    for (unsigned reuse = 0; reuse < 2; ++reuse)
+    {
+        session_native = saved;
+        session_native.reuse_plans = reuse;
+        session_native.verify_pages = reuse;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2351 + reuse,
+                                                      &policy, source, sizeof(source) - 1, NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        size_t sequence = 1;
+        litryn_editor_receipt receipt;
+        {
+            const litryn_editor_command c = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_TRUST};
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && litryn_editor_session_trusted(session));
+        }
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK);
+        CHECK(same_as_cold(session, true, &report));
+
+        /* Logical offsets: "Intro." 0 to 6, "Plain." 6 to 12, "Head" 12 to 16, "Nested." 16 to
+         * 23, "Outro." 23 to 29. */
+        enum
+        {
+            PLAIN = 8,
+            HEAD = 13,
+            NESTED = 18
+        };
+
+        litryn_live_edit_target at;
+        litryn_editor_composition_state state;
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            const size_t where = i == 0 ? PLAIN : i == 1 ? HEAD : NESTED;
+            CHECK(stop_target(session, where, false, &at));
+            CHECK(litryn_editor_session_paragraph_settings(session, at, &state) == LITRYN_OK);
+            CHECK(state.spec.composer == LITRYN_COMPOSER_LINE &&
+                  state.scopes[LITRYN_COMPOSITION_COMPOSER] == LITRYN_COMPOSITION_ENCLOSING_SCOPE &&
+                  !(state.revealable & (1u << LITRYN_COMPOSITION_COMPOSER)));
+            CHECK(i == 2 ? !state.spec.justify && state.scopes[LITRYN_COMPOSITION_ALIGNMENT] ==
+                                                      LITRYN_COMPOSITION_LOCAL_SCOPE
+                         : state.spec.justify && state.scopes[LITRYN_COMPOSITION_ALIGNMENT] ==
+                                                     LITRYN_COMPOSITION_ENCLOSING_SCOPE);
+        }
+        /* The controls on the heading, then on the nested block, then on the plain paragraph. */
+        static const char *const written[] = {
+            "\\boxed{Plain.\n\n\\heading(composer: paragraph, level: 2){Head}\n\n"
+            "\\block(align: start){Nested.}}",
+            "\\boxed{Plain.\n\n\\heading(composer: paragraph, level: 2){Head}\n\n"
+            "\\block(composer: paragraph, align: start){Nested.}}"};
+        for (unsigned i = 0; i < 3; ++i)
+        {
+            const size_t where = i == 0 ? HEAD : i == 1 ? NESTED : PLAIN;
+            CHECK(stop_target(session, where, false, &at));
+            const litryn_editor_command c = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_PARAGRAPH_COMPOSITION,
+                                             .target = at,
+                                             .format_visual = true,
+                                             .composition_field = LITRYN_COMPOSITION_COMPOSER,
+                                             .composition_amount = LITRYN_COMPOSER_PARAGRAPH};
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+            size_t length = 0;
+            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+            if (i == 2)
+            {
+                CHECK(receipt.status != LITRYN_OK && !receipt.update.committed &&
+                      strstr(bytes, written[1]));
+                continue;
+            }
+            if (receipt.status != LITRYN_OK || !strstr(bytes, written[i]))
+            {
+                fprintf(stderr, "lua block step %u: status %d reason %d\n%s\n", i,
+                        (int)receipt.status, (int)receipt.format.reason, bytes);
+            }
+            CHECK(receipt.status == LITRYN_OK && receipt.update.committed &&
+                  strstr(bytes, written[i]));
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK);
+            CHECK(same_as_cold(session, true, &report));
+            CHECK(stop_target(session, where, false, &at));
+            CHECK(litryn_editor_session_paragraph_settings(session, at, &state) == LITRYN_OK);
+            CHECK(state.spec.composer == LITRYN_COMPOSER_PARAGRAPH &&
+                  state.scopes[LITRYN_COMPOSITION_COMPOSER] == LITRYN_COMPOSITION_LOCAL_SCOPE &&
+                  state.spec.justify == (i == 0));
+        }
+        for (unsigned i = 0; i < 2; ++i)
+        {
+            const litryn_editor_command c = {.sequence = sequence++,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_UNDO};
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK && receipt.update.committed);
+        }
+        CHECK(bytes_are(session, source));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK);
+        CHECK(same_as_cold(session, true, &report));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    session_native = saved;
+    puts("PASS a heading and a block written in a Lua-made block: the made block's composition "
+         "from an enclosing scope, the controls writing their own options, the plain forwarded "
+         "paragraph refused; equal to cold; Undo exact");
+    return true;
+}
+
+/* Tab stops are part of what a kept paragraph keeps (LANGUAGE §4): a Source edit to a stop's
+ * leader alone, or to its position alone (the last by a hundredth of an inch), leaves the
+ * paragraph's text as it was, yet its tab takes the new leader and stop, as composing the same
+ * bytes cold does, with plans and display pages reused. */
+static bool tab_leader_editing(void)
+{
+#define TL_HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:start)\n" \
+    "\\document(style: basic)\n" \
+    "\\style(tabbed,tab-stops:[(at:2.5in,align:end,leader:\".\")])\n" \
+    "\\page(p,width:4in,height:3in,bleed:0in){\n" \
+    "  \\frame(f,x:0.5in,y:0.5in,width:3in,height:2in,inset:0in,gutter:0in,columns:1)\n" \
+    "}\n"
+    static const char source[] =
+        TL_HEAD "\\story(s,through:[f]){\\block(tabbed){Boat hire\\tab 12.00\n\nMap\\tab 4.50}}\n";
+    litryn_live_native_policy native = session_native;
+    native.reuse_plans = true;
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.native = &native;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1937, &policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+
+    /* The leader, then the stop's position, each replaced in place. */
+    static const struct
+    {
+        const char *from, *to;
+    } edits[] = {
+        {"leader:\".\"", "leader:\"_ \""}, {"at:2.5in", "at:2in"}, {"at:2in", "at:2.01in"}};
+
+    for (size_t i = 0; i < sizeof(edits) / sizeof(edits[0]); ++i)
+    {
+        size_t length = 0;
+        const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        const char *found = strstr(bytes, edits[i].from);
+        CHECK(found);
+        const size_t at = (size_t)(found - bytes);
+        const litryn_editor_source_change change = {at, at + strlen(edits[i].from), edits[i].to,
+                                                    strlen(edits[i].to)};
+        litryn_editor_command edit = {.sequence = i + 1,
+                                      .revision = litryn_editor_session_state(session).revision,
+                                      .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                      .changes = &change,
+                                      .count = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &edit, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+    }
+    CHECK(session_holds(session, "(at:2.01in,align:end,leader:\"_ \")"));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+#undef TL_HEAD
+    puts("PASS a Source edit to a tab stop's leader or position alone equals a cold compile");
+    return true;
+}
+
+/* The stop at logical `at` on its `after` side: its x and line. */
+static bool stop_place(litryn_editor_session *session, size_t at, bool after, litryn_i64 *x,
+                       size_t *line)
+{
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    for (size_t i = 0; i < geometry.count * 2; ++i)
+    {
+        litryn_native_edit_stop stop;
+        if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) ==
+                LITRYN_OK &&
+            stop.logical == at && stop.after == after)
+        {
+            *x = stop.x;
+            *line = stop.line;
+            return true;
+        }
+    }
+    CHECK(false);
+    return false;
+}
+
+/* The leftmost stop's x on a line of the first page's geometry; false when it has none. */
+static bool line_start_x(litryn_editor_session *session, size_t line, litryn_i64 *x)
+{
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    bool found = false;
+    for (size_t i = 0; i < geometry.count * 2; ++i)
+    {
+        litryn_native_edit_stop stop;
+        if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) ==
+                LITRYN_OK &&
+            stop.line == line && (!found || stop.x < *x))
+        {
+            *x = stop.x;
+            found = true;
+        }
+    }
+    return found;
+}
+
+/* First and end indents (LANGUAGE §4) through the editor: the Styles writers set each indent,
+ * a first-line one negative too, compose, and undo exactly; a first indent more negative than the
+ * start indent writes but is a problem where the paragraph stands, its block standing as its
+ * bytes (LANGUAGE "Problems and their stand-ins"), and an end indent below zero
+ * never writes. The caret's stops follow the indented first line and the hanging one, and typing
+ * on the first line or a Source edit of an indent equals a cold compile, plans reused. */
+static bool indent_editing(void)
+{
+    static const char flat[] = "\\style(body)\n"
+                               "\\paginate(s){\\block(body){A paragraph of text.}}\n";
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1938, &policy, flat,
+                                                  sizeof(flat) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK);
+
+    static const struct
+    {
+        litryn_publishing_paragraph_field field;
+        litryn_quantity_length value;
+        const char *after;
+        bool composes;
+        /* Worked out, not typed: written in points. */
+    } writes[] = {
+        {LITRYN_PUBLISHING_START_INDENT,
+         {{1, 2, false}, {0, 1, false}},
+         "\\style(body,start-indent:36pt)",
+         true},
+        {LITRYN_PUBLISHING_FIRST_INDENT,
+         {{1, 6, true}, {0, 1, false}},
+         "\\style(body,first-indent:-12pt,start-indent:36pt)",
+         true},
+        {LITRYN_PUBLISHING_END_INDENT,
+         {{1, 8, false}, {0, 1, false}},
+         "\\style(body,end-indent:9pt,first-indent:-12pt,",
+         true},
+        {LITRYN_PUBLISHING_FIRST_INDENT,
+         {{1, 1, true}, {0, 1, false}},
+         "\\style(body,end-indent:9pt,first-indent:-72pt,",
+         false},
+    };
+
+    const size_t count = sizeof(writes) / sizeof(*writes);
+    for (size_t i = 0; i < count; ++i)
+    {
+        litryn_editor_command c = {.kind = LITRYN_EDITOR_STYLE_PARAGRAPH,
+                                   .sequence = i + 1,
+                                   .revision = i + 1,
+                                   .text = "body",
+                                   .length = 4,
+                                   .paragraph_field = writes[i].field,
+                                   .paragraph_length = writes[i].value};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        if (!session_holds(session, writes[i].after))
+        {
+            size_t length = 0;
+            const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+            fprintf(stderr, "indent writer %zu: %.*s\n", i, (int)length, (const char *)bytes);
+        }
+        CHECK(session_holds(session, writes[i].after));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        litryn_editor_problem listed[4];
+        const size_t problems = litryn_editor_session_problems_from(session, &report, 0, listed, 4);
+        CHECK(writes[i].composes
+                  ? !problems
+                  : problems == 1 && listed[0].code < LITRYN_PUBLISHING_WARNING_BASE);
+    }
+    /* Below zero, an end indent never writes. */
+    litryn_editor_command negative = {.kind = LITRYN_EDITOR_STYLE_PARAGRAPH,
+                                      .sequence = count + 1,
+                                      .revision = count + 1,
+                                      .text = "body",
+                                      .length = 4,
+                                      .paragraph_field = LITRYN_PUBLISHING_END_INDENT,
+                                      .paragraph_length = {{1, 8, true}, {0, 1, false}}};
+    litryn_editor_receipt refused;
+    CHECK(litryn_editor_session_execute(session, &negative, &refused) == LITRYN_OK &&
+          refused.status != LITRYN_OK && !refused.update.committed);
+    for (size_t i = 0; i < count; ++i)
+    {
+        litryn_editor_command undo = {
+            .sequence = count + 2 + i, .revision = count + 1 + i, .kind = LITRYN_EDITOR_UNDO};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &undo, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+    }
+    CHECK(bytes_are(session, flat));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+
+#define IN_HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:start)\n" \
+    "\\document(style: basic)\n" \
+    "\\style(book,first-indent:0.25in)\n" \
+    "\\style(hang,start-indent:0.5in,first-indent:-0.5in,end-indent:0.25in)\n" \
+    "\\page(p,width:5in,height:4in,bleed:0in){\n" \
+    "  \\frame(f,x:0.5in,y:0.5in,width:3in,height:3in,inset:0in,gutter:0in,columns:1)\n" \
+    "}\n\\story(s,through:[f]){"
+#define IN_WORDS "the mist lifts off the water and the river shows its length from the weir"
+    static const char source[] = IN_HEAD "\\block(book){Once " IN_WORDS ".}\n\n"
+                                         "\\block(hang){Then " IN_WORDS ".}}\n";
+    litryn_live_native_policy native = session_native;
+    native.reuse_plans = true;
+    policy = session_policy();
+    policy.native = &native;
+    policy.editable = true;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1938, &policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    /* The book paragraph's first line starts a quarter inch in, its second at the edge; the
+     * hanging paragraph's first line at the edge, its second half an inch in. */
+    const litryn_i64 inch = LITRYN_LAYOUT_ONE_INCH;
+    litryn_i64 x0, x1, first, x2, x3;
+    size_t line0;
+    CHECK(stop_place(session, 0, false, &first, &line0) && line_start_x(session, line0, &x0) &&
+          first == x0 && line_start_x(session, line0 + 1, &x1) && x0 - x1 == inch / 4);
+    /* The first line after line 0 not at the edge is the hanging paragraph's second. */
+    size_t k = line0 + 1;
+    while (line_start_x(session, k, &x3) && x3 == x1)
+        ++k;
+    CHECK(k > line0 + 2 && line_start_x(session, k, &x3) && x3 - x1 == inch / 2 &&
+          line_start_x(session, k - 1, &x2) && x2 == x1);
+    size_t length = 0;
+    const char *bytes = NULL;
+    /* Typing on the indented first line, then Source edits of the indents. */
+    CHECK(type_at(session, 1, 0, "n", 1));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+
+    static const struct
+    {
+        const char *from, *to;
+    } edits[] = {{"book,first-indent:0.25in", "book,first-indent:0.5in"},
+                 {"end-indent:0.25in", "end-indent:1in"},
+                 {"first-indent:-0.5in", "first-indent:-0.25in"}};
+
+    for (size_t i = 0; i < sizeof(edits) / sizeof(edits[0]); ++i)
+    {
+        bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        const char *found = strstr(bytes, edits[i].from);
+        CHECK(found);
+        const size_t at = (size_t)(found - bytes);
+        const litryn_editor_source_change change = {at, at + strlen(edits[i].from), edits[i].to,
+                                                    strlen(edits[i].to)};
+        litryn_editor_command edit = {.sequence = 10 + i,
+                                      .revision = litryn_editor_session_state(session).revision,
+                                      .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                      .changes = &change,
+                                      .count = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &edit, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+    }
+    CHECK(stop_place(session, 0, false, &first, &line0) && line_start_x(session, line0 + 1, &x1) &&
+          first - x1 == inch / 2);
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+#undef IN_HEAD
+#undef IN_WORDS
+    puts("PASS indents in the editor: writers for each indent compose and undo, a first line past "
+         "the start edge refused, stops follow indented and hanging lines, edits equal cold");
+    return true;
+}
+
+/* A drop cap's letters are ordinary text (LANGUAGE §4): the caret stops before and after the
+ * cap stand at its edges, typing before it makes the typed letter the cap, deleting the cap makes
+ * the next letter the cap, and a Source edit to the cap's lines or to the leading that sizes it
+ * recomposes, as does a paragraph written before it, which moves it; each result equals composing
+ * the same bytes cold, with plans reused. */
+static bool drop_cap_editing(void)
+{
+#define DC_HEAD(leading) \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt" leading ",align:start)\n" \
+    "\\document(style: basic)\n" \
+    "\\style(open,drop-cap:3)\n" \
+    "\\page(p,width:5in,height:4in,bleed:0in){\n" \
+    "  \\frame(f,x:0.5in,y:0.5in,width:3in,height:3in,inset:0in,gutter:0in,columns:1)\n" \
+    "}\n\\story(s,through:[f]){\\block(open){"
+#define DC_TEXT \
+    "nce the mist lifts off the water the river shows its length from the weir.}\n\nAfter.}\n"
+    static const char source[] = DC_HEAD("") "O" DC_TEXT;
+    litryn_live_native_policy native = session_native;
+    native.reuse_plans = true;
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.native = &native;
+    policy.editable = true;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1938, &policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    /* The cap's stops on the first line, at its edges: far wider apart than a letter's. */
+    litryn_i64 before, after, next;
+    size_t line0, line1, line2;
+    CHECK(stop_place(session, 0, false, &before, &line0) &&
+          stop_place(session, 1, true, &after, &line1) &&
+          stop_place(session, 2, true, &next, &line2));
+    CHECK(line0 == line1 && line1 == line2 && after - before > 3 * (next - after));
+    /* Typed before the cap, the new letter is the cap. */
+    CHECK(type_at(session, 0, 0, "W", 1));
+    CHECK(bytes_are(session, DC_HEAD("") "WO" DC_TEXT));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    /* Backspace after it removes it: the O is the cap again; then the O itself. */
+    CHECK(delete_adjacent(session, 1, true, false, 0, false, 2));
+    CHECK(bytes_are(session, DC_HEAD("") "O" DC_TEXT));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    CHECK(delete_adjacent(session, 1, true, false, 0, false, 3));
+    CHECK(bytes_are(session, DC_HEAD("") DC_TEXT));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+
+    /* Source edits: the cap's lines, its letters, then the leading its size follows. */
+    static const struct
+    {
+        const char *from, *to;
+    } edits[] = {{"drop-cap:3", "drop-cap:2"},
+                 {"drop-cap:2", "drop-cap:2,drop-cap-letters:3"},
+                 {"font-size:12pt", "font-size:12pt,leading:18pt"},
+                 {"through:[f]){", "through:[f]){A paragraph before it moves it down.\n\n"}};
+
+    for (size_t i = 0; i < sizeof(edits) / sizeof(edits[0]); ++i)
+    {
+        size_t length = 0;
+        const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        const char *found = strstr(bytes, edits[i].from);
+        CHECK(found);
+        const size_t at = (size_t)(found - bytes);
+        const litryn_editor_source_change change = {at, at + strlen(edits[i].from), edits[i].to,
+                                                    strlen(edits[i].to)};
+        litryn_editor_command edit = {.sequence = 4 + i,
+                                      .revision = litryn_editor_session_state(session).revision,
+                                      .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                      .changes = &change,
+                                      .count = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &edit, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+    }
+    CHECK(session_holds(session, "drop-cap:2,drop-cap-letters:3") &&
+          session_holds(session, "leading:18pt"));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+#undef DC_HEAD
+#undef DC_TEXT
+    puts("PASS drop caps: stops at the cap's edges; typing before it or deleting it makes another "
+         "letter the cap; Source edits to its lines, letters or leading equal a cold compile");
+    return true;
+}
+
+/* An authored soft hyphen, `\-` or a raw U+00AD, with its break taken (the line ends in a hyphen
+ * that is not in the source) or not (it shows nothing). Either way it has no stops of its own: the
+ * caret stands after the `e` before it and before the `h` after it, and nowhere inside. It bridges
+ * a range like a suppressed space, so Backspace after it and Delete before it remove it whole, a
+ * selection across it replaces it with its neighbours, typing after it keeps it, and a Source edit
+ * that adds it breaks the word there again; each result equals composing the same bytes cold. */
+static bool discretionary_hyphen_editing(void)
+{
+#define DH_HEAD(width) \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:start)\n" \
+    "\\document(style: basic)\n" \
+    "\\page(p,width:3in,height:3in,bleed:0in){\n" \
+    "  \\frame(f,x:0.5in,y:0.5in,width:" width ",height:2in,inset:0in,gutter:0in,columns:1)\n" \
+    "}\n\\story(s,through:[f]){Long words: incompre"
+#define DH_TAIL "}\n"
+    /* "Long words: incompre" is 20 logical bytes, the soft hyphen 2 more (U+00AD either way). */
+    static const char *const heads[] = {DH_HEAD("1.6in"), DH_HEAD("2.9in")};
+    static const char *const marks[] = {"\\-", "\302\255"};
+    char source[512], expected[512];
+    for (size_t variant = 0; variant < 4; ++variant)
+    {
+        const char *head = heads[variant / 2];
+        const char *mark = marks[variant % 2];
+        snprintf(source, sizeof(source), "%s%shensibilities" DH_TAIL, head, mark);
+        for (int step = 0; step < 4; ++step)
+        {
+            test_allocator_state memory = {0};
+            litryn_live_policy policy = session_policy();
+            policy.editable = true;
+            litryn_editor_session *session;
+            CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1936,
+                                                          &policy, source, strlen(source), NULL, 0,
+                                                          NULL, &session) == LITRYN_OK);
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY);
+            CHECK(equals_cold(session, &report));
+            {
+                /* After `e` (20) and before `h` (22); none inside the soft hyphen. Taken, they
+                 * stand on two lines; untaken, at one x. */
+                litryn_live_snapshot snap;
+                litryn_native_edit_view geometry;
+                CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+                      litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+                bool after_e = false, before_h = false;
+                litryn_native_edit_stop sides[2];
+                for (size_t i = 0; i < geometry.count * 2; ++i)
+                {
+                    litryn_native_edit_stop stop;
+                    if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i,
+                                                    &stop) != LITRYN_OK)
+                    {
+                        continue;
+                    }
+                    CHECK(stop.logical != 21 && (stop.logical != 20 || stop.after) &&
+                          (stop.logical != 22 || !stop.after));
+                    if (stop.logical == 20)
+                    {
+                        after_e = true;
+                        sides[0] = stop;
+                    }
+                    if (stop.logical == 22)
+                    {
+                        before_h = true;
+                        sides[1] = stop;
+                    }
+                }
+                CHECK(after_e && before_h);
+                CHECK(variant / 2 ? sides[0].line == sides[1].line && sides[0].x == sides[1].x
+                                  : sides[0].line + 1 == sides[1].line);
+                if (!step)
+                {
+                    /* The browser's packet keeps the bridge: a taken one's generated hyphen
+                     * region beside it, and adjacency in the decoded index passes over it. */
+                    test_allocator_state packed = {0};
+                    const litryn_inspection_limits limits = {200000, 32000000, 1000,  1000000, 1000,
+                                                             10000,  false,    false, 0};
+                    litryn_vector packet = {0};
+                    litryn_native_inspection *decoded = NULL;
+                    litryn_native_edit *decoded_edit = NULL;
+                    litryn_native_edit_hit hit;
+                    CHECK(litryn_native_inspection_encode(test_allocator_make(&packed),
+                                                          snap.inspection, snap.interaction,
+                                                          16000000, &packet) == LITRYN_OK);
+                    CHECK(litryn_native_inspection_decode(test_allocator_make(&packed), packet.data,
+                                                          packet.length, 16000000, limits, &decoded,
+                                                          &decoded_edit) == LITRYN_OK);
+                    CHECK(litryn_native_edit_adjacent(decoded_edit, geometry.identity, sides[1].id,
+                                                      false, &hit) == LITRYN_OK &&
+                          hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.id == sides[0].id);
+                    litryn_native_edit_destroy(decoded_edit);
+                    litryn_native_inspection_destroy(decoded);
+                    litryn_vector_destroy(&packet);
+                    CHECK(!packed.live_count);
+                }
+            }
+            if (step == 0)
+            {
+                CHECK(type_at(session, 22, 0, "X", 1));
+                snprintf(expected, sizeof(expected), "%s%sXhensibilities" DH_TAIL, head, mark);
+                CHECK(bytes_are(session, expected));
+            }
+            else if (step == 3)
+            {
+                /* A selection from before `e` to after `h` crosses the soft hyphen. */
+                litryn_live_edit_target range, end;
+                CHECK(stop_target(session, 19, false, &range) &&
+                      stop_target(session, 23, true, &end));
+                range.focus = end.anchor;
+                litryn_editor_command c = {.sequence = 1,
+                                           .revision =
+                                               litryn_editor_session_state(session).revision,
+                                           .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                           .target = range,
+                                           .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                                           .text = "Y",
+                                           .length = 1};
+                litryn_editor_receipt receipt;
+                CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+                      receipt.status == LITRYN_OK && receipt.update.committed);
+                snprintf(expected, sizeof(expected), "%.*sYensibilities" DH_TAIL,
+                         (int)strlen(head) - 1, head);
+                CHECK(bytes_are(session, expected));
+            }
+            else
+            {
+                /* Backspace after it, or Delete before it: the adjacent stop passes over it. */
+                CHECK(step == 1 ? delete_adjacent(session, 22, false, false, 20, true, 1)
+                                : delete_adjacent(session, 20, true, true, 22, false, 1));
+                snprintf(expected, sizeof(expected), "%shensibilities" DH_TAIL, head);
+                CHECK(bytes_are(session, expected));
+                /* A Source edit puts it back: the word breaks there again. */
+                const size_t at = strlen(head);
+                const litryn_editor_source_change change = {at, at, mark, strlen(mark)};
+                litryn_editor_command edit = {.sequence = 2,
+                                              .revision =
+                                                  litryn_editor_session_state(session).revision,
+                                              .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                              .changes = &change,
+                                              .count = 1};
+                litryn_editor_receipt receipt;
+                CHECK(litryn_editor_session_execute(session, &edit, &receipt) == LITRYN_OK &&
+                      receipt.status == LITRYN_OK && receipt.update.committed);
+                CHECK(bytes_are(session, source));
+            }
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY);
+            CHECK(equals_cold(session, &report));
+            litryn_editor_session_destroy(session);
+            CHECK(!memory.live_count);
+        }
+    }
+#undef DH_HEAD
+#undef DH_TAIL
+    puts("PASS a soft hyphen, \\- or U+00AD, taken or not: no stop inside it, typing after it "
+         "keeps it, Backspace after it and Delete before it remove it whole, a selection across "
+         "it replaces it, and adding it in Source breaks there; each equals a cold compile");
+    return true;
+}
+
+/* The logical offset where the story's second line starts: its least stop on a line after the
+ * first's. */
+static bool second_line_start(litryn_editor_session *session, size_t *out)
+{
+    litryn_i64 x;
+    size_t line0;
+    CHECK(stop_place(session, 0, false, &x, &line0));
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    *out = SIZE_MAX;
+    for (size_t i = 0; i < geometry.count * 2; ++i)
+    {
+        litryn_native_edit_stop stop;
+        if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) ==
+                LITRYN_OK &&
+            stop.line == line0 + 1 && stop.logical < *out)
+        {
+            *out = stop.logical;
+        }
+    }
+    CHECK(*out != SIZE_MAX);
+    return true;
+}
+
+/* First-line styles with spans and tables (LANGUAGE §4, §8): a spanning paragraph's first line
+ * is chosen at its span's width, so it holds more than at a column's; a table cell's at the
+ * cell's width. Each composes and equals a cold compile. */
+static bool first_line_spans_and_cells(void)
+{
+#define FS_HEAD(open, columns) \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:justify)\n" \
+    "\\document(style: basic)\n" \
+    "\\style(lead,font-weight:700,font-size:14pt)\n" \
+    "\\style(open" open ")\n" \
+    "\\page(p,width:7in,height:5in,bleed:0in){\n" \
+    "  \\frame(f,x:0.5in,y:0.5in,width:6in,height:4in,inset:0in,gutter:0.25in,columns:" columns \
+    ")\n}\n\\story(s,through:[f]){"
+#define FS_TEXT \
+    "\\block(open){Once the mist lifts off the water the river shows its length from the weir " \
+    "to the sea wall and the reeds and the willows over the ford.}\n\nAfter.}\n"
+    static const char spanning[] = FS_HEAD(",first-line-style:lead,span:all", "2") FS_TEXT;
+    static const char column[] = FS_HEAD(",first-line-style:lead", "2") FS_TEXT;
+    static const char cell[] =
+        FS_HEAD(",first-line-style:lead", "1") "\\table(t,column-widths:[1fr,2fr]){\n"
+                                               "  \\row{Short | \\cell{\\block(open){A long "
+                                               "cell whose text runs over several lines so "
+                                               "that its first line is styled and its second "
+                                               "is not, at the cell's own width.}}}\n}\n\n"
+                                               "After.}\n";
+    const char *const sources[] = {spanning, column, cell};
+    const size_t lengths[] = {sizeof(spanning) - 1, sizeof(column) - 1, sizeof(cell) - 1};
+    size_t breaks[2] = {0, 0};
+    test_allocator_state memory = {0};
+    litryn_live_native_policy native = session_native;
+    native.reuse_plans = true;
+    litryn_live_policy policy = session_policy();
+    policy.native = &native;
+    policy.editable = true;
+    for (size_t i = 0; i < 3; ++i)
+    {
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1938, &policy,
+                                                      sources[i], lengths[i], NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+        if (i < 2)
+            CHECK(second_line_start(session, &breaks[i]));
+        litryn_editor_session_destroy(session);
+    }
+    CHECK(breaks[0] > breaks[1] && !memory.live_count);
+#undef FS_HEAD
+#undef FS_TEXT
+    puts("PASS first-line styles with spans and tables: a spanning first line holds more than a "
+         "column's, a cell's composes; each equal to cold");
+    return true;
+}
+
+/* First-line styles (LANGUAGE §4) through the editor: Styles writes `first-line-style:` naming
+ * a declared style, composes and undoes exactly; a style the first line cannot take (paragraph
+ * properties alone) or no style at all is refused and never written. The caret's stops stand on
+ * the styled glyphs (bold 14pt: wider than the same text unstyled, so line 1 ends sooner); typing
+ * on the first line moves its break, and Source edits of the style and of what chooses the break
+ * (the frame's width, a first indent, lanes) recompose with no stale break: each equals a cold
+ * compile. */
+/* Automatic hyphenation at a first line's end (LANGUAGE §4, §6): where the first-line style
+ * keeps the face (here only its colour), the first line may end at an automatic hyphen, as any
+ * line may; where it changes the face (here its weight) it ends at a word end. Over a range of
+ * widths each layout equals a cold compile and the reference; some width ends the kept-face first
+ * line inside a word and none the other's. Then a Source edit of what decides the hyphen
+ * (`hyphenate-after`) and a zone keep no stale first line: equal to cold with plan reuse. */
+#define FH_TEXT \
+    "Extraordinarily comprehensive documentation accompanies international organizations " \
+    "nevertheless.}\n\nAfter.}\n"
+
+static bool first_line_hyphenation(void)
+{
+    static const char *const leads[] = {"color:(r:150,g:40,b:30)", "font-weight:700"};
+    static const char text[] = FH_TEXT;
+    litryn_live_native_policy native = session_native;
+    native.reuse_plans = true;
+    native.verify_pages = true;
+    litryn_live_policy policy = session_policy();
+    policy.native = &native;
+    policy.editable = true;
+    size_t inside[2] = {0, 0};
+    unsigned hyphened_width = 0;
+    for (size_t k = 0; k < 2; ++k)
+    {
+        for (unsigned width = 150; width <= 300; width += 10)
+        {
+            char source[1024];
+            const int written = snprintf(
+                source, sizeof(source),
+                "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:justify,"
+                "hyphenate:true)\n\\document(style: basic)\n\\style(lead,%s)\n"
+                "\\style(open,first-line-style:lead)\n\\page(p,width:5in,height:4in,bleed:0in){\n"
+                "  \\frame(f,x:0.5in,y:0.5in,width:%upt,height:3in,inset:0in,gutter:0in,"
+                "columns:1)\n}\n\\story(s,through:[f]){\\block(open){%s",
+                leads[k], width, text);
+            CHECK(written > 0 && (size_t)written < sizeof(source));
+            test_allocator_state memory = {0};
+            litryn_editor_session *session;
+            CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1939,
+                                                          &policy, source, (size_t)written, NULL, 0,
+                                                          NULL, &session) == LITRYN_OK);
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY);
+            CHECK(equals_cold(session, &report) && equals_reference(session, &report));
+            size_t second;
+            CHECK(second_line_start(session, &second) && second > 0 && second < sizeof(text));
+            const bool within = text[second - 1] != ' ';
+            inside[k] += within;
+            if (within && !k && !hyphened_width)
+            {
+                hyphened_width = width;
+            }
+            litryn_editor_session_destroy(session);
+            CHECK(!memory.live_count);
+        }
+    }
+    if (!inside[0] || inside[1])
+    {
+        fprintf(stderr, "first lines ending inside a word: %zu kept face, %zu changed\n", inside[0],
+                inside[1]);
+        CHECK(false);
+    }
+    /* At the first width that hyphenated, edits of what decides it, each equal to cold. */
+    char source[1024];
+    const int written =
+        snprintf(source, sizeof(source),
+                 "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:justify,"
+                 "hyphenate:true)\n\\document(style: basic)\n\\style(lead,%s)\n"
+                 "\\style(open,first-line-style:lead,hyphenate-after:2)\n"
+                 "\\page(p,width:5in,height:4in,bleed:0in){\n"
+                 "  \\frame(f,x:0.5in,y:0.5in,width:%upt,height:3in,inset:0in,gutter:0in,"
+                 "columns:1)\n}\n\\story(s,through:[f]){\\block(open){%s",
+                 leads[0], hyphened_width, text);
+    CHECK(written > 0 && (size_t)written < sizeof(source));
+    test_allocator_state memory = {0};
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1940, &policy,
+                                                  source, (size_t)written, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    size_t first;
+    CHECK(second_line_start(session, &first) && first > 0 && first < sizeof(text) &&
+          text[first - 1] != ' ');
+
+    static const struct
+    {
+        const char *from, *to;
+    } inputs[] = {{"hyphenate-after:2)", "hyphenate-after:12)"},
+                  {"hyphenate-after:12)", "hyphenate-after:2)"},
+                  {"\\document(style: basic)",
+                   "\\document(style: basic, hyphenate-exceptions: (en-us: [\"documentation\"]))"},
+                  {"hyphenate-after:2)", "hyphenate-after:2,hyphenate-zone:1in)"}};
+
+    litryn_u64 sequence = 1;
+    for (size_t i = 0; i < sizeof(inputs) / sizeof(*inputs); ++i)
+    {
+        size_t length = 0;
+        const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        const char *found = strstr(bytes, inputs[i].from);
+        CHECK(found);
+        const size_t from = (size_t)(found - bytes);
+        const litryn_editor_source_change input = {from, from + strlen(inputs[i].from),
+                                                   inputs[i].to, strlen(inputs[i].to)};
+        litryn_editor_command changed = {.sequence = sequence++,
+                                         .revision = litryn_editor_session_state(session).revision,
+                                         .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                         .changes = &input,
+                                         .count = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &changed, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        const litryn_result prepared = litryn_editor_session_prepare(session, &report);
+        if (prepared != LITRYN_OK || report.phase != LITRYN_LIVE_READY)
+        {
+            fprintf(stderr, "first-line hyphenation edit %zu: %d phase %d status %d\n", i,
+                    (int)prepared, (int)report.phase, (int)report.status);
+            CHECK(false);
+        }
+        CHECK(equals_cold(session, &report) && equals_reference(session, &report));
+        size_t second;
+        CHECK(second_line_start(session, &second) && second > 0 && second < sizeof(text));
+        /* Twelve letters after bar the hyphen, two restore it, the word written as an exception
+         * without breaks keeps it whole, and a zone of an inch bars it. */
+        if ((text[second - 1] != ' ') != (i == 1))
+        {
+            fprintf(stderr, "first-line hyphenation edit %zu: second line at %zu\n", i, second);
+            CHECK(false);
+        }
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    printf("first-line hyphenation: %zu widths end a kept face's first line inside a word\n",
+           inside[0]);
+    return true;
+}
+
+#undef FH_TEXT
+
+static bool first_line_editing(void)
+{
+    static const char flat[] = "\\style(lead,caps:small)\n\\style(note,space-after:6pt)\n"
+                               "\\style(body)\n"
+                               "\\paginate(s){\\block(body){A paragraph of text.}}\n";
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1938, &policy, flat,
+                                                  sizeof(flat) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK);
+
+    static const struct
+    {
+        const char *name;
+        bool inherit, written;
+        const char *after;
+    } writes[] = {{"lead", false, true, "\\style(body,first-line-style:lead)\n"},
+                  {"note", false, false, NULL},
+                  {"missing", false, false, NULL},
+                  {"lead", false, false, NULL}, /* Equal: no edit. */
+                  {"", true, true, "\\style(body)\n"}};
+
+    litryn_u64 sequence = 1;
+    size_t committed = 0;
+    for (size_t i = 0; i < sizeof(writes) / sizeof(*writes); ++i)
+    {
+        litryn_editor_command c = {.kind = LITRYN_EDITOR_STYLE_PARAGRAPH,
+                                   .sequence = sequence++,
+                                   .revision = litryn_editor_session_state(session).revision,
+                                   .text = "body",
+                                   .length = 4,
+                                   .paragraph_field = LITRYN_PUBLISHING_FIRST_LINE_STYLE,
+                                   .paragraph_inherit = writes[i].inherit};
+        c.style = writes[i].name;
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+        if (writes[i].written)
+        {
+            CHECK(receipt.status == LITRYN_OK && receipt.update.committed &&
+                  session_holds(session, writes[i].after));
+            ++committed;
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        }
+        else
+        {
+            CHECK(!receipt.update.committed);
+        }
+    }
+    for (size_t i = 0; i < committed; ++i)
+    {
+        litryn_editor_command undo = {.sequence = sequence++,
+                                      .revision = litryn_editor_session_state(session).revision,
+                                      .kind = LITRYN_EDITOR_UNDO};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &undo, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+    }
+    CHECK(bytes_are(session, flat));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+
+#define FL_HEAD(open) \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:justify)\n" \
+    "\\document(style: basic)\n" \
+    "\\style(lead,font-weight:700,font-size:14pt)\n" \
+    "\\style(open" open ")\n" \
+    "\\page(p,width:5in,height:4in,bleed:0in){\n" \
+    "  \\frame(f,x:0.5in,y:0.5in,width:3in,height:3in,inset:0in,gutter:0in,columns:1)\n" \
+    "}\n\\story(s,through:[f]){\\block(open){"
+#define FL_TEXT \
+    "Once the mist lifts off the water the river shows its length from the weir to the sea " \
+    "wall and the reeds.}\n\nAfter.}\n"
+    static const char styled[] = FL_HEAD(",first-line-style:lead") FL_TEXT;
+    static const char plain[] = FL_HEAD("") FL_TEXT;
+    litryn_live_native_policy native = session_native;
+    native.reuse_plans = true;
+    policy = session_policy();
+    policy.native = &native;
+    policy.editable = true;
+    litryn_editor_session *unstyled;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1938, &policy,
+                                                  plain, sizeof(plain) - 1, NULL, 0, NULL,
+                                                  &unstyled) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(unstyled, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1938, &policy,
+                                                  styled, sizeof(styled) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report) && equals_reference(session, &report));
+    /* "Once" set bold at 14pt is wider than at 12pt; line 1 ends sooner. */
+    litryn_i64 a0, a4, b0, b4;
+    size_t line;
+    CHECK(stop_place(session, 0, false, &a0, &line) && stop_place(session, 4, false, &a4, &line) &&
+          stop_place(unstyled, 0, false, &b0, &line) &&
+          stop_place(unstyled, 4, false, &b4, &line) && a4 - a0 > b4 - b0);
+    size_t first, unstyled_first;
+    CHECK(second_line_start(session, &first) && second_line_start(unstyled, &unstyled_first) &&
+          first < unstyled_first);
+    litryn_editor_session_destroy(unstyled);
+    /* Typing on the first line moves its break; each layout equals cold. */
+    CHECK(type_at(session, 1, 0, "n", (size_t)sequence++));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    size_t moved;
+    CHECK(type_at(session, 0, 0, "Long ago, ", (size_t)sequence++));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report) && equals_reference(session, &report));
+    CHECK(second_line_start(session, &moved) && moved != first);
+    /* A Source edit of the style recomposes the first line. */
+    size_t length = 0;
+    const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+    const char *found = strstr(bytes, "font-size:14pt)");
+    CHECK(found);
+    const size_t at = (size_t)(found - bytes);
+    const litryn_editor_source_change change = {at, at + 14, "font-size:18pt", 14};
+    litryn_editor_command edit = {.sequence = sequence++,
+                                  .revision = litryn_editor_session_state(session).revision,
+                                  .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                  .changes = &change,
+                                  .count = 1};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &edit, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    size_t larger;
+    CHECK(second_line_start(session, &larger) && larger < moved);
+
+    /* What chooses the break, changed in Source: the frame's width and the opening's first
+     * indent. Each keeps no stale break: equal to cold, the break moved. */
+    static const struct
+    {
+        const char *from, *to;
+    } inputs[] = {{"width:3in,height:3in", "width:4in,height:3in"},
+                  {"first-line-style:lead)", "first-line-style:lead,first-indent:1in)"},
+                  {"first-indent:1in)", "first-indent:1in,split:2,split-gutter:0in)"}};
+
+    size_t last = larger;
+    for (size_t i = 0; i < sizeof(inputs) / sizeof(*inputs); ++i)
+    {
+        bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        found = strstr(bytes, inputs[i].from);
+        CHECK(found);
+        const size_t from = (size_t)(found - bytes);
+        const litryn_editor_source_change input = {from, from + strlen(inputs[i].from),
+                                                   inputs[i].to, strlen(inputs[i].to)};
+        litryn_editor_command changed = {.sequence = sequence++,
+                                         .revision = litryn_editor_session_state(session).revision,
+                                         .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                         .changes = &input,
+                                         .count = 1};
+        CHECK(litryn_editor_session_execute(session, &changed, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+        size_t now;
+        CHECK(second_line_start(session, &now) && (i ? now < last : now > last));
+        last = now;
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+#undef FL_HEAD
+#undef FL_TEXT
+    puts("PASS first-line styles in the editor: the writer names a style, composes and undoes; "
+         "paragraph-only and missing styles refused; stops on styled glyphs; typing, Source "
+         "edits of the style, the frame's width, the first indent and lanes move the break, each "
+         "equal "
+         "to cold");
+    return true;
+}
+
+/* Any other cluster that shows nothing of its own bridges as a soft hyphen does: Backspace after
+ * a zero-width space removes it, and the result equals a cold compile. */
+static bool zero_width_space_editing(void)
+{
+#define ZW_HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,align:start)\n" \
+    "\\document(style: basic)\n" \
+    "\\page(p,width:5in,height:3in,bleed:0in){\n" \
+    "  \\frame(f,x:0.5in,y:0.5in,width:4in,height:2in,inset:0in,gutter:0in,columns:1)\n" \
+    "}\n\\story(s,through:[f]){ab"
+    static const char source[] = ZW_HEAD "\xe2\x80\x8b"
+                                         "cd}\n";
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1936, &policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    /* "ab" is 2 logical bytes, the zero-width space 3 more. */
+    CHECK(delete_adjacent(session, 5, false, false, 2, true, 1));
+    CHECK(bytes_are(session, ZW_HEAD "cd}\n"));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+#undef ZW_HEAD
+    puts("PASS Backspace after a zero-width space removes it");
+    return true;
+}
+
+/* The publication session's cases (ctest's litryn.publication_session.<subject>.K), in order:
+ * editing composed with the native publication stack, each against a cold open. */
+static bool publication_cases(case_selection *selection)
+{
+    bool passed = true;
+    SESSION_CASE(empty_story_paragraph_style());
+    SESSION_CASE(empty_line_caret_alignment());
+    SESSION_CASE(tab_leader_editing());
+    SESSION_CASE(hyphen_typing());
+    SESSION_CASE(discretionary_hyphen_editing());
+    SESSION_CASE(drop_cap_editing());
+    SESSION_CASE(indent_editing());
+    SESSION_CASE(first_line_editing());
+    SESSION_CASE(first_line_hyphenation());
+    SESSION_CASE(hyphenation_editing());
+    SESSION_CASE(center_justify_editing());
+    SESSION_CASE(direction_editing());
+    SESSION_CASE(paragraph_fields_editing());
+    SESSION_CASE(composer_editing());
+    SESSION_CASE(nested_composition_editing());
+    SESSION_CASE(story_composition_editing());
+    SESSION_CASE(lua_block_composition_editing());
+    SESSION_CASE(lua_styled_block_composition_editing());
+    SESSION_CASE(lua_block_nested_scope_editing());
+    SESSION_CASE(keeps_editing());
+    SESSION_CASE(relative_lengths_editing());
+    SESSION_CASE(kerned_ragged_editing());
+    SESSION_CASE(crossing_paragraph_editing());
+    SESSION_CASE(first_line_spans_and_cells());
+    SESSION_CASE(zero_width_space_editing());
+    return passed;
+}
+
+#undef SESSION_CASE
+
+int main(int argc, char **argv)
+{
+    test_allocator_state fonts = {0};
+    if (!session_fonts(&fonts))
+        return 1;
+    if (argc == 2 && !strcmp(argv[1], "--paragraph-fields"))
+    {
+        const bool passed = paragraph_fields_editing();
+        litryn_font_opentype_destroy(session_native.fonts);
+        return passed ? 0 : 1;
+    }
+    return run_case_lists(argc, argv, NULL, publication_cases, &fonts);
+}

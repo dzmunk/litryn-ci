@@ -1,0 +1,148 @@
+// The query results the panels read (docs/EDITOR_APP.md "One state owner", the `model` slice): each
+// is read through the session's slot and written with the document and revision (and, for the
+// publishing graph, the publication) it was read under, only while those are still current. A panel
+// reads the slice; it never asks the session itself.
+import type { CompositionState, PublishingState, Snapshot } from '../protocol';
+import type { CompositionReading, ModelKey, ModelState } from '../state/slices';
+import { say, shown } from '../messages/say';
+import { withAmounts } from './amounts_reading';
+import type { Writer } from '../state/store';
+import { type ParagraphPage, paragraphReader } from './paragraph_reading';
+import type { SessionService } from './session';
+import { styleReader, stylesWritten } from './style_reading';
+
+interface QueriesDeps {
+    session: Pick<
+        SessionService,
+        | 'current'
+        | 'pending'
+        | 'queryPublishing'
+        | 'queryComposition'
+        | 'queryParagraph'
+        | 'queryStyle'
+        | 'queryGiven'
+        | 'queryLibraries'
+    >;
+    page: ParagraphPage;
+    model: Writer<ModelState>;
+}
+
+export interface QueriesService {
+    /** Reads the publishing graph; a current, accepted graph becomes the slice's. */
+    publishing(): Promise<Snapshot>;
+    /** The document's composition settings at the current revision: the reading already held
+     * for it, or a new one, written to the slice while that revision is current. Null when the
+     * reading was refused or the revision moved meanwhile. */
+    composition(): Promise<CompositionState | null>;
+    /** The typography of the page's text selection at the current revision and publication:
+     * the reading held for that selection, or a new one, written to the slice while all three
+     * are current. Null without a page selection, while input is unfinished, or when the
+     * reading was refused or overtaken. */
+    paragraph(): Promise<CompositionState | null>;
+    /** The page's native target of the reading held for the current selection: the page
+     * selection's own, or the one Source's caret maps to; null without one. A write targets it. */
+    paragraphPlace(): readonly string[] | null;
+    /** The page's caret was shown: the paragraph it is in is read again at once when the caret
+     * moved to another paragraph, and once typing rests while it stays in the same one; the last
+     * reading stands meanwhile. */
+    followParagraph(): void;
+    /** A named style's settings and written values at the current revision, written to the
+     * slice while that revision is current; nothing until the graph is read at it. */
+    style(style: string): Promise<void>;
+}
+
+/** The document and revision now, with the publication. */
+function currentKey(deps: QueriesDeps) {
+    const current = deps.session.current;
+    return current
+        ? {
+              document: current.document,
+              revision: current.revision,
+              publication: current.artifact?.publication ?? '',
+          }
+        : null;
+}
+
+/** The composition reading: one per revision, held while that revision is current. A refused
+ * or failed one is held while the publication is the same too: asking again then would only say
+ * the same, and a new publication (after Trust, or a render) is when it may say otherwise. */
+function compositionReader(deps: QueriesDeps) {
+    let held: (CompositionReading & { publication: string }) | null = null;
+    let asking: { revision: string; reading: Promise<CompositionState | null> } | null = null;
+    const atRevision = (document: string, revision: string) => {
+        const now = currentKey(deps);
+        return (
+            now?.document === document &&
+            now.revision === revision &&
+            deps.session.pending.length === 0
+        );
+    };
+    async function read(document: string, revision: string, publication: string) {
+        let reading: CompositionReading;
+        try {
+            const result = await deps.session.queryComposition(document, revision);
+            const state =
+                result.status || !result.composition
+                    ? null
+                    : withAmounts(result.composition, deps.session.current, revision);
+            const refused = !state || state.outcome ? say('composition.unread') : '';
+            reading = { document, revision, state, refused };
+        } catch (error) {
+            reading = { document, revision, state: null, refused: shown(error) };
+        }
+        if (!atRevision(document, revision)) return null;
+        held = { ...reading, publication };
+        deps.model.set({ composition: reading });
+        return reading.state;
+    }
+    return (): Promise<CompositionState | null> => {
+        const now = currentKey(deps);
+        if (!now || deps.session.pending.length) return Promise.resolve(null);
+        const { document, revision, publication } = now;
+        if (
+            held?.document === document &&
+            held.revision === revision &&
+            (!held.refused || held.publication === publication)
+        )
+            return Promise.resolve(held.state);
+        const at = `${document}:${revision}:${publication}`;
+        if (asking?.revision !== at) {
+            const reading = read(document, revision, publication).finally(() => {
+                if (asking?.reading === reading) asking = null;
+            });
+            asking = { revision: at, reading };
+        }
+        return asking!.reading;
+    };
+}
+
+export function createQueriesService(deps: QueriesDeps): QueriesService {
+    let read: ModelState['publishing'] = null;
+    const paragraph = paragraphReader({ ...deps, graph: () => read });
+    return {
+        async publishing() {
+            const before = currentKey(deps);
+            const result = await deps.session.queryPublishing();
+            const after = currentKey(deps);
+            const graph = result.publishing;
+            if (
+                graph &&
+                !result.status &&
+                before &&
+                after &&
+                deps.session.pending.length === 0 &&
+                before.document === after.document &&
+                before.revision === after.revision
+            ) {
+                const written = stylesWritten(graph, deps.session.current!.source);
+                deps.model.set({ publishing: (read = { key: after, graph, written }) });
+            }
+            return result;
+        },
+        composition: compositionReader(deps),
+        paragraph: paragraph.now,
+        paragraphPlace: paragraph.place,
+        followParagraph: paragraph.follow,
+        style: styleReader({ ...deps, graph: () => read }),
+    };
+}
