@@ -2491,8 +2491,12 @@ assert.equal(scopeResult.composition.scopes[3], 4);
     placed.writeBigUInt64BE(11n, 197 * 8);
     placed.writeBigUInt64BE(13n, 198 * 8);
     placed.writeBigUInt64BE(1n, 199 * 8);
+    // Origin 20 (`protrusion-amounts`) past the composer's word.
+    placed.writeBigUInt64BE(21n, 200 * 8);
+    placed.writeBigUInt64BE(60n, 201 * 8);
     const c = decodeResponse(placed, { protocol: 35, op: 57 }).composition;
     assert.deepEqual(c.origins[19], { from: 11, to: 13 });
+    assert.deepEqual(c.origins[20], { from: 21, to: 60 });
     assert.equal(c.composer, 'line');
     assert.deepEqual(c.origins[0], { from: 3, to: 5 });
     assert.deepEqual(c.origins[16], { from: 40, to: 44 });
@@ -2514,10 +2518,11 @@ for (const [at, v] of [
     [223, 6],
     [238, 6],
     [239, 6],
-    [240, 1],
+    [240, 6],
+    [241, 1],
     [242, 1],
     [199, 2],
-    [200, 1],
+    [202, 1],
     [203, 99],
     [204, 1],
     // Field 206 is a refused change's problem: a code outside 3000-3999 is
@@ -2555,17 +2560,28 @@ for (const [at, v] of [
     }
 }
 {
-    // Word 205: a refused command names a visual edit across a table cell's edge.
+    // Word 205: a refused visual edit's named reason, a table cell's edge first.
     const refused = fixture();
     refused.writeBigUInt64BE(3n, 8);
     refused.writeBigUInt64BE(1n, 5 * 8);
-    refused.writeBigUInt64BE(1n, 205 * 8);
-    assert.equal(decodeResponse(refused, { protocol: 35, op: 3 }).editRefusal, 'cell-boundary');
+    const names = [
+        'cell-boundary',
+        'structure',
+        'spacing',
+        'empty',
+        'selection',
+        'profile',
+        'source',
+    ];
+    for (const [index, name] of names.entries()) {
+        refused.writeBigUInt64BE(BigInt(index + 1), 205 * 8);
+        assert.equal(decodeResponse(refused, { protocol: 35, op: 3 }).editRefusal, name);
+    }
     refused.writeBigUInt64BE(0n, 205 * 8);
     assert.equal(decodeResponse(refused, { protocol: 35, op: 3 }).editRefusal, null);
     for (const [status, value] of [
         [0n, 1n],
-        [1n, 2n],
+        [1n, 8n],
     ]) {
         const bad = fixture();
         bad.writeBigUInt64BE(3n, 8);

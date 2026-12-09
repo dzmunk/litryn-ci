@@ -1523,23 +1523,7 @@ export function createPublishing(
             frameValues();
             workspace();
         },
-        edit(frame) {
-            if (!graph || !('story' in frame) || !ports.upToDate() || pendingInput()) return;
-            const preview = ports.frame.contentWindow?.litrynPreview;
-            if (!preview) return;
-            frameMode = false;
-            tool = 'select';
-            canvas.sync(null);
-            const refused = textStates().find((s) => s.id === frame.id)?.state === 'refused';
-            if (
-                refused ||
-                !preview.focusStory(preview.publication, graph.stories[frame.story].id, frame.id)
-            ) {
-                if (refused) textRefused(frame);
-                else text('publishing-canvas-error', say('publishing.frame-no-text-place'));
-            }
-            sync();
-        },
+        edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
         create: (page, bounds, context) => {
             void createObject(page, bounds, context);
         },
@@ -1576,8 +1560,8 @@ export function createPublishing(
         },
     });
     gesturing = canvas.gesturing;
-    // Completion waits out a gesture, which a new publication would end, and a field in use.
-    ports.holdCompletion(() => gesturing() || fieldInUse(document.activeElement), gesturing);
+    // Completion starts after a gesture, a waiting press or a field in use; installs after a drag.
+    ports.holdCompletion(() => gesturing() || fieldInUse(document.activeElement), canvas.moving);
     for (const [id, value] of [
         ['publishing-frame-tool', true],
         ['publishing-text-tool', false],
@@ -3071,6 +3055,36 @@ export function createPublishing(
                 threads.append(li);
             }
         }
+    }
+    /** Enters a frame's text from its handle (Enter, a double click) on the source `captured`. A
+     * read or a publication on its way to the page is waited for, not lost to; a source changed
+     * since the handle stood is said. */
+    async function editFrame(frame: CanvasObject, captured: string) {
+        if (!('story' in frame)) return;
+        try {
+            for (let turns = 0; !idle() || !ports.upToDate() || pendingInput(); ) {
+                if (++turns > 64 || pendingInput()) throw busy();
+                await ports.settled();
+            }
+            if (sourceKey() !== captured) throw changed();
+            await graphOf(captured);
+        } catch (error) {
+            text('publishing-canvas-error', shown(error));
+            return;
+        }
+        const story = graph?.stories[frame.story]?.id;
+        if (story === undefined) return;
+        const preview = ports.frame.contentWindow?.litrynPreview;
+        if (!preview) return;
+        frameMode = false;
+        tool = 'select';
+        canvas.sync(null);
+        const refused = textStates().find((s) => s.id === frame.id)?.state === 'refused';
+        if (refused || !preview.focusStory(preview.publication, story, frame.id)) {
+            if (refused) textRefused(frame);
+            else text('publishing-canvas-error', say('publishing.frame-no-text-place'));
+        }
+        sync();
     }
     /** Waits, on the session's own transitions, until the graph is this source's: a change asked
      * while that read is on its way is not refused for it. A source change meanwhile refuses. */

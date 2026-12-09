@@ -157,6 +157,12 @@ static litryn_inspection_chunk_extent range_extent(const litryn_inspection_chunk
         {
             e.placed = true;
         }
+        if (kind == (unsigned)LITRYN_INSPECTION_CELL)
+        {
+            e.cell_top = !e.has_cells || box[1] < e.cell_top ? box[1] : e.cell_top;
+            e.cell_bottom = !e.has_cells || box[3] > e.cell_bottom ? box[3] : e.cell_bottom;
+            e.has_cells = true;
+        }
         e.left = !i || box[0] < e.left ? box[0] : e.left;
         e.top = !i || box[1] < e.top ? box[1] : e.top;
         e.right = !i || box[2] > e.right ? box[2] : e.right;
@@ -590,10 +596,17 @@ static bool proved(const litryn_native_inspection *v, const litryn_inspection_de
     const size_t lines = (size_t)e.max_line - e.min_line;
     const litryn_i64 dx = g->x - old->x;
     const litryn_i64 dy = g->y - old->y;
-    if (!g->chunk || old->chunk != g->chunk || old->regions != g->regions ||
-        old->region_count != g->region_count || old->contributor_count != g->contributor_count ||
-        old->contributor_shift != g->contributor_shift || g->page >= d->pages ||
-        old->page >= o->data.pages || (e.placed && (dx || dy)) ||
+    /* g is that segment or a range of it (litryn_inspection_segment_range): its regions and
+     * contributors within the old segment's, at the same offset from its chunk's. */
+    if (!g->chunk || old->chunk != g->chunk || g->regions < old->regions ||
+        g->region_count > old->region_count ||
+        (size_t)(g->regions - old->regions) > old->region_count - g->region_count ||
+        g->contributor_shift < old->contributor_shift ||
+        g->contributor_shift - old->contributor_shift > old->contributor_count ||
+        g->contributor_count >
+            old->contributor_count - (g->contributor_shift - old->contributor_shift) ||
+        g->contributors != old->contributors + (g->contributor_shift - old->contributor_shift) ||
+        g->page >= d->pages || old->page >= o->data.pages || (e.placed && (dx || dy)) ||
         !litryn_page_box_equal(o->data.page_boxes[old->page], d->page_boxes[g->page]) ||
         d->page_boxes[g->page].blank || line >= d->lines || lines >= d->lines - line ||
         was_line >= o->data.lines || lines >= o->data.lines - was_line ||
@@ -609,12 +622,20 @@ static bool proved(const litryn_native_inspection *v, const litryn_inspection_de
     {
         return false;
     }
+    /* What create requires of a line box is that it hold its cells' height (outlines may pass
+     * it; the segment holds no blank or gap, or it did not move): a box moved with the regions
+     * does, as does one that holds every cell of the segment. */
+    const litryn_i64 cell_top = e.cell_top + g->y;
+    const litryn_i64 cell_bottom = e.cell_bottom + g->y;
     for (size_t r = 0; r <= lines; ++r)
     {
         const litryn_line_box x = o->data.line_boxes[was_line + r];
         const litryn_line_box y = d->line_boxes[line + r];
-        if (x.left + dx != y.left || x.top + dy != y.top || x.right + dx != y.right ||
-            x.bottom + dy != y.bottom || x.page != old->page || y.page != g->page)
+        const bool moved = x.left + dx == y.left && x.top + dy == y.top &&
+                           x.right + dx == y.right && x.bottom + dy == y.bottom;
+        const bool holds =
+            !e.placed && (!e.has_cells || (y.top <= cell_top && cell_bottom <= y.bottom));
+        if (!(moved || holds) || x.page != old->page || y.page != g->page)
         {
             return false;
         }
@@ -784,6 +805,7 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
             }
         }
         const litryn_inspection_region r = source_region(d, src, i);
+        ++v->data.checked_regions;
         REQUIRE(r.page < d->pages && r.line < d->lines);
         const litryn_line_box box = d->framed ? d->line_boxes[r.line]
                                               : (litryn_line_box){d->page_boxes[r.page].body_left,

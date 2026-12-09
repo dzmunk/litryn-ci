@@ -298,8 +298,8 @@ static bool generated_space_text_boundaries(void)
     return true;
 }
 
-/* A paragraph that is a group (`{b}`) has no join; the space at either paragraph's edge goes with
- * the separator, an explicit space staying (EDITING "Joins"). */
+/* A paragraph that is a group (`{b}`) has no join; the spaces at the seam stay as written, the left
+ * paragraph's when both have some, an explicit space staying (EDITING "Joins"). */
 static bool generated_space_join_boundaries(void)
 {
     const char *sources[] = {"a \n\n{b}", "a \n\n {b}", "a\n\n {b}"};
@@ -331,29 +331,32 @@ static bool generated_space_join_boundaries(void)
     }
     const join_plan_case safe[] = {
         {.before = B("a \n\n b"),
-         .after = B("ab"),
+         .after = B("a b"),
          .inserted = B(""),
          .right_index = 1,
-         .edit_start = 1,
-         .edit_length = 4,
-         .caret = 1,
-         .after_tree = TREE(1, P(1), T(0, 2))},
-        {.before = B("a \n\n\\strong{b}"),
-         .after = B("a\\strong{b}"),
-         .inserted = B(""),
-         .right_index = 1,
-         .edit_start = 1,
+         .edit_start = 2,
          .edit_length = 3,
-         .caret = 1,
-         .after_tree = TREE(1, P(2), T(0, 1), S(1, 10, 1), T(9, 1))},
-        {.before = B("a\\space{} \n\n b"),
-         .after = B("a\\space{}b"),
+         .caret = 2,
+         .kept = 1,
+         .after_tree = TREE(1, P(1), T(0, 3))},
+        {.before = B("a \n\n\\strong{b}"),
+         .after = B("a \\strong{b}"),
          .inserted = B(""),
          .right_index = 1,
-         .edit_start = 9,
-         .edit_length = 4,
-         .caret = 9,
-         .after_tree = TREE(1, P(1), TF(3, L(0, 1), ES(1), L(9, 1)))},
+         .edit_start = 2,
+         .edit_length = 2,
+         .caret = 2,
+         .kept = 1,
+         .after_tree = TREE(1, P(2), T(0, 2), S(2, 10, 1), T(10, 1))},
+        {.before = B("a\\space{} \n\n b"),
+         .after = B("a\\space{} b"),
+         .inserted = B(""),
+         .right_index = 1,
+         .edit_start = 10,
+         .edit_length = 3,
+         .caret = 10,
+         .kept = 1,
+         .after_tree = TREE(1, P(1), TF(3, L(0, 1), ES(1), L(9, 2)))},
     };
     for (size_t i = 0; i < COUNT(safe); ++i)
     {

@@ -1258,7 +1258,7 @@ static bool margin_note_line_edits(const char *note, const char *tail, const cha
     snprintf(second, sizeof(second), "Next%s paragraph.", note);
     char typed_after[64], split_after[64];
     snprintf(typed_after, sizeof(typed_after), "%sX gamma", tail);
-    snprintf(split_after, sizeof(split_after), "%s\n\ngamma", tail);
+    snprintf(split_after, sizeof(split_after), "%s \n\ngamma", tail);
     const size_t note_at = strlen("Alpha beta");
     litryn_live_native_policy worker = session_native;
     worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
@@ -1319,8 +1319,8 @@ static bool margin_note_line_edits(const char *note, const char *tail, const cha
         ML_UNDO();
         CHECK(bytes_are(session, source));
         /* After it: typed just after it, a range across it deleted, Enter after it (the space
-         * there taken into the break). "Alpha " 0-5, "beta" 6-9, the note 10-12, a space 13,
-         * "gamma" from 14. */
+         * there ending the paragraph, as written). "Alpha " 0-5, "beta" 6-9, the note 10-12, a
+         * space 13, "gamma" from 14. */
         {
             static const struct
             {
@@ -1779,8 +1779,8 @@ static bool artwork_use_editing(void)
              PARAGRAPH_STYLE, "\\row{\\cell(style:b){Lead \\mark tail} | x}"},
             {AU_HEAD "\\list{\\item{Lead \\mark tail.}}}\n", 3, 17, false, PARAGRAPH_STYLE,
              "\\item(style:b){Lead \\mark tail.}"},
-            {source, 5, 5, false, ENTER, "Lead\n\n\\mark tail."},
-            {source, 8, 8, true, ENTER, "Lead \\mark\n\ntail."},
+            {source, 5, 5, false, ENTER, "Lead \n\n\\mark tail."},
+            {source, 8, 8, true, ENTER, "Lead \\mark\n\n tail."},
             /* Refused for another reason (`\\color`, which only a window reads), with no atom: the
              * windowed retry is not taken, the whole projection's refusal stands. An underline is
              * a fixed wrapper the whole projection reads, as a strike is. */
@@ -1948,7 +1948,9 @@ static bool paragraph_scopes_keep_separators(void)
         {PS_HEAD "\\block(c){More.}\n\\endnotes}\n", 0, 4, COMPOSITION,
          PS_HEAD "\\block(c,hyphenate:false){More.}\n\\endnotes}\n"},
         {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 4, 4, DELETE, NULL},
-        {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 5, 5, BACKSPACE, NULL},
+        /* Backspace at a heading's start makes it a plain paragraph. */
+        {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 5, 5, BACKSPACE,
+         PS_HEAD "\\block(c){More.}\n\nH}\n"},
         {PS_HEAD "\\block(c){More.}\n\\endnotes}\n", 4, 4, DELETE, NULL},
         /* Limit: a paragraph sharing its source paragraph with a heading before it takes no
          * paragraph style yet (as with no \\block before the heading). */
@@ -2055,15 +2057,15 @@ static bool beside_atoms_editing(void)
         const char *expected;
     } rows[] = {
         {"\\paginate(s){ab\\footnote{N} cd ef.}\n", 6, 6, true,
-         "\\paginate(s){ab\\footnote{N} cd\n\nef.}\n"},
+         "\\paginate(s){ab\\footnote{N} cd\n\n ef.}\n"},
         {"\\paginate(s){ab\\endnote{N} cd ef.\n\n\\endnotes}\n", 6, 6, true,
-         "\\paginate(s){ab\\endnote{N} cd\n\nef.\n\n\\endnotes}\n"},
+         "\\paginate(s){ab\\endnote{N} cd\n\n ef.\n\n\\endnotes}\n"},
         {"\\paginate(s){ab\\footnote{N} cd ef.}\n", 4, 7, false,
          "\\paginate(s){ab\\footnote{N} ef.}\n"},
         {"\\paginate(s){ab\\footnote{N} cd ef.}\n", 3, 6, false,
          "\\paginate(s){ab\\footnote{N} ef.}\n"},
         {"\\paginate(s){\\heading(t){T}\n\nab\\ref(t) cd ef.}\n", 8, 8, true,
-         "\\paginate(s){\\heading(t){T}\n\nab\\ref(t) cd\n\nef.}\n"},
+         "\\paginate(s){\\heading(t){T}\n\nab\\ref(t) cd \n\nef.}\n"},
         {"\\paginate(s){\\heading(t){T}\n\nab\\ref(t) cd ef.}\n", 4, 7, false,
          "\\paginate(s){\\heading(t){T}\n\nab\\ref(t) ef.}\n"},
         {"\\style(c,leading:16pt)\n" BA_ART "\\paginate(s){\\block(c){Lead \\mark tail.}}\n", 2, 2,
