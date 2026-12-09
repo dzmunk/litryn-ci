@@ -874,18 +874,13 @@ static litryn_result svg_open(writer *w, const litryn_text_svg_graphic *g)
         TRY(integer(w, scope->figure - 1));
         TRY(literal(w, "\""));
     }
-    if (scope->object)
+    if (scope->free)
     {
-        TRY(literal(w, " data-object=\""));
+        TRY(literal(w, " data-free=\""));
         TRY(literal(w, scope->figure_story_id));
         TRY(literal(w, " "));
-        TRY(integer(w, scope->object - 1));
+        TRY(integer(w, scope->free - 1));
         TRY(literal(w, "\""));
-    }
-    if (scope->object && scope->free)
-    {
-        TRY(literal(w, scope->free == LITRYN_TEXT_SVG_FREE_SIZE ? " data-free=\"size\""
-                                                                : " data-free=\"move\""));
     }
     if (!litryn_affine_is_identity(&scope->matrix))
     {
@@ -2687,7 +2682,7 @@ static litryn_result page_key_rest(const litryn_text_display_view *v,
         KEY(2, g->op, g->source, g->before_line - page->first_line, g->line, (litryn_u64)g->left,
             (litryn_u64)g->top, (litryn_u64)g->right, (litryn_u64)g->bottom, (litryn_u64)g->stroke,
             g->rgb[0], g->rgb[1], g->rgb[2], g->scope.figure_story, g->scope.figure);
-        KEY(g->scope.object, g->scope.free);
+        KEY(g->scope.free);
         TRY(key_ink(key, &g->ink));
         KEY(g->overprint, g->frame);
         const litryn_text_svg_image *im = &g->image;

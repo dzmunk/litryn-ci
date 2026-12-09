@@ -10,7 +10,6 @@ import type { Writer } from '../state/store';
 import { type ParagraphPage, paragraphReader } from './paragraph_reading';
 import type { SessionService } from './session';
 import { styleReader, stylesWritten } from './style_reading';
-import { textObjectsReader } from './text_objects_reading';
 
 interface QueriesDeps {
     session: Pick<
@@ -23,7 +22,6 @@ interface QueriesDeps {
         | 'queryStyle'
         | 'queryGiven'
         | 'queryLibraries'
-        | 'queryTextObjects'
     >;
     page: ParagraphPage;
     model: Writer<ModelState>;
@@ -51,10 +49,6 @@ export interface QueriesService {
     /** A named style's settings and written values at the current revision, written to the
      * slice while that revision is current; nothing until the graph is read at it. */
     style(style: string): Promise<void>;
-    /** The objects written in text of the current publication, written to the slice while its
-     * document, revision and publication are current; nothing when read for it already. None,
-     * unasked, when it paints none (`painted` false). */
-    textObjects(painted?: boolean): Promise<void>;
 }
 
 /** The document and revision now, with the publication. */
@@ -150,6 +144,5 @@ export function createQueriesService(deps: QueriesDeps): QueriesService {
         paragraphPlace: paragraph.place,
         followParagraph: paragraph.follow,
         style: styleReader({ ...deps, graph: () => read }),
-        textObjects: textObjectsReader(deps),
     };
 }
