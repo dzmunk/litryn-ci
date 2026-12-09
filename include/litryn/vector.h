@@ -3,6 +3,8 @@
 
 #include "litryn/allocator.h"
 
+#include <string.h>
+
 /* Contiguous, trivially byte-relocatable elements; no destructors or stable
  * element addresses. For bytes use element_size = alignment = 1. Fields are
  * readable but caller-read-only. Do not shallow-copy a live vector. */
@@ -39,6 +41,29 @@ litryn_result litryn_vector_shrink_exact(litryn_vector *vector);
  * elements must identify readable bytes outside both the vector object and its
  * backing allocation (self-append is not supported). */
 litryn_result litryn_vector_append(litryn_vector *vector, const void *elements, size_t count);
+
+/* Appends the one element at `element`, of `element_size` bytes: pass sizeof of the element's own
+ * type, so that the copy into capacity the vector already has is inline and of a size known where
+ * it is called. A size other than the vector's element_size is LITRYN_ERROR_INVALID_ARGUMENT and
+ * leaves the vector unchanged; otherwise it is litryn_vector_append(vector, element, 1), growth
+ * and failures included. */
+static inline litryn_result litryn_vector_push(litryn_vector *vector, const void *element,
+                                               size_t element_size)
+{
+    if (vector != NULL && element != NULL && vector->element_size == element_size &&
+        vector->length < vector->capacity)
+    {
+        memcpy((unsigned char *)vector->data + vector->length * element_size, element,
+               element_size);
+        ++vector->length;
+        return LITRYN_OK;
+    }
+    if (vector != NULL && vector->element_size != element_size)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return litryn_vector_append(vector, element, 1);
+}
 
 /* Retains capacity; invalidates logical elements without zeroing their bytes. */
 void litryn_vector_clear(litryn_vector *vector);

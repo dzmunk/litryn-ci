@@ -204,6 +204,26 @@ Open **Headings**.
 Rules: [\heading](LANGUAGE.md#heading),
 [numbering](LANGUAGE.md#numbering-logical-order-and-the-outline).
 
+#### Enter and Backspace
+
+Open **Bell Street**.
+
+1. Click after `corner. ` in the first paragraph and press Enter: the paragraph splits there and
+   both halves keep the `opening` style. Open Source: the space stays where it was written, at the
+   end of the first half. Press Backspace: the text is as it was, byte for byte.
+2. Click before `Yet` instead and press Enter twice: the second Enter leaves an empty paragraph
+   at the caret. Press Backspace twice, or Ctrl+Z twice: the source is as it was.
+3. Click in the middle of `Bell` in the heading and press Enter: it splits into two headings, the
+   second written with the first's level and style. Press Backspace: they join again. Press Enter
+   at the heading's end: a plain paragraph follows it, in the body's style.
+4. Click at the start of the quote's text (`Do not throw…`) and press Backspace: it joins the
+   paragraph before, whose style it takes, as Word does. Press Ctrl+Z, then press Enter at the
+   quote's end: an empty paragraph follows inside the quote, in its style. Where an edit cannot be
+   made, the status bar says why and nothing changes.
+
+Rules: [Enter](EDITING.md#enter), [joins](EDITING.md#joins),
+[refusals](EDITING.md#planners-and-admission).
+
 #### Lists, links, references and figures
 
 Open **Technical article**.
@@ -883,8 +903,22 @@ spacing** -0.4 to 0.8, so justified lines adjust glyph widths and letter spacing
 2. Set **Glyph scaling** Min and Max to `100`: letter spacing alone takes up the width. Undo
    each change.
 3. **Optical margin alignment** writes `protrusion:`, hanging punctuation, hyphens, quotes and
-   letters such as A, V and W past the margin. Open **Optical edges**: in its drop-cap paragraph,
-   the line beside the cap starts at the cap's edge, its opening quotation mark not hanging toward it.
+   letters such as A, V and W past the margin, by the font's own amounts where it carries them.
+   Open **Optical edges**: in its drop-cap paragraph, the line beside the cap starts at the cap's
+   edge, its opening quotation mark not hanging toward it. Click in “Short final line.” and choose
+   **End** for **Properties › Paragraph › Alignment**: its closing quotation mark hangs past the
+   right margin; **Centre** hangs both marks, the line centred between them. Undo each change.
+4. Open **Font margins**: its first paragraph is set in Litryn Margin Bounds, a demonstration font
+   that carries its own optical margin amounts (OpenType `lfbd` and `rtbd`), and its quotation
+   marks, full stops and hyphens hang farther past the margins than the same marks in the Tinos
+   paragraph below it, which take microtype's amounts.
+5. Its third paragraph writes `protrusion-amounts`, a table of its own: its full stops, commas and
+   quotation marks hang their whole width. Click in it: **Properties › Composition › Protrusion
+   amounts** shows a row per entry, its characters and its **Left** and **Right** hangs in percent.
+   Set the first row's **Right** to `50`: Source writes `right: 50%` and its full stops and commas
+   hang half as far. **Add Characters** adds a row (type `-` and a Right of `100` to hang hyphens
+   whole); a row's remove button removes it. The same list stands in **Type → Edit Style…** for a
+   style and under **File → Document Settings › Composition** for the document. Undo each change.
 
 Rules: [Justification](LANGUAGE.md#justification).
 
@@ -1334,9 +1368,7 @@ outlined ellipse, a line, a star and a wave drawn with `\path`, two leaves drawn
 named with `\let`, a ring cut from a disc, and two rectangles seen through a porthole.
 
 1. Choose **Draw ellipse** and drag on the page: Source writes a filled `\ellipse(…)`, one Undo
-   step. **Draw rectangle** and **Draw line** work the same way. On a paginate's page (a **New**
-   Blank document's), which holds only its text, a drag writes nothing and says so: choose
-   **Page › Add Page** and draw on the page it adds.
+   step. **Draw rectangle** and **Draw line** work the same way.
 2. With the new ellipse selected, press the **rust** swatch under its colour in Properties:
    Source writes `fill: rust`.
 3. Click the star: Layers lists it as **Path**, and **Reveal** shows its `\path(…){…}` in Source.
@@ -1347,6 +1379,15 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    `\path`, and the leaves look the same. Undo both.
 6. Select the clipped group: **Clip** in Layers offers `leaf` and `porthole`. Choose `leaf`: the
    rectangles show through a leaf. Undo.
+7. Choose **File › New** and create a Blank document: its page is a paginate's, laid out from its
+   text. Drag with **Draw rectangle** there: Source writes `\rectangle(anchor: free, x: …, y: …,
+   …)` inside `\paginate(text){…}`, one Undo step, a shape that stands free beside its line
+   ([anchored objects](LANGUAGE.md#anchored-objects)). Type a paragraph, then draw an ellipse
+   over its second line: Source writes it just before that line's first word, its `x` and `y`
+   the drag's start from that line's column edge and top. Type more text before it: the ellipse
+   moves down with its line, in front of the text, which takes no room for it. Choose **Select
+   objects** and drag the ellipse: only its `x:` and `y:` change; drag its corner: only its width
+   and height. **Draw text frame** there refuses, naming **Page › Add Page**. Undo each step.
 
 Rules: [\rectangle](LANGUAGE.md#rectangle), [\line](LANGUAGE.md#line),
 [\path](LANGUAGE.md#path-move-to-close), [outlines](LANGUAGE.md#union-intersect-subtract).
@@ -1666,7 +1707,11 @@ it.
    breaks as without it, and a kern between the letters either side of it is not applied. Written
    first in its paragraph, or on lines of its own, a note stands beside the first line of the
    paragraph after it, as the green post does; a captionless `\figure(anchor: outside)` written
-   after text of its paragraph stands in its line as the flag does.
+   after text of its paragraph stands in its line as the flag does. The rust ring round "The tide
+   table", `\ellipse(anchor: free, …)`, stands from that line's column edge and top, moved by its
+   `x` and `y`, in front of the text and taking no room. With **Select objects** drag it right:
+   only its `x:` changes, one Undo step; drag its corner: only its width and height. Undo both.
+   Type a sentence before "Further in": the ring moves down with its line. Undo.
 15. Objects in their line in a tagged PDF. Open **Export…**, run the preflight and press
    **Download PDF proof**. With poppler, `pdfinfo -struct-text` lists the red can, the green cone,
    the star, the beacon and the amber flag each as a `Figure` read where it stands among its

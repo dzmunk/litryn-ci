@@ -68,6 +68,7 @@ try {
                 `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,at=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8,svg=w.document.querySelector('svg.page'),p=new w.DOMPoint(q(at+48)+(q(at+64)-q(at+48))*.2,(q(at+56)+q(at+72))/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};})()`,
             );
             await b.click(point.x, point.y);
+            // Not a wait for the current page: its caret, after ready().
             await b.wait(() =>
                 b.evaluate(
                     `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),p=f.contentWindow.litrynPreview,c=f.contentDocument.querySelector('[data-native-edit=caret]');return p.isActive()&&p.selectionState().nativeSelection&&p.commandSelection(p.publication)&&c?.getBoundingClientRect().height>0;})()`,
@@ -86,6 +87,7 @@ try {
                     'wantedRender',
                     'scheduled',
                 ];
+            // Not a wait for the current page: what the page shows, observed.
             const observe = () =>
                 b.evaluate(
                     `(()=>{const d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent),f=document.querySelector(${jsHook('preview.frame')}),p=f.contentWindow.litrynPreview,e=document.querySelector('.cm-content'),c=f.contentDocument.querySelector('[data-native-edit=caret]');return {document:d.document,revision:d.revision,queue:d.queue,source:[...e.querySelectorAll('.cm-line')].map(n=>n.textContent).join('\\n'),model:e.cmTile?.root?.view.state.doc.toString(),identity:p.identity,active:p.isActive(),selection:p.selectionState().nativeSelection,command:p.commandSelection(p.publication),caret:!!c&&c.getBoundingClientRect().height>0};})()`,
@@ -311,6 +313,7 @@ try {
             await composition();
             await enabled();
             const edited = app.snapshot();
+            // Not a wait for the current page: what the page shows, traced.
             await b.evaluate(`(()=>{
    const fetchOriginal=window.fetch,host=window.litrynEditorFrame,engineOriginal=host.createInspectionEngine;
    const frameWindow=document.querySelector(${jsHook('preview.frame')}).contentWindow,installer=frameWindow.litrynPreviewInstallation,stageOriginal=installer.stage;
@@ -383,6 +386,7 @@ try {
                     await b.evaluate(`document.querySelector('${input}').value==='1'`),
                     'Current Undo query displays Auto',
                 );
+                // Not a wait for the current page: the held page is not yet current.
                 if (order === 'query-first')
                     check(
                         !(await b.evaluate(
@@ -489,6 +493,7 @@ try {
         await click(hook('edit.undo'));
         await b.wait(() => b.evaluate('!!settingsControl.releases.undo'));
         const heldUndo = app.snapshot();
+        // Not a wait for the current page: what the page shows, observed.
         const waiting = await b.evaluate(
             `(()=>{const d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return {revision:d.revision,queue:d.queue,source:[...document.querySelectorAll('.cm-line')].map(e=>e.textContent).join('\\n'),active:document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.isActive()};})()`,
         );
@@ -646,6 +651,7 @@ try {
         await b.wait(() => b.evaluate('!!settingsControl.releases.update'));
         await enabled();
         await b.wait(() => b.evaluate(`document.querySelector('${input}').value==='1'`));
+        // Not a wait for the current page: the held page is not yet current.
         check(
             !(await b.evaluate(
                 `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.isActive()`,

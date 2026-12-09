@@ -10,6 +10,7 @@ import {
     openComposition,
     queriesQuiet,
     withEditorBrowser,
+    awaitPublication,
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 import { installExchangeHold } from './editor_exchange_hold.mjs';
@@ -33,12 +34,7 @@ try {
         await awaitEditorLoaded(b);
         const state = () => b.evaluate("(async()=> (await fetch('state')).json())()");
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
-        const ready = () =>
-            b.wait(() =>
-                b.evaluate(
-                    `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
-                ),
-            );
+        const ready = () => awaitPublication(b);
         const click = async (selector) => {
             if (!selector.endsWith('>summary')) await b.reveal(selector);
             await b.wait(() =>
@@ -180,7 +176,14 @@ try {
         // A generated page holds only its text: add a designed page, after the text's, to draw on.
         // It takes the document's A4, so it writes no size.
         await click(hook('pages.add'));
-        await b.wait(async () => /\n\\page(?=\n|$)/.test(await source()));
+        await b
+            .wait(async () => /\n\\page(?=\n|$)/.test(await source()))
+            .catch(async (error) => {
+                const said = await b.evaluate(
+                    `document.querySelector(${jsHook('canvas.error')})?.textContent`,
+                );
+                throw Error(`no page added: ${JSON.stringify(said)}`, { cause: error });
+            });
         await ready();
         drawPage = 1;
         await click(`${hook('pages.list')} li:nth-child(2) button`);
@@ -256,8 +259,9 @@ try {
                 `document.querySelector(${jsHook('preview.frame')}).contentDocument.activeElement?.dataset.publishingFrame==='frame1'`,
             ),
         );
+        // Enter goes into the frame's text, once a publication on its way has reached the page.
         await b.key('Enter');
-        assert.equal((await selected()).story, 'story1');
+        await b.wait(async () => (await selected()).story === 'story1');
         assert(await focused());
         // Hold a real publication while focus moves to an inspector/header control.
         // Releasing it must not steal input focus, or turn its restored caret on.
@@ -304,7 +308,7 @@ try {
             .wait(async () => /\\rectangle\(\n    x: /.test(await source()))
             .catch(async (error) => {
                 const said = await b.evaluate(
-                    `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,canvas:document.getElementById('publishing-canvas-error')?.textContent,queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
+                    `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,canvas:document.querySelector(${jsHook('canvas.error')})?.textContent,queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
                 );
                 throw Error(
                     `no rectangle drawn: ${said} source ${JSON.stringify(await source())}`,

@@ -76,8 +76,8 @@ python3 tools/check_docs.py
 python3 tools/test_validation.py
 ```
 
-`modules` checks include dependencies and module boundaries, the editor's architecture rules,
-and the current state (`current-state` runs that part alone): comments, test names and contracts
+`modules` checks include dependencies and module boundaries, the editor's architecture rules, each
+source's line ceiling ([DEVELOPMENT](DEVELOPMENT.md#file-sizes)) and the current state (`current-state` runs that part alone): comments, test names and contracts
 cite current contracts by section, never a retired iteration document, a ROADMAP item number, a
 task or slice id, or a gate name. Git history keeps those. STATUS alone may mark a capability
 line with its gate marker until a gate passes it ([STATUS](STATUS.md#reading-this-file)).
@@ -89,7 +89,7 @@ operations, records and limits of `protocol/editor_app.json` that no reader name
 read by name, in a slice or numbered run, or from a list of names at a base plus an index).
 `dead` adds the C part: it builds a GCC tree with tests, benchmarks, the dump tools and the
 Unicode probe and reads every object file with `nm`. A link-visible function or object of `src`,
-`cli` or `benchmarks` that only its own file or only tests reference fails (make it `static`, or
+`app`, `cli` or `benchmarks` that only its own file or only tests reference fails (make it `static`, or
 remove it); what `include/litryn` declares is the public ABI and may go unreferenced, and a name a
 source this tree does not compile writes (another profile's, a Wasm host's) counts as a use. A
 function its own file also calls is production code its tests call directly. One only tests call
@@ -111,6 +111,12 @@ The CTest `litryn.image_fuzz` (label `fuzz`) mutates every image reader's fixtur
 edits that keep each format's framing (PNG CRCs made again, JPEG segment lengths and PDF offsets
 kept), each mutant an exact heap copy read under a 64 MiB allocation cap, the readers checked
 against each other; `LITRYN_FUZZ_ROUNDS=N` runs N times the fixed-seed rounds for a longer soak.
+The CTest `litryn.pdf_writer_fuzz` (label `fuzz`, editor profile) replays every bundled example
+through the PDF writer under every write mode and bound ([OUTPUT](OUTPUT.md#pdf-file-structure)). A
+sanitizer editor tree whose C and C++ compilers are both Clang and link `-fsanitize=fuzzer` also
+builds the same harness as the libFuzzer target `litryn_pdf_writer_fuzzer`;
+`litryn_pdf_writer_fuzz_tests --corpus DIR SEED...` writes its starting corpus, and a run is
+`litryn_pdf_writer_fuzzer -max_len=8192 DIR`.
 
 `cmake/Profiles.cmake` is the shared option source. Explicitly disabled dependencies
 and invalid combinations must still fail. The `editor` profile enables pinned
@@ -226,8 +232,12 @@ node tests/journeys.mjs runs --lane acceptance --browser firefox   # NAME BROWSE
 LITRYN_EDITOR_ASSETS=... node tests/journeys.mjs argv editor_editorial_browser firefox native --worker W
 ```
 
-`modules` runs `node tests/journeys.mjs check`: it fails when an entry is malformed or when a
-`tests/*_browser.mjs` or `tests/*_journey.mjs` that no test imports as a module is not listed.
+`modules` runs `node tests/journeys.mjs check`: it fails when an entry is malformed, when a
+`tests/*_browser.mjs` or `tests/*_journey.mjs` that no test imports as a module is not listed, or
+when a test reads a page's activity without naming the session's publication. A page that is
+merely active may be the one an edit is replacing, with no caret, so a journey waits for its page
+with the driver's `awaitPublication`; a read that is no such wait says so in a comment beginning
+`// Not a wait for the current page:` just before it.
 Full acceptance prints each measurement and manual journey as UNRUN with its reason.
 
 ### Browser-owned engine
@@ -336,8 +346,9 @@ artifacts. Firefox's live IBus connection is deliberately unverified by this
 read-only check. See [above](#check-prerequisites-without-building) for selection, metadata and
 no-write boundaries. This does not replace acceptance.
 
-Build in a fresh directory with CMake 3.31.6 or newer, GCC/C++, Node/npm and the
-pinned Emscripten toolchain on PATH. Install the locked frontend dependencies
+Build in a fresh directory with CMake 3.31.6 or newer, Clang with `llvm-ar` (Apple Clang on
+macOS), Node/npm and the pinned Emscripten toolchain on PATH. Built so, the programs link with
+ThinLTO ([DEVELOPMENT](DEVELOPMENT.md#build-profiles)); GCC builds them too, without it. Install the locked frontend dependencies
 explicitly; native configure/build never downloads dependencies. These commands
 leave existing editor sessions and build assets alone:
 
@@ -345,8 +356,8 @@ leave existing editor sessions and build assets alone:
 npm --prefix apps/editor ci --ignore-scripts
 emcmake cmake -S wasm/inspection -B build-editor-local/inspection -DCMAKE_BUILD_TYPE=Release
 cmake --build build-editor-local/inspection -j4
-cmake -S . -B build-editor-local/native -DLITRYN_PROFILE=editor \
-  -DCMAKE_C_COMPILER=gcc -DLITRYN_INSPECTION_ASSETS="$PWD/build-editor-local/inspection"
+CC=clang CXX=clang++ cmake -S . -B build-editor-local/native -DLITRYN_PROFILE=editor \
+  -DLITRYN_BUILD_TESTS=OFF -DLITRYN_INSPECTION_ASSETS="$PWD/build-editor-local/inspection"
 cmake --build build-editor-local/native -j4 --target litryn_editor_worker litryn
 node apps/editor/build.mjs build-editor-local/app \
   build-editor-local/native/litryn_editor_worker build-editor-local/inspection
@@ -550,7 +561,7 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | Trigger | Lanes |
 | --- | --- |
 | push to `gate/**`, or `workflow_dispatch` with scope `full` | every lane below |
-| push to `agent/**`, or `workflow_dispatch` with scope `auto` | what the change from the commit's parent (the agent's base) can affect: nothing for documents alone; `editor-gcc` when no C, header or build file changed; else also `editor-clang`, `sanitizer` and `editor-sanitizer` (`tools/ci_lanes.py scope`) |
+| push to `agent/**`, or `workflow_dispatch` with scope `auto` | what the change from the commit's parent (the agent's base) can affect: nothing for documents alone; `editor-gcc` when no C, header or build file changed; else also `editor-clang`, `product`, `sanitizer` and `editor-sanitizer` (`tools/ci_lanes.py scope`) |
 | `workflow_dispatch` with `lanes` | those, space-separated (`tools/ci_lanes.py` `LANES`), with the lanes their jobs need: `assets` for `journeys`, `assets` and `wasm` for `browser-journeys` |
 
 | Lane | What it runs |
@@ -559,11 +570,12 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | `dead` | `validate.py dead` |
 | `native` | `validate.py native --lane` gcc-debug, gcc-release and clang-release, one job each |
 | `portability` | the native, release and editor profiles built with the x86-64 runner's own GCC and its newer GCC snapshot, outside the container |
-| `arm64` | Linux on aarch64 with the runner's GCC and Clang: `validate.py native`; the editor profile with Lua 5.1 (LuaJIT refuses aarch64) and its CTest without browsers |
-| `macos` | macOS on Apple silicon with Apple Clang, the native profile and its CTest, LuaJIT's configure refusing macOS with its message, then the editor profile with Lua 5.1 and its CTest without browsers; `phases.txt` says how each ended |
+| `arm64` | Linux on aarch64 with the runner's GCC and Clang: `validate.py native`; the editor profile with Lua 5.1 (LuaJIT refuses aarch64) and its CTest without browsers, then its CLI alone built with Clang and ThinLTO, every bundled example typeset byte-identical to the GCC tree's CLI |
+| `macos` | macOS on Apple silicon with Apple Clang, the native profile and its CTest, LuaJIT's configure refusing macOS with its message, then the editor profile with Lua 5.1 and its CTest without browsers, then its programs alone with ThinLTO, every bundled example typeset byte-identical to that tree's CLI; `phases.txt` says how each ended |
 | `sanitizer` | `validate.py sanitizer` |
 | `editor-gcc` | the editor profile, GCC Release with benchmarks: every CTest but the browser, IME and `paragraph_tracking_work` ones |
 | `editor-clang` | the same profile built with Clang |
+| `product` | the programs alone, the CLI and the worker, built as the editor and product build is: Clang Release with ThinLTO, which configure must report; every bundled example they typeset must be byte-identical to the GCC test tree's CLI's (`tools/example_pdfs_match.py`) |
 | `editor-makefiles` | the same profile built with Unix Makefiles (every other lane configures with Ninja) |
 | `editor-sanitizer` | the editor profile, Clang Debug with ASan/UBSan: CTest without the browser, IME and over-long tests, in five shards |
 | `providers` | `validate.py` `libraries`, `luajit-native`, `hyphenation_liang`, `paragraph_optimizer_fast`, `harfbuzz` and the portable `wasm` suite, one job each |
@@ -639,8 +651,8 @@ runtime failures by disabling instrumentation.
 
 A sanitizer tree's CTest sets `LITRYN_TEST_SIZE=reduced` for every test; other trees leave it unset
 and run every test at full size. The capacity and stress tests that read it run fewer repetitions
-and a smaller corpus there, chosen to reach every line and branch of `src/` and `cli/` that their
-full size reaches (measured with gcov line and branch coverage of both sizes); every boundary and
+and a smaller corpus there, chosen to reach every line and branch of `src/`, `app/` and `cli/` that
+their full size reaches (measured with gcov line and branch coverage of both sizes); every boundary and
 overflow case keeps its full magnitude, and allocation-failure sweeps still fail every attempt. A
 change to such a test, or to what its corpus reaches, repeats that comparison. They are
 `flow_capacity` (the evaluations it names, the long article three times over), `wrap_capacity` (it

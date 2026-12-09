@@ -30,7 +30,10 @@
 -- opening the pilot's first step, whose number stays on its text. An object off its line takes
 -- wrap: as a page object does, and then takes no room in its text: the quay's mooring buoy,
 -- anchored at the top of its column with wrap: bounds, stands at the column's end, and the quay's
--- first lines keep to its left, its 2mm gap from it; composition settles where it stands.
+-- first lines keep to its left, its 2mm gap from it; composition settles where it stands. anchor:
+-- free stands an object at its line's column edge and top, taking no room, x and y moving it from
+-- there: the rust ring round "The tide table" moves with that line, in front of its text, as a shape
+-- drawn on a paginate's page in the editor is written.
 \let(ink: (r: 32, g: 40, b: 52), sand: (r: 238, g: 228, b: 205), rust: (r: 180, g: 80, b: 40),
      weed: (r: 40, g: 120, b: 70), amber: (r: 220, g: 160, b: 30), sea: (r: 30, g: 90, b: 160))
 \style(for: \figure, numbering: "Figure {n}")
@@ -76,7 +79,7 @@ the column and at its end.
 
 \group(width: 1.6in, height: 0.7in, alt: "The slipway mark", anchor: bottom, align: end){\buoy}
 
-The tide table for the slipway is kept on the harbour office door, and it is anchored here too.
+\ellipse(anchor: free, x: -2mm, y: -1mm, width: 26mm, height: 6mm, stroke: rust)The tide table for the slipway is kept on the harbour office door, and it is anchored here too.
 
 \table(anchor: above, width: 70mm, column-widths: [1fr, 1fr]){
   \row{High water | 06:12}

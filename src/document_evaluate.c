@@ -22,6 +22,8 @@ struct litryn_document_result
     litryn_document_work work;
     litryn_document_identity identity;
     litryn_composition_spec composition;
+    /* The `protrusion-amounts` table `composition` names, held by its digest. */
+    litryn_protrusion_tables protrusion;
     const litryn_source *source_identity; /* Optional live-association check only. */
     size_t capacity;
     bool limited, failed;
@@ -2060,6 +2062,12 @@ static litryn_result evaluate(coordinator *c)
         return LITRYN_OK;
     }
     c->result->composition = c->report.composition.spec;
+    s = litryn_composition_amounts_intern(c->allocator, &c->report.composition,
+                                          &c->result->work.context.flow, &c->result->protrusion);
+    if (s != LITRYN_OK)
+    {
+        return s;
+    }
     if (r->last && r->local.stated && r->document.publishing && r->text.locate && !c->pass)
     {
         bool taken = false;
@@ -2455,6 +2463,10 @@ static litryn_result run(litryn_allocator allocator, const litryn_document_reque
     if (s == LITRYN_OK)
     {
         s = litryn_vector_init(&result->answers, c.allocator, 1, 1);
+    }
+    if (s == LITRYN_OK)
+    {
+        s = litryn_protrusion_tables_init(&result->protrusion, c.allocator);
     }
     if (s == LITRYN_OK)
     {
@@ -3086,6 +3098,7 @@ void litryn_document_destroy(litryn_document_result *r)
     litryn_vector_destroy(&r->unknown);
     litryn_held_text_destroy(&r->names);
     litryn_vector_destroy(&r->answers);
+    litryn_protrusion_tables_destroy(&r->protrusion);
     litryn_luajit_destroy(r->prepared);
     for (size_t i = 0; i < r->library_prepared_count; ++i)
     {
@@ -3213,6 +3226,11 @@ litryn_result litryn_document_call(const litryn_document_result *r, size_t index
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     return litryn_luajit_get(((litryn_luajit_result **)r->calls.data)[index], out);
+}
+
+const litryn_protrusion_tables *litryn_document_protrusion_tables(const litryn_document_result *r)
+{
+    return r ? &r->protrusion : NULL;
 }
 
 litryn_result litryn_document_composition(const litryn_document_result *r,

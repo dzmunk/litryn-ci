@@ -155,9 +155,9 @@ static const char *const paragraph_names[] = {"leading",
                                               "indent-after",
                                               "balance-lines",
                                               "hyphenate-across"};
-static const char *const composition_names[] = {"composer",     "align",         "hyphenate",
-                                                "word-spacing", "glyph-scaling", "letter-spacing",
-                                                "protrusion",   "scoring",       "direction"};
+static const char *const composition_names[] = {
+    "composer",       "align",      "hyphenate", "word-spacing", "glyph-scaling",
+    "letter-spacing", "protrusion", "scoring",   "direction",    "protrusion-amounts"};
 static const char *const counter_names[] = {"numbering", "mark-style", "label-style", "reset-at",
                                             "label-separator"};
 static const char *const box_names[] = {"fill", "stroke", "corner", "inset", "box-width"};

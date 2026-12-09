@@ -22,6 +22,7 @@ import {
 } from './editor_browser_driver.mjs';
 import { hook, hookKey, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
+import { pdfText } from './pdf_streams.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const shots = process.env.LITRYN_AUTHORING_SCREENSHOTS || '';
 const [width, height] = (process.env.LITRYN_AUTHORING_VIEWPORT || '1280x800')
@@ -228,7 +229,7 @@ try {
                 batch < 60 && grown.generated.length === initial.generated.length;
                 batch++
             ) {
-                // A short paragraph per batch: Enter beside the typed space absorbs it.
+                // A short paragraph per batch, the typed space ending it where it is written.
                 await b.type('and one more quiet street to notice on the long way home ');
                 await b.key('Enter');
                 await b.type('Another walk ');
@@ -393,17 +394,17 @@ try {
             const extended = await pages(),
                 occurrence = extended.generated.length;
             assert(occurrence > initial.generated.length);
-            await click(hook('tool.rectangle'));
+            await click(hook('tool.frame'));
             await b.wait(() =>
                 b.evaluate(
-                    `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-draw="rectangle"]')`,
+                    `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-draw="frame"]')`,
                 ),
             );
             assert(
                 await b.evaluate(
                     `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;return [...d.querySelectorAll('svg.page')].every((page,i)=>!!page.querySelector('[data-publishing-draw]')&&!!page.querySelector('[data-publishing-draw-refused]')===!!document.querySelectorAll(${jsHook('pages.list', ' li')})[i]?.querySelector('button[data-generated=true]'));})()`,
                 ),
-                'a draw surface on each page, refusing on each generated page',
+                'a draw surface on each page, refusing a frame on each generated page',
             );
             await b.key('Escape');
             await click(hook('tool.select'));
@@ -526,10 +527,12 @@ try {
                     .catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
                 return !!bytes && bytes.subarray(-32).toString().trimEnd().endsWith('%%EOF');
             });
-            const titled = await fs.readFile(
-                path.join(
-                    b.downloadDir,
-                    (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.pdf')),
+            const titled = pdfText(
+                await fs.readFile(
+                    path.join(
+                        b.downloadDir,
+                        (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.pdf')),
+                    ),
                 ),
             );
             const hex = [...'Lower Reach']
