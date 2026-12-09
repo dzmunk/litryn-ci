@@ -335,6 +335,10 @@ typedef struct litryn_text_display_page_records
      * smallest of the rest; zero where the records are global already (a merged view). */
     size_t cluster_base, draw_base, style_base;
     size_t line, source_cluster, source_glyph, mapping, text, logical;
+    /* Its faces and glyphs in first-use order when they are another page's whole (a merged view's
+     * page holding one page's lines in order), else NULL (litryn_text_display_page_glyphs). */
+    const litryn_u64 *uses;
+    size_t use_count;
 } litryn_text_display_page_records;
 
 /* Whether the page's records are a chunk whose clusters' lines, and whose draws' lines, never
@@ -342,8 +346,8 @@ typedef struct litryn_text_display_page_records
  * Fixed when the chunk is built. */
 bool litryn_text_display_lines_ascending(const litryn_text_display_page_records *);
 /* The page's faces and glyphs, each once in the order its draws first use them, as
- * face << 32 | glyph, when its records are a chunk (fixed when the chunk is built); false
- * otherwise. */
+ * face << 32 | glyph, when its records are a chunk (fixed when the chunk is built) or another
+ * page's whole (`uses`); false otherwise. */
 bool litryn_text_display_page_glyphs(const litryn_text_display_page_records *,
                                      const litryn_u64 **uses, size_t *count);
 

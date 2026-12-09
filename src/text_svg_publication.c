@@ -822,6 +822,36 @@ static void piece_add(publication_paint *p, litryn_text_display_page_records *pa
     ++page->piece_count;
 }
 
+/* The one page of a part whose lines a publication page holds, every one in order so far: `next`
+ * is the line after the last; `page` SIZE_MAX when it holds anything else. */
+typedef struct whole_source
+{
+    size_t display, page, next;
+} whole_source;
+
+/* A publication page holding one page's lines whole and in order holds its draws in their order
+ * (its records' lines ascending): its glyph uses are that page's, which a page made of pieces has
+ * no chunk to give (litryn_text_display_page_glyphs). */
+static void source_uses(publication_paint *p, const whole_source *source, size_t page)
+{
+    if (source->page == SIZE_MAX)
+    {
+        return;
+    }
+    const litryn_text_display_view *v = &p->parts[source->display];
+    const litryn_text_display_page_records *r = &v->page_records[source->page];
+    const litryn_glyph_geometry_page *g = &v->pages[source->page];
+    const litryn_u64 *uses = NULL;
+    size_t use_count = 0;
+    if (source->next == g->first_line + g->line_count &&
+        p->pages[page].glyph_count == r->draw_count && litryn_text_display_lines_ascending(r) &&
+        litryn_text_display_page_glyphs(r, &uses, &use_count))
+    {
+        p->records[page].uses = uses;
+        p->records[page].use_count = use_count;
+    }
+}
+
 /* Blank pages, when given, stand in for displays: a publication with no story has
  * pages and no text. */
 /* Whether one part's arrays are already exactly what the copy below would build: lines in their
@@ -1254,6 +1284,8 @@ static litryn_result publication_collect(publication_paint *p,
     size_t page_cluster = 0; /* Where the line's page's records begin. */
     size_t page_glyph = 0;
     size_t records_page = SIZE_MAX;
+    /* The one source page whose lines, all in order, a page holds so far (its glyph uses). */
+    whole_source source = {.page = SIZE_MAX};
     repeated = 0;
     for (size_t i = 0; i < line_count; ++i)
     {
@@ -1302,10 +1334,23 @@ static litryn_result publication_collect(publication_paint *p,
         page->glyph_count += glyphs;
         if (at != records_page)
         {
+            if (by_pieces && records_page != SIZE_MAX)
+            {
+                source_uses(p, &source, records_page);
+            }
             records_page = at;
             page_cluster = cluster;
             page_glyph = glyph;
+            source = (whole_source){.display = ref.display,
+                                    .page = moved ? SIZE_MAX : line->page,
+                                    .next = v->pages[line->page].first_line};
         }
+        if (source.page != SIZE_MAX && (moved || ref.display != source.display ||
+                                        line->page != source.page || ref.line != source.next))
+        {
+            source.page = SIZE_MAX;
+        }
+        ++source.next;
         const litryn_text_display_page_records *from = &v->page_records[line->page];
         if (by_pieces)
         {
@@ -1400,6 +1445,10 @@ static litryn_result publication_collect(publication_paint *p,
         cluster += clusters;
         glyph += glyphs;
     }
+    if (by_pieces && records_page != SIZE_MAX)
+    {
+        source_uses(p, &source, records_page);
+    }
     if (cluster + omitted[0] != p->cluster_count || glyph + omitted[1] != p->draw_count ||
         rule + omitted[2] != p->rule_count)
     {
@@ -1431,6 +1480,8 @@ static litryn_result publication_collect(publication_paint *p,
             .draws = !by_pieces && g->glyph_count ? p->draws + g->first_glyph : NULL,
             .pieces = by_pieces ? p->records[i].pieces : NULL,
             .piece_count = by_pieces ? p->records[i].piece_count : 0,
+            .uses = by_pieces ? p->records[i].uses : NULL,
+            .use_count = by_pieces ? p->records[i].use_count : 0,
             .styles = p->styles,
             .cluster_count = g->cluster_count,
             .draw_count = g->glyph_count,

@@ -80,6 +80,12 @@ bool litryn_text_display_lines_ascending(const litryn_text_display_page_records 
 bool litryn_text_display_page_glyphs(const litryn_text_display_page_records *r,
                                      const litryn_u64 **uses, size_t *count)
 {
+    if (r && r->uses && uses && count)
+    {
+        *uses = r->uses;
+        *count = r->use_count;
+        return true;
+    }
     if (!r || !r->chunk || !uses || !count || r->chunk->unlisted)
     {
         return false;
