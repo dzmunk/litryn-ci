@@ -47,8 +47,6 @@ import variableFonts from '../../../../../examples/variable-fonts.litryn';
 import sourceSerifVariable from '../../../../../examples/resources/SourceSerifVariable-Roman.ttf';
 import fontCollection from '../../../../../examples/font-collection.litryn';
 import tinosPair from '../../../../../examples/resources/Tinos-Pair.ttc';
-import fontMargins from '../../../../../examples/font-margins.litryn';
-import marginBounds from '../../../../../examples/resources/MarginBounds-Regular.ttf';
 import indents from '../../../../../examples/indents.litryn';
 import splitParagraphs from '../../../../../examples/split-paragraphs.litryn';
 import endnotes from '../../../../../examples/endnotes.litryn';
@@ -774,18 +772,7 @@ export const examples: Example[] = [
         filename: 'Optical edges.litryn',
         source: optical,
         tryThis:
-            'Compare Optical margin alignment Off and On. The first line has nonzero allowances at both physical edges and zero residual with the supplied fonts. Inspect quotation marks, commas and parentheses. The final short line aligns only its start edge; set its Alignment to End and its closing quotation mark hangs past the right margin. In the drop-cap paragraph, the line beside the cap starts at its edge, where its opening quotation mark would hang anywhere else. Asymmetric margins remain fixed. Select and edit the overhanging punctuation, then Undo.',
-    },
-    {
-        name: 'Font margins',
-        filename: 'Font margins.litryn',
-        source: fontMargins,
-        assets: [
-            { path: 'resources/MarginBounds-Regular.ttf', bytes: marginBounds },
-            { path: 'resources/Tinos-Pair.ttc', bytes: tinosPair },
-        ],
-        tryThis:
-            "Litryn Margin Bounds, a demonstration font, carries its own optical margin amounts: its quotation marks, full stops and hyphens hang farther than the same marks in the Tinos paragraph below, which take microtype's. The third paragraph lists its own amounts: click in it and, under Properties › Composition › Protrusion amounts, set the first row's Right to 50: its full stops and commas hang half as far. Undo.",
+            'Compare Optical margin alignment Off and On. The first line has nonzero allowances at both physical edges and zero residual with the supplied fonts. Inspect quotation marks, commas and parentheses. The final short line aligns only its start edge. In the drop-cap paragraph, the line beside the cap starts at its edge, where its opening quotation mark would hang anywhere else. Asymmetric margins remain fixed. Select and edit the overhanging punctuation, then Undo.',
     },
     {
         name: 'Mixed formatting and authority',

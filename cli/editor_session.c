@@ -13,6 +13,7 @@
 #include "pdf.h"
 #include "presentation_value.h"
 #include "preview_policy.h"
+#include "scope_names.h"
 #include "semantic_flow.h"
 #include "svg.h"
 #include "table_edit.h"
@@ -222,6 +223,7 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
                 s->projection, revision, diagnostic.start + diagnostic.length, &p.to) == LITRYN_OK)
         {
             p.code = (size_t)diagnostic.code;
+            p.source_start = diagnostic.start;
             if (seen++ >= first)
             {
                 out[count++] = p;
@@ -256,6 +258,7 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
             {
                 p.code = LITRYN_PUBLISHING_HINT_PROBLEM_BASE +
                          (size_t)litryn_publishing_lowering_hint(issue.code);
+                p.source_start = issue.origin.start;
                 if (seen++ >= first)
                 {
                     out[count++] = p;
@@ -277,7 +280,8 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
                                        LITRYN_PUBLISHING_HINT_PROBLEM_BASE + (size_t)problem->hint,
                                    .marked = problem->marked,
                                    .page = problem->mark_page,
-                                   .frame = problem->mark_frame};
+                                   .frame = problem->mark_frame,
+                                   .source_start = file ? SIZE_MAX : at.start};
         memcpy(p.box, problem->mark, sizeof(p.box));
         if ((file || !at.source_entry) && at.start <= s->length &&
             at.length <= s->length - at.start && problem->hint != LITRYN_PUBLISHING_HINT_NONE &&
@@ -302,7 +306,8 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
         litryn_editor_problem p = {.code = report->publishing_hint != LITRYN_PUBLISHING_HINT_NONE
                                                ? LITRYN_PUBLISHING_HINT_PROBLEM_BASE +
                                                      (size_t)report->publishing_hint
-                                               : 1000 + (size_t)report->phase};
+                                               : 1000 + (size_t)report->phase,
+                                   .source_start = report->native_origin_start};
         if (litryn_source_projection_to_utf16(s->projection, revision, report->native_origin_start,
                                               &p.from) == LITRYN_OK &&
             litryn_source_projection_to_utf16(
@@ -334,6 +339,7 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
         const litryn_authored_origin at =
             file ? litryn_library_book_place(litryn_live_book(s->live), issue->origin)
                  : issue->origin;
+        p.source_start = file ? SIZE_MAX : at.start;
         if ((file || !at.source_entry) && at.start <= s->length &&
             at.length <= s->length - at.start &&
             litryn_source_projection_to_utf16(s->projection, revision, at.start, &p.from) ==
@@ -359,6 +365,7 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
             litryn_library_book_file(litryn_live_book(s->live), w->origin);
         const litryn_authored_origin at =
             file ? litryn_library_book_place(litryn_live_book(s->live), w->origin) : w->origin;
+        p.source_start = file ? SIZE_MAX : at.start;
         if ((file || !at.source_entry) && at.start <= s->length &&
             at.length <= s->length - at.start &&
             litryn_source_projection_to_utf16(s->projection, revision, at.start, &p.from) ==
@@ -373,6 +380,28 @@ size_t litryn_editor_session_problems_from(const litryn_editor_session *s,
         }
     }
     return count;
+}
+
+size_t litryn_editor_session_problem_note(const litryn_editor_session *s,
+                                          const litryn_editor_problem *problem, char *note,
+                                          size_t capacity)
+{
+    if (!s || !problem || !note || capacity < LITRYN_EDITOR_PROBLEM_NOTE_BYTES)
+    {
+        return 0;
+    }
+    note[0] = 0;
+    const size_t code = problem->code;
+    const bool valued =
+        code == LITRYN_PUBLISHING_HINT_PROBLEM_BASE + LITRYN_PUBLISHING_HINT_VALUE_KIND ||
+        code == LITRYN_PUBLISHING_HINT_PROBLEM_BASE + LITRYN_PUBLISHING_HINT_VALUE_CONTEXT;
+    if (!valued || problem->source_start > s->length ||
+        !litryn_scope_option_takes(s->bytes, s->length, problem->source_start, note, capacity))
+    {
+        note[0] = 0;
+        return 0;
+    }
+    return strlen(note);
 }
 
 static void discard(litryn_editor_session *s, preparation *p)
@@ -1083,8 +1112,7 @@ static litryn_result signature(litryn_editor_session *s, const litryn_editor_com
          c->kind != LITRYN_EDITOR_DECORATION_FIELD && c->kind != LITRYN_EDITOR_VALUE_SET &&
          c->kind != LITRYN_EDITOR_VALUE_FIX && c->kind != LITRYN_EDITOR_FONT_ADD &&
          c->kind != LITRYN_EDITOR_USE_INPUT && c->kind != LITRYN_EDITOR_USE_PLACE &&
-         c->kind != LITRYN_EDITOR_PARAGRAPH_FIELDS && c->kind != LITRYN_EDITOR_STYLE_COMPOSITION &&
-         c->length))
+         c->kind != LITRYN_EDITOR_PARAGRAPH_FIELDS && c->length))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1135,12 +1163,10 @@ static litryn_result signature(litryn_editor_session *s, const litryn_editor_com
                            (set && c->frame_fields == 2 && !c->paragraph_inherit &&
                             c->paragraph_field == LITRYN_PUBLISHING_FIRST_LINE_STYLE);
         if (!c->format_visual || c->furniture_field > LITRYN_LIVE_PARAGRAPH_NO_STYLE ||
-            (set ? c->frame_fields < 1 || c->frame_fields > 8 : c->frame_fields) ||
-            (c->frame_fields >= 7 && (c->frame_columns || !c->length)) ||
+            (set ? c->frame_fields < 1 || c->frame_fields > 7 : c->frame_fields) ||
+            (c->frame_fields == 7 && (c->frame_columns || !c->length)) ||
             (c->frame_fields == 3 ? c->frame_columns > 9 || (c->length && !c->text) ||
                                         (c->length && memchr(c->text, 0, c->length))
-             /* A `protrusion-amounts` list's entries are words and bytes, NULs among them. */
-             : c->frame_fields == 8 ? !c->text
              : c->frame_fields >= 4
                  ? c->frame_columns > (c->frame_fields == 6 ? 4u : 3u) || (c->length && !c->text) ||
                        (c->length && memchr(c->text, 0, c->length))
@@ -3045,6 +3071,15 @@ static const litryn_presentation_property style_text_properties[] = {
     [LITRYN_PUBLISHING_STYLE_WEIGHT] = LITRYN_PRESENTATION_STRONG,
     [LITRYN_PUBLISHING_STYLE_ITALIC] = LITRYN_PRESENTATION_EMPHASIS};
 
+static bool same_length(litryn_quantity_length a, litryn_quantity_length b)
+{
+    bool equal = false;
+    return litryn_quantity_equal((litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = a},
+                                 (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = b},
+                                 &equal) == LITRYN_OK &&
+           equal;
+}
+
 static litryn_result style_inherited_read(litryn_editor_session *s, const litryn_publishing *graph,
                                           const litryn_publishing_view *view, style_inherited *out)
 {
@@ -3167,8 +3202,9 @@ static litryn_result style_inherited_read(litryn_editor_session *s, const litryn
             out->known = readable ? out->known | bit : out->known & ~bit;
         }
     }
-    /* A paragraph field is the nearest style's that writes it; unwritten, the native default
-     * a clear bit keeps, but for the lengths layout chooses by the paragraph's role. */
+    /* A paragraph field is the nearest style's that writes it; unwritten, the native default a
+     * clear bit keeps, and for a length layout's (litryn_publishing_paragraph_default) where it is
+     * one whatever the paragraph's role: a heading's space before is its own. */
     static const size_t paragraph_values[][2] = {
         {LITRYN_PUBLISHING_STYLE_LEADING, LITRYN_PUBLISHING_LEADING},
         {LITRYN_PUBLISHING_STYLE_SPACE_BEFORE, LITRYN_PUBLISHING_SPACE_BEFORE},
@@ -3204,6 +3240,16 @@ static litryn_result style_inherited_read(litryn_editor_session *s, const litryn
                 break;
             }
         }
+        const litryn_publishing_paragraph_field length_field =
+            (litryn_publishing_paragraph_field)field;
+        litryn_quantity_length text, heading;
+        if (!found && litryn_publishing_paragraph_default(length_field, 0, &text) &&
+            litryn_publishing_paragraph_default(length_field, 1, &heading) &&
+            same_length(text, heading))
+        {
+            out->paragraph.lengths[field] = text;
+            found = true;
+        }
         out->known |= found ? 1u << paragraph_values[v][0] : 0;
     }
     if (chain)
@@ -3220,13 +3266,22 @@ static litryn_result style_inherited_read(litryn_editor_session *s, const litryn
         &budget, graph, SIZE_MAX, NULL, litryn_authored_handle_null(), &out->composition);
 }
 
-static bool same_length(litryn_quantity_length a, litryn_quantity_length b)
+/* Two paragraph lengths alike for text of `size` (NULL when unknown): an em of it resolved, so a
+ * written 0.5em and an inherited 6pt are one value at 12pt. */
+static bool same_length_at(litryn_quantity_length a, litryn_quantity_length b,
+                           const litryn_quantity_length *size)
 {
-    bool equal = false;
-    return litryn_quantity_equal((litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = a},
-                                 (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = b},
-                                 &equal) == LITRYN_OK &&
-           equal;
+    if (same_length(a, b))
+    {
+        return true;
+    }
+    litryn_quantity_outcome at = LITRYN_QUANTITY_EVALUATED, bt = LITRYN_QUANTITY_EVALUATED;
+    litryn_quantity_length ra, rb;
+    return size && (a.em.numerator || b.em.numerator) &&
+           litryn_quantity_resolve_em(a, *size, &at, &ra) == LITRYN_OK &&
+           litryn_quantity_resolve_em(b, *size, &bt, &rb) == LITRYN_OK &&
+           at == LITRYN_QUANTITY_EVALUATED && bt == LITRYN_QUANTITY_EVALUATED &&
+           same_length(ra, rb);
 }
 
 /* The command's values less those the new style would have without them. */
@@ -3234,6 +3289,21 @@ static unsigned style_values_changed(const style_inherited *inherited,
                                      const litryn_publishing_style_values *values)
 {
     unsigned written = values->written;
+    /* The new style's font size: its own, an em of it over what it inherits, else that. */
+    const unsigned sized = 1u << LITRYN_PUBLISHING_STYLE_SIZE;
+    litryn_quantity_length own = inherited->size;
+    litryn_quantity_outcome outcome = LITRYN_QUANTITY_EVALUATED;
+    bool size_known = (inherited->known & sized) != 0;
+    if (written & sized)
+    {
+        own = values->size;
+        size_known = !values->size.em.numerator ||
+                     (size_known &&
+                      litryn_quantity_resolve_em(values->size, inherited->size, &outcome, &own) ==
+                          LITRYN_OK &&
+                      outcome == LITRYN_QUANTITY_EVALUATED);
+    }
+    const litryn_quantity_length *size = size_known ? &own : NULL;
     for (unsigned k = 0; k < LITRYN_PUBLISHING_STYLE_VALUE_COUNT; ++k)
     {
         if (!(written & inherited->known & (1u << k)))
@@ -3262,14 +3332,15 @@ static unsigned style_values_changed(const style_inherited *inherited,
                 same = values->italic == inherited->italic;
                 break;
             case LITRYN_PUBLISHING_STYLE_LEADING:
-                same = same_length(p->lengths[LITRYN_PUBLISHING_LEADING], values->leading);
+                same = same_length_at(p->lengths[LITRYN_PUBLISHING_LEADING], values->leading, size);
                 break;
             case LITRYN_PUBLISHING_STYLE_SPACE_BEFORE:
-                same =
-                    same_length(p->lengths[LITRYN_PUBLISHING_SPACE_BEFORE], values->space_before);
+                same = same_length_at(p->lengths[LITRYN_PUBLISHING_SPACE_BEFORE],
+                                      values->space_before, size);
                 break;
             case LITRYN_PUBLISHING_STYLE_SPACE_AFTER:
-                same = same_length(p->lengths[LITRYN_PUBLISHING_SPACE_AFTER], values->space_after);
+                same = same_length_at(p->lengths[LITRYN_PUBLISHING_SPACE_AFTER],
+                                      values->space_after, size);
                 break;
             case LITRYN_PUBLISHING_STYLE_BREAK_BEFORE:
                 same = values->break_before == p->break_before;
@@ -4752,20 +4823,6 @@ static litryn_result bound_admits(void *context, const litryn_source_edit *edits
     return r;
 }
 
-/* A `protrusion-amounts` list spelled from c->text, the editor's entries
- * (litryn_protrusion_amounts_spell), appended; none refuses. */
-static litryn_result amounts_spelling(litryn_editor_session *s, const litryn_editor_command *c,
-                                      litryn_spelling *out)
-{
-    litryn_vector list;
-    litryn_result r = litryn_vector_init(&list, s->allocator, 1, 1);
-    r = r == LITRYN_OK ? litryn_protrusion_amounts_spell(c->text, c->length, &list) : r;
-    r = r == LITRYN_OK && !list.length ? LITRYN_ERROR_INVALID_ARGUMENT : r;
-    r = r == LITRYN_OK ? litryn_spelling_append(out, list.data, list.length) : r;
-    litryn_vector_destroy(&list);
-    return r;
-}
-
 /* A paragraph value's spelling (litryn_publishing_paragraph_spelling), appended. */
 static litryn_result paragraph_spelling(const litryn_publishing *graph,
                                         const litryn_editor_command *c, litryn_spelling *out)
@@ -4805,15 +4862,6 @@ paragraph_fields_command(litryn_editor_session *s, const litryn_editor_command *
     {
         r = bound_field(s, c, &name, &spelling);
         fields.name = name.bytes;
-        fields.admits = bound_admits;
-        fields.context = &check;
-    }
-    else if (fields.action == LITRYN_LIVE_PARAGRAPH_SET && c->frame_fields == 8)
-    {
-        /* A `protrusion-amounts` list from the editor's entries, checked by the graph as a bound
-         * field is. */
-        fields.name = "protrusion-amounts";
-        r = amounts_spelling(s, c, &spelling);
         fields.admits = bound_admits;
         fields.context = &check;
     }
@@ -5765,7 +5813,6 @@ static litryn_result composition_record(litryn_editor_session *s, const litryn_e
                old.justify == desired.justify && old.placement == desired.placement &&
                old.hyphenation == desired.hyphenation && old.protrusion == desired.protrusion &&
                old.direction == desired.direction && old.composer == desired.composer &&
-               old.protrusion_amounts == desired.protrusion_amounts &&
                !memcmp(old.word_spacing, desired.word_spacing, sizeof(old.word_spacing)) &&
                !memcmp(old.glyph_scaling, desired.glyph_scaling, sizeof(old.glyph_scaling)) &&
                !memcmp(old.letter_spacing, desired.letter_spacing, sizeof(old.letter_spacing));
@@ -5850,91 +5897,6 @@ static bool composition_option(litryn_composition_field field_id, long value_num
                       ? snprintf(option, 128, "%s: (%s: %s)", records[field_id], name, value)
                       : snprintf(option, 128, "%s: %s", name, value);
     return n > 0 && n < 128;
-}
-
-/* A style's `protrusion-amounts` written as the editor's entries (LITRYN_EDITOR_STYLE_COMPOSITION
- * of that field with text, litryn_protrusion_amounts_spell): the document's (`#document`) among
- * \document's own options, a \document declared or given its list when it has none, or a
- * declared style's in its own call. One source edit, one Undo step; a list the graph refuses
- * names its problem. */
-static litryn_result amounts_style_command(litryn_editor_session *s, const litryn_editor_command *c,
-                                           litryn_editor_receipt *receipt)
-{
-    if (c->composition_field != LITRYN_COMPOSITION_PROTRUSION_AMOUNTS || c->composition_inherit)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    static const char head[] = "protrusion-amounts: ";
-    litryn_spelling option, room;
-    litryn_spelling_init(&option, s->allocator);
-    litryn_spelling_init(&room, s->allocator);
-    litryn_vector bytes = {0};
-    litryn_result r = litryn_spelling_add(&option, head);
-    r = r == LITRYN_OK ? amounts_spelling(s, c, &option) : r;
-    r = r == LITRYN_OK ? litryn_vector_init(&bytes, s->allocator, 1, 1) : r;
-    document_settings d = {0};
-    r = r == LITRYN_OK ? document_acquire(s, c->revision, &d) : r;
-    const bool document = !strcmp(c->style, LITRYN_PUBLISHING_DOCUMENT_STYLE);
-    litryn_source_edit edits[2];
-    size_t count = 0;
-    if (r == LITRYN_OK && document && (!d.style || document_bare(&d)))
-    {
-        char *text = NULL;
-        size_t capacity = 0;
-        r = edit_room(&room, option.length, 64, &text, &capacity);
-        r = r == LITRYN_OK
-                ? document_options(s, &d, c->revision, option.bytes, text, capacity, edits, &count)
-                : r;
-    }
-    else if (r == LITRYN_OK)
-    {
-        const litryn_publishing_style *style = NULL;
-        for (size_t i = 0; !style && i < d.view.style_count; ++i)
-        {
-            style = !strcmp(d.view.styles[i].id, c->style) ? &d.view.styles[i] : NULL;
-        }
-        /* A library's or another file's style is not this file's to write. */
-        r = !style || style->library || style->whole.source_entry ||
-                    !litryn_authored_handle_is_valid(style->call)
-                ? LITRYN_ERROR_INVALID_ARGUMENT
-                : LITRYN_OK;
-        const litryn_option_change change = {.name = "protrusion-amounts",
-                                             .spelling = (const unsigned char *)option.bytes +
-                                                         sizeof(head) - 1,
-                                             .length = option.length - (sizeof(head) - 1)};
-        r = r == LITRYN_OK ? litryn_options_plan(s->allocator, litryn_live_source(s->live), d.id,
-                                                 c->revision, litryn_live_authored(s->live),
-                                                 style->call, NULL, &change, 1, &bytes, edits)
-                           : r;
-        count = r == LITRYN_OK && (edits[0].delete_length || edits[0].insert_length);
-    }
-    document_release(&d);
-    if (r == LITRYN_OK && count)
-    {
-        bool resolves = false;
-        unsigned problem = 0;
-        r = proposal_edits_resolve(s, edits, count, &resolves, &problem);
-        if (r == LITRYN_OK && !resolves)
-        {
-            receipt->refusal_problem = problem;
-            receipt->tree_refusal =
-                problem ? LITRYN_PUBLISHING_TREE_ACCEPTED : LITRYN_PUBLISHING_TREE_VALUE_INVALID;
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-    }
-    if (r == LITRYN_OK && count)
-    {
-        r = litryn_live_apply_structural(s->live, litryn_live_get(s->live).epoch, c->revision,
-                                         edits, count, &receipt->update);
-    }
-    else if (r == LITRYN_OK)
-    {
-        receipt->update = (litryn_live_update){.revision = c->revision};
-    }
-    litryn_vector_destroy(&bytes);
-    litryn_spelling_destroy(&room);
-    litryn_spelling_destroy(&option);
-    return r;
 }
 
 /* An option of the document's style (LANGUAGE §6) while there is no `\\document`, or one with no
@@ -6657,9 +6619,7 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     else if (c->kind == LITRYN_EDITOR_STYLE_PARAGRAPH || c->kind == LITRYN_EDITOR_STYLE_PROPERTY ||
              c->kind == LITRYN_EDITOR_STYLE_COMPOSITION)
     {
-        receipt.status = c->kind == LITRYN_EDITOR_STYLE_COMPOSITION && c->length
-                             ? amounts_style_command(s, c, &receipt)
-                             : style_declaration_command(s, c, &receipt.update);
+        receipt.status = style_declaration_command(s, c, &receipt.update);
     }
     else if (c->kind == LITRYN_EDITOR_STORY_STYLE)
     {

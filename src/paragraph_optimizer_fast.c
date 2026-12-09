@@ -343,9 +343,7 @@ static litryn_tracking_intrinsic_cluster intrinsic_cluster(const litryn_shaped_c
                                                .final_level = c->level,
                                                .units_per_em = c->geometry.units_per_em,
                                                .design_advance = c->geometry.design_advance,
-                                               .natural_advance = c->geometry.base_advance,
-                                               .left_glyph = c->left_glyph,
-                                               .right_glyph = c->right_glyph};
+                                               .natural_advance = c->geometry.base_advance};
 }
 
 static litryn_result tracking_pair(builder *b, size_t paragraph,
@@ -567,23 +565,12 @@ static litryn_result tracking_index(builder *b, size_t paragraph, size_t first, 
                                           : (litryn_typesetting_scalar){0};
         const litryn_typesetting_scalar *a = scalar < b->text.scalar_count ? &a_value : NULL;
         tracking_point v = {.bad_before = bad, .negative_glyphs_before = negative_glyphs};
-        /* Its outermost glyphs, which a face's own margin data is read by: a cluster's glyphs are
-         * in one piece. */
-        litryn_u32 left_glyph = UINT32_MAX;
-        litryn_u32 right_glyph = UINT32_MAX;
-        if (b->request->fitting && c->glyph_count)
+        if (b->request->fitting)
         {
-            const litryn_typesetting_glyph *glyphs =
-                litryn_typesetting_glyphs(&b->text, c->first_glyph);
-            for (size_t g = 0; g < c->glyph_count; ++g)
+            for (size_t g = c->first_glyph; g < c->first_glyph + c->glyph_count; ++g)
             {
                 ++b->report.interactive.fitting_glyph_visits;
-                negative_glyphs += glyphs[g].x_advance < 0;
-            }
-            if (b->options.fitting_glyphs)
-            {
-                left_glyph = glyphs[0].glyph;
-                right_glyph = glyphs[c->glyph_count - 1].glyph;
+                negative_glyphs += litryn_typesetting_glyph_at(&b->text, g).x_advance < 0;
             }
         }
         v.negative_glyphs_after = negative_glyphs;
@@ -600,9 +587,7 @@ static litryn_result tracking_index(builder *b, size_t paragraph, size_t first, 
                                               .logical_length = c->logical_length,
                                               .affinity = LITRYN_LINE_COMPOSE_BEFORE,
                                               .level = r->level,
-                                              .direction = r->direction,
-                                              .left_glyph = left_glyph,
-                                              .right_glyph = right_glyph};
+                                              .direction = r->direction};
             TRY(litryn_flow_visit_fragments(b->fast->flow, c->logical_start,
                                             c->logical_start + c->logical_length, tracking_geometry,
                                             &geometry.geometry));
@@ -1065,8 +1050,6 @@ static litryn_result fitting_facts(builder *b, size_t start, size_t end, size_t 
     b->report.interactive.fitting_byte_visits += q.left.display_length + q.right.display_length;
     TRY(b->options.fitting_intrinsic(b->options.fitting_intrinsic_user, &q, &cert));
     if (cert.allowance.left < 0 || cert.allowance.right < 0 ||
-        cert.allowance.placement > LITRYN_OPTICAL_FITTING_END ||
-        cert.allowance.left > INT64_MAX - cert.allowance.right ||
         (!cert.certified &&
          (cert.allowance.left || cert.allowance.right || cert.allowance.justify)))
     {
@@ -1087,7 +1070,7 @@ static litryn_result fitting_facts(builder *b, size_t start, size_t end, size_t 
     f->optical_right = cert.allowance.right;
     f->optical_justify = !b->request->start_aligned && cert.allowance.justify &&
                          out->lines[0].display_length != 0 && adjusted(b, &out->lines[0]);
-    litryn_layout_unit extra = litryn_optical_fitting_unjustified(&cert.allowance, rtl);
+    litryn_layout_unit extra = rtl ? cert.allowance.right : cert.allowance.left;
     if (f->optical_justify)
     {
         TRY(add(cert.allowance.left, cert.allowance.right, &extra));

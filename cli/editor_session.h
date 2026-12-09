@@ -4,6 +4,7 @@
 #include "frame_fit.h"
 #include "live_session.h"
 #include "publishing.h"
+#include "scope_names.h"
 #include "source_history.h"
 #include "source_projection.h"
 
@@ -46,9 +47,7 @@ typedef enum litryn_editor_command_kind
     LITRYN_EDITOR_TEXT_STYLE,      /* current visual target and nonempty style ID. */
     LITRYN_EDITOR_PARAGRAPH_STYLE, /* one whole native paragraph and nonempty style ID. */
     LITRYN_EDITOR_STYLE_PARAGRAPH, /* text declaration ID; one local field or inheritance reset. */
-    LITRYN_EDITOR_STYLE_COMPOSITION, /* style declaration ID; local composition field/reset;
-                                      * text a `protrusion-amounts` list's entries
-                                      * (litryn_protrusion_amounts_spell). */
+    LITRYN_EDITOR_STYLE_COMPOSITION, /* style declaration ID; local composition field/reset. */
     LITRYN_EDITOR_STYLE_PROPERTY,    /* style declaration ID; typed local text property/reset. */
     LITRYN_EDITOR_PAGE_ORDER,        /* complete page ID permutation, no source payload. */
     LITRYN_EDITOR_OWNER_DECORATIONS, /* text page or flow ID; decorations the artworks. */
@@ -95,9 +94,7 @@ typedef enum litryn_editor_command_kind
      * furniture_field the action (litryn_live_paragraph_action); a SET's frame_fields what it
      * writes, 1 a text property (property), 2 a paragraph field (paragraph_field, _inherit,
      * _choice, _length) or 3 a box option, frame_columns 0 fill, 1 corner, 2 inset or 3
-     * box-width, text its value, 7 an option bound to a shared value, 8 its
-     * `protrusion-amounts` list, text its entries (litryn_protrusion_amounts_spell); a
-     * NEW_STYLE's style the new style's name. */
+     * box-width, text its value; a NEW_STYLE's style the new style's name. */
     LITRYN_EDITOR_PARAGRAPH_FIELDS,
     /* A table's cells joined (litryn_table_join_plan): from and to the UTF-16 source range whose
      * first and last characters' cells, and every cell between them, become one. */
@@ -353,7 +350,18 @@ typedef struct litryn_editor_problem
     bool marked;
     size_t page, frame;
     litryn_i64 box[4];
+    /* Its first byte in the session's source, SIZE_MAX for one placed at an \include. */
+    size_t source_start;
 } litryn_editor_problem;
+
+/* What `litryn compile` says after `problem`'s text where only the source before it decides it
+ * (cli/scope_names.h): for a value its option refuses (3034, 3035), what the option takes, "`align`
+ * takes …", from its value matrix row. Writes it NUL-terminated into `note`, of at least
+ * LITRYN_EDITOR_PROBLEM_NOTE_BYTES, and returns its length; 0 for none. */
+#define LITRYN_EDITOR_PROBLEM_NOTE_BYTES LITRYN_SCOPE_NOTE_BYTES
+size_t litryn_editor_session_problem_note(const litryn_editor_session *,
+                                          const litryn_editor_problem *problem, char *note,
+                                          size_t capacity);
 
 /* Current native syntax positions mapped through the same source projection, from the list's
  * `first` problem: a caller of any number of problems reads it in windows. Fixed caller

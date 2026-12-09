@@ -1,5 +1,5 @@
 {
-  "version": 181,
+  "version": 180,
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -220,8 +220,8 @@
     "composition_origin_19_from",
     "composition_origin_19_to",
     "composition_composer",
-    "composition_origin_20_from",
-    "composition_origin_20_to",
+    "composition_reserved_6",
+    "composition_reserved_7",
     "composition_reserved_8",
     "tree_refusal",
     "refused_file",
@@ -234,7 +234,7 @@
     "score_reserved_2",
     "score_reserved_3",
     "score_reserved_4",
-    "score_reserved_5",
+    "problem_notes_length",
     "scope_paragraphs",
     "scope_mixed",
     "scope_supplier_mixed",
@@ -260,7 +260,7 @@
     "scope_field_17",
     "scope_field_18",
     "scope_field_19",
-    "scope_field_20",
+    "scope_reserved_2",
     "scope_reserved_3",
     "scope_reserved_4",
     "schema_length",
@@ -360,7 +360,7 @@
     "lines": 16
   },
   "records": {
-    "problem": 72,
+    "problem": 80,
     "line": 88,
     "publishing_header": 168,
     "publishing_page": 296,
@@ -402,8 +402,7 @@
     "scoring.line-penalty",
     "scoring.auto-hyphen-penalty",
     "direction",
-    "composer",
-    "protrusion-amounts"
+    "composer"
   ],
   "formatFlags": {
     "on": 1,

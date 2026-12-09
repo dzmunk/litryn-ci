@@ -345,7 +345,8 @@ static const struct
                    {0x2018, 300, 400}, {0x2019, 300, 400}, {0x201A, 400, 400}, {0x201C, 300, 300},
                    {0x201D, 300, 300}, {0x201E, 400, 400}, {0x2039, 400, 300}, {0x203A, 300, 400}};
 
-/* The one scalar a cluster displays, or 0 for none; an overlong form is none. */
+/* The one scalar a cluster displays, or 0 for none: every scalar the table holds takes at most
+ * three bytes, and an overlong form is none. */
 static litryn_u32 one_scalar(const unsigned char *s, size_t length)
 {
     litryn_u32 scalar = 0;
@@ -365,79 +366,21 @@ static litryn_u32 one_scalar(const unsigned char *s, size_t length)
             (litryn_u32)(s[0] & 0x0fu) << 12 | (litryn_u32)(s[1] & 0x3fu) << 6 | (s[2] & 0x3fu);
         scalar = scalar >= 0x800 ? scalar : 0;
     }
-    else if (length == 4 && (s[0] & 0xf8u) == 0xf0u && (s[1] & 0xc0u) == 0x80u &&
-             (s[2] & 0xc0u) == 0x80u && (s[3] & 0xc0u) == 0x80u)
-    {
-        scalar = (litryn_u32)(s[0] & 0x07u) << 18 | (litryn_u32)(s[1] & 0x3fu) << 12 |
-                 (litryn_u32)(s[2] & 0x3fu) << 6 | (s[3] & 0x3fu);
-        scalar = scalar >= 0x10000 && scalar <= 0x10ffff ? scalar : 0;
-    }
     return scalar;
 }
 
-/* An edge cluster's facts, as the fitting and protrusion requests give them. */
-typedef struct edge_cluster
+static litryn_layout_unit optical_allowance(const unsigned char *display, size_t length,
+                                            litryn_typesetting_script script,
+                                            litryn_typesetting_face face,
+                                            litryn_layout_unit natural, bool right)
 {
-    const unsigned char *display;
-    size_t length;
-    litryn_typesetting_script script;
-    litryn_typesetting_face face;
-    litryn_u32 left_glyph, right_glyph; /* Its first and last glyphs in visual order. */
-    int64_t design;                     /* Its design advance. */
-    litryn_layout_unit natural;         /* Its unexpanded advance. */
-} edge_cluster;
-
-/* What the face's own margin data says of a glyph: NULL where it lists nothing. */
-static const litryn_typesetting_margin_glyph *
-font_margin(const litryn_prose_margins *m, litryn_typesetting_face face, litryn_u32 glyph)
-{
-    size_t low = 0;
-    size_t high = m->face_count;
-    while (low < high)
+    /* Every edge of a line search asks this for both of the line's edges. */
+    if (natural <= 0 || !face.value ||
+        (memcmp(script.tag, "Latn", 4) && memcmp(script.tag, "Zyyy", 4)))
     {
-        const size_t mid = low + (high - low) / 2;
-        if (m->faces[mid].face.value < face.value)
-        {
-            low = mid + 1;
-        }
-        else
-        {
-            high = mid;
-        }
+        return 0;
     }
-    if (low == m->face_count || m->faces[low].face.value != face.value)
-    {
-        return NULL;
-    }
-    const litryn_typesetting_margin_glyph *glyphs = m->faces[low].glyphs;
-    const size_t count = m->faces[low].count;
-    low = 0;
-    high = count;
-    while (low < high)
-    {
-        const size_t mid = low + (high - low) / 2;
-        if (glyphs[mid].glyph < glyph)
-        {
-            low = mid + 1;
-        }
-        else
-        {
-            high = mid;
-        }
-    }
-    return low < count && glyphs[low].glyph == glyph ? &glyphs[low] : NULL;
-}
-
-/* floor(natural x t / 1000) without forming the product. */
-static litryn_layout_unit thousandths(litryn_layout_unit natural, litryn_layout_unit t)
-{
-    return natural / 1000 * t + natural % 1000 * t / 1000;
-}
-
-/* microtype's amount for the one scalar a cluster displays, in thousandths; *listed false where
- * the table holds none. */
-static unsigned short default_amount(litryn_u32 scalar, bool right, bool *listed)
-{
+    const litryn_u32 scalar = one_scalar(display, length);
     size_t low = 0;
     size_t high = sizeof(protrusions) / sizeof(*protrusions);
     while (scalar && low < high)
@@ -452,178 +395,31 @@ static unsigned short default_amount(litryn_u32 scalar, bool right, bool *listed
             high = mid;
         }
     }
-    *listed = scalar && low < sizeof(protrusions) / sizeof(*protrusions) &&
-              protrusions[low].scalar == scalar;
-    return !*listed ? 0 : right ? protrusions[low].right : protrusions[low].left;
-}
-
-/* microtype's amount alone, the whole of a paragraph whose faces have no margin data: its one
- * scalar's thousandths of the cluster's unexpanded advance, in Latin or Common text. */
-static litryn_layout_unit default_allowance(const unsigned char *display, size_t length,
-                                            litryn_typesetting_script script,
-                                            litryn_typesetting_face face,
-                                            litryn_layout_unit natural, bool right,
-                                            litryn_margin_protrusion_source *source)
-{
-    /* Every edge of a line search asks this for both of the line's edges. */
-    *source = LITRYN_MARGIN_PROTRUSION_NO_SOURCE;
-    if (natural <= 0 || !face.value ||
-        (memcmp(script.tag, "Latn", 4) && memcmp(script.tag, "Zyyy", 4)))
+    if (!scalar || low == sizeof(protrusions) / sizeof(*protrusions) ||
+        protrusions[low].scalar != scalar)
     {
         return 0;
     }
-    bool listed;
-    const unsigned short t = default_amount(one_scalar(display, length), right, &listed);
-    *source = listed ? LITRYN_MARGIN_PROTRUSION_DEFAULT : LITRYN_MARGIN_PROTRUSION_NO_SOURCE;
-    return thousandths(natural, t);
-}
-
-/* Whether a paragraph's edges may take other amounts than microtype's. */
-static bool margins_in_use(const litryn_prose_margins *m)
-{
-    return m && (m->face_count || m->amount_count);
-}
-
-/* The table's entry for the one scalar a cluster displays: NULL where it lists none. */
-static const litryn_protrusion_amount *table_amount(const litryn_prose_margins *m,
-                                                    const edge_cluster *e)
-{
-    const litryn_u32 scalar = m->amount_count ? one_scalar(e->display, e->length) : 0;
-    size_t low = 0;
-    size_t high = scalar ? m->amount_count : 0;
-    while (low < high)
-    {
-        const size_t mid = low + (high - low) / 2;
-        if (m->amounts[mid].scalar < scalar)
-        {
-            low = mid + 1;
-        }
-        else
-        {
-            high = mid;
-        }
-    }
-    return scalar && low < m->amount_count && m->amounts[low].scalar == scalar ? &m->amounts[low]
-                                                                               : NULL;
-}
-
-/* An edge's hang before any cap, and which amounts set it (litryn_prose_margins). */
-static litryn_layout_unit edge_amount(const litryn_prose_margins *m, const edge_cluster *e,
-                                      bool right, litryn_margin_protrusion_source *source)
-{
-    *source = LITRYN_MARGIN_PROTRUSION_NO_SOURCE;
-    /* Every edge of a line search asks this for both of the line's edges. */
-    if (e->natural <= 0 || !e->face.value)
-    {
-        return 0;
-    }
-    const litryn_protrusion_amount *table = m ? table_amount(m, e) : NULL;
-    const unsigned short set = !table  ? LITRYN_PROTRUSION_UNSET
-                               : right ? table->right
-                                       : table->left;
-    if (set != LITRYN_PROTRUSION_UNSET)
-    {
-        /* The table's thousandths of the cluster's unexpanded advance, in any script. */
-        *source = LITRYN_MARGIN_PROTRUSION_AMOUNTS;
-        return thousandths(e->natural, set);
-    }
-    const litryn_u32 glyph = right ? e->right_glyph : e->left_glyph;
-    const litryn_typesetting_margin_glyph *font =
-        m && m->face_count && glyph != UINT32_MAX ? font_margin(m, e->face, glyph) : NULL;
-    if (font &&
-        (font->listed & (right ? LITRYN_TYPESETTING_MARGIN_RIGHT : LITRYN_TYPESETTING_MARGIN_LEFT)))
-    {
-        /* Its share of the cluster's design advance, floor(natural x hang / design), so a
-         * cluster's two hangs together never pass its advance where the font's do not. */
-        *source = LITRYN_MARGIN_PROTRUSION_FONT;
-        const int64_t hang = right ? font->right : font->left;
-        if (e->design <= 0 || e->design > INT32_MAX)
-        {
-            return 0;
-        }
-        const int64_t share = hang < e->design ? hang : e->design;
-        return e->natural / e->design * share + e->natural % e->design * share / e->design;
-    }
-    return default_allowance(e->display, e->length, e->script, e->face, e->natural, right, source);
-}
-
-/* An edge's hang where other amounts than microtype's may apply (microtype's are at most 700
- * thousandths, a cluster's two at most its advance): at most what the glyph keeps at the narrowest
- * glyph scaling (98%), so it never passes the expanded cluster; the right edge of a line's only
- * cluster takes at most what its left edge leaves of its advance. */
-static litryn_layout_unit optical_allowance(const litryn_prose_margins *m, const edge_cluster *e,
-                                            bool right, bool alone,
-                                            litryn_margin_protrusion_source *source)
-{
-    litryn_layout_unit amount = edge_amount(m, e, right, source);
-    if (!amount)
-    {
-        return amount;
-    }
-    const litryn_layout_unit most = e->natural / 50 * 49 + e->natural % 50 * 49 / 50;
-    amount = amount < most ? amount : most;
-    if (right && alone && amount)
-    {
-        litryn_margin_protrusion_source left_source;
-        litryn_layout_unit left = edge_amount(m, e, false, &left_source);
-        left = left < most ? left : most;
-        amount = amount < e->natural - left ? amount : e->natural - left;
-    }
-    return amount;
-}
-
-/* A paragraph's fitting before its edges' amounts: whether it justifies, and which edges its other
- * lines hang at. */
-static litryn_optical_fitting_allowance paragraph_fitting(const litryn_prose_margins *m)
-{
-    const litryn_composition_spec *s = m ? m->spec : NULL;
-    return (litryn_optical_fitting_allowance){
-        .justify = s && s->justify,
-        .placement = !s ? LITRYN_OPTICAL_FITTING_START
-                     : s->placement == LITRYN_COMPOSITION_PLACE_CENTER
-                         ? LITRYN_OPTICAL_FITTING_CENTER
-                     : s->placement == LITRYN_COMPOSITION_PLACE_END ? LITRYN_OPTICAL_FITTING_END
-                                                                    : LITRYN_OPTICAL_FITTING_START};
-}
-
-static edge_cluster intrinsic_edge(const litryn_tracking_intrinsic_cluster *c)
-{
-    return (edge_cluster){.display = c->display_utf8,
-                          .length = c->display_length,
-                          .script = c->script,
-                          .face = c->face,
-                          .left_glyph = c->left_glyph,
-                          .right_glyph = c->right_glyph,
-                          .design = c->design_advance,
-                          .natural = c->natural_advance};
+    const litryn_layout_unit t = right ? protrusions[low].right : protrusions[low].left;
+    /* floor(natural x t / 1000) without forming the product. */
+    return natural / 1000 * t + natural % 1000 * t / 1000;
 }
 
 #ifdef LITRYN_TEXT_OPTIMIZER
 litryn_result litryn_prose_fitting_intrinsic(void *user, const litryn_fitting_intrinsic_request *q,
                                              litryn_fitting_intrinsic_certificate *out)
 {
-    const litryn_prose_margins *m = user;
+    const litryn_composition_spec *policy = user;
     *out = (litryn_fitting_intrinsic_certificate){.certified = true,
-                                                  .allowance = paragraph_fitting(m)};
-    litryn_margin_protrusion_source source;
-    if (!q->empty && !margins_in_use(m))
+                                                  .allowance = {.justify = policy->justify}};
+    if (!q->empty)
     {
         out->allowance.left =
-            default_allowance(q->left.display_utf8, q->left.display_length, q->left.script,
-                              q->left.face, q->left.natural_advance, false, &source);
+            optical_allowance(q->left.display_utf8, q->left.display_length, q->left.script,
+                              q->left.face, q->left.natural_advance, false);
         out->allowance.right =
-            default_allowance(q->right.display_utf8, q->right.display_length, q->right.script,
-                              q->right.face, q->right.natural_advance, true, &source);
-    }
-    else if (!q->empty)
-    {
-        const edge_cluster left = intrinsic_edge(&q->left);
-        const edge_cluster right = intrinsic_edge(&q->right);
-        const bool alone = q->left.logical_start == q->right.logical_start &&
-                           q->left.logical_length == q->right.logical_length &&
-                           q->left.affinity == q->right.affinity;
-        out->allowance.left = optical_allowance(m, &left, false, false, &source);
-        out->allowance.right = optical_allowance(m, &right, true, alone, &source);
+            optical_allowance(q->right.display_utf8, q->right.display_length, q->right.script,
+                              q->right.face, q->right.natural_advance, true);
     }
     return LITRYN_OK;
 }
@@ -632,38 +428,20 @@ litryn_result litryn_prose_fitting_intrinsic(void *user, const litryn_fitting_in
 litryn_result litryn_prose_protrusion(void *user, const litryn_margin_protrusion_policy_request *q,
                                       litryn_margin_protrusion_limit *out)
 {
-    const litryn_margin_protrusion_geometry *g = &q->geometry;
-    litryn_margin_protrusion_source source;
-    if (!margins_in_use(user))
-    {
-        const litryn_layout_unit amount = default_allowance(
-            q->display_utf8, q->display_length, g->script, g->face, g->natural_advance,
-            g->side == LITRYN_MARGIN_PROTRUSION_RIGHT, &source);
-        *out = (litryn_margin_protrusion_limit){
-            .enabled = amount != 0, .amount = amount, .source = source};
-        return LITRYN_OK;
-    }
-    const edge_cluster e = {.display = q->display_utf8,
-                            .length = q->display_length,
-                            .script = g->script,
-                            .face = g->face,
-                            .left_glyph = g->left_glyph,
-                            .right_glyph = g->right_glyph,
-                            .design = g->design_advance,
-                            .natural = g->natural_advance};
-    const litryn_layout_unit amount =
-        optical_allowance(user, &e, g->side == LITRYN_MARGIN_PROTRUSION_RIGHT, q->alone, &source);
+    (void)user;
+    const litryn_layout_unit amount = optical_allowance(
+        q->display_utf8, q->display_length, q->geometry.script, q->geometry.face,
+        q->geometry.natural_advance, q->geometry.side == LITRYN_MARGIN_PROTRUSION_RIGHT);
     /* Final service validates this stable amount against actual expanded bounds;
      * it is never clamped down on failure. */
-    *out = (litryn_margin_protrusion_limit){
-        .enabled = amount != 0, .amount = amount, .source = source};
+    *out = (litryn_margin_protrusion_limit){.enabled = amount != 0, .amount = amount};
     return LITRYN_OK;
 }
 
 litryn_result litryn_prose_fitting(void *user, const litryn_optical_fitting_request *q,
                                    litryn_optical_fitting_allowance *out)
 {
-    const litryn_prose_margins *m = user;
+    const litryn_composition_spec *policy = user;
     const litryn_line_compose_view *v = q->composition;
     if (q->line >= v->line_count)
     {
@@ -688,7 +466,7 @@ litryn_result litryn_prose_fitting(void *user, const litryn_optical_fitting_requ
             right = ci;
         }
     }
-    litryn_optical_fitting_allowance result = paragraph_fitting(m);
+    litryn_optical_fitting_allowance result = {.justify = policy->justify};
     const size_t edges[2] = {left, right};
     for (size_t side = 0; side < 2; ++side)
     {
@@ -705,28 +483,9 @@ litryn_result litryn_prose_fitting(void *user, const litryn_optical_fitting_requ
         {
             return r;
         }
-        litryn_margin_protrusion_source source;
-        litryn_layout_unit amount;
-        if (!margins_in_use(m))
-        {
-            amount =
-                default_allowance(litryn_line_compose_text(v, c->display_start), c->display_length,
-                                  run->script, run->face, measured.advance, side != 0, &source);
-        }
-        else
-        {
-            const litryn_typesetting_glyph *glyphs = litryn_line_compose_glyphs(v, c->first_glyph);
-            const edge_cluster e = {.display = litryn_line_compose_text(v, c->display_start),
-                                    .length = c->display_length,
-                                    .script = run->script,
-                                    .face = run->face,
-                                    .left_glyph = c->glyph_count ? glyphs[0].glyph : UINT32_MAX,
-                                    .right_glyph = c->glyph_count ? glyphs[c->glyph_count - 1].glyph
-                                                                  : UINT32_MAX,
-                                    .design = measured.design_advance,
-                                    .natural = measured.advance};
-            amount = optical_allowance(m, &e, side != 0, side != 0 && left == right, &source);
-        }
+        const litryn_layout_unit amount =
+            optical_allowance(litryn_line_compose_text(v, c->display_start), c->display_length,
+                              run->script, run->face, measured.advance, side != 0);
         if (side)
         {
             result.right = amount;

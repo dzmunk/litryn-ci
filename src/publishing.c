@@ -25332,6 +25332,8 @@ litryn_result litryn_publishing_get(const litryn_publishing *p, litryn_publishin
                                  .paper_rgb = p->paper_rgb,
                                  .paper_origin = p->paper_origin,
                                  .slug_origin = p->slug_origin,
+                                 .page_width = p->document_width,
+                                 .page_height = p->document_height,
                                  .source_id = p->id,
                                  .revision = p->revision};
     out->cmyk_profile = p->cmyk_profile;
@@ -39477,4 +39479,29 @@ litryn_result litryn_publishing_tree_action(litryn_allocator allocator, const li
         litryn_vector_destroy(&t.file_entries);
     }
     return r;
+}
+
+bool litryn_publishing_paragraph_default(litryn_publishing_paragraph_field field,
+                                         unsigned heading_level, litryn_quantity_length *out)
+{
+    /* In inches: 6pt is 1/12, 12pt 1/6; leading in the paragraph's own em. */
+    litryn_quantity_length length = {.absolute = {0, 1, false}, .em = {0, 1, false}};
+    if (field == LITRYN_PUBLISHING_LEADING)
+    {
+        length.em = (litryn_quantity_rational){6, 5, false};
+    }
+    else if (field == LITRYN_PUBLISHING_SPACE_AFTER)
+    {
+        length.absolute = (litryn_quantity_rational){1, 12, false};
+    }
+    else if (field == LITRYN_PUBLISHING_SPACE_BEFORE && heading_level)
+    {
+        length.absolute = (litryn_quantity_rational){1, 6, false};
+    }
+    else if (field != LITRYN_PUBLISHING_SPACE_BEFORE)
+    {
+        return false;
+    }
+    *out = length;
+    return true;
 }

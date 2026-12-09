@@ -103,8 +103,6 @@ struct litryn_glyph_geometry_line
     litryn_layout_unit logical_inline_advance, optical_inline_advance;
     litryn_layout_unit inline_origin; /* Positional; advances remain origin-independent. */
     litryn_layout_unit left_protrusion, right_protrusion;
-    /* Which amounts set each edge's hang (TEXT_COMPOSITION "Optical margin alignment"). */
-    litryn_margin_protrusion_source left_source, right_source;
     size_t first_cluster, cluster_count, first_glyph, glyph_count;
     /* Set on a path frame's line, bent onto the path, and on a turned
      * table cell's line (litryn_glyph_geometry_request.cell_turns): its glyphs stand turned
