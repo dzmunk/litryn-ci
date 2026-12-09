@@ -88,7 +88,8 @@ const jsonQuery = (op) =>
     op === OP.explain ||
     op === OP.library_state ||
     op === OP.paragraph_settings ||
-    op === OP.value_given;
+    op === OP.value_given ||
+    op === OP.text_objects;
 // `base`: the source pieces of the last reply (its `SOURCE_PIECES`), which a reply after a
 // source_replacements request replaces a range of (EDITOR_APP "Source replacements").
 export function decodeResponse(b, { protocol, op, sections = false, base = null }) {

@@ -34554,6 +34554,18 @@ litryn_result litryn_publishing_free_graphic(const litryn_publishing *p,
     return LITRYN_OK;
 }
 
+litryn_result litryn_publishing_length_spelling(litryn_quantity_length value, char *out,
+                                                size_t size)
+{
+    if (!out || !size || value.em.numerator || !value.absolute.denominator)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const int n = inches(out, size, "", value.absolute.negative && value.absolute.numerator,
+                         value.absolute.numerator, value.absolute.denominator);
+    return n < 0 || (size_t)n >= size ? LITRYN_ERROR_LIMIT : LITRYN_OK;
+}
+
 /* `origin` moved `shift` bytes on, an empty one kept empty. */
 static litryn_authored_origin shifted(litryn_authored_origin origin, size_t from, size_t to)
 {

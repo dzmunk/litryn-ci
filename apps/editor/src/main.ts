@@ -11,6 +11,7 @@ import './style.css';
 // Lazily loaded parts' stylesheets load with the shell's, so a part never paints unstyled.
 import './ui/gallery/gallery.css';
 import './ui/kit/dialog.css';
+import './ui/dialogs/recovery_panel.css';
 import { createPublishing } from './publishing';
 import { editorPorts, type Hosts, type RootPorts } from './editor_ports';
 import { createUi } from './ui';
@@ -18,19 +19,22 @@ import { createRegistry, type Registry } from './commands/registry';
 import { commandSpecs } from './commands/specs';
 import { createRecoveryService } from './core/recovery';
 import { openRecoveryStore } from './core/recovery_store';
+import { followInText } from './core/text_objects_reading';
 import { createSelection } from './core/selection';
 import type { SourceViews } from './core/source';
 import type { StageTiming } from './core/stage_timing';
 import { languagesKept } from './edits/languages';
 import { createStoreMirror } from './core/store_mirror';
 import { commandServices, type Owners } from './root/command_services';
+import { mountDialogs } from './root/dialogs';
 import { createServices, type Parts } from './root/services';
-import { createEvents, type DialogName, type Events, type ReferencePick } from './state/events';
+import { createEvents, type DialogName, type Events } from './state/events';
 import { initialState } from './state/slices';
 import { browserStorage, loadPreferences, savePreferences } from './state/preferences';
 import { createStore } from './state/store';
-import { createRecoveryPanel } from './ui/dialogs/recovery_panel';
 import { createDock } from './ui/dock/dock';
+import { createInTextList } from './ui/pages/in_text_list';
+import { createLeftPanel } from './ui/shell/left_panel';
 import { watchReleaseGone } from './ui/release_gone';
 import { problemTexts } from './problem_text';
 import { createCompositionProperties } from './ui/properties/composition_properties';
@@ -42,6 +46,7 @@ import { createPropertiesFrame, lazyComponent } from './ui/properties/properties
 import type { UiContext } from './ui/shell/context';
 import { createPageFind } from './ui/canvas/page_find';
 import { createShell, type Shell } from './ui/shell/shell';
+import type { RecoveryPanel } from './ui/dialogs/recovery_panel';
 import { createCompletion } from './ui/source/completion';
 import { findBar, openReplace } from './ui/source/find_bar';
 import { sourceBlink, sourceHighlight, sourceTheme } from './ui/source/highlight';
@@ -59,6 +64,7 @@ store.watch(
 );
 const events = createEvents();
 const selection = createSelection(writers.selection);
+followInText(store, (o) => selection.inText(o));
 let shell: Shell | null = null;
 let sourcePane: ReturnType<typeof createSourcePane> | null = null;
 // The services, filled in creation order, and the owners not yet moved to components.
@@ -120,6 +126,14 @@ function mountProperties(ui: UiContext) {
         { scopes: ['page'], component: createCompositionProperties(ui) },
         { scopes: ['page'], component: createLayerProperties(ui) },
         {
+            scopes: ['in-text'],
+            component: lazyComponent(() =>
+                import('./ui/properties/in_text_properties').then((m) =>
+                    m.createInTextProperties(ui),
+                ),
+            ),
+        },
+        {
             scopes: ['text'],
             component: lazyComponent(() =>
                 import('./ui/properties/text_properties').then((m) => m.createTextProperties(ui)),
@@ -132,44 +146,11 @@ function mountProperties(ui: UiContext) {
     element('dock-slot').replaceWith(createDock(ui).root);
 }
 
-// The Edit Style and New Style dialogs load when first wanted; the style Edit Style shows is read
-// at each revision while it is open.
-function mountStyleDialogs(ui: UiContext) {
-    let editor: Promise<unknown> | null = null;
-    store.watch(
-        (s) => s.workspace.editingStyle,
-        (style) => {
-            if (style)
-                editor ??= import('./ui/dialogs/edit_style').then((m) => m.createEditStyle(ui));
-        },
-    );
-    store.watch(
-        (s) =>
-            [
-                s.workspace.editingStyle,
-                s.session.revision,
-                s.session.pending,
-                s.model.publishing?.key.revision,
-            ].join('\n'),
-        () => {
-            const style = store.get().workspace.editingStyle;
-            if (style) void parts.queries.style(style);
-        },
-    );
-    // Insert › Reference… and Page Reference… load their dialog when first wanted.
-    let references: Promise<{ open(pick: ReferencePick): void }> | null = null;
-    events.on('pick-reference', (pick) => {
-        references ??= import('./ui/dialogs/reference_picker').then((m) =>
-            m.createReferencePicker(),
-        );
-        void references.then((d) => d.open(pick));
-    });
-    let creator: Promise<{ open(fromSelection: boolean): void }> | null = null;
-    events.on('open-dialog', (name) => {
-        if (name !== 'new-style' && name !== 'new-style-from-selection') return;
-        creator ??= import('./ui/dialogs/new_style').then((m) => m.createNewStyle(ui));
-        void creator.then((d) => d.open(name === 'new-style-from-selection'));
-    });
+// The left panel's Pages, Layers and Outline stand in its tabs.
+function mountLeftPanel(ui: UiContext) {
+    const [pages, layers, outline] = ['left-pages', 'layers', 'outline-panel'].map(element);
+    createLeftPanel(ui, element('pages-panel'), { pages, layers, outline });
+    element('layers-in-text-slot').replaceWith(createInTextList(ui).root);
 }
 
 // The page's own buttons run their commands; a dialog's Close or Cancel closes it.
@@ -187,6 +168,7 @@ function createCommands(): Registry {
         hosts,
         caretOnNewDocument: () => (newDocumentCaret = true),
         showFormats: selection.formats,
+        selectInText: (subject) => selection.inText(subject, true),
     });
     return createRegistry(
         commandSpecs,
@@ -195,6 +177,7 @@ function createCommands(): Registry {
             switchPane: () => owners.ui.switchPane(),
             sourcePane: (open) => owners.ui.showSource(open),
             zoom: (value) => owners.ui.setZoom(value),
+            stepPage: (by) => owners.ui.stepPage(by),
             workspace: writers.workspace,
             state: () => store.get(),
             events,
@@ -217,7 +200,8 @@ function createRoot(): RootPorts {
         // The page's find bar stands over the pages.
         element('document-pane').append(createPageFind(ui).root);
         mountProperties(ui);
-        mountStyleDialogs(ui);
+        mountLeftPanel(ui);
+        mountDialogs(ui, (style) => void parts.queries.style(style));
         wirePageButtons(commands, events);
     }
     const mirror = createStoreMirror(writers.session, writers.publication);
@@ -280,11 +264,12 @@ function sourceViews(): SourceViews {
     };
 }
 
-// Local recovery and its panel, in a tab whose page the browser owns.
+// Local recovery, its status bar item and its panel, in a tab whose page the browser owns. The
+// panel loads after the first view: copies are kept only once it has turned them on.
 function createLocalRecovery(): Parts['recovery'] {
     const slot = hosts.recovery;
     if (!slot) return { checkpoint: () => {} };
-    let panel: ReturnType<typeof createRecoveryPanel> | null = null;
+    let panel: RecoveryPanel | null = null;
     const recovery = createRecoveryService({
         session: {
             current: () => parts.session.current,
@@ -298,8 +283,11 @@ function createLocalRecovery(): Parts['recovery'] {
         changed: () => void panel?.refresh(),
         confirm: (question) => confirm(question),
     });
-    panel = createRecoveryPanel(recovery);
-    slot.replaceWith(panel.root);
+    void import('./ui/dialogs/recovery_panel').then(({ createRecoveryPanel }) => {
+        panel = createRecoveryPanel(recovery);
+        slot.replaceWith(panel.root);
+        shell?.statusBar.recovery.append(panel.item);
+    });
     return recovery;
 }
 
