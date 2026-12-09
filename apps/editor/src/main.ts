@@ -11,6 +11,7 @@ import './style.css';
 // Lazily loaded parts' stylesheets load with the shell's, so a part never paints unstyled.
 import './ui/gallery/gallery.css';
 import './ui/kit/dialog.css';
+import './ui/dialogs/recovery_panel.css';
 import { createPublishing } from './publishing';
 import { editorPorts, type Hosts, type RootPorts } from './editor_ports';
 import { createUi } from './ui';
@@ -29,8 +30,8 @@ import { createEvents, type DialogName, type Events, type ReferencePick } from '
 import { initialState } from './state/slices';
 import { browserStorage, loadPreferences, savePreferences } from './state/preferences';
 import { createStore } from './state/store';
-import { createRecoveryPanel } from './ui/dialogs/recovery_panel';
 import { createDock } from './ui/dock/dock';
+import { createLeftPanel } from './ui/shell/left_panel';
 import { watchReleaseGone } from './ui/release_gone';
 import { problemTexts } from './problem_text';
 import { createCompositionProperties } from './ui/properties/composition_properties';
@@ -42,11 +43,42 @@ import { createPropertiesFrame, lazyComponent } from './ui/properties/properties
 import type { UiContext } from './ui/shell/context';
 import { createPageFind } from './ui/canvas/page_find';
 import { createShell, type Shell } from './ui/shell/shell';
+import type { RecoveryPanel } from './ui/dialogs/recovery_panel';
 import { createCompletion } from './ui/source/completion';
 import { findBar, openReplace } from './ui/source/find_bar';
 import { sourceBlink, sourceHighlight, sourceTheme } from './ui/source/highlight';
 import { createSourcePane } from './ui/source/source_pane';
 import { createSplitter } from './ui/source/splitter';
+const diagStack = () => (new Error().stack ?? '').split('\n').slice(1, 9).join(' | ');
+document.addEventListener(
+    'submit',
+    (e) =>
+        console.error(
+            'SUBMIT-DIAG submit',
+            (e.target as HTMLFormElement).id,
+            (e as SubmitEvent).submitter?.outerHTML.slice(0, 200),
+            diagStack(),
+        ),
+    true,
+);
+document.addEventListener(
+    'click',
+    (e) => {
+        if (!e.isTrusted)
+            console.error(
+                'SUBMIT-DIAG click',
+                (e.target as Element).outerHTML?.slice(0, 200),
+                diagStack(),
+            );
+    },
+    true,
+);
+const diagSubmit = HTMLFormElement.prototype.submit;
+HTMLFormElement.prototype.submit = function (this: HTMLFormElement) {
+    console.error('SUBMIT-DIAG form.submit', this.id, diagStack());
+    diagSubmit.call(this);
+};
+
 
 const { store, writers } = createStore(initialState());
 const storage = browserStorage();
@@ -132,6 +164,12 @@ function mountProperties(ui: UiContext) {
     element('dock-slot').replaceWith(createDock(ui).root);
 }
 
+// The left panel's Pages, Layers and Outline stand in its tabs.
+function mountLeftPanel(ui: UiContext) {
+    const [pages, layers, outline] = ['left-pages', 'layers', 'outline-panel'].map(element);
+    createLeftPanel(ui, element('pages-panel'), { pages, layers, outline });
+}
+
 // The Edit Style and New Style dialogs load when first wanted; the style Edit Style shows is read
 // at each revision while it is open.
 function mountStyleDialogs(ui: UiContext) {
@@ -164,6 +202,12 @@ function mountStyleDialogs(ui: UiContext) {
         );
         void references.then((d) => d.open(pick));
     });
+    let info: Promise<{ open(): void }> | null = null;
+    events.on('open-dialog', (name) => {
+        if (name !== 'document-info') return;
+        info ??= import('./ui/dialogs/document_info').then((m) => m.createDocumentInfo(ui));
+        void info.then((d) => d.open());
+    });
     let creator: Promise<{ open(fromSelection: boolean): void }> | null = null;
     events.on('open-dialog', (name) => {
         if (name !== 'new-style' && name !== 'new-style-from-selection') return;
@@ -195,6 +239,7 @@ function createCommands(): Registry {
             switchPane: () => owners.ui.switchPane(),
             sourcePane: (open) => owners.ui.showSource(open),
             zoom: (value) => owners.ui.setZoom(value),
+            stepPage: (by) => owners.ui.stepPage(by),
             workspace: writers.workspace,
             state: () => store.get(),
             events,
@@ -217,6 +262,7 @@ function createRoot(): RootPorts {
         // The page's find bar stands over the pages.
         element('document-pane').append(createPageFind(ui).root);
         mountProperties(ui);
+        mountLeftPanel(ui);
         mountStyleDialogs(ui);
         wirePageButtons(commands, events);
     }
@@ -280,11 +326,12 @@ function sourceViews(): SourceViews {
     };
 }
 
-// Local recovery and its panel, in a tab whose page the browser owns.
+// Local recovery, its status bar item and its panel, in a tab whose page the browser owns. The
+// panel loads after the first view: copies are kept only once it has turned them on.
 function createLocalRecovery(): Parts['recovery'] {
     const slot = hosts.recovery;
     if (!slot) return { checkpoint: () => {} };
-    let panel: ReturnType<typeof createRecoveryPanel> | null = null;
+    let panel: RecoveryPanel | null = null;
     const recovery = createRecoveryService({
         session: {
             current: () => parts.session.current,
@@ -298,8 +345,11 @@ function createLocalRecovery(): Parts['recovery'] {
         changed: () => void panel?.refresh(),
         confirm: (question) => confirm(question),
     });
-    panel = createRecoveryPanel(recovery);
-    slot.replaceWith(panel.root);
+    void import('./ui/dialogs/recovery_panel').then(({ createRecoveryPanel }) => {
+        panel = createRecoveryPanel(recovery);
+        slot.replaceWith(panel.root);
+        shell?.statusBar.recovery.append(panel.item);
+    });
     return recovery;
 }
 

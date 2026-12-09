@@ -950,7 +950,7 @@ try {
             );
             check(
                 await b.evaluate(
-                    `document.querySelector(${jsHookKey('edit-style.section', 'Paragraph box')}).hidden`,
+                    `document.querySelector(${jsHookKey('edit-style.section', 'Paragraph rules and box')}).hidden`,
                 ),
                 'Document has no paragraph box',
             );
