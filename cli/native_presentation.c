@@ -6497,11 +6497,26 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 skip[i] = same_pages[i] != SIZE_MAX;
             }
         }
+        /* Nor for a moved line whose regions pass on from the last capture. */
+        bool *passing = NULL;
+        size_t lines = 0;
+        if (s == LITRYN_OK && reuse.lines)
+        {
+            litryn_text_display_view shown;
+            s = litryn_text_display_get(litryn_render_frame_display(p.frame), &shown);
+            lines = s == LITRYN_OK ? shown.line_count : 0;
+            s = s == LITRYN_OK && lines
+                    ? litryn_allocate(a, lines * sizeof(bool), _Alignof(bool), (void **)&passing)
+                    : s;
+            s = s == LITRYN_OK && passing ? litryn_inspection_passing_lines(&reuse, passing, lines)
+                                          : s;
+        }
         if (s == LITRYN_OK)
         {
             s = litryn_font_outline_bounds_pages(a, litryn_render_frame_display(p.frame), skip,
-                                                 limits.outlines, &bounds, &p.bounds);
+                                                 passing, limits.outlines, &bounds, &p.bounds);
         }
+        litryn_deallocate(a, passing, lines * sizeof(bool), _Alignof(bool));
         litryn_deallocate(a, skip, skip ? page_count * sizeof(bool) : 0, _Alignof(bool));
     }
     report->bounds = p.bounds;
