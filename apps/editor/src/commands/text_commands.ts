@@ -3,7 +3,7 @@
 // planner.
 import type { ChangeSpec } from '@codemirror/state';
 import { codeChanges } from '../edits/code_source';
-import { headingChanges } from '../edits/heading_source';
+import { headingChanges, headingStepChanges } from '../edits/heading_source';
 import * as p from '../edits/picture_source';
 import * as v from '../edits/vocabulary_source';
 import { breakChanges } from '../edits/break_source';
@@ -143,6 +143,15 @@ export function heading(context: CommandContext, level: number) {
     return editHere(
         context,
         plain((source, from, to) => headingChanges(source, from, to, level)),
+        'input.heading',
+    );
+}
+
+/** Promotes (`step` -1) or demotes (+1) the heading at the caret by one level. */
+export function headingStep(context: CommandContext, step: -1 | 1) {
+    return editHere(
+        context,
+        plain((source, from, to) => headingStepChanges(source, from, to, step)),
         'input.heading',
     );
 }

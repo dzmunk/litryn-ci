@@ -84,7 +84,6 @@ typedef struct litryn_live_report
     litryn_evaluated_work projection;
     size_t layout_phase, logical_start, logical_length, shaper_calls, outline_calls;
     size_t regions, query_bytes, packet_bytes, svg_bytes;
-    size_t kept_units; /* Packet units serialization took from a retained publication's. */
     size_t selected_lines, adjusted_spaces;
     /* Stories evaluated and captured for this publication, and stories that reused a retained
      * result instead. */

@@ -99,6 +99,15 @@ const FILLED = `new Promise((resolve) => {
     });
     navigator.serviceWorker.controller.postMessage({ kind: 'litryn-fill' });
 })`;
+// No form submits the page (its policy is `form-action 'none'`): a form the app has no handler
+// for, as a part's form is before the part loads, has its submission refused too.
+const NO_SUBMIT = `(() => {
+    const form = document.createElement('form');
+    document.body.append(form);
+    const sent = form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+    form.remove();
+    return !sent;
+})()`;
 async function visit(b) {
     link?.take();
     await b.navigate(link?.url ?? app.url);
@@ -111,6 +120,9 @@ async function visit(b) {
     });
     const { files, ...measure } = await b.evaluate(MEASURE);
     measure.bytes = fileBytes(files);
+    // How many files of each kind: split code that fragments costs requests as well as bytes.
+    measure.requests = {};
+    for (const [kind] of files) measure.requests[kind] = (measure.requests[kind] ?? 0) + 1;
     if (link) measure.wireBytes = link.take().reduce((sum, transfer) => sum + transfer.bytes, 0);
     return measure;
 }
@@ -121,6 +133,7 @@ try {
         browser,
         async (b) => {
             const first = await visit(b);
+            assert.equal(await b.evaluate(NO_SUBMIT), true, 'no form submits the page');
             // A repeat visit comes later: on the browser-engine route the first has let the
             // service worker hold the whole release (what it fetches for that is not the
             // repeat visit's).
@@ -158,14 +171,20 @@ for (const [name, value] of Object.entries(numbers[lane]))
 assert(numbers.bytes.script > 0 && numbers.bytes.style > 0, 'the app assets measured');
 // Bytes depend on the build (and in Firefox on which faces it fetched in time); times on the lane.
 const bytesKey = `bytes-${route}`;
+// The first load's script requests, exactly: code split so that it fragments costs a request a
+// piece (the faces a browser fetches in time vary, so they have none).
+const requestsKey = `requests-${route}`;
 const checks = [
     ...Object.entries(numbers.bytes).map(([name, value]) => [bytesKey, name, value]),
+    [requestsKey, 'script', measured.first.requests.script],
     ...Object.entries(numbers[lane]).map(([name, value]) => [lane, name, value]),
 ];
 const headroom = (group, name, value) =>
-    group.startsWith('bytes') || name.endsWith('Bytes')
-        ? Math.max(1, Math.ceil((value * 1.02) / 1024)) * 1024
-        : Math.ceil(Math.max(value * 2, value + 1000) / 100) * 100;
+    group === requestsKey
+        ? value
+        : group.startsWith('bytes') || name.endsWith('Bytes')
+          ? Math.max(1, Math.ceil((value * 1.02) / 1024)) * 1024
+          : Math.ceil(Math.max(value * 2, value + 1000) / 100) * 100;
 const failures = [];
 for (const [group, name, value] of checks) {
     const limit = budget[group]?.[name];
