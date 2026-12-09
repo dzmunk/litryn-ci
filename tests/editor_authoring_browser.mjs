@@ -15,7 +15,7 @@ import {
     applyStyle,
     pdfCheck,
 } from './editor_browser_driver.mjs';
-import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const shots = process.env.LITRYN_AUTHORING_SCREENSHOTS || '';
@@ -274,13 +274,7 @@ try {
                 ),
             );
             await shot('frame-selected');
-            // Its outlet, at the right of the selected frame, draws the next frame of its thread.
-            {
-                const p = await b.evaluate(
-                    `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.contentDocument.querySelector('[data-publishing-outlet="frame1"]'),r=o.getBoundingClientRect(),q=f.getBoundingClientRect();return{x:q.x+r.x+r.width/2,y:q.y+r.y+r.height/2};})()`,
-                );
-                await b.click(p.x, p.y);
-            }
+            await click(hook('thread.draw-next'));
             await drag(1, [1, 1], [7, 4]);
             await b.wait(async () => /\\frame\(\s*frame2,/.test(await source()));
             await ready();
@@ -487,7 +481,8 @@ try {
                     `document.querySelector(${jsHook('properties.title')}).textContent==="Text frame"`,
                 ),
             );
-            await fill(fieldControl('frame.height'), '0.0625in');
+            await fill(hook('frame.height'), '1/16');
+            await click(hook('frame.apply'));
             await b.wait(async () => (await source()).includes('height: 0.0625in'));
             await ready();
             await click(hook('export.open'));

@@ -4,7 +4,7 @@
     "files": {
         "core/problem_names.ts": {"layer":1},
         "core/recovery_store.ts": {"function":136},
-        "dependencies.ts": {"lines":813,"function":718,"dom":12},
+        "dependencies.ts": {"lines":809,"function":717,"dom":12},
         "dom.ts": {"dom":1},
         "edits/vocabulary_source.ts": {"function":63},
         "form_draft.ts": {"dom":1},
@@ -12,9 +12,9 @@
         "layers_panel.ts": {"lines":1617,"function":1581,"dom":74},
         "outline_panel.ts": {"lines":574,"function":511,"dom":34},
         "publication.ts": {"function":69},
-        "publishing.ts": {"lines":3213,"function":3058,"dom":136},
-        "style.css": {"pixels":60},
+        "publishing.ts": {"lines":3591,"function":3436,"dom":161},
+        "style.css": {"pixels":69},
         "testing/text_properties_fixture.ts": {"writers":4},
-        "ui.ts": {"lines":694,"function":640,"dom":35}
+        "ui.ts": {"lines":688,"function":634,"dom":35}
     }
 }

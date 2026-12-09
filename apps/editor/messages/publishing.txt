@@ -49,7 +49,10 @@ publishing.frame-styled From its style: {fields}. A change here is written on th
 publishing.frame-no-caret This frame's text cannot be edited on the page: use Show in Source to edit it there.
 publishing.frame-no-text-place This frame has no text to put the caret in.
 publishing.select-again The document changed meanwhile: select the frame again.
+publishing.choose-story Choose a story first.
 publishing.choose-frame Choose a frame first.
+publishing.thread-order Write the frames' ids in order, separated by commas.
+publishing.new-frame Give the new frame an id that starts with a letter, a page, and 1 or more columns.
 publishing.fit-unchanged The frame is already the height that just fits.
 publishing.extend-unchanged This thread has no overset text.
 publishing.fit-done The thread's last frame now has the height that fits. Undo restores it.

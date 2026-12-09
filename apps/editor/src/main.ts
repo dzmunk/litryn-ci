@@ -33,7 +33,7 @@ import { createStore } from './state/store';
 import { createDock } from './ui/dock/dock';
 import { createLeftPanel } from './ui/shell/left_panel';
 import { watchReleaseGone } from './ui/release_gone';
-import { releaseGone } from './problem_kept';
+import { problemTexts } from './problem_text';
 import { createCompositionProperties } from './ui/properties/composition_properties';
 import { createDocumentProperties } from './ui/properties/document_properties';
 import { createLayerProperties } from './ui/properties/layer_properties';
@@ -116,9 +116,6 @@ function mountShell(mounted: Shell, source: ReturnType<typeof createSourcePane>)
 // Properties' frame: its header and sections take the places of the panel's slots, and the dock
 // its own.
 function mountProperties(ui: UiContext) {
-    // Text's and an object's sections load when such a subject is first selected.
-    const text = () => import('./ui/properties/text_properties');
-    const object = () => import('./ui/properties/object_properties');
     const frame = createPropertiesFrame(ui, [
         { scopes: ['page'], component: createPageProperties(ui) },
         { scopes: ['page'], component: createDocumentProperties(ui) },
@@ -126,11 +123,9 @@ function mountProperties(ui: UiContext) {
         { scopes: ['page'], component: createLayerProperties(ui) },
         {
             scopes: ['text'],
-            component: lazyComponent(() => text().then((m) => m.createTextProperties(ui))),
-        },
-        {
-            scopes: ['object'],
-            component: lazyComponent(() => object().then((m) => m.createObjectProperties(ui))),
+            component: lazyComponent(() =>
+                import('./ui/properties/text_properties').then((m) => m.createTextProperties(ui)),
+            ),
         },
     ]);
     element('properties-header-slot').replaceWith(frame.header);
@@ -388,7 +383,7 @@ function compose(): Promise<void> {
 /** The release gone from its host: one message offering Save and Reload. */
 function watchRelease(save: () => void, checkpoint: () => void) {
     watchReleaseGone({
-        text: releaseGone,
+        text: problemTexts[4068]!,
         save,
         checkpoint,
         mount: (bar) => document.getElementById('notice')?.after(bar),

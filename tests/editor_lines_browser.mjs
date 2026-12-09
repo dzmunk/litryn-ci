@@ -26,9 +26,8 @@ import {
     styleField,
     styleRefusal,
     withEditorBrowser,
-    selectObject,
 } from './editor_browser_driver.mjs';
-import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -292,12 +291,13 @@ try {
         await click(hook('properties.toggle'));
         if (!(await b.evaluate(`document.querySelector(${jsHook('properties.advanced')}).open`)))
             await click(`${hook('properties.advanced')}>summary`);
-        // The note's frame, selected on the canvas, shows its own stroke by edge.
-        await selectObject(b, 'note');
-        await choose(fieldControl('frame.edge'), 'left');
+        // The note's frame holds its own text, the story `@note`, whose frames the choice lists.
+        await choose(hook('story.choice'), '@note');
+        await choose(hook('frame.choice'), 'note');
+        await choose(hook('frame.edge'), 'left');
         // A paint choice writes on each change, so it is set once, as a click in its list does
         // (arrowing through it would write every paint on the way).
-        const paintChoice = fieldControl('frame.edge-paint');
+        const paintChoice = hook('frame.edge-paint');
         await b.wait(() =>
             b.evaluate(
                 `(()=>{const e=document.querySelector('${paintChoice}');return !!e&&!e.disabled&&[...e.options].some(o=>o.value==='rust')})()`,
