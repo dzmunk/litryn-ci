@@ -4406,15 +4406,18 @@ static litryn_result reconstruction_index(litryn_compose_prepared_boundary *p, s
         for (size_t i = 0; i < patch->cluster_count; ++i)
         {
             const litryn_typesetting_cluster *c = &v->clusters[patch->first_cluster + i];
-            litryn_shaped_cluster value = {.display_utf8 = input.utf8 + c->logical_start,
-                                           .display_length = c->logical_length,
-                                           .logical_start = c->logical_start,
-                                           .logical_length = c->logical_length,
-                                           .affinity = side ? LITRYN_LINE_COMPOSE_AFTER
-                                                            : LITRYN_LINE_COMPOSE_BEFORE,
-                                           .level = r->level,
-                                           .direction = r->direction,
-                                           .geometry = f};
+            litryn_shaped_cluster value = {
+                .display_utf8 = input.utf8 + c->logical_start,
+                .display_length = c->logical_length,
+                .logical_start = c->logical_start,
+                .logical_length = c->logical_length,
+                .affinity = side ? LITRYN_LINE_COMPOSE_AFTER : LITRYN_LINE_COMPOSE_BEFORE,
+                .level = r->level,
+                .direction = r->direction,
+                .geometry = f,
+                .left_glyph = c->glyph_count ? v->glyphs[c->first_glyph].glyph : UINT32_MAX,
+                .right_glyph = c->glyph_count ? v->glyphs[c->first_glyph + c->glyph_count - 1].glyph
+                                              : UINT32_MAX};
             value.geometry.design_advance = 0;
             for (size_t g = c->first_glyph; g < c->first_glyph + c->glyph_count; ++g)
             {
@@ -4563,15 +4566,20 @@ litryn_result litryn_compose_prepared_index_clusters(litryn_compose_prepared_bou
                 size_t ci = patch->first_cluster + (level & 1 ? patch->cluster_count - 1 - k : k);
                 const litryn_line_discretionary_cluster *c = &v->clusters[ci];
                 const litryn_line_discretionary_run *r = &v->runs[c->run];
-                litryn_shaped_cluster out = {.display_utf8 = v->display_utf8 + c->display_start,
-                                             .display_length = c->display_length,
-                                             .level = r->level,
-                                             .direction = r->direction,
-                                             .geometry = {.key = r->key,
-                                                          .face = r->face,
-                                                          .script = r->script,
-                                                          .shaping_direction = r->direction,
-                                                          .units_per_em = r->units_per_em}};
+                litryn_shaped_cluster out = {
+                    .display_utf8 = v->display_utf8 + c->display_start,
+                    .display_length = c->display_length,
+                    .level = r->level,
+                    .direction = r->direction,
+                    .left_glyph = c->glyph_count ? v->glyphs[c->first_glyph].glyph : UINT32_MAX,
+                    .right_glyph = c->glyph_count
+                                       ? v->glyphs[c->first_glyph + c->glyph_count - 1].glyph
+                                       : UINT32_MAX,
+                    .geometry = {.key = r->key,
+                                 .face = r->face,
+                                 .script = r->script,
+                                 .shaping_direction = r->direction,
+                                 .units_per_em = r->units_per_em}};
                 view.valid &= c->display_length && r->level == level;
                 int64_t design = 0;
                 for (size_t g = c->first_glyph; g < c->first_glyph + c->glyph_count; ++g)

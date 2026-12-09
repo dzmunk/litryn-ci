@@ -1785,6 +1785,18 @@ static bool line_signable(const litryn_text_display_signer *g, const litryn_glyp
 }
 
 /* A page signature's start: its counts and its page box, before its lines. */
+/* A hang the face's own margin data or a `protrusion-amounts` table set, which only signatures of
+ * lines with one hold. */
+static void sign_sources(signature_writer *w, const litryn_glyph_geometry_line *x)
+{
+    if (x->left_source >= LITRYN_MARGIN_PROTRUSION_FONT ||
+        x->right_source >= LITRYN_MARGIN_PROTRUSION_FONT)
+    {
+        put(w, x->left_source);
+        put(w, x->right_source);
+    }
+}
+
 static void sign_page_box(signature_writer *w, const litryn_glyph_geometry_page *page,
                           const litryn_page_box *box)
 {
@@ -1833,6 +1845,7 @@ static void sign_page(signature_writer *w, const litryn_text_display_signer *g,
         {
             put_signed(w, values[i]);
         }
+        sign_sources(w, x);
         if (line_boxes)
         {
             const litryn_line_box *lb = &line_boxes[l];
@@ -1878,6 +1891,7 @@ static void sign_line(signature_writer *w, const litryn_text_display_signer *g,
     {
         put_signed(w, values[i]);
     }
+    sign_sources(w, x);
     const size_t from = x->logical_start ? x->logical_start - 1 : 0;
     const size_t to = x->logical_start + x->logical_length;
     put(w, x->logical_start ? 1u : 0u);
@@ -4373,7 +4387,8 @@ static bool lines_equal(const litryn_glyph_geometry_line *x, page_bases a,
            x->logical_inline_advance == y->logical_inline_advance &&
            x->optical_inline_advance == y->optical_inline_advance &&
            x->inline_origin == y->inline_origin && x->left_protrusion == y->left_protrusion &&
-           x->right_protrusion == y->right_protrusion && x->turned == y->turned &&
+           x->right_protrusion == y->right_protrusion && x->left_source == y->left_source &&
+           x->right_source == y->right_source && x->turned == y->turned &&
            x->turn_measure == y->turn_measure && x->right_to_left == y->right_to_left &&
            x->nudge[0] == y->nudge[0] && x->nudge[1] == y->nudge[1] &&
            x->first_cluster - a.cluster == y->first_cluster - b.cluster &&

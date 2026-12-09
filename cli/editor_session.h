@@ -47,7 +47,9 @@ typedef enum litryn_editor_command_kind
     LITRYN_EDITOR_TEXT_STYLE,      /* current visual target and nonempty style ID. */
     LITRYN_EDITOR_PARAGRAPH_STYLE, /* one whole native paragraph and nonempty style ID. */
     LITRYN_EDITOR_STYLE_PARAGRAPH, /* text declaration ID; one local field or inheritance reset. */
-    LITRYN_EDITOR_STYLE_COMPOSITION, /* style declaration ID; local composition field/reset. */
+    LITRYN_EDITOR_STYLE_COMPOSITION, /* style declaration ID; local composition field/reset;
+                                      * text a `protrusion-amounts` list's entries
+                                      * (litryn_protrusion_amounts_spell). */
     LITRYN_EDITOR_STYLE_PROPERTY,    /* style declaration ID; typed local text property/reset. */
     LITRYN_EDITOR_PAGE_ORDER,        /* complete page ID permutation, no source payload. */
     LITRYN_EDITOR_OWNER_DECORATIONS, /* text page or flow ID; decorations the artworks. */
@@ -94,7 +96,9 @@ typedef enum litryn_editor_command_kind
      * furniture_field the action (litryn_live_paragraph_action); a SET's frame_fields what it
      * writes, 1 a text property (property), 2 a paragraph field (paragraph_field, _inherit,
      * _choice, _length) or 3 a box option, frame_columns 0 fill, 1 corner, 2 inset or 3
-     * box-width, text its value; a NEW_STYLE's style the new style's name. */
+     * box-width, text its value, 7 an option bound to a shared value, 8 its
+     * `protrusion-amounts` list, text its entries (litryn_protrusion_amounts_spell); a
+     * NEW_STYLE's style the new style's name. */
     LITRYN_EDITOR_PARAGRAPH_FIELDS,
     /* A table's cells joined (litryn_table_join_plan): from and to the UTF-16 source range whose
      * first and last characters' cells, and every cell between them, become one. */
