@@ -9,7 +9,7 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
     add_library(litryn_text_display STATIC
         src/font_resources.c src/text_display.c src/text_layout.c src/composition_policy.c src/render_frame.c src/inspection_capture.c src/native_edit_capture.c src/native_gap.c)
     add_library(litryn::text_display ALIAS litryn_text_display)
-    target_link_libraries(litryn_text_display PUBLIC litryn::glyph_geometry litryn::native_inspection)
+    target_link_libraries(litryn_text_display PUBLIC litryn::glyph_geometry litryn::native_inspection PRIVATE litryn_utf8proc)
     litryn_configure_target(litryn_text_display)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
         target_link_libraries(litryn_text_display PUBLIC litryn::paragraph_optimizer)
@@ -87,9 +87,12 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
         set_tests_properties(litryn.text_display PROPERTIES LABELS "text_display;glyph_geometry" TIMEOUT 120)
     endif()
     if(LITRYN_BUILD_HARFBUZZ_ADAPTER)
-        add_library(litryn_text_svg STATIC src/font_opentype.c src/font_outline.c src/text_svg.c)
+        add_library(litryn_text_svg STATIC src/font_opentype.c src/font_outline.c src/text_svg.c
+            src/text_svg_pdf.c src/text_svg_pdf_fonts.c src/text_svg_pdf_order.c
+            src/text_svg_publication.c)
         add_library(litryn::text_svg ALIAS litryn_text_svg)
-        target_link_libraries(litryn_text_svg PUBLIC litryn::text_display litryn::typesetting_harfbuzz PRIVATE litryn_harfbuzz_dependency)
+        target_link_libraries(litryn_text_svg PUBLIC litryn::text_display litryn::typesetting_harfbuzz
+                              PRIVATE litryn_harfbuzz_dependency litryn_harfbuzz_subset_dependency)
         litryn_configure_target(litryn_text_svg)
     endif()
 endif()
@@ -99,9 +102,12 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION)
     endif()
 endif()
 if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
-    target_sources(litryn_live_session PRIVATE cli/native_presentation.c cli/native_scene.c cli/native_policy.c)
+    target_sources(litryn_live_session PRIVATE app/native_presentation.c app/native_scene.c
+        app/native_scene_drawing.c app/native_scene_tree.c app/native_scene_effects.c
+        app/native_scene_build.c app/native_scene_output.c app/native_scene_facts.c app/native_policy.c
+        app/document_literals.c app/font_catalogue.c)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
-        target_sources(litryn_live_session PRIVATE cli/native_publication.c cli/publication_compile.c)
+        target_sources(litryn_live_session PRIVATE app/native_publication.c app/publication_compile.c)
     endif()
     target_compile_definitions(litryn_live_session PRIVATE _POSIX_C_SOURCE=200809L)
     target_link_libraries(litryn_live_session PUBLIC litryn::text_svg)
@@ -117,10 +123,13 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
     target_include_directories(litryn_native_paint_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_compile_definitions(litryn_native_paint_tests PRIVATE LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
     target_link_libraries(litryn_native_paint_tests PRIVATE litryn::text_svg litryn::luajit)
+    if(LITRYN_BUILD_HYPHENATION_LIANG AND LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
+        litryn_test_hyphenation_packs(litryn_native_paint_tests)
+    endif()
     if(LITRYN_BUILD_EDITOR)
         target_compile_definitions(litryn_native_paint_tests PRIVATE LITRYN_TEST_EDITOR)
         target_link_libraries(litryn_native_paint_tests PRIVATE litryn_live_session)
-        target_include_directories(litryn_native_paint_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/cli")
+        target_include_directories(litryn_native_paint_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/app")
     endif()
     if(LITRYN_BUILD_RASTER_PNG)
         # PNG fixtures as seeds and the TIFF fixtures (Tests.cmake), whose PDF samples are read
@@ -154,11 +163,34 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
         endif()
         add_test(NAME litryn.automatic_hyphenation_pipeline COMMAND litryn_native_paint_tests --hyphenation)
         set_tests_properties(litryn.automatic_hyphenation_pipeline PROPERTIES LABELS "text_display;editor;hyphenation;integration" TIMEOUT 180)
+        add_test(NAME litryn.protrusion_font_margins COMMAND litryn_native_paint_tests --font-margins)
+        set_tests_properties(litryn.protrusion_font_margins PROPERTIES LABELS "text_display;paragraph_optimizer;harfbuzz;integration" TIMEOUT 180)
     endif()
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
         if(LITRYN_BUILD_EDITOR)
-            add_test(NAME litryn.publication_session COMMAND litryn_editor_session_tests --publication)
-            set_tests_properties(litryn.publication_session PROPERTIES LABELS "editor;runtime;integration;harfbuzz;text_display" TIMEOUT 180)
+            # Each subject's publication session cases in shards, as its session cases (each well
+            # under its timeout in the Wasm tree), as subject:shards; each subject's check proves
+            # its shards take every case once.
+            foreach(entry typography:1 paragraphs:2 scopes:2 tables:1 publication:1 blocks:3
+                    objects:1 frames:1)
+                string(REPLACE ":" ";" entry "${entry}")
+                list(GET entry 0 subject)
+                list(GET entry 1 shards)
+                foreach(shard RANGE 1 ${shards})
+                    add_test(NAME litryn.publication_session.${subject}.${shard}
+                        COMMAND litryn_editor_session_${subject}_tests --publication
+                            --shard ${shard}/${shards})
+                    set_tests_properties(litryn.publication_session.${subject}.${shard} PROPERTIES LABELS "editor;runtime;integration;harfbuzz;text_display" TIMEOUT 180)
+                endforeach()
+                add_test(NAME litryn.publication_session.${subject}.shards
+                    COMMAND litryn_editor_session_${subject}_tests --publication
+                        --check-shards ${shards})
+                set_tests_properties(litryn.publication_session.${subject}.shards PROPERTIES LABELS "editor;runtime;integration;harfbuzz;text_display")
+            endforeach()
+            # A warm sections publication with every allocation failing in turn: apart from
+            # publication_session, whose time it would double under sanitizers.
+            add_test(NAME litryn.sections_allocation_failures COMMAND litryn_editor_session_publication_tests --sections-allocation-failures)
+            set_tests_properties(litryn.sections_allocation_failures PROPERTIES LABELS "editor;runtime;integration;harfbuzz;text_display" TIMEOUT 600)
             add_test(NAME litryn.native_scene COMMAND litryn_native_paint_tests --scene)
             set_tests_properties(litryn.native_scene PROPERTIES LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 180)
         endif()
@@ -196,10 +228,6 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet_replay_wasm.mjs"
                 "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}" --optimized-packet)
             set_tests_properties(litryn.optimized_wasm PROPERTIES LABELS "text_display;editor;paragraph_optimizer;integration" TIMEOUT 60)
-            add_test(NAME litryn.quality_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet_replay_wasm.mjs"
-                "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}" --quality-packet)
-            set_tests_properties(litryn.quality_wasm PROPERTIES LABELS "text_display;editor;paragraph_optimizer;integration" TIMEOUT 60)
         endif()
         add_test(NAME litryn.native_page_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_word_capture_wasm.mjs"
@@ -210,15 +238,10 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
     endif()
     # Bundled examples compose and export through the public command.
     if(LITRYN_BUILD_EDITOR AND TARGET litryn)
-        foreach(example generated-report native-text-preview headings literal-text technical-article exact-decimals declared-commands layers extension-authority command-attachment non-printing shapes lines boxes callouts print-colour print-ready running-heads styles counters)
+        foreach(example generated-report native-text-preview headings bell-street literal-text technical-article exact-decimals declared-commands layers extension-authority command-attachment non-printing shapes lines boxes callouts print-colour print-ready running-heads styles counters font-catalogue font-margins multilingual thai-line-breaking)
             set(evaluate "")
             if(example MATCHES "^(native-text-preview|exact-decimals|declared-commands|extension-authority|generated-report)$")
                 set(evaluate --evaluate)
-            endif()
-            if(example STREQUAL "generated-report")
-                # Its Lua sets maths, in the release's maths face (LANGUAGE_12 §7).
-                list(APPEND evaluate --math-font
-                    "${CMAKE_CURRENT_SOURCE_DIR}/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf")
             endif()
             set(example_output "${CMAKE_CURRENT_BINARY_DIR}/compile-example-${example}.pdf")
             if(EMSCRIPTEN)
@@ -228,7 +251,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
             add_test(NAME litryn.compile_example_${example} COMMAND litryn compile
                 "${CMAKE_CURRENT_SOURCE_DIR}/examples/${example}.litryn"
                 -o "${example_output}"
-                --font-dir "${CMAKE_CURRENT_SOURCE_DIR}/tests/fonts/tinos" ${evaluate})
+                --font-dir "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/tinos" ${evaluate})
             set_tests_properties(litryn.compile_example_${example} PROPERTIES
                 LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 60)
         endforeach()
@@ -238,14 +261,22 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
             add_executable(litryn_composition_output_tests tests/test_composition_output.c)
             target_compile_definitions(litryn_composition_output_tests PRIVATE _POSIX_C_SOURCE=200809L)
             target_include_directories(litryn_composition_output_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-            target_link_libraries(litryn_composition_output_tests PRIVATE litryn::core)
+            # sqrt: a call, not a folded constant, where nothing optimizes (Clang Debug).
+            target_link_libraries(litryn_composition_output_tests PRIVATE litryn::core m)
             litryn_configure_target(litryn_composition_output_tests)
-            add_test(NAME litryn.composition_output COMMAND litryn_composition_output_tests
-                "$<TARGET_FILE:litryn>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")
-            set_tests_properties(litryn.composition_output PROPERTIES
-                LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 120)
+            # In shards, each its own process and folder: the three slowest cases one a shard, the
+            # rest round-robin over the others (test_composition_output.c's case table).
+            set(LITRYN_COMPOSITION_OUTPUT_SHARDS 10)
+            foreach(shard RANGE 1 ${LITRYN_COMPOSITION_OUTPUT_SHARDS})
+                add_test(NAME litryn.composition_output.${shard} COMMAND litryn_composition_output_tests
+                    "$<TARGET_FILE:litryn>" "${CMAKE_CURRENT_SOURCE_DIR}"
+                    "${CMAKE_CURRENT_BINARY_DIR}/composition-output"
+                    --shard ${shard}/${LITRYN_COMPOSITION_OUTPUT_SHARDS})
+                set_tests_properties(litryn.composition_output.${shard} PROPERTIES
+                    LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 120)
+            endforeach()
             # PDF/X-4 output holds each rule its writer claims, each with a negative control,
-            # and refuses what X-4 cannot take, located (LIVE_PUBLISHING "PDF/X-4").
+            # and refuses what X-4 cannot take, located (OUTPUT "PDF/X-4").
             add_executable(litryn_pdfx_output_tests tests/test_pdfx_output.c)
             target_compile_definitions(litryn_pdfx_output_tests PRIVATE _POSIX_C_SOURCE=200809L)
             target_include_directories(litryn_pdfx_output_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -264,15 +295,15 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
             set_tests_properties(litryn.generated_tables PROPERTIES
                 LABELS "text_display;runtime;luajit;integration" TIMEOUT 300)
         endif()
-        # Maths compiles with the release's maths face added to its faces (LANGUAGE_12 §7).
+        # Maths compiles with the release's maths face, the build's own, added to its faces
+        # (LANGUAGE §7).
         set(maths_output "${CMAKE_CURRENT_BINARY_DIR}/compile-example-maths.pdf")
         if(EMSCRIPTEN)
             set(maths_output "/compile-example-maths.pdf")
         endif()
         add_test(NAME litryn.compile_example_maths COMMAND litryn compile
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/maths.litryn" -o "${maths_output}"
-            --font-dir "${CMAKE_CURRENT_SOURCE_DIR}/tests/fonts/tinos"
-            --math-font "${CMAKE_CURRENT_SOURCE_DIR}/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf")
+            --font-dir "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/tinos")
         set_tests_properties(litryn.compile_example_maths PROPERTIES
             LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 60)
         # The editorial publication compiles from its own directory, with its declared images.
@@ -283,7 +314,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
         add_test(NAME litryn.compile_example_editorial_publication COMMAND litryn compile
             "${CMAKE_CURRENT_SOURCE_DIR}/examples/editorial-publication/publication.litryn"
             -o "${editorial_output}"
-            --font-dir "${CMAKE_CURRENT_SOURCE_DIR}/tests/fonts/tinos")
+            --font-dir "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/tinos")
         set_tests_properties(litryn.compile_example_editorial_publication PROPERTIES
             LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 60)
         # Starter files are ordinary documents: they compile with nothing but the files their
@@ -297,7 +328,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
             add_test(NAME litryn.compile_starter_${starter} COMMAND litryn compile
                 "${CMAKE_CURRENT_SOURCE_DIR}/examples/starters/${starter}.litryn"
                 -o "${starter_output}"
-                --font-dir "${CMAKE_CURRENT_SOURCE_DIR}/tests/fonts/tinos")
+                --font-dir "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/tinos")
             set_tests_properties(litryn.compile_starter_${starter} PROPERTIES
                 LABELS "text_display;runtime;harfbuzz;integration" TIMEOUT 60
                 FAIL_REGULAR_EXPRESSION "warning:")

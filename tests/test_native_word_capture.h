@@ -1,6 +1,7 @@
 #ifndef LITRYN_TEST_NATIVE_WORD_CAPTURE_H
 #define LITRYN_TEST_NATIVE_WORD_CAPTURE_H
 #include "test_inspection_read.h"
+#include "unicode_word.h"
 #include <inttypes.h>
 
 /* Independent fixture vocabulary: ASCII spaces separate words; comma and bang
@@ -87,6 +88,127 @@ static litryn_native_edit_hit capture_word_expected(const litryn_native_edit *in
         }
     }
     return answer;
+}
+
+/* The word a text cell's double click selects, by the fixture vocabulary: from the last cell edge
+ * of its target at or before its start holding a word edge (or the target's first text) to the
+ * first at or after its end. Checks the native answer's logical ends; a sentence or paragraph
+ * answer brackets the cell. */
+static bool capture_unit_checks(const litryn_native_edit *index, size_t count,
+                                const litryn_evaluated_snapshot *s,
+                                const litryn_forward_targets *targets,
+                                litryn_inspection_identity id, size_t cell)
+{
+    const litryn_native_edit_cell own = test_cell(index, cell);
+    if (own.suppressed || own.continuation || own.kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER)
+        return true;
+    const litryn_forward_target *t =
+        (const litryn_forward_target *)targets->targets.data + own.target;
+    size_t low = SIZE_MAX;
+    size_t high = 0;
+    size_t start = 0;
+    size_t end = SIZE_MAX;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const litryn_native_edit_cell c = test_cell(index, i);
+        if (c.target != own.target || c.suppressed || c.continuation ||
+            c.kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER)
+            continue;
+        low = c.start < low ? c.start : low;
+        high = c.start + c.length > high ? c.start + c.length : high;
+        for (unsigned e = 0; e < 2; ++e)
+        {
+            const size_t at = c.start + (e ? c.length : 0);
+            if (!capture_word_edge(s->text + t->logical_start, t->logical_length,
+                                   at - t->logical_start))
+                continue;
+            if (at <= own.start && at > start)
+                start = at;
+            if (at >= own.start + own.length && at < end)
+                end = at;
+        }
+    }
+    start = start < low ? low : start;
+    end = end > high ? high : end;
+    litryn_native_edit_hit a;
+    litryn_native_edit_hit b;
+    const size_t stop = 2 * cell + (litryn_native_edit_has_stop(&own, false) ? 0 : 1);
+    if (!litryn_native_edit_has_stop(&own, stop % 2 != 0))
+        return true;
+    CHECK(litryn_native_edit_unit_range(index, id, stop, LITRYN_NATIVE_EDIT_UNIT_WORD, &a, &b) ==
+          LITRYN_OK);
+    if (a.outcome != LITRYN_NATIVE_EDIT_CARET)
+    {
+        fprintf(stderr, "word unit of cell %zu (%zu+%u): none\n", cell, own.start, own.length);
+        return false;
+    }
+    CHECK(b.outcome == LITRYN_NATIVE_EDIT_CARET && a.stop.logical == start &&
+          b.stop.logical == end);
+    /* Its paragraph's text cells, and that text's sentence boundaries (the classifier has its
+     * own conformance corpus): a sentence runs from the last cell start at or before the cell's
+     * on a boundary (or the paragraph's first) to the first cell end at or after its end on one
+     * (or the paragraph's last). */
+    const litryn_text_paragraph *g = NULL;
+    for (size_t i = 0; i < s->paragraph_count; ++i)
+        if (s->paragraphs[i].logical_start <= own.start &&
+            own.start + own.length <=
+                s->paragraphs[i].logical_start + s->paragraphs[i].logical_length)
+            g = &s->paragraphs[i];
+    CHECK(g);
+    static unsigned char edges[4097];
+    if (g->logical_length >= sizeof(edges))
+        return true;
+    memset(edges, 0, g->logical_length + 1);
+    litryn_unicode_word_work work;
+    if (litryn_unicode_sentence_classify(s->text + g->logical_start, g->logical_length, edges,
+                                         sizeof(edges), SIZE_MAX, SIZE_MAX, &work) != LITRYN_OK)
+        return true;
+    low = SIZE_MAX;
+    high = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const litryn_native_edit_cell c = test_cell(index, i);
+        if (c.suppressed || c.continuation || c.kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER ||
+            c.start < g->logical_start || c.start + c.length > g->logical_start + g->logical_length)
+            continue;
+        low = c.start < low ? c.start : low;
+        high = c.start + c.length > high ? c.start + c.length : high;
+    }
+    start = low;
+    end = high;
+    for (size_t i = 0; i < count; ++i)
+    {
+        const litryn_native_edit_cell c = test_cell(index, i);
+        if (c.suppressed || c.continuation || c.kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER ||
+            c.start < g->logical_start || c.start + c.length > g->logical_start + g->logical_length)
+            continue;
+        if (c.start <= own.start && c.start > start && !c.joined_before &&
+            (edges[c.start - g->logical_start] & LITRYN_SENTENCE_BOUNDARY))
+            start = c.start;
+        if (c.start + c.length >= own.start + own.length && c.start + c.length < end &&
+            !c.joined_after &&
+            (edges[c.start + c.length - g->logical_start] & LITRYN_SENTENCE_BOUNDARY))
+            end = c.start + c.length;
+    }
+    CHECK(litryn_native_edit_unit_range(index, id, stop, LITRYN_NATIVE_EDIT_UNIT_SENTENCE, &a,
+                                        &b) == LITRYN_OK);
+    CHECK(a.outcome == LITRYN_NATIVE_EDIT_CARET && b.outcome == LITRYN_NATIVE_EDIT_CARET &&
+          a.stop.logical == start && b.stop.logical == end);
+    CHECK(litryn_native_edit_unit_range(index, id, stop, LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH, &a,
+                                        &b) == LITRYN_OK);
+    CHECK(a.outcome == LITRYN_NATIVE_EDIT_CARET && b.outcome == LITRYN_NATIVE_EDIT_CARET &&
+          a.stop.logical == low && b.stop.logical == high);
+    /* Ctrl+Up from inside its paragraph is the paragraph's start; Ctrl+Down the next one's. */
+    CHECK(litryn_native_edit_unit_step(index, id, stop, LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH, false,
+                                       &a) == LITRYN_OK);
+    CHECK(a.outcome != LITRYN_NATIVE_EDIT_CARET || a.stop.logical <= low ||
+          (a.stop.logical == low));
+    if (own.start != low)
+        CHECK(a.outcome == LITRYN_NATIVE_EDIT_CARET && a.stop.logical == low);
+    CHECK(litryn_native_edit_unit_step(index, id, stop, LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH, true,
+                                       &b) == LITRYN_OK);
+    CHECK(b.outcome != LITRYN_NATIVE_EDIT_CARET || b.stop.logical >= high);
+    return true;
 }
 
 static const litryn_native_edit_limits capture_word_limits = {
@@ -205,7 +327,8 @@ static bool capture_word_retry(const litryn_native_presentation *frame, const fi
             CHECK(litryn_native_edit_get(candidate.geometry, &edited) == LITRYN_OK &&
                   edited.count == original.count &&
                   !litryn_native_edit_word_records(candidate.geometry));
-            CHECK(litryn_native_edit_sources_equal(&candidate, &baseline));
+            CHECK(candidate.stop_count == baseline.stop_count &&
+                  litryn_native_edit_sources_equal(&candidate, &baseline, candidate.stop_count));
             litryn_native_edit_capture_destroy(&candidate);
             CHECK(memory.live_count == live);
         }
@@ -219,7 +342,7 @@ static bool capture_word_retry(const litryn_native_presentation *frame, const fi
         CHECK(litryn_native_inspection_create(test_allocator_make(&memory), &none,
                                               (litryn_inspection_limits){2000000, 96000000, 1000,
                                                                          2000000, 1000, 200000,
-                                                                         false, false},
+                                                                         false, false, 0},
                                               &empty) == LITRYN_OK);
         litryn_native_edit_capture no_cells = {0};
         CHECK(litryn_native_edit_capture_create(test_allocator_make(&memory), (litryn_allocator){0},
@@ -254,7 +377,7 @@ static bool capture_suppressed_words(const litryn_native_presentation *frame, co
     CHECK(
         litryn_native_inspection_create(test_allocator_make(&memory), &none,
                                         (litryn_inspection_limits){2000000, 96000000, 1000, 2000000,
-                                                                   1000, 200000, false, false},
+                                                                   1000, 200000, false, false, 0},
                                         &empty) == LITRYN_OK);
     litryn_native_edit_capture capture = {0};
     CHECK(litryn_native_edit_capture_create(test_allocator_make(&memory), (litryn_allocator){0},
@@ -311,8 +434,8 @@ static bool page_query_answers(const litryn_native_edit *owner,
             litryn_native_edit_hit caret = {0};
             if (hit.edit_state == LITRYN_INSPECTION_EDIT_TARGET)
             {
-                CHECK(litryn_native_edit_point(owner, d.identity, hit.edit_target, c->page, xs[j],
-                                               y, &caret) == LITRYN_OK);
+                CHECK(litryn_native_edit_frame_point(owner, d.identity, hit.edit_target, SIZE_MAX,
+                                                     c->page, xs[j], y, &caret) == LITRYN_OK);
             }
             if (j < 2 || j > 4)
             {
@@ -385,9 +508,9 @@ static bool capture_word_frame_page(const char *body, const char *expression, si
 {
     test_allocator_state fm = {0};
     /* One inspection chunk per page: more live allocations than the default bookkeeping. */
-    static test_allocation tracking[8192];
+    static test_allocation tracking[32768];
     memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 8192};
+    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 32768};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fm, &fonts, font));
     litryn_vector source;
@@ -413,11 +536,11 @@ static bool capture_word_frame_page(const char *body, const char *expression, si
     litryn_document_report document;
     CHECK(document_success(&f, &document));
     const litryn_live_native_policy policy = {.fonts = fonts,
+                                              .hyphenation = TEST_HYPHENATION,
                                               .measure = LITRYN_LAYOUT_ONE_INCH,
                                               .page_extent = LITRYN_LAYOUT_ONE_INCH / 3,
                                               .page = page};
-    const litryn_evaluated_limits limits = {4000000,  200000,  2000000, 10000,
-                                            64000000, 1000000, 10000};
+    const litryn_evaluated_limits limits = {4000000, 200000, 2000000, 10000, 64000000};
     litryn_native_presentation frame = {0};
     litryn_native_presentation readonly = {0};
     litryn_native_report report;
@@ -464,6 +587,9 @@ static bool capture_word_frame_page(const char *body, const char *expression, si
             (const litryn_forward_target *)frame.edits.targets.data + c->target;
         rtl += c->rtl;
         suppressed += c->suppressed;
+        if (d.count <= 128 || i == 0 || i == d.count / 2 || i == d.count - 1)
+            CHECK(capture_unit_checks(frame.interaction.geometry, d.count, &sem, &frame.edits,
+                                      d.identity, i));
         for (unsigned edge = 0; edge < 2; ++edge)
         {
             unsigned expected = 0;
@@ -591,6 +717,10 @@ static bool capture_word_frames(void)
                                   page));
 
     CHECK(capture_word_frame("alpha beta", "doc.forward(body)", 1, 0, 0, true, NULL, NULL));
+    /* Sentences and paragraphs: three blocks of sentences (the fixture's words end at a bang),
+     * then paragraphs of others. */
+    CHECK(capture_word_frame("One two! Three, four! Five six", "doc.forward(body)", 3, 2, 0, false,
+                             NULL, NULL));
     const char *bodies[] = {"",
                             " ",
                             "alpha, beta!",

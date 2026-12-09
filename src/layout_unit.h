@@ -10,10 +10,11 @@ typedef int64_t litryn_layout_unit;
  * positive absolute semantic size may round to zero. Invalid encodings return
  * INVALID_ARGUMENT, representational overflow LIMIT; outputs are untouched. */
 litryn_result litryn_layout_from_length(litryn_quantity_length length, litryn_layout_unit *out);
-/* A baseline shift of `shift` times `size` (a prose script's, litryn_typesetting_key.shift),
- * positive up: the exact product materialized once, its sign kept; zero for a zero shift. */
-litryn_result litryn_layout_shift(litryn_quantity_length size, litryn_quantity_rational shift,
-                                  litryn_layout_unit *out);
+/* How far a run's glyphs stand above its baseline, positive up (litryn_typesetting_key): a
+ * synthesized prose script's `shift` (LANGUAGE §12) plus its `baseline-shift` (LANGUAGE §6),
+ * each materialized once. */
+litryn_result litryn_layout_raise(litryn_quantity_length size, litryn_quantity_rational shift,
+                                  litryn_quantity_length baseline_shift, litryn_layout_unit *out);
 /* A piece cut from an exact whole (an inline formula's, litryn_typesetting_run.math_start and
  * math_end): *origin its start materialized once (zero for a zero length), and *advance its end's
  * less its start's, so pieces side by side advance exactly as the whole materialized once does. */
@@ -31,7 +32,7 @@ litryn_result litryn_layout_scale_advance(int64_t advance, litryn_layout_unit si
 litryn_result litryn_layout_scale_ratio(litryn_layout_unit value, litryn_u64 numerator,
                                         litryn_u64 denominator, litryn_layout_unit *out);
 
-/* The baseline grid (\document(baseline-grid:, baseline-grid-start:), LANGUAGE_12 §4): grid lines
+/* The baseline grid (\document(baseline-grid:, baseline-grid-start:), LANGUAGE §4): grid lines
  * stand at start + k * increment (k >= 0) below a region's grid origin, `origin` above the region's
  * top. A line whose top would be at `used` in the region, its baseline `above` below that, moves
  * down until its baseline is on the first grid line at most `tolerance` above where it would

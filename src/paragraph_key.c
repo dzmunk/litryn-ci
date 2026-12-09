@@ -119,17 +119,70 @@ static litryn_result style(key_writer *w, const litryn_typography_result *t,
     TRY(rational(w, k.size.absolute));
     TRY(rational(w, k.size.em));
     N(k.weight);
+    N(k.width);
     N(k.style);
     N(k.features_on);
     N(k.features_off);
     TRY(rational(w, k.tracking));
     N(k.position);
     TRY(rational(w, k.shift));
+    TRY(rational(w, k.baseline_shift.absolute));
+    TRY(rational(w, k.baseline_shift.em));
+    TRY(rational(w, k.horizontal_scale));
+    TRY(rational(w, k.vertical_scale));
+    TRY(rational(w, k.slant));
+    /* The other OpenType features (`features`), signed only where set. */
+    if (k.features.length)
+    {
+        TRY(litryn_typography_get_text(t, k.features, &p));
+        N(UINT64_C(0x66656174));
+        N(k.features.length);
+        TRY(put_bytes(w, p, k.features.length));
+    }
+    return LITRYN_OK;
+}
+
+/* A context's text as a key signs it (style): every field but a script's shift. */
+static litryn_typesetting_key context_key(const litryn_typography_values *v)
+{
+    return (litryn_typesetting_key){.family = v->font_family,
+                                    .language = v->language,
+                                    .size = v->font_size,
+                                    .weight = v->weight,
+                                    .width = v->width,
+                                    .style = v->style,
+                                    .features_on = v->features_on,
+                                    .features_off = v->features_off,
+                                    .features = v->features,
+                                    .tracking = v->tracking,
+                                    .position = v->position,
+                                    .baseline_shift = v->baseline_shift,
+                                    .horizontal_scale = v->horizontal_scale,
+                                    .vertical_scale = v->vertical_scale,
+                                    .slant = v->slant,
+                                    .slant_tangent = v->slant_tangent};
+}
+
+/* With spans (litryn_paragraph_resume_key) an item or styled range is written without its place,
+ * which its span holds, with where its bytes begin and end. */
+static litryn_result open_span(key_writer *w, litryn_vector *spans, size_t start, size_t length)
+{
+    TRY(flush(w));
+    const litryn_paragraph_key_span span = {
+        .start = start, .end = start + length, .bytes = w->v->length, .bytes_end = w->v->length};
+    return litryn_vector_append(spans, &span, 1);
+}
+
+static litryn_result close_span(key_writer *w, litryn_vector *spans)
+{
+    TRY(flush(w));
+    ((litryn_paragraph_key_span *)spans->data)[spans->length - 1].bytes_end = w->v->length;
     return LITRYN_OK;
 }
 
 static litryn_result input_key(key_writer *w, const litryn_linebreak_result *input, size_t pi,
-                               const litryn_composition_spec *defaults)
+                               const litryn_composition_spec *defaults,
+                               const litryn_protrusion_tables *tables, litryn_vector *spans)
 {
     litryn_linebreak_view breaks;
     litryn_typesetting_view text;
@@ -144,7 +197,10 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     const litryn_typesetting_paragraph *p = &text.paragraphs[pi];
     const litryn_text_paragraph *ip = &items.paragraphs[pi];
     const size_t start = p->logical_start;
-    N(p->logical_length);
+    if (!spans)
+    {
+        N(p->logical_length);
+    }
     N(p->policy);
     N(p->base_level);
     N(ip->kind);
@@ -153,12 +209,32 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
     N(composition != NULL);
     if (composition)
     {
-        N(composition->objective);
         N(composition->optimized);
         N(composition->justify);
         N(composition->placement);
         N(composition->hyphenation);
-        N(composition->protrusion);
+        N(composition->direction);
+        /* Its `protrusion-amounts` table, whole, where it has one; a key without one is as it
+         * always was. */
+        N((litryn_u64)composition->protrusion | (composition->protrusion_amounts ? 2u : 0u));
+        if (composition->protrusion_amounts)
+        {
+            const litryn_protrusion_amount *amounts = NULL;
+            size_t count = 0;
+            if (!litryn_protrusion_find(litryn_typography_protrusion_tables(items.typography),
+                                        composition->protrusion_amounts, &amounts, &count) &&
+                !litryn_protrusion_find(tables, composition->protrusion_amounts, &amounts, &count))
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            N(count);
+            for (size_t i = 0; i < count; ++i)
+            {
+                N(amounts[i].scalar);
+                N(amounts[i].left);
+                N(amounts[i].right);
+            }
+        }
         N(LITRYN_RANGE_STRETCH(composition->word_spacing));
         N(LITRYN_RANGE_SHRINK(composition->word_spacing));
         N(LITRYN_RANGE_STRETCH(composition->glyph_scaling));
@@ -177,9 +253,9 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
             N(composition->scoring[i]);
         }
     }
-    /* Its drop cap (LANGUAGE_12 §4): its letters' run is shaped at a size its lines, letters and
+    /* Its drop cap (LANGUAGE §4): its letters' run is shaped at a size its lines, letters and
      * style set (its strut and the flow's cap width and lines are the flow identity's). */
-    const litryn_publishing_paragraph *d = &ip->paragraph_defaults;
+    const litryn_publishing_paragraph *d = ip->paragraph_defaults;
     const bool capped = (d->specified & (1u << LITRYN_PUBLISHING_DROP_CAP)) && d->drop_cap;
     N(capped);
     if (capped)
@@ -198,14 +274,19 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
         if (cap)
         {
             TRY(style(w, items.typography,
-                      (litryn_typesetting_key){
-                          cap->values.font_family, cap->values.language, cap->values.font_size,
-                          cap->values.weight, cap->values.style, cap->values.features_on,
-                          cap->values.features_off, (litryn_quantity_rational){0},
-                          LITRYN_TYPOGRAPHY_POSITION_NORMAL, (litryn_quantity_rational){0}}));
+                      (litryn_typesetting_key){.family = cap->values->font_family,
+                                               .language = cap->values->language,
+                                               .size = cap->values->font_size,
+                                               .weight = cap->values->weight,
+                                               .width = cap->values->width,
+                                               .style = cap->values->style,
+                                               .features_on = cap->values->features_on,
+                                               .features_off = cap->values->features_off,
+                                               .features = cap->values->features,
+                                               .position = LITRYN_TYPOGRAPHY_POSITION_NORMAL}));
         }
     }
-    /* Its first line's style (LANGUAGE_12 §4): the break shaping styled its first line to, and
+    /* Its first line's style (LANGUAGE §4): the break shaping styled its first line to, and
      * below each of its contexts' twins, which that line's text takes. */
     const bool lined = p->first_line != LITRYN_TYPESETTING_FIRST_LINE_NONE;
     N(lined);
@@ -214,26 +295,42 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
         N(p->first_line);
         N(p->first_line_probe);
     }
-    if (p->logical_length)
+    if (p->logical_length && !spans)
     {
         TRY(put_bytes(w, items.utf8 + start, p->logical_length));
     }
-    N(ip->item_count);
+    if (!spans)
+    {
+        N(ip->item_count); /* With spans, their count. */
+    }
     size_t item_at = 0;
     size_t mapping_at = 0;
     size_t scope = SIZE_MAX;
+    size_t previous = SIZE_MAX;
     for (size_t i = 0; i < ip->item_count; ++i)
     {
         const litryn_text_item it_value = litryn_text_item_at(&items, &item_at, ip->first_item + i);
         const litryn_text_item *it = &it_value;
+        if (spans)
+        {
+            TRY(open_span(w, spans, it->logical_start, it->logical_length));
+        }
         N(it->kind);
         N(it->suppression);
-        N(it->logical_start - start);
-        N(it->logical_length);
+        /* Whether it is in the \\nobreak body of the item before: bodies side by side keep the
+         * break between them (LANGUAGE "its edges stay as they are"). */
+        N(previous != SIZE_MAX &&
+          litryn_typography_nobreak_joins(items.typography, previous, it->context));
+        previous = it->context;
+        if (!spans)
+        {
+            N(it->logical_start - start);
+            N(it->logical_length);
+        }
         N(it->mapping_count);
         if (it->kind == LITRYN_TEXT_ITEM_OBJECT)
         {
-            /* An inline object's box (LANGUAGE_12 §5): its advance and its line's height. */
+            /* An inline object's box (LANGUAGE §5): its advance and its line's height. */
             const litryn_text_object *o = litryn_text_object_at(&items, it->logical_start);
             if (!o)
             {
@@ -243,9 +340,10 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
             TRY(rational(w, o->width.em));
             TRY(rational(w, o->height.absolute));
             TRY(rational(w, o->height.em));
+            N(o->margin); /* A margin note's box in its line is empty. */
             if (o->math)
             {
-                /* Maths (LANGUAGE_12 §12): its style, exact notation and face's family decide its
+                /* Maths (LANGUAGE §12): its style, exact notation and face's family decide its
                  * box. */
                 N(1u + o->display);
                 N(o->math_length);
@@ -256,6 +354,10 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
                                   o->math_length + o->math_family_length));
                 }
             }
+        }
+        if (spans)
+        {
+            TRY(close_span(w, spans));
         }
         for (size_t j = 0; j < it->mapping_count; ++j)
         {
@@ -268,15 +370,17 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            N(m->logical_start - start);
-            N(m->logical_length);
+            if (spans)
+            {
+                TRY(open_span(w, spans, m->logical_start, m->logical_length));
+            }
+            else
+            {
+                N(m->logical_start - start);
+                N(m->logical_length);
+            }
             N(m->role);
-            TRY(style(w, items.typography,
-                      (litryn_typesetting_key){c->values.font_family, c->values.language,
-                                               c->values.font_size, c->values.weight,
-                                               c->values.style, c->values.features_on,
-                                               c->values.features_off, c->values.tracking,
-                                               c->values.position, (litryn_quantity_rational){0}}));
+            TRY(style(w, items.typography, context_key(c->values)));
             const litryn_typography_context *twin =
                 lined && c->first_line
                     ? litryn_typography_context_at(items.typography, c->first_line - 1)
@@ -287,15 +391,9 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
             }
             if (twin)
             {
-                TRY(style(w, items.typography,
-                          (litryn_typesetting_key){twin->values.font_family, twin->values.language,
-                                                   twin->values.font_size, twin->values.weight,
-                                                   twin->values.style, twin->values.features_on,
-                                                   twin->values.features_off, twin->values.tracking,
-                                                   twin->values.position,
-                                                   (litryn_quantity_rational){0}}));
+                TRY(style(w, items.typography, context_key(twin->values)));
             }
-            N(c->values.decoration);
+            N(c->values->decoration);
             N(c->nobreak); /* \\nobreak removes break opportunities. */
             /* Its paragraph's tab stops, which its tabs carry, leaders included: once per scope. */
             N(c->paragraph_scope != scope);
@@ -305,17 +403,22 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
                 const litryn_typography_context *owner =
                     litryn_typography_context_at(items.typography, scope);
                 litryn_tab_stops stops = {0};
-                if (owner)
+                if (owner && !litryn_tab_table_stops(
+                                 litryn_typography_tab_lists(items.typography),
+                                 litryn_publishing_tab_stops(owner->paragraph_defaults), &stops))
                 {
-                    litryn_publishing_tab_stops(&owner->paragraph_defaults, &stops);
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
-                litryn_u64 words[LITRYN_TAB_STOP_WORDS];
-                const unsigned count = litryn_tab_stops_words(&stops, words);
                 N(owner != NULL);
-                for (unsigned k = 0; k < count; ++k)
+                litryn_tab_words words = {0};
+                for (litryn_u64 word = 0; litryn_tab_stops_word(&stops, &words, &word);)
                 {
-                    N(words[k]);
+                    N(word);
                 }
+            }
+            if (spans)
+            {
+                TRY(close_span(w, spans));
             }
         }
     }
@@ -328,9 +431,20 @@ static litryn_result input_key(key_writer *w, const litryn_linebreak_result *inp
 
 litryn_result litryn_paragraph_input_key(litryn_vector *v, size_t cap,
                                          const litryn_linebreak_result *input, size_t pi,
-                                         const litryn_composition_spec *defaults)
+                                         const litryn_composition_spec *defaults,
+                                         const litryn_protrusion_tables *tables)
 {
     key_writer w = {.v = v, .cap = cap};
-    TRY(input_key(&w, input, pi, defaults));
+    TRY(input_key(&w, input, pi, defaults, tables, NULL));
+    return flush(&w);
+}
+
+litryn_result litryn_paragraph_resume_key(litryn_vector *v, litryn_vector *spans,
+                                          const litryn_linebreak_result *input, size_t pi,
+                                          const litryn_composition_spec *defaults,
+                                          const litryn_protrusion_tables *tables)
+{
+    key_writer w = {.v = v, .cap = SIZE_MAX};
+    TRY(input_key(&w, input, pi, defaults, tables, spans));
     return flush(&w);
 }

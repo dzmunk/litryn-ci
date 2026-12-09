@@ -379,8 +379,8 @@ static bool finish(setup *s, backend *b)
     CHECK(litryn_typesetting_shape(litryn_allocator_system(), &tq, &s->original) == LITRYN_OK &&
           s->original.outcome == LITRYN_TYPESETTING_SHAPED);
     CHECK(litryn_typesetting_get(s->original.result, &s->tv) == LITRYN_OK);
-    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s->original.result, &s->breaks) ==
-          LITRYN_OK);
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s->original.result, NULL,
+                                   &s->breaks) == LITRYN_OK);
     litryn_lineflow_request fq = {.linebreak = s->breaks.result, .max_inline_advance = 1};
     CHECK(litryn_lineflow_build(litryn_allocator_system(), &fq, &s->handoff) == LITRYN_OK);
     CHECK(s->handoff.outcome == LITRYN_LINEFLOW_RESHAPE_REQUIRED &&
@@ -527,7 +527,7 @@ static bool policies(void)
         unsigned char original[6];
         memcpy(original, s.iv.utf8, 6);
         litryn_typesetting_glyph old[16];
-        memcpy(old, s.tv.glyphs, s.tv.glyph_count * sizeof(*old));
+        memcpy(old, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof(*old));
         litryn_line_discretionary_report r;
         litryn_line_discretionary_view v;
         CHECK(execute(&s, &b, &r, &v));
@@ -560,7 +560,7 @@ static bool policies(void)
             CHECK(v.mappings[2].origin == LITRYN_LINE_DISCRETIONARY_INSERTION &&
                   v.mappings[2].logical_start == 4 && v.mappings[2].logical_length == 0);
         CHECK(memcmp(original, s.iv.utf8, 6) == 0 &&
-              memcmp(old, s.tv.glyphs, s.tv.glyph_count * sizeof(*old)) == 0);
+              memcmp(old, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof(*old)) == 0);
         CHECK(b.policies == 1 && b.calls[0].bot && b.calls[0].eot && b.calls[b.shapes - 1].bot &&
               b.calls[b.shapes - 1].eot);
         printf("policy=%u fingerprint=%08x display=", k, (unsigned)fingerprint(&v));

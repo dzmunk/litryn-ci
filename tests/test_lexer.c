@@ -178,7 +178,7 @@ static bool lexical_forms(void)
     EXPECT("--\r", T(LINE_COMMENT_CANDIDATE, 2), T(NEWLINE, 1));
     ONE("--", LINE_COMMENT_CANDIDATE);
     ONE("--\"\\\0\xff", LINE_COMMENT_CANDIDATE);
-    /* LANGUAGE_12 §2: brackets after -- open no long comment; it ends with its line. */
+    /* LANGUAGE §2: brackets after -- open no long comment; it ends with its line. */
     ONE("--[[]]", LINE_COMMENT_CANDIDATE);
     EXPECT("--[[a\r\nb]]", T(LINE_COMMENT_CANDIDATE, 5), T(NEWLINE, 2), T(TEXT, 1), P(']', 1),
            P(']', 1));

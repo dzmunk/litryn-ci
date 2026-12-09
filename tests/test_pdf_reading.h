@@ -100,7 +100,7 @@ static bool same_pixels(const char *a, const char *b)
 }
 
 #define READING_PAGE(first, second) \
-    "\\style(basic, objective:fit-first,align:start)\n\\document(style: basic, " \
+    "\\style(basic, align:start)\n\\document(style: basic, " \
     "reading-order:[" first ", " second "])\n" \
     "\\story(lead,through:[over]){Alpha office find effect.}\n" \
     "\\story(after,through:[under]){Beta painted underneath.}\n" \
@@ -110,7 +110,7 @@ static bool same_pixels(const char *a, const char *b)
     "}\n"
 
 /* The stream's order is reading order, chosen by the document; paint keeps the tree's. */
-/* OpenType properties (LANGUAGE_12 §6) shape through the face's features: Source Serif's ffi
+/* OpenType properties (LANGUAGE §6) shape through the face's features: Source Serif's ffi
  * ligature is one glyph unless `ligatures: false`, and small capitals are other glyphs. */
 static size_t glyph_uses(const char *body, const char *name)
 {
@@ -183,20 +183,22 @@ static const drawn_glyph *drawn_at(const drawn_glyph *glyphs, size_t count,
     return NULL;
 }
 
-/* Inline maths (LANGUAGE_12 §12) as drawn, exactly: set in STIX Two Math (face 5, after Tinos's
+/* Inline maths (LANGUAGE §12) as drawn, exactly: set in STIX Two Math (face 5, after Tinos's
  * four), the x in math italic at 12pt on the baseline, the 2 at the face's script size, 70%:
  * 8.4pt, 7/60 inch, raised by SuperscriptShiftUp (360 units) after x's advance and italic
- * correction (569 units), each place materialized once. Without the maths face the maths is
- * refused where it stands (3153); an unknown name inside it at its bytes (3150). */
+ * correction (569 units), each place materialized once. Without --math-font the build's own face
+ * sets it; an unknown name inside it is a problem at its bytes (3150), the maths standing in as its
+ * bytes. */
 /* The inline maths `notation`, alone in a line in STIX Two Math at 12pt, as SVG: the glyph id and
  * inline position (1/2^32 inch) of its drawn glyphs after the first space's, in order. */
 static size_t maths_drawn(const char *notation, const char *name, long long glyph[4],
                           long long inline_at[4])
 {
     char extra[1200], source[256];
-    snprintf(extra, sizeof(extra),
-             "--format svg --math-font '%s/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf'",
-             root);
+    snprintf(
+        extra, sizeof(extra),
+        "--format svg --math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'",
+        root);
     snprintf(source, sizeof(source), "\\paginate(t, width: 4in, height: 3in){Set \\(%s\\) here.}\n",
              notation);
     bytes svg = {0};
@@ -220,6 +222,61 @@ static size_t maths_drawn(const char *notation, const char *name, long long glyp
     return n;
 }
 
+/* Inline maths in a prose script (LANGUAGE §12), exactly: set at the script's size, 7/12 of
+ * 12pt, on its baseline 4pt up or 2pt down, as the script's synthesized text is; a fraction's rule
+ * moves and thins with it. Tinos at 12pt, STIX Two Math face 5. Logical bytes: x 0, the script's
+ * maths 1, space 4, the maths 5, space 8, y 9, the subscript's fraction 10, space 13, fraction 14.
+ */
+static bool math_script_evidence(void)
+{
+    enum
+    {
+        CAP = 64
+    };
+
+    char extra[1200];
+    snprintf(
+        extra, sizeof(extra),
+        "--format svg --math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'",
+        root);
+    bytes svg = {0};
+    CHECK(output_of("\\paginate(t, width: 4in, height: 3in){x^{\\(x\\)} \\(x\\) "
+                    "y_{\\(\\frac{a}{b}\\)} \\(\\frac{a}{b}\\)}\n",
+                    "maths-in-scripts", ".svg", extra, &svg));
+    drawn_glyph g[CAP];
+    const size_t n = drawn_glyphs(&svg, g, CAP);
+    CHECK(n != SIZE_MAX);
+    const drawn_glyph *base = drawn_at(g, n, 0), *raised = NULL, *plain = NULL;
+    for (size_t i = 0; i < n; ++i)
+    {
+        raised = g[i].logical == 1 && g[i].glyph == 3354 ? &g[i] : raised;
+        plain = g[i].logical == 5 && g[i].glyph == 3354 ? &g[i] : plain;
+    }
+    CHECK(base && raised && plain);
+    const long long inch = 4294967296LL;
+    CHECK(raised->size_numerator == 7 && raised->size_denominator == 72 &&
+          plain->size_numerator == 1 && plain->size_denominator == 6);
+    CHECK(plain->block == base->block && base->block - raised->block == (4 * inch + 36) / 72);
+    /* The two fractions' rules: the subscript's 7/12 as thick and as far from its baseline, which
+     * stands 2pt below the line's. */
+    long long rule[2][4];
+    const unsigned char *at = svg.data;
+    for (size_t k = 0; k < 2; ++k)
+    {
+        at = find_in(at, svg.length - (size_t)(at - svg.data), "data-rule=\"1 0 5 ");
+        CHECK(at && sscanf((const char *)at + 17, "%lld %lld %lld %lld", &rule[k][0], &rule[k][1],
+                           &rule[k][2], &rule[k][3]) == 4);
+        ++at;
+    }
+    bytes_free(&svg);
+    const long long thick[2] = {rule[0][3] - rule[0][1], rule[1][3] - rule[1][1]};
+    const long long below = (2 * inch + 36) / 72;
+    CHECK(close_to((double)thick[0], (double)thick[1] * 7 / 12, 2));
+    CHECK(close_to((double)(rule[0][1] + rule[0][3]) / 2 - (double)(base->block + below),
+                   ((double)(rule[1][1] + rule[1][3]) / 2 - (double)base->block) * 7 / 12, 2));
+    return true;
+}
+
 static bool math_evidence(void)
 {
     enum
@@ -230,9 +287,10 @@ static bool math_evidence(void)
     drawn_glyph g[CAP];
     bytes svg = {0};
     char extra[1200];
-    snprintf(extra, sizeof(extra),
-             "--format svg --math-font '%s/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf'",
-             root);
+    snprintf(
+        extra, sizeof(extra),
+        "--format svg --math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'",
+        root);
     /* "Set " 0-3, the maths 4 (one object), " here." after it. */
     CHECK(output_of("\\paginate(t, width: 4in, height: 3in){Set \\(x^2\\) here.}\n", "maths-inline",
                     ".svg", extra, &svg));
@@ -277,15 +335,32 @@ static bool math_evidence(void)
     CHECK(maths_drawn("\\hat{x}", "maths-hat", glyphs, places) == 2 && glyphs[1] == 732);
     CHECK(maths_drawn("\\hat{xy}", "maths-wide-hat", glyphs, places) == 3 && glyphs[2] == 1396);
 
-    /* No maths face: refused at the maths (3153). An unknown name: at its bytes (3150). */
+    /* No --math-font: the build's own maths face, the same bytes as the one given. A maths face
+     * that cannot be read refuses the run (exit 5). An unknown name: at its bytes (3150). */
     CHECK(compile_as("\\paginate(t, width: 4in, height: 3in){Set \\(x^2\\) here.}\n",
-                     "maths-no-face", ".pdf", "") == 3);
+                     "maths-own-face", ".pdf", "") == 0);
+    {
+        char given[1200];
+        snprintf(given, sizeof(given),
+                 "--math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
+        CHECK(compile_as("\\paginate(t, width: 4in, height: 3in){Set \\(x^2\\) here.}\n",
+                         "maths-given-face", ".pdf", given) == 0);
+    }
     char path[1024];
-    bytes message = {0};
+    bytes message = {0}, own = {0};
+    snprintf(path, sizeof(path), "%s/maths-own-face.pdf", work);
+    CHECK(read_file(path, &own));
+    snprintf(path, sizeof(path), "%s/maths-given-face.pdf", work);
+    CHECK(read_file(path, &message));
+    CHECK(own.length == message.length && !memcmp(own.data, message.data, own.length));
+    bytes_free(&own);
+    bytes_free(&message);
+    CHECK(compile_as("\\paginate(t, width: 4in, height: 3in){Set \\(x^2\\) here.}\n",
+                     "maths-no-face", ".pdf", "--math-font no-such-face.otf") == 5);
     snprintf(path, sizeof(path), "%s/maths-no-face.err", work);
     CHECK(
         read_file(path, &message) &&
-        strstr((const char *)message.data, "maths-no-face.litryn:1:43: this maths cannot be set"));
+        strstr((const char *)message.data, "missing font: the maths face needs no-such-face.otf"));
     bytes_free(&message);
     /* A character the maths face has no glyph for: refused at the maths (3153). */
     CHECK(compile_as("\\paginate(t, width: 4in, height: 3in){Set \\(x + \xe4\xb8\xad\\) here.}\n",
@@ -301,6 +376,19 @@ static bool math_evidence(void)
     CHECK(
         read_file(path, &message) &&
         strstr((const char *)message.data, "maths-name.litryn:1:49: maths has no name like this"));
+    bytes_free(&message);
+    /* Maths that does not read stands in as its bytes, the rest composed: with problems allowed
+     * the page is written, the problem a warning naming the close name. */
+    char allowed[1300];
+    snprintf(allowed, sizeof(allowed), "%s --allow-problems", extra);
+    CHECK(
+        compile_as("\\paginate(t, width: 4in, height: 3in){Area \\(\\pi r^2 + \\sqr{x}\\) here.}\n",
+                   "maths-stand-in", ".pdf", allowed) == 0);
+    snprintf(path, sizeof(path), "%s/maths-stand-in.err", work);
+    CHECK(read_file(path, &message) &&
+          strstr((const char *)message.data,
+                 "maths-stand-in.litryn:1:56: warning: maths has no name like this") &&
+          strstr((const char *)message.data, "; did you mean `\\sqrt`?"));
     bytes_free(&message);
 
     /* A numbered \\equation: its maths centred on the measure's middle, its number, "(1)" in the
@@ -319,7 +407,7 @@ static bool math_evidence(void)
     CHECK(close_x > 3 * inch + inch / 4 && close_x < 3 * inch + inch / 2);
     CHECK(find_in(svg.data, svg.length, "data-draw=\"3 2 1 12 ") != NULL);
     bytes_free(&svg);
-    /* A wrong name inside an equation is refused at its bytes, before any inline maths after it. */
+    /* A wrong name inside an equation is a problem at its bytes, as is inline maths after it. */
     CHECK(compile_as("\\paginate(t, width: 4in, height: 3in){A\n\\equation{x &= \\foo}\n"
                      "b \\(a & b\\).}\n",
                      "maths-equation-name", ".pdf", extra) == 3);
@@ -330,15 +418,15 @@ static bool math_evidence(void)
     return true;
 }
 
-/* `math-font` (LANGUAGE_12 §6): maths set in a declared family's face, here STIX Two Math
+/* `math-font` (LANGUAGE §6): maths set in a declared family's face, here STIX Two Math
  * declared as "House Math" beside one Tinos face, with no --math-font: its x is that face's glyph
  * 3354 (face 2, after Tinos); a `\\format` sets it for its text; a declared family named STIX Two
- * Math is the one used; a family whose face has no MATH table, and one no \\font declares, are
- * refused at the maths (3154). */
+ * Math is the one used; a family whose face has no MATH table, and one neither declared nor the
+ * release's, are refused at the maths (3154). */
 static bool math_font_evidence(void)
 {
     char extra[1200];
-    snprintf(extra, sizeof(extra), "--format svg --library-root '%s/tests/fonts'", root);
+    snprintf(extra, sizeof(extra), "--format svg --library-root '%s/dependencies/fonts'", root);
 #define HOUSE_MATH(style, body) \
     "\\font(\"Tinos\", file: \"tinos/Tinos-Regular.ttf\")\n" \
     "\\font(\"House Math\", file: \"stix-two-math/STIXTwoMath-Regular.otf\")\n" \
@@ -358,7 +446,8 @@ static bool math_font_evidence(void)
      * face added after it (face 3) too. */
     char both[2400];
     snprintf(both, sizeof(both),
-             "%s --math-font '%s/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf'", extra, root);
+             "%s --math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", extra,
+             root);
     CHECK(output_of("\\font(\"Tinos\", file: \"tinos/Tinos-Regular.ttf\")\n"
                     "\\font(\"STIX Two Math\", file: \"stix-two-math/STIXTwoMath-Regular.otf\")\n"
                     "\\style(plain, font-family: \"Tinos\")\n\\document(style: plain)\n"
@@ -366,7 +455,8 @@ static bool math_font_evidence(void)
                     "math-font-named-release", ".svg", both, &svg));
     CHECK(find_in(svg.data, svg.length, "data-draw=\"3 0 2 3354 ") != NULL);
     bytes_free(&svg);
-    /* Tinos has no MATH table; "Missing" is no declared family: each refused at the maths. */
+    /* Tinos has no MATH table; "Missing" is neither declared nor the release's: each refused at
+     * the maths. */
     const char *const refused[][2] = {
         {HOUSE_MATH(", math-font: \"Tinos\"", "Set \\(x^2\\) here."), "math-font-no-table"},
         {HOUSE_MATH(", math-font: \"Missing\"", "Set \\(x^2\\) here."), "math-font-missing"}};
@@ -377,7 +467,7 @@ static bool math_font_evidence(void)
         char path[1024], want[256];
         bytes message = {0};
         snprintf(path, sizeof(path), "%s/%s.err", work, refused[i][1]);
-        snprintf(want, sizeof(want), "%s.litryn:5:43: math-font names a family of a declared",
+        snprintf(want, sizeof(want), "%s.litryn:5:43: math-font names a family with an OpenType",
                  refused[i][1]);
         CHECK(read_file(path, &message) && strstr((const char *)message.data, want));
         bytes_free(&message);
@@ -388,7 +478,7 @@ static bool math_font_evidence(void)
     return true;
 }
 
-/* Prose scripts (LANGUAGE_12 §12) as drawn, exactly. Tinos has no superior or inferior glyphs:
+/* Prose scripts (LANGUAGE §12) as drawn, exactly. Tinos has no superior or inferior glyphs:
  * its scripts are synthesized at 7/12 of 12pt, 7pt, the superscript's baseline 4pt up and the
  * subscript's 2pt down, each materialized once (Q31.32 inches), the glyphs the plain ones. Source
  * Serif has `sups` for both, and `subs` for 2 but not Q: its `2`s are other glyphs at 12pt on the
@@ -511,17 +601,264 @@ static bool script_evidence(void)
             bytes_free(&text);
         }
     }
-    /* A script holds no other: refused at the inner one, with its sentence. */
-    CHECK(compile_as("\\paginate(t, width: 4in, height: 3in){a^{b^{c}}}\n", "scripts-nested",
-                     ".pdf", "") == 3);
-    char err[1024];
-    snprintf(err, sizeof(err), "%s/scripts-nested.err", work);
+    /* A script in a script, synthesized from the one holding it: 7/12 of 7pt, 49/864 inch, its
+     * baseline 1/3 of 7pt over the outer's (6 1/3 pt up), a subscript there 1/6 of 7pt under it
+     * (2 5/6 pt up), each place materialized once. a 0, b 1, c 2, space 3, e 4, x 5, i 6. */
+    CHECK(output_of("\\paginate(t, width: 4in, height: 3in){a^{b^{c}} e^{x_{i}}}\n",
+                    "scripts-nested", ".svg", "", &svg));
+    n = drawn_glyphs(&svg, g, CAP);
+    bytes_free(&svg);
+    CHECK(n != SIZE_MAX);
+    const drawn_glyph *a = drawn_at(g, n, 0), *b = drawn_at(g, n, 1), *c = drawn_at(g, n, 2),
+                      *x = drawn_at(g, n, 5), *i = drawn_at(g, n, 6);
+    CHECK(a && b && c && x && i);
+    CHECK(b->size_numerator == 7 && b->size_denominator == 72 && c->size_numerator == 49 &&
+          c->size_denominator == 864 && i->size_denominator == 864 &&
+          c->materialized == (49 * inch + 432) / 864);
+    CHECK(a->block - b->block == (4 * inch + 36) / 72 && x->block == b->block);
+    CHECK(a->block - c->block == (19 * inch + 108) / 216); /* 6 1/3 pt. */
+    CHECK(a->block - i->block == (17 * inch + 216) / 432); /* 2 5/6 pt. */
+    /* Source Serif's superiors are not taken by a script holding another, nor in it. */
+    snprintf(source, sizeof(source), serif, "x^{s^{t}} x^{s}");
+    CHECK(output_of(source, "scripts-serif-nested", ".svg", svg_extra, &svg));
+    n = drawn_glyphs(&svg, g, CAP);
+    bytes_free(&svg);
+    CHECK(n != SIZE_MAX);
+    const drawn_glyph *outer = drawn_at(g, n, 1), *inner = drawn_at(g, n, 2),
+                      *alone = drawn_at(g, n, 5);
+    CHECK(outer && inner && alone && outer->size_denominator == 72 &&
+          inner->size_denominator == 864 && alone->size_denominator == 6 &&
+          outer->glyph != alone->glyph);
+    /* Depth is bounded by exact arithmetic alone: 17 levels in 12pt text are set, and a script in
+     * the 17th, which no exact size has, is a problem where its text starts (3201), standing at
+     * the 17th's size and place. */
+    char deep[256] = "\\paginate(t, width: 4in, height: 3in){a";
+    for (int level = 0; level < 17; ++level)
+    {
+        strcat(deep, level % 2 ? "^{x" : "_{y");
+    }
+    const size_t innermost = strlen(deep);
+    for (int level = 0; level <= 17; ++level)
+    {
+        strcat(deep, "}");
+    }
+    strcat(deep, "\n");
+    CHECK(compile_as(deep, "scripts-deep", ".pdf", "") == 0);
+    memmove(deep + innermost + 4, deep + innermost, strlen(deep + innermost) + 1);
+    memcpy(deep + innermost, "^{z}", 4);
+    CHECK(compile_as(deep, "scripts-too-deep", ".pdf", "") == 3);
     bytes message = {0};
-    CHECK(read_file(err, &message));
-    CHECK(find_in(message.data, message.length,
-                  ":1:43: a superscript or subscript holds no other") != NULL);
+    char path[1024], expected[160];
+    snprintf(path, sizeof(path), "%s/scripts-too-deep.err", work);
+    snprintf(expected, sizeof(expected),
+             "scripts-too-deep.litryn:1:%zu: this script is nested too deep to be sized exactly",
+             innermost + 3);
+    CHECK(read_file(path, &message) && strstr((const char *)message.data, expected));
     bytes_free(&message);
-    puts("PASS prose scripts: synthesized and OpenType glyphs exactly, plain text for search");
+    CHECK(compile_as(deep, "scripts-too-deep", ".pdf", "--allow-problems") == 0);
+    puts("PASS prose scripts: synthesized and OpenType glyphs exactly, plain text for search; a "
+         "script too deep to size stands in at its text");
+    return true;
+}
+
+/* `features` (LANGUAGE §6) reaches shaping on every route: Source Serif's `zero` draws its
+ * slashed zero where listed and its plain zero where a nearer list turns it off; `aalt`, its
+ * alternates for letters, is kept on both sides of a hyphenated break (the line reshapers) and in
+ * the PDF, compiled twice to the same bytes. */
+static bool features_evidence(void)
+{
+    enum
+    {
+        ZEROS = 8
+    };
+
+    char source[1024], extra[1200];
+    snprintf(extra, sizeof(extra), "--format svg --library-root '%s/tests/fonts/source-serif'",
+             root);
+    snprintf(source, sizeof(source),
+             "\\font(\"Source Serif 4\", file: \"SourceSerif4-Regular.otf\")\n"
+             "\\style(basic, font-family: \"Source Serif 4\", font-size: 14pt)\n"
+             "\\document(style: basic)\n\\style(slashed, features: [\"zero\"])\n"
+             "\\paginate(t, width: 4in, height: 3in){0 \\format(slashed){0 "
+             "\\format(features: [\"-zero\"]){0} \\format(features: []){0}}}\n");
+    bytes svg = {0};
+    CHECK(output_of(source, "features-zero", ".svg", extra, &svg));
+    drawn_glyph g[ZEROS];
+    CHECK(drawn_glyphs(&svg, g, ZEROS) == 7);
+    bytes_free(&svg);
+    /* 0 space 0 space 0 space 0: the slashed one second, the rest plain. */
+    CHECK(g[0].glyph == g[4].glyph && g[0].glyph == g[6].glyph && g[0].glyph != g[2].glyph);
+    bytes wide = {0}, narrow = {0};
+    static const char *const measures[2] = {"5in", "1.6in"};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        char name[32];
+        snprintf(source, sizeof(source),
+                 "\\font(\"Source Serif 4\", file: \"SourceSerif4-Regular.otf\")\n"
+                 "\\style(basic, font-family: \"Source Serif 4\", font-size: 14pt, "
+                 "hyphenate: true)\n\\document(style: basic)\n"
+                 "\\paginate(t, width: %s, height: 3in, margin: 0.1in){\\format(features: "
+                 "[\"aalt\"]){uncharacteristically}}\n",
+                 measures[i]);
+        snprintf(name, sizeof(name), "features-measure-%zu", i);
+        CHECK(output_of(source, name, ".svg", extra, i ? &narrow : &wide));
+    }
+    bytes plain = {0};
+    CHECK(output_of("\\font(\"Source Serif 4\", file: \"SourceSerif4-Regular.otf\")\n"
+                    "\\style(basic, font-family: \"Source Serif 4\", font-size: 14pt)\n"
+                    "\\document(style: basic)\n"
+                    "\\paginate(t, width: 5in, height: 3in, margin: 0.1in){uncharacteristically}\n",
+                    "features-measure-plain", ".svg", extra, &plain));
+    /* Each setting's outlines: every alternate the wide one draws is drawn by the narrow one, which
+     * adds its hyphen alone; the plain word draws other outlines. */
+    size_t only_narrow = 0, only_wide = 0, only_plain = 0;
+    for (size_t pass = 0; pass < 3; ++pass)
+    {
+        const bytes *from = pass == 0 ? &wide : pass == 1 ? &narrow : &plain;
+        const bytes *in = pass == 1 ? &wide : &narrow;
+        for (const unsigned char *at = from->data;
+             (at = find_in(at, from->length - (size_t)(at - from->data), "<path id=\"g")) != NULL;
+             ++at)
+        {
+            const unsigned char *d = find_in(at, from->length - (size_t)(at - from->data), " d=\"");
+            const unsigned char *end =
+                d ? find_in(d + 4, from->length - (size_t)(d + 4 - from->data), "\"") : NULL;
+            CHECK(d && end);
+            char outline[8192];
+            const size_t length = (size_t)(end - d);
+            CHECK(length < sizeof(outline));
+            memcpy(outline, d, length);
+            outline[length] = 0;
+            if (!find_in(in->data, in->length, outline))
+            {
+                ++*(pass == 0 ? &only_wide : pass == 1 ? &only_narrow : &only_plain);
+            }
+        }
+    }
+    CHECK(only_wide == 0 && only_narrow == 1 && only_plain > 0);
+    bytes_free(&wide);
+    bytes_free(&narrow);
+    bytes_free(&plain);
+    /* The PDF draws them too, the same bytes twice. */
+    bytes first = {0}, second = {0};
+    snprintf(extra, sizeof(extra), "--library-root '%s/tests/fonts/source-serif'", root);
+    snprintf(source, sizeof(source),
+             "\\font(\"Source Serif 4\", file: \"SourceSerif4-Regular.otf\")\n"
+             "\\style(basic, font-family: \"Source Serif 4\", font-size: 14pt)\n"
+             "\\document(style: basic)\n"
+             "\\paginate(t, width: 4in, height: 3in){10 \\format(features: [\"zero\"]){10}}\n");
+    CHECK(output_of(source, "features-first", ".pdf", extra, &first));
+    CHECK(output_of(source, "features-second", ".pdf", extra, &second));
+    CHECK(first.length == second.length && !memcmp(first.data, second.data, first.length));
+    bytes_free(&first);
+    bytes_free(&second);
+    return true;
+}
+
+/* The first line of an SVG proof: each drawn glyph's ID and x (the use's transform), in order. */
+static size_t first_line(const bytes *svg, unsigned long long *glyphs, double *x, size_t capacity)
+{
+    size_t count = 0;
+    double line_y = 0;
+    for (const unsigned char *at = svg->data;
+         (at = find_in(at, svg->length - (size_t)(at - svg->data), "<use href=\"#g")) != NULL; ++at)
+    {
+        unsigned a, b, c;
+        unsigned long long glyph;
+        double sx, sy, gx, gy;
+        const unsigned char *draw =
+            find_in(at, svg->length - (size_t)(at - svg->data), "data-draw=\"");
+        const unsigned char *matrix =
+            find_in(at, svg->length - (size_t)(at - svg->data), "matrix(");
+        if (!draw || !matrix ||
+            sscanf((const char *)draw + 11, "%u %u %u %llu", &a, &b, &c, &glyph) != 4 ||
+            sscanf((const char *)matrix + 7, "%lf 0 0 %lf %lf %lf", &sx, &sy, &gx, &gy) != 4)
+            return SIZE_MAX;
+        if (count == 0)
+            line_y = gy;
+        if (gy != line_y || count == capacity)
+            break;
+        glyphs[count] = glyph;
+        x[count++] = gx;
+    }
+    return count;
+}
+
+/* `kerning: optical` (LANGUAGE §6): the same glyphs as `metrics` and `none`, placed otherwise;
+ * the PDF the same bytes twice. The adapter's test holds the exact advances against the slow
+ * reference. */
+static bool optical_kerning_evidence(void)
+{
+    enum
+    {
+        GLYPHS = 24
+    };
+
+    char extra[1200];
+    snprintf(extra, sizeof(extra), "--format svg --library-root '%s/tests/fonts/source-serif'",
+             root);
+    static const char *const kernings[3] = {"optical", "metrics", "none"};
+    bytes svg[3] = {{0}};
+    drawn_glyph g[3][GLYPHS];
+    for (size_t i = 0; i < 3; ++i)
+    {
+        char source[1024], name[32];
+        snprintf(source, sizeof(source),
+                 "\\font(\"Source Serif 4\", file: \"SourceSerif4-Regular.otf\")\n"
+                 "\\style(basic, font-family: \"Source Serif 4\", font-size: 14pt, kerning: %s)\n"
+                 "\\document(style: basic)\n"
+                 "\\paginate(t, width: 4in, height: 3in){AVATAR To Wave}\n",
+                 kernings[i]);
+        snprintf(name, sizeof(name), "optical-%s", kernings[i]);
+        CHECK(output_of(source, name, ".svg", extra, &svg[i]));
+        CHECK(drawn_glyphs(&svg[i], g[i], GLYPHS) == 14);
+    }
+    for (size_t k = 0; k < 14; ++k)
+        CHECK(g[0][k].glyph == g[1][k].glyph && g[0][k].glyph == g[2][k].glyph);
+    CHECK(svg[0].length != svg[1].length || memcmp(svg[0].data, svg[1].data, svg[0].length));
+    CHECK(svg[0].length != svg[2].length || memcmp(svg[0].data, svg[2].data, svg[0].length));
+    for (size_t i = 0; i < 3; ++i)
+        bytes_free(&svg[i]);
+    /* A line ending inside a moved pair reshapes its halves apart: before the hyphen the last
+     * letter has its advance without the next letter's move, as with `none` (the hyphen moves no
+     * pair), while the line's other pairs moved. */
+    unsigned long long ids[2][32];
+    double xs[2][32];
+    size_t lengths[2];
+    for (size_t i = 0; i < 2; ++i)
+    {
+        char source[1024], name[32];
+        snprintf(source, sizeof(source),
+                 "\\font(\"Source Serif 4\", file: \"SourceSerif4-Regular.otf\")\n"
+                 "\\style(basic, font-family: \"Source Serif 4\", font-size: 14pt, kerning: %s, "
+                 "hyphenate: true)\n\\document(style: basic)\n"
+                 "\\paginate(t, width: 1.2in, height: 3in, margin: 0.1in){uncharacteristically}\n",
+                 i ? "none" : "optical");
+        snprintf(name, sizeof(name), "optical-break-%zu", i);
+        bytes out = {0};
+        CHECK(output_of(source, name, ".svg", extra, &out));
+        lengths[i] = first_line(&out, ids[i], xs[i], 32);
+        bytes_free(&out);
+    }
+    const size_t n = lengths[0];
+    CHECK(n >= 4 && n < 32 && n == lengths[1] && !memcmp(ids[0], ids[1], n * sizeof(**ids)));
+    const double gap = (xs[0][n - 1] - xs[0][n - 2]) - (xs[1][n - 1] - xs[1][n - 2]);
+    CHECK(gap < 2e-9 && gap > -2e-9); /* the proof prints nine decimals */
+    CHECK(xs[0][n - 2] != xs[1][n - 2]);
+    bytes first = {0}, second = {0};
+    snprintf(extra, sizeof(extra), "--library-root '%s/tests/fonts/source-serif'", root);
+    static const char pdf[] =
+        "\\font(\"Source Serif 4\", file: \"SourceSerif4-Regular.otf\")\n"
+        "\\style(basic, font-family: \"Source Serif 4\", font-size: 10pt, kerning: optical, "
+        "hyphenate: true)\n\\document(style: basic)\n"
+        "\\paginate(t, width: 1.6in, height: 3in, margin: 0.1in){AVATAR To Wave: an "
+        "uncharacteristically "
+        "overvalued voyage.}\n";
+    CHECK(output_of(pdf, "optical-first", ".pdf", extra, &first));
+    CHECK(output_of(pdf, "optical-second", ".pdf", extra, &second));
+    CHECK(first.length == second.length && !memcmp(first.data, second.data, first.length));
+    bytes_free(&first);
+    bytes_free(&second);
     return true;
 }
 
@@ -585,11 +922,75 @@ static bool opentype_evidence(void)
     CHECK(only_wide == 0 && only_narrow == 1);
     bytes_free(&wide);
     bytes_free(&narrow);
-    puts("PASS OpenType: ligatures and small capitals change the glyphs shaped");
+
+    /* Tinos has no small capitals: they are synthesized, each lowercase letter its capital at 7/10
+     * of the size, capitals and other characters as written; `caps: all` sets every letter as its
+     * capital at its own size. "Caps CAPS": C 0, a 1, p 2, s 3, space 4, C 5, A 6, P 7, S 8. */
+    enum
+    {
+        CAPS = 40
+    };
+
+    drawn_glyph g[CAPS];
+    bytes svg = {0};
+    static const char *const forms[] = {"small", "all", "all-small"};
+    for (size_t f = 0; f < 3; ++f)
+    {
+        char source[256], name[32];
+        snprintf(source, sizeof(source),
+                 "\\paginate(t, width: 4in, height: 3in){\\format(caps: %s){Caps} CAPS}\n",
+                 forms[f]);
+        snprintf(name, sizeof(name), "caps-synthesized-%zu", f);
+        CHECK(output_of(source, name, ".svg", "", &svg));
+        const size_t n = drawn_glyphs(&svg, g, CAPS);
+        bytes_free(&svg);
+        CHECK(n != SIZE_MAX);
+        const drawn_glyph *c = drawn_at(g, n, 0), *a = drawn_at(g, n, 1), *s = drawn_at(g, n, 3),
+                          *big_a = drawn_at(g, n, 6), *big_s = drawn_at(g, n, 8);
+        CHECK(c && a && s && big_a && big_s);
+        CHECK(a->glyph == big_a->glyph && s->glyph == big_s->glyph && a->block == big_a->block);
+        CHECK(big_a->size_numerator == 1 && big_a->size_denominator == 6);
+        if (f == 1)
+        {
+            CHECK(a->size_numerator == 1 && a->size_denominator == 6 && c->size_denominator == 6);
+        }
+        else
+        {
+            /* all-small synthesizes the capital C too (Tinos has no `c2sc`). */
+            CHECK(a->size_numerator == 7 && a->size_denominator == 60 &&
+                  c->size_denominator == (f == 2 ? 60 : 6));
+        }
+    }
+    /* An em baseline shift is the text's own em: synthesized letters stand with their capital. */
+    CHECK(output_of("\\paginate(t, width: 4in, height: 3in){\\format(caps: small, baseline-shift: "
+                    "0.2em){Caps} CAPS}\n",
+                    "caps-shifted", ".svg", "", &svg));
+    {
+        const size_t n = drawn_glyphs(&svg, g, CAPS);
+        bytes_free(&svg);
+        CHECK(n != SIZE_MAX);
+        const drawn_glyph *c = drawn_at(g, n, 0), *a = drawn_at(g, n, 1), *big = drawn_at(g, n, 6);
+        CHECK(c && a && big && a->block == c->block && a->size_denominator == 60 &&
+              c->block < big->block);
+    }
+    /* Search and copy read the letters as written. */
+    CHECK(output_of("\\paginate(t, width: 4in, height: 3in){\\format(caps: all){Caps} "
+                    "\\format(caps: small){Small}}\n",
+                    "caps-text", ".pdf", "", &svg));
+    bytes_free(&svg);
+    if (run("pdftotext -v > /dev/null 2>&1") == 0)
+    {
+        bytes text = {0};
+        CHECK(pdftotext_read("", "caps-text", &text));
+        CHECK(find_in(text.data, text.length, "Caps Small") != NULL);
+        bytes_free(&text);
+    }
+    puts("PASS OpenType: ligatures and small capitals change the glyphs shaped; small capitals a "
+         "face lacks synthesized, caps: all as capitals, text as written");
     return true;
 }
 
-/* Gradients (LANGUAGE_12 §5): an axial shading in the shared resources, filled through the
+/* Gradients (LANGUAGE §5): an axial shading in the shared resources, filled through the
  * shape's own path, and the same gradient in SVG. */
 static bool gradient_evidence(void)
 {
@@ -599,10 +1000,10 @@ static bool gradient_evidence(void)
     bytes pdf = {0}, svg = {0};
     CHECK(output_of(source, "gradient", ".pdf", "", &pdf));
     CHECK(find_in(pdf.data, pdf.length,
-                  "/Shading << /sh0 << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [1.000000000 "
-                  "1.500000000 3.000000000 1.500000000 ] /Extend [true true] /Function << "
-                  "/FunctionType 2 /Domain [0 1] /C0 [1.000000000 0.000000000 0.000000000 ] /C1 "
-                  "[0.000000000 0.000000000 1.000000000 ] /N 1 >>"));
+                  "/Shading << /sh0 << /ShadingType 2 /ColorSpace /DeviceRGB /Coords [1 "
+                  "1.5 3 1.5 ] /Extend [true true] /Function << "
+                  "/FunctionType 2 /Domain [0 1] /C0 [1 0 0 ] /C1 "
+                  "[0 0 1 ] /N 1 >>"));
     CHECK(find_in(pdf.data, pdf.length, "re W n /sh0 sh"));
     bytes_free(&pdf);
     CHECK(output_of(source, "gradient", ".svg", "--format svg", &svg));
@@ -619,15 +1020,14 @@ static bool gradient_evidence(void)
                                "\\page(p,width:4in,height:4in){\\ring(x:0in,y:0in,"
                                "fill:\\linear-gradient([black,white]))}\n";
     CHECK(output_of(ring, "ring", ".pdf", "", &pdf));
-    CHECK(find_in(pdf.data, pdf.length,
-                  "/Coords [1.000000000 2.000000000 3.000000000 2.000000000 ]") &&
+    CHECK(find_in(pdf.data, pdf.length, "/Coords [1 2 3 2 ]") &&
           find_in(pdf.data, pdf.length, "W n /sh0 sh"));
     bytes_free(&pdf);
     puts("PASS gradients: a PDF shading and an SVG gradient fill the shape");
     return true;
 }
 
-/* Page numbers (LANGUAGE_12 §7): the folios print each page's label and the last page's, and the
+/* Page numbers (LANGUAGE §7): the folios print each page's label and the last page's, and the
  * PDF's /PageLabels give a reader the same labels. */
 static bool page_label_evidence(void)
 {
@@ -657,7 +1057,77 @@ static bool page_label_evidence(void)
     return true;
 }
 
-/* The document's identity is written into its PDF (LANGUAGE_12 §7), read back by pdfinfo. */
+/* A page format's prefix of any length (LANGUAGE §12 "Limits"): a 300-byte format labels its
+ * page whole, in /PageLabels and in the folio the page prints. */
+static bool long_page_label_evidence(void)
+{
+    char prefix[298];
+    for (size_t i = 0; i + 1 < sizeof(prefix); ++i)
+    {
+        prefix[i] = (char)('a' + i % 26);
+    }
+    prefix[sizeof(prefix) - 1] = 0;
+    char source[1024];
+    snprintf(source, sizeof(source),
+             "\\document(width:8in,height:4in,decorations:[folio])\n"
+             "\\style(tiny,font-size:2pt)\n"
+             "\\artwork(folio){\\frame(n,x:0.2in,y:3.5in,width:7.6in,height:0.4in){"
+             "\\block(tiny){\\page-number}}}\n"
+             "\\paginate(body,numbering:\"%s{n}\"){Body.}\n",
+             prefix);
+    char expected[1500];
+    size_t at =
+        (size_t)snprintf(expected, sizeof(expected), "/PageLabels << /Nums [0 << /S /D /P <FEFF");
+    for (size_t i = 0; prefix[i]; ++i)
+    {
+        at += (size_t)snprintf(expected + at, sizeof(expected) - at, "00%02X",
+                               (unsigned)(unsigned char)prefix[i]);
+    }
+    snprintf(expected + at, sizeof(expected) - at, "> >> ] >>");
+    bytes pdf = {0}, text = {0};
+    CHECK(output_of(source, "long-labels", ".pdf", "", &pdf));
+    CHECK(find_in(pdf.data, pdf.length, expected));
+    bytes_free(&pdf);
+    if (tool_available("pdftotext", "pdftotext -v"))
+    {
+        char folio[sizeof(prefix) + 1];
+        snprintf(folio, sizeof(folio), "%s1", prefix + sizeof(prefix) - 1 - 40);
+        CHECK(pdftotext_read("-raw", "long-labels", &text));
+        CHECK(find_in(text.data, text.length, folio));
+        bytes_free(&text);
+    }
+    puts("PASS a 300-byte page format labels its page whole: /PageLabels and its folio");
+    return true;
+}
+
+/* `show: label-title` (LANGUAGE §8): a reference's label, a space and its title, in text and as a
+ * running head, the first section on each page; the title alone and the label alone around it. */
+static bool label_title_evidence(void)
+{
+    static const char source[] =
+        "\\document(width:4in,height:4in,decorations:(rest:[head]))\n"
+        "\\style(for:\\heading(level:2),numbering:\"{n}\")\n"
+        "\\artwork(head){\\frame(h,x:0.5in,y:0.1in,width:3in,height:0.3in){"
+        "Head \\ref(\\heading(level:2),which:first,show:label-title)}}\n"
+        "\\paginate(t){\\heading(ford,level:2){The ford}\n\n"
+        "See \\ref(ford,show:label-title), \\ref(ford) and \\ref(ford,show:title).\n\n"
+        "\\heading(level:2,break-before:page){The weir}\n\nText.}\n";
+    bytes pdf = {0}, text = {0};
+    CHECK(output_of(source, "label-title", ".pdf", "", &pdf));
+    bytes_free(&pdf);
+    if (!tool_available("pdftotext", "pdftotext -v"))
+    {
+        return true;
+    }
+    CHECK(pdftotext_read("-raw", "label-title", &text));
+    static const char *const order[] = {"See 1 The ford, 1 and The ford.", "Head 2 The weir", NULL};
+    CHECK(in_order(&text, order));
+    bytes_free(&text);
+    puts("PASS show: label-title reads the label and the title, in text and as a running head");
+    return true;
+}
+
+/* The document's identity is written into its PDF (LANGUAGE §7), read back by pdfinfo. */
 static bool identity_evidence(void)
 {
     static const char source[] = "\\document(title:\"Lower Reach\",author:\"Survey Office\","
@@ -720,7 +1190,7 @@ static bool written_page_in_paragraph_evidence(void)
     return true;
 }
 
-/* A block written inside a paragraph sits inside it (LANGUAGE_12 §12): written on its own lines or
+/* A block written inside a paragraph sits inside it (LANGUAGE §12): written on its own lines or
  * within one, the same PDF (P9: where a line breaks never matters); the text after it goes on with
  * no first indent and no space before, at the margin, where after a blank line it is a paragraph
  * of its own, indented. */
@@ -737,7 +1207,7 @@ static bool block_in_paragraph_evidence(void)
     static const char *const seams[][2] = {{"\n", "\n"}, {" ", " "}, {"\n\n", "\n\n"}};
     char extra[1200];
     snprintf(extra, sizeof(extra),
-             "--math-font '%s/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
+             "--math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
     const bool reading = tool_available("pdftotext", "pdftotext -v");
     for (size_t k = 0; k < sizeof(blocks) / sizeof(blocks[0]); ++k)
     {
@@ -782,8 +1252,10 @@ static bool block_in_paragraph_evidence(void)
             bytes_free(&pdf[f]);
         }
     }
-    /* An anchored visual is no such block: the text after it is a paragraph of its own. A block
-     * that begins its paragraph (after a heading) is continued in layout, with no lead to tag. */
+    /* An anchored visual above is no such block: the text after it is a paragraph of its own. A
+     * margin note in its paragraph stands in its line and moves no text: the text after it goes
+     * on in the same line. A block that begins its paragraph (after a heading) is continued in
+     * layout, with no lead to tag. */
     static const char *const others[] = {
         "\\group(width:10mm,height:10mm,alt:\"x\",anchor:above){\\mark}\nafter the block.",
         "\\group(width:5mm,height:5mm,alt:\"x\",anchor:outside){\\mark}\nafter the block.",
@@ -808,8 +1280,12 @@ static bool block_in_paragraph_evidence(void)
             bytes boxes = {0};
             word_box after, last;
             CHECK(pdftotext_read("-bbox", name, &boxes));
-            CHECK(word_at(&boxes, "after", &after) && word_at(&boxes, "Last.", &last));
-            CHECK(k < 2 ? close_to(after.left, last.left, 0.01) : close_to(after.left, 36, 0.01));
+            word_box lead;
+            CHECK(word_at(&boxes, "after", &after) && word_at(&boxes, "Last.", &last) &&
+                  word_at(&boxes, "Lead.", &lead));
+            CHECK(k == 0   ? close_to(after.left, last.left, 0.01)
+                  : k == 1 ? close_to(after.top, lead.top, 0.01) && after.left > lead.right
+                           : close_to(after.left, 36, 0.01));
             bytes_free(&boxes);
         }
     }
@@ -834,7 +1310,7 @@ static bool block_in_paragraph_evidence(void)
 }
 
 /* A page written inside a paginate's text follows the page its position falls on: the page before
- * it holds the last paragraph written before it (LANGUAGE_12 §4 rule 3). */
+ * it holds the last paragraph written before it (LANGUAGE §4 rule 3). */
 static bool written_page_evidence(void)
 {
     char source[16384];
@@ -886,7 +1362,7 @@ static bool written_page_evidence(void)
     return true;
 }
 
-/* A page written in a paginate's text beside endnotes (LANGUAGE_12 §8): a collected note stands
+/* A page written in a paginate's text beside endnotes (LANGUAGE §8): a collected note stands
  * where its \\endnotes is, never where its mark is, so a page written before \\endnotes follows the
  * text before it and precedes the notes, and one written after \\endnotes follows the notes. */
 static bool written_page_beside_endnotes_evidence(void)
@@ -963,14 +1439,14 @@ static bool reading_order_evidence(void)
 static bool text_position_evidence(void)
 {
     static const char mixed[] =
-        "\\story(s,through:[f]){\\block(objective:fit-first,align:start){\\format(font-"
+        "\\story(s,through:[f]){\\block(align:start){\\format(font-"
         "size:40pt){Big} small \\format(font-size:8pt){tiny} end.}}\n"
         "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:4in,height:1in)}\n";
     static const char alone[] =
-        "\\story(s,through:[f]){\\block(objective:fit-first,align:start){small}}\n"
+        "\\story(s,through:[f]){\\block(align:start){small}}\n"
         "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:4in,height:1in)}\n";
     static const char justified[] =
-        "\\story(s,through:[f]){\\block(objective:fit-first,align:justify){First words "
+        "\\story(s,through:[f]){\\block(align:justify){First words "
         "spread across the whole measure of this frame until they wrap onto one more line here.}}\n"
         "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:3in,height:1in)}\n";
     bytes pdf = {0}, a = {0}, b = {0};
@@ -1020,7 +1496,7 @@ static bool text_mapping_evidence(void)
              work, root, work);
     CHECK(run(prepare) == 0);
     static const char ligatures[] =
-        "\\story(s,through:[f]){\\block(objective:fit-first,align:start){The office finds "
+        "\\story(s,through:[f]){\\block(align:start){The office finds "
         "an efficient flow.}}\n"
         "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:4in,height:1in)}\n";
     char source[1024], command[4096], path[1024];
@@ -1032,12 +1508,12 @@ static bool text_mapping_evidence(void)
     CHECK(run(command) == 0);
     snprintf(path, sizeof(path), "%s/ligature.pdf", work);
     bytes pdf = {0};
-    CHECK(read_file(path, &pdf));
+    CHECK(read_pdf(path, &pdf));
     /* This font's ffi and fl are single glyphs: three and two characters in the map. */
     CHECK(count(&pdf, "<006600660069>") == 1 && count(&pdf, "<0066006C>") == 1);
     bytes_free(&pdf);
     static const char hyphenated[] =
-        "\\story(s,through:[f]){\\block(objective:score-only,align:justify,hyphenate:true){"
+        "\\story(s,through:[f]){\\block(align:justify,hyphenate:true){"
         "Extraordinarily incomprehensibilities characteristically internationalization of "
         "hyphenation demonstrating representations extraordinarily.}}\n"
         "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:2.5in,height:3.5in)}\n";
@@ -1061,7 +1537,7 @@ static bool text_mapping_evidence(void)
 static bool text_scope_evidence(void)
 {
 #define WORD_FRAME(options) \
-    "\\story(s,through:[f]){\\block(objective:fit-first,align:start){Turned words " \
+    "\\story(s,through:[f]){\\block(align:start){Turned words " \
     "here.}}\n" \
     "\\page(p,width:6in,height:9in){\\group" options "{\\frame(f,x:1in,y:1in," \
     "width:4in,height:1in)}}\n"
@@ -1073,8 +1549,8 @@ static bool text_scope_evidence(void)
     CHECK(output_of(WORD_FRAME("(rotation:-90deg,origin:(x:1in,y:1in))"), "scope-turned", ".pdf",
                     "", &pdf));
     bytes_free(&pdf);
-    /* Under opacity the outlines are in a transparency form, and the text stays on the page, inside
-     * the clip of its scope, so no form has to be opened to find it. */
+    /* Under opacity the glyphs are text in the transparency form, marked there, which the
+     * page draws inside the clip of its scope. */
     CHECK(output_of(WORD_FRAME("(opacity:50%,clip:\\rectangle(x:1in,y:1in,width:1in,"
                                "height:1in))"),
                     "scope-clipped", ".pdf", "", &pdf));
@@ -1082,12 +1558,10 @@ static bool text_scope_evidence(void)
     size_t page_length, form_length;
     CHECK(pdf_page_stream(&pdf, 0, &page, &page_length));
     CHECK(pdf_form_stream(&pdf, 0, &form, &form_length));
-    CHECK(!find_in(form, form_length, "BT\n"));
-    const unsigned char *text = find_in(page, page_length, "BT\n");
-    CHECK(text);
-    /* Two clips: the one before the form that paints, and the one the text replays. */
-    CHECK(count_in(page, (size_t)(text - page), "W n\n") == 2);
-    CHECK(count_in(page, page_length, "/T0 1 Tf") == 1);
+    CHECK(find_in(form, form_length, "/P << /MCID 0 >> BDC\nq\n/ov gs\nBT\n/F0 "));
+    CHECK(!find_in(page, page_length, "BT\n"));
+    const unsigned char *drawn = find_in(page, page_length, "/f0 Do");
+    CHECK(drawn && count_in(page, (size_t)(drawn - page), "W n\n") == 1);
     bytes_free(&pdf);
     /* Fully transparent: nothing shows, and nothing is offered. */
     CHECK(output_of(WORD_FRAME("(opacity:0%)"), "scope-clear", ".pdf", "", &pdf));
@@ -1121,8 +1595,8 @@ static bool repeated_furniture_evidence(void)
 {
     static const char source[] =
         "\\style(quiet,font-size:9pt,composer:line)\n"
-        "\\artwork(running){\\frame(head,x:1in,y:0.5in,width:4in,height:0.5in,style:quiet){"
-        "Running head}}\n"
+        "\\artwork(running){\\frame(head,x:1in,y:0.5in,width:4in,height:0.5in){"
+        "\\block(quiet){Running head}}}\n"
         "\\page(one,width:6in,height:9in,decorations:[running]){\n"
         "\\frame(f,x:1in,y:2in,width:4in,height:1in)\n"
         "}\n"
@@ -1196,7 +1670,7 @@ static size_t annotations_of(const bytes *pdf, annotation *out, size_t capacity)
 }
 
 #define LINK_PAGES(styles, reference) \
-    styles "\\story(s,through:[f,g]){\\block(objective:fit-first,align:start){\n" \
+    styles "\\story(s,through:[f,g]){\\block(align:start){\n" \
            "\\heading(start,level:1){Opening words}\n\n" \
            "Some words before " \
            "\\link(\"https://example.org/a b(c)é\"){a link whose words run across the " \
@@ -1214,10 +1688,10 @@ static size_t annotations_of(const bytes *pdf, annotation *out, size_t capacity)
 static bool link_evidence(void)
 {
     bytes plain = {0}, styled = {0};
-    CHECK(output_of(LINK_PAGES("", ", \\ref(far)"), "links", ".pdf", "", &plain));
+    CHECK(output_of(LINK_PAGES("", ", \\ref(far, show: title)"), "links", ".pdf", "", &plain));
     /* Declaring how links look changes the look, and nothing about where or what they are. */
     CHECK(output_of(LINK_PAGES("\\style(link, for: \\link,color:(r:0,g:0,b:200),underline:true)\n",
-                               ", \\ref(far)"),
+                               ", \\ref(far, show: title)"),
                     "links-styled", ".pdf", "", &styled));
     annotation a[16], b[16];
     const size_t count_a = annotations_of(&plain, a, 16);
@@ -1300,7 +1774,7 @@ static bool link_evidence(void)
     bytes_free(&plain);
     /* Under a turn the box still surrounds the word, and the real corners are given as well. */
     static const char turned[] =
-        "\\story(s,through:[f]){\\block(objective:fit-first,align:start){Before "
+        "\\story(s,through:[f]){\\block(align:start){Before "
         "\\link(\"https://example.org\"){turned} after.}}\n"
         "\\page(p,width:6in,height:9in){\\group(rotation:-90deg,origin:(x:1in,y:1in)){"
         "\\frame(f,x:1in,y:1in,width:4in,height:1in)}}\n";
@@ -1313,10 +1787,11 @@ static bool link_evidence(void)
     CHECK(close_to(page_height - one[0].rect[1], first.bottom, 0.01));
     bytes_free(&boxes);
     bytes_free(&plain);
-    /* In a turned table cell (LANGUAGE_12 §8) the box turns with the words: a quarter-turned
+    /* In a turned table cell (LANGUAGE §8) the box turns with the words: a quarter-turned
      * link's box stands upright along them, a half-turned one's over them upside down. */
     static const char cells[] =
-        "\\paginate(s){\\table{\\row{\\cell(rotation:90deg){see \\link(\"https://example.org\"){"
+        "\\paginate(s,width:6in,height:9in){\\table{\\row{\\cell(rotation:90deg){see "
+        "\\link(\"https://example.org\"){"
         "the site}} | \\cell(rotation:180deg){go \\link(\"https://example.org/b\"){there}} | "
         "x}}\n\n"
         "After.}\n";
@@ -1421,7 +1896,7 @@ static bool tagged_structure_evidence(void)
     CHECK(pdf_page_stream(&pdf, 0, &page, &page_length));
     CHECK(count_in(page, page_length, "/Artifact << /Type /Pagination >> BDC") == 1);
     const unsigned char *band = find_in(page, page_length, "/Artifact BMC\nq\n");
-    CHECK(band && find_in(band, page_length - (size_t)(band - page), "0.25")); /* Its height. */
+    CHECK(band && find_in(band, page_length - (size_t)(band - page), ".25")); /* Its height. */
     CHECK(find_in(page, page_length, "/Figure << /MCID "));
     /* Marked content balances on every page, and a text object never straddles it. */
     for (size_t p = 0; p < 2; ++p)
@@ -1454,7 +1929,7 @@ static bool tagged_structure_evidence(void)
                                     "Document\n", "  H1 (block)\n    \"What a reader is told\"\n",
                                     "  P (block)\n    \"Read on to \"\n    Link (inline)\n"
                                     "      \"the details on the next page\"\n      Object ",
-                                    "    Link (inline)\n      \"project page",
+                                    "    Link (inline)\n      \"project\"\n      \"page, whose",
                                     "  L (block)\n    LI (block)\n      Lbl (block)\n"
                                     "        \"1.\"\n      LBody (block)\n        P (block)\n"
                                     "          \"A numbered item",
@@ -1487,7 +1962,7 @@ static bool tagged_structure_evidence(void)
     return true;
 }
 
-/* An item whose body opens with a nested list (LANGUAGE_12 §12) is tagged as any item: its label,
+/* An item whose body opens with a nested list (LANGUAGE §12) is tagged as any item: its label,
  * then its body holding the nested list, whose items hold theirs; the next item follows. */
 static bool tagged_nested_list_first(void)
 {
@@ -1519,14 +1994,14 @@ static bool tagged_nested_list_first(void)
     return true;
 }
 
-/* A table's structure (LANGUAGE_12 §8), read back by the parser above and by poppler: a Table
+/* A table's structure (LANGUAGE §8), read back by the parser above and by poppler: a Table
  * holding its Caption, a THead of TH column headers and a TBody of TD cells, one TR a row; a cell
  * spanning rows or columns says so; an empty cell is still a TD; the header row repeated on the
  * next page is pagination furniture, in no element. */
 static bool tagged_table_evidence(void)
 {
     static const char source[] =
-        "\\story(s,through:[f,g]){\\block(objective:fit-first,align:start){Before.\n\n"
+        "\\story(s,through:[f,g]){\\block(align:start){Before.\n\n"
         "\\table(header-rows:1){\\caption{The tides.}\n"
         "\\row{Time | Height | Note}\n"
         "\\row{\\cell(row-span:2){06:12} | 2.4 m | High}\n"
@@ -1580,7 +2055,7 @@ static bool tagged_table_evidence(void)
     bytes_free(&text);
     /* A list in a cell is read inside its TD, the cell beside it after it. */
     static const char listed[] =
-        "\\story(s,through:[f]){\\block(objective:fit-first,align:start){"
+        "\\story(s,through:[f]){\\block(align:start){"
         "\\table{\\row{\\cell{\\list{\\item{One}\n\\item{Two}}} | Beside}}}}\n"
         "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:4in,height:5in)}\n";
     CHECK(output_of(listed, "tag-table-list", ".pdf", "", &pdf));
@@ -1597,7 +2072,7 @@ static bool tagged_table_evidence(void)
 }
 
 /* A paragraph across pages is one element; a figure in a transparency group stays reachable. */
-/* A non-printing layer (LANGUAGE_12 §12): its content lays out and its pages stay, but nothing of
+/* A non-printing layer (LANGUAGE §12): its content lays out and its pages stay, but nothing of
  * it is painted, offered as text, tagged, linked or named in output, and nothing may refer to it.
  * The same document with the layer printing is the control. */
 #define NON_PRINTING(listed, ref) \
@@ -1640,9 +2115,9 @@ static bool non_printing_evidence(void)
     CHECK(output_of(NON_PRINTING(",non-printing:[notes]", ""), "np", ".pdf", "", &pdf));
     CHECK(output_of(NON_PRINTING("", ""), "np-shown", ".pdf", "", &shown));
     /* 1, 2, 3 over 255 prints; 44, 55, 66 and 101, 102, 103 do not, nor the image. */
-    const char *kept = "0.003921569 0.007843137 0.011764706 rg";
-    const char *marked = "0.172549020 0.215686275 0.258823529 rg";
-    const char *under = "0.396078431 0.400000000 0.403921569 rg";
+    const char *kept = ".003921569 .007843137 .011764706 rg";
+    const char *marked = ".17254902 .215686275 .258823529 rg";
+    const char *under = ".396078431 .4 .403921569 rg";
     CHECK(count(&pdf, kept) == 1 && !count(&pdf, marked) && !count(&pdf, under));
     CHECK(count(&shown, kept) == 1 && count(&shown, marked) == 1 && count(&shown, under) == 1);
     CHECK(!count(&pdf, "/Subtype /Image") && count(&shown, "/Subtype /Image") == 1); /* Opaque. */
@@ -1683,9 +2158,10 @@ static bool non_printing_evidence(void)
     bytes_free(&svg);
     bytes_free(&facts);
     /* A reference to it refuses at the reference, as a missing target does. */
-    CHECK(compile_as(NON_PRINTING(",non-printing:[notes]", ", see \\ref(hidden)"), "np-ref", ".pdf",
-                     "") == 7);
-    CHECK(compile_as(NON_PRINTING("", ", see \\ref(hidden)"), "np-ref-shown", ".pdf", "") == 0);
+    CHECK(compile_as(NON_PRINTING(",non-printing:[notes]", ", see \\ref(hidden, show: title)"),
+                     "np-ref", ".pdf", "") == 7);
+    CHECK(compile_as(NON_PRINTING("", ", see \\ref(hidden, show: title)"), "np-ref-shown", ".pdf",
+                     "") == 0);
     /* By layer: a decoration whose artwork is on it, with its repeated text; a paginate whose
      * text is on it; and a page written in a paginate's text holding only its content, which is
      * still a page. */
@@ -1740,7 +2216,7 @@ static bool non_printing_evidence(void)
 
 #undef NON_PRINTING
 
-/* Bookmarks (LANGUAGE_12 §7): each heading read in the tag tree is an outline item titled with its
+/* Bookmarks (LANGUAGE §7): each heading read in the tag tree is an outline item titled with its
  * plain text (its number, maths as TeX, scripts' plain characters, no soft hyphen, no note mark,
  * white space collapsed), nested under the nearest heading before it of a lower level, going to
  * the first line it is read on; a document without headings has no outline. */
@@ -1748,7 +2224,7 @@ static bool bookmark_evidence(void)
 {
     char extra[1200];
     snprintf(extra, sizeof(extra),
-             "--math-font '%s/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
+             "--math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
     bytes pdf = {0};
     CHECK(output_of("\\style(for: \\heading(level: 1), numbering: \"{n}\", break-before: page)\n"
                     "\\paginate(t, width: 4in, height: 5in){"
@@ -1783,7 +2259,7 @@ static bool bookmark_evidence(void)
     return true;
 }
 
-/* Note and Span (LANGUAGE_12 §7, tags from structure, in reading order): a footnote is a Note read
+/* Note and Span (LANGUAGE §7, tags from structure, in reading order): a footnote is a Note read
  * where its mark stands, the mark its Lbl and its paragraphs inside it, wherever it was written (a
  * cell, an item); its number where it is set repeats the mark and is no element. A run in another
  * language than its paragraph's is a Span with its /Lang, inside the link it is written in, holding
@@ -1792,7 +2268,7 @@ static bool note_span_evidence(void)
 {
     char extra[1200];
     snprintf(extra, sizeof(extra),
-             "--math-font '%s/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
+             "--math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
     bytes pdf = {0};
     CHECK(output_of("\\paginate(t, width: 4in, height: 4in){First\\footnote{Note one.} paragraph "
                     "\\link(\"https://example.org\"){in a \\format(language: de){deutsch \\(x^2\\) "
@@ -1823,7 +2299,7 @@ static bool note_span_evidence(void)
             "      P (block)\n        \"Note one.\"\n    \" paragraph \"\n    Link (inline)\n"
             "      \"in a \"\n      Span (inline)\n        \"deutsch \"\n        Formula "
             "[\"x^2\"]\n",
-            "        \"Wort\"\n      \" link\"\n",
+            "        \" Wort\"\n      \"link\"\n",
             "    \"Second \"\n    Span (inline)\n      \"deutsch Wort\"\n    \" paragraph1.\"\n",
             "    \"Un paragraphe \"\n    Span (inline)\n      \"English\"\n    \" fin.\"\n",
             "        TD\n          P (block)\n            \"Cell\"\n            Note (inline)\n"
@@ -1835,8 +2311,9 @@ static bool note_span_evidence(void)
     bytes_free(&report);
     bytes text = {0};
     CHECK(pdftotext_read("-raw", "notes-spans", &text));
-    CHECK(in_order(&text, (const char *const[]){"First1 paragraph in a deutsch x^2", "Wort link.",
-                                                "Second deutsch Wort paragraph1.",
+    /* A raised mark stands above its line, so poppler reads it as a line of its own. */
+    CHECK(in_order(&text, (const char *const[]){"First1\nparagraph in a deutsch x^2 Wort\nlink.",
+                                                "Second deutsch Wort paragraph1\n.",
                                                 "Un paragraphe English fin.", NULL}));
     bytes_free(&text);
     puts("PASS notes and spans: a footnote's Note at its mark, a language's Span, read by poppler");
@@ -1880,7 +2357,7 @@ static bool associated_mathml(const bytes *pdf, size_t which, const unsigned cha
     return true;
 }
 
-/* Maths in the tagged profile (LANGUAGE_12 §12): each inline maths and each equation a Formula
+/* Maths in the tagged profile (LANGUAGE §12): each inline maths and each equation a Formula
  * whose /Alt is its TeX source, read among its paragraph's text, inside the link it is written in;
  * its text, an /ActualText span over the object, is the notation, so a reader copies and finds
  * `x^2` where the page shows the maths, never U+FFFC. */
@@ -1888,7 +2365,7 @@ static bool math_tagging_evidence(void)
 {
     char extra[1200];
     snprintf(extra, sizeof(extra),
-             "--math-font '%s/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
+             "--math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
     bytes pdf = {0};
     CHECK(output_of("\\paginate(t, width: 4in, height: 3in){Set \\(x^2\\) here, "
                     "\\link(\"https://example.org\"){then \\(y\\)} and\n"
@@ -1943,7 +2420,7 @@ static bool math_tagging_evidence(void)
     return true;
 }
 
-/* Inline maths in a footnote, an endnote and a table's cells (LANGUAGE_12 §12), as in any
+/* Inline maths in a footnote, an endnote and a table's cells (LANGUAGE §12), as in any
  * paragraph: set in its line, a Formula in its note's or cell's paragraph, read as its TeX; a
  * header row repeated after its table's break reads its maths again as furniture, in no element.
  * A heading's maths is still refused where it is written. */
@@ -1951,7 +2428,7 @@ static bool math_site_evidence(void)
 {
     char extra[1200];
     snprintf(extra, sizeof(extra),
-             "--math-font '%s/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
+             "--math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
     char source[4096];
     int at = snprintf(source, sizeof(source),
                       "\\paginate(t, width: 4in, height: 3in){Text\\footnote{A note with "
@@ -2055,28 +2532,46 @@ static bool math_site_evidence(void)
     CHECK(read_file(path, &message) &&
           strstr((const char *)message.data, "maths-contents-font.litryn:2:39: math-font names"));
     bytes_free(&message);
-    /* A prose script holds no maths, and a heading or caption no equation: refused where written.
-     */
+    /* A prose script holds maths, written in it or carried by a title its reference reads there
+     * (math_script_evidence places it); a heading or caption holds no equation: refused there. */
     CHECK(compile_as("\\paginate(t, width: 4in, height: 3in){On x^{\\(y\\)} here.}\n",
-                     "maths-script", ".pdf", extra) == 3);
-    snprintf(path, sizeof(path), "%s/maths-script.err", work);
-    CHECK(read_file(path, &message) &&
-          strstr((const char *)message.data, "maths-script.litryn:1:45: maths is not set here"));
-    bytes_free(&message);
-    /* Nor does a title its reference reads there carry its maths in: refused at the reference. */
+                     "maths-script", ".pdf", extra) == 0);
     CHECK(compile_as("\\paginate(t, width: 4in, height: 3in){\\heading(h){On \\(x^2\\)}\n\n"
                      "See m^{\\ref(h, show: title)} here.}\n",
-                     "maths-script-title", ".pdf", extra) == 3);
-    snprintf(path, sizeof(path), "%s/maths-script-title.err", work);
-    CHECK(
-        read_file(path, &message) &&
-        strstr((const char *)message.data, "maths-script-title.litryn:3:8: maths is not set here"));
+                     "maths-script-title", ".pdf", extra) == 0);
+    CHECK(pdftotext_read("-raw", "maths-script-title", &message) && count(&message, "On x^2") == 2);
     bytes_free(&message);
+    /* Maths in a script deep enough that its lengths have no exact value: refused there (3201).
+     * A fraction 13 scripts deep is set; 14 deep it is refused at its `\\(`. */
+    char deep[256] = "\\paginate(t, width: 4in, height: 3in){a";
+    for (int level = 0; level < 14; ++level)
+    {
+        strcat(deep, level % 2 ? "^{x" : "_{y");
+    }
+    const size_t maths = strlen(deep);
+    strcat(deep, "\\(\\frac{a}{b}\\)");
+    for (int level = 0; level <= 14; ++level)
+    {
+        strcat(deep, "}");
+    }
+    strcat(deep, "\n");
+    CHECK(compile_as(deep, "maths-too-deep", ".pdf", extra) == 3);
+    snprintf(path, sizeof(path), "%s/maths-too-deep.err", work);
+    char expected[160];
+    snprintf(expected, sizeof(expected),
+             "maths-too-deep.litryn:1:%zu: this script is nested too deep to be sized exactly",
+             maths + 1);
+    CHECK(read_file(path, &message) && strstr((const char *)message.data, expected));
+    bytes_free(&message);
+    memmove(deep + maths - 3, deep + maths, strlen(deep + maths) + 1);
+    memmove(deep + strlen(deep) - 2, deep + strlen(deep) - 1, 2);
+    CHECK(compile_as(deep, "maths-deep", ".pdf", extra) == 0);
     CHECK(compile_as("\\paginate(t, width: 4in, height: 3in){\\heading{On \\equation{y}}}\n",
                      "maths-heading", ".pdf", extra) == 3);
     snprintf(path, sizeof(path), "%s/maths-heading.err", work);
     CHECK(read_file(path, &message) &&
-          strstr((const char *)message.data, "maths-heading.litryn:1:51: maths is not set here"));
+          strstr((const char *)message.data,
+                 "maths-heading.litryn:1:51: an equation stands in no heading"));
     bytes_free(&message);
     /* An equation in a footnote, an endnote, a list item and a quote: a block of its own there,
      * indented with its item, numbered in reading order (a footnote's after its text, as its body
@@ -2096,10 +2591,13 @@ static bool math_site_evidence(void)
     {
         bytes text = {0};
         CHECK(pdftotext_read("-raw", "maths-blocks", &text));
-        CHECK(in_order(&text, (const char *const[]){
-                                  "One", "a + b = c (1)", "two", "Quoted", "e^{i\\pi} = -1 (2)",
-                                  "so, see (2) and (4).", "End", "y^2 = 1 (3)", "A note",
-                                  "x = \\frac{1}{2} (4)", "after.", "z (5)", NULL}));
+        /* The ruled footnote area paints as one box, apart from the endnotes beside it. */
+        CHECK(in_order(&text, (const char *const[]){"One", "a + b = c (1)", "two", "Quoted",
+                                                    "e^{i\\pi} = -1 (2)", "so, see (2) and (4).",
+                                                    "End", "y^2 = 1 (3)", "z (5)", NULL}));
+        CHECK(in_order(&text,
+                       (const char *const[]){"so, see (2) and (4).", "A note",
+                                             "x = \\frac{1}{2} (4)", "after.", "z (5)", NULL}));
         bytes_free(&text);
     }
     /* An included file's maths is set from that file's bytes, and a wrong name in it is refused
@@ -2152,7 +2650,7 @@ static bool math_break_evidence(void)
 {
     char extra[1200];
     snprintf(extra, sizeof(extra),
-             "--math-font '%s/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
+             "--math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
 #define LONG_MATHS \
     "a^2 + 2ab + b^2 = (a + b)^2 = c^2 + d^2 + e^2 + f^2 + g^2 + h^2 + k^2 + m^2 + n^2 + p^2"
     static const char tex[] = LONG_MATHS;
@@ -2186,9 +2684,11 @@ static bool math_break_evidence(void)
     CHECK(pages >= 2); /* The maths continues on the next page. */
     bytes_free(&pdf);
     /* TeX's penalty decides: here the maths moves whole to the next line rather than break after
-     * its = or a + (with no penalty there it breaks inside, leaving the first line fuller). */
-    CHECK(output_of("\\paginate(t, width: 3in, height: 3in, margin: 0.3in){one two three "
-                    "\\(a^2 + 2ab + b^2 = (a + b)^2\\) and the words after it.}\n",
+     * its = or a + (with no penalty there it breaks inside, leaving the first line fuller). The
+     * first line it leaves is within its rag zone; after three words alone it is not, and the
+     * maths breaks (PARAGRAPH_OPTIMIZATION "Tolerance passes"). */
+    CHECK(output_of("\\paginate(t, width: 3in, height: 3in, margin: 0.3in){one two three four "
+                    "five six seven \\(a^2 + 2ab + b^2 = (a + b)^2\\) and the words after it.}\n",
                     "maths-whole", ".pdf", extra, &pdf));
     CHECK(count(&pdf, "/S /Formula ") == 1 && !count(&pdf, "/Span << /ActualText <FEFF> >> BDC"));
     bytes_free(&pdf);
@@ -2265,7 +2765,7 @@ static bool math_glue_evidence(void)
 {
     char extra[1200];
     snprintf(extra, sizeof(extra),
-             "--math-font '%s/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
+             "--math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
     static const char *const aligns[] = {"justify", "start"};
     static const char *const widths[] = {"2in", "1.4in"};
     double natural = 0;
@@ -2320,7 +2820,7 @@ static bool math_glue_evidence(void)
 static bool tagged_edge_evidence(void)
 {
 #define FADED_FIGURE(alt) \
-    "\\story(s,through:[f]){\\block(objective:fit-first,align:start){Words before.\n\n" \
+    "\\story(s,through:[f]){\\block(align:start){Words before.\n\n" \
     "\\figure{\\group(width:1in,height:1in,fit:contain,alt:\"" alt \
     "\"){\\image(\"resources/gradient.png\")}\\caption{Its words.}}\n\n" \
     "Words after.}}\n" \
@@ -2328,12 +2828,13 @@ static bool tagged_edge_evidence(void)
     "width:4in,height:5in)}}\n"
     bytes pdf = {0};
     CHECK(output_of(FADED_FIGURE("A faded square"), "tag-faded", ".pdf", "", &pdf));
-    /* The image paints inside the form, so its reader needs the form as well as the page. */
+    /* The image and the text paint inside the form, so their reader needs the form as well as
+     * the page: the paragraph before, the figure, its caption and the paragraph after. */
     const unsigned char *form;
     size_t form_length;
     CHECK(pdf_form_stream(&pdf, 0, &form, &form_length));
-    CHECK(find_in(form, form_length, "/Figure << /MCID 0 >> BDC"));
-    CHECK(count(&pdf, "/Stm ") == 1);
+    CHECK(find_in(form, form_length, "/Figure << /MCID 1 >> BDC"));
+    CHECK(count(&pdf, "/Stm ") == 4);
     CHECK(count(&pdf, "/StructParents 1 ") == 1); /* One page, so the form holds key one. */
     bytes_free(&pdf);
     /* Written as empty, the description says the figure is decoration; its caption is not. */
@@ -2354,20 +2855,19 @@ static bool tagged_edge_evidence(void)
     bytes_free(&pdf);
 #undef FADED_FIGURE
     /* A caption written before its picture is read first, inside the figure it describes. */
-    static const char above[] =
-        "\\story(s,through:[f]){\\block(objective:fit-first,align:start){Words "
-        "before.\n\n\\figure{\\caption{Its words.}\n"
-        "\\group(width:1in,height:1in,fit:contain,alt:\"Over it\"){"
-        "\\image(\"resources/gradient.png\")}}\n\n"
-        "Words after.}}\n"
-        "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:4in,"
-        "height:5in)}\n";
+    static const char above[] = "\\story(s,through:[f]){\\block(align:start){Words "
+                                "before.\n\n\\figure{\\caption{Its words.}\n"
+                                "\\group(width:1in,height:1in,fit:contain,alt:\"Over it\"){"
+                                "\\image(\"resources/gradient.png\")}}\n\n"
+                                "Words after.}}\n"
+                                "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:4in,"
+                                "height:5in)}\n";
     CHECK(output_of(above, "tag-above", ".pdf", "", &pdf));
     CHECK(count(&pdf, "/S /Figure") == 1 && count(&pdf, "/S /Caption") == 1);
     bytes_free(&pdf);
     /* A paragraph on two pages is one element with a place on each. */
     static const char across[] =
-        "\\story(s,through:[f,g]){\\block(objective:fit-first,align:start){One paragraph "
+        "\\story(s,through:[f,g]){\\block(align:start){One paragraph "
         "with enough words that it runs on past the single short frame of its first page and "
         "finishes on the second page of this document, in one element.}}\n"
         "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:2in,height:0.5in)}\n"
@@ -2391,7 +2891,7 @@ static bool tagged_edge_evidence(void)
     static const char languages[] =
         "\\style(basic,language:\"da\")\n"
         "\\document(style:basic)\n"
-        "\\story(s,through:[f]){\\block(objective:fit-first,align:start){Dansk tekst.\n"
+        "\\story(s,through:[f]){\\block(align:start){Dansk tekst.\n"
         "\n"
         "\\block(language:\"en-gb\"){English words.}}}\n"
         "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:4in,height:1in)}"
@@ -2500,9 +3000,10 @@ static bool figure_caption_order(void)
     return true;
 }
 
-/* An anchored figure (LANGUAGE_12 §5): `anchor: above` is where a figure stands already, `align`
- * places it within its column (a 4in measure here, a 1in picture), and the anchors not placed yet
- * are refused where written, a figure's and a table's alike. */
+/* An anchored figure (LANGUAGE §5): `anchor: above` is where a figure stands already, `align`
+ * places it within its column (a 4in measure here, a 1in picture), centred unless it says
+ * otherwise, a group's alike, and the anchors not implemented are refused where written, a
+ * figure's and a table's alike. */
 static bool figure_anchor_align(void)
 {
 #define ALIGNED(options) \
@@ -2515,8 +3016,8 @@ static bool figure_anchor_align(void)
         const char *name, *options;
         double x;
     } rows[] = {
-        {"figure-start", "anchor:above", 0.5},
-        {"figure-center", "anchor:above,align:center", 2.0},
+        {"figure-center", "anchor:above", 2.0},
+        {"figure-start", "anchor:above,align:start", 0.5},
         {"figure-end", "align:end", 3.5},
     };
 
@@ -2531,7 +3032,8 @@ static bool figure_anchor_align(void)
         const char *name, *source;
         double x;
     } groups[] = {
-        {"group-above", GROUP_TEXT(",anchor:above"), 0.5},
+        {"group-above", GROUP_TEXT(",anchor:above"), 2.0}, /* Centred, as a figure. */
+        {"group-start", GROUP_TEXT(",anchor:above,align:start"), 0.5},
         {"group-end", GROUP_TEXT(",anchor:above,align:end"), 3.5},
     };
 
@@ -2564,7 +3066,7 @@ static bool figure_anchor_align(void)
         bytes_free(&svg);
     }
 
-    /* In its line (`inline`, a visual's default, LANGUAGE_12 §5): its box's left edge where its
+    /* In its line (`inline`, a visual's default, LANGUAGE §5): its box's left edge where its
      * line starts, at the margin, and its top there too, the line as high as the box; one after
      * text stands on that line's baseline, its bottom there, its left edge after the text. */
     static const struct
@@ -2618,27 +3120,21 @@ static bool figure_anchor_align(void)
         bytes_free(&pdf);
     }
     static const char *const refused[] = {
-        ALIGNED("anchor:inside"), ALIGNED("anchor:inline"), ALIGNED("anchor:outside"),
-        ALIGNED("anchor:sideways"), ALIGNED("align:left"),
+        ALIGNED("anchor:inside"),
+        ALIGNED("anchor:inline"),
+        ALIGNED("anchor:outside"),
+        ALIGNED("anchor:sideways"),
+        ALIGNED("align:left"),
         "\\paginate(t){\\table(anchor:bottom){\\row{a | b}}}\n",
         /* In a margin, an inch wide beside a half-inch margin; an object above inside a line;
-         * `align` on one in its line; one in its line in a heading, a caption, a note or a table's
-         * header row. */
+         * `align` on one in its line. */
         GROUP_TEXT(",anchor:outside"),
-        "\\paginate(t){A "
-        "\\group(width:1in,height:1in,anchor:above){\\image(\"resources/gradient.png\")} "
-        "B.}\n",
-        "\\paginate(t){A "
-        "\\group(width:1in,height:1in,align:end){\\image(\"resources/gradient.png\")} B.}\n",
-        "\\paginate(t){\\heading{A "
-        "\\group(width:1in,height:1in){\\image(\"resources/gradient.png\")} B}}\n",
-        "\\paginate(t){\\figure{\\group(width:1in,height:1in){\\image(\"resources/gradient.png\")}"
-        "\n\\caption{A \\group(width:1in,height:1in){\\image(\"resources/gradient.png\")}}}}\n",
-        "\\paginate(t){A\\footnote{B "
-        "\\group(width:1in,height:1in){\\image(\"resources/gradient.png\")}}.}\n",
-        "\\paginate(t){\\table(header-rows:1){\\row{a "
-        "\\group(width:1in,height:1in){\\image(\"resources/gradient.png\")} | b}\n"
-        "\\row{c | d}}}\n"};
+        ("\\paginate(t){A "
+         "\\group(width:1in,height:1in,anchor:above){\\image(\"resources/gradient.png\")} "
+         "B.}\n"),
+        ("\\paginate(t){A "
+         "\\group(width:1in,height:1in,align:end){\\image(\"resources/gradient.png\")} B.}\n"),
+    };
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
     {
         char name[32];
@@ -2663,7 +3159,7 @@ static bool figure_anchor_align(void)
     return true;
 }
 
-/* Natural sizes (LANGUAGE_12 §5): a bare image in text at its file's size or scaled in proportion
+/* Natural sizes (LANGUAGE §5): a bare image in text at its file's size or scaled in proportion
  * by the one length it writes, a group with no box at its picture's (an image's from its file, an
  * artwork's from its bounds, the far corner from its origin), each placed as a sized one; and the
  * refusals, located: both lengths on a bare image, one on a group, a fit with no box, an artwork
@@ -2682,7 +3178,10 @@ static bool natural_size_objects(void)
     bytes svg = {0};
     CHECK(output_of(source, "natural-sizes", ".svg", "--format svg", &svg));
     static const double boxes[][3] = {
-        {0.5, 1.0, 0.75}, {-1, 2.0 / 3, 0.5}, {-1, 8.0 / 72, 6.0 / 72}, {0.5, 8.0 / 72, 6.0 / 72}};
+        {0.5 + (4 - 1.0) / 2, 1.0, 0.75}, /* Centred on its own line, as by default. */
+        {-1, 2.0 / 3, 0.5},
+        {-1, 8.0 / 72, 6.0 / 72},
+        {0.5 + (4 - 8.0 / 72) / 2, 8.0 / 72, 6.0 / 72}}; /* The figure centred, as by default. */
     const unsigned char *at = svg.data;
     for (size_t i = 0; i < 4; ++i)
     {
@@ -2714,16 +3213,16 @@ static bool natural_size_objects(void)
         const char *source, *message;
     } refused[] = {
         {"\\paginate(t){A \\image(\"resources/gradient.png\",width:1in,height:1in) B.}\n",
-         "an image takes width or height, not both"},
+         "takes width or height to scale it, not both"},
         {"\\paginate(t){A \\group(width:1in){\\image(\"resources/gradient.png\")} B.}\n",
-         "a group's box is its width and its height"},
+         "a group's box is width and height together"},
         {"\\paginate(t){A \\group(fit:contain){\\image(\"resources/gradient.png\")} B.}\n",
-         "fit, content-align and clip fit a picture to its group's box"},
+         "a group's box is width and height together"},
         {"\\artwork(m){\\rectangle(x:-1in,y:-1in,width:0.5in,height:0.5in,fill:black)}\n"
          "\\paginate(t){A \\group{\\m} B.}\n",
-         "this picture has no natural size"},
-        {"\\paginate(t){A \\rectangle(width:1in,height:1in,fill:black) B.}\n",
-         "a shape written in text is not placed yet"},
+         "this picture has no size of its own"},
+        {"\\paginate(t){A \\rectangle(area:page,fill:black) B.}\n",
+         "area and layer place a page's objects"},
     };
 
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
@@ -2745,7 +3244,7 @@ static bool natural_size_objects(void)
     return true;
 }
 
-/* An artwork's use written directly in text (LANGUAGE_12 §5): in its line at its natural size,
+/* An artwork's use written directly in text (LANGUAGE §5): in its line at its natural size,
  * painted exactly as the same use held in a \\group with no box; its `alt` changes no paint. Other
  * anchors (lowering sets an object on its own lines before declarations are known), a size and an
  * input on it are refused, located. */
@@ -2755,7 +3254,8 @@ static bool artwork_uses_in_text(void)
     "\\artwork(mark){\\rectangle(x:0.25in,width:1in,height:0.5in,fill:black)}\n" \
     "\\paginate(t,width:5in,height:4in,margin:0.5in){Words "
     static const char direct[] = USE_HEAD "\\mark before, then \\mark(alt:\"M\") after.}\n";
-    static const char held[] = USE_HEAD "\\group{\\mark} before, then \\group{\\mark} after.}\n";
+    static const char held[] =
+        USE_HEAD "\\group{\\mark} before, then \\group(alt:\"M\"){\\mark} after.}\n";
 #undef USE_HEAD
     bytes a = {0}, b = {0};
     CHECK(output_of(direct, "uses-direct", ".svg", "--format svg", &a));
@@ -2764,10 +3264,12 @@ static bool artwork_uses_in_text(void)
     CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
     bytes_free(&a);
     bytes_free(&b);
-    /* Tagged alike: each object in its line is content of its paragraph, no Figure of its own. */
+    /* Tagged alike: the object in its line with no alternative text is content of its paragraph,
+     * the one with "M" its Figure (objects_in_text_tagged). */
     CHECK(output_of(direct, "uses-direct", ".pdf", "", &a));
     CHECK(output_of(held, "uses-held", ".pdf", "", &b));
-    CHECK(count(&a, "/S /Figure") == 0 && count(&b, "/S /Figure") == 0);
+    CHECK(count(&a, "/S /Figure") == 1 && count(&b, "/S /Figure") == 1);
+    CHECK(count(&a, "/Alt <FEFF004D>") == 1 && count(&b, "/Alt <FEFF004D>") == 1);
     CHECK(count(&a, "/S /P") == count(&b, "/S /P") && count(&a, "/S /P") > 0);
     bytes_free(&a);
     bytes_free(&b);
@@ -2777,11 +3279,11 @@ static bool artwork_uses_in_text(void)
         const char *source, *message;
     } refused[] = {
         {"\\artwork(m){\\rectangle(width:1in,height:1in,fill:black)}\n"
-         "\\paginate(t){A \\m(anchor:outside) B.}\n",
-         "an artwork's use written in text is placed in its line only yet"},
+         "\\paginate(t){A \\m(anchor:bottom) B.}\n",
+         "object anchored off its line stands alone"},
         {"\\artwork(m){\\rectangle(width:1in,height:1in,fill:black)}\n"
-         "\\paginate(t){A \\m(width:1in) B.}\n",
-         "no option of this name"},
+         "\\paginate(t){A \\m(width:1in,height:2in) B.}\n",
+         "takes width or height to scale it, not both"},
     };
 
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
@@ -2799,11 +3301,793 @@ static bool artwork_uses_in_text(void)
         bytes_free(&message);
     }
     puts("PASS artwork uses in text: in their line at their natural size, painted as a held use; "
-         "other anchors and a size refused, located");
+         "one anchored off its line beside text and two lengths refused, located");
     return true;
 }
 
-/* A figure's picture written directly (LANGUAGE_12 §5, §8): a bare image at its file's size or
+/* A shape written in text or as a figure's picture (LANGUAGE §5, §8) is drawn as an artwork
+ * holding it alone, placed where the shape stands: every anchor in text, a figure's picture, a
+ * group's picture at its natural size and in a box, a style, a named colour, a path and a
+ * boolean, two shapes spelled alike; SVG and PDF bytes equal the same document with each shape
+ * declared as an artwork and used there. Positions, a wrap, an option the shape lacks, an anchor
+ * on a group's shape, a second shape in a group and a shape with no size of its own are refused,
+ * located. */
+static bool shapes_in_text(void)
+{
+#define SHAPE_HEAD \
+    "\\let(rust: (r: 180, g: 80, b: 40))\n" \
+    "\\style(sq, for: \\rectangle, fill: rust)\n"
+#define SHAPE_PATH \
+    "\\move(x: 0in, y: 0.5in) \\to(x: 0.25in, y: 0in) \\to(x: 0.5in, y: 0.5in) \\close"
+#define SHAPE_UNION \
+    "\\rectangle(width: 0.3in, height: 0.3in) \\ellipse(x: 0.2in, width: 0.3in, height: 0.3in)"
+    static const char drawn[] = SHAPE_HEAD
+        "\\paginate(t, width: 5in, height: 6in, margin: 0.5in){Words \\rectangle(width: 1in, "
+        "height: 0.5in, style: sq) before \\rectangle(width: 1in, height: 0.5in, style: sq) and "
+        "\\path(fill: rust){" SHAPE_PATH "} and \\union(fill: rust){" SHAPE_UNION "} and "
+        "\\line(to: (x: 0.3in, y: 0.2in), stroke: rust) then\n\n"
+        "\\rectangle(width: 2in, height: 0.25in, fill: rust, anchor: above, align: center)\n\n"
+        "\\figure(f1){\\ellipse(width: 1in, height: 0.5in, fill: rust) \\caption{An ellipse}}\n\n"
+        "\\figure(f2){\\group(width: 1in, height: 1in, alt: \"box\"){\\rectangle(x: 0.25in, y: "
+        "0.25in, width: 0.5in, height: 0.5in, fill: rust)} \\caption{A group}}\n\n"
+        "Also \\group{\\ellipse(width: 0.2in, height: 0.2in, fill: rust)} inline.\n\n"
+        "\\rectangle(width: 0.4in, height: 0.4in, fill: rust, anchor: bottom)}\n";
+    static const char declared[] = SHAPE_HEAD
+        "\\artwork(a1){\\rectangle(width: 1in, height: 0.5in, style: sq)}\n"
+        "\\artwork(a2){\\path(fill: rust){" SHAPE_PATH "}}\n"
+        "\\artwork(a3){\\union(fill: rust){" SHAPE_UNION "}}\n"
+        "\\artwork(a4){\\rectangle(width: 2in, height: 0.25in, fill: rust)}\n"
+        "\\artwork(a5){\\ellipse(width: 1in, height: 0.5in, fill: rust)}\n"
+        "\\artwork(a6){\\rectangle(x: 0.25in, y: 0.25in, width: 0.5in, height: 0.5in, fill: "
+        "rust)}\n"
+        "\\artwork(a7){\\ellipse(width: 0.2in, height: 0.2in, fill: rust)}\n"
+        "\\artwork(a8){\\rectangle(width: 0.4in, height: 0.4in, fill: rust)}\n"
+        "\\artwork(a9){\\line(to: (x: 0.3in, y: 0.2in), stroke: rust)}\n"
+        "\\paginate(t, width: 5in, height: 6in, margin: 0.5in){Words \\a1 before \\a1 and \\a2 "
+        "and \\a3 and \\a9 then\n\n"
+        "\\group(anchor: above, align: center){\\a4}\n\n"
+        "\\figure(f1){\\a5 \\caption{An ellipse}}\n\n"
+        "\\figure(f2){\\group(width: 1in, height: 1in, alt: \"box\"){\\a6} \\caption{A group}}\n\n"
+        "Also \\group{\\a7} inline.\n\n"
+        "\\group(anchor: bottom){\\a8}}\n";
+#undef SHAPE_HEAD
+#undef SHAPE_PATH
+#undef SHAPE_UNION
+    static const char *const formats[][2] = {{".svg", "--format svg"}, {".pdf", ""}};
+    for (size_t f = 0; f < 2; ++f)
+    {
+        bytes a = {0}, b = {0};
+        CHECK(output_of(drawn, "shapes-drawn", formats[f][0], formats[f][1], &a));
+        CHECK(output_of(declared, "shapes-declared", formats[f][0], formats[f][1], &b));
+        CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+        bytes_free(&a);
+        bytes_free(&b);
+    }
+
+    static const struct
+    {
+        const char *source, *message;
+    } refused[] = {
+        {"\\paginate(t){\\figure{\\rectangle(x:1mm,width:1in,height:1in,fill:black)}}\n",
+         "a figure places its picture"},
+        {"\\paginate(t){A \\ellipse(area:page,fill:black) B.}\n", "area and layer place"},
+        {"\\paginate(t){A \\rectangle(width:1in,height:1in,fill:black,wrap:bounds) B.}\n",
+         "wraps no text"},
+        {"\\paginate(t){A \\line(to:(x:1in,y:0in)) B.}\n", "this picture has no size of its own"},
+        {"\\paginate(t){A \\group{\\rectangle(width:1in,height:1in,fill:black,anchor:top)} B.}\n",
+         "no option of this name"},
+        {"\\paginate(t){A \\rectangle(width:1in,height:1in,fill:black,bogus:1) B.}\n",
+         "no option of this name"},
+        {"\\paginate(t){A \\group{\\rectangle(width:1in,height:1in,fill:black) "
+         "\\ellipse(width:1in,height:1in,fill:black)} B.}\n",
+         "this does not belong here"},
+        {"\\paginate(t){A \\group{\\rectangle(area:page,fill:black)} B.}\n",
+         "area and layer place"},
+        /* A visual command's call there is drawn alike: its visual needs a size too. */
+        {"\\command(v, returns: visual){ return doc.line{to = {x = 1 * mm, y = 0 * mm}} }\n"
+         "\\paginate(t){A \\v B.}\n",
+         "this picture has no size of its own"},
+    };
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+    {
+        char name[32];
+        snprintf(name, sizeof(name), "shape-refused-%zu", i);
+        CHECK(compile_as(refused[i].source, name, ".pdf", "--evaluate") != 0);
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/%s.err", work, name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        if (!find_in(message.data, message.length, refused[i].message))
+            fprintf(stderr, "%s: %s", name, (const char *)message.data);
+        CHECK(find_in(message.data, message.length, refused[i].message));
+        bytes_free(&message);
+    }
+    puts("PASS shapes in text and figures: drawn as an artwork holding each, every anchor, "
+         "byte-equal; positions, wraps and sizeless shapes refused, located");
+    return true;
+}
+
+/* Each `<image>` of an SVG stands in a line as a large letter (LANGUAGE §5): its bottom on a
+ * glyph's baseline and its left edge at that glyph's origin, the object's own cluster, read from
+ * the glyphs' transforms apart from the image. Returns the images found, or 0 if any is not. */
+static size_t images_on_baselines(const bytes *svg)
+{
+    size_t found = 0;
+    for (const unsigned char *at = svg->data;
+         (at = find_in(at, svg->length - (size_t)(at - svg->data), "<image ")) != NULL; ++at)
+    {
+        double x, y, w, h;
+        if (sscanf((const char *)at, "<image x=\"%lf\" y=\"%lf\" width=\"%lf\" height=\"%lf\"", &x,
+                   &y, &w, &h) != 4)
+        {
+            return 0;
+        }
+        bool placed = false;
+        for (const unsigned char *g = svg->data;
+             !placed &&
+             (g = find_in(g, svg->length - (size_t)(g - svg->data), "transform=\"matrix(")) != NULL;
+             ++g)
+        {
+            double m[6];
+            placed = sscanf((const char *)g, "transform=\"matrix(%lf %lf %lf %lf %lf %lf)", &m[0],
+                            &m[1], &m[2], &m[3], &m[4], &m[5]) == 6 &&
+                     m[4] - x < 1e-6 && x - m[4] < 1e-6 && m[5] - (y + h) < 1e-6 &&
+                     (y + h) - m[5] < 1e-6;
+        }
+        if (!placed)
+        {
+            fprintf(stderr, "image at %f %f %f %f stands on no glyph's baseline\n", x, y, w, h);
+            return 0;
+        }
+        ++found;
+    }
+    return found;
+}
+
+/* An object in its line stands in any text (LANGUAGE §5): a heading's, a caption's, a table's
+ * caption, a footnote's, an endnote's and a table's header and footer rows, repeated with them
+ * after each break, as in a paragraph; titles (contents, running heads, bookmarks) read its words
+ * alone. */
+/* Where an object is painted in a page's SVG: its first image's corner, or else its first
+ * scope's translation (an artwork's), in inches. */
+/* Each glyph of b is a's glyph at that place (its record byte-equal), or the same glyph moved
+ * exactly (dx, dy) inches, counted in `moved`. */
+static bool glyphs_moved(const bytes *a, const bytes *b, double dx, double dy, size_t *moved)
+{
+    const unsigned char *x = a->data, *y = b->data;
+    size_t n = 0;
+    *moved = 0;
+    for (;;)
+    {
+        x = find_in(x, a->length - (size_t)(x - a->data), "<use href=\"#g");
+        y = find_in(y, b->length - (size_t)(y - b->data), "<use href=\"#g");
+        if (!x || !y)
+        {
+            return !x && !y && n;
+        }
+        const unsigned char *xe = memchr(x, '>', a->length - (size_t)(x - a->data));
+        const unsigned char *ye = memchr(y, '>', b->length - (size_t)(y - b->data));
+        if (!xe || !ye)
+        {
+            return false;
+        }
+        if (xe - x != ye - y || memcmp(x, y, (size_t)(xe - x)))
+        {
+            /* The same glyph (its href) at a matrix whose translation differs by exactly (dx,
+             * dy); its data-draw states where it stands too, so it differs. */
+            const unsigned char *xm = find_in(x, (size_t)(xe - x), "matrix(");
+            const unsigned char *ym = find_in(y, (size_t)(ye - y), "matrix(");
+            const unsigned char *xh = memchr(x + 10, '"', (size_t)(xe - x) - 10);
+            double m[6], k[6];
+            if (!xm || !ym || !xh || memcmp(x, y, (size_t)(xh - x + 1)) ||
+                sscanf((const char *)xm, "matrix(%lf %lf %lf %lf %lf %lf)", &m[0], &m[1], &m[2],
+                       &m[3], &m[4], &m[5]) != 6 ||
+                sscanf((const char *)ym, "matrix(%lf %lf %lf %lf %lf %lf)", &k[0], &k[1], &k[2],
+                       &k[3], &k[4], &k[5]) != 6)
+            {
+                return false;
+            }
+            const double ex = k[4] - m[4] - dx, ey = k[5] - m[5] - dy;
+            if (m[0] != k[0] || m[1] != k[1] || m[2] != k[2] || m[3] != k[3] || ex > 1e-6 ||
+                -ex > 1e-6 || ey > 1e-6 || -ey > 1e-6)
+            {
+                return false;
+            }
+            ++*moved;
+        }
+        x = xe;
+        y = ye;
+        ++n;
+    }
+}
+
+static bool object_painted_at(const bytes *svg, double at[2])
+{
+    const unsigned char *picture = find_in(svg->data, svg->length, "<image x=\"");
+    if (picture)
+    {
+        return sscanf((const char *)picture, "<image x=\"%lf\" y=\"%lf\"", &at[0], &at[1]) == 2;
+    }
+    const unsigned char *scope = find_in(svg->data, svg->length, "<g data-scope=\"1\" transform=");
+    double m[4];
+    return scope && sscanf((const char *)scope,
+                           "<g data-scope=\"1\" transform=\"matrix(%lf %lf %lf %lf %lf %lf)\"",
+                           &m[0], &m[1], &m[2], &m[3], &at[0], &at[1]) == 6;
+}
+
+/* Every glyph drawn, in order: its `<use href` element up to its end. */
+static bool same_glyphs(const bytes *a, const bytes *b)
+{
+    const unsigned char *x = a->data, *y = b->data;
+    size_t n = 0;
+    for (;;)
+    {
+        x = find_in(x, a->length - (size_t)(x - a->data), "<use href=\"#g");
+        y = find_in(y, b->length - (size_t)(y - b->data), "<use href=\"#g");
+        if (!x || !y)
+        {
+            return !x && !y && n;
+        }
+        const unsigned char *xe = memchr(x, '>', a->length - (size_t)(x - a->data));
+        const unsigned char *ye = memchr(y, '>', b->length - (size_t)(y - b->data));
+        if (!xe || !ye || xe - x != ye - y || memcmp(x, y, (size_t)(xe - x)))
+        {
+            return false;
+        }
+        x = xe;
+        y = ye;
+        ++n;
+    }
+}
+
+/* `x` and `y` nudge an anchored object from where its anchor places it (LANGUAGE §5): in its
+ * line (a shape, a group, an image, an artwork's use), on its own lines and in a page margin, it
+ * is painted exactly that far from its place without them, and every glyph stays where it was:
+ * layout places it as without them. An em nudge is refused where written (and `x` and `y` on a
+ * figure's shape, which its figure places, in shapes_in_text). */
+static bool nudged_objects(void)
+{
+#define NUDGE_PAGE "\\paginate(t, width: 5in, height: 4in, margin: 1in){"
+#define NUDGE_IMAGE "\\image(\"resources/gradient.png\")"
+
+    static const struct
+    {
+        const char *before, *after;
+    } cases[] = {
+        {"A \\rectangle(", "width: 4mm, height: 2mm, fill: black) tail."},
+        {"A \\group(", "width: 0.2in, height: 0.2in){" NUDGE_IMAGE "} tail."},
+        {"A \\image(\"resources/gradient.png\", ", "width: 0.2in) tail."},
+        {"A \\pic(", "alt: \"Pic\") tail."},
+        {"A.\n\n\\group(anchor: above, ", "width: 0.5in, height: 0.25in){" NUDGE_IMAGE "}\n\nB."},
+        {"A.\n\n\\group(anchor: outside, ", "width: 0.5in, height: 0.25in){" NUDGE_IMAGE "}\n\nB."},
+        /* A captionless figure, on its own lines and as a margin note in its line. */
+        {"A.\n\n\\figure(",
+         "align: center){\\group(width: 0.5in, height: 0.25in){" NUDGE_IMAGE "}}\n\nB."},
+        {"A word\\figure(",
+         "anchor: inside){\\group(width: 0.5in, height: 0.25in){" NUDGE_IMAGE "}} more.\n\nB."},
+        /* A captioned figure: its caption's lines move with its picture, below it, above it and
+         * at its column's top (`captioned` glyphs each, its number's too). */
+        {"A.\n\n\\figure(", "align: start){\\group(width: 0.5in, height: 0.25in){" NUDGE_IMAGE
+                            "}\n\\caption{Cap tail.}}\n\nB."},
+        {"A.\n\n\\figure(",
+         "align: end){\\caption{Over it.}\\group(width: 0.5in, height: 0.25in){" NUDGE_IMAGE
+         "}}\n\nB."},
+        {"A.\n\n\\figure(", "anchor: top){\\group(width: 0.5in, height: 0.25in){" NUDGE_IMAGE
+                            "}\n\\caption{Long caption text that breaks over two lines of the "
+                            "column it stands in.}}\n\nB."},
+    };
+
+    static const size_t captioned[] = {0, 0, 0, 0, 0, 0, 0, 0, 19, 18, 81};
+    _Static_assert(sizeof(captioned) / sizeof(*captioned) == sizeof(cases) / sizeof(*cases),
+                   "one count per case");
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+    {
+        char plain[512], nudged[512], name[64];
+        static const char head[] =
+            "\\artwork(pic){\\rectangle(width: 3mm, height: 3mm, fill: black)}\n" NUDGE_PAGE;
+        snprintf(plain, sizeof(plain), "%s%s%s}\n", head, cases[i].before, cases[i].after);
+        snprintf(nudged, sizeof(nudged), "%s%sx: 0.125in, y: -0.0625in, %s}\n", head,
+                 cases[i].before, cases[i].after);
+        bytes a = {0}, b = {0};
+        snprintf(name, sizeof(name), "nudge-plain-%zu", i);
+        CHECK(output_of(plain, name, ".svg", "--format svg", &a));
+        snprintf(name, sizeof(name), "nudge-moved-%zu", i);
+        CHECK(output_of(nudged, name, ".svg", "--format svg", &b));
+        double from[2], to[2];
+        CHECK(object_painted_at(&a, from) && object_painted_at(&b, to));
+        const double dx = to[0] - from[0] - 0.125, dy = to[1] - from[1] + 0.0625;
+        size_t moved = 0;
+        const bool glyphs = glyphs_moved(&a, &b, 0.125, -0.0625, &moved);
+        if (!(dx < 1e-6 && -dx < 1e-6 && dy < 1e-6 && -dy < 1e-6) || !glyphs ||
+            moved != captioned[i])
+        {
+            fprintf(stderr, "nudge %zu: from %.9f %.9f to %.9f %.9f, %zu glyphs moved\n", i,
+                    from[0], from[1], to[0], to[1], moved);
+            return false;
+        }
+        bytes_free(&a);
+        bytes_free(&b);
+    }
+    static const char *const refused[] = {
+        NUDGE_PAGE "A \\group(x: 1em, width: 0.2in, height: 0.2in){" NUDGE_IMAGE "} tail.}\n",
+    };
+    static const char *const says[] = {"out of range"};
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
+    {
+        char name[32];
+        snprintf(name, sizeof(name), "nudge-refused-%zu", i);
+        CHECK(compile_as(refused[i], name, ".pdf", "") != 0);
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/%s.err", work, name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        if (!find_in(message.data, message.length, says[i]))
+            fprintf(stderr, "%s: %.*s\n", name, (int)message.length, (const char *)message.data);
+        CHECK(find_in(message.data, message.length, says[i]) &&
+              find_in(message.data, message.length, ":1:"));
+        bytes_free(&message);
+    }
+#undef NUDGE_IMAGE
+#undef NUDGE_PAGE
+    puts("PASS x and y nudge an object in text, on its own lines and in a margin from where its "
+         "anchor places it, a figure's caption with its picture, every other glyph where it was");
+    return true;
+}
+
+/* Each graphic path of b is a's (byte-equal) or a's with every point of its outline moved exactly
+ * (dx, dy) inches, counted in `moved`. */
+static bool paths_moved(const bytes *a, const bytes *b, double dx, double dy, size_t *moved)
+{
+    const unsigned char *x = a->data, *y = b->data;
+    *moved = 0;
+    for (;;)
+    {
+        x = find_in(x, a->length - (size_t)(x - a->data), "<path data-graphic=");
+        y = find_in(y, b->length - (size_t)(y - b->data), "<path data-graphic=");
+        if (!x || !y)
+        {
+            return !x && !y;
+        }
+        const unsigned char *xd = find_in(x, a->length - (size_t)(x - a->data), " d=\"");
+        const unsigned char *yd = find_in(y, b->length - (size_t)(y - b->data), " d=\"");
+        const unsigned char *xe =
+            xd ? memchr(xd + 4, '"', a->length - (size_t)(xd + 4 - a->data)) : NULL;
+        const unsigned char *ye =
+            yd ? memchr(yd + 4, '"', b->length - (size_t)(yd + 4 - b->data)) : NULL;
+        if (!xe || !ye)
+        {
+            return false;
+        }
+        if (xe - xd != ye - yd || memcmp(xd, yd, (size_t)(xe - xd)))
+        {
+            /* Commands alike; numbers in (x, y) pairs, each moved by (dx, dy). */
+            const char *p = (const char *)xd + 4, *q = (const char *)yd + 4;
+            size_t k = 0;
+            while (p < (const char *)xe && q < (const char *)ye)
+            {
+                if (*p == ' ' || (*p >= 'A' && *p <= 'Z'))
+                {
+                    if (*p != *q)
+                    {
+                        return false;
+                    }
+                    ++p;
+                    ++q;
+                    continue;
+                }
+                char *pe, *qe;
+                const double u = strtod(p, &pe), v = strtod(q, &qe);
+                const double e = v - u - (k++ % 2 ? dy : dx);
+                if (pe == p || qe == q || e > 1e-6 || -e > 1e-6)
+                {
+                    return false;
+                }
+                p = pe;
+                q = qe;
+            }
+            if (p != (const char *)xe || q != (const char *)ye || k % 2)
+            {
+                return false;
+            }
+            ++*moved;
+        }
+        x = xe;
+        y = ye;
+    }
+}
+
+/* A table's `x` and `y` (LANGUAGE §5) move its fill, rules, cells' text, a picture in a cell
+ * and its caption by exactly that, the text before and after it where it was; a table breaking
+ * over two columns has its header row painted again at the second's top, moved alike. */
+#define NUDGE_TABLE_IMAGE "\\image(\"resources/gradient.png\")"
+
+static bool nudged_tables(void)
+{
+    /* `@` takes the nudge: a table's, or a figure's in a cell or a box. */
+    static const struct
+    {
+        const char *body;
+        size_t glyphs, paths;
+    } cases[] = {
+        {"\\table(@fill: (r: 200, g: 220, b: 240), row-rule: (width: 0.5pt, paint: black), "
+         "header-rows: 1){\\row{Aa | \\image(\"resources/gradient.png\", width: 0.2in)}\n\\row{Cc "
+         "| "
+         "Dd}\n\\caption{Tab cap.}}",
+         24, 2},
+        {"\\table(@header-rows: 1, row-rule: (width: 0.5pt, paint: black)){\\row{Head | Er}\n"
+         "\\row{1 | one}\n\\row{2 | two}\n\\row{3 | three}\n\\row{4 | four}\n\\row{5 | five}\n"
+         "\\row{6 | six}\n\\row{7 | seven}\n\\row{8 | eight}\n\\row{9 | nine}\n\\row{10 | "
+         "ten}\n\\row{11 | eleven}\n\\row{12 | twelve}}",
+         78, 12},
+        /* A captioned figure nudged in a cell and in a paragraph box: its caption moves, the
+         * table's row and the box stay where layout set them. */
+        {"\\table(fill: (r: 200, g: 220, b: 240), row-rule: (width: 0.5pt, paint: black)){\\row{"
+         "\\cell{\\figure(@align: start){\\group(width: 0.3in, height: 0.2in){" NUDGE_TABLE_IMAGE
+         "}\n\\caption{Cap.}}} | Bb}\n\\row{Cc | Dd}}",
+         14, 0},
+        {"\\block(fill: (r: 200, g: 220, b: 240)){Before.\n\n\\figure(@align: "
+         "start){\\group(width: "
+         "0.3in, height: 0.2in){" NUDGE_TABLE_IMAGE "}\n\\caption{Cap.}}}",
+         14, 0},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+    {
+        char plain[2048], nudged[2048], name[64];
+        const char *at = strchr(cases[i].body, '@');
+        snprintf(plain, sizeof(plain),
+                 "\\paginate(t, width: 5in, height: 4.5in, columns: %s, margin: "
+                 "1in){A.\n\n%.*s%s\n\nB.}\n",
+                 i == 1 ? "2" : "1", (int)(at - cases[i].body), cases[i].body, at + 1);
+        snprintf(nudged, sizeof(nudged),
+                 "\\paginate(t, width: 5in, height: 4.5in, columns: %s, margin: 1in){A.\n\n%.*sx: "
+                 "0.125in, y: -0.0625in, %s\n\nB.}\n",
+                 i == 1 ? "2" : "1", (int)(at - cases[i].body), cases[i].body, at + 1);
+        bytes a = {0}, b = {0};
+        snprintf(name, sizeof(name), "nudge-table-plain-%zu", i);
+        CHECK(output_of(plain, name, ".svg", "--format svg", &a));
+        snprintf(name, sizeof(name), "nudge-table-moved-%zu", i);
+        CHECK(output_of(nudged, name, ".svg", "--format svg", &b));
+        size_t glyphs = 0, paths = 0;
+        const bool glyphs_ok = glyphs_moved(&a, &b, 0.125, -0.0625, &glyphs);
+        const bool paths_ok = paths_moved(&a, &b, 0.125, -0.0625, &paths);
+        double from[2] = {0, 0}, to[2] = {0, 0};
+        const bool picture = object_painted_at(&a, from) && object_painted_at(&b, to);
+        const double dx = to[0] - from[0] - 0.125, dy = to[1] - from[1] + 0.0625;
+        if (!glyphs_ok || !paths_ok || (i != 1 && !picture) || (i != 1 && dx > 1e-6) ||
+            (i != 1 && -dx > 1e-6) || (i != 1 && dy > 1e-6) || (i != 1 && -dy > 1e-6) ||
+            glyphs != cases[i].glyphs || paths != cases[i].paths)
+        {
+            fprintf(stderr, "table nudge %zu: glyphs %d %zu, paths %d %zu, picture %d %g %g\n", i,
+                    glyphs_ok, glyphs, paths_ok, paths, picture, dx, dy);
+            return false;
+        }
+        if (i == 1)
+        {
+            /* The breaking table's header row stands twice: once more than without header rows,
+             * by its six glyphs. */
+            char none[2048];
+            snprintf(none, sizeof(none), "%.*s%s", (int)(at - cases[i].body), cases[i].body,
+                     at + 1 + strlen("header-rows: 1, "));
+            char whole[2300];
+            snprintf(
+                whole, sizeof(whole),
+                "\\paginate(t, width: 5in, height: 4in, columns: 2, margin: 1in){A.\n\n%s\n\nB.}\n",
+                none);
+            bytes c = {0};
+            CHECK(output_of(whole, "nudge-table-unheaded", ".svg", "--format svg", &c));
+            size_t with = 0, without = 0;
+            for (const unsigned char *u = a.data;
+                 (u = find_in(u, a.length - (size_t)(u - a.data), "<use href=\"#g")); ++u)
+            {
+                ++with;
+            }
+            for (const unsigned char *u = c.data;
+                 (u = find_in(u, c.length - (size_t)(u - c.data), "<use href=\"#g")); ++u)
+            {
+                ++without;
+            }
+            if (with != without + 6)
+            {
+                fprintf(stderr, "table nudge: %zu glyphs with a header row, %zu without\n", with,
+                        without);
+                return false;
+            }
+            bytes_free(&c);
+        }
+        bytes_free(&a);
+        bytes_free(&b);
+    }
+    puts("PASS x and y nudge a table: its fill, rules, cells' text and pictures and caption move "
+         "exactly, its header row painted again after a column break moved alike; a captioned "
+         "figure's nudge in a cell or a paragraph box moves no row and no box; every other glyph "
+         "where it was");
+    return true;
+}
+
+/* The three 0.1in images of a turned cell's repeats, each on the page through the turn its scope
+ * writes: its corner, and the scope's linear part (a, b, c, d of its matrix). */
+static bool turned_images(const bytes *svg, double place[3][2], double turn[3][4])
+{
+    const unsigned char *at = svg->data;
+    for (size_t k = 0; k < 3; ++k)
+    {
+        at = find_in(at, svg->length - (size_t)(at - svg->data),
+                     "height=\"0.100000000\" style=\"image-orientation");
+        CHECK(at != NULL);
+        const unsigned char *opened = at;
+        while (opened > svg->data && memcmp(opened, "<image ", 7))
+        {
+            --opened;
+        }
+        const unsigned char *scope = opened;
+        while (scope > svg->data && memcmp(scope, "<g data-scope=\"1\" transform=", 28))
+        {
+            --scope;
+        }
+        double x = 0, y = 0, m[6] = {0};
+        CHECK(sscanf((const char *)opened, "<image x=\"%lf\" y=\"%lf\"", &x, &y) == 2);
+        CHECK(sscanf((const char *)scope,
+                     "<g data-scope=\"1\" transform=\"matrix(%lf %lf %lf %lf %lf %lf)\"", &m[0],
+                     &m[1], &m[2], &m[3], &m[4], &m[5]) == 6);
+        place[k][0] = m[0] * x + m[2] * y + m[4];
+        place[k][1] = m[1] * x + m[3] * y + m[5];
+        memcpy(turn[k], m, sizeof(turn[k]));
+        ++at;
+    }
+    return true;
+}
+
+/* The three 0.2in images of a header row's repeats, each its painted corner. */
+static bool header_images(const bytes *svg, double place[3][2])
+{
+    const unsigned char *at = svg->data;
+    for (size_t k = 0; k < 3; ++k)
+    {
+        at = find_in(at, svg->length - (size_t)(at - svg->data),
+                     "height=\"0.200000000\" style=\"image-orientation");
+        CHECK(at != NULL);
+        const unsigned char *opened = at;
+        while (opened > svg->data && memcmp(opened, "<image ", 7))
+        {
+            --opened;
+        }
+        CHECK(sscanf((const char *)opened, "<image x=\"%lf\" y=\"%lf\"", &place[k][0],
+                     &place[k][1]) == 2);
+        ++at;
+    }
+    return true;
+}
+
+static bool objects_in_any_text(void)
+{
+#define PICTURE "\\group(width:0.5in,height:0.5in,fit:stretch){\\image(\"resources/gradient.png\")}"
+
+    static const struct
+    {
+        const char *name, *source;
+    } sites[] = {
+        {"object-heading",
+         "\\paginate(t,width:5in,height:4in,margin:0.5in){\\contents(\\heading)\n\n"
+         "\\heading(h){A " PICTURE " B}\n\nSee \\ref(h, show: title).}\n"},
+        {"object-caption", "\\paginate(t,width:5in,height:4in,margin:0.5in){\\figure{" PICTURE
+                           "\n\\caption{A " PICTURE " B}}}\n"},
+        {"object-table-caption",
+         "\\paginate(t,width:5in,height:4in,margin:0.5in){\\table{\\caption{A " PICTURE
+         " B}\n\\row{a | b}}}\n"},
+        {"object-footnote",
+         "\\paginate(t,width:5in,height:4in,margin:0.5in){A\\footnote{B " PICTURE " C}.}\n"},
+        {"object-endnote", "\\paginate(t,width:5in,height:4in,margin:0.5in){A\\endnote{B " PICTURE
+                           " C}.\n\n\\endnotes}\n"},
+    };
+
+#undef PICTURE
+    static const size_t images[] = {1, 2, 1, 1, 1};
+    for (size_t i = 0; i < sizeof(sites) / sizeof(*sites); ++i)
+    {
+        bytes svg = {0};
+        CHECK(output_of(sites[i].source, sites[i].name, ".svg", "--format svg", &svg));
+        /* A figure's own picture stands on its own lines: only the caption's is in a line. */
+        const size_t n = count(&svg, "<image ");
+        CHECK(n == images[i]);
+        if (i != 1)
+        {
+            CHECK(images_on_baselines(&svg) == n);
+        }
+        bytes_free(&svg);
+    }
+    /* A table's header and footer rows repeat after each break with their objects: in each of
+     * three columns one image in the header and one in the footer, each on its line's baseline
+     * (the second page of a longer table alike, in PDF). */
+    {
+        char table[8192];
+        size_t n = (size_t)snprintf(
+            table, sizeof(table),
+            "\\paginate(t,width:7in,height:4in,margin:0.5in,columns:3,gutter:0in){\\table(header-"
+            "rows:1,"
+            "footer-rows:1){\\row{Head \\group(width:0.2in,height:0.2in,fit:stretch){\\image(\""
+            "resources/gradient.png\")} | Two}\n");
+        for (size_t r = 0; r < 24; ++r)
+        {
+            n += (size_t)snprintf(table + n, sizeof(table) - n, "\\row{r%zu | v%zu}\n", r, r);
+        }
+        snprintf(table + n, sizeof(table) - n,
+                 "\\row{Foot \\group(width:0.1in,height:0.1in,fit:stretch){\\image(\"resources/"
+                 "gradient.png\")} | z}}}\n");
+        bytes svg = {0};
+        CHECK(output_of(table, "object-repeated-rows", ".svg", "--format svg", &svg));
+        CHECK(count(&svg, "<image ") == 6 && images_on_baselines(&svg) == 6);
+        CHECK(count(&svg, "height=\"0.200000000\" style=\"image-orientation") == 3 &&
+              count(&svg, "height=\"0.100000000\" style=\"image-orientation") == 3);
+        bytes_free(&svg);
+        /* A turned footer cell's picture turns with its text in each repeat: three, one per
+         * column, the same place in each column. */
+        char *footer = strstr(table, "\\row{Foot ");
+        CHECK(footer != NULL);
+        snprintf(footer, sizeof(table) - (size_t)(footer - table),
+                 "\\row{\\cell(rotation: 90deg){F \\group(width:0.1in,height:0.1in,fit:stretch){"
+                 "\\image(\"resources/gradient.png\")}} | z}}}\n");
+        CHECK(output_of(table, "object-repeated-turned", ".svg", "--format svg", &svg));
+        CHECK(count(&svg, "height=\"0.100000000\" style=\"image-orientation") == 3);
+        /* Each on the page: its corner through the turn its scope writes. */
+        double place[3][2] = {{0}}, turn[3][4] = {{0}};
+        CHECK(turned_images(&svg, place, turn));
+        /* One column's pitch apart (2in), on the 4in page; the two repeats, in full columns, at
+         * one height, the last column's own row higher. */
+        for (size_t k = 0; k < 2; ++k)
+        {
+            const double step = place[k + 1][0] - place[k][0] - 2.0;
+            CHECK(step < 1e-6 && -step < 1e-6);
+        }
+        const double level = place[0][1] - place[1][1];
+        CHECK(level < 1e-6 && -level < 1e-6 && place[2][1] < place[1][1]);
+        for (size_t k = 0; k < 3; ++k)
+        {
+            CHECK(place[k][1] > 0 && place[k][1] < 4);
+        }
+        bytes_free(&svg);
+        /* Nudged (LANGUAGE §5): the turned cell's picture moved by its nudge turned with it,
+         * in each repeat, the header's picture by its nudge in each, and every glyph in place. */
+        bytes plain = {0}, moved = {0};
+        CHECK(output_of(table, "object-repeated-plain", ".svg", "--format svg", &plain));
+        static const char head_nudge[] = "x:0.03in,y:-0.02in,",
+                          foot_nudge[] = "x:0.05in,y:0.025in,";
+        char *head = strstr(table, "Head \\group(");
+        CHECK(head != NULL && strlen(table) + 2 * sizeof(head_nudge) < sizeof(table));
+        head += strlen("Head \\group(");
+        memmove(head + strlen(head_nudge), head, strlen(head) + 1);
+        memcpy(head, head_nudge, strlen(head_nudge));
+        footer = strstr(table, "F \\group(");
+        CHECK(footer != NULL);
+        footer += strlen("F \\group(");
+        memmove(footer + strlen(foot_nudge), footer, strlen(footer) + 1);
+        memcpy(footer, foot_nudge, strlen(foot_nudge));
+        CHECK(output_of(table, "object-repeated-nudged", ".svg", "--format svg", &moved));
+        double nudged[3][2] = {{0}}, nudged_turn[3][4] = {{0}};
+        CHECK(turned_images(&moved, nudged, nudged_turn));
+        for (size_t k = 0; k < 3; ++k)
+        {
+            const double dx = nudged[k][0] - place[k][0] - (turn[k][0] * 0.05 + turn[k][2] * 0.025),
+                         dy = nudged[k][1] - place[k][1] - (turn[k][1] * 0.05 + turn[k][3] * 0.025);
+            CHECK(dx < 1e-6 && -dx < 1e-6 && dy < 1e-6 && -dy < 1e-6);
+        }
+        double was[3][2], now[3][2];
+        CHECK(header_images(&plain, was) && header_images(&moved, now));
+        for (size_t k = 0; k < 3; ++k)
+        {
+            const double dx = now[k][0] - was[k][0] - 0.03, dy = now[k][1] - was[k][1] + 0.02;
+            CHECK(dx < 1e-6 && -dx < 1e-6 && dy < 1e-6 && -dy < 1e-6);
+        }
+        CHECK(same_glyphs(&plain, &moved));
+        bytes_free(&plain);
+        bytes_free(&moved);
+    }
+    /* The heading's title, in its contents entry and its reference, holds its words alone. */
+    bytes pdf = {0};
+    CHECK(output_of(sites[0].source, sites[0].name, ".pdf", "", &pdf));
+    CHECK(count(&pdf, "/S /Figure") == 0);
+    bytes_free(&pdf);
+    puts("PASS an object in its line stands in a heading, a caption, a table's caption and a note "
+         "as in a paragraph, its bottom on its line's baseline at its own cluster");
+    return true;
+}
+
+/* How many glyphs a PDF's pages show: the two-byte codes of their TJ arrays' strings. */
+static size_t shown_codes(const bytes *pdf)
+{
+    size_t n = 0;
+    for (size_t p = 0; p < count(pdf, "/Type /Page "); ++p)
+    {
+        const unsigned char *page;
+        size_t page_length;
+        if (!pdf_page_stream(pdf, p, &page, &page_length))
+        {
+            return 0;
+        }
+        bool array = false, string = false;
+        for (size_t k = 0; k < page_length; ++k)
+        {
+            array = page[k] == '[' ? true : page[k] == ']' ? false : array;
+            string = page[k] == '<' ? array : page[k] == '>' ? false : string;
+            n += string && page[k] != '<';
+        }
+    }
+    return n / 4;
+}
+
+/* An object in its line with alternative text (LANGUAGE §5) is a Figure read among its
+ * paragraph's text, with its own /Alt and a Layout /BBox where it paints, its picture and its
+ * U+FFFC its marked content: a group, a bare image, an artwork's use, one in a link (the Link's
+ * child), a margin note's picture, one a Lua command made and one on the next page. With none, or
+ * an empty one, it is its paragraph's content, as before. */
+static bool objects_in_text_tagged(void)
+{
+#define IN_TEXT_TAGGED(a, b, c, d, e, f, g) \
+    "\\artwork(mark){\\rectangle(width:2mm,height:2mm,fill:black)}\n" \
+    "\\style(turn,break-before:page)\n" \
+    "\\command(made){ return doc.group{width = 3 * mm, height = 3 * mm" f \
+    ", body = doc.place{'mark'}} }\n" \
+    "\\paginate(t,width:5in,height:4in,margin:0.5in){Words \\mark before, then \\mark" a \
+    " after, a \\group(width:3mm,height:3mm" b \
+    "){\\mark} and \\image(\"resources/gradient.png\"" c \
+    ") and \\link(\"https://example.org\"){in \\group(width:2mm,height:2mm" d \
+    "){\\mark} link} and \\group(width:3mm,height:3mm,alt:\"\"){\\mark}, a note " \
+    "\\figure(anchor:outside){\\group(width:3mm,height:3mm" e "){\\mark}} here, \\made.\n\n" \
+    "\\block(turn){On the next page \\group(width:3mm,height:3mm" g "){\\mark} too.}}\n"
+    static const char named[] =
+        IN_TEXT_TAGGED("(alt:\"M\")", ",alt:\"Can\"", ",alt:\"Grad\"", ",alt:\"Linked\"",
+                       ",alt:\"Margin\"", ", alt = 'Made'", ",alt:\"Later\"");
+    static const char unnamed[] = IN_TEXT_TAGGED("", "", "", "", "", "", "");
+#undef IN_TEXT_TAGGED
+    bytes pdf = {0}, plain = {0};
+    CHECK(output_of(named, "in-text-tagged", ".pdf", "--evaluate", &pdf));
+    CHECK(output_of(unnamed, "in-text-untagged", ".pdf", "--evaluate", &plain));
+    CHECK(count(&pdf, "/S /Figure") == 7 && count(&plain, "/S /Figure") == 0);
+    /* Each its picture's paint and its U+FFFC in the text, on the second page too. */
+    CHECK(count(&pdf, "/Figure << /MCID") == 14 && count(&plain, "/Figure << /MCID") == 0);
+    CHECK(count(&pdf, "/O /Layout /BBox") == 7 && count(&pdf, "/Type /Page ") == 2);
+    static const char *const alts[] = {"M", "Can", "Grad", "Linked", "Margin", "Made", "Later"};
+    for (size_t i = 0; i < sizeof(alts) / sizeof(alts[0]); ++i)
+    {
+        char hex[64] = "/Alt <FEFF";
+        for (const char *c = alts[i]; *c; ++c)
+        {
+            snprintf(hex + strlen(hex), sizeof(hex) - strlen(hex), "00%02X", (unsigned)*c);
+        }
+        strcat(hex, ">");
+        const unsigned char *at = find_in(pdf.data, pdf.length, hex);
+        CHECK(at && count(&pdf, hex) == 1);
+        /* Read where it stands: inside its paragraph, or the link it is written in. */
+        const unsigned char *element = at;
+        while (element > pdf.data && memcmp(element, "/S /Figure /P ", 14))
+        {
+            --element;
+        }
+        unsigned parent = 0;
+        CHECK(sscanf((const char *)element, "/S /Figure /P %u 0 R", &parent) == 1);
+        char object[32];
+        snprintf(object, sizeof(object), "\n%u 0 obj\n", parent);
+        const unsigned char *owner = find_in(pdf.data, pdf.length, object);
+        CHECK(owner);
+        const char *role = i == 3 ? "/S /Link " : "/S /P ";
+        const unsigned char *s_at = find_in(owner, pdf.length - (size_t)(owner - pdf.data), "/S /");
+        CHECK(s_at && !memcmp(s_at, role, strlen(role)));
+    }
+    /* The same words in the text, the same paint. */
+    CHECK(count(&pdf, "/S /P ") == count(&plain, "/S /P ") &&
+          shown_codes(&pdf) == shown_codes(&plain));
+    bytes_free(&pdf);
+    bytes_free(&plain);
+    puts(
+        "PASS an object in its line with alternative text is a Figure among its paragraph's or "
+        "link's text, its picture and its U+FFFC marked, boxed where it paints; a group, an image, "
+        "an artwork's use, a margin note and Lua's alike; with none, its paragraph's content");
+    return true;
+}
+
+/* A figure's picture written directly (LANGUAGE §5, §8): a bare image at its file's size or
  * scaled in proportion by one length, a use of an artwork at its natural size with its own `alt`;
  * a caption written first read before the picture in tagged PDF; an object anchored in text a
  * Figure with its own alternative text, decoration without; a use elsewhere in text refused, and
@@ -2829,7 +4113,8 @@ static bool figure_pictures(void)
         CHECK(painted && sscanf((const char *)painted,
                                 "<image x=\"%lf\" y=\"%lf\" width=\"%lf\" height=\"%lf\"", &x, &y,
                                 &w, &h) == 4);
-        CHECK(x > 0.499 && x < 0.501);
+        const double centred = 0.5 + (4 - boxes[i][0]) / 2; /* In its 4in column. */
+        CHECK(x > centred - 0.001 && x < centred + 0.001);
         CHECK(w > boxes[i][0] - 0.001 && w < boxes[i][0] + 0.001);
         CHECK(h > boxes[i][1] - 0.001 && h < boxes[i][1] + 0.001);
         at = painted + 1;
@@ -2862,12 +4147,11 @@ static bool figure_pictures(void)
     } refused[] = {
         {"\\artwork(m){\\rectangle(width:1in,height:1in,fill:black)}\n"
          "\\paginate(t){A \\m(anchor:above) B.}\n",
-         "an artwork's use written in text is placed in its line only yet"},
-        {"\\paginate(t){\\figure{\\nosuch}}\n", "unknown command \\nosuch"},
+         "object anchored off its line stands alone"},
         {"\\paginate(t){\\figure{\\image(\"resources/gradient.png\",width:1in,height:1in)}}\n",
-         "an image takes width or height, not both"},
+         "takes width or height to scale it, not both"},
         {"\\artwork(m){\\rectangle(width:1in,height:1in,fill:black)}\n"
-         "\\paginate(t){\\figure{\\m(width:1in)}}\n",
+         "\\paginate(t){\\figure{\\m(width:1in,fit:contain)}}\n",
          "no option of this name"},
     };
 
@@ -2885,8 +4169,22 @@ static bool figure_pictures(void)
         CHECK(find_in(message.data, message.length, refused[i].message));
         bytes_free(&message);
     }
+    /* A call to no command stands in as its bytes, which a figure's picture cannot be: the figure
+     * stands in for it, the problem listed at the call. */
+    static const char unknown[] = "\\paginate(t){Before.\n\n\\figure{\\nosuch}\n\nAfter.}\n";
+    CHECK(compile_as(unknown, "picture-unknown", ".pdf", "") == 3);
+    {
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/picture-unknown.err", work);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        CHECK(find_in(message.data, message.length, ":3:9: no command has this name"));
+        bytes_free(&message);
+    }
+    CHECK(compile_as(unknown, "picture-unknown-allowed", ".pdf", "--allow-problems") == 0);
     puts("PASS figure pictures: a bare image and an artwork's use as the picture, captions read "
-         "as written, anchored objects tagged by their alt");
+         "as written, anchored objects tagged by their alt; a call to no command as the picture "
+         "stands in with its figure");
     return true;
 }
 
@@ -2900,7 +4198,7 @@ static bool glyph_baseline(const bytes *svg, const unsigned char *from, double *
                         &d, &e, y) == 6;
 }
 
-/* Objects at their column's top or bottom (LANGUAGE_12 §5): a figure anchored `top` stands at its
+/* Objects at their column's top or bottom (LANGUAGE §5): a figure anchored `top` stands at its
  * column's top with its caption, the text written before it below them; one anchored `bottom` at
  * its foot, the text after it moving up; two at the top stack in order; one that does not fit
  * where its anchor line falls goes on with that line to the next column, leaving the column short;
@@ -2925,7 +4223,7 @@ static bool anchored_edges(void)
         CHECK(painted && sscanf((const char *)painted, "<image x=\"%lf\" y=\"%lf\"", &x, &y) == 2);
         if (y < 0.499 || y > 0.501)
             fprintf(stderr, "edge-top: picture at %f\n", y);
-        CHECK(x > 0.499 && x < 0.501 && y > 0.499 && y < 0.501);
+        CHECK(x > 1.999 && x < 2.001 && y > 0.499 && y < 0.501); /* Centred in its column. */
         /* The first text painted is "Words before.", now below the picture and its caption. */
         CHECK(glyph_baseline(&svg, svg.data, &before) && before > 1.6);
         CHECK(find_in(svg.data, svg.length, "data-figure"));
@@ -3036,26 +4334,29 @@ static bool anchored_edges(void)
         bytes_free(&boxes);
     }
     static const char *const refused[] = {
-        /* Taller than its column: no column holds it with its anchor line. */
+        /* Taller than its column: no column holds it with its anchor line, a problem (3091). */
         EDGE_PAGE "A.\n\n\\group(width:1in,height:3.5in,anchor:top){\\image(\"resources/"
                   "gradient.png\")}\n\nB.}\n",
-        /* Not yet: beside footnotes, in columns that balance, in a list item, inside a line, on a
-         * table. */
+        /* Beside footnotes, in columns that balance, in a footnote, in a table's cell, inside a
+         * line, on a table. */
         EDGE_PAGE "A\\footnote{N}.\n\n" EDGE_GROUP(",anchor:top") "\n\nB.}\n",
         "\\paginate(t,width:5in,height:4in,margin:0.5in,columns:2,column-balance:true){A."
         "\n\n" EDGE_GROUP(",anchor:top") "\n\nB.}\n",
-        EDGE_PAGE "\\list{\\item{A.\n\n" EDGE_GROUP(",anchor:bottom") "\n\nB.}}}\n",
+        EDGE_PAGE "A\\footnote{N.\n\n" EDGE_GROUP(",anchor:bottom") "\n\nM.}.}\n",
+        EDGE_PAGE "\\table{\\row{\\cell{A.\n\n" EDGE_GROUP(",anchor:top") "\n\nB.} | c}}}\n",
         EDGE_PAGE "A " EDGE_GROUP(",anchor:top") " B.}\n",
         EDGE_PAGE "\\table(anchor:top){\\row{a | b}}}\n",
-        "\\style(boxed,fill:(r:230,g:230,b:250),inset:6pt)\n" EDGE_PAGE
-        "\\block(boxed){A.\n\n" EDGE_GROUP(",anchor:top") "\n\nB.}}\n",
         EDGE_PAGE "\\table(header-rows:1){\\row{a | b}\n\\row{c | d}}\n\n" EDGE_GROUP(
             ",anchor:top") "\n\nB.}\n",
     };
-    static const char *const says[] = {"overset",        "plain columns",
-                                       "plain columns",  "not placed from a list",
-                                       "not valid here", "this anchor is not placed yet",
-                                       "paragraph box",  "plain columns"};
+    static const char *const says[] = {"fits at the top of no column",
+                                       "plain columns",
+                                       "plain columns",
+                                       "is placed from no footnote",
+                                       "written in a table's cell is not implemented",
+                                       "an object anchored off its line stands alone on its lines",
+                                       "this anchor does not place this object",
+                                       "plain columns"};
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
     {
         char name[32];
@@ -3078,7 +4379,7 @@ static bool anchored_edges(void)
     return true;
 }
 
-/* Margin notes (LANGUAGE_12 §5): an object anchored `outside` or `inside` stands in the page
+/* Margin notes (LANGUAGE §5): an object anchored `outside` or `inside` stands in the page
  * margin, one gutter (4mm) from the text, its top at its anchor line's top, and moves no text;
  * without a binding outside is the right margin and inside the left, with one the side follows
  * the page; notes in one margin stack a gutter apart; one leaving its page or margin, one written
@@ -3166,7 +4467,7 @@ static bool anchored_margins(void)
     }
     static const char *const refused[] = {
         /* Taller than the page allows below its anchor line; wider than its margin; written last;
-         * with a caption; with `align`; in a list. */
+         * with a caption; with `align`. */
         MARGIN_PAGE "A.\n\n\\group(width:0.5in,height:3in,anchor:outside){\\image(\"resources/"
                     "gradient.png\")}\n\nB.}\n",
         MARGIN_PAGE "A.\n\n\\group(width:1in,height:0.5in,anchor:inside){\\image(\"resources/"
@@ -3174,11 +4475,10 @@ static bool anchored_margins(void)
         MARGIN_PAGE "A.\n\n" MARGIN_NOTE(",anchor:outside") "}\n",
         MARGIN_PAGE "A.\n\n\\figure(anchor:outside){" MARGIN_NOTE("") "\n\\caption{C.}}\n\nB.}\n",
         MARGIN_PAGE "A.\n\n" MARGIN_NOTE(",anchor:outside,align:end") "\n\nB.}\n",
-        MARGIN_PAGE "\\list{\\item{A.\n\n" MARGIN_NOTE(",anchor:outside") "\n\nB.}}}\n",
     };
-    static const char *const says[] = {"a margin note stands",     "a margin note stands",
-                                       "a margin note stands",     "has no caption yet",
-                                       "does not take this value", "not placed from a list"};
+    static const char *const says[] = {"a margin note stands", "a margin note stands",
+                                       "a margin note stands", "has no caption",
+                                       "does not take this value"};
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
     {
         char name[32];
@@ -3200,9 +4500,2073 @@ static bool anchored_margins(void)
     return true;
 }
 
-/* Spanning objects (LANGUAGE_12 §5): `span: all` or a number of columns sets a figure, with its
+static double apart_by(double a, double b)
+{
+    return a > b ? a - b : b - a;
+}
+
+/* The first `<image` of an SVG output: its x and y in inches. */
+static bool first_image(const char *source, const char *name, double *x, double *y)
+{
+    bytes svg = {0};
+    CHECK(output_of(source, name, ".svg", "--format svg", &svg));
+    const unsigned char *painted = find_in(svg.data, svg.length, "<image ");
+    const bool read =
+        painted && sscanf((const char *)painted, "<image x=\"%lf\" y=\"%lf\"", x, y) == 2;
+    bytes_free(&svg);
+    return read;
+}
+
+/* An object at its column's top or bottom, or in a page margin, is placed from any text it is
+ * written in (LANGUAGE "Where blocks stand"): a list item's, a paragraph box's, a note's, a
+ * cell's. An item opening with one has its marker on its first line of text; a paragraph box
+ * paints around the text that stays in it, not around the object at the column's edge. */
+static bool edges_where_blocks_stand(void)
+{
+#define EDGE_PAGE "\\paginate(t,width:5in,height:4in,margin:0.5in){"
+#define EDGE_GROUP(options) \
+    "\\group(width:1in,height:1in,fit:stretch,alt:\"A\"" options \
+    "){\\image(\"resources/gradient.png\")}"
+#define MARGIN_PAGE "\\paginate(t,width:5in,height:4in,margin:0.75in){"
+#define MARGIN_NOTE(options) \
+    "\\group(width:0.5in,height:0.5in,fit:stretch,alt:\"A\"" options \
+    "){\\image(\"resources/gradient.png\")}"
+    double x = 0, y = 0;
+    /* An item opening with an object at the column's top: the object there, the item's marker
+     * and first line together below it. */
+    static const char opening[] = EDGE_PAGE "Before.\n\n\\list(kind:numbered){\\item{" EDGE_GROUP(
+        ",anchor:top") "\n\nFirst.}\n\\item{Second.}}}\n";
+    bytes pdf = {0};
+    CHECK(output_of(opening, "edge-item-top", ".pdf", "", &pdf));
+    bytes_free(&pdf);
+    CHECK(first_image(opening, "edge-item-top-image", &x, &y) && apart_by(y, 0.5) < 1e-6);
+    bytes boxes = {0};
+    CHECK(pdftotext_read("-bbox", "edge-item-top", &boxes));
+    word_box marker, first, before;
+    CHECK(word_at(&boxes, "1.", &marker) && word_at(&boxes, "First.", &first) &&
+          word_at(&boxes, "Before.", &before));
+    CHECK(apart_by(marker.top, first.top) < 0.01 && before.top > 108 && first.top > before.top);
+    bytes_free(&boxes);
+    /* An item's object at the column's foot, written after its text. */
+    CHECK(first_image(EDGE_PAGE "\\list{\\item{A.\n\n" EDGE_GROUP(",anchor:bottom") "\n\nB.}}}\n",
+                      "edge-item-bottom", &x, &y));
+    CHECK(apart_by(y, 2.5) < 1e-6);
+    /* A paragraph box with an object at the column's top paints below the object. */
+    {
+        static const char boxed[] = "\\style(boxed,fill:(r:230,g:230,b:250),inset:6pt)\n" EDGE_PAGE
+                                    "\\block(boxed){A.\n\n" EDGE_GROUP(",anchor:top") "\n\nB.}}\n";
+        bytes svg = {0};
+        CHECK(output_of(boxed, "edge-box-top", ".svg", "--format svg", &svg));
+        const unsigned char *box = find_in(svg.data, svg.length, " 230 230 250\" d=\"M ");
+        double left = 0, top = 0;
+        CHECK(box && sscanf((const char *)box, " 230 230 250\" d=\"M %lf %lf", &left, &top) == 2);
+        CHECK(apart_by(left, 0.5) < 1e-6 && top > 1.5);
+        bytes_free(&svg);
+        CHECK(first_image(boxed, "edge-box-top-image", &x, &y) && apart_by(y, 0.5) < 1e-6);
+    }
+    /* Margin notes from an item's own lines, a note's text and a cell's, each in the right
+     * margin. */
+    static const char *const margins[] = {
+        MARGIN_PAGE "\\list{\\item{A.\n\n" MARGIN_NOTE(",anchor:outside") "\n\nB.}}}\n",
+        MARGIN_PAGE "A\\footnote{N" MARGIN_NOTE(",anchor:outside") " here.}.}\n",
+        MARGIN_PAGE "\\table{\\row{A" MARGIN_NOTE(",anchor:outside") " cell | c}}}\n",
+    };
+    for (size_t i = 0; i < sizeof(margins) / sizeof(margins[0]); ++i)
+    {
+        char name[32];
+        snprintf(name, sizeof(name), "margin-site-%zu", i);
+        CHECK(first_image(margins[i], name, &x, &y));
+        if (x < 4.25)
+            fprintf(stderr, "%s: x %f\n", name, x);
+        CHECK(x > 4.25);
+    }
+#undef EDGE_PAGE
+#undef EDGE_GROUP
+#undef MARGIN_PAGE
+#undef MARGIN_NOTE
+    puts("PASS objects at a column's edge and margin notes from items, boxes, notes and cells");
+    return true;
+}
+
+/* The first `<image` painted from `from` on: its x and y in inches. */
+static const unsigned char *image_at(const bytes *svg, const unsigned char *from, double *x,
+                                     double *y)
+{
+    const unsigned char *at = find_in(from, svg->length - (size_t)(from - svg->data), "<image ");
+    return at && sscanf((const char *)at, "<image x=\"%lf\" y=\"%lf\"", x, y) == 2 ? at : NULL;
+}
+
+/* Every glyph of `a` painted where `b` paints it, in order, `b` drawing `extra` more: an object's
+ * cluster in its line holds a space's glyph that advances nothing, painted where it stands (and
+ * so where the glyph after it is: the scan takes the first of two at one place as the extra). */
+static bool same_glyph_places(const bytes *a, const bytes *b, size_t extra)
+{
+    const unsigned char *x = a->data, *y = b->data;
+    size_t n = 0, skipped = 0;
+    for (;;)
+    {
+        x = find_in(x, a->length - (size_t)(x - a->data), "<use href=\"#g");
+        y = find_in(y, b->length - (size_t)(y - b->data), "<use href=\"#g");
+        if (!x || !y)
+        {
+            return !x && !y && n && skipped == extra;
+        }
+        const unsigned char *xt = find_in(x, a->length - (size_t)(x - a->data), "transform=");
+        const unsigned char *yt = find_in(y, b->length - (size_t)(y - b->data), "transform=");
+        const unsigned char *xe = xt ? memchr(xt, '>', a->length - (size_t)(xt - a->data)) : NULL;
+        const unsigned char *ye = yt ? memchr(yt, '>', b->length - (size_t)(yt - b->data)) : NULL;
+        if (!xe || !ye)
+        {
+            return false;
+        }
+        /* Its place to a millionth of an inch: SVG prints each in inches to nine places, from
+         * runs the object splits. */
+        double p[6], q[6];
+        if (sscanf((const char *)xt, "transform=\"matrix(%lf %lf %lf %lf %lf %lf", &p[0], &p[1],
+                   &p[2], &p[3], &p[4], &p[5]) != 6 ||
+            sscanf((const char *)yt, "transform=\"matrix(%lf %lf %lf %lf %lf %lf", &q[0], &q[1],
+                   &q[2], &q[3], &q[4], &q[5]) != 6)
+        {
+            return false;
+        }
+        bool same = true;
+        for (size_t k = 0; k < 6; ++k)
+        {
+            same &= p[k] - q[k] < 0.000001 && q[k] - p[k] < 0.000001;
+        }
+        if (!same)
+        {
+            if (++skipped > extra)
+            {
+                return false;
+            }
+            y = ye;
+            continue;
+        }
+        x = xe;
+        y = ye;
+        ++n;
+    }
+}
+
+/* A margin note written in a line of text (LANGUAGE §5) stands beside that line, its top at
+ * the line's, as one on lines of its own stands beside the line after it; it moves no text (every
+ * glyph where it is with no note, its line's breaks too), two in one line stack a gutter apart, one
+ * in a line on a left page of a bound document goes to that page's outside, the left margin, and
+ * one that cannot stand there is refused at the note. */
+static bool margin_notes_in_lines(void)
+{
+#define LINE_PAGE "\\paginate(t,width:5in,height:4in,margin:0.75in){"
+#define LINE_NOTE \
+    "\\group(width:0.5in,height:0.25in,fit:stretch,anchor:outside){\\image(\"resources/" \
+    "gradient.png\")}"
+    bytes plain = {0}, own = {0}, first = {0}, third = {0};
+    CHECK(output_of(LINE_PAGE "Words before.\n\nOne\\newline{}Two\\newline{}Three more.}\n",
+                    "line-note-none", ".svg", "--format svg", &plain));
+    /* Beside the line after it, on lines of its own; beside its own line, the same line. */
+    CHECK(output_of(LINE_PAGE "Words before.\n\n" LINE_NOTE
+                              "\n\nOne\\newline{}Two\\newline{}Three more.}\n",
+                    "line-note-own", ".svg", "--format svg", &own));
+    CHECK(output_of(LINE_PAGE "Words before.\n\nOne" LINE_NOTE
+                              "\\newline{}Two\\newline{}Three more.}\n",
+                    "line-note-first", ".svg", "--format svg", &first));
+    CHECK(output_of(LINE_PAGE "Words before.\n\nOne\\newline{}Two\\newline{}Three" LINE_NOTE
+                              " more.}\n",
+                    "line-note-third", ".svg", "--format svg", &third));
+    double x0, y0, x1, y1, x3, y3;
+    CHECK(image_at(&own, own.data, &x0, &y0) && image_at(&first, first.data, &x1, &y1) &&
+          image_at(&third, third.data, &x3, &y3));
+    CHECK(x0 > 4.25 && x1 > x0 - 0.000001 && x1 < x0 + 0.000001 && y1 > y0 - 0.000001 &&
+          y1 < y0 + 0.000001 && x3 > x0 - 0.000001 && x3 < x0 + 0.000001);
+    CHECK(same_glyph_places(&plain, &first, 1) && same_glyph_places(&plain, &third, 1) &&
+          same_glyph_places(&plain, &own, 0));
+    /* A captionless figure written there stands there as the group does. */
+    {
+        bytes figure = {0};
+        CHECK(output_of(LINE_PAGE
+                        "Words before.\n\nOne\\figure(anchor:outside){"
+                        "\\group(width:0.5in,height:0.25in,fit:stretch){\\image(\"resources/"
+                        "gradient.png\")}}\\newline{}Two\\newline{}Three more.}\n",
+                        "line-note-figure", ".svg", "--format svg", &figure));
+        double xf, yf;
+        CHECK(image_at(&figure, figure.data, &xf, &yf) && xf > x1 - 0.000001 &&
+              xf < x1 + 0.000001 && yf > y1 - 0.000001 && yf < y1 + 0.000001 &&
+              same_glyph_places(&plain, &figure, 1));
+        bytes_free(&figure);
+    }
+    /* Two lines below the first: the third line's baseline less the first's. */
+    double baselines[16];
+    size_t lines = 0;
+    for (const unsigned char *g = plain.data; lines < 16;)
+    {
+        double y;
+        if (!glyph_baseline(&plain, g, &y))
+        {
+            break;
+        }
+        if (!lines || y > baselines[lines - 1] + 0.000001)
+        {
+            baselines[lines++] = y;
+        }
+        g = find_in(g, plain.length - (size_t)(g - plain.data), "transform=\"matrix(") + 1;
+    }
+    CHECK(lines == 4); /* Words before; One; Two; Three more. */
+    const double pitch = baselines[3] - baselines[1];
+    CHECK(y3 > y1 + pitch - 0.000001 && y3 < y1 + pitch + 0.000001);
+    bytes_free(&own);
+    bytes_free(&third);
+    /* No part of its text's breaks: written before a comma where the line would end, the text
+     * breaks as without it (the comma never starts a line), every glyph in its place. */
+    {
+#define BREAK_TEXT(note) \
+    "\\paginate(t,width:2.25in,height:7in,margin:0.6in){Words of text and the mark" note \
+    ", and Ta. Wave AV more words here, of text and others, and then a few more words.}\n"
+        bytes none = {0}, noted = {0};
+        CHECK(output_of(BREAK_TEXT(""), "line-note-break-none", ".svg", "--format svg", &none));
+        CHECK(output_of(BREAK_TEXT("\\group(width:0.2in,height:0.2in,fit:stretch,anchor:outside){"
+                                   "\\image(\"resources/gradient.png\")}"),
+                        "line-note-break", ".svg", "--format svg", &noted));
+#undef BREAK_TEXT
+        CHECK(same_glyph_places(&none, &noted, 1));
+        bytes_free(&none);
+        bytes_free(&noted);
+    }
+    /* Two in one line: the second a gutter (4mm) below the first. */
+    {
+        bytes two = {0};
+        CHECK(output_of(LINE_PAGE "Words before.\n\nOne" LINE_NOTE LINE_NOTE
+                                  "\\newline{}Two\\newline{}Three more.}\n",
+                        "line-note-two", ".svg", "--format svg", &two));
+        double xa, ya, xb, yb;
+        const unsigned char *a = image_at(&two, two.data, &xa, &ya);
+        CHECK(a && image_at(&two, a + 1, &xb, &yb));
+        CHECK(ya > y1 - 0.000001 && ya < y1 + 0.000001 && xb > xa - 0.000001 &&
+              xb < xa + 0.000001 && yb > ya + 0.25 + 20.0 / 127 - 0.000001 &&
+              yb < ya + 0.25 + 20.0 / 127 + 0.000001);
+        CHECK(same_glyph_places(&plain, &two, 2));
+        bytes_free(&two);
+    }
+    bytes_free(&first);
+    bytes_free(&plain);
+    /* In a line on a left page of a bound document: the outside there is the left margin. */
+    {
+        bytes svg = {0};
+        CHECK(output_of("\\document(binding:left,first-page:left)\n" LINE_PAGE
+                        "Words before.\n\nOne\\newline{}Two" LINE_NOTE " more.}\n",
+                        "line-note-left-page", ".svg", "--format svg", &svg));
+        double x, y;
+        CHECK(image_at(&svg, svg.data, &x, &y) && x < 0.75 - 0.5);
+        bytes_free(&svg);
+    }
+    /* Taller than the page allows below its line: refused at the note. */
+    {
+        static const char refused[] =
+            LINE_PAGE "Words before.\n\nOne\\newline{}Two\\newline{}Three\\group(width:0.5in,"
+                      "height:3in,anchor:outside){\\image(\"resources/gradient.png\")} more.}\n";
+        CHECK(compile_as(refused, "line-note-refused", ".pdf", "") != 0);
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/line-note-refused.err", work);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        CHECK(find_in(message.data, message.length, "a margin note stands") &&
+              find_in(message.data, message.length, ":3:32:"));
+        bytes_free(&message);
+    }
+#undef LINE_NOTE
+#undef LINE_PAGE
+    puts("PASS a margin note in a line stands beside it, moving no text, stacked, on its page's "
+         "outside; refused at the note where it cannot stand");
+    return true;
+}
+
+/* A free object (`anchor: free`, LANGUAGE "Anchored objects") stands its top left at the left
+ * edge of its anchor line's column and that line's top, moved by its `x` and `y`, and moves no
+ * text: on lines of its own and first in its paragraph it stands by the paragraph's first line,
+ * written after text by the line holding it, in a second column by that column's edge; a wrap,
+ * written, moves the text round where it stands. */
+static bool free_objects(void)
+{
+#define FREE_PAGE "\\paginate(t,width:5in,height:4in,margin:0.75in){"
+#define FREE_TEXT "One\\newline{}Two\\newline{}Three more.}\n"
+#define FREE_OBJECT(place) \
+    "\\group(width:0.5in,height:0.25in,fit:stretch,anchor:free" place "){\\image(\"resources/" \
+    "gradient.png\")}"
+    bytes plain = {0}, own = {0}, first = {0}, second = {0}, moved = {0};
+    CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_TEXT, "free-none", ".svg", "--format svg",
+                    &plain));
+    CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_OBJECT("") "\n\n" FREE_TEXT, "free-own",
+                    ".svg", "--format svg", &own));
+    CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_OBJECT("") FREE_TEXT, "free-first", ".svg",
+                    "--format svg", &first));
+    CHECK(output_of(
+        FREE_PAGE "Words before.\n\nOne\\newline{}" FREE_OBJECT("") "Two\\newline{}Three more.}\n",
+        "free-second", ".svg", "--format svg", &second));
+    CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_OBJECT(",x:1.5in,y:-0.125in") FREE_TEXT,
+                    "free-moved", ".svg", "--format svg", &moved));
+    double x0, y0, x1, y1, x2, y2, xm, ym;
+    CHECK(image_at(&own, own.data, &x0, &y0) && image_at(&first, first.data, &x1, &y1) &&
+          image_at(&second, second.data, &x2, &y2) && image_at(&moved, moved.data, &xm, &ym));
+    /* At the column's left edge, by the line "One", below the line before it. */
+    CHECK(x0 > 0.75 - 0.000001 && x0 < 0.75 + 0.000001 && y0 > 0.75 + 0.1);
+    CHECK(x1 > x0 - 0.000001 && x1 < x0 + 0.000001 && y1 > y0 - 0.000001 && y1 < y0 + 0.000001);
+    CHECK(xm > x0 + 1.5 - 0.000001 && xm < x0 + 1.5 + 0.000001 && ym > y0 - 0.125 - 0.000001 &&
+          ym < y0 - 0.125 + 0.000001);
+    /* No text moves: every glyph where it stands without one (an object in its line adds its
+     * cell's glyph). */
+    CHECK(same_glyph_places(&plain, &own, 0) && same_glyph_places(&plain, &first, 0) &&
+          same_glyph_places(&plain, &moved, 0) && same_glyph_places(&plain, &second, 1));
+    /* Written after text, by the line holding it: one line pitch below the first line's. */
+    double baselines[8];
+    size_t lines = 0;
+    for (const unsigned char *g = plain.data; lines < 8;)
+    {
+        double y;
+        if (!glyph_baseline(&plain, g, &y))
+        {
+            break;
+        }
+        if (!lines || y > baselines[lines - 1] + 0.000001)
+        {
+            baselines[lines++] = y;
+        }
+        g = find_in(g, plain.length - (size_t)(g - plain.data), "transform=\"matrix(") + 1;
+    }
+    CHECK(lines == 4);
+    const double pitch = baselines[2] - baselines[1];
+    CHECK(x2 > x0 - 0.000001 && x2 < x0 + 0.000001 && y2 > y0 + pitch - 0.000001 &&
+          y2 < y0 + pitch + 0.000001);
+    bytes_free(&own);
+    bytes_free(&first);
+    bytes_free(&second);
+    bytes_free(&moved);
+    /* In a second column, from that column's left edge: 0.75in + 1.5in + 0.5in. */
+    {
+        bytes columns = {0};
+        CHECK(output_of("\\paginate(t,width:5in,height:4in,margin:0.75in,columns:2,gutter:0.5in){"
+                        "Words before.\\break(column)" FREE_OBJECT("") "Two more.}\n",
+                        "free-column", ".svg", "--format svg", &columns));
+        double x, y;
+        CHECK(image_at(&columns, columns.data, &x, &y) && x > 2.75 - 0.000001 &&
+              x < 2.75 + 0.000001 && y > 0.75 - 0.000001 && y < 0.75 + 0.000001);
+        bytes_free(&columns);
+    }
+    /* With a wrap, the text goes round it where it stands; without, it stands in front. */
+    {
+        bytes wrapped = {0};
+        CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_OBJECT(",wrap:bounds") FREE_TEXT,
+                        "free-wrap", ".svg", "--format svg", &wrapped));
+        CHECK(!same_glyph_places(&plain, &wrapped, 0));
+        bytes_free(&wrapped);
+    }
+    /* Written last in its text, by its own line: an empty text's column top. */
+    {
+        bytes alone = {0};
+        CHECK(output_of(FREE_PAGE FREE_OBJECT(",x:0.25in,y:0.5in") "}\n", "free-alone", ".svg",
+                        "--format svg", &alone));
+        double x, y;
+        CHECK(image_at(&alone, alone.data, &x, &y) && x > 1 - 0.000001 && x < 1 + 0.000001 &&
+              y > 1.25 - 0.000001 && y < 1.25 + 0.000001);
+        bytes_free(&alone);
+    }
+    bytes_free(&plain);
+#undef FREE_OBJECT
+#undef FREE_TEXT
+#undef FREE_PAGE
+    puts("PASS a free object stands from its anchor line's column edge and top, moved by x and y, "
+         "moving no text but by its wrap");
+    return true;
+}
+
+/* How many glyphs `svg` paints. */
+static size_t glyphs_painted(const bytes *svg)
+{
+    size_t n = 0;
+    for (const unsigned char *g = svg->data;
+         (g = find_in(g, svg->length - (size_t)(g - svg->data), "<use href=\"#g")); ++g)
+    {
+        ++n;
+    }
+    return n;
+}
+
+/* A margin note in its line between letters (LANGUAGE §5) is shaped with the text either side
+ * of it, so a kern across it applies as without it: `T`, a note, `a` sets every glyph where `Ta`
+ * does (Tinos kerns `Ta`, `AV` and `y.`), in a line's middle, in a line beginning at an unsafe
+ * break just before the `T` or the `A` (the reshape reads across the note), on the line a word
+ * hyphenated before a note ends (its right side reads across it) and on the line a word after a
+ * note ends hyphenated (its left side reads back across it). Ligatures are not formed across
+ * a note: Source Serif's `fi` with a note between sets `f` and `i` apart, as before. */
+static bool kern_across_notes(void)
+{
+#define KERN_NOTE \
+    "\\group(width:0.2in,height:0.2in,anchor:outside){" \
+    "\\rectangle(width:0.2in,height:0.2in,fill:black)}"
+#define KERN_PAGE(width) "\\paginate(t,width:" width ",height:4in,margin:0.75in){"
+#define KERN_HYPHEN "\\style(basic,hyphenate:true)\n\\document(style:basic)\n"
+#define KERN_OPTICAL "\\style(basic,kerning:optical)\n\\document(style:basic)\n"
+#define KERN_LINE "\\style(basic,composer:line)\n\\document(style:basic)\n"
+
+    static const struct
+    {
+        const char *name, *plain, *noted;
+        size_t notes;
+    } cases[] = {
+        {"kern-middle", KERN_PAGE("5in") "Words Ta and AV, every day. More.}\n",
+         KERN_PAGE("5in") "Words T" KERN_NOTE "a and A" KERN_NOTE "V, every day" KERN_NOTE
+                          ". More.}\n",
+         3},
+        /* The second line begins at `T` (a space before it kerns): reshaped across the note. */
+        {"kern-line-start", KERN_PAGE("2.7in") "Words and more Ta, then words and AV.}\n",
+         KERN_PAGE("2.7in") "Words and more T" KERN_NOTE "a, then words and A" KERN_NOTE "V.}\n",
+         2},
+        /* The third line is `AV.`. */
+        {"kern-line-start-last", KERN_PAGE("2.8in") "Words and more Ta, then words and AV.}\n",
+         KERN_PAGE("2.8in") "Words and more T" KERN_NOTE "a, then words and A" KERN_NOTE "V.}\n",
+         2},
+        /* `Wednes-` ends the third line; `day` and its note before the full stop begin the next. */
+        {"kern-hyphen",
+         KERN_HYPHEN KERN_PAGE("2.3in") "Words and every Wednesday. Then everyday "
+                                        "words of today.}\n",
+         KERN_HYPHEN KERN_PAGE("2.3in") "Words and every Wednesday" KERN_NOTE
+                                        ". Then everyday words of today.}\n",
+         1},
+        /* `more Ta-` ends the second line, `T`, a note, `a` and the hyphen: its left side reads
+         * back across the note to the `T`. */
+        {"kern-hyphen-left", KERN_LINE KERN_PAGE("2.22in") "Words and more Ta\\-ble words.}\n",
+         KERN_LINE KERN_PAGE("2.22in") "Words and more T" KERN_NOTE "a\\-ble words.}\n", 1},
+        /* Optical kerning pairs the letters either side of the note as well. */
+        {"kern-optical", KERN_OPTICAL KERN_PAGE("5in") "Words Ta and AV, every day. Wove Tov.}\n",
+         KERN_OPTICAL KERN_PAGE("5in") "Words T" KERN_NOTE "a and A" KERN_NOTE
+                                       "V, every day" KERN_NOTE ". Wo" KERN_NOTE "ve T" KERN_NOTE
+                                       "ov.}\n",
+         5},
+        {"kern-optical-line-start",
+         KERN_OPTICAL KERN_PAGE("2.7in") "Words and more Ta, then words and AV.}\n",
+         KERN_OPTICAL KERN_PAGE("2.7in") "Words and more T" KERN_NOTE
+                                         "a, then words and A" KERN_NOTE "V.}\n",
+         2},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        char name[64];
+        bytes plain = {0}, noted = {0};
+        snprintf(name, sizeof(name), "%s-plain", cases[i].name);
+        CHECK(output_of(cases[i].plain, name, ".svg", "--format svg", &plain));
+        snprintf(name, sizeof(name), "%s-noted", cases[i].name);
+        CHECK(output_of(cases[i].noted, name, ".svg", "--format svg", &noted));
+        if (!same_glyph_places(&plain, &noted, cases[i].notes))
+        {
+            fprintf(stderr, "%s: glyphs not where the text without notes sets them\n",
+                    cases[i].name);
+        }
+        CHECK(same_glyph_places(&plain, &noted, cases[i].notes));
+        bytes_free(&plain);
+        bytes_free(&noted);
+    }
+    /* A ligature across a note: each side shaped apart, the note's glyph between them. */
+    {
+        char dir[1100], command[4096], extra[1200];
+        snprintf(dir, sizeof(dir), "%s/kern-ligature", work);
+        snprintf(command, sizeof(command),
+                 "mkdir -p '%s/fonts' && cp '%s/tests/fonts/source-serif/SourceSerif4-Regular.otf' "
+                 "'%s/fonts/serif.otf'",
+                 dir, root, dir);
+        CHECK(run(command) == 0);
+        snprintf(extra, sizeof(extra), "--library-root '%s' --format svg", dir);
+#define SERIF_PAGE \
+    "\\font(\"Source Serif 4\",file:\"fonts/serif.otf\")\n" \
+    "\\style(basic,font-family:\"Source Serif " \
+    "4\",font-size:12pt)\n\\document(style:basic)\n" KERN_PAGE("5in")
+        bytes joined = {0}, apart = {0};
+        CHECK(output_of(SERIF_PAGE "fi}\n", "kern-ligature-plain", ".svg", extra, &joined));
+        CHECK(output_of(SERIF_PAGE "f" KERN_NOTE "i}\n", "kern-ligature-noted", ".svg", extra,
+                        &apart));
+#undef SERIF_PAGE
+        CHECK(glyphs_painted(&joined) == 1 && glyphs_painted(&apart) == 3);
+        bytes_free(&joined);
+        bytes_free(&apart);
+    }
+#undef KERN_LINE
+#undef KERN_OPTICAL
+#undef KERN_HYPHEN
+#undef KERN_PAGE
+#undef KERN_NOTE
+    puts("PASS a kern across a margin note in its line applies as without it, at a line's start "
+         "and either side of a hyphen too, optical kerning's as well; a ligature across one is "
+         "not formed");
+    return true;
+}
+
+/* One element-id namespace (LANGUAGE §12 "Names"): a heading, written or generated by Lua,
+ * whose id a page, frame, story or paginate already names is a duplicate id, located at the
+ * heading; with no such element it composes. */
+static bool element_ids_shared(void)
+{
+#define IDS_PAGE \
+    "\\page(x,width:4in,height:4in){\\frame(f,x:1in,y:1in,width:2in,height:1in){Text}}\n"
+
+    static const struct
+    {
+        const char *name, *source, *at;
+    } cases[] = {
+        {"ids-page", IDS_PAGE "\\paginate(main){\\heading(x,level:1){Head}\n\nText.}\n", ":2:17:"},
+        {"ids-frame", IDS_PAGE "\\paginate(main){\\heading(f,level:1){Head}\n\nText.}\n", ":2:17:"},
+        {"ids-paginate", "\\paginate(main){\\heading(main,level:1){Head}\n\nText.}\n", ":1:17:"},
+        {"ids-lua",
+         "\\command(h,returns:blocks){ return doc.heading{id = 'x', level = 1, body = 'Gen'} "
+         "}\n" IDS_PAGE "\\paginate(main){\\h\n\nText.}\n",
+         ":3:17:"},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        CHECK(compile_as(cases[i].source, cases[i].name, ".pdf", "--evaluate") != 0);
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/%s.err", work, cases[i].name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        if (!find_in(message.data, message.length, "another element already has this id") ||
+            !find_in(message.data, message.length, cases[i].at))
+        {
+            fprintf(stderr, "%s: %.*s\n", cases[i].name, (int)message.length,
+                    (const char *)message.data);
+        }
+        CHECK(find_in(message.data, message.length, "another element already has this id") &&
+              find_in(message.data, message.length, cases[i].at));
+        bytes_free(&message);
+    }
+    CHECK(compile_as(IDS_PAGE "\\paginate(main){\\heading(y,level:1){Head}\n\nText.}\n",
+                     "ids-apart", ".pdf", "") == 0);
+#undef IDS_PAGE
+    puts("PASS a heading named like a page, a frame or a paginate, written or generated, is a "
+         "duplicate id at the heading");
+    return true;
+}
+
+/* Pages, frames, stories and paginates are `\\ref` targets (LANGUAGE §8, §12): a reference to
+ * one shows its page, settled as page references are; `show: number` or `title` is refused at
+ * the option, and an artwork's own ids are no targets, of a reference or a link. */
+static bool element_references(void)
+{
+    static const char source[] =
+        "\\page(cover,width:5in,height:4in){\\frame(box,x:1in,y:1in,width:3in,height:2in)}\n"
+        "\\story(aside,through:[box]){Cover p\\ref(cover), main p\\ref(main,show:page), box "
+        "p\\ref(box,show:page), long p\\ref(long), aside p\\ref(aside).}\n"
+        "\\paginate(main,width:5in,height:4in){First.\n\n\\block(break-before:page){Second.}}\n"
+        "\\paginate(long,width:5in,height:4in){Long.}\n";
+    CHECK(compile_as(source, "element-refs", ".pdf", "") == 0);
+    bytes text = {0};
+    CHECK(pdftotext_read("", "element-refs", &text));
+    /* Where the story's lines break is the composer's: the text is read as one run of words. */
+    for (size_t k = 0; k < text.length; ++k)
+    {
+        text.data[k] = text.data[k] == '\n' ? ' ' : text.data[k];
+    }
+    const bool read = find_in(text.data, text.length, "Cover p1, main p2, box p1, long p4,") &&
+                      find_in(text.data, text.length, "aside p1.");
+    if (!read)
+    {
+        fprintf(stderr, "%.*s\n", (int)text.length, (const char *)text.data);
+    }
+    CHECK(read);
+    bytes_free(&text);
+    /* Lua's doc.ref reads the same pages (parity with the source form). */
+    static const char lua[] =
+        "\\command(see,returns:inline){ return doc.ref{to = 'cover'} }\n"
+        "\\command(seebox,returns:inline){ return doc.ref{to = 'box'} }\n"
+        "\\page(cover,width:5in,height:4in){\\frame(box,x:1in,y:1in,width:3in,height:2in)}\n"
+        "\\story(aside,through:[box]){Lua p\\see, box p\\seebox, main p\\ref(main).}\n"
+        "\\paginate(main,width:5in,height:4in){First.\n\n\\block(break-before:page){Second.}}\n";
+    CHECK(compile_as(lua, "element-refs-lua", ".pdf", "--evaluate") == 0);
+    CHECK(pdftotext_read("", "element-refs-lua", &text));
+    CHECK(find_in(text.data, text.length, "Lua p1, box p1, main p2."));
+    bytes_free(&text);
+
+    static const struct
+    {
+        const char *name, *source, *said;
+    } refused[] = {
+        {"element-ref-title", "\\paginate(main){See \\ref(main,show:title).}\n", ":1:36:"},
+        {"element-ref-link",
+         "\\artwork(a){\\frame(inner,x:0in,y:0in,width:1in,height:1in){Hi}}\n"
+         "\\paginate(main){See \\link(inner){here}. \\a}\n",
+         ":2:21:"},
+        {"element-ref-artwork",
+         "\\artwork(a){\\frame(inner,x:0in,y:0in,width:1in,height:1in){Hi}}\n"
+         "\\paginate(main){See \\ref(inner). \\a}\n",
+         ":2:21:"},
+    };
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+    {
+        CHECK(compile_as(refused[i].source, refused[i].name, ".pdf", "") != 0);
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/%s.err", work, refused[i].name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        if (!find_in(message.data, message.length, refused[i].said))
+        {
+            fprintf(stderr, "%s: %.*s\n", refused[i].name, (int)message.length,
+                    (const char *)message.data);
+        }
+        CHECK(find_in(message.data, message.length, refused[i].said));
+        bytes_free(&message);
+    }
+    puts("PASS \\ref to a page, a frame, a story or a paginate shows its page; number, title and "
+         "an artwork's ids are refused");
+    return true;
+}
+
+/* A `\\link` to a page, frame, story or paginate is a PDF destination (LANGUAGE §12): a page
+ * whole, a frame's top left as its x and y place it on its page, a story's and a paginate's first
+ * line, as a heading's is; each link a GoTo to its name; a page no link names has none. */
+static bool element_links(void)
+{
+    static const char source[] =
+        "\\page(cover,width:4in,height:3in){\\frame(box,x:1in,y:1.5in,width:2in,height:1in){Boxed.}"
+        "}\n"
+        "\\paginate(main,width:4in,height:3in,margin:0.75in){To the \\link(cover){cover}, the "
+        "\\link(box){box}, the \\link(side){side} and \\link(main){this}.}\n"
+        "\\story(side,through:[f2]){Side text.}\n"
+        "\\page(back,width:4in,height:3in){\\frame(f2,x:0.5in,y:0.5in,width:3in,height:2in)}\n";
+    CHECK(compile_as(source, "element-links", ".pdf", "") == 0);
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/element-links.pdf", work);
+    bytes pdf = {0};
+    CHECK(read_file(path, &pdf));
+
+    /* Each destination's page object and what follows it: the cover's page is the box's, and
+     * main's (the second page) and back's (the third) follow it, three objects apart. */
+    static const struct
+    {
+        const char *name, *place;
+        int page;
+    } wanted[] = {
+        {"/cover [", "/Fit]", 0},
+        {"/box [", "/XYZ 72 108 null]", 0},
+        {"/main [", "/XYZ 54 162 null]", 3},
+        {"/side [", "/XYZ 36 180 null]", 6},
+    };
+
+    bool found = !find_in(pdf.data, pdf.length, "/back [");
+    long first = -1;
+    for (size_t i = 0; found && i < sizeof(wanted) / sizeof(*wanted); ++i)
+    {
+        const unsigned char *at = find_in(pdf.data, pdf.length, wanted[i].name);
+        char goto_name[64];
+        snprintf(goto_name, sizeof(goto_name), "/GoTo /D %.*s", (int)strlen(wanted[i].name) - 2,
+                 wanted[i].name);
+        long object = -1;
+        char place[64] = {0};
+        found = at &&
+                sscanf((const char *)at + strlen(wanted[i].name), "%ld 0 R  %63[^]]", &object,
+                       place) == 2 &&
+                !strncmp(place, wanted[i].place, strlen(wanted[i].place) - 1) &&
+                find_in(pdf.data, pdf.length, goto_name);
+        first = i ? first : object;
+        found = found && object == first + wanted[i].page;
+        if (!found)
+        {
+            fprintf(stderr, "element_links: %s %ld %s\n", wanted[i].name, object, place);
+        }
+    }
+    bytes_free(&pdf);
+    CHECK(found);
+    /* A frame placed by its area leads to its resolved top left; a link in a decoration's text, a
+     * `\\ref` and Lua's doc.link (parity with the source form) are GoTo actions too. */
+    static const char more[] =
+        "\\artwork(head){\\frame(h,x:0.5in,y:0.2in,width:3in,height:0.3in){\\link(cover){Home}}}\n"
+        "\\page(cover,width:4in,height:3in,margin:0.5in){\\frame(colophon,area:margins){Area.}}\n"
+        "\\page(round,width:4in,height:3in){\\frame(pond,x:1in,y:1in,width:2in,height:1in){Pond.}}"
+        "\n"
+        "\\command(home,returns:inline){ return doc.link{to = 'round', body = doc.text('Lua')} }\n"
+        "\\paginate(main,width:4in,height:3in,decorations:[head]){To \\link(colophon){it}, "
+        "\\ref(pond), \\home.}\n";
+    CHECK(compile_as(more, "element-links-more", ".pdf", "--evaluate") == 0);
+    snprintf(path, sizeof(path), "%s/element-links-more.pdf", work);
+    CHECK(read_file(path, &pdf));
+    size_t covers = 0;
+    for (const unsigned char *at = pdf.data;
+         (at = find_in(at, pdf.length - (size_t)(at - pdf.data), "/GoTo /D /cover")); ++at)
+    {
+        ++covers;
+    }
+    found = covers == 1 && find_in(pdf.data, pdf.length, "/GoTo /D /colophon") &&
+            find_in(pdf.data, pdf.length, "/GoTo /D /pond") &&
+            find_in(pdf.data, pdf.length, "/GoTo /D /round") &&
+            find_in(pdf.data, pdf.length, "/XYZ 36 180 null]");
+    if (!found)
+    {
+        fprintf(stderr, "element_links: %zu links to cover\n", covers);
+    }
+    bytes_free(&pdf);
+    CHECK(found);
+    puts("PASS a link to a page, a frame, a story or a paginate is a PDF destination there, from "
+         "source, a decoration, a reference and Lua");
+    return true;
+}
+
+/* Counts `needle` in the compile's messages of `name` and checks each of `at`, the lines and
+ * columns where one stands. */
+static bool messages_at(const char *name, const char *needle, const char *const *at, size_t count)
+{
+    char err[1024];
+    snprintf(err, sizeof(err), "%s/%s.err", work, name);
+    bytes message = {0};
+    CHECK(read_file(err, &message));
+    size_t found = 0;
+    for (const unsigned char *m = message.data;
+         (m = find_in(m, message.length - (size_t)(m - message.data), needle)); ++m)
+    {
+        ++found;
+    }
+    bool ok = found == count;
+    for (size_t i = 0; ok && i < count; ++i)
+    {
+        ok = find_in(message.data, message.length, at[i]) != NULL;
+    }
+    if (!ok)
+    {
+        fprintf(stderr, "%.*s\n", (int)message.length, (const char *)message.data);
+    }
+    bytes_free(&message);
+    return ok;
+}
+
+/* A style property no use of the style applies is one warning, at the property (LANGUAGE §6,
+ * §12 warnings; 4047), wherever the style is named: a `\\format`'s style setting a paragraph
+ * property, a base's property reached only through a `\\format`, a `for: \\link` style's
+ * paragraph property and a rectangle's style's `inset`. A property some use applies is not
+ * warned: a style named by a `\\format` and a `\\block`, or by a `\\format` and a shape (the
+ * colour and the fill both apply somewhere); nor an unused style's properties (it has its own
+ * warning) or a library's. A wrap applies only where its object wraps: a style's wrap options
+ * taken only by an object in text and a figure warn, a page object's do not. A style's name quoted
+ * in a value (`\\let(named: "scripted")`) is text, which names no style: scripted's space-before
+ * (8) warns as loud's does. */
+static bool style_property_warnings(void)
+{
+    static const char source[] =
+        "\\style(loud,font-weight:700,space-before:6pt)\n"
+        "\\style(pair,font-weight:700,space-before:6pt)\n"
+        "\\style(base-only,space-after:4pt,italic:true)\n"
+        "\\style(child,base:base-only,font-weight:700)\n"
+        "\\style(accent,color:(r:1,g:2,b:3),fill:(r:4,g:5,b:6))\n"
+        "\\style(for:\\link,underline:true,space-before:6pt)\n"
+        "\\style(card,fill:(r:1,g:2,b:3),inset:2pt)\n"
+        "\\style(scripted,font-weight:700,space-before:6pt)\n"
+        "\\style(idle,space-before:6pt)\n"
+        "\\style(hugging,wrap:bounds,wrap-gap:2pt,fill:(r:1,g:2,b:3))\n"
+        "\\style(placed,wrap:bounds,wrap-gap:2pt)\n"
+        "\\style(lined,wrap:bounds)\n"
+        "\\let(named:\"scripted\")\n"
+        "\\artwork(dot){\\ellipse(width:2pt,height:2pt,fill:(r:1,g:2,b:3))}\n"
+        "\\page(p,width:6in,height:6in){\n"
+        "\\rectangle(x:0.1in,y:0.1in,width:0.2in,height:0.2in,style:accent)\n"
+        "\\rectangle(x:0.4in,y:0.1in,width:0.2in,height:0.2in,style:card)\n"
+        "\\rectangle(x:0.7in,y:0.1in,width:0.2in,height:0.2in,fill:(r:1,g:2,b:3),style:placed)}\n"
+        "\\paginate(main){Some \\format(loud){bold} \\format(pair){both} \\format(child){kid} "
+        "\\format(accent){hue} \\format(scripted){it} and \\link(\"https://example.org\"){a "
+        "link} \\rectangle(width:0.1in,height:0.1in,style:hugging), \\dot(style:lined) and "
+        "\\image(\"resources/gradient.png\",height:6pt,style:lined).\n\n"
+        "\\figure(style:hugging){\\rectangle(width:0.2in,height:0.2in,fill:(r:1,g:2,b:3))}\n\n"
+        "\\block(pair){Both.}}\n";
+    CHECK(compile_as(source, "style-property", ".pdf", "") == 0);
+    /* loud's space-before (1), base-only's space-after (3, through child's \format), the for:
+     * \link style's space-before (6), card's inset (7), scripted's space-before (8), and
+     * hugging's wrap and gap (10), which a shape in text and a figure take but never wrap by,
+     * and lined's wrap (12), which a use and an image in text take; not placed's, which a page's
+     * rectangle wraps by. */
+    static const char *const at[] = {
+        ":1:29: warning:", ":3:18: warning:",  ":6:33: warning:",  ":7:32: warning:",
+        ":8:33: warning:", ":10:16: warning:", ":10:28: warning:", ":12:14: warning:"};
+    CHECK(messages_at("style-property", "no use of this style applies this property", at,
+                      sizeof(at) / sizeof(*at)));
+    puts("PASS a style property no use of the style applies warns once, at the property");
+    return true;
+}
+
+/* A style that applies nothing on the element naming it is an error at the style's name in the
+ * call, and a `for:` style applying nothing to the elements it names at its selector
+ * (LANGUAGE §6, §12; 3280): a `\\format`'s style of paragraph properties alone, a link's of
+ * a box, a block's of a group's opacity, a figure's of text properties, a rectangle's of a frame's
+ * inset and a text property, a use's and an image's in text of a text property, a header row's of
+ * a table's corner, and `for: \\link` setting a paragraph property alone. Through `base:` the
+ * chain is one style. A style setting no property at all, as one whose last property was just
+ * taken away, is no error anywhere. */
+static bool style_applies_nothing(void)
+{
+    static const struct
+    {
+        const char *name, *source, *at;
+    } cases[] = {
+        {"nothing-format",
+         "\\style(spaced,space-before:6pt)\n\\style(child,base:spaced)\n"
+         "\\paginate(main){A \\format(child){word}.}\n",
+         ":3:27: "},
+        {"nothing-link",
+         "\\style(boxed,fill:(r:1,g:2,b:3))\n"
+         "\\paginate(main){A \\link(\"https://example.org\",style:boxed){link}.}\n",
+         ":2:53: "},
+        {"nothing-block", "\\style(faded,opacity:50%)\n\\paginate(main){\\block(faded){A.}}\n",
+         ":2:24: "},
+        {"nothing-figure",
+         "\\style(texty,font-size:9pt)\n\\paginate(main){\\figure(f,style:texty){"
+         "\\rectangle(width:1in,height:1in,fill:black)\\caption{In.}}}\n",
+         ":2:33: "},
+        {"nothing-shape",
+         "\\style(card,inset:3mm,font-size:10pt)\n\\page(p,width:4in,height:4in){"
+         "\\rectangle(x:1in,y:1in,width:1in,height:1in,style:card)}\n",
+         ":2:81: "},
+        {"nothing-header",
+         "\\style(rounded,corner:2pt)\n\\paginate(main){\\table(header-rows:1,"
+         "header-style:rounded){\\row{a}\\row{b}}}\n",
+         ":2:51: "},
+        {"nothing-use-in-text",
+         "\\style(big,font-size:9pt)\n\\artwork(dot){\\ellipse(width:2pt,height:2pt,"
+         "fill:black)}\n\\paginate(main){A \\dot(style:big) dot.}\n",
+         ":3:30: "},
+        {"nothing-image-in-text",
+         "\\style(big,font-size:9pt)\n\\paginate(main){A \\image(\"resources/gradient.png\","
+         "height:6pt,style:big) ramp.}\n",
+         ":2:68: "},
+        {"nothing-for",
+         "\\style(for:\\link,space-before:6pt)\n"
+         "\\paginate(main){A \\link(\"https://example.org\"){link}.}\n",
+         ":1:12: "},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+    {
+        CHECK(compile_as(cases[i].source, cases[i].name, ".pdf", "") == 3);
+        const char *const at[] = {cases[i].at};
+        CHECK(messages_at(cases[i].name, "this style sets nothing this element takes", at, 1));
+    }
+    CHECK(
+        compile_as("\\style(empty)\n\\style(built, base: empty)\n\\paginate(main){\\block(empty){"
+                   "A \\format(built){b}.}\n\\rectangle(width: 1in, height: 1in, style: empty)}\n",
+                   "nothing-empty", ".pdf", "") == 0);
+    puts("PASS a style applying nothing on the element naming it, or to every element its for: "
+         "names, is an error there; a style setting nothing is none");
+    return true;
+}
+
+/* A frame in an artwork is read as a page's frame (LANGUAGE §5, §6): its `style:` is its object
+ * style, so a style's fill paints it as the frame's own `fill:` does, and a style of a font size
+ * alone applies nothing to it, an error at its name (3280); text needing another starting style
+ * is wrapped in a \\block, which does set it. */
+static bool artwork_frame_styles(void)
+{
+#define ARTWORK_FRAME(options, text) \
+    "\\style(big,font-size:30pt)\n\\style(boxed,fill:(r:200,g:40,b:40))\n" \
+    "\\artwork(folio){\\frame(t,x:0.5in,y:0.5in,width:3in,height:1in" options "){" text "}}\n" \
+    "\\page(p,width:4in,height:3in,decorations:[folio])\n"
+
+    static const struct
+    {
+        const char *name, *source;
+    } rows[] = {
+        {"artwork-frame-plain", ARTWORK_FRAME("", "Folio")},
+        {"artwork-frame-wrapped", ARTWORK_FRAME("", "\\block(big){Folio}")},
+        {"artwork-frame-boxed", ARTWORK_FRAME(",style:boxed", "Folio")},
+        {"artwork-frame-filled", ARTWORK_FRAME(",fill:(r:200,g:40,b:40)", "Folio")},
+    };
+
+    CHECK(compile_as(ARTWORK_FRAME(",style:big", "Folio"), "artwork-frame-big", ".pdf", "") == 3);
+    const char *const big[] = {":3:69: "};
+    CHECK(messages_at("artwork-frame-big", "this style sets nothing this element takes", big, 1));
+#undef ARTWORK_FRAME
+    bytes pdf[4] = {0};
+    for (size_t i = 0; i < 4; ++i)
+    {
+        CHECK(output_of(rows[i].source, rows[i].name, ".pdf", "", &pdf[i]));
+    }
+    const bool wrapped =
+        pdf[0].length != pdf[1].length || memcmp(pdf[0].data, pdf[1].data, pdf[0].length);
+    const bool filled =
+        pdf[2].length == pdf[3].length && !memcmp(pdf[2].data, pdf[3].data, pdf[2].length) &&
+        (pdf[0].length != pdf[2].length || memcmp(pdf[0].data, pdf[2].data, pdf[0].length));
+    for (size_t i = 0; i < 4; ++i)
+    {
+        bytes_free(&pdf[i]);
+    }
+    CHECK(wrapped && filled);
+    puts("PASS an artwork frame's style is its object style: its fill paints, a font size alone "
+         "applies nothing to it, and a wrapping block sets it");
+    return true;
+}
+
+/* `\\body` anywhere in an artwork frame's text (LANGUAGE §3) shows the use's body there, as a
+ * scope that changes nothing: `{\\block{\\body}}` equals `{\\body}` for a body holding a reference,
+ * a link, a page number and a shared value; `Tag: \\body` and `\\block(fine){\\body}` equal the
+ * body's text written in their place, for a use and for a decoration's call; a use without a body
+ * shows nothing there; a `\\body` in the use's body is no `\\body` of the frame's, unknown. */
+static bool artwork_text_body(void)
+{
+#define TEXT_BODY(text, use) \
+    "\\let(edition: \"Third\")\n\\style(fine,font-size:8pt)\n" \
+    "\\artwork(tag){\\frame(t,x:0in,y:0in,width:3in,height:1in){" text "}}\n" \
+    "\\page(p,width:4in,height:3in){\\tag(x:0.5in,y:0.5in)" use "}\n"
+#define TEXT_BODY_DECORATION(text, call) \
+    "\\artwork(tag){\\frame(t,x:0.5in,y:2in,width:3in,height:0.5in){" text "}}\n" \
+    "\\page(p,width:4in,height:3in,decorations:[" call "])\n"
+#define RICH "{See \\ref(p), \\link(p){the page}, page \\page-number and \\edition.}"
+
+    static const struct
+    {
+        const char *name, *source;
+    } rows[] = {
+        {"text-body-whole", TEXT_BODY("\\body", RICH)},
+        {"text-body-block", TEXT_BODY("\\block{\\body}", RICH)},
+        {"text-body-inline", TEXT_BODY("Tag: \\body", "{Methods \\emph{in} brief}")},
+        {"text-body-inline-written", TEXT_BODY("Tag: Methods \\emph{in} brief", "")},
+        {"text-body-small", TEXT_BODY("\\block(fine){\\body}", "{Methods}")},
+        {"text-body-small-written", TEXT_BODY("\\block(fine){Methods}", "")},
+        {"text-body-none", TEXT_BODY("Tag: \\body", "")},
+        {"text-body-none-written", TEXT_BODY("Tag:", "")},
+        {"text-body-decoration", TEXT_BODY_DECORATION("Tag: \\body", "\\tag{Methods}")},
+        {"text-body-decoration-written", TEXT_BODY_DECORATION("Tag: Methods", "tag")},
+    };
+
+    const size_t count = sizeof(rows) / sizeof(rows[0]);
+    bytes pdf[sizeof(rows) / sizeof(rows[0])] = {0};
+    for (size_t i = 0; i < count; ++i)
+    {
+        CHECK(output_of(rows[i].source, rows[i].name, ".pdf", "", &pdf[i]));
+    }
+    bool pairs = true;
+    for (size_t i = 0; i < count; i += 2)
+    {
+        const bool same = pdf[i].length == pdf[i + 1].length &&
+                          !memcmp(pdf[i].data, pdf[i + 1].data, pdf[i].length);
+        if (!same)
+        {
+            fprintf(stderr, "%s differs from %s\n", rows[i].name, rows[i + 1].name);
+        }
+        pairs = pairs && same;
+    }
+    /* The body is shown: the inline use is not the bodiless one. */
+    const bool shown =
+        pdf[2].length != pdf[6].length || memcmp(pdf[2].data, pdf[6].data, pdf[2].length);
+    for (size_t i = 0; i < count; ++i)
+    {
+        bytes_free(&pdf[i]);
+    }
+    CHECK(pairs && shown);
+    CHECK(compile_as(TEXT_BODY("Tag: \\body", "{A \\body}"), "text-body-nested", ".pdf", "") != 0);
+    char err[1024];
+    snprintf(err, sizeof(err), "%s/text-body-nested.err", work);
+    bytes message = {0};
+    CHECK(read_file(err, &message));
+    const bool unknown =
+        find_in(message.data, message.length, ":4:55: no command has this name") != NULL;
+    if (!unknown)
+    {
+        fprintf(stderr, "%.*s\n", (int)message.length, (const char *)message.data);
+    }
+    bytes_free(&message);
+    CHECK(unknown);
+#undef TEXT_BODY
+#undef TEXT_BODY_DECORATION
+#undef RICH
+    puts("PASS \\body in an artwork frame's text shows the use's body there, as a scope that "
+         "changes nothing");
+    return true;
+}
+
+/* A use of an artwork written in text giving it inputs (LANGUAGE §3, §5) is the artwork as those
+ * inputs make it: a paint and a size, a nudge, alt, in a heading, a footnote, a table's header row,
+ * as a figure's picture, in a group, an artwork with a text frame, and an artwork using one with
+ * inputs at its natural size, each byte-equal (PDF) to an artwork declared with what its inputs
+ * give; refusals located. */
+static bool inputs_in_text(void)
+{
+#define INPUT_HEAD \
+    "\\let(rust: (r: 180, g: 80, b: 40))\n" \
+    "\\artwork(dot, inputs: (tone: (r: 0, g: 0, b: 0), size: 3mm)){\\rectangle(width: size, " \
+    "height: 3mm, fill: tone)}\n" \
+    "\\artwork(mark, inputs: (ink: color)){\\ellipse(width: 4mm, height: 4mm, fill: ink)}\n" \
+    "\\artwork(card, inputs: (tone: (r: 0, g: 0, b: 0))){\\rectangle(width: 20mm, height: 6mm, " \
+    "fill: tone) \\frame(x: 1mm, y: 0mm, width: 18mm, height: 6mm){Label}}\n"
+    static const char used[] = INPUT_HEAD
+        "\\artwork(pair){\\dot(size: 5mm, tone: rust) \\dot(y: 4mm)}\n"
+        "\\paginate(t, width: 5in, height: 6in, margin: 0.5in){\n"
+        "\\heading(level: 1){Marks \\dot(tone: rust) here}\n\n"
+        "Words \\dot(tone: rust) and \\dot(size: 6mm, tone: rust, alt: \"Wide\") and "
+        "\\mark(ink: rust, x: 1mm, y: -1mm) and \\dot(size: 4mm) twice \\dot(size: 4mm) and "
+        "\\card(tone: rust).\\footnote{A note \\mark(ink: rust) here.}\n\n"
+        "\\table(header-rows: 1, column-widths: [1fr, 1fr]){\\row{Mark \\mark(ink: rust) | Side}\n"
+        "\\row{Red | Port}}\n\n"
+        "\\figure(f1){\\dot(size: 9mm, tone: rust, alt: \"Big\") \\caption{A dot}}\n\n"
+        "\\figure(f2){\\group(width: 1in, height: 1in){\\mark(ink: rust)} \\caption{A group}}\n\n"
+        "Also \\group{\\dot(size: 2mm)} inline, and \\pair.}\n";
+    static const char declared[] = INPUT_HEAD
+        "\\artwork(pair){\\dot(size: 5mm, tone: rust) \\dot(y: 4mm)}\n"
+        "\\artwork(a1){\\rectangle(width: 3mm, height: 3mm, fill: rust)}\n"
+        "\\artwork(a2){\\rectangle(width: 6mm, height: 3mm, fill: rust)}\n"
+        "\\artwork(a3){\\ellipse(width: 4mm, height: 4mm, fill: rust)}\n"
+        "\\artwork(a4){\\rectangle(width: 4mm, height: 3mm, fill: (r: 0, g: 0, b: 0))}\n"
+        "\\artwork(a6){\\rectangle(width: 20mm, height: 6mm, fill: rust) \\frame(x: 1mm, y: 0mm, "
+        "width: 18mm, height: 6mm){Label}}\n"
+        "\\artwork(a7){\\rectangle(width: 9mm, height: 3mm, fill: rust)}\n"
+        "\\artwork(a8){\\rectangle(width: 2mm, height: 3mm, fill: (r: 0, g: 0, b: 0))}\n"
+        "\\paginate(t, width: 5in, height: 6in, margin: 0.5in){\n"
+        "\\heading(level: 1){Marks \\a1 here}\n\n"
+        "Words \\a1 and \\a2(alt: \"Wide\") and \\a3(x: 1mm, y: -1mm) and \\a4 twice \\a4 and "
+        "\\a6.\\footnote{A note \\a3 here.}\n\n"
+        "\\table(header-rows: 1, column-widths: [1fr, 1fr]){\\row{Mark \\a3 | Side}\n"
+        "\\row{Red | Port}}\n\n"
+        "\\figure(f1){\\a7(alt: \"Big\") \\caption{A dot}}\n\n"
+        "\\figure(f2){\\group(width: 1in, height: 1in){\\a3} \\caption{A group}}\n\n"
+        "Also \\group{\\a8} inline, and \\group(width: 5mm, height: 7mm){\\pair}.}\n";
+    /* The PDF: an SVG numbers each graphic by its row, which the declarations' order decides. */
+    bytes a = {0}, b = {0};
+    CHECK(output_of(used, "inputs-used", ".pdf", "", &a));
+    CHECK(output_of(declared, "inputs-declared", ".pdf", "", &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+    bytes_free(&a);
+    bytes_free(&b);
+
+    static const struct
+    {
+        const char *use, *message;
+    } refused[] = {
+        {"\\dot(tone: 2mm)", "a use gives each input a value of its kind"},
+        {"\\dot(bogus: 1, tone: rust)", "no option of this name"},
+        {"\\dot(tone: rust, layer: x)", "area and layer place a page's objects"},
+        {"\\dot(tone: rust){Hi}", "this does not belong here"},
+        {"\\mark", "an input with no default"},
+        {"\\group(width: 8mm, height: 8mm){\\dot(tone: rust, x: 1mm)}", "does not belong here"},
+        {"\\dot(size: 0mm)", "leave this object no box"},
+    };
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+    {
+        char source[1024];
+        snprintf(source, sizeof(source), INPUT_HEAD "\\paginate(t){A %s B.}\n", refused[i].use);
+        char name[32];
+        snprintf(name, sizeof(name), "input-refused-%zu", i);
+        CHECK(compile_as(source, name, ".pdf", "") != 0);
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/%s.err", work, name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        if (!find_in(message.data, message.length, refused[i].message))
+            fprintf(stderr, "%s: %s", name, (const char *)message.data);
+        CHECK(find_in(message.data, message.length, refused[i].message));
+        /* Located at the use's line, never at the file's start. */
+        CHECK(find_in(message.data, message.length, ".litryn:5:"));
+        bytes_free(&message);
+    }
+#undef INPUT_HEAD
+    puts("PASS an artwork's use in text giving inputs: drawn and sized as they make it, in every "
+         "text, byte-equal to its declared twin; refusals located");
+    return true;
+}
+
+/* Each glyph drawn and each scope opened, in order, by what it draws and where: a glyph's
+ * `href` and matrix, a scope's matrix, not what a record numbers or names. */
+static bool drawn_places(const bytes *svg, char *out, size_t capacity)
+{
+    size_t used = 0;
+    const unsigned char *at = svg->data, *end = svg->data + svg->length;
+    for (;;)
+    {
+        const unsigned char *glyph = find_in(at, (size_t)(end - at), "<use href=\"#");
+        const unsigned char *scope = find_in(at, (size_t)(end - at), "<g data-scope=");
+        const unsigned char *next = !glyph ? scope : !scope ? glyph : glyph < scope ? glyph : scope;
+        if (!next)
+        {
+            out[used] = 0;
+            return used != 0;
+        }
+        const unsigned char *close = memchr(next, '>', (size_t)(end - next));
+        const unsigned char *matrix =
+            close ? find_in(next, (size_t)(close - next), "matrix(") : NULL;
+        const unsigned char *stop = matrix ? memchr(matrix, ')', (size_t)(close - matrix)) : NULL;
+        if (!stop)
+        {
+            return false;
+        }
+        size_t href = 0;
+        if (next == glyph)
+        {
+            const unsigned char *quote = memchr(glyph + 12, '"', (size_t)(close - glyph - 12));
+            href = quote ? (size_t)(quote - glyph - 12) : 0;
+        }
+        const size_t length = href + (size_t)(stop - matrix) + 2;
+        if (used + length + 1 >= capacity)
+        {
+            return false;
+        }
+        memcpy(out + used, glyph == next ? glyph + 12 : (const unsigned char *)"", href);
+        used += href;
+        out[used++] = ' ';
+        memcpy(out + used, matrix, (size_t)(stop - matrix));
+        used += (size_t)(stop - matrix);
+        out[used++] = '\n';
+        at = close;
+    }
+}
+
+/* Choices of values and required lengths and lists (LANGUAGE §3 "Inputs"): `\choice([2mm,
+ * 4mm])`, a colour's and a string's, are inputs of the first value's type holding one of them, the
+ * first the default; `depth: length` and `beat: list` are required. Drawn byte-equal to artworks
+ * declared with those values; a value no choice holds, a repeated or mixed value and a required
+ * input not given are refused where written. */
+static bool valued_choices(void)
+{
+#define VALUED_HEAD "\\let(rust: (r: 180, g: 80, b: 40), deep: (r: 20, g: 30, b: 90))\n"
+#define VALUED_ART(name, size, tone, label, depth, beat) \
+    "\\artwork(" name "){\\rectangle(width: " size ", height: " depth ", fill: " tone ", " \
+    "stroke: (paint: " tone ", width: 1pt, dash: " beat ")) \\frame(x: 0mm, y: 10mm, width: " \
+    "30mm, height: 6mm){" label "}}\n"
+    static const char used[] = VALUED_HEAD VALUED_ART(
+        "mark, inputs: (size: \\choice([2mm, 4mm]), tone: \\choice([(r: 180, g: 80, b: 40), "
+        "\\tint(deep, amount: 100%)]), legend: "
+        "\\choice([\"Port\", \"Starboard\"]), depth: length, beat: list)",
+        "size", "tone", "\\legend", "depth",
+        "beat") "\\page(p, width: 4in, height: 3in){\\mark(x: 1in, y: 1in, depth: 3mm, beat: []) "
+                "\\mark(x: 2in, y: 1in, size: 4mm, tone: deep, legend: \"Starboard\", depth: 5mm, "
+                "beat: [2pt, 1pt])}\n";
+    static const char declared[] = VALUED_HEAD VALUED_ART("m0", "2mm", "rust", "Port", "3mm", "[]")
+        VALUED_ART("m1", "4mm", "deep", "Starboard", "5mm",
+                   "[2pt, 1pt]") "\\page(p, width: 4in, height: 3in){\\m0(x: 1in, y: 1in) "
+                                 "\\m1(x: 2in, y: 1in)}\n";
+    bytes a = {0}, b = {0};
+    CHECK(output_of(used, "valued-choices-used", ".pdf", "", &a));
+    CHECK(output_of(declared, "valued-choices-declared", ".pdf", "", &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+    bytes_free(&a);
+    bytes_free(&b);
+#define VALUED_USE(inputs, use) \
+    VALUED_HEAD "\\artwork(mark, inputs: (" inputs ")){\\rectangle(width: size, height: 2mm, " \
+                "fill: tone)}\n\\page(p, width: 4in, height: 3in){\\mark" use "}\n"
+
+    static const struct
+    {
+        const char *name, *source, *line;
+    } refused[] = {
+        {"valued-length", VALUED_USE("size: \\choice([2mm, 4mm]), tone: rust", "(size: 3mm)"),
+         ".litryn:3:"},
+        {"valued-colour", VALUED_USE("size: 2mm, tone: \\choice([rust, deep])", "(tone: black)"),
+         ".litryn:3:"},
+        {"valued-repeated", VALUED_USE("size: \\choice([2mm, 2mm]), tone: rust", ""), ".litryn:2:"},
+        {"valued-mixed", VALUED_USE("size: \\choice([2mm, rust]), tone: rust", ""), ".litryn:2:"},
+        {"valued-required", VALUED_USE("size: length, tone: rust", ""), ".litryn:3:"},
+    };
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+    {
+        CHECK(compile_as(refused[i].source, refused[i].name, ".pdf", "") != 0);
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/%s.err", work, refused[i].name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        if (!find_in(message.data, message.length, refused[i].line))
+        {
+            fprintf(stderr, "%s: %.*s\n", refused[i].name, (int)message.length,
+                    (const char *)message.data);
+        }
+        CHECK(find_in(message.data, message.length, refused[i].line));
+        CHECK(find_in(message.data, message.length,
+                      i < 4 ? "an artwork input has a default value of its kind"
+                            : "with no default, which each use"));
+        bytes_free(&message);
+    }
+#undef VALUED_USE
+#undef VALUED_ART
+#undef VALUED_HEAD
+    puts("PASS choices of lengths, colours and strings and required lengths and lists: drawn "
+         "byte-equal to their declared twins; values no choice holds refused where written");
+    return true;
+}
+
+/* A choice input read where no stroke reads it (LANGUAGE §12 "Inputs", `side: \choice([left,
+ * right])`): as a drawn shape's, an image's, a group's or a nested use's `wrap-side:`, each use's
+ * word deciding which side of the shape text keeps, and a choice of built-in colours read as a
+ * fill. Drawn and wrapped byte-equal to artworks declared with those words; a use's word no wrap
+ * side is, a spine side without a binding and a word the choice lacks are refused at the use, a
+ * value of another kind where a word is read at the input's name. */
+static bool side_choices(void)
+{
+#define SIDE_TEXT \
+    "The tide reached the outer wall at six, and the harbour lights came on one by one along " \
+    "the quay while the boats turned on their moorings. "
+#define SIDE_ART(name, side, tone) \
+    "\\artwork(" name "){\\rectangle(width: 0.8in, height: 0.6in, fill: " tone ", stroke: " \
+    "(paint: black, width: 1pt), wrap: bounds, wrap-side: " side ") \\group(x: 0.9in, wrap: " \
+    "bounds, wrap-side: " side "){\\ellipse(width: 0.2in, height: 0.2in, fill: " tone ")}}\n"
+#define SIDE_PAGE(a, b) \
+    "\\page(p, width: 4in, height: 4in){\\frame(f, x: 0.25in, y: 0.25in, width: 3.5in, height: " \
+    "3.5in){" SIDE_TEXT SIDE_TEXT SIDE_TEXT SIDE_TEXT "} " a " " b "}\n"
+    static const char used[] =
+        SIDE_ART("mark, inputs: (side: \\choice([left, right, both]), tone: \\choice([black, "
+                 "white]))",
+                 "side", "tone") SIDE_PAGE("\\mark(x: 1.2in, y: 0.6in)",
+                                           "\\mark(x: 1.6in, y: 2.2in, side: right, tone: white)");
+    static const char declared[] = SIDE_ART("m0", "left", "black") SIDE_ART("m1", "right", "white")
+        SIDE_PAGE("\\m0(x: 1.2in, y: 0.6in)", "\\m1(x: 1.6in, y: 2.2in)");
+    bytes a = {0}, b = {0}, c = {0};
+    CHECK(output_of(used, "side-choices-used", ".pdf", "", &a));
+    CHECK(output_of(declared, "side-choices-declared", ".pdf", "", &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+    /* The side decides: both uses on their default side draw other text. */
+    static const char both_left[] = SIDE_ART("m0", "left", "black") SIDE_ART("m1", "left", "white")
+        SIDE_PAGE("\\m0(x: 1.2in, y: 0.6in)", "\\m1(x: 1.6in, y: 2.2in)");
+    CHECK(output_of(both_left, "side-choices-left", ".pdf", "", &c));
+    CHECK(c.length != b.length || memcmp(c.data, b.data, c.length));
+    bytes_free(&a);
+    bytes_free(&b);
+    bytes_free(&c);
+    /* A use inside the artwork reads the input among its own options. */
+    static const char nested[] =
+        "\\artwork(dot){\\ellipse(width: 0.8in, height: 0.8in, fill: black)}\n"
+        "\\artwork(mark, inputs: (side: \\choice([left, right]))){\\dot(wrap: bounds, wrap-side: "
+        "side)}\n" SIDE_PAGE("\\mark(x: 1.2in, y: 0.6in, side: right)", "");
+    static const char nested_declared[] =
+        "\\artwork(dot){\\ellipse(width: 0.8in, height: 0.8in, fill: black)}\n"
+        "\\artwork(m1){\\dot(wrap: bounds, wrap-side: right)}\n" SIDE_PAGE(
+            "\\m1(x: 1.2in, y: 0.6in)", "");
+    CHECK(output_of(nested, "side-choices-nested", ".pdf", "", &a));
+    CHECK(output_of(nested_declared, "side-choices-nested-declared", ".pdf", "", &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+    bytes_free(&a);
+    bytes_free(&b);
+#define SIDE_USE(choice, art, use) \
+    "\\artwork(mark, inputs: (side: " choice ")){" art "}\n\\page(p, width: 4in, height: " \
+    "3in){\\mark" use "}\n"
+#define SIDE_SHAPE "\\rectangle(width: 1in, height: 1in, wrap: bounds, wrap-side: side)"
+
+    static const struct
+    {
+        const char *name, *source, *line, *message;
+    } refused[] = {
+        {"side-choice-word", SIDE_USE("\\choice([left, round])", SIDE_SHAPE, "(side: round)"),
+         ".litryn:2:", "its wrap-side largest, left or right"},
+        {"side-choice-spine", SIDE_USE("\\choice([left, inside])", SIDE_SHAPE, "(side: inside)"),
+         ".litryn:2:", "with a binding"},
+        {"side-choice-given", SIDE_USE("\\choice([left, right])", SIDE_SHAPE, "(side: both)"),
+         ".litryn:2:", "one of a choice's"},
+        {"side-choice-kind", SIDE_USE("2mm", SIDE_SHAPE, ""),
+         ".litryn:1:", "its wrap-side largest, left or right"},
+        {"side-choice-cap",
+         SIDE_USE("\\choice([left, right])",
+                  "\\line(x: 0in, y: 0in, to: (x: 1in, y: 0in), stroke: (width: 1pt, cap: side))",
+                  ""),
+         ".litryn:1:", "cap: butt, round or square"},
+    };
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+    {
+        CHECK(compile_as(refused[i].source, refused[i].name, ".pdf", "") != 0);
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/%s.err", work, refused[i].name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        if (!find_in(message.data, message.length, refused[i].line) ||
+            !find_in(message.data, message.length, refused[i].message))
+        {
+            fprintf(stderr, "%s: %.*s\n", refused[i].name, (int)message.length,
+                    (const char *)message.data);
+            return false;
+        }
+        bytes_free(&message);
+    }
+#undef SIDE_SHAPE
+#undef SIDE_USE
+#undef SIDE_PAGE
+#undef SIDE_ART
+#undef SIDE_TEXT
+    puts("PASS a choice as a wrap's side and a choice of built-in colours: wrapped and drawn "
+         "byte-equal to their declared twins; words no side takes refused where written");
+    return true;
+}
+
+/* Angle and percentage inputs (LANGUAGE §12 "Inputs"): a group's rotation, skew and opacity in
+ * an artwork read its inputs, in each use's own instance. A use is drawn, wraps text and sizes
+ * itself in text exactly as the same artwork declared with what its inputs give: on a page, as a
+ * decoration, in a line of text, with a text frame inside the turned group, inside a fitted, an
+ * arranged and an outline-clipped group, fitted itself, and computed from the input; a choice of
+ * angles and required ones too. A value of another kind or out of range is refused where it is
+ * written: at the use that gives it, else at the input's name. */
+static bool group_state_inputs(void)
+{
+#define TURN_TEXT \
+    "The tide reached the outer wall at six, and the harbour lights came on one by one along " \
+    "the quay while the boats turned on their moorings. "
+#define TURN_ART(head, turn, fade, lean) \
+    "\\artwork(" head "){\\group(x: 0.3in, y: 0.2in, rotation: " turn ", opacity: " fade \
+    ", skew: " lean ", origin: (x: 0.4in, y: 0.35in), wrap: bounds){\\rectangle(width: 0.8in, " \
+    "height: 0.7in, fill: (r: 200, g: 60, b: 40)) \\frame(x: 0.1in, y: 0.1in, width: 0.6in, " \
+    "height: 0.45in){Tag}}}\n"
+#define TURN_INPUTS "flag, inputs: (turn: 0deg, fade: 100%, lean: 0deg)"
+#define TURN_PAGE(use) \
+    "\\page(p, width: 4in, height: 4in){\\frame(f, x: 0.25in, y: 0.25in, width: 3.5in, height: " \
+    "3.5in){" TURN_TEXT TURN_TEXT TURN_TEXT TURN_TEXT "} " use "}\n"
+
+    static const struct
+    {
+        const char *name, *used, *declared;
+    } twins[] = {
+        {"turn-page",
+         TURN_ART(TURN_INPUTS, "turn", "fade", "lean")
+             TURN_PAGE("\\flag(x: 1.2in, y: 0.8in, turn: 35deg, fade: 60%)"),
+         TURN_ART("flag", "35deg", "60%", "0deg") TURN_PAGE("\\flag(x: 1.2in, y: 0.8in)")},
+        {"turn-skew",
+         TURN_ART(TURN_INPUTS, "turn", "fade", "lean")
+             TURN_PAGE("\\flag(x: 1.2in, y: 0.8in, lean: -20deg)"),
+         TURN_ART("flag", "0deg", "100%", "-20deg") TURN_PAGE("\\flag(x: 1.2in, y: 0.8in)")},
+        {"turn-default",
+         TURN_ART(TURN_INPUTS, "turn", "fade", "lean") TURN_PAGE("\\flag(x: 1.2in, y: 0.8in)"),
+         TURN_ART("flag", "0deg", "100%", "0deg") TURN_PAGE("\\flag(x: 1.2in, y: 0.8in)")},
+        {"turn-decoration",
+         TURN_ART(TURN_INPUTS, "turn", "fade", "lean") "\\paginate(t, width: 4in, height: 3in, "
+                                                       "margin: 0.5in, decorations: "
+                                                       "[\\flag(turn: 50deg)]){" TURN_TEXT "}\n",
+         TURN_ART("flag", "50deg", "100%", "0deg") "\\paginate(t, width: 4in, height: 3in, "
+                                                   "margin: 0.5in, decorations: [flag]){" TURN_TEXT
+                                                   "}\n"},
+        {"turn-in-text",
+         TURN_ART(TURN_INPUTS, "turn", "fade", "lean") "\\paginate(t, width: 4in, height: 3in, "
+                                                       "margin: 0.5in){One \\flag(turn: 35deg, "
+                                                       "fade: 60%) two.}\n",
+         TURN_ART("flag", "35deg", "60%", "0deg") "\\paginate(t, width: 4in, height: 3in, margin: "
+                                                  "0.5in){One \\flag two.}\n"},
+        {"turn-choice",
+         TURN_ART("flag, inputs: (turn: \\choice([0deg, 90deg]), fade: percentage, lean: angle)",
+                  "turn", "fade", "lean") TURN_PAGE("\\flag(x: 1.2in, y: 0.8in, turn: 90deg, "
+                                                    "fade: 40%, lean: 10deg)"),
+         TURN_ART("flag", "90deg", "40%", "10deg") TURN_PAGE("\\flag(x: 1.2in, y: 0.8in)")},
+    };
+
+    for (size_t i = 0; i < sizeof(twins) / sizeof(twins[0]); ++i)
+    {
+        char used[64], declared[64];
+        snprintf(used, sizeof(used), "%s-used", twins[i].name);
+        snprintf(declared, sizeof(declared), "%s-declared", twins[i].name);
+        bytes a = {0}, b = {0};
+        CHECK(output_of(twins[i].used, used, ".pdf", "", &a));
+        CHECK(output_of(twins[i].declared, declared, ".pdf", "", &b));
+        if (a.length != b.length || memcmp(a.data, b.data, a.length))
+        {
+            fprintf(stderr, "%s: the use differs from its declared twin\n", twins[i].name);
+            return false;
+        }
+        bytes_free(&a);
+        bytes_free(&b);
+    }
+    /* A negative control: the turn decides how the page's text wraps and what is drawn. */
+    {
+        bytes a = {0}, b = {0};
+        CHECK(output_of(twins[0].used, "turn-control-a", ".pdf", "", &a));
+        CHECK(output_of(twins[2].used, "turn-control-b", ".pdf", "", &b));
+        CHECK(a.length != b.length || memcmp(a.data, b.data, a.length));
+        bytes_free(&a);
+        bytes_free(&b);
+    }
+#define TURN_SHAPE "\\rectangle(width: 1in, height: 1in, fill: black)"
+#define TURN_USE(inputs, art, use) \
+    "\\artwork(a, inputs: (" inputs ")){" art "}\n\\page(p, width: 4in, height: 3in){" use "}\n"
+
+    /* Groups that measure or clip what they hold read each instance's turn: the artwork's body
+     * is `before` the turn `after`, its use `use`, and its twin writes `written` for the turn. */
+    static const struct
+    {
+        const char *name, *before, *after, *use, *written;
+    } held[] = {
+        {"turn-fitted", "\\group(width: 2in, height: 2in, fit: contain){\\group(rotation: ",
+         "){" TURN_SHAPE "}}", "\\a(turn: 30deg)", "30deg"},
+        {"turn-arranged", "\\group(arrange: row){\\group(rotation: ",
+         "){" TURN_SHAPE "} " TURN_SHAPE "}", "\\a(turn: 30deg)", "30deg"},
+        {"turn-outline", "\\group(clip: outline){\\group(rotation: ", "){" TURN_SHAPE "}}",
+         "\\a(turn: 30deg)", "30deg"},
+        {"turn-page-fit", "\\group(rotation: ", "){" TURN_SHAPE "}",
+         "\\group(width: 2in, height: 2in, fit: contain){\\a(turn: 10deg)}", "10deg"},
+        {"turn-expression", "\\group(rotation: ", " * 2){" TURN_SHAPE "}", "\\a(turn: 15deg)",
+         "15deg"},
+    };
+
+    for (size_t i = 0; i < sizeof(held) / sizeof(held[0]); ++i)
+    {
+        char used[1024], declared[1024];
+        const char *call = strstr(held[i].use, "\\a(");
+        CHECK(call);
+        CHECK(snprintf(used, sizeof(used),
+                       "\\artwork(a, inputs: (turn: 0deg)){%sturn%s}\n\\page(p, width: 4in, "
+                       "height: 3in){%s}\n",
+                       held[i].before, held[i].after, held[i].use) > 0);
+        CHECK(snprintf(declared, sizeof(declared),
+                       "\\artwork(a){%s%s%s}\n\\page(p, width: 4in, height: 3in){%.*s\\a%s}\n",
+                       held[i].before, held[i].written, held[i].after, (int)(call - held[i].use),
+                       held[i].use, strchr(call, ')') + 1) > 0);
+        bytes a = {0}, b = {0};
+        CHECK(output_of(used, "turn-held-used", ".pdf", "", &a));
+        CHECK(output_of(declared, "turn-held-declared", ".pdf", "", &b));
+        if (a.length != b.length || memcmp(a.data, b.data, a.length))
+        {
+            fprintf(stderr, "%s: the use differs from its declared twin\n", held[i].name);
+            return false;
+        }
+        bytes_free(&a);
+        bytes_free(&b);
+    }
+
+    static const struct
+    {
+        const char *name, *source, *line, *message;
+    } refused[] = {
+        {"turn-length", TURN_USE("turn: 2mm", "\\group(rotation: turn){" TURN_SHAPE "}", "\\a"),
+         ".litryn:1:51:", "this option does not take this value"},
+        {"turn-percentage-skew",
+         TURN_USE("fade: 50%", "\\group(skew: fade){" TURN_SHAPE "}", "\\a"),
+         ".litryn:1:47:", "this value holds em or %"},
+        {"turn-given-length",
+         TURN_USE("turn: 0deg", "\\group(rotation: turn){" TURN_SHAPE "}", "\\a(turn: 2mm)"),
+         ".litryn:2:44:", "a use gives each input a value of its kind"},
+        {"turn-given-range",
+         TURN_USE("turn: 0deg", "\\group(rotation: turn){" TURN_SHAPE "}", "\\a(turn: 400deg)"),
+         ".litryn:2:44:", "this option does not take this value"},
+        {"turn-given-opacity",
+         TURN_USE("fade: 50%", "\\group(opacity: fade){" TURN_SHAPE "}", "\\a(fade: 150%)"),
+         ".litryn:2:44:", "this option does not take this value"},
+        {"turn-required", TURN_USE("turn: angle", "\\group(rotation: turn){" TURN_SHAPE "}", "\\a"),
+         ".litryn:2:", "an input with no default"},
+        {"turn-not-chosen",
+         TURN_USE("turn: \\choice([0deg, 90deg])", "\\group(rotation: turn){" TURN_SHAPE "}",
+                  "\\a(turn: 45deg)"),
+         ".litryn:2:44:", "one of a choice's"},
+    };
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+    {
+        CHECK(compile_as(refused[i].source, refused[i].name, ".pdf", "") != 0);
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/%s.err", work, refused[i].name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        if (!find_in(message.data, message.length, refused[i].line) ||
+            !find_in(message.data, message.length, refused[i].message))
+        {
+            fprintf(stderr, "%s: %.*s\n", refused[i].name, (int)message.length,
+                    (const char *)message.data);
+            return false;
+        }
+        bytes_free(&message);
+    }
+#undef TURN_USE
+#undef TURN_SHAPE
+#undef TURN_PAGE
+#undef TURN_INPUTS
+#undef TURN_ART
+#undef TURN_TEXT
+    puts("PASS angle and percentage inputs: a group's rotation, skew and opacity per use, drawn, "
+         "wrapped and sized in text byte-equal to declared twins; turns read once for every use "
+         "and values of another kind refused where written");
+    return true;
+}
+
+/* An artwork with a text frame used in text (LANGUAGE §3): its frame's text is that use's
+ * repeated text, set where layout places the use, on the page it lands on. Drawn exactly as the
+ * same artwork placed on the page where the use stood, beside a text-less twin holding its line:
+ * every glyph and scope in the same place. Its page fields read its page (a later page, a repeated
+ * header row's copy), and such a use in repeated text is refused where written. */
+static bool artwork_text_in_text(void)
+{
+#define CARD_HEAD \
+    "\\artwork(card){\\rectangle(width: 20mm, height: 6mm, fill: (r: 230, g: 230, b: 230)) " \
+    "\\frame(x: 1mm, y: 0mm, width: 18mm, height: 6mm){Lab \\page-number}}\n" \
+    "\\artwork(blank){\\rectangle(width: 20mm, height: 6mm, fill: (r: 230, g: 230, b: 230))}\n"
+#define CARD_PAGE \
+    "\\page(p, width: 4in, height: 3in){\\frame(f, x: 0.5in, y: 0.5in, width: 3in, height: 2in)"
+    static const char used[] =
+        CARD_HEAD CARD_PAGE "}\n\\story(s, through: [f]){One words \\card two.}\n";
+    bytes a = {0}, b = {0};
+    CHECK(output_of(used, "card-used", ".svg", "", &a));
+    double at[2];
+    CHECK(object_painted_at(&a, at));
+    char placed[1024];
+    snprintf(placed, sizeof(placed),
+             CARD_HEAD CARD_PAGE " \\card(x: %.9fin, y: %.9fin)}\n"
+                                 "\\story(s, through: [f]){One words \\blank two.}\n",
+             at[0], at[1]);
+    CHECK(output_of(placed, "card-placed", ".svg", "", &b));
+    static char x[16384], y[16384];
+    CHECK(drawn_places(&a, x, sizeof(x)) && drawn_places(&b, y, sizeof(y)));
+    if (strcmp(x, y))
+    {
+        fprintf(stderr, "in text:\n%s\non the page:\n%s", x, y);
+    }
+    CHECK(!strcmp(x, y));
+    bytes_free(&a);
+    bytes_free(&b);
+
+    /* Wherever the use stands, its frame's text is set in the scope its shapes are painted in,
+     * exactly: nudged, in a turned cell, as a margin note, in a note and in a heading. */
+    static const char *const hosts[] = {
+        "One \\card(x: 2mm, y: 1mm) two.",
+        "\\table(column-widths: [1fr, 1fr]){\\row{\\cell(rotation: 90deg){Turn \\card} | Side}}",
+        "Words \\group(width: 20mm, height: 6mm, anchor: outside){\\card} here.",
+        "Words.\\footnote{Note \\card here.}",
+        "\\heading(level: 1){Head \\card}",
+    };
+    for (size_t i = 0; i < sizeof(hosts) / sizeof(*hosts); ++i)
+    {
+        char source[1024], name[32];
+        snprintf(source, sizeof(source),
+                 CARD_HEAD "\\paginate(t, width: 5in, height: 3in, margin: %s){%s}\n",
+                 i == 2 ? "1.2in" : "0.5in", hosts[i]);
+        snprintf(name, sizeof(name), "card-host-%zu", i);
+        CHECK(output_of(source, name, ".svg", "", &a));
+        static const char scope[] = "<g data-scope=\"1\" transform=\"";
+        const unsigned char *shapes = find_in(a.data, a.length, scope);
+        CHECK(shapes != NULL);
+        const unsigned char *text =
+            find_in(shapes + 1, a.length - (size_t)(shapes + 1 - a.data), scope);
+        CHECK(text != NULL);
+        const unsigned char *end = memchr(shapes, '"', a.length - (size_t)(shapes - a.data));
+        end = end ? memchr(end + 1, '"', a.length - (size_t)(end + 1 - a.data)) : NULL;
+        CHECK(end != NULL);
+        const size_t span = (size_t)(end - shapes);
+        /* The same matrix twice and no third, the second scope holding glyphs (its text). */
+        CHECK(!memcmp(shapes, text, span));
+        CHECK(!find_in(text + 1, a.length - (size_t)(text + 1 - a.data), scope));
+        const unsigned char *close = find_in(text, a.length - (size_t)(text - a.data), "</g>");
+        CHECK(close && find_in(text, (size_t)(close - text), "<use href=\"#g"));
+        bytes_free(&a);
+    }
+
+    /* Its page fields read the page its use lands on: each copy of a repeated header row, and
+     * the third page after the table. */
+    static const char later[] =
+        CARD_HEAD "\\paginate(t, width: 4in, height: 2.5in, margin: 0.5in){"
+                  "\\table(header-rows: 1, column-widths: [1fr, 1fr]){\\row{Mark \\card | Side}\n"
+                  "\\row{A | B}\n\\row{A | B}\n\\row{A | B}\n\\row{A | B}\n\\row{A | B}\n"
+                  "\\row{A | B}\n\\row{A | B}\n\\row{A | B}\n\\row{A | B}}\n\n"
+                  "Last \\card here.}\n";
+    CHECK(output_of(later, "card-later", ".pdf", "", &a));
+    bytes_free(&a);
+    if (tool_available("pdftotext", "pdftotext -v"))
+    {
+        bytes text = {0};
+        CHECK(pdftotext_read("-f 1 -l 1 -raw", "card-later", &text));
+        CHECK(count(&text, "Lab 1") == 1 && count(&text, "Lab 2") == 0);
+        bytes_free(&text);
+        CHECK(pdftotext_read("-f 2 -l 2 -raw", "card-later", &text));
+        CHECK(count(&text, "Lab 2") == 1 && count(&text, "Lab 1") == 0);
+        bytes_free(&text);
+        /* The header row's third copy and the paragraph after the table. */
+        CHECK(pdftotext_read("-f 3 -l 3 -raw", "card-later", &text));
+        CHECK(count(&text, "Lab 3") == 2 && count(&text, "Lab 2") == 0);
+        bytes_free(&text);
+    }
+
+    /* In repeated text its text would repeat: refused at the use. */
+    static const char *const repeated[] = {
+        CARD_HEAD "\\artwork(holder){\\frame(x: 0mm, y: 0mm, width: 30mm, height: 10mm){A "
+                  "\\card}}\n\\page(p, width: 4in, height: 3in){\\holder}\n",
+        CARD_HEAD "\\artwork(holder){\\frame(x: 0mm, y: 0mm, width: 30mm, height: 10mm){"
+                  "\\body}}\n\\page(p, width: 4in, height: 3in){\\holder{A \\card}}\n",
+    };
+    for (size_t i = 0; i < sizeof(repeated) / sizeof(*repeated); ++i)
+    {
+        char name[32], err[1024];
+        snprintf(name, sizeof(name), "card-repeated-%zu", i);
+        CHECK(compile_as(repeated[i], name, ".pdf", "") != 0);
+        snprintf(err, sizeof(err), "%s/%s.err", work, name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        CHECK(find_in(message.data, message.length, "where its text would repeat"));
+        CHECK(find_in(message.data, message.length, i ? ".litryn:4:" : ".litryn:3:"));
+        bytes_free(&message);
+    }
+
+    /* A copy's text cannot change its use's size (an artwork's frame does not grow), and holds
+     * no note; the one thing in it reaching the text around its use is an object's wrap, which
+     * reaches every frame on its page. Its use's places settle, so the guard behind them (3273,
+     * LANGUAGE "Problems and their stand-ins") is reached by neither: both compile, no problem. */
+    static const char *const settling[] = {
+        "\\artwork(badge){\\frame(x: 0pt, y: 0pt, width: 40pt, height: 60pt){"
+        "\\rectangle(x: -200pt, y: 0pt, width: 400pt, height: 4pt, fill: black, anchor: top, "
+        "wrap: bounds, wrap-gap: 2pt)\n\nA \\page-number}}\n",
+        CARD_HEAD,
+    };
+    for (size_t i = 0; i < sizeof(settling) / sizeof(*settling); ++i)
+    {
+        char source[1024], name[32], err[1024];
+        snprintf(source, sizeof(source),
+                 "%s\\paginate(t, width: 5in, height: 3in, margin: 0.5in){Before \\%s after, "
+                 "and words enough to fill a line or two of the column here and there.\n\n"
+                 "\\heading(level: 1){Then \\%s}\n\nMore words \\%s here.}\n",
+                 settling[i], i ? "card" : "badge", i ? "card" : "badge", i ? "card" : "badge");
+        snprintf(name, sizeof(name), "card-settles-%zu", i);
+        CHECK(compile_as(source, name, ".pdf", "") == 0);
+        snprintf(err, sizeof(err), "%s/%s.err", work, name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        CHECK(!find_in(message.data, message.length, "no place holds"));
+        bytes_free(&message);
+    }
+#undef CARD_PAGE
+#undef CARD_HEAD
+    puts("PASS an artwork with a text frame in text: its text set where its use stands, as "
+         "placed there on its page; page fields read that page; refused in repeated text; its "
+         "places settle with a wrap in its text");
+    return true;
+}
+
+/* Objects in repeated text (LANGUAGE §3, §5): a drawn shape, an artwork's use with and without
+ * inputs and a `returns: visual` call stand in an artwork frame's own text, in a use's body on a
+ * page and in a decoration's body over a paginate's pages, each drawn as an artwork holding what
+ * it draws: byte-equal to that document with each written as such an artwork's bare use. An image
+ * and a group stand in a use's body too; a `\body` in a use's or a decoration's body is no
+ * frame's and is unknown there, located. */
+static bool objects_in_repeated_text(void)
+{
+#define REPEATED_HEAD \
+    "\\let(rust: (r: 180, g: 80, b: 40))\n" \
+    "\\command(badge, inputs: (w: 3mm), returns: visual){\n" \
+    "  return doc.rectangle{width = w, height = 3 * mm, fill = 'rust'}\n" \
+    "}\n" \
+    "\\artwork(dot, inputs: (tone: (r: 0, g: 0, b: 0), size: 3mm)){\\rectangle(width: size, " \
+    "height: 3mm, fill: tone)}\n" \
+    "\\artwork(plain){\\ellipse(width: 2mm, height: 2mm, fill: rust)}\n"
+#define REPEATED_TAIL(frame, deco, body) \
+    "\\artwork(tag){\\frame(t, x: 0in, y: 0in, width: 3in, height: 0.5in){Tag " frame \
+    ": \\body}}\n" \
+    "\\paginate(t, width: 4in, height: 3in, margin: 0.75in, decorations: [\\tag{Deco " deco \
+    " \\group(width: 3mm, height: 3mm){\\plain} end}]){One.\n\nTwo.\n\nThree.\n\nFour.\n\n" \
+    "Five.\n\nSix.}\n" \
+    "\\page(p, width: 4in, height: 3in){\\tag(x: 0.5in, y: 0.5in){Alpha " body \
+    " \\image(\"resources/star.png\", height: 9pt) end}}\n"
+    static const char used[] = REPEATED_HEAD REPEATED_TAIL(
+        "\\rectangle(width: 2mm, height: 4mm, fill: rust) \\plain \\dot(tone: rust) \\badge(w: "
+        "2mm)",
+        "\\rectangle(width: 3mm, height: 2mm, fill: rust) \\plain \\dot(size: 5mm) \\badge(w: 4mm)",
+        "\\rectangle(width: 2mm, height: 4mm, fill: rust) \\plain \\dot(tone: rust, size: 4mm) "
+        "\\badge(w: 5mm)");
+    static const char declared[] = REPEATED_HEAD
+        "\\artwork(a1){\\rectangle(width: 2mm, height: 4mm, fill: rust)}\n"
+        "\\artwork(a2){\\rectangle(width: 3mm, height: 3mm, fill: rust)}\n"
+        "\\artwork(a3){\\rectangle(width: 2mm, height: 3mm, fill: rust)}\n"
+        "\\artwork(a4){\\rectangle(width: 3mm, height: 2mm, fill: rust)}\n"
+        "\\artwork(a5){\\rectangle(width: 4mm, height: 3mm, fill: rust)}\n"
+        "\\artwork(a6){\\rectangle(width: 5mm, height: 3mm, fill: rust)}\n"
+        "\\artwork(a7){\\rectangle(width: 5mm, height: 3mm, fill: (r: 0, g: 0, b: 0))}\n"
+        "\\artwork(a8){\\rectangle(width: 4mm, height: 3mm, fill: rust)}\n" REPEATED_TAIL(
+            "\\a1 \\plain \\a2 \\a3", "\\a4 \\plain \\a7 \\a8", "\\a1 \\plain \\a5 \\a6");
+    bytes a = {0}, b = {0};
+    CHECK(output_of(used, "repeated-used", ".pdf", "--evaluate", &a));
+    CHECK(output_of(declared, "repeated-declared", ".pdf", "--evaluate", &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+    /* The paginate's two pages, each with its decoration, and the designed page. */
+    CHECK(count_in(a.data, a.length, "/Type /Page ") == 3);
+    bytes_free(&a);
+    bytes_free(&b);
+
+    static const char *const unknown[] = {
+        "\\artwork(tag){\\frame(t, x: 0in, y: 0in, width: 3in, height: 0.5in){\\body}}\n"
+        "\\page(p, width: 4in, height: 3in){\\tag(x: 0.5in, y: 0.5in){A \\body}}\n",
+        "\\artwork(tag){\\frame(t, x: 0in, y: 0in, width: 3in, height: 0.5in){\\body}}\n"
+        "\\page(p, width: 4in, height: 3in, decorations: [\\tag{A \\body}]){}\n",
+    };
+    for (size_t i = 0; i < sizeof(unknown) / sizeof(unknown[0]); ++i)
+    {
+        char name[32];
+        snprintf(name, sizeof(name), "repeated-body-%zu", i);
+        CHECK(compile_as(unknown[i], name, ".pdf", "") != 0);
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/%s.err", work, name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        CHECK(find_in(message.data, message.length, "no command has this name"));
+        CHECK(find_in(message.data, message.length, "(\\body)"));
+        CHECK(find_in(message.data, message.length, ".litryn:2:"));
+        bytes_free(&message);
+    }
+    /* In a `(first:, rest:)` record of decorations too: the first page's and the rest's. */
+    static const char split_used[] =
+        REPEATED_HEAD "\\artwork(tag){\\frame(t, x: 0in, y: 0in, width: 3in, height: 0.5in){Tag: "
+                      "\\body}}\n"
+                      "\\paginate(t, width: 4in, height: 3in, margin: 0.75in, decorations: (first: "
+                      "[\\tag{First \\rectangle(width: 2mm, height: 4mm, fill: rust)}], rest: "
+                      "[\\tag{Rest \\dot(tone: rust)}])){One.\n\nTwo.\n\nThree.\n\nFour.\n\n"
+                      "Five.\n\nSix.}\n";
+    static const char split_declared[] =
+        REPEATED_HEAD "\\artwork(a1){\\rectangle(width: 2mm, height: 4mm, fill: rust)}\n"
+                      "\\artwork(a2){\\rectangle(width: 3mm, height: 3mm, fill: rust)}\n"
+                      "\\artwork(tag){\\frame(t, x: 0in, y: 0in, width: 3in, height: 0.5in){Tag: "
+                      "\\body}}\n"
+                      "\\paginate(t, width: 4in, height: 3in, margin: 0.75in, decorations: (first: "
+                      "[\\tag{First \\a1}], rest: [\\tag{Rest \\a2}])){One.\n\nTwo.\n\nThree.\n\n"
+                      "Four.\n\nFive.\n\nSix.}\n";
+    CHECK(output_of(split_used, "repeated-split-used", ".pdf", "--evaluate", &a));
+    CHECK(output_of(split_declared, "repeated-split-declared", ".pdf", "--evaluate", &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+    bytes_free(&a);
+    bytes_free(&b);
+#undef REPEATED_TAIL
+#undef REPEATED_HEAD
+    puts("PASS objects in repeated text: shapes, uses and visual calls in an artwork frame's "
+         "text, a use's body and a decoration's, byte-equal to their declared twins");
+    return true;
+}
+
+/* An artwork frame's paint from its inputs (LANGUAGE §12 "Inputs"): a frame's `fill:`, its
+ * stroke's paint and one edge's may each be a colour input, which each use and each decoration as
+ * a call gives: byte-equal to artworks declared with what the inputs give; a value of another kind
+ * refuses at the use. */
+static bool frame_paint_inputs(void)
+{
+#define FRAME_PAINTS \
+    "\\let(rust: (r: 180, g: 80, b: 40), sand: (r: 230, g: 220, b: 190), " \
+    "navy: (r: 30, g: 60, b: 90))\n"
+#define FRAME_OF(name, fill, edge) \
+    "\\artwork(" name "){\\frame(t, x: 0in, y: 0in, width: 2in, height: 0.5in, fill: " fill \
+    ", stroke: (paint: " edge ", width: 1pt)){Tag \\body}}\n"
+    static const char used[] = FRAME_PAINTS FRAME_OF(
+        "tag, inputs: (tone: sand, edge: color)", "tone",
+        "edge") "\\paginate(r, width: 4in, height: 3in, decorations: [\\tag(edge: "
+                "navy){Deco}]){Text.}\n"
+                "\\page(p, width: 4in, height: 3in){\\tag(x: 0.5in, y: 0.5in, edge: rust){One} "
+                "\\tag(x: 0.5in, y: 1.5in, tone: rust, edge: navy){Two}}\n";
+    static const char declared[] =
+        FRAME_PAINTS FRAME_OF("t1", "sand", "navy") FRAME_OF("t2", "sand", "rust") FRAME_OF(
+            "t3", "rust",
+            "navy") "\\paginate(r, width: 4in, height: 3in, decorations: [\\t1{Deco}]){Text.}\n"
+                    "\\page(p, width: 4in, height: 3in){\\t2(x: 0.5in, y: 0.5in){One} "
+                    "\\t3(x: 0.5in, y: 1.5in){Two}}\n";
+    bytes a = {0}, b = {0};
+    CHECK(output_of(used, "frame-paint-used", ".pdf", "", &a));
+    CHECK(output_of(declared, "frame-paint-declared", ".pdf", "", &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+    bytes_free(&a);
+    bytes_free(&b);
+    static const char refused[] =
+        FRAME_PAINTS FRAME_OF("tag, inputs: (tone: sand, edge: color)", "tone",
+                              "edge") "\\page(p, width: 4in, height: 3in){\\tag(x: 0.5in, y: "
+                                      "0.5in, tone: 2mm, edge: navy){One}}\n";
+    CHECK(compile_as(refused, "frame-paint-refused", ".pdf", "") != 0);
+    char err[1024];
+    snprintf(err, sizeof(err), "%s/frame-paint-refused.err", work);
+    bytes message = {0};
+    CHECK(read_file(err, &message));
+    CHECK(find_in(message.data, message.length, ".litryn:3:"));
+    CHECK(find_in(message.data, message.length, "a use gives each input a value of its kind"));
+    bytes_free(&message);
+    /* One edge's paint takes an input as any paint does: a frame's and a rectangle's, byte-equal
+     * to the colour written there. */
+    static const char *const edged[] = {
+        FRAME_PAINTS "\\artwork(tag, inputs: (edge: color)){\\frame(t, x: 0in, y: 0in, width: 2in, "
+                     "height: 0.5in, stroke: (top: edge)){Tag}}\n"
+                     "\\page(p, width: 4in, height: 3in){\\tag(edge: rust)}\n",
+        FRAME_PAINTS
+        "\\artwork(tag, inputs: (edge: color)){\\rectangle(x: 0in, y: 0in, width: 2in, "
+        "height: 0.5in, stroke: (top: edge))}\n"
+        "\\page(p, width: 4in, height: 3in){\\tag(edge: rust)}\n",
+    };
+    static const char *const edged_declared[] = {
+        FRAME_PAINTS "\\artwork(tag){\\frame(t, x: 0in, y: 0in, width: 2in, height: 0.5in, "
+                     "stroke: (top: rust)){Tag}}\n"
+                     "\\page(p, width: 4in, height: 3in){\\tag}\n",
+        FRAME_PAINTS "\\artwork(tag){\\rectangle(x: 0in, y: 0in, width: 2in, height: 0.5in, "
+                     "stroke: (top: rust))}\n"
+                     "\\page(p, width: 4in, height: 3in){\\tag}\n",
+    };
+    for (size_t i = 0; i < 2; ++i)
+    {
+        CHECK(output_of(edged[i], "frame-paint-edge", ".pdf", "", &a));
+        CHECK(output_of(edged_declared[i], "frame-paint-edge-declared", ".pdf", "", &b));
+        CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+        bytes_free(&a);
+        bytes_free(&b);
+    }
+#undef FRAME_OF
+#undef FRAME_PAINTS
+    puts("PASS an artwork frame's fill and stroke paint from its inputs, per use and decoration, "
+         "byte-equal to declared twins");
+    return true;
+}
+
+/* String inputs (LANGUAGE §12 "Inputs"): an artwork's frame shows the string each use,
+ * decoration as a call or Lua-placed use gives its input where its text writes the input's name,
+ * else the default; byte-equal to artworks declared with that text. A required one not given and
+ * a value of another kind refuse at the use, a string where no string is read at its name, as a
+ * `\let` string's name there is. */
+static bool string_inputs(void)
+{
+#define STRING_HEAD "\\let(edition: \"Third edition\")\n"
+#define STRING_FRAME(name, text) \
+    "\\artwork(" name "){\\frame(x: 0in, y: 0in, width: 3in, height: 0.5in){" text "}}\n"
+    static const char used[] = STRING_HEAD STRING_FRAME(
+        "tag, inputs: (legend: \"Methods\", note: string)",
+        "\\legend: \\emph{\\note}") "\\command(placed, returns: visual){ "
+                                    "doc.place{'tag', x = 36 * pt, y = 144 "
+                                    "* pt, note = 'edition', legend = doc.text('Logged')} }\n"
+                                    "\\paginate(r, width: 4in, height: "
+                                    "3in, decorations: [\\tag(note: "
+                                    "\"deco\")]){Text.}\n"
+                                    "\\page(one, width: 4in, height: "
+                                    "3in){\\tag(x: 0.5in, y: 0.5in, note: "
+                                    "\"first\") \\tag(x: 0.5in, y: 1.5in, "
+                                    "legend: \"Results\", note: edition) "
+                                    "\\placed}\n";
+    static const char declared[] = STRING_HEAD STRING_FRAME(
+        "t0", "Methods: \\emph{deco}") STRING_FRAME("t1", "Methods: \\emph{first}")
+        STRING_FRAME("t2", "Results: \\emph{Third edition}") STRING_FRAME(
+            "t3", "Logged: \\emph{Third edition}") "\\paginate(r, width: 4in, height: 3in, "
+                                                   "decorations: [t0]){Text.}\n"
+                                                   "\\page(one, width: 4in, height: 3in){\\t1(x: "
+                                                   "0.5in, y: 0.5in) \\t2(x: 0.5in, "
+                                                   "y: 1.5in) \\t3(x: 0.5in, y: 2in)}\n";
+    bytes a = {0}, b = {0};
+    CHECK(output_of(used, "string-inputs-used", ".pdf", "--evaluate", &a));
+    CHECK(output_of(declared, "string-inputs-declared", ".pdf", "--evaluate", &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+    CHECK(find_in(a.data, a.length, "/Count 2"));
+    bytes_free(&a);
+    bytes_free(&b);
+
+    static const struct
+    {
+        const char *name, *source, *line, *message;
+    } refused[] = {
+        {"string-input-required",
+         STRING_HEAD STRING_FRAME("tag, inputs: (note: string)", "\\note") "\\page(p, width: 4in, "
+                                                                           "height: 3in){\\tag}\n",
+         ".litryn:3:", "an input with no default"},
+        {"string-input-kind",
+         STRING_HEAD STRING_FRAME("tag, inputs: (note: \"a\")",
+                                  "\\note") "\\page(p, width: 4in, "
+                                            "height: 3in){\\tag(note: "
+                                            "2mm)}\n",
+         ".litryn:3:", "a use gives each input a value of its kind"},
+        {"string-input-colour",
+         STRING_HEAD STRING_FRAME("tag, inputs: (note: \"a\")",
+                                  "\\note") "\\page(p, width: 4in, "
+                                            "height: 3in){\\tag(note: "
+                                            "black)}\n",
+         ".litryn:3:", "a use gives each input a value of its kind"},
+        {"string-input-fill",
+         STRING_HEAD "\\artwork(tag, inputs: (note: \"a\")){\\rectangle(width: 1in, height: 1in, "
+                     "fill: note)}\n\\page(p, width: 4in, height: 3in){\\tag}\n",
+         ".litryn:2:", "this name is not a shared value"},
+        {"string-input-body",
+         STRING_HEAD STRING_FRAME("tag, inputs: (note: \"a\")",
+                                  "\\body") "\\page(p, width: 4in, "
+                                            "height: 3in){\\tag{\\note}"
+                                            "}\n",
+         ".litryn:3:",
+         "no command has this name: declare it with \\command, or \\use the library that does "
+         "(\\note)"},
+    };
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+    {
+        CHECK(compile_as(refused[i].source, refused[i].name, ".pdf", "") != 0);
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/%s.err", work, refused[i].name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        if (!find_in(message.data, message.length, refused[i].line) ||
+            !find_in(message.data, message.length, refused[i].message))
+        {
+            fprintf(stderr, "%s: %.*s\n", refused[i].name, (int)message.length,
+                    (const char *)message.data);
+            return false;
+        }
+        bytes_free(&message);
+    }
+#undef STRING_FRAME
+#undef STRING_HEAD
+    puts("PASS string inputs shown in an artwork frame's text per use, decoration and Lua use, "
+         "byte-equal to declared twins");
+    return true;
+}
+
+/* Choice inputs (LANGUAGE §12 "Inputs"): `\choice([butt, round])` is one of its words, the first
+ * the default, read wherever such a word is, a drawn shape's or a frame's stroke cap, join, align,
+ * start or end among them; each use, decoration as a call and Lua-placed use gives one,
+ * byte-equal to artworks declared with those words. A word no choice holds is refused at the use,
+ * a repeated entry and an empty choice at the choice, a word beside a value at the `\\choice`, and
+ * a word where its reader takes no such word as that word written there is. */
+static bool choice_inputs(void)
+{
+#define CHOICE_ART(name, cap, head, join) \
+    "\\artwork(" name "){\\line(x: 0in, y: 0in, to: (x: 2in, y: 0in), stroke: (width: 4pt, " \
+    "cap: " cap ", end: " head ")) \\frame(x: 0in, y: 0.2in, width: 2in, height: 0.5in, " \
+    "stroke: (paint: black, width: 3pt, join: " join ")){Tag}}\n"
+    static const char used[] =
+        CHOICE_ART("rule, inputs: (ends: \\choice([butt, round, square]), head: \\choice([none, "
+                   "arrow, bar]), corner: \\choice([miter, round, bevel]))",
+                   "ends", "head",
+                   "corner") "\\command(placed, returns: visual){ doc.place{'rule', x = 36 * pt, "
+                             "y = 144 * pt, ends = 'square', head = 'bar'} }\n"
+                             "\\paginate(r, width: 4in, height: 3in, decorations: [\\rule(corner: "
+                             "bevel)]){Text.}\n"
+                             "\\page(one, width: 4in, height: 3in){\\rule(x: 0.5in, y: 0.5in) "
+                             "\\rule(x: 0.5in, y: 1.2in, ends: round, head: arrow, corner: round) "
+                             "\\placed}\n";
+    static const char declared[] = CHOICE_ART("r0", "butt", "none", "bevel")
+        CHOICE_ART("r1", "butt", "none", "miter") CHOICE_ART("r2", "round", "arrow", "round")
+            CHOICE_ART("r3", "square", "bar",
+                       "miter") "\\paginate(r, width: 4in, height: 3in, decorations: [r0]){Text.}\n"
+                                "\\page(one, width: 4in, height: 3in){\\r1(x: 0.5in, y: 0.5in) "
+                                "\\r2(x: 0.5in, y: "
+                                "1.2in) \\r3(x: 0.5in, y: 2in)}\n";
+    bytes a = {0}, b = {0};
+    CHECK(output_of(used, "choice-inputs-used", ".pdf", "--evaluate", &a));
+    CHECK(output_of(declared, "choice-inputs-declared", ".pdf", "--evaluate", &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+    bytes_free(&a);
+    bytes_free(&b);
+#define CHOICE_LINE(choice) \
+    "\\artwork(rule, inputs: (ends: " choice ")){\\line(x: 0in, y: 0in, to: (x: 2in, y: 0in), " \
+    "stroke: (width: 4pt, cap: ends))}\n"
+
+    static const struct
+    {
+        const char *name, *source, *line, *message;
+    } refused[] = {
+        {"choice-input-given",
+         CHOICE_LINE("\\choice([butt, round])") "\\page(p, width: 4in, height: 3in){\\rule(ends: "
+                                                "square)}\n",
+         ".litryn:2:", "one of a choice's"},
+        {"choice-input-part",
+         CHOICE_LINE("\\choice([butt, miter])") "\\page(p, width: 4in, "
+                                                "height: 3in){\\rule(ends: miter)}\n",
+         ".litryn:2:", "cap: butt, round or square"},
+        {"choice-input-repeated",
+         CHOICE_LINE("\\choice([butt, butt])") "\\page(p, width: 4in, "
+                                               "height: 3in){\\rule}\n",
+         ".litryn:1:", "a choice of different values or of different words"},
+        {"choice-input-word",
+         CHOICE_LINE("\\choice([butt, 2pt])") "\\page(p, width: 4in, height: "
+                                              "3in){\\rule}\n",
+         ".litryn:1:", "lists either words or values"},
+        {"choice-input-empty",
+         CHOICE_LINE("\\choice([])") "\\page(p, width: 4in, height: "
+                                     "3in){\\rule}\n",
+         ".litryn:1:", "a choice of different values or of different words"},
+        {"choice-input-fill",
+         "\\artwork(rule, inputs: (ends: \\choice([butt]))){\\rectangle(width: 1in, height: 1in, "
+         "fill: ends)}\n\\page(p, width: 4in, height: 3in){\\rule}\n",
+         ".litryn:1:", "this name is not a shared value"},
+    };
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+    {
+        CHECK(compile_as(refused[i].source, refused[i].name, ".pdf", "") != 0);
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/%s.err", work, refused[i].name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        if (!find_in(message.data, message.length, refused[i].line) ||
+            !find_in(message.data, message.length, refused[i].message))
+        {
+            fprintf(stderr, "%s: %.*s\n", refused[i].name, (int)message.length,
+                    (const char *)message.data);
+            return false;
+        }
+        bytes_free(&message);
+    }
+#undef CHOICE_LINE
+#undef CHOICE_ART
+    puts("PASS choice inputs as a stroke's cap, join and end per use, decoration and Lua use, "
+         "byte-equal to declared twins");
+    return true;
+}
+
+/* List inputs (LANGUAGE §12 "Inputs"): a list input stands for a list wherever one is read in its
+ * artwork, a drawn shape's, an edge's and a frame's stroke dash among them, and each use,
+ * decoration as a call and Lua-placed use gives one, written out or a `\let` list's name;
+ * byte-equal to artworks declared with those dashes. A use giving no list is refused at its value,
+ * and a list no dash is, or a value of another kind where a list is read, as the value written
+ * there is: at the value a use gave, else at the input's name. */
+static bool list_inputs(void)
+{
+#define LIST_HEAD "\\let(beat: [1pt, 1pt])\n"
+#define LIST_ART(name, dash) \
+    "\\artwork(" name "){\\line(x: 0in, y: 0in, to: (x: 2in, y: 0in), stroke: (width: 1pt, " \
+    "dash: " dash ")) \\frame(x: 0in, y: 0.2in, width: 2in, height: 0.5in, stroke: (paint: " \
+    "black, dash: " dash ")){Tag} \\rectangle(x: 0in, y: 0.8in, width: 1in, height: 0.3in, " \
+    "stroke: (top: (paint: black, dash: " dash ")))}\n"
+    static const char used[] =
+        LIST_HEAD LIST_ART("rule, inputs: (pattern: [3pt, 2pt])",
+                           "pattern") "\\command(placed, returns: visual){ doc.place{'rule', x = "
+                                      "36 * pt, y = 144 * pt, pattern = 'beat'} }\n"
+                                      "\\paginate(r, width: 4in, height: 3in, decorations: "
+                                      "[\\rule(pattern: [])]){Text.}\n"
+                                      "\\page(one, width: 4in, height: 3in){\\rule(x: 0.5in, y: "
+                                      "0.5in) \\rule(x: 0.5in, y: 1.2in, pattern: [5pt, 1pt, 1pt, "
+                                      "1pt]) \\placed}\n";
+    static const char declared[] = LIST_HEAD LIST_ART("r0", "[]") LIST_ART("r1", "[3pt, 2pt]")
+        LIST_ART("r2", "[5pt, 1pt, 1pt, 1pt]") LIST_ART(
+            "r3", "beat") "\\paginate(r, width: 4in, height: 3in, decorations: [r0]){Text.}\n"
+                          "\\page(one, width: 4in, height: 3in){\\r1(x: 0.5in, y: 0.5in) \\r2(x: "
+                          "0.5in, y: "
+                          "1.2in) \\r3(x: 0.5in, y: 2in)}\n";
+    bytes a = {0}, b = {0};
+    CHECK(output_of(used, "list-inputs-used", ".pdf", "--evaluate", &a));
+    CHECK(output_of(declared, "list-inputs-declared", ".pdf", "--evaluate", &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+    bytes_free(&a);
+    bytes_free(&b);
+
+    static const struct
+    {
+        const char *name, *source, *line, *message;
+    } refused[] = {
+        {"list-input-kind",
+         LIST_HEAD LIST_ART("rule, inputs: (pattern: [3pt, 2pt])",
+                            "pattern") "\\page(p, width: 4in, height: 3in){\\rule(pattern: 3pt)}\n",
+         ".litryn:3:", "a use gives each input a value of its kind"},
+        {"list-input-given",
+         LIST_HEAD LIST_ART("rule, inputs: (pattern: [3pt, 2pt])",
+                            "pattern") "\\page(p, width: 4in, height: 3in){\\rule(pattern: [1pt, "
+                                       "-2pt])}\n",
+         ".litryn:3:", "dash: [3pt, 2pt]"},
+        {"list-input-default",
+         LIST_HEAD LIST_ART("rule, inputs: (pattern: [3pt, -2pt])",
+                            "pattern") "\\page(p, width: 4in, height: 3in){\\rule}\n",
+         ".litryn:2:", "dash: [3pt, 2pt]"},
+        {"list-input-width",
+         LIST_HEAD "\\artwork(rule, inputs: (pattern: [3pt])){\\rectangle(width: pattern, height: "
+                   "1in)}\n\\page(p, width: 4in, height: 3in){\\rule}\n",
+         ".litryn:2:", "does not take this value"},
+        {"list-input-colour",
+         LIST_HEAD "\\artwork(rule, inputs: (tone: black)){\\line(x: 0in, y: 0in, to: (x: 1in, y: "
+                   "0in), stroke: (width: 1pt, dash: tone))}\n\\page(p, width: 4in, height: "
+                   "3in){\\rule}\n",
+         ".litryn:2:", "a line is a paint"},
+    };
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+    {
+        CHECK(compile_as(refused[i].source, refused[i].name, ".pdf", "") != 0);
+        char err[1024];
+        snprintf(err, sizeof(err), "%s/%s.err", work, refused[i].name);
+        bytes message = {0};
+        CHECK(read_file(err, &message));
+        if (!find_in(message.data, message.length, refused[i].line) ||
+            !find_in(message.data, message.length, refused[i].message))
+        {
+            fprintf(stderr, "%s: %.*s\n", refused[i].name, (int)message.length,
+                    (const char *)message.data);
+            return false;
+        }
+        bytes_free(&message);
+    }
+#undef LIST_ART
+#undef LIST_HEAD
+    puts("PASS list inputs as a drawn shape's, an edge's and a frame's stroke dash per use, "
+         "decoration and Lua use, byte-equal to declared twins");
+    return true;
+}
+
+/* Spanning objects (LANGUAGE §5): `span: all` or a number of columns sets a figure, with its
  * caption, or an anchored group across its frame's columns, and `align` places it within their
- * width; one in its line or in a margin spans nothing, and a span is all or 2 to 16. */
+ * width; one in its line or in a margin spans nothing, and a span is all or 2 or more. */
 static bool anchored_spans(void)
 {
 #define SPAN_PAGE \
@@ -3254,7 +6618,7 @@ static bool anchored_spans(void)
     }
     static const char *const refused[] = {
         SPAN_PAGE "\\figure(span:1){" SPAN_PICTURE "}\n\nAfter.}\n",
-        SPAN_PAGE "\\figure(span:17){" SPAN_PICTURE "}\n\nAfter.}\n",
+        SPAN_PAGE "\\figure(span:4294967295){" SPAN_PICTURE "}\n\nAfter.}\n",
         SPAN_PAGE
         "A \\group(width:0.2in,height:0.2in,span:all){\\image(\"resources/gradient.png\")} "
         "B.}\n",
@@ -3346,7 +6710,7 @@ static bool reach_in_band(void *user, const word_box *w)
     return true;
 }
 
-/* A group's wrap around a frame of its own (STATUS "Text wrap", W2c): in the band, words right of
+/* A group's wrap around a frame of its own: in the band, words right of
  * `own` are the frame's, standing where it puts them; every other word keeps left of `right`. */
 typedef struct own_band
 {
@@ -3376,7 +6740,7 @@ static bool beside_own(void *user, const word_box *w)
     return true;
 }
 
-/* Text on both sides (STATUS "Text wrap"): the words meeting a band keep out of [left, right] and
+/* Text on both sides: the words meeting a band keep out of [left, right] and
  * stand on both sides of it; `pairs` counts the lines with words on both sides. */
 typedef struct both_band
 {
@@ -3401,7 +6765,7 @@ static bool beside_both(void *user, const word_box *w)
     return true;
 }
 
-/* Where lines actually fall (W5): no word enters a wrap's box, its gap included (points). */
+/* Where lines actually fall: no word enters a wrap's box, its gap included (points). */
 typedef struct clear_box
 {
     double left, top, right, bottom;
@@ -3422,7 +6786,7 @@ static bool outside_box(void *user, const word_box *w)
     return true;
 }
 
-/* `wrap: outline` (W3), `wrap-side: left`: every word meeting the ellipse's height (centre cx, cy,
+/* `wrap: outline`, `wrap-side: left`: every word meeting the ellipse's height (centre cx, cy,
  * half-axes a, b, points) ends left of the ellipse's leftmost x across the word's height, with
  * half a point of slack; `past` counts the words ending right of its box's left edge, which only
  * the outline lets them reach. */
@@ -3456,7 +6820,7 @@ static bool left_of_outline(void *user, const word_box *w)
     return true;
 }
 
-/* Text wrap (LANGUAGE_12 §5): a rectangle, ellipse or image on a page wraps the story in a frame
+/* Text wrap (LANGUAGE §5): a rectangle, ellipse or image on a page wraps the story in a frame
  * beside it: across its height and gap the lines keep to the interval its side leaves, below it
  * they take the frame's whole measure again; `jump` keeps every line off its band; `wrap-ignore`
  * on the frame lets it pass; what W1 does not take is refused located. */
@@ -3488,7 +6852,7 @@ static bool text_wrap_layout(void)
                    "wrap:bounds,wrap-side:right)",
                    ""),
          72, 144, 144, 324},
-        /* W2: the same box drawn in a moved group, as a line from its start to its end (its
+        /* The same box drawn in a moved group, as a line from its start to its end (its
          * stroke not counted), and as a path's bounds. */
         {"wrap-group",
          WRAP_PAGE("\\group(x:0.5in,y:0.5in){\\rectangle(x:2in,y:0.5in,width:2in,height:1in,"
@@ -3503,7 +6867,7 @@ static bool text_wrap_layout(void)
                    "\\to(x:2in,y:0in) \\to(x:2in,y:1in) \\to(x:0in,y:1in) \\close}",
                    ""),
          64.8, 151.2, 36, 172.8},
-        /* Under a clipping group, its box within the clip's (LANGUAGE_12 §12): a 3in bar from
+        /* Under a clipping group, its box within the clip's (LANGUAGE §12): a 3in bar from
          * 0.5in clipped to 2.5in on would keep the text right of it, but shows from 2.5in to
          * 3.5in only, so the text keeps left of it, as beside wrap-bounds's box. Inline, named,
          * and in a moved group whose clip moves with it. */
@@ -3547,7 +6911,7 @@ static bool text_wrap_layout(void)
                                 "height:1in,fill:(r:200,g:180,b:150),wrap:bounds,wrap-gap:0.1in)}",
                                 ""),
          64.8, 151.2, 36, 172.8},
-        /* A group's wrap (W2c): around what its children show, the union of their boxes, within
+        /* A group's wrap: around what its children show, the union of their boxes, within
          * its own clip; a drawn outline's bounds from its x and y. */
         {"wrap-group-union",
          WRAP_PAGE("\\group(wrap:bounds,wrap-gap:0.1in){\\rectangle(x:2.5in,y:1in,width:1in,"
@@ -3565,7 +6929,7 @@ static bool text_wrap_layout(void)
          "\\let(lens: \\ellipse(width:1in,height:1in))\n" WRAP_PAGE(
              "\\lens(x:2.5in,y:1in,fill:(r:200,g:180,b:150),wrap:bounds,wrap-gap:0.1in)", ""),
          64.8, 151.2, 36, 172.8},
-        /* A use of an artwork (W2d): around what its artwork shows there, its inputs applied. A
+        /* A use of an artwork: around what its artwork shows there, its inputs applied. A
          * 2in bar given by the use's input, from 0.5in, keeps the text right of it; at its
          * default width, 0.5in, the text would start at 1.1in. */
         {"wrap-use",
@@ -3584,7 +6948,7 @@ static bool text_wrap_layout(void)
          "ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in "
          "reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur.}\n",
          64.8, 151.2, 36, 172.8},
-        /* Inside an artwork (W2e): its rectangle where a use places it, a group's union in it,
+        /* Inside an artwork: its rectangle where a use places it, a group's union in it,
          * a nested use's, and under a clip in it; a decoration's, around what its artwork shows
          * on its page. */
         {"wrap-artwork-leaf",
@@ -3671,7 +7035,7 @@ static bool text_wrap_layout(void)
         bytes_free(&pdf);
         bytes_free(&boxes);
     }
-    /* Footnotes beside a wrap (W5): the text keeps to the interval as in wrap-bounds, and the note
+    /* Footnotes beside a wrap: the text keeps to the interval as in wrap-bounds, and the note
      * stands in its area at the column's foot, below the wrap (its words end within a descent of
      * the frame's foot, 252pt). */
     {
@@ -3712,7 +7076,7 @@ static bool text_wrap_layout(void)
         bytes_free(&pdf);
         bytes_free(&boxes);
     }
-    /* Objects at a column's top or bottom beside a wrap (W5b): a line an object moves meets no
+    /* Objects at a column's top or bottom beside a wrap: a line an object moves meets no
      * wrap where it was set nor where it moves to, so no word of the wrapped page enters the
      * wrap's box: a block at the column's top above a wrap low in the column, at its foot below a
      * wrap high in it, and at the top of a column whose wrap is on the next page. */
@@ -3763,7 +7127,7 @@ static bool text_wrap_layout(void)
             bytes_free(&boxes);
         }
     }
-    /* `wrap: outline` (W3): an ellipse 2.5in to 4.5in across, 1in to 2.5in down, its text kept
+    /* `wrap: outline`: an ellipse 2.5in to 4.5in across, 1in to 2.5in down, its text kept
      * left of it: the lines near its top and foot run past its box's left edge, each to its
      * outline there. */
     {
@@ -3781,7 +7145,7 @@ static bool text_wrap_layout(void)
         bytes_free(&pdf);
         bytes_free(&boxes);
     }
-    /* A group's wrap holds its frame's box and never reaches the frame's own text (LANGUAGE_12
+    /* A group's wrap holds its frame's box and never reaches the frame's own text (LANGUAGE
      * §12): a rectangle and a captioned frame below it, 2.5in to 4.5in across, 1in to 2in down;
      * the story keeps left of 2.4in, the caption's words stand in their frame from 2.5in. */
     {
@@ -3827,7 +7191,7 @@ static bool text_wrap_layout(void)
         bytes_free(&pdf);
         bytes_free(&boxes);
     }
-    /* A use's own text takes no wrap from the use itself (LANGUAGE_12 §12): its words stand in its
+    /* A use's own text takes no wrap from the use itself (LANGUAGE §12): its words stand in its
      * artwork's frame at 2.5in, where its own wrap would have sent them past it. */
     {
         bytes pdf = {0}, boxes = {0};
@@ -3848,7 +7212,7 @@ static bool text_wrap_layout(void)
         bytes_free(&pdf);
         bytes_free(&boxes);
     }
-    /* A decoration on a paginate's later pages (W2e): its generated second page wraps around the
+    /* A decoration on a paginate's later pages: its generated second page wraps around the
      * bar (3in across, 1in to 2in down), its first page, which has none, does not. */
     {
         bytes pdf = {0}, first = {0}, second = {0};
@@ -3910,8 +7274,8 @@ static bool text_wrap_layout(void)
         bytes_free(&pdf);
         bytes_free(&boxes);
     }
-    /* A spread's own child across the spine (W2e: a spread's children are its artwork's) wraps
-     * both its pages (LANGUAGE_12 §12): the bar from 4in to 6in of the spread keeps the first
+    /* A spread's own child across the spine (a spread's children are its artwork's) wraps
+     * both its pages (LANGUAGE §12): the bar from 4in to 6in of the spread keeps the first
      * page's lines left of 4in and the second's right of its 1in. */
     {
         static const char lorem[] =
@@ -3937,7 +7301,7 @@ static bool text_wrap_layout(void)
         bytes_free(&second);
     }
     /* A rectangle inside an artwork wraps that use's own text beside it, as any object's; a group
-     * holding both never reaches its own frame (LANGUAGE_12 §12). The frame 0.5in to 3.5in across
+     * holding both never reaches its own frame (LANGUAGE §12). The frame 0.5in to 3.5in across
      * at 0.5in down, the rectangle 2.5in to 3.5in, 0.5in to 1in down. */
     for (size_t grouped = 0; grouped < 2; ++grouped)
     {
@@ -4003,14 +7367,15 @@ static bool text_wrap_layout(void)
         WRAP_PAGE("\\rectangle(x:2.5in,y:1in,width:2in,height:1in,wrap-gap:2pt)", ""),
         WRAP_PAGE("\\rectangle(x:2.5in,y:1in,width:2in,height:1in,wrap:bounds,wrap-gap:-2pt)", ""),
         WRAP_PAGE("\\rectangle(x:2.5in,y:1in,width:2in,height:1in,wrap:bounds,"
-                  "wrap-side:towards-spine)",
+                  "wrap-side:inside)",
                   ""),
-        /* An object written in text (W2e): its place follows layout; refused at its wrap, a
-         * group at the column's top, a figure in a margin and a table. */
+        /* An object in its line stands among its words, and a figure's caption and a table's
+         * rows are text in its column: refused at the wrap, a group in its line, a figure in a
+         * margin and a table. */
         "\\artwork(tag){\\rectangle(x:0in,y:0in,width:1in,height:1in)}\n"
         "\\page(p,width:5in,height:4in){\n\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n}\n"
-        "\\story(s,through:[a]){A.\n\n\\group(anchor:top,width:1in,height:1in,wrap:bounds){"
-        "\\tag}\n\nB.}\n",
+        "\\story(s,through:[a]){A \\group(width:1in,height:1in,wrap:bounds){"
+        "\\tag} B.}\n",
         "\\artwork(tag){\\rectangle(x:0in,y:0in,width:1in,height:1in)}\n"
         "\\page(p,width:5in,height:4in){\n\\frame(a,x:0.5in,y:0.5in,width:3in,height:3in)\n}\n"
         "\\story(s,through:[a]){A.\n\n\\figure(anchor:outside,wrap-gap:2pt){\\group(width:0.3in,"
@@ -4028,26 +7393,27 @@ static bool text_wrap_layout(void)
         "\\page(p,width:5in,height:4in){\n\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n"
         "\\rectangle(x:2.5in,y:1in,width:2in,height:1in,wrap:bounds)\n}\n"
         "\\story(s,through:[a]){A.\n\n\\list{\\item{One}\\item{Two}}}\n",
-        /* An object at a column's top moving lines into a wrap (3160). */
-        EDGE_STORY("\\rectangle(x:2.5in,y:1.3in,width:2in,height:0.6in,wrap:bounds)", "", "top"),
+        /* An object at a column's top moving lines into a wrap (3160), no keep moving a line. */
+        "\\document(orphans:0,widows:0)\n" EDGE_STORY(
+            "\\rectangle(x:2.5in,y:1.3in,width:2in,height:0.6in,wrap:bounds)", "", "top"),
         /* A wrap reaching into the footnotes at its column's foot: at the note's text. */
         "\\page(p,width:5in,height:4in){\n\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n"
         "\\rectangle(x:2.5in,y:3in,width:2in,height:0.4in,wrap:bounds)\n}\n"
         "\\story(s,through:[a]){Text\\footnote{A note.}.}\n",
     };
-    static const char *const says[] = {"not set yet",
+    static const char *const says[] = {"takes no geometry of its own",
                                        "wrap: outline follows",
                                        "wrap: outline follows",
                                        "go with wrap",
-                                       "geometry",
+                                       "does not take this value",
                                        "with a binding",
-                                       "does not wrap text yet",
-                                       "does not wrap text yet",
-                                       "does not wrap text yet",
+                                       "wraps no text",
+                                       "wraps no text",
+                                       "wraps no text",
                                        "go with wrap",
                                        "a page tree body holds",
                                        "largest, left or right",
-                                       "a list beside a wrap",
+                                       "a list beside a wrap is not implemented",
                                        "moves that column's lines",
                                        "reaches into the footnotes"};
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
@@ -4121,9 +7487,9 @@ static bool svg_uses(const bytes *svg, bytes *out)
     }
 }
 
-/* Shaped frames (LANGUAGE_12 §5; STATUS "Shaped frames"): every word set inside an ellipse frame
- * and a triangle, with its inset; the frame's paint follows the shape; what S1 does not take is
- * refused with its sentence. */
+/* Shaped frames (LANGUAGE §5): every word set inside an ellipse frame and a triangle, with its
+ * inset; the frame's paint follows the shape, in an artwork as each use's inputs make it; what a
+ * shaped frame does not take is refused with its sentence. */
 static bool shaped_frame_layout(void)
 {
 #define SHAPED_TEXT \
@@ -4147,7 +7513,7 @@ static bool shaped_frame_layout(void)
     CHECK(e.words >= 20 && !e.outside);
     bytes_free(&pdf);
     bytes_free(&boxes);
-    /* In a moved group (S2): laid out in its frame's coordinates, its words inside the ellipse
+    /* In a moved group: laid out in its frame's coordinates, its words inside the ellipse
      * where the group's move puts it. */
     static const char moved[] =
         "\\page(p,width:6in,height:5in){\n\\group(x:0.5in,y:0.25in){\\frame(a,x:0.5in,y:0.75in,"
@@ -4161,7 +7527,7 @@ static bool shaped_frame_layout(void)
     CHECK(e.words >= 20 && !e.outside);
     bytes_free(&pdf);
     bytes_free(&boxes);
-    /* In an artwork (S2): its use's instance laid out in the artwork's coordinates, its words
+    /* In an artwork: its use's instance laid out in the artwork's coordinates, its words
      * inside the ellipse where the use puts it. */
     static const char used[] =
         "\\artwork(seal){\\frame(t,x:0.5in,y:0.75in,shape:\\ellipse(width:4in,height:3in))"
@@ -4176,7 +7542,7 @@ static bool shaped_frame_layout(void)
     CHECK(e.words >= 20 && !e.outside);
     bytes_free(&pdf);
     bytes_free(&boxes);
-    /* Turned, scaled and nested (S2): its draws and its outline's paint are the same frame's on
+    /* Turned, scaled and nested: its draws and its outline's paint are the same frame's on
      * the page, to the byte, inside the groups' scopes, whose transforms compose with them once. */
     static const char *const groups[][2] = {
         {"\\group(x:0.5in,y:0.25in,rotation:30deg){", "}"},
@@ -4209,6 +7575,21 @@ static bool shaped_frame_layout(void)
         bytes_free(&ua);
         bytes_free(&ub);
     }
+    /* A use's input in its artwork frame's shape, byte-equal to that shape written out. */
+    {
+        bytes a = {0}, b = {0};
+        CHECK(output_of("\\artwork(seal,inputs:(w:2in)){\\frame(t,x:0in,y:0in,shape:\\ellipse("
+                        "width:w,height:3in)){" SHAPED_TEXT "}}\n\\page(p,width:6in,height:5in){"
+                        "\\seal(x:0in,y:0in,w:4in)}\n",
+                        "shaped-input", ".pdf", "", &a));
+        CHECK(output_of("\\artwork(seal){\\frame(t,x:0in,y:0in,shape:\\ellipse(width:4in,"
+                        "height:3in)){" SHAPED_TEXT "}}\n\\page(p,width:6in,height:5in){"
+                        "\\seal(x:0in,y:0in)}\n",
+                        "shaped-written", ".pdf", "", &b));
+        CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+        bytes_free(&a);
+        bytes_free(&b);
+    }
     static const char *const refused[] = {
         "\\page(p,width:6in,height:5in){\n\\frame(a,x:1in,y:1in,width:2in,shape:\\ellipse("
         "width:4in,height:3in)){Text.}\n}\n",
@@ -4217,12 +7598,9 @@ static bool shaped_frame_layout(void)
         "\\page(p,width:6in,height:5in){\n\\frame(a,x:1in,y:1in,shape:3in){Text.}\n}\n",
         "\\page(p,width:6in,height:5in){\n\\frame(a,x:1in,y:1in,shape:\\ellipse(width:4in,"
         "height:3in)){Text\\footnote{A note.}.}\n}\n",
-        "\\artwork(seal,inputs:(w:2in)){\\frame(t,x:0in,y:0in,shape:\\ellipse(width:w,"
-        "height:2in)){Text.}}\n\\page(p,width:6in,height:5in){\\seal(x:0in,y:0in,w:3in)}\n",
     };
     static const char *const says[] = {"a shaped frame takes", "a shaped frame takes",
-                                       "a shaped frame takes", "in a shaped frame",
-                                       "an artwork input is written as the whole"};
+                                       "a shaped frame takes", "in a shaped frame"};
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
     {
         char name[32];
@@ -4267,7 +7645,7 @@ static bool use_places(const bytes *svg, double *x, double *y, size_t capacity, 
     }
 }
 
-/* A frame's vertical-align (LANGUAGE_12 §5; STATUS "Frame alignment and growth"): its composed
+/* A frame's vertical-align (LANGUAGE §5): its composed
  * lines, two columns of them, move down together, by the least room its columns leave (center
  * half of it, rounded down), each glyph as far and none sideways; justify spreads a column's room
  * between its lines, its first line staying and its last ending at the foot. */
@@ -4339,7 +7717,7 @@ static bool frame_alignment_layout(void)
     return true;
 }
 
-/* A frame's first-baseline (LANGUAGE_12 §5; STATUS "Frame alignment and growth"): each column's
+/* A frame's first-baseline (LANGUAGE §5): each column's
  * first baseline that far below the column's top, its next lines a leading apart from it; ascent
  * writes what no option writes, a length stands exactly, leading a leading below, cap-height and
  * x-height above ascent's and in that order; on the baseline grid the line goes down to its grid
@@ -4472,7 +7850,7 @@ static bool near_outline(void *user, const word_box *w)
     return true;
 }
 
-/* Text on a path in the outputs (STATUS "Text on a path"): around an ellipse, for each effect,
+/* Text on a path in the outputs: around an ellipse, for each effect,
  * its SVG draws each glyph with the matrix its data-draw's axes give (the inline axis, and the
  * block axis the rotation's plus the shear it carries where it has one) at its size's scale, a
  * rotation for rainbow, vertical block axes for skew, horizontal inline axes for ribbon, the
@@ -4578,7 +7956,7 @@ static bool path_text_output(void)
     return true;
 }
 
-/* Text on a path in a group (STATUS "Text on a path", T2d): laid out in its frame's coordinates,
+/* Text on a path in a group: laid out in its frame's coordinates,
  * so its glyphs' draws are those of the same frame directly on the page, to the byte, inside the
  * group's scope, whose transform composes with them once. */
 static bool path_text_in_group(void)
@@ -4642,8 +8020,7 @@ static bool path_text_in_group(void)
 }
 
 #define HEBREW_FRAME(alignment, words, y, frame) \
-    "\\story(s" y ",through:[" frame "]){\\block(objective:fit-first,align:" alignment "){" words \
-    "}}\n"
+    "\\story(s" y ",through:[" frame "]){\\block(align:" alignment "){" words "}}\n"
 
 /* Writing direction comes from the text: a right-to-left paragraph starts at the right, and
  * `start` and `end` are logical. Tinos carries Hebrew. */
@@ -4739,7 +8116,574 @@ static size_t svg_glyphs(const bytes *svg, unsigned long long *line, long long *
     }
 }
 
-/* Fixed letter spacing (LANGUAGE_12 §6): each glyph moves by the spacing of the letters before it,
+/* Each glyph's six-number matrix, in paint order, from the SVG's `<use … transform="matrix(…)"`. */
+static size_t glyph_matrices(const unsigned char *data, size_t length, double (*m)[6],
+                             size_t capacity)
+{
+    size_t n = 0;
+    const unsigned char *at = data;
+    for (;;)
+    {
+        const size_t left = length - (size_t)(at - data);
+        const unsigned char *hit = find_in(at, left, "<use href=");
+        if (!hit || n == capacity)
+        {
+            return n;
+        }
+        const unsigned char *matrix =
+            find_in(hit, length - (size_t)(hit - data), "transform=\"matrix(");
+        if (!matrix || sscanf((const char *)matrix + 18, "%lf %lf %lf %lf %lf %lf", &m[n][0],
+                              &m[n][1], &m[n][2], &m[n][3], &m[n][4], &m[n][5]) != 6)
+        {
+            return 0;
+        }
+        ++n;
+        at = hit + 6;
+    }
+}
+
+/* A shown font as a reader takes it (OUTPUT "PDF fonts"): its resource number, its program's
+ * units per em (a TrueType program's head; a CFF one's 1000) and its descendant's /W widths. */
+enum
+{
+    SHOWN_FONTS = 64,
+    SHOWN_CODES = 2048
+};
+
+typedef struct shown_font
+{
+    unsigned long resource;
+    double upem, width[SHOWN_CODES];
+} shown_font;
+
+static bool shown_object(const bytes *pdf, unsigned long id, const char *key, unsigned long *out)
+{
+    const unsigned char *object;
+    size_t length;
+    CHECK(pdf_object(pdf, id, &object, &length));
+    const unsigned char *at = find_in(object, length, key);
+    CHECK(at);
+    *out = strtoul((const char *)at + strlen(key), NULL, 10);
+    return true;
+}
+
+static bool shown_font_read(const bytes *pdf, unsigned long resource, unsigned long id,
+                            shown_font *f)
+{
+    f->resource = resource;
+    for (size_t k = 0; k < SHOWN_CODES; ++k)
+    {
+        f->width[k] = -1;
+    }
+    unsigned long descendant = 0, descriptor = 0, program = 0;
+    CHECK(shown_object(pdf, id, "/DescendantFonts [", &descendant));
+    const unsigned char *object;
+    size_t length;
+    CHECK(pdf_object(pdf, descendant, &object, &length));
+    /* /W [c [w1 w2 …] …]: consecutive codes from c. */
+    const unsigned char *w = find_in(object, length, "/W [");
+    CHECK(w);
+    const char *at = (const char *)w + 4;
+    while (*at != ']')
+    {
+        char *end = NULL;
+        unsigned long code = strtoul(at, &end, 10);
+        CHECK(end != at && end[0] == ' ' && end[1] == '[');
+        at = end + 2;
+        while (*at != ']')
+        {
+            const double width = strtod(at, &end);
+            CHECK(end != at && code < SHOWN_CODES);
+            f->width[code++] = width;
+            at = end + (*end == ' ');
+        }
+        ++at;
+    }
+    CHECK(shown_object(pdf, descendant, "/FontDescriptor ", &descriptor));
+    const bool cff = find_in(object, length, "/CIDFontType0 ") != NULL;
+    CHECK(shown_object(pdf, descriptor, cff ? "/FontFile3 " : "/FontFile2 ", &program));
+    f->upem = 1000;
+    if (!cff)
+    {
+        const unsigned char *dictionary, *data;
+        size_t dictionary_length, data_length;
+        CHECK(pdf_object(pdf, program, &dictionary, &dictionary_length));
+        CHECK(pdf_stream_after(pdf, dictionary, &data, &data_length));
+        CHECK(data_length >= 12);
+        const size_t tables = (size_t)data[4] << 8 | data[5];
+        CHECK(data_length >= 12 + 16 * tables);
+        f->upem = 0;
+        for (size_t k = 0; k < tables; ++k)
+        {
+            const unsigned char *entry = data + 12 + 16 * k;
+            const size_t offset = (size_t)entry[8] << 24 | (size_t)entry[9] << 16 |
+                                  (size_t)entry[10] << 8 | entry[11];
+            if (!memcmp(entry, "head", 4))
+            {
+                CHECK(offset + 20 <= data_length);
+                f->upem = (double)((unsigned)data[offset + 18] << 8 | data[offset + 19]);
+            }
+        }
+        CHECK(f->upem > 0);
+    }
+    return true;
+}
+
+/* Each glyph's matrix as a reader shows it, from design units to the page, in the stream's
+ * order: the text matrix and its operators (Tf, Tz, Tm, Ts, TJ) interpreted with the shown fonts'
+ * widths (ISO 32000-1 9.4.4), in the form the SVG writes, matrix(s·h·a, s·h·b, s·c, s·d, x, y). */
+static size_t pdf_glyph_matrices(const bytes *pdf, const unsigned char *data, size_t length,
+                                 double (*m)[6], size_t capacity)
+{
+    static shown_font fonts[SHOWN_FONTS];
+    size_t font_count = 0;
+    const unsigned char *resources = find_in(pdf->data, pdf->length, "/Font << ");
+    if (resources)
+    {
+        const char *at = (const char *)resources + strlen("/Font << ");
+        while (*at == '/' && font_count < SHOWN_FONTS)
+        {
+            char *end = NULL;
+            const unsigned long resource = strtoul(at + 2, &end, 10);
+            const unsigned long id = strtoul(end + 1, &end, 10);
+            if (!shown_font_read(pdf, resource, id, &fonts[font_count++]))
+            {
+                return 0;
+            }
+            at = end + strlen(" 0 R ");
+        }
+    }
+    const shown_font *font = NULL;
+    unsigned long named = ULONG_MAX; /* The last name: a font resource's, for Tf. */
+    double size = 0, scale = 100, rise = 0, x = 0, tm[6] = {1, 0, 0, 1, 0, 0}, operand[6];
+    size_t operands = 0, n = 0;
+    bool array = false;
+    const char *at = (const char *)data, *end = (const char *)data + length;
+    while (at < end)
+    {
+        if (*at == ' ' || *at == '\n')
+        {
+            ++at;
+        }
+        else if (*at == '(')
+        {
+            for (int depth = 0; at < end; ++at)
+            {
+                at += *at == '\\';
+                depth += *at == '(' ? 1 : *at == ')' ? -1 : 0;
+                if (!depth)
+                {
+                    break;
+                }
+            }
+            ++at;
+        }
+        else if (*at == '<' && at + 1 < end && at[1] != '<' && !array)
+        {
+            while (at < end && *at != '>')
+            {
+                ++at;
+            }
+            ++at;
+        }
+        else if (*at == '<' && at + 1 < end && at[1] != '<')
+        {
+            /* Two-byte codes: each a glyph at the pen, which its width then moves. */
+            for (++at; at + 4 <= end && *at != '>'; at += 4)
+            {
+                const unsigned code =
+                    (unsigned)strtoul((char[5]){at[0], at[1], at[2], at[3], 0}, NULL, 16);
+                if (!font || code >= SHOWN_CODES || font->width[code] < 0 || n == capacity)
+                {
+                    return n == capacity ? n : 0;
+                }
+                const double s = size / font->upem, h = scale / 100;
+                m[n][0] = s * h * tm[0];
+                m[n][1] = s * h * tm[1];
+                m[n][2] = s * tm[2];
+                m[n][3] = s * tm[3];
+                m[n][4] = tm[4] + x * tm[0] + rise * tm[2];
+                m[n][5] = tm[5] + x * tm[1] + rise * tm[3];
+                ++n;
+                x += font->width[code] / 1000 * size * h;
+            }
+            ++at;
+        }
+        else if (*at == '[' || *at == ']')
+        {
+            array = *at == '[';
+            ++at;
+        }
+        else if ((*at >= '0' && *at <= '9') || *at == '-' || *at == '.')
+        {
+            char *after = NULL;
+            const double value = strtod(at, &after);
+            if (array)
+            {
+                x -= value / 1000 * size * scale / 100;
+            }
+            else if (operands < 6)
+            {
+                operand[operands++] = value;
+            }
+            at = after;
+        }
+        else
+        {
+            const char *word = at;
+            while (at < end && *at != ' ' && *at != '\n')
+            {
+                ++at;
+            }
+            const size_t word_length = (size_t)(at - word);
+            if (*word == '/')
+            {
+                named = word[1] == 'F' && word[2] >= '0' && word[2] <= '9'
+                            ? strtoul(word + 2, NULL, 10)
+                            : ULONG_MAX;
+                continue;
+            }
+            if (word_length == 2 && !memcmp(word, "Tf", 2) && operands)
+            {
+                size = operand[operands - 1];
+                font = NULL;
+                for (size_t k = 0; k < font_count; ++k)
+                {
+                    font = fonts[k].resource == named ? &fonts[k] : font;
+                }
+            }
+            else if (word_length == 2 && !memcmp(word, "Tz", 2) && operands)
+            {
+                scale = operand[operands - 1];
+            }
+            else if (word_length == 2 && !memcmp(word, "Ts", 2) && operands)
+            {
+                rise = operand[operands - 1];
+            }
+            else if (word_length == 2 && !memcmp(word, "Tm", 2) && operands == 6)
+            {
+                memcpy(tm, operand, sizeof(tm));
+                x = 0;
+                rise = 0;
+            }
+            else if (word_length == 2 && !memcmp(word, "BT", 2))
+            {
+                memcpy(tm, (double[6]){1, 0, 0, 1, 0, 0}, sizeof(tm));
+                x = 0;
+            }
+            else if (word_length == 1 && *word == 'Q')
+            {
+                scale = 100; /* What the page set: the writer's text is inside q … Q. */
+                rise = 0;
+            }
+            operands = 0;
+        }
+    }
+    return n;
+}
+
+/* The character transforms (LANGUAGE §6) paint the same in the PDF and the SVG preview: a
+ * slant shears a glyph about its baseline by tan(slant), a vertical scale stretches it up, a
+ * horizontal scale narrows its outline and its advance alike, and a baseline shift raises it; only
+ * the horizontal scale moves the glyphs after it. */
+/* Variable fonts (LANGUAGE §6, "Fonts"): one declaration provides every weight (and width) its
+ * axes cover; each instance draws its own outlines and advances, the PDF's glyph matrices as a
+ * reader shows them equal the SVG's (to a millionth of an inch), and output is byte-reproducible.
+ * Weights and widths outside the axes refuse precisely. */
+static bool variable_font_evidence(void)
+{
+#define VARIABLE_PAGE \
+    "\\page(p,width:4in,height:2in){\\frame(f,x:0.25in,y:0.25in,width:3.5in,height:1.5in)}\n"
+#define SERIF_FACE "\\font(\"S\",file:\"resources/SourceSerifVariable-Roman.ttf\")\n"
+    static const char weights[] = SERIF_FACE
+        "\\style(b,font-family:\"S\")\n\\document(style:b)\n"
+        "\\story(s,through:[f]){\\format(font-weight:250){OO}\\format(font-weight:850){OO}"
+        "OO\\format(font-weight:400){OO}}\n" VARIABLE_PAGE;
+    double m[2][8][6];
+    bytes svg = {0}, pdf = {0}, again = {0};
+    CHECK(output_of(weights, "variable", ".svg", "", &svg));
+    CHECK(glyph_matrices(svg.data, svg.length, m[0], 8) == 8);
+    /* Three instances, three outlines of O: 250, 850 and 400 (written or not, the same face). */
+    CHECK(count(&svg, "<path id=\"g") == 3);
+    CHECK(output_of(weights, "variable", ".pdf", "", &pdf));
+    CHECK(output_of(weights, "variable", ".pdf", "", &again));
+    CHECK(pdf.length == again.length && !memcmp(pdf.data, again.data, pdf.length));
+    const unsigned char *stream;
+    size_t stream_length;
+    CHECK(pdf_page_stream(&pdf, 0, &stream, &stream_length));
+    CHECK(pdf_glyph_matrices(&pdf, stream, stream_length, m[1], 8) == 8);
+    for (size_t g = 0; g < 8; ++g)
+    {
+        for (size_t k = 0; k < 6; ++k)
+        {
+            CHECK(magnitude(m[0][g][k] - m[1][g][k]) < 1e-6);
+        }
+    }
+    /* Each weight's advance is its own: heavier is wider, and the regular O's advance is the same
+     * whether 400 is written or not. */
+    const double light = m[0][1][4] - m[0][0][4], heavy = m[0][3][4] - m[0][2][4],
+                 regular = m[0][5][4] - m[0][4][4], written = m[0][7][4] - m[0][6][4];
+    CHECK(light > 0 && light < regular && regular < heavy && magnitude(written - regular) < 1e-9);
+    bytes_free(&svg);
+    bytes_free(&pdf);
+    bytes_free(&again);
+
+    /* Roboto's width axis (75% to 100%), from HarfBuzz's pinned fixtures: narrower advances. */
+    char extra[1200];
+    CHECK(snprintf(extra, sizeof(extra),
+                   "--library-root '%s/dependencies/harfbuzz/test/subset/data/fonts'", root) > 0);
+    static const char widths[] =
+        "\\font(\"R\",file:\"Roboto-Variable.ttf\")\n\\style(b,font-family:\"R\")\n"
+        "\\document(style:b)\n\\story(s,through:[f]){HH\\format(font-width:75%){HH}"
+        "\\format(font-width:87.5%,font-weight:300){HH}}\n" VARIABLE_PAGE;
+    CHECK(output_of(widths, "variable-width", ".svg", extra, &svg));
+    CHECK(glyph_matrices(svg.data, svg.length, m[0], 8) == 6);
+    CHECK(count(&svg, "<path id=\"g") == 3);
+    const double normal = m[0][1][4] - m[0][0][4], condensed = m[0][3][4] - m[0][2][4],
+                 between = m[0][5][4] - m[0][4][4];
+    CHECK(condensed > 0 && condensed < between && between < normal);
+    bytes_free(&svg);
+
+    /* A CFF2 variable face (Adobe's prototype, wght 200 to 900): each weight its own outline, the
+     * PDF's glyph matrices equal to the SVG's. */
+    static const char cff2[] =
+        "\\font(\"A\",file:\"AdobeVFPrototype.otf\")\n\\style(b,font-family:\"A\")\n"
+        "\\document(style:b)\n\\story(s,through:[f]){\\format(font-weight:250){OO}"
+        "\\format(font-weight:850){OO}OO}\n" VARIABLE_PAGE;
+    CHECK(output_of(cff2, "variable-cff2", ".svg", extra, &svg));
+    CHECK(glyph_matrices(svg.data, svg.length, m[0], 8) == 6);
+    CHECK(count(&svg, "<path id=\"g") == 3);
+    bytes_free(&svg);
+    CHECK(output_of(cff2, "variable-cff2", ".pdf", extra, &pdf));
+    CHECK(pdf_page_stream(&pdf, 0, &stream, &stream_length));
+    CHECK(pdf_glyph_matrices(&pdf, stream, stream_length, m[1], 8) == 6);
+    for (size_t g = 0; g < 6; ++g)
+    {
+        for (size_t k = 0; k < 6; ++k)
+        {
+            CHECK(magnitude(m[0][g][k] - m[1][g][k]) < 1e-6);
+        }
+    }
+    bytes_free(&pdf);
+
+    /* Refusals: a weight no face covers is a missing font; a declared weight outside the axis and
+     * a colour font refuse at their \font, said precisely. */
+    CHECK(compile_as(SERIF_FACE
+                     "\\style(b,font-family:\"S\",font-weight:950)\n\\document(style:b)\n"
+                     "\\story(s,through:[f]){x}\n" VARIABLE_PAGE,
+                     "variable-missing", ".pdf", "") == 5);
+    CHECK(compile_as(
+              "\\font(\"S\",file:\"resources/SourceSerifVariable-Roman.ttf\",font-weight:150)\n"
+              "\\style(b,font-family:\"S\")\n\\document(style:b)\n"
+              "\\story(s,through:[f]){x}\n" VARIABLE_PAGE,
+              "variable-axis", ".pdf", "") == 5);
+    char path[1024];
+    bytes err = {0};
+    CHECK(snprintf(path, sizeof(path), "%s/variable-axis.err", work) > 0 && read_file(path, &err));
+    CHECK(count(&err, "variable font's axis does not reach") == 1 && count(&err, ":1:") == 1);
+    bytes_free(&err);
+    /* A \font declares a weight from 100 to 900 (LANGUAGE "Fonts"), refused at the value. */
+    static const char *const off_range[] = {"950", "99", "1000", "400.5"};
+    for (size_t i = 0; i < 4; ++i)
+    {
+        char source[1024];
+        CHECK(snprintf(
+                  source, sizeof(source),
+                  "\\font(\"S\",file:\"resources/SourceSerifVariable-Roman.ttf\",font-weight:%s)\n"
+                  "\\style(b,font-family:\"S\")\n\\document(style:b)\n"
+                  "\\story(s,through:[f]){x}\n" VARIABLE_PAGE,
+                  off_range[i]) > 0);
+        CHECK(compile_as(source, "variable-weight", ".pdf", "") != 0);
+        CHECK(snprintf(path, sizeof(path), "%s/variable-weight.err", work) > 0 &&
+              read_file(path, &err));
+        CHECK(count(&err, "font-weight: is a whole number from 100 to 900") == 1 &&
+              count(&err, ":1:70:") == 1);
+        bytes_free(&err);
+    }
+    CHECK(
+        compile_as("\\font(\"C\",file:\"BungeeColor-Regular.ttf\")\n\\style(b,font-family:\"C\")\n"
+                   "\\document(style:b)\n\\story(s,through:[f]){x}\n" VARIABLE_PAGE,
+                   "variable-colour", ".pdf", extra) == 3);
+    CHECK(snprintf(path, sizeof(path), "%s/variable-colour.err", work) > 0 &&
+          read_file(path, &err));
+    CHECK(count(&err, "colour or bitmap glyphs") == 1);
+    bytes_free(&err);
+    /* A face declaring a weight exactly wins over a variable face's range: the static Source Serif
+     * 4 at 600 draws that weight, the variable face every other. */
+    double exact[2][4][6];
+    for (size_t i = 0; i < 2; ++i)
+    {
+        char source[1024];
+        CHECK(snprintf(source, sizeof(source),
+                       "%s%s\\style(b,font-family:\"S\")\n\\document(style:b)\n"
+                       "\\story(s,through:[f]){\\format(font-weight:600){OO}"
+                       "\\format(font-weight:610){OO}}\n" VARIABLE_PAGE,
+                       SERIF_FACE,
+                       i ? "\\font(\"S\",file:\"mixed-publication/fonts/SourceSerif4-Regular.ttf\","
+                           "font-weight:600)\n"
+                         : "") > 0);
+        CHECK(output_of(source, "variable-exact", ".svg", "", &svg));
+        CHECK(glyph_matrices(svg.data, svg.length, exact[i], 4) == 4);
+        bytes_free(&svg);
+    }
+    /* To the rounding of a run's start in its line. */
+    CHECK(magnitude((exact[0][1][4] - exact[0][0][4]) - (exact[1][1][4] - exact[1][0][4])) > 1e-5);
+    CHECK(magnitude((exact[0][3][4] - exact[0][2][4]) - (exact[1][3][4] - exact[1][2][4])) < 1e-6);
+#undef SERIF_FACE
+#undef VARIABLE_PAGE
+    puts("PASS variable fonts: each instance's outlines and advances, PDF equal to SVG, "
+         "reproducible; widths narrower; CFF2 instances; out of range, axis, \\font weight and "
+         "colour refused");
+    return true;
+}
+
+/* \emph's default style is `italic: toggle` (LANGUAGE §6): under a `for:` style's italic, a
+ * named style's and a \format's it is upright, over upright text italic, and nested it flips back.
+ * Each drawn glyph's face, in order: Tinos regular 1, bold 2, italic 3, bold italic 4. */
+static bool emphasis_toggle_evidence(void)
+{
+    static const char source[] =
+        "\\style(it, italic: true)\n\\style(for: \\heading, italic: true)\n"
+        "\\paginate(text){\n\\heading(level: 1){A \\emph{B}}\n\n"
+        "\\block(it){C \\emph{D \\emph{E}}}\n\nF \\emph{G} \\format(italic: true){H "
+        "\\emph{I}}\n}\n";
+    bytes svg = {0};
+    CHECK(output_of(source, "emphasis", ".svg", "", &svg));
+    char faces[32];
+    size_t n = 0;
+    for (const unsigned char *at = svg.data;
+         (at = find_in(at, svg.length - (size_t)(at - svg.data), "data-draw=\"3 ")) != NULL &&
+         n + 1 < sizeof(faces);
+         ++at)
+    {
+        /* The third field, after the line's. */
+        const unsigned char *field = at + strlen("data-draw=\"3 ");
+        while (*field != ' ')
+            ++field;
+        faces[n++] = (char)field[1];
+    }
+    faces[n] = 0;
+    bytes_free(&svg);
+    /* A_B | C_D_E | F_G_H_I, spaces taking their text's face. */
+    if (strcmp(faces, "442331131131331"))
+    {
+        fprintf(stderr, "emphasis faces %s\n", faces);
+        return false;
+    }
+    puts(
+        "PASS emphasis: \\emph upright under for:, named and \\format italic, italic over upright, "
+        "nested flipping back");
+    return true;
+}
+
+static bool transform_evidence(void)
+{
+#define TRANSFORM_PAGE \
+    "\\page(p,width:3in,height:2in){\\frame(f,x:0.25in,y:0.25in,width:2.5in,height:1in)}\n"
+    static const char plain[] = "\\story(s,through:[f]){ABCDDEF}\n" TRANSFORM_PAGE;
+    static const char transformed[] =
+        "\\story(s,through:[f]){A\\format(slant:12deg){B}\\format(vertical-scale:150%){C}"
+        "\\format(horizontal-scale:50%){DD}E\\format(baseline-shift:3pt){F}}\n" TRANSFORM_PAGE;
+    double m[3][8][6];
+    for (size_t i = 0; i < 2; ++i)
+    {
+        bytes svg = {0};
+        CHECK(output_of(i ? transformed : plain, "transforms", ".svg", "", &svg));
+        CHECK(glyph_matrices(svg.data, svg.length, m[i], 8) == 7);
+        bytes_free(&svg);
+    }
+    bytes pdf = {0};
+    CHECK(output_of(transformed, "transforms", ".pdf", "", &pdf));
+    const unsigned char *stream;
+    size_t stream_length;
+    CHECK(pdf_page_stream(&pdf, 0, &stream, &stream_length));
+    CHECK(pdf_glyph_matrices(&pdf, stream, stream_length, m[2], 8) == 7);
+    bytes_free(&pdf);
+    for (size_t g = 0; g < 7; ++g)
+    {
+        for (size_t k = 0; k < 6; ++k)
+        {
+            if (magnitude(m[1][g][k] - m[2][g][k]) > 1e-6)
+            {
+                fprintf(stderr, "transform glyph %zu: SVG %.9f, PDF %.9f\n", g, m[1][g][k],
+                        m[2][g][k]);
+                return false;
+            }
+        }
+    }
+    const double scale = m[0][0][0];
+    CHECK(scale > 0 && m[0][0][3] == -scale);
+    /* A, B and C stand where they would plain, and so does the first D (to the rounding of a
+     * run's start: the transforms split shaping runs). */
+    for (size_t g = 0; g < 4; ++g)
+    {
+        CHECK(magnitude(m[1][g][4] - m[0][g][4]) < 1e-8 && m[1][g][5] == m[0][g][5]);
+    }
+    /* B leans forward by tan(12deg); C is half as tall again; the Ds are half as wide. */
+    CHECK(magnitude(m[1][1][2] / scale - 0.2125565617) < 1e-4 && m[1][1][0] == scale &&
+          m[1][1][3] == -scale);
+    CHECK(magnitude(m[1][2][3] / scale + 1.5) < 1e-4 && m[1][2][0] == scale && m[1][2][2] == 0);
+    CHECK(magnitude(m[1][3][0] / scale - 0.5) < 1e-4 && m[1][4][0] == m[1][3][0]);
+    /* The scaled D's advance is half the plain one's, to its design units' rounding. */
+    const double was = m[0][4][4] - m[0][3][4], now = m[1][4][4] - m[1][3][4];
+    CHECK(magnitude(2 * now - was) < 1e-4);
+    /* E follows two half-width Ds; F is 3pt (1/24in) above the line's baseline. */
+    CHECK(magnitude((m[0][5][4] - m[1][5][4]) - was) < 2e-4);
+    CHECK(m[1][5][5] == m[0][5][5] && magnitude(m[0][6][5] - m[1][6][5] - 1.0 / 24) < 1e-6);
+    /* On a path, a slant leans each turned glyph along its own block axis: its turn times the
+     * lean, so the second column gains tan(slant) times the first, and nothing moves. */
+#define PATH_TEXT \
+    "\\page(p,width:6in,height:5in){\n\\frame(a,x:1in,y:1in,along:\\ellipse(width:4in," \
+    "height:3in)){%sRound the harbour the tide comes in%s}\n}\n"
+    static double turned[2][64][6];
+    size_t counts[2];
+    for (size_t i = 0; i < 2; ++i)
+    {
+        char source[512];
+        CHECK(snprintf(source, sizeof(source), PATH_TEXT, i ? "\\format(slant:12deg){" : "",
+                       i ? "}" : "") > 0);
+        bytes svg = {0};
+        CHECK(output_of(source, "transforms-path", ".svg", "", &svg));
+        counts[i] = glyph_matrices(svg.data, svg.length, turned[i], 64);
+        bytes_free(&svg);
+        if (i)
+        {
+            bytes path_pdf = {0};
+            CHECK(output_of(source, "transforms-path", ".pdf", "", &path_pdf));
+            CHECK(pdf_page_stream(&path_pdf, 0, &stream, &stream_length));
+            static double painted[64][6];
+            CHECK(pdf_glyph_matrices(&path_pdf, stream, stream_length, painted, 64) == counts[1]);
+            for (size_t g = 0; g < counts[1]; ++g)
+            {
+                for (size_t k = 0; k < 6; ++k)
+                {
+                    CHECK(magnitude(painted[g][k] - turned[1][g][k]) < 1e-6);
+                }
+            }
+            bytes_free(&path_pdf);
+        }
+    }
+#undef PATH_TEXT
+    CHECK(counts[0] > 20 && counts[0] == counts[1]);
+    const double tangent = 0.2125565617;
+    size_t rotated = 0;
+    for (size_t g = 0; g < counts[0]; ++g)
+    {
+        const double *upright = turned[0][g], *leaned = turned[1][g];
+        rotated += magnitude(upright[1]) > 1e-9;
+        CHECK(magnitude(leaned[0] - upright[0]) < 1e-9 && magnitude(leaned[1] - upright[1]) < 1e-9);
+        CHECK(magnitude(leaned[4] - upright[4]) < 1e-6 && magnitude(leaned[5] - upright[5]) < 1e-6);
+        CHECK(magnitude(leaned[2] - (upright[2] + tangent * upright[0])) < 1e-8 &&
+              magnitude(leaned[3] - (upright[3] + tangent * upright[1])) < 1e-8);
+    }
+    CHECK(rotated > 10);
+    puts("PASS character transforms: PDF equals the preview, sheared, stretched, narrowed and "
+         "raised glyphs, only a horizontal scale moves what follows");
+#undef TRANSFORM_PAGE
+    return true;
+}
+
+/* Fixed letter spacing (LANGUAGE §6): each glyph moves by the spacing of the letters before it,
  * one rounded amount of 0.25em of 12pt each and none after a line's last letter, so a centred line
  * moves by half of three, a justified line's last letter still meets the frame's edge, a word reads
  * three amounts wider in the PDF, and a narrow paragraph takes more lines. */
@@ -4863,8 +8807,8 @@ static bool tracking_evidence(void)
      * spacing), and tracked text before an end stop ends at the stop (its last letter takes
      * none). The frame starts at 72pt: the stops are at 144pt and 216pt. */
     static const char tabbed[] =
-        "\\style(row,tab-stops:[1in,(at:2in,align:end)])\n"
-        "\\story(s,through:[f]){\\block(row){\\format(tracking:0.2em){Name}\\tab "
+        "\\style(tabbed,tab-stops:[1in,(at:2in,align:end)])\n"
+        "\\story(s,through:[f]){\\block(tabbed){\\format(tracking:0.2em){Name}\\tab "
         "Value\\tab \\format(tracking:0.2em){12.50}}}\n"
         "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:3in,height:4in)}\n";
     CHECK(output_of(tabbed, "tracking-tabs", ".pdf", "", &pdf));

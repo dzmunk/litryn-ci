@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { RenderSchedule } from '../apps/editor/src/render_schedule.ts';
+import { RenderSchedule } from '../apps/editor/src/core/render_schedule.ts';
 let now = 0,
     next = 1,
     notifications = 0;
@@ -27,12 +27,15 @@ function advance(to) {
     }
     now = to;
 }
+assert(schedule.isolated(), 'Nothing requested: a render would be eligible at once');
 schedule.request();
 assert(schedule.pending);
+assert(!schedule.isolated());
 advance(0);
 assert.equal(notifications, 1);
 assert.equal(timers.size, 0, 'An isolated acknowledgement has no fixed delay');
 now = 10;
+assert(!schedule.isolated(), 'A request within 64 ms of the last one coalesces');
 schedule.request();
 for (const time of [20, 30, 40, 50, 60, 70]) {
     advance(time);

@@ -4,8 +4,7 @@
 -- follows it and not the order these declarations happen to be written in.
 \use(press, file: "styles/press.litryn")
 
-\style(basic, font-size: 10.5pt)
-\document(style: basic, reading-order: [cover-line, feature, sidebar, dispatch, colophon])
+\document(font-size: 10.5pt, reading-order: [cover-line, feature, sidebar, dispatch, colophon])
 
 \style(heading-1, for: \heading(level: 1), base: press.section-title)
 \style(heading-2, for: \heading(level: 2), base: press.subsection-title)
@@ -15,8 +14,7 @@
 -- Page order is declaration order: cover, the feature's pages, the dispatch's pages, back.
 \page(cover, width: 6in, height: 9in){
   \group(width: 6in, height: 4.5in, fit: cover, clip: bounds){
-    \image("images/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7",
-      x: 0in, y: 0in)
+    \image("images/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7")
   }
   \line(x: 0.75in, y: 4.75in, to: (x: 4.5in, y: 0in), stroke: (r: 40, g: 72, b: 92))
   \frame(cover-frame, x: 0.75in, y: 5in, width: 4.5in, height: 3.25in)
@@ -25,11 +23,11 @@
 -- The feature's pages keep a wide outer margin. Every page is decorated with the wash and the
 -- folio, which paint before the page's own content: the text, or on the sidebar page its art.
 \artwork(feature-wash){
-  \rectangle(x: 0in, y: 0in, width: 6in, height: 0.6in, fill: (r: 228, g: 236, b: 240))
+  \rectangle(width: 6in, height: 0.6in, fill: (r: 228, g: 236, b: 240))
 }
 \paginate(feature, decorations: [feature-wash, running], width: 6in,
-    height: 9in, margin: (top: 1in, right: 2.25in, bottom: 1in, left: 0.75in)){\block(press.body){
-\heading(feature-head, level: 1, numbering: arabic){The river in a dry year}
+    height: 9in, margin: (top: 1in, right: 2.25in, bottom: 1in, left: 0.75in), text-style: press.body){
+\heading(feature-head, numbering: arabic){The river in a dry year}
 
 A river in a dry year shows what it usually hides. The shingle bars come up first, then the old mooring posts, and last of all the footings of a landing stage that nobody now living can remember in use. People walk out to look at them on Sunday afternoons, and stand about on ground that was under six feet of water at the spring tides.
 
@@ -63,12 +61,12 @@ Below the second stopping place the channel narrows and cuts hard against the ea
 \heading(feature-next, level: 2, numbering: arabic){What comes next}
 
 The drainage board meets in the new year, and the survey will be the first item. Its members will have to decide whether the channel is to be helped or left alone, a question they have managed to avoid for the better part of a century by the simple means of not knowing where the channel was. That defence is no longer available to them. Whatever they decide, the bars will go on moving, and the people on the Sunday walks will go on standing on them, for as long as the water stays down.
-}}
+}
 
 \paginate(dispatch, decorations: [running], width: 6in, height: 9in,
     margin: (top: 1in, right: 0.75in, bottom: 1in, left: 0.75in),
-    columns: 2, gutter: 0.25in){\block(press.dispatch-body){
-\heading(dispatch-head, level: 1, numbering: arabic){Dispatch from the lower reach}
+    columns: 2, gutter: 0.25in, text-style: press.dispatch-body){
+\heading(dispatch-head, numbering: arabic){Dispatch from the lower reach}
 
 Three weeks of low water have changed the working day on the lower reach. The ferry keeps to its timetable by loading from the outer steps, and the coal barge has moved its unloading to the night tide. Nobody on the quay calls this a crisis. They call it a dry autumn, and they check the gauge board more often than they did.
 
@@ -91,7 +89,7 @@ Further up, at the mill stream, the sluice has stood open since the start of the
 \heading(dispatch-weather, level: 2, numbering: arabic){What the weather may do}
 
 The forecast offers rain by the end of next week, as it has offered for the past three. If it comes the reach will be back to its ordinary level within days, and the outer steps will go back to being where the ferrymen leave their lunch. Compare the channel in \ref(fig-channel) with the bands in \ref(fig-gauge): the river has been lower than this, and within the memory of people still working it.
-}}
+}
 
 \page(back, width: 6in, height: 9in){
   \rectangle(x: 0in, y: 6.75in, width: 6in, height: 2.25in, fill: (r: 228, g: 236, b: 240))
@@ -99,23 +97,23 @@ The forecast offers rain by the end of next week, as it has offered for the past
 }
 
 \artwork(running){
-  \frame(folio, x: 0.75in, y: 8.4in, width: 4.5in, height: 0.3in, style: press.small){The Estuary Review, page \page-number}
+  \frame(folio, x: 0.75in, y: 8.4in, width: 4.5in, height: 0.3in, text-style: press.fine){The Estuary Review, page \page-number}
 }
 
-\story(colophon, through: [colophon-frame]){\block(press.note){
+\story(colophon, through: [colophon-frame], text-style: press.note){
 \strong{The Estuary Review} is set in one page tree: the cover and this page are fixed, and the pages between them derive from the two stories that fill them.
 
 Nothing about those generated pages is saved. Save the source and it compiles with no editor at all.
-}}
+}
 
-\story(sidebar, through: [sidebar-frame]){\block(press.note){
+\story(sidebar, through: [sidebar-frame], text-style: press.note){
 \strong{Reading the map.} The contour lines run closer together below the second stopping place, which is where the channel cuts hardest. See section \ref(feature-head).
-}}
+}
 
-\story(cover-line, through: [cover-frame]){\block(press.note){
+\story(cover-line, through: [cover-frame], text-style: press.note){
 \block(press.masthead){The Estuary Review}
 
 \block(press.deck){Autumn number: what the low water showed}
 
 \contents(depth: 1)
-}}
+}

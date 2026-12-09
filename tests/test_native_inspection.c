@@ -79,7 +79,7 @@ static bool queries(const char *packet_path)
                                        .contributors = contributors,
                                        .contributor_count = 6,
                                        .page_boxes = boxes};
-    litryn_inspection_limits limits = {1000, 100000, 10, 10000, 10, 10, false, false};
+    litryn_inspection_limits limits = {1000, 100000, 10, 10000, 10, 10, false, false, 0};
     test_allocator_state a = {0};
     litryn_native_inspection *v = NULL;
     CHECK(litryn_native_inspection_create(test_allocator_make(&a), &d, limits, &v) == LITRYN_OK);
@@ -114,10 +114,10 @@ static bool queries(const char *packet_path)
                     litryn_i64 ax = 0, ay = 0, bx = 0, by = 0;
                     bool af = false, bf = false;
                     size_t aw = 0, bw = 0;
-                    CHECK(litryn_native_inspection_nearest(v, d.identity, p, x, y, &ax, &ay, &af,
-                                                           &aw) ==
-                              litryn_native_inspection_nearest(u, d.identity, p, x, y, &bx, &by,
-                                                               &bf, &bw) &&
+                    CHECK(litryn_native_inspection_frame_nearest(v, d.identity, SIZE_MAX, p, x, y,
+                                                                 &ax, &ay, &af, &aw) ==
+                              litryn_native_inspection_frame_nearest(u, d.identity, SIZE_MAX, p, x,
+                                                                     y, &bx, &by, &bf, &bw) &&
                           ax == bx && ay == by && af == bf);
                 }
             litryn_inspection_region rv = {0}, ru = {0};
@@ -147,83 +147,24 @@ static bool queries(const char *packet_path)
         litryn_native_inspection_destroy(u);
         CHECK(!t.live_count);
     }
-    {
-        /* Adopted arrays, with spare capacity: the same inspection as a copy, freed at their
-         * capacity by the inspection; after any refusal the caller still owns them. */
-        for (size_t fail = 0;; ++fail)
-        {
-            test_allocator_state t = {0};
-            const litryn_allocator ta = test_allocator_make(&t);
-            void *held[3] = {0};
-            const size_t sizes[3] = {8 * sizeof(*c), 9 * sizeof(*r), 7 * sizeof(*contributors)};
-            const size_t aligns[3] = {_Alignof(litryn_inspection_component),
-                                      _Alignof(litryn_inspection_region), _Alignof(size_t)};
-            for (size_t k = 0; k < 3; ++k)
-                CHECK(litryn_allocate(ta, sizes[k], aligns[k], &held[k]) == LITRYN_OK);
-            memcpy(held[0], c, 5 * sizeof(*c));
-            memcpy(held[1], r, 7 * sizeof(*r));
-            memcpy(held[2], contributors, 6 * sizeof(*contributors));
-            litryn_inspection_descriptors given = d;
-            given.components = held[0];
-            given.regions = held[1];
-            given.contributors = held[2];
-            t.fail_on_attempt = fail ? t.attempts + fail : 0;
-            litryn_native_inspection *u = NULL;
-            const litryn_result made = litryn_native_inspection_adopt(
-                ta, &given, (litryn_inspection_capacities){8, 9, 7}, limits, &u);
-            t.fail_on_attempt = 0;
-            if (made != LITRYN_OK)
-            {
-                CHECK(made == LITRYN_ERROR_OUT_OF_MEMORY && !u && t.live_count == 3);
-                for (size_t k = 0; k < 3; ++k)
-                    litryn_deallocate(ta, held[k], sizes[k], aligns[k]);
-                CHECK(!t.live_count && !t.metadata_error);
-                continue;
-            }
-            litryn_inspection_view dv, du;
-            litryn_inspection_work wv, wu;
-            CHECK(litryn_native_inspection_get(v, &dv, &wv) == LITRYN_OK &&
-                  litryn_native_inspection_get(u, &du, &wu) == LITRYN_OK &&
-                  du.region_count == dv.region_count && test_regions_equal(u, v, dv.region_count) &&
-                  wu.storage_bytes == wv.storage_bytes);
-            size_t scratch_u[16], out_u[16], scratch_v[16], out_v[16];
-            litryn_inspection_hit hu, hv;
-            CHECK(litryn_native_inspection_hit(u, d.identity, 0, 5, 5,
-                                               (litryn_inspection_scratch){scratch_u, 16}, out_u,
-                                               16, &hu) ==
-                  litryn_native_inspection_hit(v, d.identity, 0, 5, 5,
-                                               (litryn_inspection_scratch){scratch_v, 16}, out_v,
-                                               16, &hv));
-            litryn_native_inspection_destroy(u);
-            CHECK(!t.live_count && !t.metadata_error);
-            if (fail)
-                break; /* The sweep reached an attempt past every allocation. */
-        }
-        /* Capacity below a count refuses before taking anything. */
-        litryn_native_inspection *refused = NULL;
-        CHECK(litryn_native_inspection_adopt(test_allocator_make(&a), &d,
-                                             (litryn_inspection_capacities){4, 7, 6}, limits,
-                                             &refused) == LITRYN_ERROR_INVALID_ARGUMENT &&
-              !refused);
-    }
     /* Blank-paper routing is only a point proposal. Recheck the entire union;
      * read-only regions must never be skipped to reach a writable neighbour. */
     litryn_i64 nx = 0;
     litryn_i64 ny = 0;
     bool found = false;
     size_t nearest_work = 0;
-    CHECK(litryn_native_inspection_nearest(v, d.identity, 0, 100, 5, &nx, &ny, &found,
-                                           &nearest_work) == LITRYN_OK);
+    CHECK(litryn_native_inspection_frame_nearest(v, d.identity, SIZE_MAX, 0, 100, 5, &nx, &ny,
+                                                 &found, &nearest_work) == LITRYN_OK);
     CHECK(found && nx == 29 && ny == 5 && nearest_work == d.region_count);
-    CHECK(litryn_native_inspection_nearest(v, d.identity, 0, INT64_MAX, INT64_MIN, &nx, &ny, &found,
-                                           &nearest_work) == LITRYN_OK);
+    CHECK(litryn_native_inspection_frame_nearest(v, d.identity, SIZE_MAX, 0, INT64_MAX, INT64_MIN,
+                                                 &nx, &ny, &found, &nearest_work) == LITRYN_OK);
     CHECK(found && nx == 11 && ny == -2);
-    CHECK(litryn_native_inspection_nearest(v, d.identity, 1, 100, 5, &nx, &ny, &found,
-                                           &nearest_work) == LITRYN_OK);
+    CHECK(litryn_native_inspection_frame_nearest(v, d.identity, SIZE_MAX, 1, 100, 5, &nx, &ny,
+                                                 &found, &nearest_work) == LITRYN_OK);
     CHECK(found && nx == 9 && ny == 5); /* ordinary, no edit target on this page */
     const litryn_i64 saved_x = nx;
-    CHECK(litryn_native_inspection_nearest(v, d.identity, 2, 0, 0, &nx, &ny, &found,
-                                           &nearest_work) == LITRYN_ERROR_INVALID_ARGUMENT &&
+    CHECK(litryn_native_inspection_frame_nearest(v, d.identity, SIZE_MAX, 2, 0, 0, &nx, &ny, &found,
+                                                 &nearest_work) == LITRYN_ERROR_INVALID_ARGUMENT &&
           nx == saved_x);
     size_t attempts = a.attempts;
     size_t live = a.live_count;
@@ -411,7 +352,7 @@ static bool queries(const char *packet_path)
               sentinel == decoded);
     }
     unsigned char *wire = packet.data;
-    const unsigned char magic[] = {'L', 'N', 'I', 15, 'L', 'E', 0, 0};
+    const unsigned char magic[] = {'L', 'N', 'I', 16, 'L', 'E', 0, 0};
     CHECK(memcmp(wire, magic, sizeof(magic)) == 0);
     wire[3] = 9;
     litryn_native_inspection *sentinel = decoded;
@@ -419,12 +360,12 @@ static bool queries(const char *packet_path)
                                           10000, limits, &sentinel,
                                           NULL) == LITRYN_ERROR_INVALID_ARGUMENT &&
           sentinel == decoded);
-    wire[3] = 14;
+    wire[3] = 15;
     CHECK(litryn_native_inspection_decode(test_allocator_make(&a), packet.data, packet.length,
                                           10000, limits, &sentinel,
                                           NULL) == LITRYN_ERROR_INVALID_ARGUMENT &&
           sentinel == decoded);
-    wire[3] = 15;
+    wire[3] = 16;
     /* Wire flags, topology, range and narrowing failures never replace a view. */
     const size_t offsets[] = {0,        4,        8,        16,       64,       72,       80,
                               88,       96,       104,      112,      120,      128,      136,
@@ -621,7 +562,7 @@ static bool locality(void)
         litryn_native_inspection *v = NULL;
         CHECK(litryn_native_inspection_create(
                   allocator, &d,
-                  (litryn_inspection_limits){100000, 16000000, 10, 100000, 10, 10, false, false},
+                  (litryn_inspection_limits){100000, 16000000, 10, 100000, 10, 10, false, false, 0},
                   &v) == LITRYN_OK);
         litryn_inspection_hit hit;
         CHECK(litryn_native_inspection_hit(v, d.identity, 0, 0, 0, (litryn_inspection_scratch){0},
@@ -661,7 +602,7 @@ static bool direct_source_regions(void)
                                        .region_count = 1,
                                        .edit_target_count = 1,
                                        .page_boxes = &page};
-    const litryn_inspection_limits limits = {100, 100000, 10, 100, 10, 10, false, false};
+    const litryn_inspection_limits limits = {100, 100000, 10, 100, 10, 10, false, false, 0};
     litryn_native_inspection *owner = NULL;
     CHECK(litryn_native_inspection_create(litryn_allocator_system(), &d, limits, &owner) ==
           LITRYN_OK);
@@ -743,7 +684,7 @@ static bool trusted_segments(void)
                                        .page_boxes = pages,
                                        .framed = true,
                                        .line_boxes = lines};
-    const litryn_inspection_limits limits = {1000, 1000000, 10, 1000, 10, 10, true, false};
+    const litryn_inspection_limits limits = {1000, 1000000, 10, 1000, 10, 10, true, false, 0};
     litryn_native_inspection *a = NULL;
     CHECK(litryn_native_inspection_create(litryn_allocator_system(), &d, limits, &a) == LITRYN_OK);
     litryn_inspection_segment segments[PAGES];
@@ -841,14 +782,14 @@ static bool nearest_columns(void)
                                        .page_boxes = &page,
                                        .framed = true,
                                        .line_boxes = columns};
-    litryn_inspection_limits limits = {100, 100000, 10, 100, 10, 10, false, false};
+    litryn_inspection_limits limits = {100, 100000, 10, 100, 10, 10, false, false, 0};
     litryn_native_inspection *v = NULL;
     CHECK(litryn_native_inspection_create(litryn_allocator_system(), &d, limits, &v) == LITRYN_OK);
     litryn_i64 x = -1, y = -1;
     bool found = false;
     size_t work = 0;
-    CHECK(litryn_native_inspection_nearest(v, d.identity, 0, 65, 55, &x, &y, &found, &work) ==
-              LITRYN_OK &&
+    CHECK(litryn_native_inspection_frame_nearest(v, d.identity, SIZE_MAX, 0, 65, 55, &x, &y, &found,
+                                                 &work) == LITRYN_OK &&
           found && x == 65 && y == 19 && work == 2);
     /* Narrowed to one frame the other is not there, even with the point inside its column. */
     CHECK(litryn_native_inspection_frame_nearest(v, d.identity, 0, 0, 65, 55, &x, &y, &found,
@@ -872,8 +813,8 @@ static bool nearest_columns(void)
     regions[1].direct_source = false;
     regions[1].edit_state = LITRYN_INSPECTION_EDIT_READONLY;
     CHECK(litryn_native_inspection_create(litryn_allocator_system(), &d, limits, &v) == LITRYN_OK);
-    CHECK(litryn_native_inspection_nearest(v, d.identity, 0, 30, 55, &x, &y, &found, &work) ==
-              LITRYN_OK &&
+    CHECK(litryn_native_inspection_frame_nearest(v, d.identity, SIZE_MAX, 0, 30, 55, &x, &y, &found,
+                                                 &work) == LITRYN_OK &&
           !found);
     litryn_native_inspection_destroy(v);
     limits.query_visits = 1;
@@ -881,10 +822,178 @@ static bool nearest_columns(void)
     x = y = -123;
     found = true;
     work = 999;
-    CHECK(litryn_native_inspection_nearest(v, d.identity, 0, 30, 55, &x, &y, &found, &work) ==
-              LITRYN_ERROR_LIMIT &&
+    CHECK(litryn_native_inspection_frame_nearest(v, d.identity, SIZE_MAX, 0, 30, 55, &x, &y, &found,
+                                                 &work) == LITRYN_ERROR_LIMIT &&
           x == -123 && y == -123 && found && work == 999);
     litryn_native_inspection_destroy(v);
+    return true;
+}
+
+static bool region_equal(litryn_inspection_region a, litryn_inspection_region b)
+{
+    return a.left == b.left && a.top == b.top && a.right == b.right && a.bottom == b.bottom &&
+           a.cluster == b.cluster && a.page == b.page && a.line == b.line &&
+           a.first_contributor == b.first_contributor &&
+           a.contributor_count == b.contributor_count && a.kind == b.kind &&
+           a.ordinary == b.ordinary && a.layout_generated == b.layout_generated &&
+           a.direct_source == b.direct_source && a.edit_state == b.edit_state &&
+           a.edit_target == b.edit_target;
+}
+
+/* A chunk keeps every region exactly: the 40-byte form at and inside its bounds, the wide one
+ * past them; every run of it reads back the same regions and their extent; every allocation
+ * failure leaves nothing behind. */
+static bool compact_regions(void)
+{
+    enum
+    {
+        N = 28
+    };
+
+    const litryn_i64 inch = INT64_C(4294967296);
+    const litryn_i64 far = INT64_C(1) << 39;
+    /* left, top, width, height: narrow while left and top lie in [-2^39, 2^39) and width and
+     * height under 2^32 - 1. */
+    const litryn_i64 boxes[N][4] = {{0, 0, 0, 0},
+                                    {1, 2, 3, 4},
+                                    {-1, -1, 1, 1},
+                                    {-inch - 7, -3 * inch + 5, inch - 2, inch - 2},
+                                    {-far, -far, 5, 5},
+                                    {far - 1, far - 1, 0, 0},
+                                    {far, 0, 1, 1},
+                                    {0, -far - 1, 1, 1},
+                                    {5, 5, inch - 1, 1},
+                                    {5, 5, 1, inch - 1},
+                                    {5, 5, 1, inch},
+                                    {5, 5, inch, 1},
+                                    {6 * inch + 123, 7 * inch + 456, 4 * inch, inch / 7},
+                                    {INT64_MIN / 2, INT64_MAX / 4, 9, 9},
+                                    {3 * inch + 1, 2 * inch + 3, 12345, 67890},
+                                    {3 * inch + 1, 2 * inch + 3, -1, 4},
+                                    {123456789, -987654321, inch / 3, inch / 5},
+                                    {-inch, inch, inch - 2, 0},
+                                    {far - inch, -far + inch, inch - 2, inch - 2},
+                                    {7, 8, 9, 10},
+                                    {11, 12, 13, 14},
+                                    {-15, -16, 17, 18},
+                                    {inch * 100, inch * 100, inch * 2, inch * 2},
+                                    {inch * 127, -inch * 128, 1, 1},
+                                    {0, far, 1, 1},
+                                    {0, -far, 1, 1},
+                                    {-far - 1, 0, 1, 1},
+                                    {42, 42, 42, 42}};
+    litryn_inspection_region in[N];
+    size_t contributors[2 * N];
+    size_t contributor = 50;
+    for (size_t i = 0; i < N; ++i)
+    {
+        const litryn_inspection_edit_state state = (litryn_inspection_edit_state)(i % 5);
+        const size_t count = i % 3;
+        in[i] = (litryn_inspection_region){
+            .left = boxes[i][0],
+            .top = boxes[i][1],
+            .right = boxes[i][0] + boxes[i][2],
+            .bottom = boxes[i][1] + boxes[i][3],
+            .cluster = i % 4 == 3 ? SIZE_MAX : 1000 + i * 3,
+            .page = 7,
+            .line = (litryn_u32)(40 + i / 3),
+            .first_contributor = (litryn_u32)contributor,
+            .contributor_count = (litryn_u32)count,
+            .kind = (litryn_inspection_region_kind)(1 + i % 4),
+            .ordinary = (i & 1u) != 0,
+            .layout_generated = (i & 2u) != 0,
+            .direct_source = (i & 4u) != 0,
+            .edit_state = state,
+            .edit_target = state == LITRYN_INSPECTION_EDIT_TARGET ? 300 + i : 0};
+        for (size_t k = 0; k < count; ++k)
+        {
+            contributors[contributor - 50 + k] = 9 + (i + k) % 6;
+        }
+        contributor += count;
+    }
+    test_allocator_state state = {0};
+    const litryn_allocator a = test_allocator_make(&state);
+    litryn_inspection_segment g = {0};
+    size_t attempt = 1;
+    litryn_result made = LITRYN_ERROR_OUT_OF_MEMORY;
+    for (; made == LITRYN_ERROR_OUT_OF_MEMORY; ++attempt)
+    {
+        state.attempts = 0;
+        state.fail_on_attempt = attempt;
+        made = litryn_inspection_chunk_build(a, in, N, contributors, 50, &g);
+        CHECK(made == LITRYN_OK || (state.live_count == 0 && !g.chunk && !g.regions));
+    }
+    CHECK(made == LITRYN_OK && attempt == 3 && state.live_count == 1);
+    state.fail_on_attempt = 0;
+    CHECK(litryn_inspection_chunk_regions(g.chunk) == N && g.page == 7);
+    for (size_t first = 0; first < N; ++first)
+    {
+        for (size_t end = first + 1; end <= N; ++end)
+        {
+            litryn_inspection_segment r = litryn_inspection_segment_range(&g, first, end);
+            r.first_contributor = in[first].first_contributor; /* The caller's (header). */
+            litryn_i64 e[4] = {in[first].left, in[first].top, in[first].right, in[first].bottom};
+            for (size_t i = first; i < end; ++i)
+            {
+                const litryn_inspection_region got =
+                    litryn_inspection_segment_region(&r, i - first);
+                CHECK(region_equal(got, in[i]));
+                e[0] = in[i].left < e[0] ? in[i].left : e[0];
+                e[1] = in[i].top < e[1] ? in[i].top : e[1];
+                e[2] = in[i].right > e[2] ? in[i].right : e[2];
+                e[3] = in[i].bottom > e[3] ? in[i].bottom : e[3];
+            }
+            CHECK(r.extent.left == e[0] && r.extent.top == e[1] && r.extent.right == e[2] &&
+                  r.extent.bottom == e[3]);
+        }
+    }
+    /* A segment's offsets apply to both forms alike. */
+    litryn_inspection_segment moved = g;
+    moved.x = -inch / 2;
+    moved.y = 3 * inch;
+    for (size_t i = 0; i < N; ++i)
+    {
+        const litryn_inspection_region got = litryn_inspection_segment_region(&moved, i);
+        CHECK(got.left == in[i].left - inch / 2 && got.right == in[i].right - inch / 2 &&
+              got.top == in[i].top + 3 * inch && got.bottom == in[i].bottom + 3 * inch);
+    }
+    litryn_inspection_chunk_release(g.chunk);
+    CHECK(state.live_count == 0);
+    /* Each region alone takes the 40-byte form exactly when it lies within the bounds: its chunk is
+     * then as large as the first region's (narrow), and a wide box larger. */
+    size_t narrow_bytes = 0;
+    for (size_t i = 0; i < N; ++i)
+    {
+        litryn_inspection_region one = in[i];
+        one.contributor_count = 0;
+        CHECK(litryn_inspection_chunk_build(a, &one, 1, NULL, one.first_contributor, &g) ==
+                  LITRYN_OK &&
+              state.live_count == 1);
+        size_t bytes = 0;
+        for (size_t k = 0; k < sizeof state.live / sizeof state.live[0]; ++k)
+        {
+            bytes = state.live[k].memory == (const void *)g.chunk ? state.live[k].size : bytes;
+        }
+        narrow_bytes = i ? narrow_bytes : bytes;
+        const litryn_i64 w = boxes[i][2];
+        const litryn_i64 h = boxes[i][3];
+        const bool narrow = one.left >= -far && one.left < far && one.top >= -far &&
+                            one.top < far && w >= 0 && w < inch - 1 && h >= 0 && h < inch;
+        CHECK(bytes && (bytes == narrow_bytes) == narrow &&
+              region_equal(litryn_inspection_segment_region(&g, 0), one));
+        litryn_inspection_chunk_release(g.chunk);
+    }
+    CHECK(state.live_count == 0);
+    /* No wide region: one allocation of the 40-byte records alone. */
+    litryn_inspection_region narrow_only[2] = {in[1], in[2]};
+    narrow_only[1].first_contributor = in[1].first_contributor + in[1].contributor_count;
+    CHECK(litryn_inspection_chunk_build(a, narrow_only, 2, contributors + 1,
+                                        narrow_only[0].first_contributor, &g) == LITRYN_OK);
+    CHECK(region_equal(litryn_inspection_segment_region(&g, 0), narrow_only[0]) &&
+          region_equal(litryn_inspection_segment_region(&g, 1), narrow_only[1]));
+    litryn_inspection_chunk_release(g.chunk);
+    CHECK(state.live_count == 0);
+    puts("PASS compact chunk regions: the 40-byte form and the wide boxes equal the full records");
     return true;
 }
 
@@ -893,7 +1002,7 @@ int main(int argc, char **argv)
     if (argc != 1 && (argc != 3 || strcmp(argv[1], "--packet")))
         return 2;
     return queries(argc == 3 ? argv[2] : NULL) && locality() && direct_source_regions() &&
-                   trusted_segments() && nearest_columns()
+                   trusted_segments() && nearest_columns() && compact_regions()
                ? 0
                : 1;
 }

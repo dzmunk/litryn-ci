@@ -2,10 +2,14 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, check, chooseSplit } from './editor_browser_driver.mjs';
+import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+import { createHash } from 'node:crypto';
+import { decodeProject, encodeProject } from '../apps/editor/host/project.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
     process.argv.slice(2);
-const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-editor-file-'));
+const dir = temporaryDirectory('litryn-editor-file-');
 const original = Buffer.from('\ufeff\\paginate(text){Hello world.\r\n\r\nSecond paragraph.\r}\r');
 const name = 'roundtrip.litryn',
     input = path.join(dir, name);
@@ -16,7 +20,7 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
-        path.join('tests/fonts/tinos', `Tinos-${face}.ttf`),
+        path.join('dependencies/fonts/tinos', `Tinos-${face}.ttf`),
     ),
 });
 try {
@@ -30,7 +34,7 @@ try {
         await b.viewport(1440, 900);
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-        await chooseSplit(b);
+        await openSourcePane(b);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.wait(() =>
@@ -42,7 +46,7 @@ try {
         };
 
         const namedBefore = app.snapshot();
-        await click('#document-name');
+        await click(hook('file.name'));
         await b.key('a', ['Control']);
         await b.type('My draft');
         await b.key('Enter');
@@ -53,13 +57,13 @@ try {
                 app.snapshot().highWater === namedBefore.highWater,
             'Naming does not edit source or history',
         );
-        await click('#document-name');
+        await click(hook('file.name'));
         await b.key('a', ['Control']);
         await b.type('Cancelled');
         await b.key('Escape');
         check(app.snapshot().name === 'My draft.litryn', 'Escape cancels a filename draft');
         // Export the starter before Open: no discard prompt or false Saved state.
-        await click('[data-command=save]');
+        await click(hook('file.save-source'));
         await b.wait(() => app.snapshot().exported);
         check(!app.snapshot().saved, 'download is not durable save');
         await b.wait(async () => {
@@ -71,7 +75,7 @@ try {
                 return false;
             }
         });
-        await b.files('#open-file', [input]);
+        await b.files(hook('file.open-input'), [input]);
         await b.wait(() => app.snapshot().name === name);
         check(
             Buffer.from(app.snapshot().source, 'base64').equals(original),
@@ -82,14 +86,15 @@ try {
             'Open resets consent/checkpoints',
         );
         try {
-            if (!app.snapshot().authorized) await click('[data-command=trust]');
+            if (!app.snapshot().authorized) await click(hook('scripts.trust'));
+            await b.wait(() => app.snapshot().authorized);
         } catch (e) {
             console.error(
                 JSON.stringify({
                     snapshot: app.snapshot(),
                     errors: b.errors,
                     ui: await b.evaluate(
-                        '({notice:document.querySelector("#notice").textContent,trust:document.querySelector("[data-command=trust]").outerHTML,header:document.querySelector("#stale-banner").outerHTML})',
+                        `({notice:document.querySelector(${jsHook('status.notice')}).textContent,trust:document.querySelector(${jsHook('scripts.trust')}).outerHTML,header:document.querySelector(${jsHook('preview.stale')}).outerHTML})`,
                     ),
                 }),
             );
@@ -101,12 +106,14 @@ try {
             console.error(
                 JSON.stringify({
                     snapshot: app.snapshot(),
-                    notice: await b.evaluate('document.querySelector("#notice").textContent'),
+                    notice: await b.evaluate(
+                        `document.querySelector(${jsHook('status.notice')}).textContent`,
+                    ),
                 }),
             );
             throw e;
         }
-        await click('[data-command=save]');
+        await click(hook('file.save-source'));
         await b.wait(() => app.snapshot().exported);
         await b.wait(async () => {
             try {
@@ -127,22 +134,77 @@ try {
                 app.snapshot().preview === 'current',
         );
         check(!app.snapshot().exported, 'new edit is unexported');
-        await click('[data-command=undo]');
+        await click(hook('edit.undo'));
         await b.wait(() => app.snapshot().exported && app.snapshot().preview === 'current');
         check(
             Buffer.from(app.snapshot().source, 'base64').equals(original),
             'Undo restores native export checkpoint bytes',
         );
-        await b.files('#open-file', [path.join(b.downloadDir, name)]);
+        await b.files(hook('file.open-input'), [path.join(b.downloadDir, name)]);
         await b.wait(() => app.snapshot().document === '3');
         check(
             Buffer.from(app.snapshot().source, 'base64').equals(original) &&
                 !app.snapshot().trusted,
             'reopen exact bytes without inherited trust',
         );
-        await click('[data-command=save]');
+        // Open from a file is refused while a render is pending ("Finish pending input…"), as a
+        // person sees, and asks to discard a document neither saved nor exported: wait for the
+        // reopened document's preview and export it before the next Open.
+        await b.wait(() => app.snapshot().preview === 'current');
+        await click(hook('file.save-source'));
         await b.wait(() => app.snapshot().exported);
-        await click('#document-name');
+        // A document with no story, opened from a file after one with a story, installs: the
+        // frame shows its page (its rectangle), not the previous document's text.
+        const shapes = Buffer.from(
+            '\\page(p, width: 3in, height: 2in){\\rectangle(x: 1in, y: 0.5in, width: 1in, height: 1in, fill: (r: 200, g: 40, b: 20))}\n',
+        );
+        const shapesFile = path.join(dir, 'shapes.litryn');
+        await fs.writeFile(shapesFile, shapes);
+        await b.files(hook('file.open-input'), [shapesFile]);
+        try {
+            await b.wait(() => app.snapshot().document === '4');
+        } catch (e) {
+            console.error(
+                JSON.stringify({
+                    snapshot: app.snapshot(),
+                    notice: await b.evaluate(
+                        `document.querySelector(${jsHook('status.notice')}).textContent`,
+                    ),
+                }),
+            );
+            throw e;
+        }
+        check(
+            Buffer.from(app.snapshot().source, 'base64').equals(shapes),
+            'a story-less file opens with its exact bytes',
+        );
+        const installed = () =>
+            b.evaluate(
+                `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=w?.document;return {length:String(w?.litrynPreview?.identity?.sourceLength??""),graphics:d?d.querySelectorAll('svg.page path[data-graphic]').length:0,glyphs:d?d.querySelectorAll('svg.page foreignObject[data-glyphs]').length:0,notice:document.querySelector(${jsHook('status.notice')}).textContent}})()`,
+            );
+        try {
+            await b.wait(
+                async () =>
+                    app.snapshot().preview === 'current' &&
+                    (await installed()).length === String(shapes.length),
+            );
+        } catch (e) {
+            console.error(JSON.stringify({ snapshot: app.snapshot(), frame: await installed() }));
+            throw e;
+        }
+        const frame = await installed();
+        check(
+            frame.graphics === 1 && frame.glyphs === 0,
+            `the story-less page alone: ${JSON.stringify(frame)}`,
+        );
+        // Exported first: Open over a document neither saved nor exported asks to discard it.
+        await click(hook('file.save-source'));
+        await b.wait(() => app.snapshot().exported);
+        await b.files(hook('file.open-input'), [path.join(b.downloadDir, name)]);
+        await b.wait(() => app.snapshot().document === '5' && app.snapshot().preview === 'current');
+        await click(hook('file.save-source'));
+        await b.wait(() => app.snapshot().exported);
+        await click(hook('file.name'));
         await b.key('a', ['Control']);
         await b.type('Reloaded.litryn');
         await b.key('Enter');
@@ -151,8 +213,62 @@ try {
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
         check(
-            app.snapshot().document === '3' && app.snapshot().name === 'Reloaded.litryn',
+            app.snapshot().document === '5' && app.snapshot().name === 'Reloaded.litryn',
             'reload reconnects same native session and filename',
+        );
+        // A project holding a font file that is no usable font refuses its Open, naming the file
+        // and why, as composition would at its \font; the current document is unchanged.
+        for (const name of await fs.readdir(b.downloadDir))
+            if (name.endsWith('.litryn-project')) await fs.rm(path.join(b.downloadDir, name));
+        await click(hook('file.save-project'));
+        let saved = null;
+        await b.wait(async () => {
+            const name = (await fs.readdir(b.downloadDir)).find((n) =>
+                n.endsWith('.litryn-project'),
+            );
+            try {
+                saved =
+                    name &&
+                    (await decodeProject(await fs.readFile(path.join(b.downloadDir, name))));
+            } catch {
+                saved = null;
+            }
+            return !!saved;
+        });
+        const broken = Buffer.from('this is no font');
+        const brokenSha = createHash('sha256').update(broken).digest('hex');
+        const manifest = JSON.parse(saved.entries.get('project.json'));
+        manifest.assets.push({
+            path: `assets/${brokenSha}.ttf`,
+            sha256: brokenSha,
+            size: broken.length,
+            source: 'fonts/broken.ttf',
+        });
+        manifest.assets.sort((x, y) => (x.path < y.path ? -1 : x.path > y.path ? 1 : 0));
+        saved.entries.set(`assets/${brokenSha}.ttf`, broken);
+        saved.entries.set('project.json', Buffer.from(JSON.stringify(manifest, null, 2) + '\n'));
+        const brokenProject = path.join(dir, 'broken-font.litryn-project');
+        await fs.writeFile(brokenProject, await encodeProject(saved));
+        await b.wait(
+            () =>
+                app.snapshot().preview === 'current' &&
+                (app.snapshot().saved || app.snapshot().exported),
+        );
+        const beforeFont = app.snapshot();
+        await b.files(hook('file.open-input'), [brokenProject]);
+        // A file that is no usable font opens, held with its problem: each face naming it would
+        // be set in Tinos (LANGUAGE "Problems and their stand-ins"); this project names it in
+        // none, so the page composes as before.
+        await b.wait(
+            () =>
+                app.snapshot().document !== beforeFont.document &&
+                app.snapshot().preview === 'current',
+        );
+        check(
+            !/Open refused/.test(
+                await b.evaluate(`document.querySelector(${jsHook('status.notice')}).textContent`),
+            ),
+            'a project with a file that is no usable font opens',
         );
         check(!b.errors.length, JSON.stringify(b.errors));
         console.log(

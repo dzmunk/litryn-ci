@@ -5,13 +5,13 @@
 -- Notes count in reading order, "{n}" by default; numbering: on a for: \endnote style (or on a
 -- note) chooses another style or format, and start: restarts the count. The same style sets the
 -- notes' text, and mark-style: the style of the marks in the text.
-\style(basic, font-family: "Tinos", font-size: 11pt, leading: 14pt, align: justify)
-\document(style: basic, size: a5, margin: 20mm)
+\document(font-size: 11pt, leading: 14pt, align: justify, size: a5,
+  margin: 20mm)
 \style(mark, font-size: 7pt, color: (r: 150, g: 40, b: 30))
 \style(for: \endnote, font-size: 9pt, leading: 11pt, space-after: 3pt, mark-style: mark)
 
 \paginate(essay){
-\heading(level: 1){The tide mill}
+\heading{The tide mill}
 
 The mill at the head of the creek ground corn for three centuries\endnote{The earliest record is a
 lease of 1617; the present building dates from 1793.} with no other power than the sea. Twice a

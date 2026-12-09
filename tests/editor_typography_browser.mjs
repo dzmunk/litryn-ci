@@ -1,17 +1,34 @@
-import { commitChoice } from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import path from 'node:path';
 import { fixtures } from './editor_prose_fixtures.mjs';
 import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
 import {
-    clickExample,
-    queriesQuiet,
-    withEditorBrowser,
     awaitPublication,
     check,
-    chooseSplit,
+    clickExample,
+    commitChoice,
+    compositionReady,
+    commitField,
+    openComposition,
+    openSourcePane,
+    queriesQuiet,
+    showCompositionSource,
+    closeEditStyle,
+    openEditStyle,
+    resetStyleField,
+    setStyleField,
+    styleOrigin,
+    styleField,
+    styleReady,
+    styleRefusal,
+    withEditorBrowser,
+    applyStyle,
+    styleRow,
+    dockStyleLabels,
+    downloadCheck,
 } from './editor_browser_driver.mjs';
+import { fieldControl, hook, jsHook, jsHookKey } from './editor_hooks.mjs';
 const [
     worker = 'build-editor-typography-native/litryn_editor_worker',
     browser = 'google-chrome',
@@ -24,27 +41,36 @@ const app = await launchEditor({
     inspectionAssets,
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
-        path.join('tests/fonts/tinos', `Tinos-${face}.ttf`),
+        path.join('dependencies/fonts/tinos', `Tinos-${face}.ttf`),
     ),
 });
 try {
     await withEditorBrowser(browser, async (b) => {
         await b.viewport(1440, 1000);
         await b.navigate(app.url);
-        await chooseSplit(b);
+        await openSourcePane(b);
         const ready = () =>
             b.evaluate(
-                `(()=>{const p=document.querySelector("iframe")?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)};})()`,
             );
         await b.wait(ready);
         // Native settings values belong to one revision; edit only after the panel
-        // shows the current one (its query briefly disables the controls).
-        const current = () =>
-            b.wait(() =>
+        // shows the current one (its query briefly disables the controls). History leaves the
+        // caret in Source, whose paragraph Properties then shows: Document Settings shows the
+        // section again.
+        const current = async () => {
+            if (
+                !(await b.evaluate(
+                    `(()=>{const e=document.querySelector(${jsHook('composition.form')});return !!e&&e.getBoundingClientRect().height>0})()`,
+                ))
+            )
+                await openComposition(b);
+            await b.wait(() =>
                 b.evaluate(
-                    `document.querySelector('#typography-panel').dataset.revision===${JSON.stringify(`${app.snapshot().document}:${app.snapshot().revision}`)}`,
+                    `document.querySelector(${jsHook('composition.form')}).dataset.revision===${JSON.stringify(`${app.snapshot().document}:${app.snapshot().revision}`)}`,
                 ),
             );
+        };
         const click = async (selector) => {
             await b.reveal(selector);
             await b.wait(() =>
@@ -54,7 +80,7 @@ try {
             );
             await b.clickElement(selector);
         };
-        await click('[data-command=examples]');
+        await click(hook('file.examples'));
         await b.screenshot(
             `/tmp/litryn-typography-${b.firefox ? 'firefox' : 'chrome'}-examples.png`,
         );
@@ -73,21 +99,14 @@ try {
         );
         check(app.snapshot().steps === 0, 'Opening example resets history normally');
         check(app.snapshot().usage.spaces === 0, 'Start has zero adjusted spaces');
-        await click('[aria-controls=typography-panel]');
+        await openComposition(b);
         await current();
         await b.wait(() =>
-            b.evaluate('!document.querySelector("#composition-alignment").disabled'),
-        );
-        // Score-only requires Justify; the refusal precedes any source change.
-        await b.evaluate('document.querySelector("#composition-objective").value="1"');
-        await commitChoice(b, '#composition-objective');
-        await b.wait(() =>
             b.evaluate(
-                'document.querySelector("#setting-error-objective").textContent.includes("requires Justify")',
+                `!document.querySelector(${JSON.stringify(fieldControl('typography.alignment'))}).disabled`,
             ),
         );
-        check(app.snapshot().source === original, 'Unsupported combination does not change source');
-        await click('[data-command=typography-source]');
+        await showCompositionSource(b);
         await b.wait(() =>
             b.evaluate(
                 // The first setting the document declares: defaults are not restated in source.
@@ -98,9 +117,11 @@ try {
             app.snapshot().source === original && app.snapshot().steps === 0,
             'Source reveal uses native projection without history',
         );
-        await b.evaluate('document.querySelector("#composition-objective").value="2"');
-        await b.evaluate('document.querySelector("#composition-alignment").value="1"');
-        await commitChoice(b, '#composition-alignment');
+        await compositionReady(b, fieldControl('typography.alignment'));
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(fieldControl('typography.alignment'))}).value="1"`,
+        );
+        await commitChoice(b, fieldControl('typography.alignment'));
         await b.wait(() => app.snapshot().steps === 1 && app.snapshot().preview === 'current');
         await b.wait(ready);
         check(app.snapshot().usage.spaces > 0, 'Native justification has a real effect');
@@ -109,36 +130,50 @@ try {
             Buffer.from(justified, 'base64').toString() ===
                 Buffer.from(original, 'base64')
                     .toString()
-                    .replace('\\style(basic, ', '\\style(basic, align: justify, '),
+                    .replace('\\document(', '\\document(align: justify, '),
             'Settings changes only the intended value',
         );
         await b.wait(() =>
             b.evaluate(
-                'document.querySelector("#typography-state").textContent.includes("justify")',
+                `document.querySelector(${JSON.stringify(fieldControl('typography.alignment'))}).value==="1"`,
             ),
         );
         await b.screenshot(`/tmp/litryn-typography-${b.firefox ? 'firefox' : 'chrome'}-panel.png`);
         const witness = { ...app.snapshot().usage };
-        await click('[data-command=undo]');
+        await click(hook('edit.undo'));
         await b.wait(
             () => app.snapshot().source === original && app.snapshot().preview === 'current',
         );
-        await click('[data-command=redo]');
+        await click(hook('edit.redo'));
         await b.wait(
             () => app.snapshot().source === justified && app.snapshot().preview === 'current',
         );
         await b.wait(ready);
         await current();
-        await b.wait(() => b.evaluate('!document.querySelector("#word-spacing-max").disabled'));
-        await b.evaluate('document.querySelector("#word-spacing-max").value="100"');
-        await click('#typography-panel form[data-setting="word-spacing.max"] button');
+        await b.wait(() =>
+            b.evaluate(
+                `!document.querySelector(${JSON.stringify(fieldControl('typography.word-spacing-max'))}).disabled`,
+            ),
+        );
+        await compositionReady(b, fieldControl('typography.word-spacing-max'));
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(fieldControl('typography.word-spacing-max'))}).value="100"`,
+        );
+        await commitField(b, fieldControl('typography.word-spacing-max'));
         await b.wait(() => app.snapshot().steps === 2 && app.snapshot().preview === 'current');
         // Optimized breaking may still shrink spaces; zero capacity means min and max both 100%.
         await b.wait(ready);
         await current();
-        await b.wait(() => b.evaluate('!document.querySelector("#word-spacing-min").disabled'));
-        await b.evaluate('document.querySelector("#word-spacing-min").value="100"');
-        await click('#typography-panel form[data-setting="word-spacing.min"] button');
+        await b.wait(() =>
+            b.evaluate(
+                `!document.querySelector(${JSON.stringify(fieldControl('typography.word-spacing-min'))}).disabled`,
+            ),
+        );
+        await compositionReady(b, fieldControl('typography.word-spacing-min'));
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(fieldControl('typography.word-spacing-min'))}).value="100"`,
+        );
+        await commitField(b, fieldControl('typography.word-spacing-min'));
         await b.wait(() => app.snapshot().steps === 3 && app.snapshot().preview === 'current');
         check(app.snapshot().usage.spaces === 0, 'Zero capacity remains zero effect');
         const zeroWitness = { ...app.snapshot().usage };
@@ -146,9 +181,16 @@ try {
         const zeroSource = app.snapshot().source;
         await b.wait(ready);
         await current();
-        await b.wait(() => b.evaluate('!document.querySelector("#letter-spacing-min").disabled'));
-        await b.evaluate('document.querySelector("#letter-spacing-min").value="-0.4"');
-        await click('#typography-panel form[data-setting="letter-spacing.min"] button');
+        await b.wait(() =>
+            b.evaluate(
+                `!document.querySelector(${JSON.stringify(fieldControl('typography.letter-spacing-min'))}).disabled`,
+            ),
+        );
+        await compositionReady(b, fieldControl('typography.letter-spacing-min'));
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(fieldControl('typography.letter-spacing-min'))}).value="-0.4"`,
+        );
+        await commitField(b, fieldControl('typography.letter-spacing-min'));
         await b.wait(() => app.snapshot().steps === 4 && app.snapshot().preview === 'current');
         const lettered = Buffer.from(app.snapshot().source, 'base64').toString();
         check(
@@ -158,9 +200,11 @@ try {
             'A letter spacing minimum writes only itself',
         );
         await b.wait(() =>
-            b.evaluate('document.querySelector("#letter-spacing-min").value==="-0.4"'),
+            b.evaluate(
+                `document.querySelector(${JSON.stringify(fieldControl('typography.letter-spacing-min'))}).value==="-0.4"`,
+            ),
         );
-        await click('[data-command=undo]');
+        await click(hook('edit.undo'));
         await b.wait(
             () => app.snapshot().source === zeroSource && app.snapshot().preview === 'current',
         );
@@ -170,68 +214,47 @@ try {
             app.snapshot().steps === 4 && app.snapshot().cursor === 3,
             'Undo keeps the undone step for Redo',
         );
-        // Desired word spacing is a field of its own; past the max (here 100%) it is refused at
+        // Desired word spacing is a field of its own; past the max (here 100%) it is refused under
         // the field, and Source is unchanged.
         await b.wait(ready);
         await current();
-        await b.wait(() => b.evaluate('!document.querySelector("#word-spacing-desired").disabled'));
-        check(
-            await b.evaluate('document.querySelector("#word-spacing-desired").value==="100"'),
-            'Desired word spacing reads its value',
-        );
-        // Applied, it writes only itself, one step; Undo restores the bytes. The write itself is
-        // awaited: the source changed and the history's cursor one past where it stood.
-        const desiredFrom = app.snapshot().cursor;
-        await click('#typography-panel form[data-setting="word-spacing.desired"] button');
-        await b.wait(
-            () =>
-                app.snapshot().source !== zeroSource &&
-                app.snapshot().cursor === desiredFrom + 1 &&
-                app.snapshot().preview === 'current',
-        );
-        const desiredSource = Buffer.from(app.snapshot().source, 'base64').toString();
-        check(
-            /word-spacing:\s*\(desired:\s*100%,\s*min:\s*100%,\s*max:\s*100%\)/.test(
-                desiredSource,
-            ) || /word-spacing:\s*\([^)]*desired:\s*100%/.test(desiredSource),
-            'A desired word spacing writes itself',
-        );
-        await click('[data-command=undo]');
-        await b.wait(
-            () => app.snapshot().source === zeroSource && app.snapshot().preview === 'current',
-        );
-        await b.wait(ready);
-        await current();
-        await b.wait(() => b.evaluate('!document.querySelector("#word-spacing-desired").disabled'));
-        await b.evaluate('document.querySelector("#word-spacing-desired").value="101"');
-        await click('#typography-panel form[data-setting="word-spacing.desired"] button');
         await b.wait(() =>
             b.evaluate(
-                '/min ≤ desired ≤ max/.test(document.querySelector(\'[id="setting-error-word-spacing.desired"]\').textContent)',
+                `!document.querySelector(${JSON.stringify(fieldControl('typography.word-spacing-desired'))}).disabled`,
+            ),
+        );
+        check(
+            await b.evaluate(
+                `document.querySelector(${JSON.stringify(fieldControl('typography.word-spacing-desired'))}).value==="100"`,
+            ),
+            'Desired word spacing reads its value',
+        );
+        await compositionReady(b, fieldControl('typography.word-spacing-desired'));
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(fieldControl('typography.word-spacing-desired'))}).value="101"`,
+        );
+        await commitField(b, fieldControl('typography.word-spacing-desired'));
+        await b.wait(() =>
+            b.evaluate(
+                `/min ≤ desired ≤ max/.test(document.querySelector(${jsHookKey('typography.setting-error', 'word-spacing.desired')}).textContent)`,
             ),
         );
         check(app.snapshot().source === zeroSource, 'A desired value past max writes nothing');
-        // Choose editable endpoints from the current native packet, not browser text geometry.
-        await click('#typography-panel [data-command=typography]');
-        await b.wait(ready);
-        const edge = async (position, after) =>
-            b.evaluate(
-                `(async()=>{const f=document.querySelector('iframe'),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)+(${after}?n(at+40):0)!==${position})continue;const x=Number(v.getBigInt64(at+48,true))/4294967296+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/4294967296*(${after}?0.8:0.2),y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592,svg=w.document.querySelector('svg.page'),p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('No native edge');})()`,
-            );
-        await b.drag(await edge(0, false), await edge(10, true));
+        await openComposition(b);
+        await current();
         await b.wait(() =>
             b.evaluate(
-                'document.querySelector("iframe").contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===false',
+                `!document.querySelector(${JSON.stringify(fieldControl('typography.word-spacing-max'))}).disabled`,
             ),
         );
-        await click('[aria-controls=typography-panel]');
-        await current();
-        await b.wait(() => b.evaluate('!document.querySelector("#word-spacing-max").disabled'));
-        await b.evaluate('document.querySelector("#word-spacing-max").value="150"');
-        // The desired step undone is kept for Redo, so wait for this write's own effect.
+        await compositionReady(b, fieldControl('typography.word-spacing-max'));
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(fieldControl('typography.word-spacing-max'))}).value="150"`,
+        );
+        // Undo keeps steps for Redo, so wait for this write's own effect.
         const maxFrom = app.snapshot().cursor,
             maxSource = app.snapshot().source;
-        await click('#typography-panel form[data-setting="word-spacing.max"] button');
+        await commitField(b, fieldControl('typography.word-spacing-max'));
         try {
             await b.wait(
                 () =>
@@ -243,21 +266,28 @@ try {
             console.error({
                 settingsSelection: app.snapshot(),
                 feedback: await b.evaluate(
-                    `({notice:document.querySelector('#notice').textContent,action:document.querySelector('#typography-action-error').textContent,field:document.querySelector('[id=\"setting-error-word-spacing.max\"]').textContent,paragraph:document.querySelector('#paragraph-error').textContent})`,
+                    `({notice:document.querySelector(${jsHook('status.notice')}).textContent,action:document.querySelector(${jsHook('typography.action-error')}).textContent,field:document.querySelector(${jsHookKey('typography.setting-error', 'word-spacing.max')}).textContent,paragraph:document.querySelector(${jsHook('paragraph.error')}).textContent})`,
                 ),
             });
             throw error;
         }
         await b.wait(ready);
+        // Choose editable endpoints from the current native packet, not browser text geometry.
+        await click(hook('properties.toggle'));
+        await b.wait(ready);
+        const edge = async (position, after) =>
+            b.evaluate(
+                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=(await ${snapshotExpression('w')}),bytes=w.litrynFlatPacket(d.native),v=new DataView(bytes.buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at+32)+(${after}?n(at+40):0)!==${position})continue;const x=Number(v.getBigInt64(at+48,true))/4294967296+Number(v.getBigInt64(at+64,true)-v.getBigInt64(at+48,true))/4294967296*(${after}?0.8:0.2),y=Number(v.getBigInt64(at+56,true)+v.getBigInt64(at+72,true))/8589934592,svg=w.document.querySelector('svg.page'),p=new w.DOMPoint(x,y).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('No native edge');})()`,
+            );
+        await b.drag(await edge(0, false), await edge(10, true));
         await b.wait(() =>
             b.evaluate(
-                'document.querySelector("iframe").contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===false',
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===false`,
             ),
         );
         await b.screenshot(
             `/tmp/litryn-typography-${b.firefox ? 'firefox' : 'chrome'}-selection.png`,
         );
-        await click('#typography-panel [data-command=typography]');
         const beforeVisual = app.snapshot().source;
         await b.type('X');
         try {
@@ -269,7 +299,7 @@ try {
         } catch (error) {
             console.error(
                 await b.evaluate(
-                    `({active:document.activeElement?.outerHTML.slice(0,120),frameActive:document.querySelector('iframe').contentDocument.activeElement?.outerHTML.slice(0,160),notice:document.querySelector('#notice').textContent,observation:document.querySelector('iframe').contentWindow.litrynPreview?.observe().input})`,
+                    `({active:document.activeElement?.outerHTML.slice(0,120),frameActive:document.querySelector(${jsHook('preview.frame')}).contentDocument.activeElement?.outerHTML.slice(0,160),notice:document.querySelector(${jsHook('status.notice')}).textContent,observation:document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().input})`,
                 ),
             );
             console.error({
@@ -281,104 +311,114 @@ try {
         }
         check(
             app.snapshot().projection.includes('X begins with'),
-            'Relocated range replaces the logical word once',
+            'A selection on the reflowed page replaces the logical word once',
         );
-        await click('[data-command=undo]');
+        await click(hook('edit.undo'));
         await b.wait(
             () => app.snapshot().source === beforeVisual && app.snapshot().preview === 'current',
         );
         // Edit the same setting as source using the real source Find/selection flow.
-        await click('#source-editor');
+        await click(hook('source.editor'));
         await b.key('Home', ['Control']);
         await b.key('f', ['Control']);
-        await click('[name=search]');
+        await click(hook('search.text'));
         await b.key('a', ['Control']);
         await b.type('align: justify');
-        await click('.source-search summary');
-        await click('[name=replace]');
+        await click(`${hook('search.panel')} summary`);
+        await click(hook('search.replacement'));
         await b.type('align: start');
-        await click('[data-search=all]');
-        await click('[data-search=close]');
+        await click(hook('search.replace-all'));
+        await click(hook('search.close'));
         await b.wait(
             () =>
                 app.snapshot().projection.includes('align: start') &&
                 app.snapshot().preview === 'current',
         );
-        await click('[aria-controls=typography-panel]');
+        await openComposition(b);
         await b.wait(() =>
             b.evaluate(
-                'document.querySelector("#typography-state").textContent.includes("optimized, start")',
+                `document.querySelector(${JSON.stringify(fieldControl('typography.alignment'))}).value==="0"`,
             ),
         );
-        await click('#typography-panel [data-command=typography]');
+        await click(hook('properties.toggle'));
         const exact = app.snapshot().source;
+        const before = new Set(await fs.readdir(b.downloadDir));
         await click(
-            (await b.evaluate('document.querySelector("#download-button").hidden'))
-                ? '#save-button'
-                : '#download-button',
+            (await b.evaluate(`document.querySelector(${jsHook('file.download-source')}).hidden`))
+                ? hook('file.save-source')
+                : hook('file.download-source'),
         );
         await b.wait(() => app.snapshot().exported);
-        let names = [];
-        await b.wait(async () => {
-            names = await fs.readdir(b.downloadDir);
-            const file = names.find((n) => n.endsWith('.litryn'));
-            return (
-                !!file &&
-                !names.some((n) => n.endsWith('.part')) &&
-                (await fs.stat(path.join(b.downloadDir, file))).size ===
-                    Buffer.from(exact, 'base64').length
-            );
-        });
-        const downloaded = path.join(
+        const whole = downloadCheck(
             b.downloadDir,
-            names.find((n) => n.endsWith('.litryn')),
+            before,
+            '.litryn',
+            Buffer.from(exact, 'base64').length,
         );
+        let downloaded;
+        await b.wait(async () => !!(downloaded = await whole()));
         check(
             (await fs.readFile(downloaded)).toString('base64') === exact,
             'Downloaded source is exact',
         );
-        await b.files('#open-file', [downloaded]);
+        await b.files(hook('file.open-input'), [downloaded]);
         await b.wait(() => app.snapshot().document === '3');
         check(app.snapshot().source === exact, 'Reopened source is exact');
         check(
             !app.snapshot().trusted && app.snapshot().steps === 0,
             'Reopen uses normal consent and history lifecycle',
         );
-        if (!app.snapshot().authorized) await click('[data-command=trust]');
-        await b.wait(() => app.snapshot().preview === 'current');
+        if (!app.snapshot().authorized) await click(hook('scripts.trust'));
+        await b.wait(() => app.snapshot().authorized && app.snapshot().preview === 'current');
         await b.wait(ready);
         check(app.snapshot().usage.spaces === 0, 'Reopened Start policy is active');
         // Compare hyphenation off and Auto under Justify with the one optimized line breaking.
-        await click('[aria-controls=typography-panel]');
+        await openComposition(b);
         await b.wait(ready);
         await current();
         await b.wait(() =>
-            b.evaluate('!document.querySelector("#composition-alignment").disabled'),
+            b.evaluate(
+                `!document.querySelector(${JSON.stringify(fieldControl('typography.alignment'))}).disabled`,
+            ),
         );
-        await b.evaluate('document.querySelector("#composition-alignment").value="1"');
-        await commitChoice(b, '#composition-alignment');
+        await compositionReady(b, fieldControl('typography.alignment'));
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(fieldControl('typography.alignment'))}).value="1"`,
+        );
+        await commitChoice(b, fieldControl('typography.alignment'));
         await b.wait(() => app.snapshot().preview === 'current' && app.snapshot().usage.spaces > 0);
         await b.wait(ready);
+        // Hyphenation is on by default: turn it off for the plain lines.
+        const choose = async (value) => {
+            await current();
+            await b.wait(() =>
+                b.evaluate(
+                    `!document.querySelector(${JSON.stringify(fieldControl('typography.hyphenation'))}).disabled`,
+                ),
+            );
+            await compositionReady(b, fieldControl('typography.hyphenation'));
+            const before = app.snapshot().source;
+            await b.evaluate(
+                `document.querySelector(${JSON.stringify(fieldControl('typography.hyphenation'))}).value="${value}"`,
+            );
+            await commitChoice(b, fieldControl('typography.hyphenation'));
+            await b.wait(
+                () => app.snapshot().source !== before && app.snapshot().preview === 'current',
+            );
+            await awaitPublication(b);
+            await b.wait(ready);
+        };
+        await choose('0');
         const lineStarts = () =>
             b.evaluate(
-                `(async()=>{const w=document.querySelector('iframe').contentWindow,d=(await ${snapshotExpression('w')}),v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8,lines=new Map();for(let i=0;i<n(120);i++){const at=base+i*96,line=n(at+16),start=n(at+32);lines.set(line,Math.min(lines.get(line)??Infinity,start));}return [...lines].sort((a,b)=>a[0]-b[0]);})()`,
+                `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=(await ${snapshotExpression('w')}),v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8,lines=new Map();for(let i=0;i<n(120);i++){const at=base+i*96,line=n(at+16),start=n(at+32);lines.set(line,Math.min(lines.get(line)??Infinity,start));}return [...lines].sort((a,b)=>a[0]-b[0]);})()`,
             );
         const plainLines = await lineStarts(),
             plainSource = app.snapshot().source;
         check(app.snapshot().usage.optimized, 'Optimized line breaking is the only composition');
-        // The alignment's revision disables the panel while its values are read: choose only
-        // once the panel shows that revision.
-        await current();
-        await b.wait(() =>
-            b.evaluate('!document.querySelector("#composition-hyphenation").disabled'),
-        );
-        await b.evaluate('document.querySelector("#composition-hyphenation").value="1"');
-        await commitChoice(b, '#composition-hyphenation');
-        await b.wait(
-            () => app.snapshot().source !== plainSource && app.snapshot().preview === 'current',
-        );
-        await awaitPublication(b, app);
-        await b.wait(ready);
+        // Each revision disables the panel while its values are read: choose only once the panel
+        // shows that revision.
+        await choose('1');
         const optimizedSource = app.snapshot().source,
             optimizedWitness = { ...app.snapshot().usage },
             optimizedLines = await lineStarts();
@@ -386,7 +426,7 @@ try {
             Buffer.from(optimizedSource, 'base64').toString() ===
                 Buffer.from(plainSource, 'base64')
                     .toString()
-                    .replace('\\style(basic, ', '\\style(basic, hyphenate: true, '),
+                    .replace('hyphenate: false', 'hyphenate: true'),
             'Hyphenation command preserves unrelated bytes',
         );
         check(optimizedWitness.automaticBreaks > 0, 'Automatic hyphenation selected real marks');
@@ -401,20 +441,20 @@ try {
         await b.screenshot(
             `/tmp/litryn-typography-${b.firefox ? 'firefox' : 'chrome'}-optimized.png`,
         );
-        await click('[data-command=undo]');
+        await click(hook('edit.undo'));
         await b.wait(
             () => app.snapshot().source === plainSource && app.snapshot().preview === 'current',
         );
-        await click('[data-command=redo]');
+        await click(hook('edit.redo'));
         await b.wait(
             () => app.snapshot().source === optimizedSource && app.snapshot().preview === 'current',
         );
         await b.wait(ready);
-        await click('#typography-panel [data-command=typography]');
+        await click(hook('properties.toggle'));
         await b.drag(await edge(0, false), await edge(10, true));
         await b.wait(() =>
             b.evaluate(
-                'document.querySelector("iframe").contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===false',
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection?.collapsed===false`,
             ),
         );
         await b.type('X');
@@ -423,36 +463,31 @@ try {
                 app.snapshot().projection.includes('X begins with') &&
                 app.snapshot().preview === 'current',
         );
-        await click('[data-command=undo]');
+        await click(hook('edit.undo'));
         await b.wait(
             () => app.snapshot().source === optimizedSource && app.snapshot().preview === 'current',
         );
         // Chrome may reuse the download filename; remove only this test's first artifact.
         await fs.unlink(downloaded);
-        // A completed file transfer precedes the application's save acknowledgement.
-        // Hold that real response to exercise refusal before a second explicit Open.
+        // A completed file transfer precedes the application's save acknowledgement. Hold that
+        // real response: an Open made meanwhile waits for it and is sent after it.
         await b.evaluate(
-            `(()=>{const original=window.fetch.bind(window);window.__saveMarkHeld=false;window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0])==='command'&&JSON.parse(args[1].body).kind==='mark'){window.fetch=original;window.__saveMarkHeld=true;await new Promise(resolve=>window.__releaseSaveMark=resolve);}return response;};})()`,
+            `(()=>{const original=window.fetch.bind(window);window.__saveMarkHeld=false;window.__saveMarkReleased=false;window.__opens=[];window.fetch=async(...args)=>{if(String(args[0])==='open')window.__opens.push(window.__saveMarkReleased?'after':'during');const response=await original(...args);if(String(args[0])==='command'&&JSON.parse(args[1].body).kind==='mark'&&!window.__saveMarkHeld){window.__saveMarkHeld=true;await new Promise(resolve=>window.__releaseSaveMark=()=>{window.__saveMarkReleased=true;resolve();});}return response;};})()`,
         );
         const previousDownloads = new Set(await fs.readdir(b.downloadDir));
         await click(
-            (await b.evaluate('document.querySelector("#download-button").hidden'))
-                ? '#save-button'
-                : '#download-button',
+            (await b.evaluate(`document.querySelector(${jsHook('file.download-source')}).hidden`))
+                ? hook('file.save-source')
+                : hook('file.download-source'),
+        );
+        const optimizedWhole = downloadCheck(
+            b.downloadDir,
+            previousDownloads,
+            '.litryn',
+            Buffer.from(optimizedSource, 'base64').length,
         );
         let optimizedFile;
-        await b.wait(async () => {
-            optimizedFile = (await fs.readdir(b.downloadDir)).find(
-                (n) => n.endsWith('.litryn') && !previousDownloads.has(n),
-            );
-            return (
-                !!optimizedFile &&
-                !(await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.part')) &&
-                (await fs.stat(path.join(b.downloadDir, optimizedFile))).size ===
-                    Buffer.from(optimizedSource, 'base64').length
-            );
-        });
-        optimizedFile = path.join(b.downloadDir, optimizedFile);
+        await b.wait(async () => !!(optimizedFile = await optimizedWhole()));
         check(
             (await fs.readFile(optimizedFile)).toString('base64') === optimizedSource,
             'Optimized download has exact source',
@@ -460,26 +495,18 @@ try {
         await b.wait(() => b.evaluate('window.__saveMarkHeld'));
         const pendingSaveSource = app.snapshot().source,
             pendingSaveHistory = app.snapshot().steps;
-        await b.files('#open-file', [optimizedFile]);
-        await b.wait(() =>
-            b.evaluate(
-                'document.querySelector("#notice").textContent.includes("Finish pending input before changing documents")',
-            ),
-        );
+        // Open while the save is acknowledged: it waits for the save and is served after it
+        // (EDITOR_APP "Protocol"), neither refusing nor changing anything meanwhile.
+        await b.files(hook('file.open-input'), [optimizedFile]);
+        await new Promise((resolve) => setTimeout(resolve, 500));
         check(
             app.snapshot().document === '3' &&
                 app.snapshot().source === pendingSaveSource &&
-                app.snapshot().steps === pendingSaveHistory,
-            'Busy Open refuses without source/history mutation',
+                app.snapshot().steps === pendingSaveHistory &&
+                (await b.evaluate('window.__opens.length')) === 0,
+            'An Open made during a save waits without source/history mutation',
         );
         await b.evaluate('window.__releaseSaveMark()');
-        await b.wait(() => app.snapshot().exported);
-        await b.wait(() =>
-            b.evaluate(
-                'document.querySelector("#save-state").textContent.includes("Exported copy")',
-            ),
-        );
-        await b.files('#open-file', [optimizedFile]);
         try {
             await b.wait(() => app.snapshot().document === '4');
         } catch (error) {
@@ -492,7 +519,7 @@ try {
                     preview: s.preview,
                     cursor: s.cursor,
                     ui: await b.evaluate(
-                        `({busy:document.querySelector('#document-pane').getAttribute('aria-busy'),notice:document.querySelector('#notice')?.textContent,diagnostics:document.querySelector('#diagnostics')?.textContent.slice(0,8000),identity:document.querySelector('iframe').contentWindow.litrynPreview?.identity})`,
+                        `({busy:document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy'),notice:document.querySelector(${jsHook('status.notice')})?.textContent,diagnostics:document.querySelector(${jsHook('problems.diagnostics')})?.textContent.slice(0,8000),identity:document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.identity})`,
                     ),
                 }),
             );
@@ -505,107 +532,91 @@ try {
             app.snapshot().source === optimizedSource && !app.snapshot().trusted,
             'Optimized reopen retains exact untrusted source',
         );
-        if (!app.snapshot().authorized) await click('[data-command=trust]');
-        await b.wait(() => app.snapshot().preview === 'current');
+        check(
+            (await b.evaluate('JSON.stringify(window.__opens)')) === '["after"]',
+            'The Open is sent once, after the save it waited for',
+        );
+        if (!app.snapshot().authorized) await click(hook('scripts.trust'));
+        await b.wait(() => app.snapshot().authorized && app.snapshot().preview === 'current');
         await b.wait(ready);
-        await awaitPublication(b, app);
+        await awaitPublication(b);
         check(
             app.snapshot().usage.optimized &&
                 JSON.stringify(await lineStarts()) === JSON.stringify(optimizedLines),
             'Reopened optimized document selects identical native boundaries',
         );
         // Certified fitting now admits this original Book control inside its budget.
-        await click('[aria-controls=typography-panel]');
+        await openComposition(b);
         await b.wait(() =>
-            b.evaluate('!document.querySelector("#composition-alignment").disabled'),
+            b.evaluate(
+                `!document.querySelector(${JSON.stringify(fieldControl('typography.alignment'))}).disabled`,
+            ),
         );
-        await click('#typography-panel details:last-of-type summary');
         const beforeBook = app.snapshot();
-        await click('[data-composition-preset="1"]');
+        await click(hook('composition.starting-sets'));
+        await click(hook('typography.preset-book'));
         await b.wait(
             () =>
                 app.snapshot().revision !== beforeBook.revision &&
                 app.snapshot().preview === 'current',
         );
         await b.wait(ready);
-        await awaitPublication(b, app);
+        await awaitPublication(b);
         check(
             app.snapshot().usage.automaticBreaks > 0 &&
                 app.snapshot().usage.optical > 0 &&
                 app.snapshot().cursor === beforeBook.cursor + 1,
             'Original Book preset now prepares with real effects',
         );
-        await click('#typography-panel [data-command=typography]');
-        // The frozen 100-prose case is now a positive capacity journey. Keep the
-        // unchanged formatting-leaf stress body as an independent real limit control.
-        const limitSource = fixtures(1)
+        await click(hook('properties.toggle'));
+        // The frozen 100-prose case is a positive capacity journey, and so is the unchanged
+        // formatting-leaf stress body.
+        const stressSource = fixtures(1)
             .find((row) => row.name === 'formatting-leaves')
             .source.replace('hyphenate:true', 'hyphenate:false');
-        const limitFile = path.join(b.downloadDir, 'work-limit-control.litryn');
-        await fs.writeFile(limitFile, limitSource);
-        const limitDocument = app.snapshot().document;
-        await b.files('#open-file', [limitFile]);
-        await b.wait(() => app.snapshot().document !== limitDocument);
-        if (!app.snapshot().authorized) await click('[data-command=trust]');
-        await b.wait(() => app.snapshot().preview === 'current');
+        const stressFile = path.join(b.downloadDir, 'stress-control.litryn');
+        await fs.writeFile(stressFile, stressSource);
+        const stressDocument = app.snapshot().document;
+        await b.files(hook('file.open-input'), [stressFile]);
+        await b.wait(() => app.snapshot().document !== stressDocument);
+        if (!app.snapshot().authorized) await click(hook('scripts.trust'));
+        await b.wait(() => app.snapshot().authorized && app.snapshot().preview === 'current');
         await b.wait(ready);
-        await click('[aria-controls=typography-panel]');
+        await openComposition(b);
         await b.wait(() =>
-            b.evaluate('!document.querySelector("#composition-alignment").disabled'),
+            b.evaluate(
+                `!document.querySelector(${JSON.stringify(fieldControl('typography.alignment'))}).disabled`,
+            ),
         );
-        if (
-            !(await b.evaluate(
-                'document.querySelector("#typography-panel details:last-of-type").open',
-            ))
-        )
-            await click('#typography-panel details:last-of-type summary');
-        const beforeLimit = app.snapshot();
-        await click('[data-composition-preset="1"]');
-        // One composition: a work-limited result is a refusal, not a current publication. It runs
-        // its whole allowance before it refuses, which can outlast the usual wait on a loaded
-        // machine (gate s164 timed out here once in Chrome), so it is given 30 s.
+        const beforeStress = app.snapshot();
+        await click(hook('composition.starting-sets'));
+        await click(hook('typography.preset-book'));
+        // One composition: lines beyond the spacing ranges are set and marked, never refused,
+        // so the preset publishes. The stress body can outlast the usual wait on a loaded machine,
+        // so it is given 30 s.
         try {
             await b.wait(
                 () =>
-                    app.snapshot().revision !== beforeLimit.revision &&
-                    app.snapshot().preview === 'outdated' &&
-                    app.snapshot().usage.exhausted === 4,
+                    app.snapshot().revision !== beforeStress.revision &&
+                    app.snapshot().preview === 'current',
                 1200,
             );
         } catch (error) {
             const now = app.snapshot();
-            error.message += ` (work-limit control: revision ${beforeLimit.revision} -> ${now.revision}, preview ${now.preview}, exhausted ${now.usage?.exhausted}, render status ${now.renderStatus})`;
+            error.message += ` (stress control: revision ${beforeStress.revision} -> ${now.revision}, preview ${now.preview}, render status ${now.renderStatus})`;
             throw error;
         }
-        const limited = app.snapshot();
-        check(limited.cursor === beforeLimit.cursor + 1, 'Work-limited preset commits once');
-        await click('#typography-panel [data-command=typography]');
-        await b.evaluate(
-            `(()=>{window.__retryCompleted=false;const original=window.fetch;window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0])==='render'){await response.clone().json();window.__retryCompleted=true;window.fetch=original;}return response;};})()`,
-        );
-        await click('[data-command=render]');
-        await b.wait(() => b.evaluate('window.__retryCompleted===true'));
-        await b.wait(() =>
-            b.evaluate(
-                'document.querySelector("#document-pane").getAttribute("aria-busy")==="false"&&!document.querySelector("[data-command=undo]").disabled',
-            ),
-        );
-        check(
-            app.snapshot().source === limited.source &&
-                app.snapshot().revision === limited.revision &&
-                app.snapshot().steps === limited.steps &&
-                app.snapshot().usage.exhausted === 4,
-            'Retry preserves exact committed preset and history',
-        );
-        await click('[data-command=undo]');
+        check(app.snapshot().cursor === beforeStress.cursor + 1, 'The stress preset commits once');
+        await click(hook('properties.toggle'));
+        await click(hook('edit.undo'));
         await b.wait(
             () =>
-                app.snapshot().source === beforeLimit.source &&
+                app.snapshot().source === beforeStress.source &&
                 app.snapshot().preview === 'current',
         );
         await b.wait(ready);
 
-        // The Native headings walkthrough: its `for:` styles have no names, so Styles lists
+        // The Headings walkthrough: its `for:` styles have no names, so Styles lists
         // them by what they style, and editing one restyles level 2 alone.
         {
             const headings = await fs.readFile('examples/headings.litryn', 'utf8');
@@ -626,67 +637,117 @@ try {
                 await b.key('Tab');
             };
             await b.evaluate('window.confirm=()=>true');
-            await click('[data-command=examples]');
-            await clickExample(b, 'Native headings');
+            await click(hook('file.examples'));
+            await clickExample(b, 'Headings');
             await b.wait(() => text() === headings && app.snapshot().preview === 'current');
             await b.wait(ready);
-            await click('#styles-open');
-            const labels = JSON.stringify(['for \\heading', 'for \\heading(level: 2)', 'aside']);
-            await b.wait(() =>
-                b.evaluate(
-                    `JSON.stringify([...document.querySelectorAll('#style-list button')].map((e)=>e.textContent))===${JSON.stringify(labels)}`,
-                ),
-            );
+            const labels = ['No style', 'for \\heading', 'for \\heading(level: 2)', 'aside'];
+            await styleRow(b, 'aside');
             check(
-                !(await b.evaluate(
-                    `[...document.querySelector('#publishing-style').options].some((o)=>o.value.includes('#'))`,
-                )),
+                JSON.stringify(await dockStyleLabels(b)) === JSON.stringify(labels),
+                'The Styles dock lists the styles by what they style',
+            );
+            await b.clickElement(await styleRow(b, '#1'));
+            await b.key('F10', ['Shift']);
+            check(
+                await b.evaluate(`document.querySelector(${jsHook('style.apply-story')}).disabled`),
                 'A story is offered named styles only',
             );
-            await choose('#publishing-declaration', '#1');
-            await choose('#publishing-declaration-field', 'font-size');
-            await click('#publishing-declaration-length');
-            await b.key('a', ['Control']);
-            await b.type('20');
-            await click('#publishing-declaration-apply');
+            await b.key('Escape');
+            // Edit Style lists the unnamed styles by what they style, and shows one by its key.
+            await openEditStyle(b, '#1');
+            await setStyleField(b, 'font-size', '20pt');
             await b.wait(
                 () =>
-                    text() === headings.replace('font-size: 16pt', 'font-size: 5in / 18') &&
+                    text() === headings.replace('font-size: 16pt', 'font-size: 20pt') &&
                     app.snapshot().preview === 'current',
             );
             await b.wait(ready);
-            // An OpenType property is typed as its spelling (LANGUAGE_12 §6); a word it does not
+            // An OpenType property is typed as its spelling (LANGUAGE §6); a word it does not
             // take changes nothing.
-            await choose('#publishing-declaration-field', 'figures');
-            await click('#publishing-declaration-text');
-            await b.key('a', ['Control']);
-            await b.type('tall');
-            await click('#publishing-declaration-apply');
-            await b.wait(() =>
-                b.evaluate(
-                    `document.querySelector('#publishing-action-error').textContent.length>0`,
-                ),
-            );
-            check(text() === headings.replace('font-size: 16pt', 'font-size: 5in / 18'), 'Refused');
-            await click('#publishing-declaration-text');
-            await b.key('a', ['Control']);
-            await b.type('lining');
-            await click('#publishing-declaration-apply');
+            await openEditStyle(b, '#1');
+            await setStyleField(b, 'figures', 'tall');
+            await b.wait(async () => (await styleRefusal(b)).length > 0);
+            check(text() === headings.replace('font-size: 16pt', 'font-size: 20pt'), 'Refused');
+            await setStyleField(b, 'figures', 'lining');
             await b.wait(
                 () => /figures: ?lining/.test(text()) && app.snapshot().preview === 'current',
             );
             await b.wait(ready);
-            await click('#styles-close');
-            await click('[data-command=undo]');
+            // `caps: all` sets letters as capitals (LANGUAGE §6), written as its spelling.
+            await openEditStyle(b, '#1');
+            await setStyleField(b, 'caps', 'all');
+            await b.wait(() => /caps: ?all/.test(text()) && app.snapshot().preview === 'current');
+            await b.wait(ready);
+            // `features` lists the other OpenType tags (LANGUAGE §6) as its spelling; a tag
+            // another property sets is refused before any edit.
+            const capped = text();
+            await openEditStyle(b, '#1');
+            await setStyleField(b, 'features', '["liga"]');
+            await b.wait(async () => (await styleRefusal(b)).length > 0);
+            check(text() === capped, 'A tag ligatures sets is refused');
+            await setStyleField(b, 'features', '["zero", "-calt"]');
             await b.wait(
                 () =>
-                    text() === headings.replace('font-size: 16pt', 'font-size: 5in / 18') &&
+                    /features: ?\["zero", "-calt"\]/.test(text()) &&
                     app.snapshot().preview === 'current',
             );
             await b.wait(ready);
-            await click('#styles-open');
-            await click('#styles-close');
-            await click('[data-command=undo]');
+            // The Kerning field takes `optical` (LANGUAGE §6: spacing from the outlines).
+            await openEditStyle(b, '#1');
+            await setStyleField(b, 'kerning', 'optical');
+            await b.wait(
+                () => /kerning: ?optical/.test(text()) && app.snapshot().preview === 'current',
+            );
+            await b.wait(ready);
+            // Italic's Toggle writes `italic: toggle` (LANGUAGE §6), one Undo step.
+            await openEditStyle(b, '#1');
+            await setStyleField(b, 'italic', 'toggle');
+            await b.wait(
+                () => /italic: ?toggle/.test(text()) && app.snapshot().preview === 'current',
+            );
+            await b.wait(ready);
+            await closeEditStyle(b);
+            await click(hook('edit.undo'));
+            await b.wait(
+                () =>
+                    !/italic: ?toggle/.test(text()) &&
+                    /kerning: ?optical/.test(text()) &&
+                    app.snapshot().preview === 'current',
+            );
+            await b.wait(ready);
+            await click(hook('edit.undo'));
+            await b.wait(
+                () =>
+                    !/kerning: ?optical/.test(text()) &&
+                    /features: ?\[/.test(text()) &&
+                    app.snapshot().preview === 'current',
+            );
+            await b.wait(ready);
+            await click(hook('edit.undo'));
+            await b.wait(
+                () =>
+                    !/features: ?\[/.test(text()) &&
+                    /caps: ?all/.test(text()) &&
+                    app.snapshot().preview === 'current',
+            );
+            await b.wait(ready);
+            await click(hook('edit.undo'));
+            await b.wait(
+                () =>
+                    !/caps: ?all/.test(text()) &&
+                    /figures: ?lining/.test(text()) &&
+                    app.snapshot().preview === 'current',
+            );
+            await b.wait(ready);
+            await click(hook('edit.undo'));
+            await b.wait(
+                () =>
+                    text() === headings.replace('font-size: 16pt', 'font-size: 20pt') &&
+                    app.snapshot().preview === 'current',
+            );
+            await b.wait(ready);
+            await click(hook('edit.undo'));
             await b.wait(() => text() === headings && app.snapshot().preview === 'current');
             await b.wait(ready);
             // A heading's own style: caret in the level-1 header, then Apply to heading.
@@ -694,26 +755,21 @@ try {
             await b.evaluate(
                 `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.dispatch({selection:{anchor:${header}}});v.focus();})()`,
             );
-            await click('#styles-open');
-            await choose('#publishing-style', 'aside');
-            await click('#publishing-style-element');
+            await applyStyle(b, 'aside', 'element');
             await b.wait(
                 () =>
                     text() ===
-                        headings.replace(
-                            '\\heading(intro, level: 1)',
-                            '\\heading(intro, level: 1, style: aside)',
-                        ) && app.snapshot().preview === 'current',
+                        headings.replace('\\heading(intro)', '\\heading(intro, style: aside)') &&
+                    app.snapshot().preview === 'current',
             );
             await b.wait(ready);
-            await click('#styles-close');
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(() => text() === headings && app.snapshot().preview === 'current');
             await b.wait(ready);
 
             // The Styles walkthrough: a list's own style, chosen at the caret in its header.
             const styled = await fs.readFile('examples/styles.litryn', 'utf8');
-            await click('[data-command=examples]');
+            await click(hook('file.examples'));
             await clickExample(b, 'Styles');
             await b.wait(() => text() === styled && app.snapshot().preview === 'current');
             await b.wait(ready);
@@ -721,9 +777,7 @@ try {
             await b.evaluate(
                 `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.dispatch({selection:{anchor:${listHeader}}});v.focus();})()`,
             );
-            await click('#styles-open');
-            await choose('#publishing-style', 'quiet');
-            await click('#publishing-style-element');
+            await applyStyle(b, 'quiet', 'element');
             await b.wait(
                 () =>
                     text() ===
@@ -733,47 +787,46 @@ try {
                         ) && app.snapshot().preview === 'current',
             );
             await b.wait(ready);
-            await click('#styles-close');
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(() => text() === styled && app.snapshot().preview === 'current');
             await b.wait(ready);
 
             // An object's own style from the inspector: the note frame shows its style, None
-            // removes it from its call, Undo restores it, and Edit style opens its declaration.
-            await click('#publishing-frame-tool');
-            const noteFrame = `document.querySelector('#native-frame').contentDocument.querySelector('[data-publishing-object="note"]')`;
+            // removes it from its call, Undo restores it, and Edit Style shows that style.
+            await click(hook('tool.select'));
+            const noteFrame = `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object="note"]')`;
             await b.wait(() => b.evaluate(`!!${noteFrame}`));
             await queriesQuiet(b);
             const note = await b.evaluate(
-                `(()=>{const f=document.querySelector('#native-frame'),g=${noteFrame};g.scrollIntoView({block:'center',inline:'center'});const r=g.getBoundingClientRect(),o=f.getBoundingClientRect();return{x:o.x+r.x+r.width/2,y:o.y+r.y+r.height/2};})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=${noteFrame};g.scrollIntoView({block:'center',inline:'center'});const r=g.getBoundingClientRect(),o=f.getBoundingClientRect();return{x:o.x+r.x+r.width/2,y:o.y+r.y+r.height/2};})()`,
             );
             await b.click(note.x, note.y);
             await b.wait(() =>
                 b.evaluate(
-                    `!document.querySelector('#object-actions').hidden&&document.querySelector('#object-style').value==='boxed'`,
+                    `!document.querySelector(${jsHook('object.actions')}).hidden&&document.querySelector(${jsHook('object-style.choice')}).value==='boxed'`,
                 ),
             );
-            await choose('#object-style', '');
-            await click('#object-style-apply');
+            await choose(hook('object-style.choice'), '');
+            await click(hook('object-style.apply'));
             await b.wait(
                 () =>
                     text() === styled.replace(', style: boxed){A frame', '){A frame') &&
                     app.snapshot().preview === 'current',
             );
             await b.wait(ready);
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(() => text() === styled && app.snapshot().preview === 'current');
             await b.wait(ready);
-            // A value the frame takes from its style (Styles step 7, protocol 126): the
+            // A value the frame takes from its style (Styles step 7): the
             // inspector says so, and a stroke width written there is the style's line with that
             // width on the frame alone.
             await b.wait(() =>
                 b.evaluate(
-                    `/From its style: fill, stroke, corner/.test(document.querySelector('#publishing-frame-styled').textContent)`,
+                    `/From its style: fill, stroke, corner/.test(document.querySelector(${jsHook('frame.styled')}).textContent)`,
                 ),
             );
             await b.evaluate(
-                `(()=>{const e=document.querySelector('#publishing-frame-stroke-width');e.value='2';e.dispatchEvent(new Event('change'))})()`,
+                `(()=>{const e=document.querySelector(${jsHook('frame.stroke-width')});e.value='2';e.dispatchEvent(new Event('change'))})()`,
             );
             await b.wait(
                 () =>
@@ -784,31 +837,29 @@ try {
                         ) && app.snapshot().preview === 'current',
             );
             await b.wait(ready);
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(() => text() === styled && app.snapshot().preview === 'current');
             await b.wait(ready);
-            await choose('#object-style', 'boxed');
-            await click('#object-style-edit');
-            await b.wait(() =>
-                b.evaluate(`document.querySelector('#publishing-declaration').value==='boxed'`),
-            );
-            await click('#styles-close');
+            await choose(hook('object-style.choice'), 'boxed');
+            await click(hook('object-style.edit'));
+            await styleReady(b, 'boxed');
+            await closeEditStyle(b);
 
             // Wrap options through an object style: the small square takes its wrap from
             // style: clear, which its Wrap shows; None under Object style takes the wrap away
             // with the style, one Undo step.
             const square = await b.evaluate(
-                `(()=>{const f=document.querySelector('#native-frame'),o=[...f.contentDocument.querySelectorAll('[data-publishing-object] rect')].find(r=>Math.abs(Number(r.getAttribute('x'))-4.6)<0.01&&Math.abs(Number(r.getAttribute('y'))-2.15)<0.01);if(!o)return null;o.scrollIntoView({block:'center'});const a=f.getBoundingClientRect(),r=o.getBoundingClientRect();return{x:a.x+r.x+r.width/2,y:a.y+r.y+r.height/2};})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=[...f.contentDocument.querySelectorAll('[data-publishing-object] rect')].find(r=>Math.abs(Number(r.getAttribute('x'))-4.6)<0.01&&Math.abs(Number(r.getAttribute('y'))-2.15)<0.01);if(!o)return null;o.scrollIntoView({block:'center'});const a=f.getBoundingClientRect(),r=o.getBoundingClientRect();return{x:a.x+r.x+r.width/2,y:a.y+r.y+r.height/2};})()`,
             );
             if (!square) throw new Error('the styled square has no handle');
             await b.click(square.x, square.y);
             await b.wait(() =>
                 b.evaluate(
-                    `!document.querySelector('#object-actions').hidden&&document.querySelector('#object-style').value==='clear'&&document.querySelector('#publishing-graphic-wrap').value==='bounds'`,
+                    `!document.querySelector(${jsHook('object.actions')}).hidden&&document.querySelector(${jsHook('object-style.choice')}).value==='clear'&&document.querySelector(${jsHook('graphic.wrap')}).value==='bounds'`,
                 ),
             );
-            await choose('#object-style', '');
-            await click('#object-style-apply');
+            await choose(hook('object-style.choice'), '');
+            await click(hook('object-style.apply'));
             await b.wait(
                 () =>
                     text() ===
@@ -816,24 +867,130 @@ try {
                     app.snapshot().preview === 'current',
             );
             await b.wait(ready);
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
+            await b.wait(() => text() === styled && app.snapshot().preview === 'current');
+            await b.wait(ready);
+
+            // What a style applies (Styles step 11, LANGUAGE §6): accent's colour and fill each
+            // apply somewhere, so nothing is warned; with the rectangle filled on its own, accent's
+            // fill applies nowhere (warning 4047 at it); a span naming boxed takes none of it
+            // (problem 3280 at the name). Each edit is typed over a selection in Source, and Undo
+            // takes it back a word at a time (EDITOR_APP "Typing and Undo"), to the exact bytes.
+            const edited = async (within, from, to, code, words) => {
+                const at = styled.indexOf(within) + within.indexOf(from);
+                const changed = styled.slice(0, at) + to + styled.slice(at + from.length);
+                await b.evaluate(
+                    `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.dispatch({selection:{anchor:${at},head:${at + from.length}}});v.focus();})()`,
+                );
+                await b.type(to);
+                // A warning leaves the pages current; problem 3280 refuses them.
+                const warned = code === 4047;
+                await b.wait(
+                    () =>
+                        text() === changed &&
+                        (!warned || app.snapshot().preview === 'current') &&
+                        app
+                            .snapshot()
+                            .problems.some(
+                                (p) =>
+                                    p.code === code &&
+                                    changed.slice(p.from, p.from + 4) ===
+                                        (code === 4047 ? 'fill' : 'boxe'),
+                            ),
+                );
+                if (warned) await b.wait(ready);
+                let undos = 0;
+                while (text() !== styled && undos <= words) {
+                    const before = app.snapshot().revision;
+                    await click(hook('edit.undo'));
+                    await b.wait(() => app.snapshot().revision !== before);
+                    undos++;
+                }
+                check(
+                    undos === words,
+                    `${undos} Undo steps for the ${words} typed words of ${JSON.stringify(to)}`,
+                );
+                await b.wait(
+                    () =>
+                        text() === styled &&
+                        app.snapshot().preview === 'current' &&
+                        !app.snapshot().problems.some((p) => p.code === 4047 || p.code === 3280),
+                );
+                await b.wait(ready);
+            };
+            // Over "style: accent": "fill: (", "r: ", "250, ", "g: ", "230, ", "b: ", "200)".
+            await edited(
+                'height: 1in, style: accent)',
+                'style: accent',
+                'fill: (r: 250, g: 230, b: 200)',
+                4047,
+                7,
+            );
+            await edited('\\format(accent)', 'accent', 'boxed', 3280, 1);
+
+            // The document's style (Styles step 12, LANGUAGE §6): Edit Style lists it first, as
+            // Document, with no paragraph box; a field writes `\\document`'s own option and its
+            // mark's Reset removes it, one Undo step each.
+            await openEditStyle(b, '#document');
+            check(
+                await b.evaluate(
+                    `(()=>{const o=document.querySelector(${JSON.stringify(fieldControl('edit-style.style'))}).options[0];return o.value==='#document'&&o.textContent==='Document'})()`,
+                ),
+                'Edit Style lists the document style first, as Document',
+            );
+            check(
+                await b.evaluate(
+                    `document.querySelector(${jsHookKey('edit-style.section', 'Paragraph box')}).hidden`,
+                ),
+                'Document has no paragraph box',
+            );
+            check(
+                (await b.evaluate(
+                    `document.querySelector(${JSON.stringify(styleField('font-size'))}).value`,
+                )) === '11pt' && (await styleOrigin(b, 'font-size')) === 'Written on this style',
+                'Document reads the font size \\document writes',
+            );
+            const before = app.snapshot().cursor;
+            await setStyleField(b, 'font-size', '12pt');
+            const larger = styled.replace(
+                '\\document(font-size: 11pt',
+                '\\document(font-size: 12pt',
+            );
+            await b.wait(() => text() === larger && app.snapshot().preview === 'current');
+            await b.wait(ready);
+            check(app.snapshot().cursor === before + 1, 'one Undo step');
+            await styleReady(b, '#document');
+            await resetStyleField(b, 'font-size');
+            const reset = styled.replace('\\document(font-size: 11pt, ', '\\document(');
+            await b.wait(() => text() === reset && app.snapshot().preview === 'current');
+            await b.wait(ready);
+            await closeEditStyle(b);
+            await click(hook('edit.undo'));
+            await click(hook('edit.undo'));
             await b.wait(() => text() === styled && app.snapshot().preview === 'current');
             await b.wait(ready);
 
             // The Counters walkthrough: a list's own numbering at the caret in its header.
             const counted = await fs.readFile('examples/counters.litryn', 'utf8');
-            await click('#publishing-text-tool');
-            await click('[data-command=examples]');
+            await click(hook('tool.text'));
+            await click(hook('file.examples'));
             await clickExample(b, 'Counters');
             await b.wait(() => text() === counted && app.snapshot().preview === 'current');
             await b.wait(ready);
+            // A heading in a list item (Counters step 9): set, in the outline after Soundings.
+            await b.reveal(hook('outline.list'));
+            await b.wait(() =>
+                b.evaluate(
+                    `(()=>{const t=document.querySelector(${jsHook('outline.list')}).textContent,s=t.indexOf('Soundings');return s>=0&&t.indexOf('The gauge')>s&&!${JSON.stringify(app.snapshot().problems.length)};})()`,
+                ),
+            );
             const countedList = counted.indexOf('\\list(kind: numbered)') + 3;
             await b.evaluate(
                 `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.dispatch({selection:{anchor:${countedList}}});v.focus();})()`,
             );
-            await b.reveal('#list-numbering');
-            await choose('#list-numbering', 'roman');
-            await click('#list-numbering-apply');
+            await b.reveal(hook('list-numbering.choice'));
+            await choose(hook('list-numbering.choice'), 'roman');
+            await click(hook('list-numbering.apply'));
             await b.wait(
                 () =>
                     text() ===
@@ -843,13 +1000,13 @@ try {
                         ) && app.snapshot().preview === 'current',
             );
             await b.wait(ready);
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(() => text() === counted && app.snapshot().preview === 'current');
             await b.wait(ready);
-            // Its own marker gap (LANGUAGE_12 §6), the same way.
-            await click('#list-marker-gap');
+            // Its own marker gap (LANGUAGE §6), the same way.
+            await click(hook('list.marker-gap'));
             await b.type('4');
-            await click('#list-marker-gap-apply');
+            await click(hook('list.marker-gap-apply'));
             await b.wait(
                 () =>
                     text() ===
@@ -859,7 +1016,23 @@ try {
                         ) && app.snapshot().preview === 'current',
             );
             await b.wait(ready);
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
+            await b.wait(() => text() === counted && app.snapshot().preview === 'current');
+            await b.wait(ready);
+            // A figure's own style (LANGUAGE §6), cleared at the caret in its header: the
+            // chart reads Figure 2.1 again from its for: style, one Undo step.
+            const figureHeader = counted.indexOf('\\figure(style: chart-label)') + 3;
+            await b.evaluate(
+                `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.dispatch({selection:{anchor:${figureHeader}}});v.focus();})()`,
+            );
+            await applyStyle(b, '', 'element');
+            await b.wait(
+                () =>
+                    text() === counted.replace('\\figure(style: chart-label)', '\\figure') &&
+                    app.snapshot().preview === 'current',
+            );
+            await b.wait(ready);
+            await click(hook('edit.undo'));
             await b.wait(() => text() === counted && app.snapshot().preview === 'current');
             await b.wait(ready);
         }
@@ -881,8 +1054,7 @@ try {
                 hyphenationChangesBreaks: true,
                 optimizedVisualReplacement: true,
                 optimizedDownloadReopen: true,
-                workLimitSourceFirst: true,
-                retryNoHistory: true,
+                stressPresetComposes: true,
                 screenshots: 4,
                 forStylesWalkthrough: true,
                 osIme: 'UNRUN',

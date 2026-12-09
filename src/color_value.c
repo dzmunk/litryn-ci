@@ -79,6 +79,7 @@ typedef struct reader
     const litryn_color_names *colors;
     const litryn_quantity_names *numbers;
     litryn_flow_budget *budget;
+    litryn_stop_table *stops; /* The table a dash's or a gradient's list is held in. */
 } reader;
 
 /* A whole number 0-255, or a fraction 0%-100% as a share of 255 (`*share` set). */
@@ -296,45 +297,37 @@ static litryn_result spot_record(const reader *r, litryn_authored_handle record,
     return LITRYN_OK;
 }
 
-/* `(r:, g:, b:)`, `(gray: p)`, `(c:, m:, y:, k:)`, `(l:, a:, b:)` or a spot's record. */
-static litryn_result record(const reader *r, litryn_authored_handle value,
-                            const litryn_authored_node_info *n, unsigned depth,
-                            litryn_color_evaluation *out)
+/* A colour written as its parts, `keys[i]` naming `values[i]`: `(r:, g:, b:)`, `(gray: p)`,
+ * `(c:, m:, y:, k:)`, `(l:, a:, b:)` or a spot's, in a record or as a call's options (`\\color`,
+ * `\\tint`). `value` is where they are written. */
+static litryn_result parts(const reader *r, litryn_authored_handle value, char keys[4][64],
+                           const litryn_authored_handle values[4], size_t count, unsigned depth,
+                           litryn_color_evaluation *out)
 {
-    char keys[4][64];
-    litryn_authored_handle values[4];
-    if (!n->entry_count || n->entry_count > 4)
+    if (!count || count > 4)
     {
         out->outcome = LITRYN_COLOR_NOT_COLOR;
         return LITRYN_OK;
-    }
-    for (size_t i = 0; i < n->entry_count; ++i)
-    {
-        litryn_authored_entry field, bound;
-        TRY(litryn_authored_result_entry(r->authored, value, i, &field));
-        TRY(name_text(r->authored, r->source, r->id, field.target, keys[i]));
-        TRY(litryn_authored_result_entry(r->authored, field.target, 0, &bound));
-        values[i] = bound.target;
     }
     static const char *const rgb_keys[] = {"r", "g", "b"}, *const lab_keys[] = {"l", "a", "b"},
                              *const cmyk_keys[] = {"c", "m", "y", "k"},
                              *const spot_keys[] = {"spot", "fallback"},
                              *const gray_keys[] = {"gray"};
     size_t slot[4] = {0};
-    const bool rgb = n->entry_count == 3 && keys_are(keys, 3, rgb_keys, slot);
-    const bool lab = !rgb && n->entry_count == 3 && keys_are(keys, 3, lab_keys, slot);
-    const bool cmyk = n->entry_count == 4 && keys_are(keys, 4, cmyk_keys, slot);
-    const bool gray = n->entry_count == 1 && keys_are(keys, 1, gray_keys, slot);
+    const bool rgb = count == 3 && keys_are(keys, 3, rgb_keys, slot);
+    const bool lab = !rgb && count == 3 && keys_are(keys, 3, lab_keys, slot);
+    const bool cmyk = count == 4 && keys_are(keys, 4, cmyk_keys, slot);
+    const bool gray = count == 1 && keys_are(keys, 1, gray_keys, slot);
     /* A spot names its ink first or its fallback first; one without a fallback is no spot. */
-    const bool spot = (n->entry_count == 2 && keys_are(keys, 2, spot_keys, slot)) ||
-                      (n->entry_count == 1 && !strcmp(keys[0], "spot"));
+    const bool spot = (count == 2 && keys_are(keys, 2, spot_keys, slot)) ||
+                      (count == 1 && !strcmp(keys[0], "spot"));
     if (!rgb && !lab && !cmyk && !gray && !spot)
     {
         out->outcome = LITRYN_COLOR_NOT_COLOR;
         return LITRYN_OK;
     }
     litryn_authored_handle ordered[4];
-    for (size_t i = 0; i < n->entry_count; ++i)
+    for (size_t i = 0; i < count; ++i)
     {
         ordered[slot[i]] = values[i];
     }
@@ -344,8 +337,7 @@ static litryn_result record(const reader *r, litryn_authored_handle value,
     {
         litryn_spot_ink ink;
         TRY(spot_record(r, value, ordered[0],
-                        n->entry_count == 2 ? ordered[1] : litryn_authored_handle_null(), depth,
-                        &ink, out));
+                        count == 2 ? ordered[1] : litryn_authored_handle_null(), depth, &ink, out));
         if (out->outcome != LITRYN_COLOR_EVALUATED)
         {
             return LITRYN_OK;
@@ -372,7 +364,7 @@ static litryn_result record(const reader *r, litryn_authored_handle value,
     if (gray || cmyk)
     {
         litryn_ink ink = {.space = gray ? LITRYN_INK_GRAY : LITRYN_INK_CMYK};
-        for (size_t i = 0; i < n->entry_count; ++i)
+        for (size_t i = 0; i < count; ++i)
         {
             bool valid = false;
             TRY(share_of(r, ordered[i], &ink.value[i], &valid));
@@ -427,6 +419,84 @@ static litryn_result record(const reader *r, litryn_authored_handle value,
     return LITRYN_OK;
 }
 
+/* A colour record's fields, as parts. */
+static litryn_result record(const reader *r, litryn_authored_handle value,
+                            const litryn_authored_node_info *n, unsigned depth,
+                            litryn_color_evaluation *out)
+{
+    char keys[4][64];
+    litryn_authored_handle values[4];
+    if (!n->entry_count || n->entry_count > 4)
+    {
+        out->outcome = LITRYN_COLOR_NOT_COLOR;
+        return LITRYN_OK;
+    }
+    for (size_t i = 0; i < n->entry_count; ++i)
+    {
+        litryn_authored_entry field, bound;
+        TRY(litryn_authored_result_entry(r->authored, value, i, &field));
+        TRY(name_text(r->authored, r->source, r->id, field.target, keys[i]));
+        TRY(litryn_authored_result_entry(r->authored, field.target, 0, &bound));
+        values[i] = bound.target;
+    }
+    return parts(r, value, keys, values, n->entry_count, depth, out);
+}
+
+/* The colour parts a call writes as its options (`\\color(r: 200, g: 0, b: 0){…}`,
+ * `\\tint(c: 0%, m: 60%, y: 90%, k: 0%, amount: 40%)`), `skip` (or NULL) its own option, which is
+ * not a part; NOT_COLOR when it writes none. A positional value or a fifth part is INVALID at it.
+ */
+static litryn_result call_parts(const reader *r, litryn_authored_handle call,
+                                const litryn_authored_node_info *n, const char *skip,
+                                unsigned depth, litryn_color_evaluation *out)
+{
+    char keys[4][64];
+    litryn_authored_handle values[4];
+    size_t count = 0;
+    for (size_t i = 0; i < n->entry_count; ++i)
+    {
+        litryn_authored_entry e, bound;
+        litryn_authored_node_info a;
+        TRY(litryn_authored_result_entry(r->authored, call, i, &e));
+        if (e.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
+        {
+            continue;
+        }
+        TRY(litryn_authored_result_node(r->authored, e.target, &a));
+        char key[64] = {0};
+        if (e.kind == LITRYN_AUTHORED_ENTRY_ARGUMENT && a.kind == LITRYN_AUTHORED_BINDING &&
+            a.entry_count == 1)
+        {
+            TRY(name_text(r->authored, r->source, r->id, e.target, key));
+        }
+        if (skip && !strcmp(key, skip))
+        {
+            continue;
+        }
+        if (!key[0] || count == 4)
+        {
+            out->outcome = LITRYN_COLOR_INVALID;
+            out->at = e.target;
+            return LITRYN_OK;
+        }
+        TRY(litryn_authored_result_entry(r->authored, e.target, 0, &bound));
+        memcpy(keys[count], key, sizeof(key));
+        values[count++] = bound.target;
+    }
+    if (!count)
+    {
+        out->outcome = LITRYN_COLOR_NOT_COLOR;
+        return LITRYN_OK;
+    }
+    TRY(parts(r, call, keys, values, count, depth, out));
+    if (out->outcome == LITRYN_COLOR_NOT_COLOR)
+    {
+        out->outcome = LITRYN_COLOR_INVALID; /* Options that are no colour's parts. */
+        out->at = call;
+    }
+    return LITRYN_OK;
+}
+
 /* That share of an ink, its flags gone: each channel of grey and CMYK, a spot's or registration's
  * tint, towards white in Lab. False past the arithmetic's reach. */
 static bool tinted(litryn_ink *ink, litryn_u64 numerator, litryn_u64 denominator)
@@ -476,13 +546,15 @@ static bool tinted(litryn_ink *ink, litryn_u64 numerator, litryn_u64 denominator
     }
 }
 
-/* `\tint(colour, amount: p)`: that share of the colour's ink. */
+/* `\tint(colour, amount: p)`, or the colour written as its parts, `\tint(r: 200, g: 0, b: 0,
+ * amount: p)`: that share of the colour's ink. */
 static litryn_result tint(const reader *r, litryn_authored_handle value,
                           const litryn_authored_node_info *n, unsigned depth,
                           litryn_color_evaluation *out)
 {
     litryn_authored_handle color = litryn_authored_handle_null(),
                            amount = litryn_authored_handle_null();
+    bool written_parts = false;
     for (size_t i = 0; i < n->entry_count; ++i)
     {
         litryn_authored_entry e, bound;
@@ -509,6 +581,10 @@ static litryn_result tint(const reader *r, litryn_authored_handle value,
         {
             amount = bound.target;
         }
+        else if (key[0])
+        {
+            written_parts = true; /* A colour's part: call_parts reads them. */
+        }
         else
         {
             out->outcome = LITRYN_COLOR_INVALID;
@@ -516,14 +592,23 @@ static litryn_result tint(const reader *r, litryn_authored_handle value,
             return LITRYN_OK;
         }
     }
-    if (!litryn_authored_handle_is_valid(color) || !litryn_authored_handle_is_valid(amount))
+    if (litryn_authored_handle_is_valid(color) == written_parts ||
+        !litryn_authored_handle_is_valid(amount))
     {
         out->outcome = LITRYN_COLOR_INVALID;
         out->at = value;
         return LITRYN_OK;
     }
     litryn_color_evaluation base = {0};
-    TRY(evaluate(r, color, depth + 1, &base));
+    if (written_parts)
+    {
+        TRY(call_parts(r, value, n, "amount", depth + 1, &base));
+        color = value;
+    }
+    else
+    {
+        TRY(evaluate(r, color, depth + 1, &base));
+    }
     if (base.outcome != LITRYN_COLOR_EVALUATED)
     {
         out->outcome = LITRYN_COLOR_INVALID;
@@ -625,6 +710,18 @@ static litryn_result evaluate(const reader *r, litryn_authored_handle value, uns
         {
             return tint(r, value, &n, depth, out);
         }
+        /* `\\color(r: 200, g: 0, b: 0){…}`: a colour written as its parts round its text. */
+        bool body = false;
+        for (size_t i = 0; i < n.entry_count && !body; ++i)
+        {
+            litryn_authored_entry e;
+            TRY(litryn_authored_result_entry(r->authored, value, i, &e));
+            body = e.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT;
+        }
+        if (!strcmp(name, "color") && body)
+        {
+            return call_parts(r, value, &n, NULL, depth, out);
+        }
     }
     return LITRYN_OK;
 }
@@ -706,18 +803,18 @@ static bool achromatic(const litryn_ink *ink)
            (ink->space == LITRYN_INK_CMYK && !ink->value[0] && !ink->value[1] && !ink->value[2]);
 }
 
-/* Puts every stop of a gradient in one space (litryn_gradient): false with *wrong the first stop
- * in another. */
-static bool one_space(litryn_gradient *g, size_t *wrong)
+/* Puts every one of `count` stops in one space (litryn_gradient_stop): false with *wrong the
+ * first stop in another. */
+static bool one_space(litryn_gradient_stop *g, size_t count, size_t *wrong)
 {
     const unsigned neutral = LITRYN_INK_BLACK | LITRYN_INK_BLANK;
     /* The gradient's space: sRGB if any stop is; else Lab; else a spot's or registration's;
      * else CMYK, or grey among greys alone. */
     bool rgb = false, lab = false, cmyk = false, gray = false;
     size_t separation = SIZE_MAX;
-    for (size_t i = 0; i < g->count; ++i)
+    for (size_t i = 0; i < count; ++i)
     {
-        const litryn_ink *ink = &g->ink[i];
+        const litryn_ink *ink = &g[i].ink;
         rgb = rgb || ink->space == LITRYN_INK_RGB;
         lab = lab || ink->space == LITRYN_INK_LAB;
         cmyk = cmyk || (ink->space == LITRYN_INK_CMYK && !(ink->flags & neutral));
@@ -728,15 +825,15 @@ static bool one_space(litryn_gradient *g, size_t *wrong)
             separation = i;
         }
     }
-    const litryn_ink lead = separation == SIZE_MAX ? (litryn_ink){0} : g->ink[separation];
+    const litryn_ink lead = separation == SIZE_MAX ? (litryn_ink){0} : g[separation].ink;
     const unsigned char space = rgb                      ? LITRYN_INK_RGB
                                 : lab                    ? LITRYN_INK_LAB
                                 : separation != SIZE_MAX ? lead.space
                                 : gray && !cmyk          ? LITRYN_INK_GRAY
                                                          : LITRYN_INK_CMYK;
-    for (size_t i = 0; i < g->count; ++i)
+    for (size_t i = 0; i < count; ++i)
     {
-        litryn_ink *ink = &g->ink[i];
+        litryn_ink *ink = &g[i].ink;
         const bool black = ink->flags & LITRYN_INK_BLACK;
         if (space == LITRYN_INK_RGB && (ink->flags & neutral || achromatic(ink)))
         {
@@ -786,22 +883,17 @@ static bool one_space(litryn_gradient *g, size_t *wrong)
     return true;
 }
 
-/* The stops' list: colours evenly spaced, or every one an `(at:, color:)` record. */
-static litryn_result stops(const reader *r, litryn_authored_handle list, litryn_gradient *g,
-                           litryn_color_evaluation *out)
+/* The stops' list, read into `stops` (litryn_gradient_stop) and where each is written into
+ * `written`, `n` its node: colours evenly spaced, or every one an `(at:, paint:)` record. */
+static litryn_result stops_read(const reader *r, litryn_authored_handle list,
+                                const litryn_authored_node_info *node, litryn_vector *stops,
+                                litryn_vector *written, litryn_color_evaluation *out)
 {
-    litryn_authored_node_info n;
-    TRY(litryn_authored_result_node(r->authored, list, &n));
-    if (n.kind != LITRYN_AUTHORED_SEQUENCE || n.entry_count < 2 ||
-        n.entry_count > LITRYN_GRADIENT_STOPS)
-    {
-        out->outcome = LITRYN_COLOR_INVALID;
-        out->at = list;
-        return LITRYN_OK;
-    }
-    g->count = n.entry_count;
+    const litryn_authored_node_info n = *node;
+    TRY(litryn_vector_reserve(stops, n.entry_count));
+    TRY(litryn_vector_reserve(written, n.entry_count));
+    litryn_gradient_stop *g = stops->data;
     size_t placed = 0;
-    litryn_authored_handle written[LITRYN_GRADIENT_STOPS];
     for (size_t i = 0; i < n.entry_count; ++i)
     {
         litryn_authored_entry item;
@@ -809,7 +901,8 @@ static litryn_result stops(const reader *r, litryn_authored_handle list, litryn_
         litryn_authored_node_info e;
         TRY(litryn_authored_result_node(r->authored, item.target, &e));
         litryn_authored_handle color = item.target;
-        g->at[i] = (litryn_quantity_rational){.numerator = i, .denominator = n.entry_count - 1};
+        litryn_gradient_stop stop = {
+            .at = (litryn_quantity_rational){.numerator = i, .denominator = n.entry_count - 1}};
         char first[64] = {0};
         if (e.kind == LITRYN_AUTHORED_RECORD && e.entry_count == 2)
         {
@@ -817,9 +910,9 @@ static litryn_result stops(const reader *r, litryn_authored_handle list, litryn_
             TRY(litryn_authored_result_entry(r->authored, item.target, 0, &field));
             TRY(name_text(r->authored, r->source, r->id, field.target, first));
         }
-        if (!strcmp(first, "at") || !strcmp(first, "color"))
+        if (!strcmp(first, "at") || !strcmp(first, "paint"))
         {
-            /* `(at: 30%, color: sand)`, in either order. */
+            /* `(at: 30%, paint: sand)`, in either order. */
             litryn_authored_handle at = litryn_authored_handle_null();
             color = litryn_authored_handle_null();
             for (size_t k = 0; k < 2; ++k)
@@ -833,7 +926,7 @@ static litryn_result stops(const reader *r, litryn_authored_handle list, litryn_
                 {
                     at = bound.target;
                 }
-                else if (!strcmp(key, "color") && !litryn_authored_handle_is_valid(color))
+                else if (!strcmp(key, "paint") && !litryn_authored_handle_is_valid(color))
                 {
                     color = bound.target;
                 }
@@ -851,7 +944,7 @@ static litryn_result stops(const reader *r, litryn_authored_handle list, litryn_
                 out->at = item.target;
                 return LITRYN_OK;
             }
-            g->at[i] =
+            stop.at =
                 (litryn_quantity_rational){.numerator = numerator, .denominator = denominator};
             ++placed;
         }
@@ -863,21 +956,22 @@ static litryn_result stops(const reader *r, litryn_authored_handle list, litryn_
             out->at = c.outcome == LITRYN_COLOR_INVALID ? c.at : color;
             return LITRYN_OK;
         }
-        g->rgb[i] = c.rgb;
-        g->ink[i] = c.ink;
-        written[i] = item.target;
+        stop.rgb = c.rgb;
+        stop.ink = c.ink;
+        (void)litryn_vector_append(stops, &stop, 1); /* Reserved. */
+        (void)litryn_vector_append(written, &item.target, 1);
     }
     size_t wrong = 0;
-    if (!one_space(g, &wrong))
+    if (!one_space(g, n.entry_count, &wrong))
     {
         out->outcome = LITRYN_COLOR_INVALID;
-        out->at = written[wrong];
+        out->at = ((const litryn_authored_handle *)written->data)[wrong];
         return LITRYN_OK;
     }
     /* Positions are all written or all even, and never go back. */
     for (size_t i = 1; placed == n.entry_count && i < n.entry_count; ++i)
     {
-        const litryn_quantity_rational a = g->at[i - 1], b = g->at[i];
+        const litryn_quantity_rational a = g[i - 1].at, b = g[i].at;
         if (a.numerator * b.denominator > b.numerator * a.denominator)
         {
             out->outcome = LITRYN_COLOR_INVALID;
@@ -895,16 +989,48 @@ static litryn_result stops(const reader *r, litryn_authored_handle list, litryn_
     return LITRYN_OK;
 }
 
+/* The stops' list (stops_read), two or more, held in the reader's table. */
+static litryn_result stops(const reader *r, litryn_authored_handle list, litryn_gradient *g,
+                           litryn_color_evaluation *out)
+{
+    litryn_authored_node_info n;
+    TRY(litryn_authored_result_node(r->authored, list, &n));
+    if (n.kind != LITRYN_AUTHORED_SEQUENCE || n.entry_count < 2)
+    {
+        out->outcome = LITRYN_COLOR_INVALID;
+        out->at = list;
+        return LITRYN_OK;
+    }
+    litryn_vector read, written;
+    TRY(litryn_vector_init(&read, r->allocator, sizeof(litryn_gradient_stop),
+                           _Alignof(litryn_gradient_stop)));
+    litryn_result status = litryn_vector_init(
+        &written, r->allocator, sizeof(litryn_authored_handle), _Alignof(litryn_authored_handle));
+    status = status == LITRYN_OK ? stops_read(r, list, &n, &read, &written, out) : status;
+    if (status == LITRYN_OK && out->outcome == LITRYN_COLOR_EVALUATED)
+    {
+        status = litryn_stop_table_intern_gradient(r->stops, read.data, read.length, &g->stops);
+        const litryn_gradient_stop *first = read.data;
+        g->count = status == LITRYN_OK ? read.length : 0;
+        out->rgb = first->rgb;
+        out->ink = first->ink;
+        out->outcome = status == LITRYN_OK ? out->outcome : LITRYN_COLOR_NOT_COLOR;
+    }
+    litryn_vector_destroy(&read);
+    litryn_vector_destroy(&written);
+    return status;
+}
+
 litryn_result litryn_gradient_evaluate(litryn_allocator allocator, const litryn_source *source,
                                        litryn_source_id id, const litryn_authored_result *authored,
                                        litryn_authored_handle value,
                                        const litryn_gradient_names *gradients,
                                        const litryn_color_names *colors,
                                        const litryn_quantity_names *numbers,
-                                       litryn_flow_budget *budget, litryn_gradient *gradient,
-                                       litryn_color_evaluation *out)
+                                       litryn_flow_budget *budget, litryn_stop_table *stops_held,
+                                       litryn_gradient *gradient, litryn_color_evaluation *out)
 {
-    if (!source || !authored || !gradient || !out)
+    if (!source || !authored || !stops_held || !gradient || !out)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -916,7 +1042,8 @@ litryn_result litryn_gradient_evaluate(litryn_allocator allocator, const litryn_
                       .authored = authored,
                       .colors = colors,
                       .numbers = numbers,
-                      .budget = budget};
+                      .budget = budget,
+                      .stops = stops_held};
     litryn_authored_node_info n;
     TRY(litryn_authored_result_node(authored, value, &n));
     if (n.issue_count)
@@ -928,7 +1055,20 @@ litryn_result litryn_gradient_evaluate(litryn_allocator allocator, const litryn_
         bool found = false;
         if (gradients)
         {
-            TRY(gradients->resolve(gradients->user, value, gradient, &found));
+            TRY(gradients->resolve(gradients->user, value, stops_held, gradient, &found));
+        }
+        const litryn_gradient_stop *first = NULL;
+        size_t count = 0;
+        found = found && litryn_stop_table_gradient(stops_held, gradient->stops, &first, &count) &&
+                count == gradient->count && count;
+        if (found)
+        {
+            out->rgb = first->rgb;
+            out->ink = first->ink;
+        }
+        else
+        {
+            *gradient = (litryn_gradient){0};
         }
         out->outcome = found ? LITRYN_COLOR_EVALUATED : LITRYN_COLOR_NOT_COLOR;
         return LITRYN_OK;
@@ -1005,8 +1145,8 @@ litryn_result litryn_gradient_evaluate(litryn_allocator allocator, const litryn_
     return stops(&r, list, gradient, out);
 }
 
-static const char *const line_parts[LITRYN_LINE_PARTS] = {"paint", "width", "dash", "cap",   "join",
-                                                          "align", "start", "end",  "offset"};
+static const char *const line_parts[LITRYN_LINE_PARTS] = {
+    "paint", "width", "dash", "cap", "join", "position", "start", "end", "offset", "skip"};
 
 const char *litryn_line_part_name(size_t index)
 {
@@ -1033,9 +1173,46 @@ static litryn_result line_length(const reader *r, litryn_authored_handle h, bool
     return LITRYN_OK;
 }
 
-/* One of a part's words, its index in `words`; `none`, the language's sentinel, as the word. */
-static litryn_result line_word(const reader *r, litryn_authored_handle h, const char *const *words,
-                               size_t count, unsigned char *out, bool *valid)
+/* The words of the parts that take one, in their values' order. */
+static const char *const line_caps[] = {"butt", "round", "square"};
+static const char *const line_joins[] = {"miter", "round", "bevel"};
+static const char *const line_aligns[] = {"center", "inside", "outside"};
+static const char *const line_heads[] = {"none", "arrow", "triangle", "circle", "bar"};
+
+static const char *const *part_words(unsigned part, size_t *count)
+{
+    *count = part == LITRYN_LINE_START || part == LITRYN_LINE_END ? 5 : 3;
+    return part == LITRYN_LINE_CAP                                ? line_caps
+           : part == LITRYN_LINE_JOIN                             ? line_joins
+           : part == LITRYN_LINE_ALIGN                            ? line_aligns
+           : part == LITRYN_LINE_START || part == LITRYN_LINE_END ? line_heads
+                                                                  : (*count = 0, NULL);
+}
+
+/* Whether `word` is one part `part` (LITRYN_LINE_CAP, _JOIN, _ALIGN, _START or _END) takes, its
+ * value into *out: `cap: round`, `start: arrow`. */
+static bool part_word(unsigned part, const char *word, unsigned char *out)
+{
+    size_t count = 0;
+    const char *const *words = part_words(part, &count);
+    for (size_t i = 0; word && i < count; ++i)
+    {
+        if (!strcmp(word, words[i]))
+        {
+            if (out)
+            {
+                *out = (unsigned char)i;
+            }
+            return true;
+        }
+    }
+    return false;
+}
+
+/* One of part `part`'s words, its index among them; `none`, the language's sentinel, as the word;
+ * a name `lines` reads as a choice input, the word it holds. */
+static litryn_result line_word(const reader *r, const litryn_line_names *lines, unsigned part,
+                               litryn_authored_handle h, unsigned char *out, bool *valid)
 {
     *valid = false;
     litryn_authored_node_info n;
@@ -1044,6 +1221,16 @@ static litryn_result line_word(const reader *r, litryn_authored_handle h, const 
     if (n.issue_count)
     {
         return LITRYN_OK;
+    }
+    if (n.kind == LITRYN_AUTHORED_SYMBOL && lines && lines->word)
+    {
+        bool found = false;
+        TRY(lines->word(lines->user, h, part, spelled, &found));
+        if (found)
+        {
+            *valid = part_word(part, spelled, out);
+            return LITRYN_OK;
+        }
     }
     if (n.kind == LITRYN_AUTHORED_SENTINEL_LITERAL)
     {
@@ -1058,43 +1245,109 @@ static litryn_result line_word(const reader *r, litryn_authored_handle h, const 
     {
         TRY(name_text(r->authored, r->source, r->id, h, spelled));
     }
-    for (size_t i = 0; spelled[0] && i < count; ++i)
-    {
-        if (!strcmp(spelled, words[i]))
-        {
-            *out = (unsigned char)i;
-            *valid = true;
-        }
-    }
+    *valid = spelled[0] && part_word(part, spelled, out);
     return LITRYN_OK;
 }
 
-/* `[3pt, 2pt]`: positive lengths, on and off alternately, at most LITRYN_LINE_DASHES; `[]` is
- * solid. */
-static litryn_result line_dash(const reader *r, litryn_authored_handle h, litryn_line_value *line,
-                               bool *valid)
+static litryn_result dash_sequence(const reader *r, litryn_authored_handle h,
+                                   litryn_line_value *line, bool *valid);
+
+/* `[3pt, 2pt]`: positive lengths, on and off alternately, any number of them; `[]` is solid. */
+static litryn_result line_dash(const reader *r, const litryn_line_names *lines,
+                               litryn_authored_handle h, litryn_line_value *line, bool *valid)
 {
     *valid = false;
     litryn_authored_node_info n;
     TRY(litryn_authored_result_node(r->authored, h, &n));
-    if (n.issue_count || n.kind != LITRYN_AUTHORED_SEQUENCE || n.entry_count > LITRYN_LINE_DASHES)
+    if (!n.issue_count && n.kind == LITRYN_AUTHORED_SYMBOL && lines && lines->list)
     {
-        return LITRYN_OK;
-    }
-    for (size_t i = 0; i < n.entry_count; ++i)
-    {
-        litryn_authored_entry item;
-        TRY(litryn_authored_result_entry(r->authored, h, i, &item));
-        bool length = false;
-        TRY(line_length(r, item.target, false, &line->dash[i], &length));
-        if (!length)
+        /* A named list, or a record's field holding one: its written sequence. */
+        bool found = false;
+        const litryn_authored_handle name = h;
+        TRY(lines->list(lines->user, h, &h, &found));
+        if (found && !litryn_authored_handle_is_valid(h))
+        {
+            /* A required list input, which every use gives: its artwork alone is solid. */
+            line->dash_count = 0;
+            line->dash = 0;
+            *valid = true;
+            return LITRYN_OK;
+        }
+        if (!found && lines->library_dash)
+        {
+            /* A library's list, read in the library's own bytes and names. */
+            return lines->library_dash(lines->user, name, r->stops, line, valid);
+        }
+        if (!found)
         {
             return LITRYN_OK;
         }
     }
-    line->dash_count = n.entry_count;
-    *valid = true;
-    return LITRYN_OK;
+    return dash_sequence(r, h, line, valid);
+}
+
+litryn_result litryn_line_dash_read(litryn_allocator allocator, const litryn_source *source,
+                                    litryn_source_id id, const litryn_authored_result *authored,
+                                    litryn_authored_handle sequence,
+                                    const litryn_quantity_names *numbers,
+                                    litryn_flow_budget *budget, litryn_stop_table *stops,
+                                    litryn_line_value *line, bool *valid)
+{
+    if (!source || !authored || !stops || !line || !valid)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const reader r = {.allocator = allocator,
+                      .source = source,
+                      .id = id,
+                      .authored = authored,
+                      .numbers = numbers,
+                      .budget = budget,
+                      .stops = stops};
+    return dash_sequence(&r, sequence, line, valid);
+}
+
+static litryn_result dash_sequence(const reader *r, litryn_authored_handle h,
+                                   litryn_line_value *line, bool *valid)
+{
+    *valid = false;
+    litryn_authored_node_info n;
+    TRY(litryn_authored_result_node(r->authored, h, &n));
+    if (n.issue_count || n.kind != LITRYN_AUTHORED_SEQUENCE)
+    {
+        return LITRYN_OK;
+    }
+    /* Its lengths read whole before the table holds them. */
+    litryn_vector read;
+    TRY(litryn_vector_init(&read, r->allocator, sizeof(litryn_quantity_length),
+                           _Alignof(litryn_quantity_length)));
+    litryn_result status = litryn_vector_reserve(&read, n.entry_count);
+    bool all = true;
+    for (size_t i = 0; status == LITRYN_OK && all && i < n.entry_count; ++i)
+    {
+        litryn_authored_entry item;
+        litryn_quantity_length length = {0};
+        status = litryn_authored_result_entry(r->authored, h, i, &item);
+        if (status == LITRYN_OK)
+        {
+            status = line_length(r, item.target, false, &length, &all);
+        }
+        if (status == LITRYN_OK && all)
+        {
+            status = litryn_vector_append(&read, &length, 1);
+        }
+    }
+    if (status == LITRYN_OK && all)
+    {
+        status = litryn_stop_table_intern_dash(r->stops, read.data, read.length, &line->dash);
+    }
+    if (status == LITRYN_OK && all)
+    {
+        line->dash_count = read.length;
+        *valid = true;
+    }
+    litryn_vector_destroy(&read);
+    return status;
 }
 
 litryn_result litryn_line_evaluate(litryn_allocator allocator, const litryn_source *source,
@@ -1102,9 +1355,10 @@ litryn_result litryn_line_evaluate(litryn_allocator allocator, const litryn_sour
                                    litryn_authored_handle value, unsigned accepted,
                                    const litryn_line_names *lines,
                                    const litryn_quantity_names *numbers, litryn_flow_budget *budget,
-                                   litryn_line_value *line, litryn_line_evaluation *out)
+                                   litryn_stop_table *stops, litryn_line_value *line,
+                                   litryn_line_evaluation *out)
 {
-    if (!source || !authored || !line || !out)
+    if (!source || !authored || !stops || !line || !out)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1119,7 +1373,8 @@ litryn_result litryn_line_evaluate(litryn_allocator allocator, const litryn_sour
                       .id = id,
                       .authored = authored,
                       .numbers = numbers,
-                      .budget = budget};
+                      .budget = budget,
+                      .stops = stops};
     litryn_authored_node_info n;
     TRY(litryn_authored_result_node(authored, value, &n));
     if (n.issue_count)
@@ -1131,7 +1386,7 @@ litryn_result litryn_line_evaluate(litryn_allocator allocator, const litryn_sour
         bool found = false;
         if (lines)
         {
-            TRY(lines->resolve(lines->user, value, line, &found));
+            TRY(lines->resolve(lines->user, value, stops, line, &found));
         }
         out->outcome = found ? LITRYN_LINE_EVALUATED : LITRYN_LINE_NOT_LINE;
         out->named = found;
@@ -1178,10 +1433,6 @@ litryn_result litryn_line_evaluate(litryn_allocator allocator, const litryn_sour
         out->values[part] = bound.target;
     }
     /* Every part is a line's: each is one the option accepts, and well formed. */
-    static const char *const caps[] = {"butt", "round", "square"};
-    static const char *const joins[] = {"miter", "round", "bevel"};
-    static const char *const aligns[] = {"center", "inside", "outside"};
-    static const char *const heads[] = {"none", "arrow", "triangle", "circle", "bar"};
     for (size_t part = 0; part < LITRYN_LINE_PARTS; ++part)
     {
         const litryn_authored_handle h = out->values[part];
@@ -1205,23 +1456,36 @@ litryn_result litryn_line_evaluate(litryn_allocator allocator, const litryn_sour
                 TRY(line_length(&r, h, true, &line->offset, &valid));
                 break;
             case LITRYN_LINE_DASH:
-                TRY(line_dash(&r, h, line, &valid));
+                TRY(line_dash(&r, lines, h, line, &valid));
                 break;
             case LITRYN_LINE_CAP:
-                TRY(line_word(&r, h, caps, 3, &line->cap, &valid));
+                TRY(line_word(&r, lines, LITRYN_LINE_CAP, h, &line->cap, &valid));
                 break;
             case LITRYN_LINE_JOIN:
-                TRY(line_word(&r, h, joins, 3, &line->join, &valid));
+                TRY(line_word(&r, lines, LITRYN_LINE_JOIN, h, &line->join, &valid));
                 break;
             case LITRYN_LINE_ALIGN:
-                TRY(line_word(&r, h, aligns, 3, &line->align, &valid));
+                TRY(line_word(&r, lines, LITRYN_LINE_ALIGN, h, &line->align, &valid));
                 break;
             case LITRYN_LINE_START:
-                TRY(line_word(&r, h, heads, 5, &line->start, &valid));
+                TRY(line_word(&r, lines, LITRYN_LINE_START, h, &line->start, &valid));
                 break;
             case LITRYN_LINE_END:
-                TRY(line_word(&r, h, heads, 5, &line->end, &valid));
+                TRY(line_word(&r, lines, LITRYN_LINE_END, h, &line->end, &valid));
                 break;
+            case LITRYN_LINE_SKIP:
+            {
+                litryn_authored_node_info b;
+                TRY(litryn_authored_result_node(authored, h, &b));
+                litryn_u32 scalar = 0;
+                valid = !b.issue_count && b.kind == LITRYN_AUTHORED_BOOLEAN_LITERAL;
+                if (valid)
+                {
+                    TRY(litryn_authored_result_scalar(authored, h, &scalar));
+                }
+                line->skip = scalar != 0;
+                break;
+            }
             default: /* The paint, which its own reader reads. */
                 break;
         }

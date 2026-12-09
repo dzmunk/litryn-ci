@@ -27,6 +27,14 @@ typedef struct litryn_edit_paragraph_context
     litryn_authored_origin origin;
     litryn_authored_node_info info;
     size_t syntax_entry, owner_entry;
+    /* Its children may include inline objects (a complete construct that is no scope), which a
+     * windowed projection of this paragraph has already admitted as atoms of its flow. */
+    bool atoms;
+    /* Its children may include inline objects beside a new paragraph's position: a complete
+     * anchored object, a field (a note's mark, a \\ref, a page number or count) or an object
+     * the publication realized (`realized`), each kept whole beside it. */
+    bool objects;
+    litryn_authored_realized realized;
 } litryn_edit_paragraph_context;
 
 /* The replaced source range: the selection widened to the maximal adjacent run

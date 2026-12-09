@@ -100,58 +100,67 @@ static bool boundary_fixture(fixture *f, const char *source, size_t length, size
     return true;
 }
 
+/* The incremental result projects as a cold lowering does, one paragraph showing EXPECTED, its
+ * text at display offset 3 Strong (MARKED 1 or 3) or Emphasis (2), as an editor reads it. */
 static bool boundary_supported_view(const fixture *f, const char *expected, size_t marked)
 {
     const litryn_allocator allocator = litryn_allocator_system();
+    const litryn_source_id id = {SOURCE_ID};
     litryn_token_stream *tokens = NULL;
     litryn_syntax_tree *syntax = NULL;
     litryn_authored_result *authored = NULL;
-    litryn_editor_view *view = NULL;
-    litryn_editor_view *full = NULL;
     const litryn_u64 revision = litryn_source_revision(f->source);
-    const size_t length = litryn_source_length(f->source);
     CHECK(litryn_token_stream_create(allocator, &tokens) == LITRYN_OK);
     CHECK(litryn_syntax_tree_create(allocator, &syntax) == LITRYN_OK);
     CHECK(litryn_token_stream_lex(tokens, f->source, revision) == LITRYN_OK);
     CHECK(litryn_syntax_tree_parse(syntax, f->source, tokens, revision) == LITRYN_OK);
-    CHECK(litryn_authored_lower_full(allocator, f->source, syntax, (litryn_source_id){SOURCE_ID},
-                                     &authored) == LITRYN_OK);
+    CHECK(litryn_authored_lower_full(allocator, f->source, syntax, id, &authored) == LITRYN_OK);
     bool equal;
     CHECK(litryn_authored_result_equal(f->authored, authored, &equal) == LITRYN_OK && equal);
-    const litryn_editor_view_request current = {f->source,   f->syntax, f->authored,
-                                                {SOURCE_ID}, revision,  length};
-    const litryn_editor_view_request oracle = {f->source,   syntax,   authored,
-                                               {SOURCE_ID}, revision, length};
-    CHECK(litryn_editor_view_create(allocator, &current, &view) == LITRYN_OK);
-    CHECK(litryn_editor_view_create(allocator, &oracle, &full) == LITRYN_OK);
-    CHECK(editor_views_equal(view, full, f->authored, authored, f->source,
-                             (litryn_source_id){SOURCE_ID}));
-    CHECK(litryn_editor_view_block_count(view) == 1);
-    litryn_editor_view_block block;
-    CHECK(litryn_editor_view_block_at(view, 0, &block) == LITRYN_OK &&
-          block.kind == LITRYN_EDITOR_VIEW_BLOCK_PARAGRAPH);
+    size_t blocks;
+    CHECK(test_profile_roots_equal(f->source, f->syntax, f->authored, syntax, authored, id,
+                                   &blocks) &&
+          blocks == 1);
+    litryn_authored_profile_projection *projection = NULL;
+    size_t children;
+    CHECK(
+        test_profile_root_child(f->source, f->syntax, f->authored, id, 0, &children, &projection) &&
+        projection);
+    litryn_authored_profile_block block;
+    CHECK(litryn_authored_profile_projection_disposition(projection) ==
+              LITRYN_AUTHORED_PROFILE_VALID &&
+          litryn_authored_profile_projection_block(projection, 0, &block) == LITRYN_OK &&
+          block.kind == LITRYN_AUTHORED_PROFILE_ROOT_PARAGRAPH);
     unsigned char display[64];
     size_t at = 0;
-    for (size_t i = 0; i < litryn_editor_view_run_count(view); ++i)
+    for (size_t e = block.first_event; e < block.first_event + block.event_count; ++e)
     {
-        litryn_editor_view_run run;
+        litryn_authored_profile_event event;
+        litryn_authored_text_fragment fragment;
+        litryn_authored_profile_context context;
         size_t copied;
-        CHECK(litryn_editor_view_run_at(view, i, &run) == LITRYN_OK);
-        CHECK(litryn_editor_view_copy_run_text(view, i, f->source, (litryn_source_id){SOURCE_ID},
-                                               revision, length, display + at, sizeof(display) - at,
-                                               &copied, NULL) == LITRYN_OK);
+        CHECK(litryn_authored_profile_projection_event(projection, e, &event) == LITRYN_OK);
+        if (event.kind != LITRYN_AUTHORED_PROFILE_TEXT_FRAGMENT)
+        {
+            continue;
+        }
+        CHECK(litryn_authored_profile_projection_fragment(projection, e, &fragment) == LITRYN_OK);
+        CHECK(litryn_authored_profile_projection_context(projection, event.context, &context) ==
+              LITRYN_OK);
+        CHECK(test_profile_fragment_text(f->source, &event, &fragment, display + at,
+                                         sizeof(display) - at, &copied));
         const litryn_authored_profile_mark_value strong =
             (marked == 1 || marked == 3) && at == 3 ? LITRYN_AUTHORED_PROFILE_MARK_TRUE
                                                     : LITRYN_AUTHORED_PROFILE_MARK_UNSPECIFIED;
         const litryn_authored_profile_mark_value emphasis =
             marked == 2 && at == 3 ? LITRYN_AUTHORED_PROFILE_MARK_TRUE
                                    : LITRYN_AUTHORED_PROFILE_MARK_UNSPECIFIED;
-        CHECK(run.strong.value == strong && run.emphasis.value == emphasis);
+        CHECK(!copied || (context.effective_strong.value == strong &&
+                          context.effective_emphasis.value == emphasis));
         at += copied;
     }
     CHECK(at == strlen(expected) && memcmp(display, expected, at) == 0);
-    litryn_editor_view_destroy(full);
-    litryn_editor_view_destroy(view);
+    litryn_authored_profile_projection_destroy(projection);
     litryn_authored_result_destroy(authored);
     litryn_syntax_tree_destroy(syntax);
     litryn_token_stream_destroy(tokens);
@@ -259,9 +268,10 @@ static bool generated_space_text_boundaries(void)
                     CHECK(expect_plan(&request, base + cases[i].start, cases[i].removed,
                                       (bytes){cases[i].insert, strlen(cases[i].insert)},
                                       base + cases[i].caret,
-                                      *cases[i].payload ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS
-                                                        : LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
-                                      &plan));
+                                      /* After the typed text, or, a deletion's, after the
+                                       * retained text: the group after it has no text to stand
+                                       * before. */
+                                      LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, &plan));
                     const size_t after_length =
                         wrap((bytes){cases[i].result, strlen(cases[i].result)},
                              configured_root != 0, after);
@@ -288,6 +298,8 @@ static bool generated_space_text_boundaries(void)
     return true;
 }
 
+/* A paragraph that is a group (`{b}`) has no join; the spaces at the seam stay as written, the left
+ * paragraph's when both have some, an explicit space staying (EDITING "Joins"). */
 static bool generated_space_join_boundaries(void)
 {
     const char *sources[] = {"a \n\n{b}", "a \n\n {b}", "a\n\n {b}"};
@@ -304,81 +316,51 @@ static bool generated_space_join_boundaries(void)
             CHECK(build_fixture(&f, source, length));
             CHECK(litryn_syntax_tree_diagnostic_count(f.syntax) == 0);
             CHECK(body_paragraph(&f, 0, &left) && body_paragraph(&f, 1, &right));
-            for (size_t separator = 0; separator < 2; ++separator)
-            {
-                const litryn_authored_paragraph_join_request request =
-                    join_request(&f, left, right, (litryn_authored_edit_join_separator)separator);
-                litryn_authored_text_edit_plan *plan =
-                    (litryn_authored_text_edit_plan *)(uintptr_t)1;
-                litryn_authored_edit_disposition disposition;
-                litryn_authored_edit_capability capability;
-                CHECK(litryn_authored_paragraph_join_plan_create(litryn_allocator_system(),
-                                                                 &request, &plan, &disposition,
-                                                                 &capability, NULL) == LITRYN_OK);
-                CHECK(plan == NULL && disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED &&
-                      capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_PARAGRAPH);
-                CHECK(litryn_source_revision(f.source) == 1 && source_is(f.source, source, length));
-            }
+            litryn_authored_text_edit_request request;
+            CHECK(join_request(&f, left, right, true, &request));
+            litryn_authored_text_edit_plan *plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
+            litryn_authored_edit_disposition disposition;
+            litryn_authored_edit_capability capability;
+            CHECK(join_plan_create(litryn_allocator_system(), &request, true, &plan, &disposition,
+                                   &capability, NULL) == LITRYN_OK);
+            CHECK(plan == NULL && disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED &&
+                  capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE);
+            CHECK(litryn_source_revision(f.source) == 1 && source_is(f.source, source, length));
             destroy_fixture(&f);
         }
     }
     const join_plan_case safe[] = {
         {.before = B("a \n\n b"),
-         .after = B("a \\space{}b"),
-         .inserted = B("\\space{}"),
+         .after = B("a b"),
+         .inserted = B(""),
          .right_index = 1,
          .edit_start = 2,
          .edit_length = 3,
          .caret = 2,
-         .separator = LITRYN_AUTHORED_EDIT_JOIN_NONE,
-         .after_tree = TREE(1, P(1), TF(3, L(0, 2), ES(2), L(10, 1)))},
-        {.before = B("a \n\n b"),
-         .after = B("a \\space{} b"),
-         .inserted = B("\\space{}"),
-         .right_index = 1,
-         .edit_start = 2,
-         .edit_length = 2,
-         .caret = 10,
-         .separator = LITRYN_AUTHORED_EDIT_JOIN_ONE_ASCII_SPACE,
-         .after_tree = TREE(1, P(1), TF(3, L(0, 2), ES(2), L(10, 2)))},
+         .kept = 1,
+         .after_tree = TREE(1, P(1), T(0, 3))},
         {.before = B("a \n\n\\strong{b}"),
-         .after = B("a \\space{}\\strong{b}"),
-         .inserted = B("\\space{}"),
+         .after = B("a \\strong{b}"),
+         .inserted = B(""),
          .right_index = 1,
          .edit_start = 2,
          .edit_length = 2,
+         .caret = 2,
+         .kept = 1,
+         .after_tree = TREE(1, P(2), T(0, 2), S(2, 10, 1), T(10, 1))},
+        {.before = B("a\\space{} \n\n b"),
+         .after = B("a\\space{} b"),
+         .inserted = B(""),
+         .right_index = 1,
+         .edit_start = 10,
+         .edit_length = 3,
          .caret = 10,
-         .separator = LITRYN_AUTHORED_EDIT_JOIN_ONE_ASCII_SPACE,
-         .after_tree = TREE(1, P(2), TF(2, L(0, 2), ES(2)), S(10, 10, 1), T(18, 1))},
+         .kept = 1,
+         .after_tree = TREE(1, P(1), TF(3, L(0, 1), ES(1), L(9, 2)))},
     };
     for (size_t i = 0; i < COUNT(safe); ++i)
     {
         CHECK(run_join_plan_case(&safe[i]));
-    }
-    return true;
-}
-
-static bool generated_space_empty_boundaries(void)
-{
-    const char *before[] = {"\n", "\\document\n\n"};
-    const char *after[] = {"x\\space{}\\space{}\n", "\\document\n\nx\\space{}\\space{}"};
-    for (size_t i = 0; i < COUNT(before); ++i)
-    {
-        fixture f;
-        litryn_authored_handle body;
-        litryn_authored_text_edit_plan *plan = NULL;
-        CHECK(build_fixture(&f, before[i], strlen(before[i])));
-        CHECK(find_body(&f, &body));
-        const size_t start = i ? 11 : 0;
-        const litryn_authored_text_edit_request request = planner_request(
-            &f, i ? LITRYN_AUTHORED_EDIT_PARAGRAPH_START : LITRYN_AUTHORED_EDIT_EMPTY_BODY, body,
-            start, 0, LITRYN_AUTHORED_EDIT_BEFORE_NEXT, LITRYN_AUTHORED_EDIT_BEFORE_NEXT, "x  ", 3);
-        CHECK(expect_plan(&request, start, 0, (bytes)B("x\\space{}\\space{}"), start + 17,
-                          LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, &plan));
-        CHECK(apply_owned_plan(&f, plan, after[i], strlen(after[i]), NULL));
-        CHECK(litryn_syntax_tree_diagnostic_count(f.syntax) == 0);
-        litryn_authored_text_edit_plan_destroy(plan);
-        destroy_fixture(&f);
     }
     return true;
 }
@@ -402,9 +384,8 @@ static bool generated_space_boundary_failures(void)
         litryn_authored_edit_disposition disposition;
         litryn_authored_edit_capability capability;
         litryn_authored_edit_measurement work;
-        CHECK(litryn_authored_text_edit_plan_create(failing_allocator_make(&baseline), &request,
-                                                    &plan, &disposition, &capability,
-                                                    &work) == LITRYN_OK);
+        CHECK(test_text_plan_create(failing_allocator_make(&baseline), &request, &plan,
+                                    &disposition, &capability, &work) == LITRYN_OK);
         /* Safe: suffix 1+8 and the next byte, and the bytes beside the edit that the `\\-` and
          * comment checks read. Unsafe: refused before generating. */
         CHECK(work.generated_boundary_bytes_inspected == (unsafe ? 0u : 10u));
@@ -424,9 +405,9 @@ static bool generated_space_boundary_failures(void)
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
             work =
                 (litryn_authored_edit_measurement){.generated_boundary_bytes_inspected = SIZE_MAX};
-            CHECK(litryn_authored_text_edit_plan_create(failing_allocator_make(&state), &request,
-                                                        &plan, &disposition, &capability,
-                                                        &work) == LITRYN_ERROR_OUT_OF_MEMORY);
+            CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan,
+                                        &disposition, &capability,
+                                        &work) == LITRYN_ERROR_OUT_OF_MEMORY);
             CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
                   disposition == LITRYN_AUTHORED_EDIT_NOOP &&
                   capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY &&
@@ -435,9 +416,8 @@ static bool generated_space_boundary_failures(void)
             CHECK(litryn_source_revision(f.source) == 2 &&
                   source_is(f.source, source, strlen(source)));
             state.fail_on_attempt = 0;
-            CHECK(litryn_authored_text_edit_plan_create(failing_allocator_make(&state), &request,
-                                                        &plan, &disposition, &capability,
-                                                        NULL) == LITRYN_OK);
+            CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan,
+                                        &disposition, &capability, NULL) == LITRYN_OK);
             litryn_authored_text_edit_plan_destroy(plan);
             CHECK(allocator_balanced(&state));
         }
@@ -456,8 +436,8 @@ static bool generated_space_boundary_failures(void)
                   changed);
             CHECK(source_is(f.source, "a\\space{}      b", 16));
             litryn_authored_edit_caret caret;
-            CHECK(litryn_authored_text_edit_plan_caret(plan, &caret) == LITRYN_OK &&
-                  caret.position == 9 && caret.affinity == LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS);
+            CHECK(test_plan_caret(plan, &caret) == LITRYN_OK && caret.position == 9 &&
+                  caret.affinity == LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS);
             litryn_authored_text_edit_plan_destroy(plan);
             litryn_source_destroy(f.source);
         }
@@ -525,7 +505,6 @@ static bool generated_space_boundaries(void)
     CHECK(shielded_replacement_typing_history());
     CHECK(generated_space_text_boundaries());
     CHECK(generated_space_join_boundaries());
-    CHECK(generated_space_empty_boundaries());
     CHECK(generated_space_boundary_failures());
     return true;
 }

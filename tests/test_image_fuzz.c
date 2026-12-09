@@ -512,12 +512,15 @@ static litryn_result gather(void *context, const unsigned char *bytes, size_t co
         g->bytes = grown;
         g->capacity = capacity;
     }
-    memcpy(g->bytes + g->length, bytes, count);
+    if (count) /* An empty first chunk leaves no storage. */
+    {
+        memcpy(g->bytes + g->length, bytes, count);
+    }
     g->length += count;
     return LITRYN_OK;
 }
 
-static size_t passed_through; /* Admitted PNGs whose own stream inflated (I6). */
+static size_t passed_through; /* Admitted PNGs whose own stream inflated. */
 
 static void png_case(const mutant *m)
 {
@@ -551,7 +554,7 @@ static void png_case(const mutant *m)
               colour.srgb == view.image_colour.srgb &&
               colour.profile_bytes == view.image_colour.profile_bytes);
         /* A file PDF output passes through (its own zlib stream) inflates by core's inflater,
-         * which a PDF reader stands for, to exactly its filtered rows (G10 I6). */
+         * which a PDF reader stands for, to exactly its filtered rows. */
         litryn_png_look look;
         CHECK(litryn_png_look_read(bytes, m->size, &look) == LITRYN_OK);
         if (look.direct)
@@ -624,7 +627,7 @@ static void pdf_case(const mutant *m)
             litryn_pdf_page_release(a, &out);
         }
         ++(r == LITRYN_OK ? admitted : refused)[2];
-        /* PDF/X-4's scan of the same page (LIVE_PUBLISHING "PDF/X-4"): it reads or refuses as
+        /* PDF/X-4's scan of the same page (OUTPUT "PDF/X-4"): it reads or refuses as
          * the page does, its flags only the five it names, and leaves nothing allocated. */
         unsigned flags = 0;
         why = LITRYN_PDF_ADMITTED;
