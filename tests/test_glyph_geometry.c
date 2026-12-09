@@ -350,8 +350,8 @@ static litryn_result fit_edges(void *user, const litryn_optical_fitting_request 
 {
     const optical_case *c = user;
     const bool empty = !q->composition->lines[q->line].visual_cluster_count;
-    *out =
-        (litryn_optical_fitting_allowance){empty ? 0 : c->left, empty ? 0 : c->right, c->justify};
+    *out = (litryn_optical_fitting_allowance){
+        .left = empty ? 0 : c->left, .right = empty ? 0 : c->right, .justify = c->justify};
     return LITRYN_OK;
 }
 
@@ -360,7 +360,8 @@ static litryn_result final_edges(void *user, const litryn_margin_protrusion_poli
 {
     const optical_case *c = user;
     *out = (litryn_margin_protrusion_limit){
-        true, q->geometry.side == LITRYN_MARGIN_PROTRUSION_LEFT ? c->left : c->right};
+        .enabled = true,
+        .amount = q->geometry.side == LITRYN_MARGIN_PROTRUSION_LEFT ? c->left : c->right};
     return LITRYN_OK;
 }
 

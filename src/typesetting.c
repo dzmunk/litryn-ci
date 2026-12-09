@@ -2142,7 +2142,7 @@ static litryn_result sign_plan(signer *out, const litryn_text_paragraph *input)
                                      c->justify,
                                      (litryn_u64)c->placement,
                                      c->hyphenation,
-                                     c->protrusion,
+                                     (litryn_u64)c->protrusion | (c->protrusion_amounts ? 2u : 0u),
                                      LITRYN_RANGE_STRETCH(c->word_spacing),
                                      LITRYN_RANGE_SHRINK(c->word_spacing),
                                      LITRYN_RANGE_STRETCH(c->glyph_scaling),
@@ -2161,6 +2161,11 @@ static litryn_result sign_plan(signer *out, const litryn_text_paragraph *input)
                 (litryn_u64)(litryn_i64)c->glyph_scaling[LITRYN_RANGE_DESIRED],
                 (litryn_u64)(litryn_i64)c->letter_spacing[LITRYN_RANGE_DESIRED]};
             PUT(put_u64s(out, desired, sizeof(desired) / sizeof(desired[0])));
+        }
+        /* Its `protrusion-amounts` table by its content digest. */
+        if (c->protrusion_amounts)
+        {
+            PUT(put_u64(out, c->protrusion_amounts));
         }
     }
     return LITRYN_OK;
