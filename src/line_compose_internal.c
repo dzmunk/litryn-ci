@@ -46,6 +46,8 @@ struct litryn_line_compose_result
     litryn_line_compose_patch patch; /* Its stamp, and what its last build kept. */
     /* The patch of the build its origin names (the first whose lines its lines equal). */
     litryn_line_compose_patch origin_patch;
+    /* From the result its request's reach stamped (litryn_line_compose_reach_get). */
+    litryn_line_compose_patch reach;
 };
 
 typedef struct patch_state
@@ -2148,6 +2150,57 @@ static litryn_result piece_hold(litryn_vector *held, const litryn_line_compose_r
  * own bases `own`, one per paragraph and one more), each taken one's from the earlier composition
  * o by reference, the pieces their records stand in; and its lines, bidi runs, paragraph records
  * and bases, numbered as its own. Everything that can fail is done before the result changes. */
+/* x, then y: the lines x kept, those y kept again. A line in both fronts stays in place; one in
+ * x's tail that y's tail moves again moves by both differences (modular, as each is); every other
+ * line is in neither part. */
+static litryn_line_compose_patch patch_then(const litryn_line_compose_patch *x,
+                                            const litryn_line_compose_patch *y)
+{
+    /* The middle result's lines from `u` on are in x's tail and in y's. */
+    const size_t u = x->tail_to > y->tail_from ? x->tail_to : y->tail_from;
+    return (litryn_line_compose_patch){
+        .stamp = y->stamp,
+        .origin = y->origin,
+        .from = x->from,
+        .from_origin = x->from_origin,
+        .front_lines = x->front_lines < y->front_lines ? x->front_lines : y->front_lines,
+        .front_logical = x->front_logical && y->front_logical,
+        .tail_from = u - x->lines,
+        .tail_to = u + y->lines,
+        .lines = x->lines + y->lines,
+        .clusters = x->clusters + y->clusters,
+        .glyphs = x->glyphs + y->glyphs,
+        .mappings = x->mappings + y->mappings,
+        .bytes = x->bytes + y->bytes,
+        .logical = x->logical + y->logical,
+        .tail_logical = x->tail_logical && y->tail_logical};
+}
+
+/* The patch from the result stamped `reach` a build keeps that patched o by p (every line kept
+ * when `same`): p itself when o is that result, else what o keeps from it (its reach, its own
+ * patch, or its origin's, whose lines are o's) then p. */
+static litryn_line_compose_patch reached(const litryn_line_compose_result *o,
+                                         const litryn_line_compose_patch *p, bool same,
+                                         litryn_u64 reach)
+{
+    if (!reach || !p->from || p->from == reach)
+    {
+        return p->from && p->from == reach ? *p : (litryn_line_compose_patch){0};
+    }
+    litryn_line_compose_patch was = o->reach.from == reach   ? o->reach
+                                    : o->patch.from == reach ? o->patch
+                                    : o->origin_patch.from == reach
+                                        ? o->origin_patch
+                                        : (litryn_line_compose_patch){0};
+    if (!was.from || !same)
+    {
+        return was.from ? patch_then(&was, p) : was;
+    }
+    was.stamp = p->stamp;
+    was.origin = p->origin;
+    return was;
+}
+
 static litryn_result assemble(builder *b, const litryn_line_compose_result *o,
                               const paragraph_base *own)
 {
@@ -2421,6 +2474,7 @@ static litryn_result assemble(builder *b, const litryn_line_compose_result *o,
                                                .logical = back ? tail_shift : 0,
                                                .tail_logical = tail_logical};
         t->origin_patch = same && o->origin_patch.stamp ? o->origin_patch : t->patch;
+        t->reach = reached(o, &t->patch, same, b->request->reach);
         b->joined = true;
     }
     b->report.work.copied_paragraphs += taken;
@@ -2811,6 +2865,7 @@ static litryn_result build_internal(litryn_allocator allocator,
             b->result->patch =
                 (litryn_line_compose_patch){.stamp = request->stamp, .origin = request->stamp};
             b->result->origin_patch = b->result->patch;
+            b->result->reach = (litryn_line_compose_patch){0};
         }
         b->report.result = b->result;
         b->report.work.runs = b->result->runs.length;
@@ -3044,6 +3099,17 @@ litryn_result litryn_line_compose_origin_patch_get(const litryn_line_compose_res
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     *out = r->patch.stamp ? r->origin_patch : r->patch;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_line_compose_reach_get(const litryn_line_compose_result *r,
+                                            litryn_line_compose_patch *out)
+{
+    if (!r || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = r->reach;
     return LITRYN_OK;
 }
 

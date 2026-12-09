@@ -179,6 +179,14 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     litryn_configure_target(litryn_publication_locality_tests)
     add_test(NAME litryn.publication_locality COMMAND litryn_publication_locality_tests)
     set_tests_properties(litryn.publication_locality PROPERTIES LABELS "editor;runtime;integration")
+    # A burst of keys over 400 pages, then its completion, against a whole session and cold ones:
+    # about 5 GB and 90 s; one such test at a time.
+    if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT EMSCRIPTEN)
+        add_test(NAME litryn.publication_burst_capacity
+            COMMAND litryn_publication_locality_tests --burst-capacity)
+        set_tests_properties(litryn.publication_burst_capacity PROPERTIES
+            LABELS "editor;runtime;integration;capacity" RESOURCE_LOCK litryn_capacity_memory)
+    endif()
     add_executable(litryn_live_session_tests tests/test_live_session.c tests/test_allocator.c)
     litryn_test_hyphenation_packs(litryn_live_session_tests)
     target_include_directories(litryn_live_session_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/app")
