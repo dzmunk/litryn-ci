@@ -481,8 +481,13 @@ The page's caret is its own layer (`app/native_caret.js`) on the engine's caret 
 device pixels, about one CSS pixel wide and never under one device pixel, as tall as its run's
 ascent and descent. It blinks with a 530 ms phase and soft fade (a step under reduced motion; View ›
 Steady Caret stops it), glides 60 ms along its line while typing or deletion moves it (View ›
-Animate Caret, off under reduced motion), moves at once on a click, an arrow or a new line, and is
-never hidden while a typed key is on its way; Source's caret follows the same settings. The one
+Animate Caret, off under reduced motion), moves at once on a click, an arrow, a new line or an
+edit that replaced a selection (to the removed text's start, as Word does), and is never hidden
+while a typed key is on its way. While an edit lands it holds a step back against the typing, at
+most until the second it waits for the edit ends, then stands where the page placed it. Source's
+caret follows the same settings. `tests/native_caret.mjs` and
+`tests/editor_selection_delete_browser.mjs` (a selection by click, keys or drag deleted by
+Backspace, Delete or Cut, in ragged and justified text, on both routes) prove it. The one
 typing-rest signal (`apps/editor/src/core/typing_rest.ts`) rests 400 ms after the last typed key (at
 once for a caret-only key or a press); blink, Properties' reading and Source's problem marks settle
 on it. `tests/editor_typing_feel_browser.mjs` holds keys against `apps/editor/typing-budget.json`,

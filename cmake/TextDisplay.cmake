@@ -69,6 +69,10 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_input.mjs")
             set_tests_properties(litryn.native_input PROPERTIES LABELS "editor;integration"
                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60)
+            add_test(NAME litryn.native_caret COMMAND "${LITRYN_NODE_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_caret.mjs")
+            set_tests_properties(litryn.native_caret PROPERTIES LABELS "editor;integration"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60)
             add_test(NAME litryn.native_edit_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_edit_wasm.mjs"
                 "$<TARGET_FILE:litryn_native_edit_tests>" "${LITRYN_INSPECTION_ASSETS}" "$<TARGET_FILE:litryn_native_navigation_tests>")
