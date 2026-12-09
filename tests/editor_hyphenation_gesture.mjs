@@ -64,6 +64,7 @@ export async function installHyphenationTrace(browser) {
                     ),
                     source,
                     reader: preview?.identity,
+                    // Not a wait for the current page: what the page shows, recorded.
                     active: preview?.isActive(),
                     input: preview?.observe().input,
                     errors: [...document.querySelectorAll('[data-test="typography.setting-error"]')]

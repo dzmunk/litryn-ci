@@ -2279,7 +2279,7 @@ static bool note_span_evidence(void)
                     "notes-spans", ".pdf", extra, &pdf));
     CHECK(count(&pdf, "/S /Note ") == 2 && count(&pdf, "/S /Span ") == 3);
     CHECK(count(&pdf, "/S /Span /P ") == 3 && count(&pdf, "/Lang (de) ") == 2 &&
-          count(&pdf, "/Lang (en-us) /Pg ") == 1);
+          count(&pdf, "/Lang (en-us) /K") == 1);
     const unsigned char *page;
     size_t page_length;
     CHECK(pdf_page_stream(&pdf, 0, &page, &page_length) && balanced(page, page_length));
@@ -5036,7 +5036,7 @@ static bool element_links(void)
     char path[1024];
     snprintf(path, sizeof(path), "%s/element-links.pdf", work);
     bytes pdf = {0};
-    CHECK(read_pdf(path, &pdf));
+    CHECK(read_file(path, &pdf));
 
     /* Each destination's page object and what follows it: the cover's page is the box's, and
      * main's (the second page) and back's (the third) follow it, three objects apart. */
@@ -5087,7 +5087,7 @@ static bool element_links(void)
         "\\ref(pond), \\home.}\n";
     CHECK(compile_as(more, "element-links-more", ".pdf", "--evaluate") == 0);
     snprintf(path, sizeof(path), "%s/element-links-more.pdf", work);
-    CHECK(read_pdf(path, &pdf));
+    CHECK(read_file(path, &pdf));
     size_t covers = 0;
     for (const unsigned char *at = pdf.data;
          (at = find_in(at, pdf.length - (size_t)(at - pdf.data), "/GoTo /D /cover")); ++at)

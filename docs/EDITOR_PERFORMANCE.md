@@ -645,31 +645,6 @@ resident size:
 | 200 uses of one artwork, 20 distinct sets of a length, a colour and an angle (10 pages) | 101 ms | 21.0 MB |
 | 2,000 uses of the same 20 sets (100 pages) | 0.53 s | 103 MB |
 
-## PDF file size
-
-A PDF's objects that are not streams go into object streams indexed by a cross-reference stream
-([OUTPUT](OUTPUT.md#pdf-file-structure)), and a structure element names its first page once and
-holds that page's content as bare MCIDs ([OUTPUT](OUTPUT.md#tagged-pdf-profile)). On the aarch64
-VM, editor profile, GCC 15 Release, against the classic cross-reference table (commit `fd68dc7da`):
-the bytes `litryn compile` writes, and the CPU time of the writer alone (`litryn_native_scene_pdf`
-of a scene composed once, the median of five writes), eight rounds alternating the two builds:
-
-| Document | PDF bytes | Write CPU |
-| --- | --- | --- |
-| `numbered-prose-1545` (103 pages) | 530,338 to 157,281 (−70.3 %) | 189.8 to 192.8 ms (+1.6 %, +1.1 to +2.1) |
-| 1,200 paragraphs (160 pages) | 806,950 to 260,503 (−67.7 %) | 281.0 to 285.4 ms (+1.5 %, +0.7 to +1.8) |
-| The 99 bundled examples that write | 2,828,835 to 2,031,821 (−28.2 %; each −1 % to −73 %) | 255 ms summed over the 91 set in Tinos, +4.2 % (+3.9 to +4.4) |
-
-Every PDF is smaller and reads the same: `pdftotext` and Poppler's structure tree (`pdfinfo
--struct-text`) give identical output for all 101 documents. The write's extra time is deflating the
-object streams' text, about 8 µs for every kilobyte the file loses on a long document (up to 25 on a
-short one), so it grows with the saving; the whole compile's CPU stays within its noise (−0.2 % to
-+0.1 %, three rounds of the CLI on every document, measured with the object streams alone). Packing
-64 objects to a stream instead of 128 writes 0.6 % more over these documents and 256 only 0.2 %
-less. A compressor fills its distance codes by range rather than walking 32,768 distances, which
-halves a blank page's write (72 to 38 µs on the laptop) and keeps the small documents' added cost
-proportional to their structure.
-
 ## Measured limits
 
 The cases [STATUS](STATUS.md) lists as broken or partial, as last measured.

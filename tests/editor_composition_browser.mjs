@@ -12,10 +12,9 @@ import path from 'node:path';
 import { createNativePublishing, nextCommand } from '../apps/publishing/native.mjs';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { openComposition, withEditorBrowser } from './editor_browser_driver.mjs';
+import { openComposition, withEditorBrowser, awaitShownPage } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
-import { pdfText } from './pdf_streams.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const fontFiles = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
@@ -83,7 +82,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
                 ),
             );
         const click = async (selector) => {
@@ -259,11 +258,7 @@ try {
             }
         });
         await b.evaluate('window.confirm=()=>true');
-        await b.wait(() =>
-            b.evaluate(
-                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return !!p?.isActive()})()`,
-            ),
-        );
+        await awaitShownPage(b);
         await open(document_);
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
         await click(`${hook('pages.list')} button`);
@@ -1611,7 +1606,7 @@ try {
                 ),
                 'the page as a form of its box',
             );
-            assert(pdfText(form).includes('/FontBBox [0 0 700 700]'), 'with its own font');
+            assert(form.includes(Buffer.from('/FontBBox [0 0 700 700]')), 'with its own font');
             await mutate({ kind: 'undo' }, witness.plain, 'undo the PDF page');
 
             // Output is the document's: an export is the same bytes each time, and non-printing

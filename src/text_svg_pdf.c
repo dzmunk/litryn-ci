@@ -52,147 +52,12 @@ bool litryn_text_svg_text_overprints(litryn_u32 color, const litryn_ink *ink)
            (!(ink->flags & LITRYN_INK_KNOCKOUT) && (!color || (ink->flags & LITRYN_INK_BLACK)));
 }
 
-/* ---- File structure (OUTPUT "PDF file structure") ----
- * Each object that is not a stream goes into an object stream (ISO 32000-1 7.5.7): when the next
- * object starts, the value just written (its bytes between "N 0 obj\n" and "endobj\n") moves from
- * the file to the object stream being gathered. Every PDF_PACK_OBJECTS of them are written as one
- * object stream where the last of them stood, numbered after every object the plan numbers, so
- * what is gathered stays bounded however long the document. Streams stay where they are written.
- * The cross-reference stream (7.5.8) after the last object finds each object, by its offset or by
- * its object stream and index there. */
-enum
-{
-    PDF_PACK_OBJECTS = 128
-};
-
-typedef struct pdf_pack
-{
-    /* Per object number: its ordinal among the objects packed, plus one; zero for one written in
-     * place, whose offset is in `offsets`. */
-    size_t *member;
-    size_t first;         /* The first object stream's number: one past the plan's objects. */
-    size_t next;          /* The next object stream's (or, once packing ends, the xref stream's). */
-    size_t open;          /* The object being written, zero for none. */
-    bool open_stream;     /* It is a stream (pdf_stream_open). */
-    bool packing;         /* Objects that are not streams are being packed. */
-    litryn_vector values; /* The gathered values, back to back. */
-    size_t ids[PDF_PACK_OBJECTS], ends[PDF_PACK_OBJECTS];
-    size_t gathered; /* Values gathered: each one's object and where it ends in `values`. */
-    size_t packed;   /* Objects packed so far. */
-} pdf_pack;
-
-static litryn_result pdf_body_begin(writer *w);
-static litryn_result pdf_body_hold(writer *w);
-static litryn_result pdf_generated(writer *w, size_t *offsets, size_t length_id,
-                                   const unsigned char *data, size_t count);
-static void pdf_swap_vector(writer *w, litryn_vector *parked);
-
-static size_t decimal_digits(size_t n)
-{
-    size_t digits = 1;
-    for (; n >= 10; n /= 10)
-    {
-        ++digits;
-    }
-    return digits;
-}
-
-static litryn_result pdf_object(writer *w, size_t *offsets, size_t id);
-
-/* The values gathered, as one object stream: N pairs of object number and offset from /First,
- * then the values. */
-static litryn_result pdf_pack_flush(writer *w, size_t *offsets)
-{
-    pdf_pack *k = w->pack;
-    if (!k->gathered)
-    {
-        return LITRYN_OK;
-    }
-    size_t first = 0;
-    for (size_t i = 0; i < k->gathered; ++i)
-    {
-        first += decimal_digits(k->ids[i]) + decimal_digits(i ? k->ends[i - 1] : 0) + 2;
-    }
-    TRY(pdf_object(w, offsets, k->next++));
-    TRY(literal(w, "<< /Type /ObjStm /N "));
-    TRY(integer(w, k->gathered));
-    TRY(literal(w, " /First "));
-    TRY(integer(w, first));
-    TRY(literal(w, " "));
-    TRY(pdf_body_begin(w));
-    for (size_t i = 0; i < k->gathered; ++i)
-    {
-        TRY(integer(w, k->ids[i]));
-        TRY(literal(w, " "));
-        TRY(integer(w, i ? k->ends[i - 1] : 0));
-        TRY(literal(w, " "));
-    }
-    TRY(litryn_text_svg_append(w, k->values.data, k->values.length));
-    TRY(pdf_body_hold(w));
-    k->gathered = 0;
-    k->values.length = 0;
-    return pdf_generated(w, offsets, 0, w->body.data, w->body.length);
-}
-
-/* The object being written is complete: one that is not a stream, while packing, moves into the
- * object stream being gathered. */
-static litryn_result pdf_pack_close(writer *w, size_t *offsets)
-{
-    pdf_pack *k = w->pack;
-    const size_t id = k->open;
-    k->open = 0;
-    if (!id || !k->packing || k->open_stream)
-    {
-        return LITRYN_OK;
-    }
-    static const char end[] = "endobj\n";
-    const size_t start = offsets[id] + decimal_digits(id) + sizeof(" 0 obj\n") - 1;
-    const char *bytes = w->bytes.data;
-    if (w->bytes.length < start + sizeof(end) - 1 ||
-        memcmp(bytes + w->bytes.length - (sizeof(end) - 1), end, sizeof(end) - 1))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const size_t length = w->bytes.length - (sizeof(end) - 1) - start;
-    pdf_swap_vector(w, &k->values);
-    w->staging = true;
-    const litryn_result moved = litryn_text_svg_append(w, bytes + start, length);
-    w->staging = false;
-    pdf_swap_vector(w, &k->values);
-    TRY(moved);
-    w->bytes.length = offsets[id];
-    offsets[id] = 0;
-    k->member[id] = ++k->packed;
-    k->ids[k->gathered] = id;
-    k->ends[k->gathered++] = k->values.length;
-    return k->gathered == PDF_PACK_OBJECTS ? pdf_pack_flush(w, offsets) : LITRYN_OK;
-}
-
-/* Packing ends: what is gathered is written, and every later object stays in place. */
-static litryn_result pdf_pack_end(writer *w, size_t *offsets)
-{
-    TRY(pdf_pack_close(w, offsets));
-    TRY(pdf_pack_flush(w, offsets));
-    w->pack->packing = false;
-    return LITRYN_OK;
-}
-
-/* The keyword that makes the object being written a stream, which stays in place. */
-static litryn_result pdf_stream_open(writer *w, const char *keyword)
-{
-    w->pack->open_stream = true;
-    return literal(w, keyword);
-}
-
 /* PDF 1.7 uses the native paint projection, not an SVG/HTML parser. Object
  * numbers and byte offsets are local to this export; no timestamps or source
  * strings enter the file. Forms share exact native face/glyph outlines. */
 static litryn_result pdf_object(writer *w, size_t *offsets, size_t id)
 {
-    TRY(pdf_pack_close(w, offsets));
     offsets[id] = w->bytes.length;
-    w->pack->open = id;
-    w->pack->open_stream = false;
     TRY(integer(w, id));
     return literal(w, " 0 obj\n");
 }
@@ -380,23 +245,6 @@ static litryn_result pdf_squeeze_sink(void *context, const unsigned char *bytes,
 /* A generated stream's data, after its dictionary's other entries: /Filter when it compresses,
  * /Length (a reference to object length_id, or written in place when length_id is zero), the
  * data, and its length object. */
-/* `data` compressed into w->deflated while shorter than `limit`; *larger when it is not. */
-static litryn_result pdf_deflate_data(writer *w, const unsigned char *data, size_t count,
-                                      size_t limit, bool *larger)
-{
-    TRY(pdf_deflater(w, count));
-    w->deflated.length = 0;
-    pdf_swap_vector(w, &w->deflated);
-    w->staging = true;
-    pdf_squeeze q = {w, limit, false};
-    const litryn_result made =
-        litryn_deflate_write(w->deflate, data, count, true, pdf_squeeze_sink, &q);
-    w->staging = false;
-    pdf_swap_vector(w, &w->deflated);
-    *larger = q.larger;
-    return made;
-}
-
 static litryn_result pdf_generated(writer *w, size_t *offsets, size_t length_id,
                                    const unsigned char *data, size_t count)
 {
@@ -404,10 +252,16 @@ static litryn_result pdf_generated(writer *w, size_t *offsets, size_t length_id,
     bool compressed = false;
     if (!w->limits.uncompressed && count > sizeof(filter) - 1)
     {
-        bool larger = false;
+        TRY(pdf_deflater(w, count));
+        w->deflated.length = 0;
+        pdf_swap_vector(w, &w->deflated);
+        w->staging = true;
+        pdf_squeeze q = {w, count - (sizeof(filter) - 1), false};
         const litryn_result made =
-            pdf_deflate_data(w, data, count, count - (sizeof(filter) - 1), &larger);
-        if (made != LITRYN_OK && !larger)
+            litryn_deflate_write(w->deflate, data, count, true, pdf_squeeze_sink, &q);
+        w->staging = false;
+        pdf_swap_vector(w, &w->deflated);
+        if (made != LITRYN_OK && !q.larger)
         {
             return made;
         }
@@ -426,7 +280,7 @@ static litryn_result pdf_generated(writer *w, size_t *offsets, size_t length_id,
         TRY(integer(w, length));
         TRY(literal(w, " "));
     }
-    TRY(pdf_stream_open(w, ">>\nstream\n"));
+    TRY(literal(w, ">>\nstream\n"));
     TRY(litryn_text_svg_append(w, (const char *)bytes, length));
     TRY(literal(w, "\nendstream\nendobj\n"));
     if (length_id)
@@ -469,104 +323,6 @@ static litryn_result pdf_body_end(writer *w, size_t *offsets, size_t length_id)
 {
     TRY(pdf_body_hold(w));
     return pdf_generated(w, offsets, length_id, w->body.data, w->body.length);
-}
-
-/* The cross-reference stream (ISO 32000-1 7.5.8), the last object, its dictionary the trailer: a
- * row per object number of a type byte, a field `width` bytes wide and a two-byte one, each
- * big-endian. Type 0 is object 0, the free list's head (next 0, generation 65535); type 1 an
- * object in place (its offset, generation 0); type 2 a packed one (its object stream, its index
- * there). Compressed, each row is PNG's Up of the row above (/Predictor 12), which leaves the
- * climbing offsets and indexes small differences; uncompressed, the rows as they are. `id` is
- * PDF/X-4's file identifier, NULL for none. */
-static litryn_result pdf_xref_stream(writer *w, size_t *offsets, const unsigned char *id)
-{
-    const pdf_pack *k = w->pack;
-    const size_t self = k->next;
-    TRY(pdf_object(w, offsets, self));
-    const size_t size = self + 1;
-    size_t most = 0;
-    for (size_t i = 1; i < size; ++i)
-    {
-        const size_t value =
-            k->member[i] ? k->first + (k->member[i] - 1) / PDF_PACK_OBJECTS : offsets[i];
-        if (!value)
-        {
-            return LITRYN_ERROR_LIMIT; /* Planned and never written. */
-        }
-        most = value > most ? value : most;
-    }
-    size_t width = 1;
-    while (width < sizeof(size_t) && most >> (8 * width))
-    {
-        ++width;
-    }
-    const size_t columns = width + 3;
-    TRY(literal(w, "<< /Type /XRef /Size "));
-    TRY(integer(w, size));
-    TRY(literal(w, " /W [1 "));
-    TRY(integer(w, width));
-    TRY(literal(w, " 2] /Root 1 0 R "));
-    if (w->info_object)
-    {
-        TRY(literal(w, "/Info "));
-        TRY(pdf_reference(w, w->info_object));
-    }
-    if (id)
-    {
-        /* The file identifier X-4 requires: the digest of what precedes its metadata, twice. */
-        static const char hex[] = "0123456789abcdef";
-        char text[32];
-        for (size_t i = 0; i < 16; ++i)
-        {
-            text[2 * i] = hex[id[i] >> 4];
-            text[2 * i + 1] = hex[id[i] & 15];
-        }
-        TRY(literal(w, "/ID [<"));
-        TRY(litryn_text_svg_append(w, text, 32));
-        TRY(literal(w, "> <"));
-        TRY(litryn_text_svg_append(w, text, 32));
-        TRY(literal(w, ">] "));
-    }
-    const bool predicted = !w->limits.uncompressed;
-    TRY(pdf_body_begin(w));
-    unsigned char row[3 + sizeof(size_t)], above[3 + sizeof(size_t)] = {0}, out[4 + sizeof(size_t)];
-    for (size_t i = 0; i < size; ++i)
-    {
-        const size_t member = k->member[i];
-        const size_t field = !i       ? 0
-                             : member ? k->first + (member - 1) / PDF_PACK_OBJECTS
-                                      : offsets[i];
-        const size_t index = !i ? 0xffffu : member ? (member - 1) % PDF_PACK_OBJECTS : 0;
-        row[0] = !i ? 0 : member ? 2 : 1;
-        for (size_t b = 0; b < width; ++b)
-        {
-            row[1 + b] = (unsigned char)(field >> (8 * (width - 1 - b)));
-        }
-        row[1 + width] = (unsigned char)(index >> 8);
-        row[2 + width] = (unsigned char)index;
-        out[0] = 2; /* PNG's Up. */
-        for (size_t c = 0; c < columns; ++c)
-        {
-            out[1 + c] = (unsigned char)(row[c] - above[c]);
-            above[c] = row[c];
-        }
-        TRY(predicted ? litryn_text_svg_append(w, (const char *)out, columns + 1)
-                      : litryn_text_svg_append(w, (const char *)row, columns));
-    }
-    TRY(pdf_body_hold(w));
-    if (!predicted)
-    {
-        return pdf_generated(w, offsets, 0, w->body.data, w->body.length);
-    }
-    bool larger = false;
-    TRY(pdf_deflate_data(w, w->body.data, w->body.length, SIZE_MAX, &larger));
-    TRY(literal(w, "/Filter /FlateDecode /DecodeParms << /Columns "));
-    TRY(integer(w, columns));
-    TRY(literal(w, " /Predictor 12 >> /Length "));
-    TRY(integer(w, w->deflated.length));
-    TRY(pdf_stream_open(w, " >>\nstream\n"));
-    TRY(litryn_text_svg_append(w, w->deflated.data, w->deflated.length));
-    return literal(w, "\nendstream\nendobj\n");
 }
 
 /* A form's /BBox: `box` (x0 y0 x1 y1) grown by `reach` on every side and rounded outward to whole
@@ -830,7 +586,7 @@ static litryn_result pdf_tiff(writer *w, size_t *offsets, size_t id,
             TRY(literal(w, "/SMask "));
             TRY(pdf_reference(w, id + 2));
         }
-        TRY(pdf_stream_open(w, ">>\nstream\n"));
+        TRY(literal(w, ">>\nstream\n"));
         const size_t start = w->bytes.length;
         TRY(pdf_tiff_plane(w, im, &h, plane == 1));
         TRY(pdf_stream_end(w, offsets, at + 1, start));
@@ -919,7 +675,7 @@ static litryn_result pdf_image_profile(writer *w, size_t *offsets, size_t id,
         }
         TRY(literal(w, " /Filter /FlateDecode /Length "));
         TRY(pdf_reference(w, id + 1));
-        TRY(pdf_stream_open(w, ">>\nstream\n"));
+        TRY(literal(w, ">>\nstream\n"));
         const size_t start = w->bytes.length;
         TRY(litryn_text_svg_append(w, (const char *)im->encoded + im->colour.offset,
                                    im->colour.length));
@@ -2949,33 +2705,13 @@ static litryn_result pdf_structure_objects(writer *w, const litryn_text_display_
              * property, which no standard attribute says (PDF 32000-1 14.8.5.8). */
             TRY(literal(w, "/A << /O /UserProperties /P [ << /N (Continues) /V true >> ] >> "));
         }
-        /* The page of its first content in a page's own stream is the element's /Pg, and each
-         * content there is its bare MCID (ISO 32000-1 14.7.4.2); content on another page or in a
-         * form is a marked-content reference naming its own. */
-        size_t page = SIZE_MAX;
-        for (size_t k = 0; k < kids && page == SIZE_MAX; ++k)
-        {
-            const pdf_item *item = w->kids[k].kind == 0 ? &w->items[w->kids[k].index] : NULL;
-            page = item && item->form == SIZE_MAX ? item->page : SIZE_MAX;
-        }
-        if (page != SIZE_MAX)
-        {
-            TRY(literal(w, "/Pg "));
-            TRY(pdf_reference(w, w->page_object_base + page * 3));
-        }
         TRY(literal(w, "/K [ "));
         for (size_t k = 0; k < kids; ++k)
         {
             const pdf_kid *kid = &w->kids[k];
-            const pdf_item *item = kid->kind == 0 ? &w->items[kid->index] : NULL;
-            if (item && item->form == SIZE_MAX && item->page == page)
+            if (kid->kind == 0)
             {
-                TRY(integer(w, item->mcid));
-                TRY(literal(w, " "));
-            }
-            else if (item)
-            {
-                TRY(pdf_mcr(w, item));
+                TRY(pdf_mcr(w, &w->items[kid->index]));
             }
             else if (kid->kind == 1)
             {
@@ -3488,7 +3224,7 @@ static litryn_result pdf_form(writer *w, size_t *offsets, size_t id, const litry
     }
     TRY(literal(w, " /Length "));
     TRY(pdf_reference(w, id + 1));
-    TRY(pdf_stream_open(w, ">>\nstream\n"));
+    TRY(literal(w, ">>\nstream\n"));
     const size_t start = w->bytes.length;
     TRY(litryn_text_svg_append(w, (const char *)p->content, p->content_length));
     TRY(pdf_stream_end(w, offsets, id + 1, start));
@@ -3504,7 +3240,7 @@ static litryn_result pdf_form(writer *w, size_t *offsets, size_t id, const litry
         TRY(pdf_part(w, p, o->head, first));
         if (o->stream)
         {
-            TRY(pdf_stream_open(w, "\nstream\n"));
+            TRY(literal(w, "\nstream\n"));
             TRY(litryn_text_svg_append(w, (const char *)o->data, o->data_length));
             TRY(literal(w, "\nendstream"));
         }
@@ -3700,7 +3436,7 @@ static litryn_result pdf_metadata(writer *w, size_t *offsets, const unsigned cha
     TRY(pdf_object(w, offsets, w->metadata_object));
     TRY(literal(w, "<< /Type /Metadata /Subtype /XML /Length "));
     TRY(pdf_reference(w, w->metadata_object + 1));
-    TRY(pdf_stream_open(w, ">>\nstream\n"));
+    TRY(literal(w, ">>\nstream\n"));
     const size_t start = w->bytes.length;
     TRY(literal(w, "<?xpacket begin=\"\357\273\277\" id=\"W5M0MpCehiHzreSzNTczkc9d\"?>\n"
                    "<x:xmpmeta xmlns:x=\"adobe:ns:meta/\">\n"
@@ -3796,7 +3532,7 @@ static litryn_result pdf_effect_image(writer *w, size_t *offsets, size_t id,
     TRY(pdf_reference(w, id + 2));
     TRY(literal(w, "/Length "));
     TRY(pdf_reference(w, id + 1));
-    TRY(pdf_stream_open(w, ">>\nstream\n"));
+    TRY(literal(w, ">>\nstream\n"));
     size_t start = w->bytes.length;
     TRY(litryn_text_svg_append(w, paint, sizeof(paint)));
     TRY(pdf_stream_end(w, offsets, id + 1, start));
@@ -3809,7 +3545,7 @@ static litryn_result pdf_effect_image(writer *w, size_t *offsets, size_t id,
     TRY(pdf_flate_parameters(w, 1, 8, im->width));
     TRY(literal(w, pdf_interpolate(w, true)));
     TRY(pdf_reference(w, id + 3));
-    TRY(pdf_stream_open(w, ">>\nstream\n"));
+    TRY(literal(w, ">>\nstream\n"));
     start = w->bytes.length;
     TRY(litryn_png_data_each(im->encoded, im->bytes, &look, pdf_sink, w));
     return pdf_stream_end(w, offsets, id + 3, start);
@@ -3930,7 +3666,7 @@ static litryn_result pdf_line_show(writer *w, const litryn_text_display_view *v,
 
 static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, hb_font_t **fonts,
                                  hb_draw_funcs_t *draw, const litryn_text_svg_page_extent *bleed,
-                                 size_t *offsets)
+                                 size_t *offsets, size_t objects)
 {
     const size_t image_base = 4;
     const size_t page_base = image_base + w->graphic_count * 4;
@@ -4128,7 +3864,7 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
             }
             TRY(literal(w, " /BitsPerComponent 8 /Filter /DCTDecode /Interpolate false /Length "));
             TRY(pdf_reference(w, id + 1));
-            TRY(pdf_stream_open(w, ">>\nstream\n"));
+            TRY(literal(w, ">>\nstream\n"));
             const size_t start = w->bytes.length;
             TRY(litryn_text_svg_append(w, (const char *)im->encoded, im->bytes));
             TRY(pdf_stream_end(w, offsets, id + 1, start));
@@ -4218,7 +3954,7 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
             TRY(literal(w, "/SMask "));
             TRY(pdf_reference(w, id + 2));
         }
-        TRY(pdf_stream_open(w, ">>\nstream\n"));
+        TRY(literal(w, ">>\nstream\n"));
         size_t start = w->bytes.length;
         TRY(direct ? litryn_png_data_each(im->encoded, im->bytes, &look, pdf_sink, w)
                    : pdf_plane(w, im, colours, false, NULL));
@@ -4241,7 +3977,7 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
         TRY(pdf_flate_parameters(w, 1, 8, im->width));
         TRY(literal(w, pdf_interpolate(w, im->interpolate)));
         TRY(pdf_reference(w, id + 3));
-        TRY(pdf_stream_open(w, ">>\nstream\n"));
+        TRY(literal(w, ">>\nstream\n"));
         start = w->bytes.length;
         TRY(pdf_plane(w, im, 1, true, NULL));
         TRY(pdf_stream_end(w, offsets, id + 3, start));
@@ -4414,17 +4150,57 @@ static litryn_result pdf_content(writer *w, const litryn_text_display_view *v, h
     {
         TRY(pdf_mathml_objects(w, offsets));
     }
-    /* Every object so far is written; what X-4 writes after them, and the cross-reference stream,
-     * stay in place. */
-    TRY(pdf_pack_end(w, offsets));
     unsigned char file_id[16];
     if (w->pdfx)
     {
         TRY(pdf_x4_objects(w, offsets, file_id));
     }
     const size_t xref = w->bytes.length;
-    TRY(pdf_xref_stream(w, offsets, w->pdfx ? file_id : NULL));
-    TRY(literal(w, "startxref\n"));
+    TRY(literal(w, "xref\n0 "));
+    TRY(integer(w, objects + 1));
+    TRY(literal(w, "\n0000000000 65535 f \n"));
+    for (size_t i = 1; i <= objects; ++i)
+    {
+        if (!offsets[i])
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        /* snprintf reports the complete width: n != 20 also rejects offsets
+         * exceeding ten digits, without an always-false 32-bit comparison. */
+        char row[21];
+        const int n =
+            snprintf(row, sizeof(row), "%010" PRIu64 " 00000 n \n", (litryn_u64)offsets[i]);
+        if (n != 20)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        TRY(litryn_text_svg_append(w, row, 20));
+    }
+    TRY(literal(w, "trailer\n<< /Size "));
+    TRY(integer(w, objects + 1));
+    TRY(literal(w, " /Root 1 0 R"));
+    if (w->info_object)
+    {
+        TRY(literal(w, " /Info "));
+        TRY(pdf_reference(w, w->info_object));
+    }
+    if (w->pdfx)
+    {
+        /* The file identifier X-4 requires: the digest of what precedes its metadata, twice. */
+        static const char hex[] = "0123456789abcdef";
+        char text[32];
+        for (size_t i = 0; i < 16; ++i)
+        {
+            text[2 * i] = hex[file_id[i] >> 4];
+            text[2 * i + 1] = hex[file_id[i] & 15];
+        }
+        TRY(literal(w, "/ID [<")); /* After the /Info reference and its space. */
+        TRY(litryn_text_svg_append(w, text, 32));
+        TRY(literal(w, "> <"));
+        TRY(litryn_text_svg_append(w, text, 32));
+        TRY(literal(w, ">]"));
+    }
+    TRY(literal(w, " >>\nstartxref\n"));
     TRY(integer(w, xref));
     return literal(w, "\n%%EOF\n");
 }
@@ -4686,19 +4462,8 @@ static litryn_result emit_pdf_planned(writer *w, const litryn_text_display_view 
         objects += 3;
     }
     TRY(pdf_ink_use(w, v));
-    /* Every number the file may use: object 0, the plan's objects, the object streams they could
-     * fill and the cross-reference stream. Each has its offset and its place in an object stream.
-     */
-    if (objects > SIZE_MAX / 2 - 3)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    const size_t numbers = objects + 2 + (objects + PDF_PACK_OBJECTS - 1) / PDF_PACK_OBJECTS;
-    const size_t room = w->limits.storage_bytes > w->temporary_bytes
-                            ? w->limits.storage_bytes - w->temporary_bytes
-                            : 0;
-    if (numbers > room / sizeof(size_t) / 2 ||
-        w->form_count > (room - numbers * 2 * sizeof(size_t)) / sizeof(litryn_vector))
+    if (objects + 1 > (w->limits.storage_bytes - w->temporary_bytes) / sizeof(size_t) ||
+        w->form_count > (w->limits.storage_bytes - w->temporary_bytes) / sizeof(litryn_vector))
     {
         return LITRYN_ERROR_LIMIT;
     }
@@ -4730,7 +4495,7 @@ static litryn_result emit_pdf_planned(writer *w, const litryn_text_display_view 
     w->forms = forms;
     w->temporary_bytes += forms_bytes;
     size_t *offsets = NULL;
-    const size_t bytes = numbers * 2 * sizeof(size_t);
+    const size_t bytes = (objects + 1) * sizeof(size_t);
     const litryn_result offsets_allocated =
         litryn_allocate(w->bytes.allocator, bytes, _Alignof(size_t), (void **)&offsets);
     if (offsets_allocated != LITRYN_OK)
@@ -4753,14 +4518,7 @@ static litryn_result emit_pdf_planned(writer *w, const litryn_text_display_view 
     {
         w->work.peak_bytes = w->temporary_bytes;
     }
-    pdf_pack pack = {
-        .member = offsets + numbers, .first = objects + 1, .next = objects + 1, .packing = true};
-    litryn_result result = litryn_vector_init(&pack.values, w->bytes.allocator, 1, 1);
-    w->pack = &pack;
-    result = result == LITRYN_OK ? pdf_content(w, v, fonts, draw, bleed, offsets) : result;
-    w->temporary_bytes -= pack.values.capacity;
-    litryn_vector_destroy(&pack.values);
-    w->pack = NULL;
+    const litryn_result result = pdf_content(w, v, fonts, draw, bleed, offsets, objects);
     litryn_deallocate(w->bytes.allocator, offsets, bytes, _Alignof(size_t));
     w->temporary_bytes -= bytes;
     /* A failed form may still hold the writer's vector: restore it before anything is freed. */

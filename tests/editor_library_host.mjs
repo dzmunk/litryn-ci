@@ -219,7 +219,7 @@ try {
             .proof,
         'base64',
     );
-    assert(pdfText(printed).includes('/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX'));
+    assert(printed.includes('/OutputIntents [<< /Type /OutputIntent /S /GTS_PDFX'));
     // The profile is a stream the writer compresses: its bytes are there once inflated.
     assert(Buffer.from(pdfText(printed), 'latin1').includes(profile));
     // PDF/X-4 refuses this profile, which is no output profile (class prtr), at

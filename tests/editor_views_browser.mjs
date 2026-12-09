@@ -46,7 +46,7 @@ try {
                 `(()=>{if(document.querySelector('style[data-views-still]'))return;const s=document.createElement('style');s.dataset.viewsStill='';s.textContent='*,*::before,*::after{transition:none!important;animation:none!important;caret-color:transparent!important}.cm-cursor{display:none!important}:focus,:focus-visible{outline:none!important}';document.head.append(s);document.activeElement?.blur?.();})()`,
             );
         const shoot = async (name) => {
-            await awaitPublication(b, app);
+            await awaitPublication(b);
             await still();
             await b.evaluate(
                 'new Promise((r)=>requestAnimationFrame(()=>requestAnimationFrame(r)))',

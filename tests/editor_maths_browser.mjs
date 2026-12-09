@@ -29,6 +29,7 @@ import {
     setStyleField,
     sourceTextPoint,
     pdfCheck,
+    awaitPublication,
 } from './editor_browser_driver.mjs';
 import { storySource } from './story_fixture.mjs';
 import { hook, jsHook, jsHookKey } from './editor_hooks.mjs';
@@ -64,11 +65,7 @@ try {
         };
         const current = async () => {
             await b.wait(() => app.snapshot().preview === 'current');
-            await b.wait(() =>
-                b.evaluate(
-                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()`,
-                ),
-            );
+            await awaitPublication(b);
         };
         const until = async (expected) => {
             try {

@@ -111,12 +111,6 @@ The CTest `litryn.image_fuzz` (label `fuzz`) mutates every image reader's fixtur
 edits that keep each format's framing (PNG CRCs made again, JPEG segment lengths and PDF offsets
 kept), each mutant an exact heap copy read under a 64 MiB allocation cap, the readers checked
 against each other; `LITRYN_FUZZ_ROUNDS=N` runs N times the fixed-seed rounds for a longer soak.
-The CTest `litryn.pdf_writer_fuzz` (label `fuzz`, editor profile) replays every bundled example
-through the PDF writer under every write mode and bound ([OUTPUT](OUTPUT.md#pdf-file-structure)).
-A Clang sanitizer editor tree whose compiler links `-fsanitize=fuzzer` also builds the same
-harness as the libFuzzer target `litryn_pdf_writer_fuzzer`; `litryn_pdf_writer_fuzz_tests
---corpus DIR SEED...` writes its starting corpus, and a run is
-`litryn_pdf_writer_fuzzer -max_len=8192 DIR`.
 
 `cmake/Profiles.cmake` is the shared option source. Explicitly disabled dependencies
 and invalid combinations must still fail. The `editor` profile enables pinned
@@ -232,8 +226,12 @@ node tests/journeys.mjs runs --lane acceptance --browser firefox   # NAME BROWSE
 LITRYN_EDITOR_ASSETS=... node tests/journeys.mjs argv editor_editorial_browser firefox native --worker W
 ```
 
-`modules` runs `node tests/journeys.mjs check`: it fails when an entry is malformed or when a
-`tests/*_browser.mjs` or `tests/*_journey.mjs` that no test imports as a module is not listed.
+`modules` runs `node tests/journeys.mjs check`: it fails when an entry is malformed, when a
+`tests/*_browser.mjs` or `tests/*_journey.mjs` that no test imports as a module is not listed, or
+when a test reads a page's activity without naming the session's publication. A page that is
+merely active may be the one an edit is replacing, with no caret, so a journey waits for its page
+with the driver's `awaitPublication`; a read that is no such wait says so in a comment beginning
+`// Not a wait for the current page:` just before it.
 Full acceptance prints each measurement and manual journey as UNRUN with its reason.
 
 ### Browser-owned engine
