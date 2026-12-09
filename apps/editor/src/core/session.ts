@@ -79,6 +79,7 @@ export interface SessionService extends Fields {
     queryPublishing(): Promise<Snapshot>;
     queryCommandSchema(): Promise<Snapshot>;
     queryOutline(document: string, revision: string): Promise<Snapshot>;
+    queryTextObjects(document: string, revision: string): Promise<Snapshot>;
     queryComposition(document: string, revision: string): Promise<Snapshot>;
     queryParagraph(
         document: string,
@@ -267,13 +268,12 @@ function methods(s: Session): PropertyDescriptorMap {
         queryPublishing: value(() => queries.queryPublishing(s)),
         queryCommandSchema: value(() => queries.queryCommandSchema(s)),
         queryOutline: value((d: string, r: string) => queries.queryOutline(s, d, r)),
+        queryTextObjects: value((d: string, r: string) => queries.queryTextObjects(s, d, r)),
         queryComposition: value((d: string, r: string) => queries.queryComposition(s, d, r)),
         queryParagraph: value((d: string, r: string, t: readonly string[]) =>
             queries.queryParagraph(s, d, r, t),
         ),
-        queryStyle: value((d: string, r: string, style: string) =>
-            queries.queryStyle(s, d, r, style),
-        ),
+        queryStyle: value((d: string, r: string, n: string) => queries.queryStyle(s, d, r, n)),
         queryGiven: value((d: string, r: string, starts: readonly number[]) =>
             queries.queryGiven(s, d, r, starts),
         ),

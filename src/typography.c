@@ -6439,6 +6439,12 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
             return LITRYN_OK;
         }
     }
+    /* Its own options size it (LANGUAGE §5): a rectangle, ellipse or line's box or end, a bare
+     * image's or a use's one length, a group's box; a path's points size it, and a call takes no
+     * option. */
+    const bool own_size = drawn ? !strcmp(spelling, "rectangle") || !strcmp(spelling, "ellipse") ||
+                                      !strcmp(spelling, "line")
+                                : !called;
     litryn_authored_handle use = direct || drawn ? visual : litryn_authored_handle_null();
     litryn_authored_handle image = bare ? visual : litryn_authored_handle_null();
     if (!bare && !direct && !drawn)
@@ -6470,17 +6476,18 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
         TRY(written_later(b, values[0], values[1], &second));
         return refuse(b, LITRYN_TYPOGRAPHY_PICTURE_SCALE, second, LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
     }
-    /* An artwork is drawn as it is: fitting and clipping are an image's here, and they fit it
-     * to the group's box, so they need one. */
+    /* A group fits and clips what it holds into its box, so they need one. Its image it fits
+     * itself; anything else it holds (an artwork's use, a shape, a call) the graph draws with the
+     * group whole, fitted as a page's group fits its children (LANGUAGE "Figures";
+     * composed_picture). */
     for (size_t k = 3; !bare && k < 6; ++k)
     {
-        if (litryn_authored_handle_is_valid(values[k]) && (artwork || !boxed))
+        if (litryn_authored_handle_is_valid(values[k]) && !boxed)
         {
-            return refuse(b,
-                          artwork ? LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE
-                                  : LITRYN_TYPOGRAPHY_OBJECT_BOX,
-                          values[k], LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+            return refuse(b, LITRYN_TYPOGRAPHY_OBJECT_BOX, values[k],
+                          LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
+        composed |= artwork && !direct && litryn_authored_handle_is_valid(values[k]);
     }
     litryn_authored_handle named = use;
     if (!artwork)
@@ -6559,6 +6566,7 @@ static litryn_result collect_figure_visual(builder *b, litryn_authored_handle vi
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
         out->object_artwork = artwork;
+        out->object_sized = own_size;
         if (composed && b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED)
         {
             /* Drawn whole by the graph (figure_site_collect) and found by its own spelling. */

@@ -1971,6 +1971,37 @@ export async function createEditorHost({
                 head.writeBigInt64BE(BigInt(body.dy), 24);
                 op = OP.free_move;
                 payload = Buffer.concat([head, Buffer.from(body.story, 'utf8')]);
+            } else if (body.kind === 'text-object-set' && route === 'command') {
+                // Options of an object in text (EDITOR_APP "Objects in text"): its figure, its
+                // story's id, then each option's name and spelling, NUL after each.
+                const name = (text) => typeof text === 'string' && !text.includes('\0');
+                if (
+                    !name(body.story) ||
+                    !body.story ||
+                    !Number.isSafeInteger(body.figure) ||
+                    body.figure < 0 ||
+                    !Array.isArray(body.options) ||
+                    !body.options.length ||
+                    body.options.some(
+                        (pair) =>
+                            !Array.isArray(pair) ||
+                            pair.length !== 2 ||
+                            !name(pair[0]) ||
+                            !pair[0] ||
+                            !name(pair[1]),
+                    )
+                )
+                    throw Error('Invalid object options');
+                const head = Buffer.alloc(8);
+                head.writeBigUInt64BE(BigInt(body.figure));
+                op = OP.text_object_set;
+                payload = Buffer.concat([
+                    head,
+                    Buffer.from(
+                        [body.story, ...body.options.flat()].map((part) => part + '\0').join(''),
+                        'utf8',
+                    ),
+                ]);
             } else if (body.kind === 'use-place' && route === 'command') {
                 // A use of an artwork placed on a page (LANGUAGE §3), with the inputs it
                 // gives: each its name and expression, NUL after each.
@@ -2546,6 +2577,9 @@ export async function createEditorHost({
             )
                 throw Error('Invalid value-given reply');
             return { ...snapshot(), status: reply.status, ...(given ? { given } : {}) };
+        } else if (route === 'text-objects') {
+            const reply = await worker.request(OP.text_objects, document, 0, id(body.revision));
+            return { ...snapshot(), status: reply.status, objects: reply.commandSchema };
         } else if (route === 'outline') {
             const reply = await worker.request(OP.outline, document, 0, id(body.revision));
             return { ...snapshot(), status: reply.status, outline: reply.commandSchema };

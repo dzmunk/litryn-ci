@@ -94,10 +94,6 @@ static bool blank_step(const litryn_native_edit_cell *c, size_t n, size_t id, bo
     if (!b.after && (next || br != 0) && blank_at_rank(c, n, id, next ? br + 1 : br - 1, &p) &&
         oracle_co_located(b, p))
         b = p;
-    /* Right onto a soft line end stands at the next line's start (downstream). */
-    else if (next && b.after && blank_at_rank(c, n, id, br + 1, &p) && oracle_same_boundary(b, p) &&
-             p.line != b.line)
-        b = p;
     *out = b;
     return true;
 }

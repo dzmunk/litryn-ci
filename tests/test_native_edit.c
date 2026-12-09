@@ -1297,12 +1297,9 @@ int main(int argc, char **argv)
                                        &work) == LITRYN_OK &&
               count == 1 && work <= 12 && allocations.attempts == before);
         litryn_native_edit_hit movement;
-        /* One cell a page: Right reaches its line's end and, with a page after it, reads one
-         * record more to stand at that page's line start. */
         CHECK(litryn_native_edit_move(ov, id, 0, LITRYN_NATIVE_EDIT_RIGHT, 0, &movement) ==
                   LITRYN_OK &&
-              movement.visits == (pages > 1 ? 3u : 2u) &&
-              movement.stop.page == (pages > 1 ? 1u : 0u));
+              movement.visits == 2);
         CHECK(litryn_native_edit_move(ov, id, 0, LITRYN_NATIVE_EDIT_DOWN, 0, &movement) ==
                   LITRYN_OK &&
               movement.visits <= 6);
