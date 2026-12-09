@@ -264,11 +264,6 @@ typedef struct litryn_text_layout_request
      * elsewhere they are refused where they stand. */
     litryn_typesetting_face_metrics_fn face_metrics;
     void *face_metrics_user;
-    /* Optional: each face's own optical margin data (OpenType `lfbd` and `rtbd`), which a
-     * protruded paragraph's edge glyphs hang by before microtype's amounts (TEXT_COMPOSITION
-     * "Optical margin alignment"); asked only where some paragraph protrudes. */
-    litryn_typesetting_face_margins_fn face_margins;
-    void *face_margins_user;
     litryn_typesetting_script_glyphs_fn script_glyphs; /* Optional: prose scripts' glyphs. */
     void *script_glyphs_user;
     /* Optional: maths' face (litryn_typesetting_request.math_face and math_family). */
@@ -285,10 +280,6 @@ typedef struct litryn_text_layout_request
     const litryn_page_box
         *page; /* Optional fixed paper/body geometry; overrides fallback capacities. */
     const litryn_composition_spec *composition; /* Borrowed for this call; NULL is legacy. */
-    /* Optional, borrowed: the `protrusion-amounts` table `composition` names by digest
-     * (litryn_document_protrusion_tables); a paragraph's own composition's table is its
-     * typography's (litryn_typography_protrusion_tables). */
-    const litryn_protrusion_tables *protrusion_tables;
     /* Optional, borrowed for the call: the document's hyphenation exceptions, canonical
      * (litryn_publishing_view.hyphenate_exceptions); empty for none. */
     const unsigned char *hyphenate_exceptions;

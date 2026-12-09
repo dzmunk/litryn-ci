@@ -688,9 +688,7 @@ static litryn_result fitting(builder *b, litryn_justification_line *line)
                                               .line_in_paragraph = b->line_in_paragraph};
     litryn_optical_fitting_allowance allowance = {0};
     TRY(b->request->fitting(b->request->fitting_user, &q, &allowance));
-    if (allowance.left < 0 || allowance.right < 0 ||
-        allowance.placement > LITRYN_OPTICAL_FITTING_END ||
-        allowance.left > INT64_MAX - allowance.right)
+    if (allowance.left < 0 || allowance.right < 0)
     {
         b->report.outcome = LITRYN_JUSTIFICATION_INVALID_POLICY;
         b->report.line = line->input_line;
@@ -712,8 +710,8 @@ static litryn_result fitting(builder *b, litryn_justification_line *line)
     }
     else
     {
-        extra = litryn_optical_fitting_unjustified(
-            &allowance, b->text.paragraphs[input->paragraph].base_level & 1u);
+        extra =
+            b->text.paragraphs[input->paragraph].base_level & 1u ? allowance.right : allowance.left;
     }
     TRY(add(line->target_advance, extra, &line->target_advance));
     return LITRYN_OK;

@@ -35,7 +35,6 @@ typedef struct join_request
     size_t expected_length;
     litryn_authored_handle left;
     litryn_authored_handle right;
-    bool forward; /* Delete at the left paragraph's end; else Backspace at the right's start. */
 } join_request;
 
 typedef struct break_request
@@ -108,8 +107,8 @@ static litryn_result plan_ordinary_split_from_context(
         }
     }
     /* The caret goes where the new paragraph's text starts: past the whitespace and comment
-     * lines the separator leaves at its start, which read nothing there (EDITING "Normalization"),
-     * up to what follows them. */
+     * lines the separator leaves at its start, which read nothing there (EDITING "Normalization").
+     */
     size_t resume = analysis.selection_end;
     for (size_t comment_end = 1; comment_end != 0 && comment_end != SIZE_MAX && resume < text->end;)
     {
@@ -131,9 +130,9 @@ static litryn_result plan_ordinary_split_from_context(
         }
         resume = comment_end != 0 && comment_end != SIZE_MAX ? comment_end : resume;
     }
-    if (resume > text->end)
+    if (resume >= text->end)
     {
-        resume = text->end;
+        resume = analysis.selection_end; /* No text follows in this Text: the separator's end. */
     }
     status = litryn_authored_plan_single(
         allocator,
@@ -365,10 +364,29 @@ static litryn_result plan_formatted_break(litryn_allocator allocator, const brea
     {
         goto done;
     }
+    /* An absorbed whitespace run is replaced in place; it may not touch the
+     * delimiters of the scope that holds it. */
+    const bool absorbed = analysis.selection_start != caret || analysis.selection_end != caret;
+    if (absorbed && formatted.context != formatted.block.root_context)
+    {
+        litryn_authored_profile_context scope;
+        status = litryn_authored_profile_projection_context(formatted.projection, formatted.context,
+                                                            &scope);
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        if (analysis.selection_start == scope.open_origin.start + scope.open_origin.length ||
+            analysis.selection_end == scope.close_origin.start)
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA;
+            goto done;
+        }
+    }
     /* Presentation ownership survives the inserted separator. Only source text
      * newly exposed at a physical line start needs the existing escape proof. */
     size_t seam = caret;
-    size_t index = formatted.context;
+    size_t index = absorbed ? formatted.block.root_context : formatted.context;
     /* Whole edge scopes stay solely on their populated side. */
     while (index != formatted.block.root_context)
     {
@@ -416,8 +434,8 @@ static litryn_result plan_formatted_break(litryn_allocator allocator, const brea
     /* A span holding the seam is closed before the separator and reopened after it, with the
      * scopes inside it; the scopes outside it hold the separator, as without a span. */
     size_t split = 0, openings = 0;
-    status =
-        span_split(&association, &formatted, index, &split, &openings, NULL, &work, &capability);
+    status = span_split(&association, &formatted, absorbed ? formatted.context : index, &split,
+                        &openings, NULL, &work, &capability);
     if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
     {
         goto done;
@@ -438,8 +456,8 @@ static litryn_result plan_formatted_break(litryn_allocator allocator, const brea
     }
     memset(payload, '}', split);
     memcpy(payload + split, separator, separator_length);
-    status = span_split(&association, &formatted, index, &split, &openings,
-                        payload + split + separator_length, &work, &capability);
+    status = span_split(&association, &formatted, absorbed ? formatted.context : index, &split,
+                        &openings, payload + split + separator_length, &work, &capability);
     if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
     {
         goto done;
@@ -449,17 +467,6 @@ static litryn_result plan_formatted_break(litryn_allocator allocator, const brea
     if (seam < caret)
     {
         post_offset += caret - seam;
-    }
-    else if (seam == caret)
-    {
-        /* Past the spaces the new paragraph starts with, which show nothing, to what follows. */
-        size_t past = caret;
-        while (past < text.end &&
-               (text.bytes[past - text.start] == ' ' || text.bytes[past - text.start] == '\t'))
-        {
-            ++past;
-        }
-        post_offset += past - caret;
     }
     else if (seam > caret)
     {
@@ -554,8 +561,9 @@ static litryn_result plan_formatted_break(litryn_allocator allocator, const brea
         allocator,
         (litryn_authored_plan_basis){request->source, request->source_id,
                                      request->expected_revision, request->expected_length},
-        seam, seam, payload, at, post_offset, LITRYN_AUTHORED_EDIT_BEFORE_NEXT, work, out_plan,
-        out_disposition, out_capability, out_measurement);
+        absorbed ? analysis.selection_start : seam, absorbed ? analysis.selection_end : seam,
+        payload, at, post_offset, LITRYN_AUTHORED_EDIT_BEFORE_NEXT, work, out_plan, out_disposition,
+        out_capability, out_measurement);
 done:
     if (payload != NULL)
     {
@@ -641,7 +649,7 @@ static bool spaces_only(const litryn_edit_text_context *text, size_t from, size_
     return true;
 }
 
-/* Whether the paragraph's child `index` is a \\block, a \\quote or a heading. */
+/* Whether the paragraph's child `index` is a \\block or \\quote. */
 static litryn_result block_child(const litryn_authored_result *result,
                                  const litryn_edit_paragraph_context *paragraph, size_t index,
                                  bool *out, litryn_authored_edit_measurement *work)
@@ -662,8 +670,7 @@ static litryn_result block_child(const litryn_authored_result *result,
     status = litryn_authored_result_construct(result, child, &construct);
     ++work->authored_records_inspected;
     *out = status == LITRYN_OK && construct.complete &&
-           (construct.core_form == LITRYN_AUTHORED_CORE_BLOCK ||
-            construct.core_form == LITRYN_AUTHORED_CORE_HEADING);
+           construct.core_form == LITRYN_AUTHORED_CORE_BLOCK;
     return status;
 }
 
@@ -671,9 +678,7 @@ static litryn_result caret_retained(litryn_authored_text_edit_plan *plan, size_t
                                     litryn_authored_edit_affinity affinity);
 
 /* An empty paragraph at the caret, before the block that follows its text (the marker, the caret
- * on it) or after the one before it (the caret staying at the text's start). The line ending
- * already written between the text and the block, which sets the block apart, stays the
- * marker's on the block's side, so Backspace or Delete takes back exactly what Enter wrote. */
+ * on it) or after the one before it (the caret staying at the text's start). */
 static litryn_result blank_beside_block(litryn_allocator allocator, const break_request *request,
                                         bool before, litryn_authored_edit_measurement measurement,
                                         litryn_authored_text_edit_plan **out_plan,
@@ -685,41 +690,21 @@ static litryn_result blank_beside_block(litryn_allocator allocator, const break_
     const unsigned char *ending;
     size_t ending_length;
     litryn_edit_single_line_ending_bytes(request->line_ending, &ending, &ending_length);
-    /* Whether a line ending stands between the caret and the block, spaces apart. */
-    bool lined = false;
-    litryn_result status = LITRYN_OK;
-    for (size_t at = request->caret.start;
-         status == LITRYN_OK && (before ? at < request->expected_length : at > 0);
-         before ? ++at : --at)
-    {
-        unsigned char byte = 0;
-        status = litryn_edit_source_byte(request->source, request->expected_revision,
-                                         before ? at : at - 1, &byte, &measurement);
-        lined = byte == '\n' || byte == '\r';
-        if (lined || (byte != ' ' && byte != '\t'))
-        {
-            break;
-        }
-    }
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
     unsigned char bytes[sizeof(marker) + 12];
     size_t n = 0;
-    for (size_t i = 0; i < (before ? 2u : lined ? 0u : 1u); ++i, n += ending_length)
+    for (size_t i = 0; i < (before ? 2u : 1u); ++i, n += ending_length)
     {
         memcpy(bytes + n, ending, ending_length);
     }
     const size_t caret = n;
     memcpy(bytes + n, marker, sizeof(marker) - 1);
     n += sizeof(marker) - 1;
-    for (size_t i = 0; i < (before ? (lined ? 0u : 1u) : 2u); ++i, n += ending_length)
+    for (size_t i = 0; i < (before ? 1u : 2u); ++i, n += ending_length)
     {
         memcpy(bytes + n, ending, ending_length);
     }
     const size_t at = request->caret.start;
-    status = litryn_authored_plan_single(
+    litryn_result status = litryn_authored_plan_single(
         allocator,
         (litryn_authored_plan_basis){.source = request->source,
                                      .source_id = request->source_id,
@@ -883,10 +868,10 @@ static litryn_result paragraph_break_plan(litryn_allocator allocator, const brea
         goto done;
     }
     {
-        /* Text a \\block, a \\quote or a heading follows (or precedes) in its source paragraph, no
-         * blank line between, ends (or starts) a paragraph of its own: Enter at that end (or start)
-         * writes an empty paragraph there, as at any paragraph's edge, since a blank line alone
-         * would change nothing shown (EDITING "Enter"). */
+        /* Text a \\block or \\quote follows (or precedes) in its source paragraph, no blank line
+         * between, ends (or starts) a paragraph of its own: Enter at that end (or start) writes
+         * an empty paragraph there, as at any paragraph's edge, since a blank line alone would
+         * change nothing shown (EDITING "Enter"). */
         bool block_after = false, block_before = false;
         if (spaces_only(&text, request->caret.start, text.end) &&
             selected_index + 1 < paragraph.info.child_count)
@@ -1186,75 +1171,6 @@ static litryn_result join_remove(litryn_authored_plan_edit *edits, size_t *count
     return LITRYN_OK;
 }
 
-/* The run of spaces and tabs from `at` towards `limit` (forward, or backward from `at` down to
- * `limit`): its far end in *out. */
-static litryn_result join_run(const join_request *r, size_t at, size_t limit, bool forward,
-                              size_t *out, litryn_authored_edit_measurement *work)
-{
-    *out = at;
-    while (forward ? *out < limit : *out > limit)
-    {
-        unsigned char byte;
-        const litryn_result status = litryn_source_copy(r->source, r->expected_revision,
-                                                        forward ? *out : *out - 1, 1, &byte);
-        ++work->source_bytes_copied;
-        ++work->context_bytes_inspected;
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-        if (byte != ' ' && byte != '\t')
-        {
-            break;
-        }
-        *out += forward ? 1 : (size_t)-1;
-    }
-    return LITRYN_OK;
-}
-
-/* Takes [start, end) out of the removals (each one's bytes outside it stay removed). */
-static litryn_result join_keep(litryn_authored_plan_edit *edits, size_t *count, size_t capacity,
-                               size_t start, size_t end)
-{
-    for (size_t i = 0; start < end && i < *count; ++i)
-    {
-        const litryn_authored_plan_edit edit = edits[i];
-        const size_t edit_end = edit.start + edit.delete_length;
-        if (edit_end <= start || edit.start >= end)
-        {
-            continue;
-        }
-        const bool before = edit.start<start, after = edit_end> end;
-        if (before && after)
-        {
-            if (*count == capacity)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            memmove(edits + i + 1, edits + i, (*count - i) * sizeof(*edits));
-            ++*count;
-            edits[i].delete_length = start - edit.start;
-            edits[i + 1] = (litryn_authored_plan_edit){end, edit_end - end, NULL, 0};
-            return LITRYN_OK;
-        }
-        if (before)
-        {
-            edits[i].delete_length = start - edit.start;
-        }
-        else if (after)
-        {
-            edits[i] = (litryn_authored_plan_edit){end, edit_end - end, NULL, 0};
-        }
-        else
-        {
-            memmove(edits + i, edits + i + 1, (*count - i - 1) * sizeof(*edits));
-            --*count;
-            --i;
-        }
-    }
-    return LITRYN_OK;
-}
-
 /* The fixed scope of a paragraph's projection whose whole source ends (`end`) or starts at `at`,
  * directly inside context `parent`, or SIZE_MAX. */
 static litryn_result join_scope_at(const litryn_authored_profile_projection *projection,
@@ -1392,7 +1308,7 @@ static litryn_result visible_join_plan(litryn_allocator allocator, const join_re
                                        litryn_authored_edit_measurement *out_measurement)
 {
     litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
-    size_t capacity = 5; /* The separator's removal, and the kept runs' splits. */
+    size_t capacity = 1;
     size_t count = 0;
     size_t bytes = 0;
     litryn_authored_plan_edit local[8];
@@ -1545,30 +1461,6 @@ static litryn_result visible_join_plan(litryn_allocator allocator, const join_re
                 capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA;
                 goto done;
             }
-            /* A scope holding nothing but spaces (`\nobreak{ }`) is written content: it stays. */
-            if (event.context != 0)
-            {
-                litryn_authored_profile_context scope;
-                bool only = false;
-                status =
-                    litryn_authored_profile_projection_context(projection, event.context, &scope);
-                if (status == LITRYN_OK && scope.has_open_origin && scope.has_close_origin &&
-                    !scope.open_origin.source_entry && !scope.close_origin.source_entry)
-                {
-                    status = litryn_edit_whitespace_source_range(
-                        r->source, r->expected_revision,
-                        scope.open_origin.start + scope.open_origin.length,
-                        scope.close_origin.start, false, &only, &newline, &work);
-                }
-                if (status != LITRYN_OK)
-                {
-                    goto done;
-                }
-                if (only)
-                {
-                    continue;
-                }
-            }
             status = join_remove(edits, &count, a, b);
             if (status != LITRYN_OK)
             {
@@ -1576,61 +1468,6 @@ static litryn_result visible_join_plan(litryn_allocator allocator, const join_re
             }
         }
     }
-    /* The spaces and tabs written at the seam's edge stay as they are: Enter left them there, at
-     * the end of the paragraph before or the start of the one after (`corner. ⏎⏎Yet` →
-     * `corner. Yet`), beside the text or beside the line endings between, a wrapper's delimiters
-     * apart (`here. ⏎⏎\\strong{B}`). With spaces on both sides the left ones stay
-     * (`a ⏎⏎ b` → `a b`); nothing is added where there were none. */
-    size_t runs[4][2] = {{sides[0].visible_end, 0}, {0, 0}, {0, 0}, {0, sides[1].visible_start}};
-    size_t lines[2] = {sides[0].visible_end, sides[1].visible_start};
-    for (size_t side = 0; status == LITRYN_OK && side < 2; ++side)
-    {
-        /* The first line ending after the left text, the last before the right one. */
-        while (side ? lines[1] > lines[0] : lines[0] < lines[1])
-        {
-            unsigned char byte;
-            status = litryn_source_copy(r->source, r->expected_revision,
-                                        side ? lines[1] - 1 : lines[0], 1, &byte);
-            ++work.source_bytes_copied;
-            if (status != LITRYN_OK || byte == '\n' || byte == '\r')
-            {
-                break;
-            }
-            lines[side] += side ? (size_t)-1 : 1;
-        }
-    }
-    runs[1][1] = lines[0];
-    runs[2][0] = lines[1];
-    if (status == LITRYN_OK)
-    {
-        status = join_run(r, runs[0][0], lines[0], true, &runs[0][1], &work);
-    }
-    if (status == LITRYN_OK)
-    {
-        status = join_run(r, runs[1][1], runs[0][1], false, &runs[1][0], &work);
-    }
-    if (status == LITRYN_OK)
-    {
-        status = join_run(r, runs[2][0], runs[3][1], true, &runs[2][1], &work);
-    }
-    if (status == LITRYN_OK)
-    {
-        status = join_run(r, runs[3][1], runs[2][1], false, &runs[3][0], &work);
-    }
-    const bool left_spaced = runs[0][0] < runs[0][1] || runs[1][0] < runs[1][1];
-    for (size_t i = left_spaced ? 0 : 2; status == LITRYN_OK && i < (left_spaced ? 2u : 4u); ++i)
-    {
-        status = join_keep(edits, &count, capacity, runs[i][0], runs[i][1]);
-    }
-    if (status != LITRYN_OK)
-    {
-        goto done;
-    }
-    /* The end of the spaces kept: Backspace's caret stays before the text it stood before. */
-    const size_t kept_end = left_spaced ? (runs[1][0] < runs[1][1] ? runs[1][1] : runs[0][1])
-                            : runs[3][0] < runs[3][1] ? runs[3][1]
-                                                      : runs[2][1];
-    const bool kept = left_spaced || runs[2][0] < runs[2][1] || runs[3][0] < runs[3][1];
     /* A bare name the joined text would continue (`\\page-number` then `Next`) is ended by an
      * empty body, `{}`, at its end (LANGUAGE §12 "Tokens"); the batch's command seams are then
      * proved here, its comment and delimiter seams as for any join. */
@@ -1730,16 +1567,6 @@ static litryn_result visible_join_plan(litryn_allocator allocator, const join_re
     for (size_t i = 0; terminated && i < count; ++i)
     {
         post += edits[i].start == old_post ? edits[i].insert_length : 0;
-    }
-    /* Backspace leaves the kept spaces before the caret, Delete after it: the caret stays at the
-     * text it stood beside. */
-    if (kept && !r->forward)
-    {
-        post = kept_end;
-        for (size_t i = 0; i < count && edits[i].start + edits[i].delete_length <= kept_end; ++i)
-        {
-            post = post - edits[i].delete_length + edits[i].insert_length;
-        }
     }
     status = litryn_authored_plan_batch(
         allocator,
@@ -2144,7 +1971,7 @@ static litryn_result populated_interval(const litryn_authored_text_edit_request 
 /* Backspace at the start of `paragraph`, child `selected` of the scope's Content of `count`, or
  * Delete at its end: an empty paragraph beside goes (its marker's correction, checked against
  * `retained` when given), or the paragraph beside joins it (*out_joined, `sides` the two
- * paragraphs' windowed projections, the caller's to destroy); with none beside, a no-op. */
+ * paragraphs' windowed projections, the caller's to destroy). */
 static litryn_result
 edge_join(litryn_allocator allocator, const litryn_authored_text_edit_request *r,
           litryn_authored_content_scope scope, litryn_authored_handle paragraph, size_t selected,
@@ -2158,9 +1985,7 @@ edge_join(litryn_allocator allocator, const litryn_authored_text_edit_request *r
     *planned = (litryn_authored_edit_measurement){0};
     if (backward ? selected == 0 : selected + 1 >= count)
     {
-        /* Nothing before the Content's first paragraph or after its last: the key changes
-         * nothing, as in Word. */
-        *disposition = LITRYN_AUTHORED_EDIT_NOOP;
+        *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
         return LITRYN_OK;
     }
     litryn_authored_handle neighbor;
@@ -2215,8 +2040,7 @@ edge_join(litryn_allocator allocator, const litryn_authored_text_edit_request *r
                                .expected_revision = r->expected_revision,
                                .expected_length = r->expected_length,
                                .left = backward ? neighbor : paragraph,
-                               .right = backward ? paragraph : neighbor,
-                               .forward = !backward};
+                               .right = backward ? paragraph : neighbor};
     litryn_authored_edit_measurement joined = {0};
     status = scoped_paragraph_join_stage(allocator, &join, &scope, sides, plan, disposition,
                                          capability, &joined);
@@ -2872,15 +2696,10 @@ static litryn_result structure_plan(
             }
         }
         /* A window reads a heading, an item, a caption or a cell as its text's container, whose
-         * text Enter does not split (it refuses there with no object): never here either. A
-         * heading written in the paragraph's source beside the caret's text, no blank line
-         * between, is no container of it: it ends the paragraph before it and starts the one
-         * after it (LANGUAGE "Blocks inside a paragraph"), so the text beside it is a paragraph
-         * of its own, which a whole projection, reading the heading as a scope, refuses. */
+         * text Enter does not split (it refuses there with no object): never here either. */
         const size_t contexts =
             litryn_authored_profile_projection_context_count(formatted.projection);
-        bool beside = false, held = false;
-        for (size_t i = 0; i < contexts && !held; ++i)
+        for (size_t i = 0; i < contexts && found; ++i)
         {
             litryn_authored_profile_context context;
             status = litryn_authored_profile_projection_context(formatted.projection, i, &context);
@@ -2901,28 +2720,11 @@ static litryn_result structure_plan(
                 goto done;
             }
             const litryn_authored_core_form core = construct.core_form;
-            const bool container =
-                core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_LIST ||
-                core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_FIGURE ||
-                core == LITRYN_AUTHORED_CORE_CAPTION || core == LITRYN_AUTHORED_CORE_TABLE ||
-                core == LITRYN_AUTHORED_CORE_ROW || core == LITRYN_AUTHORED_CORE_CELL;
-            if (!container)
-            {
-                continue;
-            }
-            litryn_authored_origin whole;
-            status = litryn_edit_node_whole(r->result, context.owner, &whole);
-            ++work.authored_records_inspected;
-            if (status != LITRYN_OK)
-            {
-                goto done;
-            }
-            const bool holds = !whole.source_entry && whole.start < r->selection.start &&
-                               r->selection.start < whole.start + whole.length;
-            held = holds || core != LITRYN_AUTHORED_CORE_HEADING;
-            beside = beside || !held;
+            found = core != LITRYN_AUTHORED_CORE_HEADING && core != LITRYN_AUTHORED_CORE_LIST &&
+                    core != LITRYN_AUTHORED_CORE_ITEM && core != LITRYN_AUTHORED_CORE_FIGURE &&
+                    core != LITRYN_AUTHORED_CORE_CAPTION && core != LITRYN_AUTHORED_CORE_TABLE &&
+                    core != LITRYN_AUTHORED_CORE_ROW && core != LITRYN_AUTHORED_CORE_CELL;
         }
-        found = !held && (found || beside);
         if (!found)
         {
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE;
@@ -3093,24 +2895,9 @@ static litryn_result structure_plan(
         status = edge_join(allocator, r, scope, paragraph, selected, info.child_count, backward,
                            &retained, sides, correction, &plan, &disposition, &capability, &planned,
                            &joined);
-        if (status == LITRYN_OK && !joined && disposition == LITRYN_AUTHORED_EDIT_NOOP)
-        {
-            /* A no-op only at the Content's own edge, nothing but whitespace between: a
-             * paragraph a \block holds is not its Content's first or last. */
-            bool white = false, newline = false;
-            status = litryn_edit_whitespace_source_range(
-                r->source, r->expected_revision, backward ? interior_start : formatted.visible_end,
-                backward ? formatted.visible_start : interior_end, true, &white, &newline, &work);
-            if (status == LITRYN_OK && !white)
-            {
-                disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
-                capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
-            }
-        }
         if (status == LITRYN_OK && !joined)
         {
-            /* An empty paragraph beside went (its correction keeps its own sides), or the key
-             * changes nothing. */
+            /* An empty paragraph beside went (its correction keeps its own sides). */
             status = litryn_edit_include_edit_measurement(&work, planned);
             goto finalize;
         }

@@ -1028,7 +1028,7 @@ litryn_result litryn_typesetting_harfbuzz_shape(void *user,
             {
                 glyph.flags |= LITRYN_TYPESETTING_UNSAFE_TO_CONCAT;
             }
-            status = litryn_vector_push(wire, &glyph, sizeof(glyph));
+            status = litryn_vector_append(wire, &glyph, 1);
         }
         if (status == LITRYN_OK &&
             (request->key.features_on >> LITRYN_TYPOGRAPHY_FEATURE_OPTICAL & 1u) &&

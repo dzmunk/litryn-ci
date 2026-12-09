@@ -14,7 +14,9 @@ export function switchControl(
     s.setAttribute('role', 'switch');
     s.append(make('span', 'kit-switch__track'), make('span', 'kit-switch__label', options.label));
     let state: Pressed = false;
+    // Configurable: a control built on this one (a section's Enabled switch) follows it too.
     Object.defineProperty(s, 'checked', {
+        configurable: true,
         get: () => state,
         set: (value: Pressed) => {
             state = value;

@@ -9,20 +9,9 @@ typedef enum litryn_margin_protrusion_side
     LITRYN_MARGIN_PROTRUSION_RIGHT
 } litryn_margin_protrusion_side;
 
-/* Which amounts set an edge's hang (TEXT_COMPOSITION "Optical margin alignment"). */
-typedef enum litryn_margin_protrusion_source
-{
-    LITRYN_MARGIN_PROTRUSION_NO_SOURCE = 0, /* No amount: the edge hangs nothing. */
-    LITRYN_MARGIN_PROTRUSION_DEFAULT,       /* microtype's default amounts. */
-    LITRYN_MARGIN_PROTRUSION_FONT,          /* The face's own `lfbd` or `rtbd`. */
-    LITRYN_MARGIN_PROTRUSION_AMOUNTS        /* The paragraph's `protrusion-amounts` table. */
-} litryn_margin_protrusion_source;
-
 typedef struct litryn_margin_protrusion_geometry
 {
     litryn_margin_protrusion_side side;
-    /* The cluster's first and last glyphs in visual order; UINT32_MAX for none. */
-    litryn_u32 left_glyph, right_glyph;
     size_t logical_start, logical_length;
     litryn_line_compose_affinity affinity;
     litryn_u32 origin_mask; /* Uses LITRYN_FONT_EXPANSION_{ORIGINAL,REPLACEMENT,INSERTION}. */
@@ -41,9 +30,6 @@ typedef struct litryn_margin_protrusion_policy_request
 {
     size_t paragraph;
     size_t line_in_paragraph; /* The edge's line's number in its paragraph, its first 0. */
-    /* The cluster is its line's only one at both edges: its two amounts together are at most its
-     * advance, the right one taking what the left one leaves. */
-    bool alone;
     const litryn_linebreak_result *linebreak;
     const unsigned char *display_utf8;
     size_t display_length;
@@ -54,7 +40,6 @@ typedef struct litryn_margin_protrusion_limit
 {
     bool enabled;
     litryn_layout_unit amount;
-    litryn_margin_protrusion_source source;
 } litryn_margin_protrusion_limit;
 
 /* Synchronous deterministic policy; bytes are borrowed only during the call.
@@ -86,7 +71,6 @@ typedef struct litryn_margin_protrusion_opportunity
     litryn_margin_protrusion_geometry geometry;
     bool enabled;
     litryn_layout_unit amount;
-    litryn_margin_protrusion_source source;
 } litryn_margin_protrusion_opportunity;
 
 typedef struct litryn_margin_protrusion_adjustment
@@ -101,8 +85,7 @@ typedef struct litryn_margin_protrusion_line
     size_t input_line;
     litryn_layout_unit logical_final_advance, left_protrusion, right_protrusion, optical_advance;
     bool has_left, has_right;
-    litryn_margin_protrusion_source left_source, right_source; /* NO_SOURCE when absent. */
-    size_t left_cluster, right_cluster;                        /* SIZE_MAX when absent. */
+    size_t left_cluster, right_cluster; /* SIZE_MAX when absent. */
     size_t first_opportunity, opportunity_count, first_adjustment, adjustment_count;
 } litryn_margin_protrusion_line;
 
