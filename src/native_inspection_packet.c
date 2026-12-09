@@ -1027,9 +1027,9 @@ static litryn_u64 cell_flags(const litryn_native_edit_cell *c)
 typedef struct page_cursor
 {
     size_t line, region, contributor, cell;
-    /* The page's first inspection and editing segments (SIZE_MAX none), when found by segment,
-     * and how many of each it has (several where lines moved onto it). */
-    size_t inspection_segment, edit_segment, inspection_segments, edit_segments;
+    /* The page's first inspection segment and its editing segment (SIZE_MAX none), when found by
+     * segment, and how many inspection segments it has (several where lines moved onto it). */
+    size_t inspection_segment, edit_segment, inspection_segments;
     size_t bent; /* Turned cells (their bends) before it. */
 } page_cursor;
 
@@ -1075,25 +1075,19 @@ static litryn_result page_segments_extent(const litryn_inspection_descriptors *d
         litryn_native_edit_view ev;
         TRY(litryn_native_edit_get(edit, &ev));
         litryn_native_edit_segment e;
-        next.edit_segments = 0;
-        while (*ek < ev.segment_count)
+        if (*ek < ev.segment_count)
         {
             TRY(litryn_native_edit_segment_get(edit, *ek, &e));
-            if (e.page != page)
+            if (e.page == page)
             {
-                break;
+                if (e.first_cell != at.cell)
+                {
+                    return LITRYN_ERROR_INVALID_ARGUMENT;
+                }
+                next.cell += e.count;
+                next.bent += litryn_native_edit_chunk_extent_get(e.chunk).bent;
+                next.edit_segment = (*ek)++;
             }
-            if (e.first_cell != next.cell)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            next.cell += e.count;
-            next.bent += e.extent.bent;
-            if (!next.edit_segments++)
-            {
-                next.edit_segment = *ek;
-            }
-            ++*ek;
         }
     }
     *end = next;
@@ -1503,8 +1497,8 @@ static litryn_result page_size(const litryn_inspection_descriptors *d, page_curs
     return LITRYN_OK;
 }
 
-/* A kept page of one run, by segment: its run's smallest values are its segments' (each its bases
- * plus its extent's least), so no record is read. */
+/* A kept page of one run, by segment: its run's smallest values are its segments' bases (each the
+ * smallest value of its records), so no record is read. */
 static litryn_result kept_bindings(const litryn_inspection_descriptors *d, readers *rd,
                                    page_cursor at, run_bindings *out)
 {
@@ -1532,18 +1526,18 @@ static litryn_result kept_bindings(const litryn_inspection_descriptors *d, reade
             lowest(&b[BASE_COMPONENT], g.component + x.min_component);
         }
     }
-    for (size_t k = 0; at.edit_segment != SIZE_MAX && k < at.edit_segments; ++k)
+    if (at.edit_segment != SIZE_MAX)
     {
         litryn_native_edit_segment e;
-        TRY(litryn_native_edit_segment_get(rd->edit.index, at.edit_segment + k, &e));
-        const litryn_native_edit_extent x = e.extent;
+        TRY(litryn_native_edit_segment_get(rd->edit.index, at.edit_segment, &e));
+        const litryn_native_edit_chunk_extent x = litryn_native_edit_chunk_extent_get(e.chunk);
         if (x.has_clusters)
         {
             lowest(&b[BASE_CLUSTER], e.cluster + x.first_cluster);
         }
-        lowest(&b[BASE_TARGET], e.target + x.min_target);
-        lowest(&b[BASE_GROUP], e.navigation_group + x.min_group);
-        lowest(&b[BASE_LOGICAL], e.start + x.min_start);
+        lowest(&b[BASE_TARGET], e.target);
+        lowest(&b[BASE_GROUP], e.navigation_group);
+        lowest(&b[BASE_LOGICAL], e.start);
     }
     *out = (run_bindings){.order = d->framed ? d->line_boxes[at.line].order : 0};
     for (size_t k = 0; k < BASES; ++k)
@@ -1779,7 +1773,6 @@ litryn_result litryn_native_inspection_segments(litryn_allocator a,
         cursors[page].inspection_segment = end.inspection_segment;
         cursors[page].edit_segment = end.edit_segment;
         cursors[page].inspection_segments = end.inspection_segments;
-        cursors[page].edit_segments = end.edit_segments;
         at = end;
         at.inspection_segment = at.edit_segment = SIZE_MAX;
     }
@@ -2302,13 +2295,9 @@ static litryn_result flatten_all(litryn_allocator a, const unsigned char *p, siz
         size_t cursor = h->pages_at;
         size_t t = SEGMENT_HEAD;
         page_cursor at = {0};
-        const page_cursor limit = {.line = d->lines,
-                                   .region = d->region_count,
-                                   .contributor = d->contributor_count,
-                                   .cell = h->cells,
-                                   .inspection_segment = SIZE_MAX,
-                                   .edit_segment = SIZE_MAX,
-                                   .bent = h->bent};
+        const page_cursor limit = {d->lines, d->region_count, d->contributor_count,
+                                   h->cells, SIZE_MAX,        SIZE_MAX,
+                                   0,        h->bent};
         for (size_t page = 0; s == LITRYN_OK && page < d->pages; ++page)
         {
             size_t table_used = 0;
@@ -2752,13 +2741,8 @@ litryn_result litryn_native_inspection_decode_changed(
             s = size_value(c + 8, &components[i].end);
         }
     }
-    const page_cursor limit = {.line = d.lines,
-                               .region = d.region_count,
-                               .contributor = d.contributor_count,
-                               .cell = h.cells,
-                               .inspection_segment = SIZE_MAX,
-                               .edit_segment = SIZE_MAX,
-                               .bent = h.bent};
+    const page_cursor limit = {
+        d.lines, d.region_count, d.contributor_count, h.cells, SIZE_MAX, SIZE_MAX, 0, h.bent};
     const size_t entry = line_entry(d.framed);
     page_cursor at = {0};
     size_t cursor = h.pages_at;

@@ -189,8 +189,8 @@ if (supplied || process.argv[2]) {
     );
     const observed = normalize(serialized);
     assert.equal(observed.version, 3);
-    // Snapshot 6's lists of units: each ends with null, no unit is empty, every entry is whole.
-    assert.equal(serialized.version, 6);
+    // Snapshot 5's lists of units: each ends with null, no unit is empty, every entry is whole.
+    assert.equal(serialized.version, 5);
     for (const mutate of [
         (d) => d.native.edits.pop(),
         (d) => d.native.edits.splice(0, 0, []),
@@ -199,8 +199,6 @@ if (supplied || process.argv[2]) {
         (d) => d.stories[0].bindings.splice(0, 0, []),
         (d) => (d.stories[0].bindings[0][0] = ['0', 0, 0]),
         (d) => d.stories[0].bindings[0].push([0, 0, 0, 0]),
-        (d) => d.stories[0].contexts.pop(),
-        (d) => d.stories[0].contexts.splice(0, 0, []),
     ]) {
         const bad = structuredClone(serialized);
         mutate(bad);

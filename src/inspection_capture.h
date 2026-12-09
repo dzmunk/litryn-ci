@@ -92,10 +92,4 @@ litryn_result litryn_inspection_capture_bands(
     const litryn_native_gap_placements *, const litryn_inspection_reuse *,
     const litryn_inspection_band *, size_t band_count, litryn_inspection_limits,
     litryn_native_inspection **, size_t *capture_visits);
-
-/* Per exact line of reuse->display, whether its regions pass on from the last capture as a moved
- * line's (reuse->lines): the capture then reads none of its glyphs' outlines, which need not be
- * bounded. Every other line is false. */
-litryn_result litryn_inspection_passing_lines(const litryn_inspection_reuse *reuse, bool *passes,
-                                              size_t line_count);
 #endif

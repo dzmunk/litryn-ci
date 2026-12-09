@@ -2336,14 +2336,15 @@ window.litrynPreviewInstallation = Object.freeze({
             tags[i] = new Map(tag).set('data-pending', '');
             return true;
         });
-        // A page whose paint units are the installed page's, under the same outlines, is that
-        // page's prepared paint as it stands: nothing of it is read again.
+        // A page whose paint unit is the installed page's, under the same outlines, is that page's
+        // prepared paint as it stands: nothing of it is read again.
         const preparedPaint = parts.pages.map((page, i) =>
             shownPending[i]
                 ? previous.pages[i].prepared
                 : sameResources &&
                     sameDefinitions &&
-                    window.litrynSameUnits(page.keys, previous.pages[i]?.keys) &&
+                    page.key &&
+                    page.key === previous.pages[i]?.key &&
                     page.before.slice(page.before.indexOf('<s' + 'vg class="page" ')) ===
                         previous.pages[i].prepared.visual.viewport
                   ? previous.pages[i].prepared
@@ -2621,7 +2622,7 @@ window.litrynPreviewInstallation = Object.freeze({
                             // marked, is read again from `before` once it is exact.
                             const page = shownPending[i] ? previous.pages[i] : carried;
                             return {
-                                keys: page.keys ?? null,
+                                key: page.key ?? null,
                                 prepared: preparedPaint[i],
                                 before: page.before,
                                 // The tag's attributes as read from `before`, for a kept page.

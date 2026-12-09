@@ -50,7 +50,7 @@ async function compare(label, minimumHits) {
     assert.equal(rs[0].facts, rs[1].facts, 'Layout facts equal cold recomputation');
     assert.deepEqual({ ...rs[0].flow, passes: 0 }, { ...rs[1].flow, passes: 0 });
     const reuse = snapshot(rs[1]).planReuse;
-    assert.deepEqual(snapshot(rs[0]).planReuse.slice(1), [0, 0, 0, 0, 0, 0]);
+    assert.deepEqual(snapshot(rs[0]).planReuse.slice(1), [0, 0, 0, 0, 0]);
     const [, captured, retained] = snapshot(rs[1]).storyReuse;
     assert.equal(captured + retained, 1);
     assert.deepEqual(snapshot(rs[0]).storyReuse.slice(1), [1, 0], 'Cache off retains nothing');
