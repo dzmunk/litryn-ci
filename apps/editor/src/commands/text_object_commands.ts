@@ -5,9 +5,8 @@ import { shown } from '../messages/say';
 import type { Outcome } from '../state/slices';
 import { refused } from './property_commands';
 import type { CommandContext, CommandSpec } from './registry';
-import { loadPart } from '../state/code_parts';
 
-const choice = () => loadPart(() => import('./text_object_choice'));
+const choice = () => import('./text_object_choice');
 
 /** Reads the objects of the current publication when wanted (no argument); a page's paint reads
  * them again once wanted (`painted`, false when its pages paint none). */

@@ -781,8 +781,7 @@ source or evaluates without trust ([VALIDATION](VALIDATION.md#browser-owned-engi
 
 `node apps/editor/build.mjs … --browser` writes the app as a static host serves it
 (`apps/editor/served_form.mjs`): every loaded file also under a hashed name (`app.js` as
-`app.<first 16 hex digits of its SHA-256>.js`; a `chunk-*.js`, named by esbuild's hash of its
-content, under its own name) served
+`app.<first 16 hex digits of its SHA-256>.js`) served
 `Cache-Control: public, max-age=31536000, immutable`; `index.html`, `manifest.json` and
 `browser-service.js` under their names, `no-cache` with their digest as `ETag`; Brotli and gzip
 copies of a file compressing by a twentieth or more; `release-HASH.json` listing a release's hashed
@@ -1066,35 +1065,21 @@ Files are `snake_case.ts`, one concept each (`create<Name>`, `create<Name>Servic
 `chunk-*.js` files with unreferenced source maps. The first view's code is one chunk, which the page
 preloads beside `app.js` on the native route: each lazy part also imports what `main.ts` imports, so
 esbuild does not split it into a chunk per set of parts sharing it (the load budget holds the first
-load's script requests too). The first frame is `index.html`'s own, painted from its inline style
-alone: the ground of the system's theme (`prefers-color-scheme`, the tokens' `--c-bar`) and a
-centred *Starting Litryn…* mark. The shell lays out unseen behind it (`data-starting` on the root;
-on the browser-engine route not at all until `browser/start.mjs` keeps the page) and shows whole in
-one frame (`apps/editor/src/core/shell_reveal.ts`, the `litryn-revealed` mark) with the first
-publication shown, or with the session or its pages saying why they could not be. A start that fails
-before then says why in the mark's place, with **Reload**. On the browser-engine route the app loads
-while the engine starts. A part a first view does not show loads when first opened (the Examples and
-New lists, the gallery, Edit Style, Dependencies, Properties' sections for an unseen scope, Layers
-and the Outline's tree until their tabs show (Layers too at the Object menu's first verb, its part
-inert until then), the objects in text, read and listed once Layers first shows or one is first
-chosen, Local recovery's panel until its status bar item first opens it, and a problem's quick
-fixes, with the name tables they read, fetched once a source first has a problem: until then its
-Problems row offers none; a value's note comes with its problem from the worker); its styles come
-with `style.css`, and the build refuses a chunk whose stylesheet `style.css` lacks. A part's or
-`app.js`'s fetch that fails (a dropped connection, a host briefly refusing) is fetched again after
-0.3 s, then after 1 s at a fresh address (`?again`), which a browser that remembers a failed module
-for the page fetches anew (`apps/editor/src/state/code_parts.ts`, `browser/start.mjs`); a part that
-still cannot load shows message 4068 with **Save** and **Reload**, and `app.js` the start's failure
-with **Reload**. The problem help's chunk, fetched again at its next ask, is the one exception. No
-form submits the page (its policy is `form-action 'none'`): `createUi`, which the root creates
-first, and on the browser-engine route `browser/start.mjs` before the page shows, prevent every
-submission, which each form's own handler acts on; the load journey proves it.
+load's script requests too). `index.html` and `style.css` paint before any module runs; on the
+browser-engine route the app loads while the engine starts. A part a first view does not show loads
+when first opened (the Examples and New lists, the gallery, Edit Style, Dependencies, Properties'
+sections for an unseen scope, Layers and the Outline's tree until their tabs show (Layers too at the
+Object menu's first verb, its part inert until then), the objects in text, read and listed once
+Layers first shows or one is first chosen, Local recovery's panel until its status bar item first
+opens it, and a problem's quick fixes, with the name tables they read, fetched once a source first
+has a problem: until then its Problems row offers none; a value's note comes with its problem from
+the worker); its styles come with `style.css`, and the build refuses a chunk whose stylesheet
+`style.css` lacks. No form submits the page (its policy is `form-action 'none'`): `createUi`, which
+the root creates first, and on the browser-engine route `browser/start.mjs` before the page shows,
+prevent every submission, which each form's own handler acts on; the load journey proves it.
 `tests/editor_load_browser.mjs` measures fresh and repeat loads against
 `apps/editor/load-budget.json`, whose `--write` only lowers ceilings; `--throttled` uses the [slow
-link](EDITOR_PERFORMANCE.md#load-on-a-slow-link) ([measurements](EDITOR_PERFORMANCE.md#load)). It
-also watches each frame from before the page parses: the start mark shows first, on the theme's
-ground, no element of the shell is visible before it shows whole, and it reports the time to that
-(`revealedMs`).
+link](EDITOR_PERFORMANCE.md#load-on-a-slow-link) ([measurements](EDITOR_PERFORMANCE.md#load)).
 
 ### Testing
 
