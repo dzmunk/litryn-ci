@@ -84,6 +84,7 @@ typedef struct litryn_live_report
     litryn_evaluated_work projection;
     size_t layout_phase, logical_start, logical_length, shaper_calls, outline_calls;
     size_t regions, query_bytes, packet_bytes, svg_bytes;
+    size_t kept_units; /* Packet units serialization took from a retained publication's. */
     size_t selected_lines, adjusted_spaces;
     /* Stories evaluated and captured for this publication, and stories that reused a retained
      * result instead. */
@@ -119,6 +120,8 @@ typedef struct litryn_live_report
     size_t flow_failed, flow_passes, flow_unplaced;
     /* litryn_publication_speculation: whether last counts skipped or wasted a composition. */
     unsigned flow_speculation;
+    /* Of its compositions, those stopped once a story's lines were placed (counts not exact). */
+    unsigned flow_speculation_stops;
     /* Compositions until page references settled (LANGUAGE §12): 1 when none are read. */
     unsigned page_passes;
     /* Compositions until the places of objects in text with a wrap held (LANGUAGE "Text wrap"),

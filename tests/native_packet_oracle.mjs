@@ -174,11 +174,12 @@ export function base64Packet(bytes) {
         packet: Buffer.from(bytes).toString('base64'),
     };
 }
-// Independent rebinding of snapshot 5 units to the version 3 form, by the documented rules: each
+// Independent rebinding of snapshot 6 units to the version 3 form, by the documented rules: each
 // story's bindings and the edit targets are units of entries ending with null, every binding
-// less the previous one and every target's start less the previous target's end.
+// less the previous one and every target's start less the previous target's end, and its
+// contexts units of contexts, a basis in its own unit written as -(1 + its place there).
 export function flatSnapshot(data) {
-    if (data?.version !== 5) return data;
+    if (data?.version !== 6) return data;
     const sum = (base, relative) => String(BigInt(base) + BigInt(relative));
     const entries = (units) => {
         assert.equal(units.at(-1), null);
@@ -198,7 +199,23 @@ export function flatSnapshot(data) {
     };
     delete out.sourceChunks;
     out.stories = data.stories.map((story) => {
-        const flat = { ...story, text: '', paragraphs: [], items: [], mappings: [] };
+        // Contexts in units, a basis in its own unit as -(1 + its place there).
+        const contexts = [];
+        assert.equal(story.contexts.at(-1), null);
+        for (const unit of story.contexts.slice(0, -1)) {
+            const first = contexts.length;
+            for (const c of unit)
+                contexts.push({
+                    ...c,
+                    suppliers: c.suppliers.map(([a, b, d, basis]) => [
+                        a,
+                        b,
+                        d,
+                        basis !== null && basis < 0 ? first - basis - 1 : basis,
+                    ]),
+                });
+        }
+        const flat = { ...story, contexts, text: '', paragraphs: [], items: [], mappings: [] };
         delete flat.bindings;
         delete flat.chunks;
         const bindings = [];

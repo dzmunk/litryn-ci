@@ -31,12 +31,12 @@
 #include "native_scene.h"
 #include "pdf.h"
 #include "pdf_streams.h"
-#include "platform.h"
 #include "preview_policy.h"
 #include "publication_compile.h"
 #include "raster_image.h"
 #include "test.h"
 
+#include <dirent.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -85,6 +85,11 @@ static bool read_whole(const char *path, unsigned char **out, size_t *length)
     return true;
 }
 
+static int resource_order(const struct dirent **a, const struct dirent **b)
+{
+    return strcmp((*a)->d_name, (*b)->d_name);
+}
+
 /* Tinos, and every image and ICC profile of examples/resources as "resources/NAME": each file's
  * bytes in the bank, each picture decoded as `litryn compile` decodes it. */
 static void setup(void)
@@ -106,14 +111,13 @@ static void setup(void)
     CHECK(litryn_publication_fonts(litryn_allocator_system(), "Tinos", named, &failed, &fonts) ==
           LITRYN_OK);
     CHECK(litryn_library_bank_create(litryn_allocator_system(), &bank) == LITRYN_OK);
-    litryn_vector entries = {0};
-    CHECK(litryn_platform_list_directory(litryn_allocator_system(),
-                                         LITRYN_TEST_ROOT "/examples/resources",
-                                         &entries) == LITRYN_OK &&
-          entries.length);
-    for (size_t at = 0; at < entries.length; at += strlen((const char *)entries.data + at) + 1)
+    struct dirent **entries = NULL;
+    const int count =
+        scandir(LITRYN_TEST_ROOT "/examples/resources", &entries, NULL, resource_order);
+    CHECK(count > 0);
+    for (int i = 0; i < count; ++i)
     {
-        const char *const file = (const char *)entries.data + at;
+        const char *const file = entries[i]->d_name;
         const char *const dot = strrchr(file, '.');
         static const char *const kinds[] = {".pdf", ".svg", ".png", ".jpg", ".tif", ".icc"};
         size_t kind = 0;
@@ -123,6 +127,7 @@ static void setup(void)
         }
         if (!dot || kind == sizeof(kinds) / sizeof(*kinds))
         {
+            free(entries[i]);
             continue;
         }
         char path[1024], name[512];
@@ -150,8 +155,9 @@ static void setup(void)
             ++images;
         }
         free(bytes);
+        free(entries[i]);
     }
-    litryn_vector_destroy(&entries);
+    free(entries);
 }
 
 typedef struct composed

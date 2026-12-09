@@ -5966,6 +5966,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             .hyphenation = policy->hyphenation,
             .observe_phase = layout_stage,
             .observe_user = &timer,
+            .placed = policy->publishing ? policy->placed : NULL,
+            .placed_user = policy->placed_user,
             .measure = measure,
             .page_extent = policy->publishing ? 0 : policy->page_extent,
             .frames = policy->publishing ? &frames : NULL,
@@ -5999,6 +6001,12 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         const size_t presented = stood.length;
         request.stand_ins = &stood;
         s = s == LITRYN_OK ? litryn_text_layout(a, &request, &layout) : s;
+        if (s == LITRYN_OK && layout.placement_stopped)
+        {
+            /* Nothing more is wanted of it: no refusal of its own, and no capture. */
+            report->layout = layout;
+            s = LITRYN_ERROR_LIMIT;
+        }
         /* The independent check behind pages taken from the last display: the same story
          * composed cold, with no previous display and no plan store, gives an equal display. */
         if (s == LITRYN_OK && layout.display && policy->verify_pages &&
@@ -6497,11 +6505,26 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 skip[i] = same_pages[i] != SIZE_MAX;
             }
         }
+        /* Nor for a moved line whose regions pass on from the last capture. */
+        bool *passing = NULL;
+        size_t lines = 0;
+        if (s == LITRYN_OK && reuse.lines)
+        {
+            litryn_text_display_view shown;
+            s = litryn_text_display_get(litryn_render_frame_display(p.frame), &shown);
+            lines = s == LITRYN_OK ? shown.line_count : 0;
+            s = s == LITRYN_OK && lines
+                    ? litryn_allocate(a, lines * sizeof(bool), _Alignof(bool), (void **)&passing)
+                    : s;
+            s = s == LITRYN_OK && passing ? litryn_inspection_passing_lines(&reuse, passing, lines)
+                                          : s;
+        }
         if (s == LITRYN_OK)
         {
             s = litryn_font_outline_bounds_pages(a, litryn_render_frame_display(p.frame), skip,
-                                                 limits.outlines, &bounds, &p.bounds);
+                                                 passing, limits.outlines, &bounds, &p.bounds);
         }
+        litryn_deallocate(a, passing, lines * sizeof(bool), _Alignof(bool));
         litryn_deallocate(a, skip, skip ? page_count * sizeof(bool) : 0, _Alignof(bool));
     }
     report->bounds = p.bounds;
@@ -6782,6 +6805,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             parts.plan_reuse[2] = layout.reuse_key_bytes;
             parts.plan_reuse[3] = layout.reuse_compare_bytes;
             parts.plan_reuse[4] = layout.reuse_probes;
+            parts.plan_reuse[5] = layout.reuse_restacked;
             s = litryn_native_presentation_relocation(&p, post, policy->direct_story, &parts);
             litryn_serialization_end(profile, 3);
             if (s == LITRYN_OK)
