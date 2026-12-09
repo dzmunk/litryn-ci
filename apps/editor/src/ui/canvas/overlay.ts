@@ -16,8 +16,9 @@ export type { CanvasContext, CanvasPorts, CanvasTool } from './installation';
 const IDENTITY = ['key', 'root', 'graph', 'tool', 'cropTarget', 'guidesOnly', 'gridLines'] as const;
 const same = (a: CanvasContext | null | undefined, b: CanvasContext) =>
     !!a && IDENTITY.every((field) => a[field] === b[field]);
-const selecting = (context: CanvasContext) =>
-    !context.guidesOnly && (!context.tool || context.tool === 'select');
+// The tool a press is made with: a press waits only for an installation of the same tool.
+const toolOf = (context: CanvasContext) =>
+    context.guidesOnly ? 'guides' : context.tool || 'select';
 
 class CanvasOverlay {
     private installed: CanvasContext | null = null;
@@ -52,7 +53,7 @@ class CanvasOverlay {
         // the layers: then they are drawn again.
         const installed = this.installed;
         if (same(installed, context) && this.layers.every((layer) => layer.isConnected)) {
-            if (selecting(installed!)) this.take(installed!);
+            this.take(installed!);
             return;
         }
         this.clear();
@@ -125,7 +126,8 @@ class CanvasOverlay {
     private install(context: CanvasContext) {
         this.installed = context;
         // Another tool the person chose ends a waiting press without a word.
-        if (!selecting(context)) this.release();
+        const waiting = this.gestures.waiting;
+        if (waiting && toolOf(waiting.context) !== toolOf(context)) this.release();
         this.lifetime = new AbortController();
         const inst: Installation = {
             context,
@@ -141,8 +143,14 @@ class CanvasOverlay {
         if (context.gridLines)
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
         if (context.guidesOnly) return frameGuides(inst);
-        if (context.tool === 'crop') return installCrop(inst, this.gestures);
-        if (context.tool && context.tool !== 'select') return installDrawTool(inst);
+        if (context.tool === 'crop') {
+            installCrop(inst, this.gestures);
+            return this.take(context);
+        }
+        if (context.tool && context.tool !== 'select') {
+            installDrawTool(inst, this.gestures);
+            return this.take(context);
+        }
         const groups = installHandles(inst, this.gestures);
         if (!groups) {
             this.clear();

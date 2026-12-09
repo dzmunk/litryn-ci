@@ -1240,13 +1240,16 @@ copies; a retained story, several stories or any reordering builds its own.
   revision, publication and graph, has one pointer, and submits one checked transaction on release;
   nothing changes during motion. Source, graph or document replacement retires the controls and any
   pending gesture; a read never does (a press's own, the selection's typography read once typing
-  rests): the gesture goes on, and its transaction waits the read out. While the canvas has no
-  current graph, handles from the last one stand inert; a press waits, shown busy, and takes the
-  object of the same key when a current graph arrives (an `#N` object only in a graph of the same
-  tree shape), taking the keyboard too unless the person moved it outside the page meanwhile; one
-  the graph cannot take (gone, another tool, none within ten seconds) is said on the canvas line,
-  never dropped silently. Images, rectangles and lines move through their own transactions (an image
-  keeps resource, clip and fit; a line's handle moves its signed end, coincident ends refusing).
+  rests): the gesture goes on, and its transaction waits the read out; Enter or a double click into
+  a frame's text goes on too, and waits for a publication on its way to the page. While the canvas
+  has no current graph, handles from the last one stand inert; a press waits, shown busy, and takes
+  the object of the same key when a current graph arrives (an `#N` object only in a graph of the
+  same tree shape), taking the keyboard too unless the person moved it outside the page meanwhile;
+  a Crop handle's press is taken by the same image's part and a drawing tool's by the same page,
+  each also committing a crop or drawing dragged and released while it waited. One the graph cannot
+  take (gone, another tool, none within ten seconds) is said on the canvas line, never dropped
+  silently. Images, rectangles and lines move through their own transactions (an image keeps
+  resource, clip and fit; a line's handle moves its signed end, coincident ends refusing).
   Inch rulers and grid lines (at most 33 ticks per axis, power-of-two intervals no finer than 1/4
   inch) capture no input and never enter source, recovery or output; there is no magnetic
   alignment, custom guide or pointer threading.
@@ -1556,10 +1559,12 @@ on a pending page stays where it was taken. Output and Find, which read every pa
 page first and wait until the page shows them with the session idle (`completePages`, the commands'
 `whole` wait), on the session's transitions and the installation's end, never by looking again;
 Preflight and Export then wait for the graph that publication's showing reads, so they never refuse
-for the completion they asked for; a publication on its way to the page never disables them. Show on
-Page waits for the publication its place was found in to reach the page. Show on Page and going to a
-place on the page wait only for the revision; when the place is on a page still pending, they
-complete every page and ask again. Saving reads no page and does not wait.
+for the completion they asked for; a publication on its way to the page, or a read, never disables
+them. No read takes a page control or tool away while its graph is the current source's, and a
+control's change asked while the graph of its source is read waits for that read, never refused for
+it. Show on Page waits for the publication its place was found in to reach the page. Show on Page
+and going to a place on the page wait only for the revision; when the place is on a page still
+pending, they complete every page and ask again. Saving reads no page and does not wait.
 
 The exact pages run to the furthest of the last page in the viewport (the request's viewport word,
 which the worker gives every sections publication as `exact_pages`), the page of the edit's end and

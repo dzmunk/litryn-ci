@@ -9,6 +9,7 @@ import {
     awaitPublication,
     check,
     openSourcePane,
+    downloadCheck,
 } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 const [
@@ -83,19 +84,14 @@ try {
                 ? hook('file.save-source')
                 : hook('file.download-source'),
         );
+        const whole = downloadCheck(
+            b.downloadDir,
+            files,
+            '.litryn',
+            Buffer.from(v1, 'base64').length,
+        );
         let file;
-        await b.wait(async () => {
-            file = (await fs.readdir(b.downloadDir)).find(
-                (n) => n.endsWith('.litryn') && !files.has(n),
-            );
-            return (
-                !!file &&
-                !(await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.part')) &&
-                (await fs.stat(path.join(b.downloadDir, file))).size ===
-                    Buffer.from(v1, 'base64').length
-            );
-        });
-        file = path.join(b.downloadDir, file);
+        await b.wait(async () => !!(file = await whole()));
         check((await fs.readFile(file)).toString('base64') === v1, 'Exact source is downloaded');
         const identity = app.snapshot().document;
         await b.wait(
