@@ -28,16 +28,3 @@ export function pagePoint(svg: SVGSVGElement, at: { clientX: number; clientY: nu
 /** An exact length as a number of inches, for drawing only. */
 export const inchesOf = (value: ExactInches & { negative?: boolean }) =>
     ((value.negative ? -1 : 1) * Number(value.numerator)) / Number(value.denominator);
-
-/** A handle's focus, shown by a heavier solid stroke of its box: a CSS outline (the browser's own
- * focus ring too) is drawn in the page's inch user space, a pixel's width an inch wide. */
-export function focusStroke(layer: SVGGElement, rect: SVGRectElement) {
-    layer.style.outline = 'none';
-    layer.addEventListener('focus', () => {
-        rect.setAttribute('stroke-width', '0.03125');
-        rect.removeAttribute('stroke-dasharray');
-    });
-    layer.addEventListener('blur', () =>
-        setAttributes(rect, { 'stroke-width': '0.015625', 'stroke-dasharray': '.06 .03' }),
-    );
-}

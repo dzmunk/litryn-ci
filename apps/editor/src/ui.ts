@@ -59,7 +59,6 @@ export function createUi(
         | 'events'
         | 'commands'
         | 'mirror'
-        | 'mirrorCommit'
         | 'showView'
         | 'menus'
         | 'hosts'
@@ -90,7 +89,6 @@ export function createUi(
         | 'focusSource'
         | 'command'
         | 'replaceDocument'
-        | 'newDocumentCaret'
         | 'stageTiming'
     >,
 ): Ui {
@@ -159,7 +157,7 @@ export function createUi(
         const element = $(id);
         if (element.textContent !== value) element.textContent = value;
     }
-    const status = statusSchedule(statusNow, ports, () => ports.mirrorCommit());
+    const status = statusSchedule(statusNow, ports);
     const declared = declaredCommands(ports, () => status());
     const problemPorts = {
         get view() {
@@ -478,7 +476,6 @@ export function createUi(
     // history, exact bytes. No starter identity reaches the session.
     async function openStarter(starter: Starter) {
         const previous = ports.current?.document;
-        ports.newDocumentCaret = true;
         await ports.replaceDocument('open', {
             bytes: base64(starter.source),
             name: starter.filename,

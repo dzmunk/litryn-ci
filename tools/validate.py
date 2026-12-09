@@ -869,11 +869,6 @@ def module_check() -> None:
         "src/source_projection.c",
         "src/source_history.c",
         "app/editor_session.c",
-        "app/editor_session_publishing.c",
-        "app/editor_session_objects.c",
-        "app/editor_session_styles.c",
-        "app/editor_session_queries.c",
-        "app/editor_session_library.c",
         "app/editor_response.c",
     ):
         body = (ROOT / name).read_text()

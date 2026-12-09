@@ -13,7 +13,7 @@ import type { ExactInches, PublishingState } from '../../protocol';
 import type { Gestures, Installation } from './installation';
 import { bindObject } from './object_gestures';
 import { paintedExtent, paintedImage, paintedOutline } from './painted';
-import { focusStroke, inchesOf, setAttributes } from './svg';
+import { inchesOf, setAttributes } from './svg';
 
 /** The handles of one installation and what their gestures do. */
 export interface Handles {
@@ -120,6 +120,19 @@ function objectHandle(h: Handles, object: CanvasObject) {
     const draw = drawer(object, box, rect, handle);
     draw();
     bindObject(h, { object, page, layer, rect, handle, world, draw });
+}
+
+// CSS outlines scale with the inch user space; keyboard focus is shown by a heavier exact-scale
+// frame stroke instead.
+function focusStroke(layer: SVGGElement, rect: SVGRectElement) {
+    layer.style.outline = 'none';
+    layer.addEventListener('focus', () => {
+        rect.setAttribute('stroke-width', '0.03125');
+        rect.removeAttribute('stroke-dasharray');
+    });
+    layer.addEventListener('blur', () =>
+        setAttributes(rect, { 'stroke-width': '0.015625', 'stroke-dasharray': '.06 .03' }),
+    );
 }
 
 // What native painted for an image, a shape or a path, Q31.32 inches.
