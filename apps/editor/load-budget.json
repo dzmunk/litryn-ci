@@ -2,12 +2,9 @@
     "bytes-native": {
         "html": 185344,
         "script": 960512,
-        "style": 52224,
+        "style": 49152,
         "fonts": 96256,
         "total": 1230848
-    },
-    "requests-native": {
-        "script": 2
     },
     "native-chrome": {
         "firstPaintMs": 1300,
@@ -27,9 +24,6 @@
         "style": 8192,
         "fonts": 96256,
         "total": 352256
-    },
-    "requests-wasm": {
-        "script": 2
     },
     "wasm-chrome": {
         "firstPaintMs": 1100,

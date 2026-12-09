@@ -87,6 +87,13 @@ typedef struct litryn_native_html_parts
      * are given and copied otherwise. */
     const unsigned char *const *external_paint;
     const size_t *external_paint_lengths;
+    /* Optional, sections with page_spans: each page's lines of glyph run text within its paint,
+     * [start, end) pairs relative to the paint's start in ascending order, and per page the end
+     * of its pairs (paint_cut_ends, page_span_count / 2 of them). A page's paint is then its
+     * units: its lead before its first line and the rest after each line (kind 1), and each line
+     * (kind 5), so a line moved elsewhere keeps its unit. NULL: each page's paint is one unit. */
+    const size_t *paint_cuts;
+    const size_t *paint_cut_ends;
     /* Optional [start, end) of the outline definitions within svg, reused like a page. */
     size_t definitions[2];
     /* Optional, sections: the snapshot's source chunks as cut for this source
@@ -104,13 +111,15 @@ typedef struct litryn_native_html_parts
      * outline definitions and before the pages (litryn_text_svg_paging.image_units). */
     const size_t *image_spans;
     size_t image_span_count;
-    /* Diagnostic tuple v2; no reader/source authority. */
-    size_t plan_reuse[5];
+    /* Diagnostic tuple v3 (hits, misses, key bytes, compared bytes, probes, restacked); no
+     * reader/source authority. */
+    size_t plan_reuse[6];
     size_t story_reuse[2]; /* Stories captured for this publication, and stories retained. */
     /* Pages of the captured stories, those matching their last pages, those whose inspection
      * and editing records were taken from there too, lines taken from the last display on other
-     * pages, and those of them whose editing cells were taken from the last capture. */
-    size_t page_reuse[5];
+     * pages, those of them whose editing cells were taken from the last capture, and those of
+     * them carried, their display records referenced unbuilt. */
+    size_t page_reuse[6];
     /* The captured stories by how each took its edit (litryn_paragraph_edit_outcome, in order),
      * then by how each one's composition took it (litryn_paragraph_splice, in order), then by each
      * stage that took the rest of the story from its last capture (litryn_paragraph_stage), then

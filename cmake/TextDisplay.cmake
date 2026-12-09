@@ -236,6 +236,56 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
         set_tests_properties(litryn.native_word_capture_wasm PROPERTIES
             LABELS "text_display;editor;integration" TIMEOUT 60)
     endif()
+    # The PDF writer under structured inputs (tests/test_pdf_writer_fuzz.c): every bundled example
+    # replayed as a seed under every header, here and in every tree; with Clang's libFuzzer in a
+    # sanitizer tree, the same harness is the fuzz target litryn_pdf_writer_fuzzer.
+    if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_PARAGRAPH_OPTIMIZER AND LITRYN_BUILD_RASTER_PNG
+       AND NOT EMSCRIPTEN)
+        file(GLOB litryn_pdf_writer_seeds CONFIGURE_DEPENDS
+            "${CMAKE_CURRENT_SOURCE_DIR}/examples/*.litryn")
+        list(SORT litryn_pdf_writer_seeds)
+        add_executable(litryn_pdf_writer_fuzz_tests tests/test_pdf_writer_fuzz.c tests/test_allocator.c)
+        target_compile_definitions(litryn_pdf_writer_fuzz_tests PRIVATE
+            LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}" _POSIX_C_SOURCE=200809L)
+        target_include_directories(litryn_pdf_writer_fuzz_tests PRIVATE
+            "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/app"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+        target_link_libraries(litryn_pdf_writer_fuzz_tests PRIVATE litryn_live_session litryn::luajit)
+        litryn_configure_target(litryn_pdf_writer_fuzz_tests)
+        add_test(NAME litryn.pdf_writer_fuzz COMMAND litryn_pdf_writer_fuzz_tests ${litryn_pdf_writer_seeds})
+        set_tests_properties(litryn.pdf_writer_fuzz PROPERTIES
+            LABELS "fuzz;text_display;publishing;integration" TIMEOUT 900)
+        # The target links through the C++ driver (HarfBuzz is C++), which must be Clang's too.
+        if(LITRYN_ENABLE_SANITIZERS AND CMAKE_C_COMPILER_ID MATCHES "Clang"
+           AND CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+            include(CheckCSourceCompiles)
+            set(CMAKE_REQUIRED_FLAGS -fsanitize=fuzzer)
+            set(CMAKE_REQUIRED_LINK_OPTIONS -fsanitize=fuzzer)
+            check_c_source_compiles(
+                "#include <stddef.h>
+                #include <stdint.h>
+                int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n);
+                int LLVMFuzzerTestOneInput(const uint8_t *d, size_t n) { return d && n ? 0 : 0; }"
+                LITRYN_HAVE_LIBFUZZER)
+            unset(CMAKE_REQUIRED_FLAGS)
+            unset(CMAKE_REQUIRED_LINK_OPTIONS)
+            if(LITRYN_HAVE_LIBFUZZER)
+                add_executable(litryn_pdf_writer_fuzzer tests/test_pdf_writer_fuzz.c tests/test_allocator.c)
+                target_compile_definitions(litryn_pdf_writer_fuzzer PRIVATE LITRYN_PDF_WRITER_LIBFUZZER
+                    LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}" _POSIX_C_SOURCE=200809L)
+                target_include_directories(litryn_pdf_writer_fuzzer PRIVATE
+                    "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/app"
+                    "${CMAKE_CURRENT_SOURCE_DIR}/tests")
+                target_link_libraries(litryn_pdf_writer_fuzzer PRIVATE litryn_live_session litryn::luajit)
+                litryn_configure_target(litryn_pdf_writer_fuzzer)
+                target_compile_options(litryn_pdf_writer_fuzzer PRIVATE -fsanitize=fuzzer)
+                target_link_options(litryn_pdf_writer_fuzzer PRIVATE -fsanitize=fuzzer)
+                # The writer's own code guides the fuzzer: its coverage, without libFuzzer's main
+                # (the sanitizer runtime every program of this tree links answers its hooks).
+                target_compile_options(litryn_text_svg PRIVATE -fsanitize=fuzzer-no-link)
+            endif()
+        endif()
+    endif()
     # Bundled examples compose and export through the public command.
     if(LITRYN_BUILD_EDITOR AND TARGET litryn)
         foreach(example generated-report native-text-preview headings bell-street literal-text technical-article exact-decimals declared-commands layers extension-authority command-attachment non-printing shapes lines boxes callouts print-colour print-ready running-heads styles counters font-catalogue font-margins multilingual thai-line-breaking)

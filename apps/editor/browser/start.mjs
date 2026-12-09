@@ -76,9 +76,7 @@ async function start() {
         location.replace(`/${token}/${serializationProfile ? '#serialization-profile=1' : ''}`);
         await new Promise(() => {});
     }
-    // This page stays: it shows (build.mjs hides it until here). No form submits it, before the
-    // app runs as after (createUi in src/ui.ts).
-    document.addEventListener('submit', (event) => event.preventDefault(), true);
+    // This page stays: it shows (build.mjs hides it until here).
     document.body.hidden = false;
     const token = path[1];
     const base = new URL('./', location.href);

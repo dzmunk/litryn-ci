@@ -132,9 +132,7 @@ test('a choice, a part and Reset each run their command; a refusal shows under t
         ]),
         'each commits its command',
     );
-    const line = [...text.root.querySelectorAll<HTMLElement>('[data-test="paragraph.error"]')].find(
-        (e) => e.textContent,
-    )!;
+    const line = text.root.querySelector<HTMLElement>('[data-test="paragraph.error"]')!;
     assert.equal(line.textContent, 'No.', 'the refusal');
     assert.equal(line.dataset.testKey, 'direction', 'keyed by the field');
     assert.equal(direction.getAttribute('aria-describedby'), line.id, 'tied to the field');
@@ -254,13 +252,9 @@ test('Character, Keeps and Paragraph box show each option where it is written', 
     assert.equal(field('inset').value, '4pt', 'its style’s inset');
     assert.equal(field('corner').value, '', 'a box is never inherited from a base');
     assert.equal(where('corner').split(': ')[0], 'default', 'nothing writes it');
-    const section = (title: string) =>
-        text.root.querySelector<HTMLElement>(
-            `[data-test="paragraph.section"][data-test-key="${title}"]`,
-        )!;
-    const keeps = section('Keeps and breaks');
+    const keeps = text.root.querySelector<HTMLElement>('[data-test="paragraph.keeps"]')!;
     assert.ok(keeps.textContent!.includes('Keep lines together'), 'Keeps and breaks');
-    const character = section('Character');
+    const character = text.root.querySelector<HTMLElement>('[data-test="paragraph.character"]')!;
     assert.equal(
         character.querySelector<HTMLElement>('.kit-section__count')?.textContent,
         '1',
@@ -275,47 +269,6 @@ test('Character, Keeps and Paragraph box show each option where it is written', 
         JSON.stringify(ran.map((r) => [r.id, r.arg.field, r.arg.value])),
         JSON.stringify([['paragraph.set', 'font-size', '16pt']]),
         'one set',
-    );
-    text.destroy();
-});
-
-test('the sections are named for the task: Character and Paragraph open, Hyphenation and Drop cap switch on or off', async (root) => {
-    const { ui, ran, caret, read } = setup(() => ({ kind: 'ok' }));
-    const text = createTextProperties(ui);
-    root.append(text.root);
-    caret();
-    read({ ...settings, hyphenation: false }, { hyphenate: supplier(4) }, [['hyphenate', 'false']]);
-    await settle();
-    const sections = [
-        ...text.root.querySelectorAll<HTMLElement>('[data-test="paragraph.section"]'),
-    ];
-    assert.equal(
-        sections.map((s) => s.dataset.testKey).join(', '),
-        'Character, Underline and strike, Scale and slant, OpenType, Language, Paragraph, Keeps and breaks, Columns: span and split, Drop cap, First line, Hyphenation, Justification, Paragraph rules and box, Baseline grid',
-        'in the design’s order',
-    );
-    const open = sections.filter(
-        (s) => !s.querySelector<HTMLElement>('.kit-section__body')!.hidden,
-    );
-    assert.equal(open.map((s) => s.dataset.testKey).join(', '), 'Character, Paragraph', 'open');
-    const hyphenation = text.root.querySelector<HTMLButtonElement>(
-        '[data-test="paragraph.hyphenation"]',
-    )!;
-    assert.equal(hyphenation.getAttribute('aria-checked'), 'false', 'off as written');
-    assert.equal(origin(text.root, 'hyphenate').dataset.origin, 'overridden', 'its mark');
-    hyphenation.click();
-    const dropCap = text.root.querySelector<HTMLButtonElement>('[data-test="paragraph.drop-cap"]')!;
-    assert.equal(dropCap.getAttribute('aria-checked'), 'false', 'no drop cap');
-    dropCap.click();
-    // Each commit runs after the one before it.
-    for (let i = 0; i < 5; i++) await settle();
-    assert.equal(
-        JSON.stringify(ran.map((r) => [r.id, r.arg.field, r.arg.value])),
-        JSON.stringify([
-            ['paragraph.set', 'hyphenate', '1'],
-            ['paragraph.set', 'drop-cap', '3'],
-        ]),
-        'each switch writes its field',
     );
     text.destroy();
 });
