@@ -118,14 +118,29 @@ litryn_result litryn_native_strut(void *u, const litryn_line_geometry_strut_requ
 {
     (void)u;
     (void)q;
-    litryn_layout_unit above;
-    litryn_layout_unit below;
-    if (!point_measure("10", &above) || !point_measure("3", &below))
+    /* The default leading, 1.2em of the default 12pt (LANGUAGE §6): 72pt / 5, ten thirteenths of
+     * it above the baseline. */
+    litryn_layout_unit inch, leading, above;
+    if (!point_measure("72", &inch) || litryn_layout_scale_ratio(inch, 1, 5, &leading) ||
+        litryn_layout_scale_ratio(leading, 10, 13, &above))
     {
         return LITRYN_ERROR_LIMIT;
     }
-    *out = (litryn_line_geometry_strut){above, below};
+    *out = (litryn_line_geometry_strut){above, leading - above};
     return LITRYN_OK;
+}
+
+/* Layout's length for `field` where nothing writes it, in layout units; zero is none. */
+static bool default_measure(litryn_publishing_paragraph_field field, unsigned heading,
+                            litryn_layout_unit *out)
+{
+    litryn_quantity_length length;
+    if (!litryn_publishing_paragraph_default(field, heading, &length))
+    {
+        return false;
+    }
+    *out = 0;
+    return !length.absolute.numerator || litryn_layout_from_length(length, out) == LITRYN_OK;
 }
 
 litryn_result litryn_native_spacing(void *u, const litryn_block_layout_spacing_request *q,
@@ -142,13 +157,13 @@ litryn_result litryn_native_spacing(void *u, const litryn_block_layout_spacing_r
         }
         heading = view.paragraphs[q->input_paragraph].heading_level;
     }
-    litryn_layout_unit after;
-    if (!point_measure("6", &after))
+    litryn_block_layout_spacing spacing;
+    if (!default_measure(LITRYN_PUBLISHING_SPACE_BEFORE, heading, &spacing.before) ||
+        !default_measure(LITRYN_PUBLISHING_SPACE_AFTER, heading, &spacing.after))
     {
         return LITRYN_ERROR_LIMIT;
     }
-    /* Use the existing exact 6pt prose gap as the native heading rhythm. */
-    *out = (litryn_block_layout_spacing){heading ? after * 2 : 0, after};
+    *out = spacing;
     return LITRYN_OK;
 }
 

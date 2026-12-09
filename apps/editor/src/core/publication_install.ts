@@ -7,12 +7,14 @@ import {
     type PublicationSections,
     type PublicationTransfer,
     type SectionBytes,
+    type SectionUnits,
 } from '../publication';
 import { ConnectionLost, fault, say } from '../messages/say';
 import { observeInstallation, type InstallationObservation } from '../publication_observation';
 import {
     cancelInstallation,
     documentFocused,
+    installationEnded,
     frameTiming,
     markEditable,
     placeNewDocumentCaret,
@@ -86,6 +88,7 @@ async function install(p: Publication, attempt: Attempt) {
             p.state.installationUrl = '';
             p.deps.status();
         }
+        installationEnded(p);
     }
 }
 
@@ -192,10 +195,10 @@ function commit(
                       publication: association.publication,
                       sections: html.sections,
                       units: html.units,
-                      decoded: html.decoded,
                   };
         state.installation = null;
         state.installationUrl = '';
+        installationEnded(p);
         deps.applyZoom();
         win.scrollTo(x, y);
         win.litrynPreview?.adopted(
@@ -278,7 +281,7 @@ function admitTransfer<T>(
 
 function offerBase(
     { state }: Publication,
-    complete: { sections: SectionBytes; units: Map<number, Uint8Array> },
+    complete: { sections: SectionBytes; units: SectionUnits },
     association: { document: string; publication: string },
 ) {
     if (

@@ -85,7 +85,7 @@ and `~` is a word space ([Maths](#maths)).
 
 ## 3. The vocabulary
 
-Litryn has sixty-three built-in commands, each with one entry. Most documents use a dozen.
+Litryn has sixty-four built-in commands, each with one entry. Most documents use a dozen.
 
 | Chapter | Commands |
 | --- | --- |
@@ -93,7 +93,7 @@ Litryn has sixty-three built-in commands, each with one entry. Most documents us
 | §5 | `\frame`, `\image`, `\rectangle`, `\ellipse`, `\line`, `\path`, `\move`, `\to`, `\close`, `\union`, `\intersect`, `\subtract`, `\artwork`, `\body`, `\choice`, `\group`, `\linear-gradient`, `\radial-gradient`, `\tint` |
 | §6 | `\style`, `\font` |
 | §7 | `\document`, `\paginate`, `\page`, `\spread`, `\story`, `\use`, `\include` |
-| §8 | `\heading`, `\emph`, `\strong`, `\strike`, `\underline`, `\color`, `\format`, `\block`, `\quote`, `\list`, `\item`, `\link`, `\ref`, `\verb`, `\verbatim`, `\equation`, `\figure`, `\caption`, `\table`, `\row`, `\cell`, `\contents`, `\footnote`, `\endnote`, `\endnotes`, `\space`, `\newline`, `\tab`, `\nobreak`, `\blankline`, `\page-number`, `\page-count` |
+| §8 | `\heading`, `\emph`, `\strong`, `\strike`, `\underline`, `\color`, `\format`, `\block`, `\quote`, `\list`, `\item`, `\link`, `\ref`, `\verb`, `\verbatim`, `\equation`, `\figure`, `\caption`, `\table`, `\row`, `\cell`, `\contents`, `\footnote`, `\endnote`, `\endnotes`, `\space`, `\newline`, `\tab`, `\nobreak`, `\blankline`, `\break`, `\page-number`, `\page-count` |
 | §9 | `\command`, `\lua` |
 
 An entry opens with its form row, which gives the command's subject first (a command with none
@@ -344,7 +344,7 @@ block whatever it names, refused where a block cannot stand.
 | `column-balance` | a Boolean; false when omitted; true sets its columns to an even height when it holds its text's last line | `false` | — | no |
 | `vertical-align` | top, center, bottom or justify: where its composed text stands in its box, its lines moved down together by the least room its columns leave (center half of it) or spread down to its foot (justify); top when omitted; not with along, and only top with shape | `top` | — | no |
 | `grow` | down or up: with no height written, `y` is its top edge (down) or its bottom edge (up) as it grows with its text; down when omitted; not with shape, along, area or height | `down` | — | no |
-| `first-baseline` | ascent, cap-height, x-height, leading or an absolute Length of zero or more: how far below its top inset each column's first baseline stands, its line's own height above the baseline, its face's cap height or x-height, its leading, or that length; ascent when omitted; not with along, and only ascent with shape | `ascent` | — | no |
+| `first-baseline` | ascent, cap-height, x-height, leading or an absolute Length of zero or more: how far below its top inset each column's first baseline stands: the body text's leading above the baseline or its line's faces' ascent, the larger, its own extra leading dropped; its face's cap height or x-height, its leading, or that length; ascent when omitted; not with along, and only ascent with shape | `ascent` | — | no |
 | `column-rule` | a line: a paint, a `\let` line's name or a record of `paint`, `width`, `dash` and `cap`, black and 1pt where not written, or none; drawn down the middle of each gutter, from its inset box's top to its bottom, after its own paint and before its text | `none` | — | no |
 | `fill` | a paint: a colour, a tint, a gradient or none; none when omitted; painted in its box behind its text | `none` | — | its object style: its `style:` chain, then `for:` styles |
 | `stroke` | a box's line, as a rectangle's: a paint, a `\let` line's name, or a record of `paint`, `width`, `dash`, `cap`, `join` and `position`, or a record of its edges, in place or named with `\let`; none when omitted; over its fill, behind its text | `none` | — | its object style: its `style:` chain, then `for:` styles |
@@ -422,12 +422,18 @@ each column's room evenly between its lines (a list's marker shares its item's l
 line staying at the top. Every frame of a thread aligns its own lines; a paginate's generated
 frames align to the top.
 
-For `first-baseline`, `ascent` is the larger of the line's leading above its baseline and its
-faces' ascent, and `cap-height` and `x-height` are the face's its paragraph starts with, 0.7 and
-0.5 of the size where the face gives none. The ink may rise above the inset. It applies to the
-line at a column's top, or at the top of a band at the frame's top, not below a spanning
-paragraph, after a paragraph box's top inset or a page break's kept space, nor to a table's, a
-split paragraph's or an object's lines; on the baseline grid that line goes down to its grid line.
+For `first-baseline`, `ascent` drops the line's own extra leading, as its `space-before` is
+dropped: its baseline stands the larger of the body text's leading above the baseline (the
+story's `leading`, else 1.2em of the document's font size, so every body page starts alike, as
+TeX's `\topskip` does) and its faces' ascent (so tall type never crosses the inset) below the
+top, never lower than its own leading puts it. A body paragraph is unchanged; a heading with more
+leading rises; a line with less, such as a folio's, keeps its own. `cap-height` and `x-height` are
+the face's its paragraph starts with, 0.7 and 0.5 of the size where the face gives none. The ink
+may rise above the inset. It applies to the line at a column's top, or at the top of a band at the
+frame's top, beside a wrap, in a shaped frame and below an object at a column's top alike (moved
+down with it as it stood), not below a spanning paragraph, after a paragraph box's top inset or a
+page break's kept space, on a path, nor to a table's, a split paragraph's, a note's or an object's
+lines; on the baseline grid that line goes down to its grid line.
 
 ##### Auto-size frames
 
@@ -1003,14 +1009,15 @@ The properties a style sets, by the element that reads them ([value matrix](VALU
 <!-- options: paragraph -->
 | Option | Takes | Default | Basis | Inherits |
 | --- | --- | --- | --- | --- |
-| `leading` | a positive Length, absolute or in em of the paragraph's own font size, inherited as written (LANGUAGE §6) | layout's: a line at least 10pt above and 3pt below its baseline | em: its own font size | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `leading` | a positive Length, absolute or in em of the paragraph's own font size, inherited as written (LANGUAGE §6) | layout's: 1.2em, a line growing for taller content | em: its own font size | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `space-before` | a nonnegative Length, absolute or in em of the paragraph's own font size, inherited as written (LANGUAGE §6) | layout's: 0pt, a heading's 12pt | em: its own font size | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `space-after` | a nonnegative Length, absolute or in em of the paragraph's own font size, inherited as written (LANGUAGE §6) | layout's: 6pt | em: its own font size | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `break-before` | none or the Symbol column, frame, page, left or right (left and right with a binding) | `none` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `keep-with-next` | a whole number: the next paragraph's first lines kept in the column of this one's last line, all of them when it has fewer; 0 keeps none; a heading's is 1 unless set (LANGUAGE §6) | `0` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `keep-together` | a Boolean: its lines stand in one column, unless its keep group opens at a column's top (LANGUAGE §6) | `false` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
-| `orphans` | a whole number from 0 to 8 | `0` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
-| `widows` | a whole number from 0 to 8 | `0` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `balance-lines` | a Boolean: a ragged paragraph's lines, at the fewest lines, as even as they can be; a heading's is true unless set (LANGUAGE §6) | `false` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `orphans` | a whole number from 0 to 8: the fewest lines before a split, 0 or 1 for any (LANGUAGE §6) | `2` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `widows` | a whole number from 0 to 8: the fewest lines after a split, 0 or 1 for any (LANGUAGE §6) | `2` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `tab-size` | a positive absolute Length: the default stops' spacing (LANGUAGE §4) | four spaces of the tab's font | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `drop-cap` | a whole number from 1 to 10: the lines the paragraph's first letters drop (LANGUAGE §4) | no drop cap | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `drop-cap-letters` | a whole number from 1 to 8: the grapheme clusters of the first word a drop cap takes | `1` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
@@ -1025,6 +1032,7 @@ The properties a style sets, by the element that reads them ([value matrix](VALU
 | `hyphenate-limit` | a whole number of zero or more: the most consecutive lines that may end in a hyphen before an automatic one is barred, 0 for no limit; an authored \- counts and is never barred (LANGUAGE §6) | `3` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `hyphenate-capitalized` | a Boolean: whether a word starting with a capital breaks (LANGUAGE §6) | `true` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `hyphenate-zone` | a nonnegative Length or em: an automatic hyphen ends a line only where ending it before the hyphen's word would leave more than this empty, an em of the paragraph's own font size; 0pt for anywhere (LANGUAGE §6) | `0pt` | em: its own font size | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `hyphenate-across` | a Boolean, or the Symbol spread: whether an automatic hyphen may end a column, frame or page; spread, everywhere but before a page turn (LANGUAGE §6) | `true` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `span` | all, or a whole number from 2: the columns of its frame the paragraph spans, the band of columns above it balanced (LANGUAGE §4) | its own column | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `baseline-grid-align` | a Boolean: its lines stand on the document's baseline grid (LANGUAGE §4) | `false` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `start-indent` | a nonnegative Length, absolute or in em of the paragraph's own font size; items add to the enclosing item; a list item's or a quote's own is 0.25in unless set | `0pt` | em: its own font size | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
@@ -1069,9 +1077,9 @@ The properties a style sets, by the element that reads them ([value matrix](VALU
 | `letter-spacing.desired` | a Ratio from -5% to 5% of the face's own space advance, to 0.01%, from min to max | `0%` | ratio: the face's own U+0020 advance, unexpanded | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `letter-spacing.max` | a Ratio from -5% to 5% of the face's own space advance, to 0.01%, at least the desired value | `0%` | ratio: the face's own U+0020 advance, unexpanded | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `protrusion` | a Boolean | `false` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
-| `scoring` | a record of whole-number coefficients | line-penalty 10; auto-hyphen-penalty 50 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `scoring` | a record of whole-number coefficients | line-penalty 10; auto-hyphen-penalty 100 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `scoring.line-penalty` | a whole number from 0 to 1000000 | `10` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
-| `scoring.auto-hyphen-penalty` | a whole number from 0 to 1000000 | 50 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `scoring.auto-hyphen-penalty` | a whole number from 0 to 1000000 | 100 in justified text, else 5 | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 <!-- options:end -->
 
 **Object style**
@@ -1226,12 +1234,12 @@ property comes from the text the element stands in.
 
 | Element | Built-in look | Set otherwise by |
 | --- | --- | --- |
-| `\heading` | bold; a size of 2, 3/2, 5/4, 9/8, 1 and 1 times the inherited size at levels 1–6; `keep-with-next: 1`; 12pt space before, 6pt after | `for: \heading`, `for: \heading(level: n)`, its `style:` or own options |
+| `\heading` | bold; a size of 2, 3/2, 5/4, 9/8, 1 and 1 times the inherited size at levels 1–6; `keep-with-next: 1`; `first-indent: 0pt`; `balance-lines: true`; 12pt space before, 6pt after | `for: \heading`, `for: \heading(level: n)`, its `style:` or own options |
 | `\emph` | `italic: toggle`: italic in upright text, upright in italic text | `for: \emph`, a `\format` or style around it |
 | `\strong` | `font-weight: 700` | `for: \strong`, a `\format` or style around it |
 | `\quote` | its paragraphs indented by 0.25in (`start-indent`) | `for: \quote`, its `style:` |
 | `\list`, `\item` | each level indented by 0.25in (`start-indent`); the marker `•` at every level of a bulleted list, `"{n}."` in a numbered one, `marker-gap: 0.5em` | `for: \list`, `for: \list(kind: …, level: …)`, `for: \item` (before all its list's), the list's or item's `style:` |
-| `\caption` | its element's label and a full stop before its text ("Figure 3. …") | `for: \caption` and its `style:` for the text; the full stop is fixed |
+| `\caption` | its element's label and `label-separator: ". "` before its text ("Figure 3. …") | `for: \caption`, its `style:` or own options, for the text and the separator |
 | `\footnote` | its mark raised as a prose superscript; the footnote area at `footnote-space:` and `footnote-rule:`'s defaults; its label hanging in a 0.25in step | `for: \footnote` and its `style:` for the note's text, `mark-style:`; the area by `footnote-rule:` and `footnote-space:` on its text owner or `\document` |
 | `\endnote` | its mark raised as a prose superscript; its label hanging in a 0.25in step | `for: \endnote`, `mark-style:` |
 | `\equation` | display maths centred in its column; its number at the column's end, centred on the equation | `for: \equation`, its `align` |
@@ -1261,7 +1269,16 @@ the last line fill the measure; one the ranges cannot fill takes what they allow
 start ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#justified-last-lines)). `direction` is
 inherited as `align` is; unwritten, a paragraph reads as its first strong letter does
 ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#writing-direction)), and `start` and `end` follow it.
-`protrusion` hangs punctuation into the margin, as InDesign's optical margin alignment does.
+`protrusion` hangs punctuation, hyphens, quotes and the edges of letters such as A, T, V, W and Y
+into the margin by microtype's amounts, as InDesign's optical margin alignment does
+([TEXT_COMPOSITION](TEXT_COMPOSITION.md#optical-margin-alignment)).
+
+`balance-lines: true` sets a ragged paragraph at the fewest lines its text needs, and among those
+the most even ones, as CSS `text-wrap: balance` does: its last line is measured as its other lines
+are, so a two-line heading breaks near its middle instead of leaving one word on its second line.
+It evens lines by moving whole words, and hyphenates a word only where that saves a line. A
+one-line paragraph is unchanged, and a justified one ignores it. A heading's built-in look sets
+it; `\style(for: \heading, balance-lines: false)` turns it off.
 
 ##### Hyphenation
 
@@ -1283,6 +1300,15 @@ paragraph's end included) ends it. `hyphenate-zone` applies at every alignment, 
 has a break before it on its line, the empty part being the line's measure less its natural width
 before justification; the word moves whole to the next line or breaks on a line with more room.
 
+**Across columns and pages.** `hyphenate-across: false` keeps every automatic hyphen from ending a
+column, frame or page: the paragraph is set again without that hyphen, so the word that would
+break there stands whole on one side. `hyphenate-across: spread` keeps them only from a page turn,
+the end of a page whose next page is not its facing page (with a binding, a right page; without
+one, every page), so a word may still run from a left page onto the right page beside it. `true`,
+the default, allows them everywhere. It never bars an authored `\-`. Where the lines cannot be set
+otherwise within the paragraph's tolerance and its orphans and widows, the hyphen stays; beside
+footnotes and in spanning bands it is not applied yet.
+
 `\document(hyphenate-exceptions: (en-us: ["tide-way", "Constantinople"]))` gives a language's words
 their only breaks: each word, matched without regard to case, breaks at its hyphens and nowhere
 else, before the patterns are asked, and still under the rules above. A language without patterns
@@ -1290,8 +1316,9 @@ takes no exceptions; they change no other language.
 
 ##### Breaks and sides
 
-`break-before: left` or `right` starts the paragraph on the next left or right page, after one blank
-page where the next page is of the other side; a side needs a binding, which gives pages sides
+`break-before: left` or `right`, or a [`\break`](#space-newline-tab-nobreak-blankline-break) of
+that kind before it, starts the paragraph on the next left or right page, after one blank page where
+the next page is of the other side; a side needs a binding, which gives pages sides
 ([\document](#document)). A break the current position already satisfies does nothing. A blank page
 a side break inserts belongs to its paginate and counts in numbering, but carries no decorations,
 holds no column rule and warns of nothing ([PUBLISHING](PUBLISHING.md#spreads-sides-and-numbering)).
@@ -1310,9 +1337,16 @@ column's top ([PUBLISHING](PUBLISHING.md#paragraph-flow)).
 A chain of `keep-with-next` paragraphs moves on as one. With `keep-together: true` a paragraph
 that does not fit where it stands opens the next column, and one longer than its column, already at
 a column's top, breaks there as any paragraph does (InDesign's Keep Lines Together). `orphans` and
-`widows` are the fewest lines before and after a split, 0 and 1 leaving it unrestricted. A keep no
-column can hold leaves the text overset; in a paginate that is a problem at the paragraph holding
-its first unplaced line. An explanation names the keep that moved a paragraph.
+`widows` are the fewest lines before and after a split: 2 unless written, so no paragraph leaves
+one line alone at a column's foot or top; 0 and 1 leave it unrestricted. A paragraph that would
+leave too few lines at a column's foot opens the next column; one that would leave too few at the
+next column's top takes them from the column before, which ends early, and opens the next column
+only where that column could not spare them, as Word, InDesign and TeX do. Where a column, frame
+or path holds fewer lines than the rule asks, the rule does not apply there, nor to the lines that
+follow it, and a group already at a column's top that moving would set no better stays: orphans and
+widows never empty a small frame or set text overset. A `keep-with-next` no column can hold leaves
+the text overset; in a paginate that is a problem at the paragraph holding its first unplaced
+line. An explanation names the keep that moved a paragraph.
 
 ##### The paragraph box
 
@@ -1399,7 +1433,7 @@ narrows the cap and the indent its lines leave. A first line's style may set the
 | Two styles of one specificity set one property | 3300 | two unrelated `for:` styles of equal specificity and origin setting one property on one element |
 | A feature tag no property sets | 3312 | a `features` entry a property or prose script sets, an entry that is not a tag, a tag twice |
 | A text owner's options on a story's frame | 3368 | `text-style:`, `footnote-rule:` or `footnote-space:` on a frame a story runs through |
-| Overset by a keep | 3091 | a keep no column can hold, in a paginate, at the paragraph holding the first unplaced line |
+| Overset by a keep | 3091 | a `keep-with-next`, a drop cap's lines, an anchored object or notes' first lines no column can hold, in a paginate, at the paragraph holding the first unplaced line |
 | A `base:` chain that circles | 3400 | at the `base:` closing the circle, which is left out |
 | Text set beyond its tolerance | 4040 | warning, at the line |
 | No hyphenation patterns for this language | 4041 | warning, at each run in a paragraph |
@@ -1728,8 +1762,9 @@ a use with inputs, `[\header(tone: rust){Results}]`, and varies by page only thr
 (`\page-number`, `\ref(\heading(level: 1), show: title)`).
 
 **Page numbering.** `numbering:` is a counter style, `none`, or a format with text only before the
-number (`"A-{n}"`, `"{n:i}"`), exactly a PDF page label (§8 **Counters**); `start:` starts the count
-again. Words such as "Page 3 of 12" belong in a decoration. Every page counts, printed or not.
+number (`"A-{n}"`, `"{n:i}"`, `"{{A}}-{n}"` for `{A}-1`), exactly a PDF page label (§8
+**Counters**); any other placeholder, or text after the number, is problem 3602 at those bytes, and
+the page's inherited numbering stands in. `start:` starts the count again. Words such as "Page 3 of 12" belong in a decoration. Every page counts, printed or not.
 `layer:` and `text-style:` are as [Layers and output](#layers-and-output) and [Frames](#frames) say.
 
 ##### Column rules
@@ -2043,14 +2078,20 @@ links and references. Styles reach text by [the inheritance rule](#style): a sty
     gives the kind's default label; or a format string, the label itself, with placeholders:
     `{n}` this counter (arabic, or `{n:i}`, `{n:I}`, `{n:a}`, `{n:A}`, `{n:*}`), `{1}`…`{6}`
     the current heading numbers of those levels in their own styles, `{p}` the parent list
-    item's label, `{tab}` a tab (not implemented): `"Chapter {n}"`, `"Appendix {n:A}"`, `"{1}.{n}"`,
-    `"Figure {1}.{n}"`, `"{p}{n}."`;
+    item's label, `{tab}` a tab, and `{{` and `}}` a literal brace: `"Chapter {n}"`, `"Appendix
+    {n:A}"`, `"{1}.{n}"`, `"Figure {1}.{n}"`, `"{p}{n}."`, `"{{{n}}}"`;
   - `label-style`: a declared style's name, whose text properties the element's label takes over
     its own text's, and nothing else of it: a heading's number, a caption's "Figure 3", an
     equation's number, a numbered list's item labels, a note's number before its text. It comes
     from the element (a caption's from its figure or table, an item's from its list), its `style:`
     chain, else its kind's `for:` styles; an element a command builds takes it from the last two.
     A note's mark in the text is styled by `mark-style:` ("Notes");
+  - `label-separator`: a caption's, the text between its label and its text, a String of at most
+    15 bytes with no control character, `". "` unless set ("Figure 3. The river"): on the
+    `\caption`, in its `style:` chain or in a `for: \caption` style, so a document writes it
+    once (`\style(for: \caption, label-separator: ": ")` gives "Abbildung 1: …"); a value out of
+    range or of another kind is problem 3603 at it, the default standing in. `\ref` and the
+    contents lists show the label alone;
   - `reset-at: \heading(level: k) | page | none`: where the counter restarts by itself
     (`page` not implemented);
   - `start: <n>`: a whole number from 1 to 4294967295, element-only, written on the element and
@@ -2090,8 +2131,9 @@ links and references. Styles reach text by [the inheritance rule](#style): a sty
 
 A blank line separates paragraphs; a single line break is a space. Spaces and line breaks are shown
 normalized and kept exactly as written ([EDITING](EDITING.md#whitespace-and-line-breaks)).
-`\blankline` is an empty paragraph that stays, `\newline` a forced line break and `\space` an
-explicit space ([text atoms](#space-newline-tab-nobreak-blankline)).
+`\blankline` is an empty paragraph that stays, `\newline` a forced line break, `\space` an
+explicit space and `\break` starts the next paragraph on a new page, column or frame
+([text atoms](#space-newline-tab-nobreak-blankline-break)).
 
 ```litryn
 \paginate(text){
@@ -2121,7 +2163,7 @@ overprint ([OUTPUT](OUTPUT.md#print-colour)). `text-stroke:`'s pen is its width 
 the glyph's scale or turn ([OUTPUT](OUTPUT.md#text-strokes)); generated text, a drop cap and maths
 take it as any text does, and a shadow, glow or feather over stroked text covers its stroke too.
 
-**Escapes and braces** are §2's. A [discretionary hyphen](#space-newline-tab-nobreak-blankline),
+**Escapes and braces** are §2's. A [discretionary hyphen](#space-newline-tab-nobreak-blankline-break),
 `\-` or a raw U+00AD, shows at a line's end in the face of the word's left part, unless that is a
 script or raised or lowered text, which keeps its own. Braces in text belong to a command's one
 body ([FRONTEND](FRONTEND.md#prose-and-content)).
@@ -2220,7 +2262,11 @@ properties; [`\block`](#block) is the one paragraph scope. The body of `\strong`
 `\format`, `\underline`, `\color`, `\nobreak`, `\link`, `\heading`, `\caption` and a prose script is
 inline text, one paragraph's (§12 "Bodies"): one not closed by a blank line is incomplete, its
 closer missing at its paragraph's end ([problems and their
-stand-ins](#problems-and-their-stand-ins)). Formatting across paragraphs is closed and opened again,
+stand-ins](#problems-and-their-stand-ins)). One written with nothing in its braces, `\emph{}`,
+`\strong{}`, `\strike{}`, `\underline{}`, `\color(…){}`, `\format(…){}`, `\nobreak{}` or
+`\link(…){}`, formats nothing: warning 4600 at it, whose fix removes it, the output unchanged.
+Spaces are not nothing (`\nobreak{ }` is the non-breaking space); `\heading{}` keeps its own problem, 3301.
+Formatting across paragraphs is closed and opened again,
 `\strong{A}⏎⏎\strong{B}`, or is a `\block`'s. A literal group (`\format(x)[[…]]`) is one text, so a
 blank line there is data.
 
@@ -2247,6 +2293,33 @@ paragraphs, `start-indent: 12mm, first-indent: -12mm` for a hanging indent. The 
 own measure, so a justified, centred or end-aligned first line aligns within its indents; a line
 after a `\newline` or a column break is no first line. A list's marker stays at its item's start
 indent. A paragraph with a drop cap takes no first indent.
+
+The first paragraph of a text or of a footnote, and the paragraph directly after a heading, take no
+first indent, as books set them, so `first-indent` on the document indents every other paragraph
+and nothing more is written. `indent-after` decides what follows an element: false where the
+paragraph directly after it takes no first indent, the default for `\heading`; true elsewhere.
+`\heading`, `\block`, `\quote`, `\list`, `\figure`, `\table`, `\equation`, `\verbatim` and
+`\contents` take it, as an option of their own, in their style or in a `for:` style; it is never
+inherited, and anywhere else it is a located problem that stands in for the option.
+
+```litryn
+\document(first-indent: 1.5em)
+\style(scene-break, align: center, first-indent: 0pt, indent-after: false)
+\paginate(text){
+\heading{The harbour}
+
+High water came at noon.
+
+\block(scene-break){* * *}
+
+The boats went out.
+}
+```
+
+Only a positive first indent goes: a hanging indent stays, and a first indent the paragraph's own
+`\block` writes applies. "Directly after" passes over figures, notes and anchored objects between
+them; text going on after a block in the same paragraph is no new paragraph, nor is a line after a
+page or column break.
 
 #### Drop caps
 
@@ -2354,8 +2427,12 @@ Every numbered thing takes the counter options of §8. `numbering:` is a style,
 `arabic`, `roman`, `upper-roman`, `alpha`, `upper-alpha`, `symbols` or `none` (the counter is
 off), or a format string, the label itself: `{n}` is this counter (`{n:i}`, `{n:I}`, `{n:a}`,
 `{n:A}`, `{n:*}` in another style), `{1}` to `{6}` the current heading numbers, each in its own
-level's style, and `{p}` a list item's parent label: `"Chapter {n}"`, `"Appendix {n:A}"`,
-`"Fig. {1}.{n}"`, `"{p}{n}."`. It is written on the element, or in a style the element names
+level's style, `{p}` a list item's parent label, `{tab}` a tab, and `{{` and `}}` a literal
+brace, as in Python: `"Chapter {n}"`, `"Appendix {n:A}"`, `"Fig. {1}.{n}"`, `"{p}{n}."`,
+`"Chapter {n}{tab}"`, `"{{{n}}}"`. A label's tab sets the text after it at the element's next
+[tab stop](#tabs), its `tab-stops` or one every `tab-size`; in a list item's marker, which hangs
+before its text, a tab is the gap from the label to the text (`marker-gap`), and a reference reads
+a tab at either end of a label as nothing and one inside it as a space. It is written on the element, or in a style the element names
 (`style:`, through `base`), or in a `for:` style of its kind (`\style(for: \heading(level: 1),
 numbering: "Chapter {n}")`, `for: \figure`, `for: \list(kind: numbered)`; one of the exact level
 wins over one of any level); `start: n` on any numbered element, never in a style, sets the
@@ -2363,9 +2440,11 @@ counter there. Headings are unnumbered unless a numbering says otherwise; a numb
 label is the numbers of its level and those above it joined by dots (`1.2`), and its counter
 restarts at any heading of a smaller level number. Figures are numbered by default, `Figure {n}`, and
 restart at level-k headings when their `for:` style's format reads `{k}`. Numbered list items
-default to `{n}.`. The label prefixes a heading, a caption takes it with a full stop (`Figure
+default to `{n}.`. The label prefixes a heading, a caption takes it with its `label-separator`, a full stop and a space unless set (`Figure
 3.`), `\ref` and the outline show it. Misuse is located: a heading, figure or list's own value
-in typography, a style's as problem 3057. In the Outline, a selected heading or figure offers
+in typography, a style's as problem 3057; a placeholder the element does not take (`{p}` outside a
+list), an unclosed `{` or a lone `}` is problem 3600 (a list's 3601) at those bytes, its default
+label standing in. In the Outline, a selected heading or figure offers
 **Numbering of level N headings** or **of figures**, which writes `numbering:` into that `for:`
 style, or declares one, in one Undo step. With the caret in any numbered element (a heading, a
 figure's caption, a table's cell, a note, an equation), Properties' **Numbering** section has the
@@ -2382,8 +2461,7 @@ default label is `Figure {n}`, `Listing {n}`, or the kind's name capitalised (`P
 of figures is `\contents(\figure)` or `\contents(\figure(kind: plate))`, each numbered figure
 of that kind with its caption and, with `page-numbers: true`, its page; Outline → **List of
 figures** writes one on an empty line, and **List numbering** writes `numbering:` into the
-`\list` whose header holds the Source caret, one Undo step. Not implemented: `{tab}`,
-`reset-at: page` (a note's number would depend on the page it is set on), and the numbering of
+`\list` whose header holds the Source caret, one Undo step. Not implemented: `reset-at: page` (a note's number would depend on the page it is set on), and the numbering of
 lists a command builds. A label is as long as its format and numbers make it. Counters
 follow logical order, never paint order or coordinates: page order, a paginate's text at its
 first page and a story at its first frame (frames on one page in source order), with the
@@ -2406,7 +2484,7 @@ vocabulary and does not change.
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\heading` | subject `id`, `level, numbering, start, contents, label-style, style` | A heading; level defaults to 1. |
+| `\heading` | subject `id`, `level, numbering, start, contents, label-style, style, indent-after` | A heading; level defaults to 1. |
 
 <!-- options: heading -->
 | Option | Takes | Default | Basis | Inherits |
@@ -2414,6 +2492,7 @@ vocabulary and does not change.
 | `level` | a whole number from 1 to 6 | `1` | — | no |
 | `numbering` | a counter style's name, none, or a format such as "Chapter {n}" | `none` | — | its style, then for: \heading |
 | `start` | a whole number from 1 to 4294967295 | its counter goes on | — | no |
+| `indent-after` | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | `false` | — | its style, then for: \heading |
 | `label-style` | a declared style's name | its element's own style | — | its style, then for: \heading |
 | `id` | a Symbol, the subject | no id | — | no |
 | `style` | a declared style's name | its `for:` styles | — | no |
@@ -2486,6 +2565,12 @@ stays bold; libraries and Lua's `doc.format` take `toggle` too.
 | --- | --- | --- |
 | `\block` | subject `style`, paragraph properties | Applies a style and paragraph properties to whole paragraphs, and is the paragraph box of callouts and sidebars. |
 
+<!-- options: block -->
+| Option | Takes | Default | Basis | Inherits |
+| --- | --- | --- | --- | --- |
+| `indent-after` | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | `true` | — | its style |
+<!-- options:end -->
+
 `\block` styles whole paragraphs; with a box it is a callout or a sidebar.
 
 ```litryn
@@ -2512,7 +2597,13 @@ Adding or removing an option never changes structure.
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\quote` | text properties, `style` | A block quotation. |
+| `\quote` | text properties, `style, indent-after` | A block quotation. |
+
+<!-- options: quote -->
+| Option | Takes | Default | Basis | Inherits |
+| --- | --- | --- | --- | --- |
+| `indent-after` | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | `true` | — | its style, then for: \quote |
+<!-- options:end -->
 
 `\quote` is a block quotation.
 
@@ -2538,6 +2629,7 @@ content](#where-blocks-stand); in PDF it is a `BlockQuote` ([OUTPUT](OUTPUT.md#t
 | Option | Takes | Default | Basis | Inherits |
 | --- | --- | --- | --- | --- |
 | `kind` | bulleted or numbered, identifying; bulleted when omitted | `bulleted` | — | no |
+| `indent-after` | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | `true` | — | its style, then for: \list |
 | `numbering` | a counter style's name, none, or a format such as "{p}{n}." | `arabic` | — | its style, then for: \list(kind: numbered) |
 | `start` | a whole number from 1 to 4294967295 | `1` | — | no |
 | `label-style` | a declared style's name | its element's own style | — | its style, then for: \list(kind: numbered) |
@@ -2659,7 +2751,13 @@ nothing. It is resolved from where each heading's first line was set.
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\verb`, `\verbatim` | `style`, text properties | Text shown exactly as written, inline and as a block. The body is literal: nothing inside is markup, braces only nest. |
+| `\verb`, `\verbatim` | `style`, text properties; `\verbatim`: `indent-after` | Text shown exactly as written, inline and as a block. The body is literal: nothing inside is markup, braces only nest. |
+
+<!-- options: verbatim -->
+| Option | Takes | Default | Basis | Inherits |
+| --- | --- | --- | --- | --- |
+| `indent-after` | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | `true` | — | its style, then for: \verbatim |
+<!-- options:end -->
 
 `\verb` shows text exactly as written within a line; `\verbatim` shows lines of it as a block.
 
@@ -2723,6 +2821,7 @@ only spaces and tabs with the line ending before it; those bytes stay in the sou
 <!-- options: equation -->
 | Option | Takes | Default | Basis | Inherits |
 | --- | --- | --- | --- | --- |
+| `indent-after` | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | `true` | — | its style, then for: \equation |
 | `numbering` | a counter style's name, none, or a format such as "({n})" | `none` | — | its style, then for: \equation |
 | `start` | a whole number from 1 to 4294967295 | its counter goes on | — | no |
 | `label-style` | a declared style's name | its element's own style | — | its style, then for: \equation |
@@ -2814,7 +2913,7 @@ running head and `\ref(id, show: title)` set it again in their own size and `mat
 plain text (for bookmarks and search) is the notation. An equation in a note, a list item or a quote
 is a block there; a footnote's equations are numbered after its text's. In a PDF each maths is a
 `Formula` whose alternative text is its notation as written
-([OUTPUT](OUTPUT.md#pdf-text-layer)).
+([OUTPUT](OUTPUT.md#pdf-fonts)).
 
 #### Refusals
 
@@ -2836,9 +2935,9 @@ bytes while the rest composes ([Problems and their stand-ins](#problems-and-thei
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\figure` + `\caption` | subject `id`, `kind, numbering, start, label-style, contents, anchor, span, align, x, y, style` | A picture anchored in its text, with a caption above or below; each `kind` has its own counter. |
+| `\figure` + `\caption` | subject `id`, `kind, numbering, start, label-style, contents, anchor, span, align, x, y, style`; a caption `label-separator, style` | A picture anchored in its text, with a caption above or below; each `kind` has its own counter. |
 
-<!-- options: figure, figure picture -->
+<!-- options: figure, figure picture, caption -->
 | Context | Option | Takes | Default | Basis | Inherits |
 | --- | --- | --- | --- | --- | --- |
 | figure | `anchor` | `above`, on its own lines where it is written, `top` or `bottom` of the column where its anchor line falls, with its caption, or `outside` or `inside`, a margin note beside its anchor line with no caption; `inline` is not implemented | `above` | — | no |
@@ -2849,9 +2948,11 @@ bytes while the rest composes ([Problems and their stand-ins](#problems-and-thei
 | figure picture | `fit` | `contain`, `cover` or `stretch`: the image fitted into the box, as a group fits its children | unfitted: the image's natural size from the box's top left | — | no |
 | figure picture | `clip` | `bounds`, the box | unclipped | — | no |
 | figure | `kind` | any word, identifying: the kind it is counted and listed by, `"Plate {n}"` for plate; figure when omitted | `figure` | — | no |
+| figure | `indent-after` | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | `true` | — | its style, then for: \figure |
 | figure | `numbering` | a counter style's name, none, or a format such as "Plate {n}" | `arabic` | — | its style, then for: \figure |
 | figure | `start` | a whole number from 1 to 4294967295 | its counter goes on | — | no |
 | figure | `label-style` | a declared style's name | its element's own style | — | its style, then for: \figure |
+| caption | `label-separator` | a String of at most 15 bytes with no control character: the text between its label and its text, as ": " | `". "` | — | its style, then for: \caption |
 <!-- options:end -->
 
 A figure is a picture with an optional caption that moves with its text, numbered by its kind.
@@ -2890,8 +2991,9 @@ are the picture's only options. PDF output gives `alt:` to readers; `alt: ""` ma
 ([tagged profile](OUTPUT.md#tagged-pdf-profile)).
 
 **The caption** is set and tagged above the picture when written before it and below when written
-after, is kept with the picture, takes `for: \caption` styles, and its label (`Figure 3.`, [built-in
-looks](#built-in-looks)) is read-only. A figure too tall for any region is overset, visibly.
+after, is kept with the picture, takes `for: \caption` styles, and its label and separator
+(`Figure 3. `, [built-in looks](#built-in-looks)) are read-only; `label-separator` (`": "`) is
+written on the caption, its `style:` or a `for: \caption` style ([counters](#8-writing-details)). A figure too tall for any region is overset, visibly.
 
 ##### Anchored objects
 
@@ -2921,7 +3023,7 @@ text after it is a paragraph of its own.
 
 **In its line** its width is its advance, never stretched, tracked or scaled; its bottom stands on
 the baseline and its line grows to hold it. Lines may break before and after it, by UAX #14's rule
-for U+FFFC, which stands for it in the text layer and copied text. It stands in any text (a
+for U+FFFC, which stands for it in PDF text and copied text. It stands in any text (a
 heading's or caption's title holding its words alone), painted in each copy of repeated text and
 turned with a turned cell. It takes no `align`, `span` or wrap.
 
@@ -3017,6 +3119,7 @@ Each is refused where written, at the option or value unless the table says othe
 | cell | `vertical-align` | `top`, `center` or `bottom` within its row | `top` | — | no |
 | cell | `rotation` | an Angle of 0deg, 90deg, 180deg or 270deg, counter-clockwise; at 90deg and 270deg the cell is the widest of its lines set unbroken, and its insets, deep | `0deg` | — | no |
 | table | `row-rule` | a line between body rows: a paint or a line record; none when omitted; `column-rule` the same between columns | `none` | — | no |
+| table | `indent-after` | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | `true` | — | its style, then for: \table |
 | table | `numbering` | a counter style's name, none, or a format such as "Table {n}" | `arabic` | — | its style, then for: \table |
 | table | `start` | a whole number from 1 to 4294967295 | its counter goes on | — | no |
 | table | `label-style` | a declared style's name | its element's own style | — | its style, then for: \table |
@@ -3108,7 +3211,13 @@ Editing a table is [EDITOR_APP's](EDITOR_APP.md#structure-on-the-page).
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\contents` | subject `of`, `depth, page-numbers, style` | A generated table of contents, or a list of figures or tables; per-level `entry-style` not implemented. |
+| `\contents` | subject `of`, `depth, page-numbers, style, indent-after` | A generated table of contents, or a list of figures or tables; per-level `entry-style` not implemented. |
+
+<!-- options: contents -->
+| Option | Takes | Default | Basis | Inherits |
+| --- | --- | --- | --- | --- |
+| `indent-after` | a Boolean: false where the paragraph directly after it takes no first indent it inherits (LANGUAGE §4); never inherited | `true` | — | its style, then for: \contents |
+<!-- options:end -->
 
 `\contents` generates a table of contents, or a list of figures or tables.
 
@@ -3226,18 +3335,25 @@ collected from another text.
 | A footnote in repeated text | — | in a page's repeated text, at the note |
 | Block in inline text | 3320 | `\endnotes` inside a formatting command |
 
-### \space, \newline, \tab, \nobreak, \blankline
+### \space, \newline, \tab, \nobreak, \blankline, \break
 
 | Command | Options | Meaning |
 | --- | --- | --- |
 | `\space` | subject `kind` | An explicit space: `thin, hair, em, en, figure`; with no kind, a word space. |
 | `\newline`, `\tab`, `\nobreak{…}` | — | A forced line break, a tab character, text kept on one line (also the non-breaking space). |
 | `\blankline` | — | An empty paragraph kept in the text. |
+| `\break` | subject `kind` | The next paragraph starts in the next `column`, `frame`, `page`, or on the next `left` or `right` page; with no kind, a page. |
 
 <!-- options: space -->
 | Option | Takes | Default | Basis | Inherits |
 | --- | --- | --- | --- | --- |
 | `kind` | thin, hair, em, en or figure, the subject: one explicit space of that width | a word space, U+0020 | — | no |
+<!-- options:end -->
+
+<!-- options: break -->
+| Option | Takes | Default | Basis | Inherits |
+| --- | --- | --- | --- | --- |
+| `kind` | column, frame, page, left or right, the subject: where the next paragraph starts (left and right with a binding) | `page` | — | no |
 <!-- options:end -->
 
 The text atoms write what typing cannot.
@@ -3248,6 +3364,10 @@ Ten\space(thin)000 tonnes, \nobreak{10 mm} of rain, 6\nobreak{ }p.m.\newline
 Tide\tab Height
 
 \blankline
+
+\break(page)
+
+The second part starts on a page of its own.
 }
 ```
 
@@ -3258,8 +3378,23 @@ Tide\tab Height
 beside `\space`, `\tab` and `\newline` merge into them. `\blankline` is one line high and draws
 nothing. An atom takes no body: `{}` after one only ends its name (`\tab{}x`).
 
+`\break` stands between paragraphs, as `\blankline` does, and draws nothing: the paragraph after it
+starts where its kind says, whatever its own style's `break-before` says, and the paragraph before
+it ends there. Written inside a paragraph it ends that paragraph, and its text after it is the next
+one. A `column` break in a frame's last column, or in a frame of one column, goes to the next
+frame, as `break-before: column` does; a `frame` break goes to the next frame of the text, or for a
+paginate to its next page; `left` and `right` add a blank page where the next page has the other
+side, and a break the current position already satisfies does nothing
+([breaks and sides](#breaks-and-sides)). It is a style's `break-before` for one place: a chapter's
+style keeps its own. Ctrl+Enter writes `\break(page)` in the editor and Ctrl+Shift+Enter
+`\break(column)` ([EDITOR_GUIDE](EDITOR_GUIDE.md)).
+
 `\nobreak{…}` keeps its [inline text](#inline-and-paragraph-scope) on one line, so
-`6\nobreak{ }p.m.` is a non-breaking space whose space still stretches. `\-` is a discretionary
+`6\nobreak{ }p.m.` is a non-breaking space whose space still stretches. It removes only the breaks
+strictly inside its body: a break between two of its characters, or at one of its spaces, where a
+line would end in that space, and an automatic hyphen within it. Its edges stay as they are
+without it, each alike: `\nobreak{abc}—def` may break before the dash as `abc—\nobreak{def}` may
+after it, and a space, a slash or a note's mark beside the body keeps its break. `\-` is a discretionary
 hyphen: a break whether or not the paragraph hyphenates, shown as a hyphen only at a line's end; a
 word holding one breaks only there, at the automatic hyphen penalty.
 
@@ -3268,7 +3403,9 @@ word holding one breaks only there, at the automatic hyphen penalty.
 | Problem | Code | When |
 | --- | --- | --- |
 | A space of no kind | 19 | `\space` with a word other than `thin`, `hair`, `em`, `en` or `figure` |
-| A body on an atom | 16 | text in the braces after `\newline`, `\tab`, `\blankline`, `\page-number` or `\page-count` |
+| A body on an atom | 16 | text in the braces after `\newline`, `\tab`, `\blankline`, `\break`, `\page-number` or `\page-count` |
+| A break of no kind | 3035 | `\break` with a word other than `column`, `frame`, `page`, `left` or `right`, at the word |
+| A side break without sides | 3700 | `\break(left)` or `\break(right)` in a document with no `binding`, at the word |
 
 ### \page-number, \page-count
 
@@ -3531,7 +3668,7 @@ Visual objects and tables may also appear in text, where they are anchored: a vi
 
 Inside an artwork an input's name stands for a value of its type wherever such a value is read, as a `\let` name does: `\group(rotation: turn, opacity: see)`, `width: size * 2`, `clip: cut`, a stroke's `cap: ends`, an option of a use inside it, and a `string` input's name written in a frame's text. Each use draws the artwork with the values it gives, read where the use is written (the calling document's names, or the inputs of the artwork the use stands in), and the defaults for the rest; uses giving equal values draw one instance, and a use giving every default draws the artwork as declared. A value of another kind than its input's, or a word its `\choice` lacks, is an error at the use (problem 3049). Where the artwork cannot use a value (a negative width, a word the option does not take), the error is the one that value written there would be, located at the value the use gave, or at the name when it reads the default. A required input reads, in the artwork as declared (a mask by name, the artwork's own extent), 1pt, 0deg, 100%, 1, an empty string, `[]`, black or `false`; a required `geometry` has none and is an error at the input, and so is `symbol`, as a word alone is no default: an artwork lists its words in a `\choice`. An element's own id is never an input. A command's inputs are Lua locals: a Lua keyword, `body`, `doc`, a unit constant (`mm`, `pt`, `cm`, `pc`, `em`, `inch`) or a second name equal once hyphens read as underscores is an error, and a command has at most 128 inputs.
 
-**Counters.** `numbering` is a style name, which gives the kind's default label, or a format string, the label itself. In a format, `{n}` is this counter in arabic figures, or in a style it names: `{n:i}`, `{n:I}`, `{n:a}`, `{n:A}`, `{n:*}` (symbols); `{1}`…`{6}` are the current heading numbers, each in its own counter's style; `{p}` is the parent list item's label and `{tab}` a tab. A page format may put text only before the number. Tables number themselves; each figure kind has its own counter.
+**Counters.** `numbering` is a style name, which gives the kind's default label, or a format string, the label itself. In a format, `{n}` is this counter in arabic figures, or in a style it names: `{n:i}`, `{n:I}`, `{n:a}`, `{n:A}`, `{n:*}` (symbols); `{1}`…`{6}` are the current heading numbers, each in its own counter's style; `{p}` is the parent list item's label, `{tab}` a tab, and `{{` and `}}` a literal brace. A page format may put text only before the number. Tables number themselves; each figure kind has its own counter.
 
 **Maths.** Inside `\( … \)` and `\equation` the notation is Litryn's closed maths notation (§8 "Maths"): letters and digits, operators and relations, `^` and `_` (one character or a `{…}` group), `\frac`, `\sqrt`, `\binom`, sums, products and integrals with limits, Greek letters, `\text{…}`, `\operatorname{…}`, `\mathrm`, `\mathbf`, the accents `\hat`, `\bar`, `\vec`, `\dot` and `\tilde`, `\left` and `\right` delimiters, and the `pmatrix` and `bmatrix` environments written `\begin{…}` … `\end{…}`, inside maths only. Litryn commands do not apply inside. In an `\equation`, `\\` breaks lines and `&` aligns them; the equation has one number, at the right and vertically centred, which its lines share. The face comes from `math-font`.
 
@@ -3711,6 +3848,7 @@ it (STATUS). Each is refused where written, with the problem named.
 | A placed SVG | its elements, nesting and scopes, coordinates within a million units (3118) | *bound*: the SVG reader's budgets |
 | A marker | 1 to 15 bytes (3172) | a list marker is a short sign |
 | A spot ink's name | 1 to 127 bytes of UTF-8 | PDF's limit for a name: the ink's separation is written as one |
+| A caption's `label-separator` | 0 to 15 bytes (3603) | the text between a label and its text is a short sign, as a marker |
 | Stretchable spaces in one piece of inline maths | 255; any after stay rigid | *bound*: a maths glyph's record of the spaces before it. Only maths kept whole by `\nobreak` holds so many, since a piece ends at each operator it may break after |
 | Figure kinds | none | each kind counts apart |
 | Document layers | any number | none: a name is found among them sorted, and a page visits only the layers its content paints on |

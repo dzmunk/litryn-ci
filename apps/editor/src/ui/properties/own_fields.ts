@@ -4,6 +4,7 @@
 // above and below with their widths, corner, inset and width). Each is the Edit Style dialog's
 // field of the same name, with a provenance mark whose Reset removes what the paragraph writes.
 import type { StyleField } from '../../edits/style_fields';
+import { checkField } from '../kit/check_field';
 import { textField } from '../kit/field';
 import { selectField } from '../kit/select_field';
 import { type Bound, type FieldActions, binder } from './paragraph_fields';
@@ -11,6 +12,8 @@ import { OWN_FIELDS } from './paragraph_written';
 
 /** A field's control: a choice when chosen, any other when committed. */
 function control(spec: StyleField, commit: (value: string) => void) {
+    if (spec.kind === 'check')
+        return checkField({ label: spec.label, test: 'paragraph.field', onChange: commit });
     if (spec.choices) {
         // Empty while nothing writes it: the document's or the engine's value applies.
         const field = selectField({

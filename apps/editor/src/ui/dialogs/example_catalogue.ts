@@ -64,6 +64,8 @@ import baselineGrid from '../../../../../examples/baseline-grid.litryn';
 import discretionaryHyphens from '../../../../../examples/discretionary-hyphens.litryn';
 import hyphenationRules from '../../../../../examples/hyphenation-rules.litryn';
 import keeps from '../../../../../examples/keeps.litryn';
+import breaks from '../../../../../examples/breaks.litryn';
+import lineEndings from '../../../../../examples/line-endings.litryn';
 import writingDirection from '../../../../../examples/writing-direction.litryn';
 import swatches from '../../../../../examples/swatches.litryn';
 import shapes from '../../../../../examples/shapes.litryn';
@@ -640,6 +642,20 @@ export const examples: Example[] = [
             'Each heading keeps with the first two lines of its text, and the notice opens page 2 whole. Choose Type → Edit Style…, pick notice and set Keeps and breaks › Keep lines together to Off: three of its lines stay on page 1.',
     },
     {
+        name: 'Breaks',
+        filename: 'Breaks.litryn',
+        source: breaks,
+        tryThis:
+            'The moorings paragraph opens the second column and The slipway page 2, each after a \\break. Click at the start of the moorings paragraph and press Backspace: the column break goes, and the paragraph follows the first. Undo. Click before “High water” and press Ctrl+Enter: Source writes \\break(page), and the rest of the paragraph starts a page.',
+    },
+    {
+        name: 'Line endings',
+        filename: 'Line endings.litryn',
+        source: lineEndings,
+        tryThis:
+            'The title breaks into three even lines, and the first column ends on “Visiting”, whole. Click in the title and set Properties › Paragraph › Balance ragged lines to Off: “Yachts” stands alone on its last line. Undo. Click in the moorings paragraph and set Composition › Hyphenate across to Columns and pages: the column ends “Visit-” instead.',
+    },
+    {
         name: 'Writing direction',
         filename: 'Writing direction.litryn',
         source: writingDirection,
@@ -686,7 +702,7 @@ export const examples: Example[] = [
         filename: 'Paragraph keeps.litryn',
         source: publishingKeeps,
         tryThis:
-            'Choose Type → Edit Style…, pick body and type 8 in Keeps and breaks › Lines before a split: the split paragraph moves to the larger frame. Type 1 in Keep with next (lines): the chain story’s two paragraphs move to the lower frame together.',
+            'Choose Type → Edit Style…, pick body and type 2 in Keeps and breaks › Lines before a split: the split paragraph would leave one line under the lead, so it moves to the larger frame. Type 0 again, then 1 in Keep with next (lines): the chain story’s two paragraphs move to the lower frame together.',
     },
     {
         name: 'Paragraph styles (development)',
@@ -756,7 +772,7 @@ export const examples: Example[] = [
         filename: 'Optical edges.litryn',
         source: optical,
         tryThis:
-            'Compare Optical margin alignment Off and On. The first line has nonzero allowances at both physical edges and zero residual with the supplied fonts. Inspect quotation marks, commas and parentheses. The final short line aligns only its start edge. Asymmetric margins remain fixed. Select and edit the overhanging punctuation, then Undo.',
+            'Compare Optical margin alignment Off and On. The first line has nonzero allowances at both physical edges and zero residual with the supplied fonts. Inspect quotation marks, commas and parentheses. The final short line aligns only its start edge. In the drop-cap paragraph, the line beside the cap starts at its edge, where its opening quotation mark would hang anywhere else. Asymmetric margins remain fixed. Select and edit the overhanging punctuation, then Undo.',
     },
     {
         name: 'Mixed formatting and authority',

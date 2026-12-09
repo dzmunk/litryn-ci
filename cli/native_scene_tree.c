@@ -1778,7 +1778,7 @@ static litryn_result collect_text_places(litryn_native_scene *s,
         for (size_t f = 0; f < c->owner->figures.length; ++f)
         {
             TRY(charge(s, 1));
-            REQUIRE(list[f].line < c->display.line_count);
+            REQUIRE(list[f].line < c->placed_lines);
             const size_t host = c->display.line_frames[list[f].line];
             REQUIRE(host < model->frame_count);
             litryn_publishing_text_place place;
@@ -1860,7 +1860,7 @@ static litryn_result collect_anchor_wraps(litryn_native_scene *s,
                 continue;
             }
             TRY(charge(s, 1));
-            REQUIRE(list[f].line < c->display.line_count && c->display.line_frames);
+            REQUIRE(list[f].line < c->placed_lines && c->display.line_frames);
             const size_t frame = c->display.line_frames[list[f].line];
             REQUIRE(frame < model->frame_count);
             litryn_layout_unit x, y, width, height;

@@ -6,7 +6,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, openSourcePane } from './editor_browser_driver.mjs';
+import { withEditorBrowser, openSourcePane, queriesQuiet } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
@@ -99,6 +99,8 @@ try {
         for (const [id, file, extra, prose] of [
             ['report', 'examples/starters/report.litryn', [], 'Say what should happen next'],
             ['fixed-page', 'examples/starters/fixed-page.litryn', [], 'Add the one further'],
+            ['book', 'examples/starters/book.litryn', [], 'Begin the first chapter'],
+            // Last, so that the document open after the loop is the one with an image.
             ['editorial', 'examples/starters/editorial.litryn', [], 'Add sections with headings'],
         ]) {
             const expected = await fs.readFile(file, 'utf8');
@@ -237,6 +239,9 @@ try {
             const s = await state();
             return [s.source, s.revision, s.artifact?.publication, s.steps].join('|');
         };
+        // The Undo's pages past the viewport complete once the session is quiet (PUBLISHING
+        // "Pending pages"), as a new publication of the revision: the views are compared after it.
+        await queriesQuiet(b);
         const held = await identity(),
             painted = await paint();
         assert(painted.length > 0);

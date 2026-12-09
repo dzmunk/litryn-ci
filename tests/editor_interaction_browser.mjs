@@ -156,10 +156,23 @@ try {
         // Separate rapid input events must also simplify spaces while an actual
         // publication is delayed and continuation owns the queued keystrokes.
         await b.evaluate(
-            `(()=>{(${installExchangeHold.toString()})();window.__exchangeUpdate=()=>'drop';const original=window.fetch;let held=false;window.releaseTyping=null;window.fetch=async(...args)=>{const r=await original(...args);if(!held&&String(args[0]).endsWith('/update.bin')){held=true;await new Promise(resolve=>window.releaseTyping=resolve);}return r;};window.restoreTyping=()=>{window.__exchangeUpdate=null;window.fetch=original;};return true;})()`,
+            `(()=>{(${installExchangeHold.toString()})();window.__exchangeUpdate=()=>'drop';const original=window.fetch;let held=false;window.releaseTyping=null;window.typingFetches=[];window.fetch=async(...args)=>{const route=String(args[0]).split('/').slice(-3).join('/'),body=(()=>{try{const b=JSON.parse(args[1]?.body);return{kind:b.kind,text:b.text,revision:b.revision,complete:b.complete}}catch{return null}})();window.typingFetches.push({route,body,ms:Math.round(performance.now())});const r=await original(...args);window.typingFetches.push({route,status:r.status,ms:Math.round(performance.now())});if(!held&&String(args[0]).endsWith('/update.bin')){held=true;await new Promise(resolve=>window.releaseTyping=resolve);}return r;};window.restoreTyping=()=>{window.__exchangeUpdate=null;window.fetch=original;};return true;})()`,
         );
         await b.type(' ');
-        await b.wait(() => b.evaluate('!!window.releaseTyping'));
+        // The space is a source change with a publication of its own (at a paragraph's end too),
+        // whose update the page asks for: what was asked meanwhile is said if it never is.
+        await b
+            .wait(() => b.evaluate('!!window.releaseTyping'))
+            .catch(async (error) => {
+                const seen = await b.evaluate(
+                    `JSON.stringify({fetches:window.typingFetches,queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null,preview:document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().input??null})`,
+                );
+                const now = await state();
+                throw Error(
+                    `no update asked after the space: ${seen} revision ${now.revision} preview ${now.preview} source ${JSON.stringify(await source())}`,
+                    { cause: error },
+                );
+            });
         for (const letter of sentence) await b.type(letter);
         await b.evaluate('(()=>{window.releaseTyping();window.restoreTyping();return true;})()');
         await b.wait(async () => (await source()) === inStory(sentence + '! ' + sentence));

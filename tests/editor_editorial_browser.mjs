@@ -283,11 +283,19 @@ try {
         stage = 'export uses the composed publication';
         await click(hook('export.open'));
         await click(hook('export.preflight'));
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector(${jsHook('export.result')}).textContent.includes('7 pages')`,
-            ),
-        );
+        await b
+            .wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('export.result')}).textContent.includes('7 pages')`,
+                ),
+            )
+            .catch(async (error) => {
+                // What Preflight showed instead, the session queue and the page's pending pages.
+                const seen = await b.evaluate(
+                    `JSON.stringify({result:document.querySelector(${jsHook('export.result')})?.textContent,error:document.querySelector(${jsHook('export.error')})?.textContent,controls:document.querySelector(${jsHook('export.controls')})?.disabled,active:document.activeElement?.id,queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null,pending:document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.pendingPages?.()??null})`,
+                );
+                throw Error(`Preflight never said 7 pages: ${seen}`, { cause: error });
+            });
         await click(hook('export.pdf-proof'));
         await b.wait(async () => (await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.pdf')));
         const pdfName = (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.pdf'));

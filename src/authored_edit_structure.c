@@ -1215,10 +1215,32 @@ static litryn_result correction_marker(litryn_allocator allocator,
                                        litryn_authored_edit_capability *capability,
                                        litryn_authored_edit_measurement *measurement)
 {
+    /* A \\break goes whole, its options with it (LANGUAGE "\\break"). */
+    litryn_authored_node_info info;
+    litryn_result status = litryn_authored_result_node(request->result, marker, &info);
+    ++measurement->authored_records_inspected;
+    if (status == LITRYN_OK && info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        litryn_authored_construct_info construct;
+        status = litryn_authored_result_construct(request->result, marker, &construct);
+        if (status == LITRYN_OK && construct.core_form == LITRYN_AUTHORED_CORE_BREAK)
+        {
+            if (!construct.complete || info.child_count || info.issue_count)
+            {
+                *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET;
+                return LITRYN_OK;
+            }
+            return litryn_edit_node_whole(request->result, marker, out_origin);
+        }
+    }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
     litryn_authored_profile_projection *projection = NULL;
     litryn_authored_profile_block block;
     litryn_authored_profile_context context;
-    litryn_result status = litryn_edit_project_edit_content(
+    status = litryn_edit_project_edit_content(
         request->content_scope, allocator, request->source, request->syntax, request->result,
         request->source_id, request->expected_revision, request->expected_length, marker,
         litryn_authored_handle_null(), &projection, &block, &context, measurement, capability);

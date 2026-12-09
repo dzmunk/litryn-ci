@@ -52,10 +52,17 @@ primitives; the editor uses this route for every story placed in frames.
 Private finite-flow keep inputs may supply minimum physical line counts before
 and after a paragraph split (0/1 unrestricted, maximum 8) and a keep-with-next chain.
 The composer first uses its ordinary selected policy at the current start floor.
-If the complete chain violates a painted finite-region constraint, the whole chain
-advances monotonically and recomposes at the real new widths. A starting explicit
-frame/page transition also restricts subsequent trial starts to matching boundaries.
-Whole paragraphs inside one region are exempt; virtual overset is never painted.
+A widow is mended by a cut (`litryn_optimizer_cut`): the paragraph's line that leaves the
+widow's run its lines starts that run's region, every route's placement honouring it
+(`litryn_optimizer_cut_cursor`, in `flow_evaluate` and a balancing trial's `place_line`), and the
+group is set again; the run before must keep its own rule, and a paragraph's cut only moves
+earlier. Otherwise, if the complete chain violates a painted finite-region constraint, the whole
+chain advances monotonically, clearing its cuts, and recomposes at the real new widths. A starting
+explicit frame/page transition also restricts subsequent trial starts to matching boundaries.
+Whole paragraphs inside one region are exempt; so are orphans and widows in a region that holds
+fewer lines than they ask (`litryn_optimizer_region_holds`, a path's one), the widow after such a
+region's run, and a group at its region's top whose next region is no taller, each recorded on the
+paragraph (`unkept`); virtual overset is never painted.
 This bounded policy does not redistribute an already selected line plan or promise
 a global optimum over alternate paragraph placements. A constrained group that
 cannot fit may become overset rather than weakening its declared constraints.
@@ -246,13 +253,39 @@ word fits, and the paragraph composer's layout never costs more, in floating poi
 from its widths, than the line composer's, which is why it may leave such a line
 (each counted).
 
+**Balanced lines.** A paragraph with `balance-lines` (`litryn_paragraph_scoring.balance`), set
+ragged, scores its last and forced lines' shortfall as its soft lines', and each of its lines
+costs `LITRYN_PARAGRAPH_BALANCE_DEMERITS` (2^32) more: above any line's demerits within the
+tolerance, so the fewest lines win, and among them the cube over the measure makes the most even
+lines cheapest. A line ending at an automatic hyphen costs
+`LITRYN_PARAGRAPH_BALANCE_HYPHEN_DEMERITS` (2^30) more, above any evenness gained, so it moves
+words rather than break one, unless the break saves a line. Its soft lines are not held to the rag
+zone's tolerance, which would refuse the short lines evenness makes. It is one search with other
+weights, not a second one; the window's least line
+cost includes the constant, so its bound holds. A one-line paragraph has no other plan. A
+justified paragraph ignores it.
+
+**Hyphens across regions.** Under `hyphenate-across` (`litryn_paragraph_scoring.across`), once a
+flow paragraph is composed and placed, a line ending at an automatic hyphen whose next line stands
+in a later region (for `false`), or past a region that starts a page that is not a right page (for
+`spread`, a page turn, from `region_starts`), bars that hyphen: the paragraph is rewound and composed
+again by the same route without it (`litryn_optimizer_hyphen_barred`, every route), at most
+`LITRYN_OPTIMIZER_ACROSS_BARS` (4) times. A composition that selects a later tolerance pass, sets more
+lines beyond tolerance or splits short of the paragraph's orphans or widows, where the first did
+not, is dropped for the one before it, so the hyphen stays. A paragraph with no such hyphen is
+composed once, and one without the setting pays nothing; `work.across_recompositions` counts the
+extra compositions. Scoring the hyphen inside the search would key its states by their cursor and
+lose the uniform route's position-free merging, a hundredfold slower on long paragraphs. Such a
+paragraph's plan depends on where it falls, so it is never position-free and its reuse key holds its
+cursor and regions. Not beside footnotes or in span bands, whose placements a composition records
+beyond its lines.
+
 ### Hyphen frequency
 
-`auto-hyphen-penalty` defaults to 5 in ragged text and 50 in justified text. A line ending in a
-hyphen after another adds four times the penalty squared, a hyphenated second-last line twice it,
-and justified text is first composed without automatic hyphens ([tolerance
-passes](#tolerance-passes)); there are no fitness demerits. All follow from the one penalty, so
-an author who writes it moves them together.
+`auto-hyphen-penalty` defaults to 5 in ragged text and 100 in justified text. A line ending in a
+hyphen after another adds four times the penalty squared and a hyphenated second-last line twice
+it; there are no fitness demerits and no unhyphenated pass ([tolerance passes](#tolerance-passes)).
+All follow from the one penalty, so an author who writes it moves them together.
 
 **Ragged text.** Measured on six paragraphs of English prose and three of Danish, in Tinos and
 Source Serif 4 at 10pt, 2.2in to 5in, under both composers (lines ending in a hyphen, lines left
@@ -271,7 +304,7 @@ short against 5. The consecutive and final costs at 5 (100 and 50) take consecut
 7 to 1 and hyphens from 55 to 47 for one more line a fifth short (6 of 701) and 0.2 points of
 mean shortfall; TeX's absolute 10,000 and 5,000 take them to 0 and 44 for 8 lines a fifth short.
 
-**Justified text** is where the penalty, the unhyphenated pass and the hyphen costs act together
+**Justified text** is where the penalty and the hyphen costs act together
 with [glyph scaling's fit](#expansion-aware-fit-and-replay). In the same corpus at 12pt, justified
 with protrusion and glyph scaling 98% to 102% (paragraph composer, about 670 lines; mean distance
 of word spacing from its desired value, lines within 5% of it, lines at a range limit, and the
@@ -285,25 +318,60 @@ mean difference between adjacent lines' spacing):
 | and consecutive, final and fitness demerits 10,000, 5,000, 10,000 | 202 | 55 | 13.3% | 340 | 60 | 17.6% |
 | and penalty 50 | 195 | 54 | 13.6% | 333 | 61 | 18.1% |
 | and no fitness demerits | 189 | 51 | 13.6% | 334 | 60 | 18.6% |
-| and hyphens and dashes protruding (the defaults) | 195 | 53 | 13.8% | 327 | 58 | 18.8% |
+| and hyphens and dashes protruding | 195 | 53 | 13.8% | 327 | 58 | 18.8% |
+| and letters, digits and quotes protruding | 196 | 54 | 13.8% | 329 | 58 | 18.6% |
+| without the unhyphenated pass, penalty 100 (the defaults) | 178 | 46 | 14.2% | 327 | 65 | 19.1% |
 
 Fitness demerits barely lower the contrast between adjacent lines' spacing (18.1% against 18.6%)
 and cost the [showcase](#expansion-aware-fit-and-replay) a third hyphen, `vis-`, which
 TeX does not take; so they are zero. Each later row trades a little spacing for fewer hyphens, as
-TeX's defaults do: against glyph scaling first alone, a quarter fewer hyphens and a third fewer
-consecutive ones for 2.2 points of mean spacing. Where the ranges allow, the unhyphenated pass
-gives up even spacing for no hyphens at all, as TeX's `\pretolerance` does: the editor's
-measured prose (300 three-line paragraphs, Tinos 12pt, glyph scaling 99% to 101%) goes from 600
-hyphens, 300 of them consecutive, at a mean 3.4% from the desired spacing (690 of 900 lines within
-5%, none past 25%) to 100 hyphens, none consecutive, at 10.0% (390 within 5%, 100 past 25%, the
-widest at 129% of a 133% maximum), and composes in 7% less CPU time. The line composer
-(one pass, no unhyphenated pass) goes from 276 hyphens and 100 consecutive to 231 and 65. Without
+TeX's defaults do: against glyph scaling first alone, nearly a third fewer hyphens and almost half
+the consecutive ones for 2.6 points of mean spacing.
+
+An unhyphenated first pass at penalty 50, as TeX's `\pretolerance` pass is, and one search at
+penalty 100 choose alike where it matters. On the showcase they set the same lines, with TeX's
+two hyphens (`Noth-`, `apolo-`); the editor's measured prose (300 three-line paragraphs, Tinos
+12pt, glyph scaling 99% to 101%) byte for byte: against penalty 5, from 600 hyphens, 300 of them
+consecutive, at a mean 3.4% from the desired spacing (690 of 900 lines within 5%, none past 25%)
+to 100 hyphens, none consecutive, at 10.0% (390 within 5%, 100 past 25%, the widest at 129% of a
+133% maximum). On the corpus the one search takes 18 fewer hyphens and 8 fewer consecutive ones
+for 0.4 points of mean spacing; penalty 50 without the pass would hyphenate more than either (the
+showcase 4 times in 36 lines). So there is one search, and justified text's penalty is 100. The
+line composer, which never had the pass, goes from 231 hyphens and 65 consecutive at 50 to 203
+and 53. Without
 glyph scaling, justified text barely depends on any of these: fit-first ranks overflow first and a
 line stretched past its range saturates (10,000 and more, 10⁸ demerits), so with word spacing
-alone hyphens are what keep lines within range (268 hyphens and 95 consecutive before, 266 and 92
-after, in 688 lines), and justified frequency follows the ranges and `hyphenate-limit` (any by
+alone hyphens are what keep lines within range (268 hyphens and 95 consecutive at penalty 5, 264
+and 89 at the defaults, in 688 lines), and justified frequency follows the ranges and `hyphenate-limit` (any by
 default: Danish Tinos at 2.2in ends six lines running in a hyphen, and with a limit of 3 takes 8
 hyphens instead of 12). An authored `\-` costs the same as an automatic break (as in TeX).
+
+**Narrow columns** keep the same penalty. Measured with the Narrow column preset (10/13pt,
+justified, word spacing 75% to 175%, glyph scaling 99% to 101%, protrusion) on the same corpus at
+2.2in and 3in, both fonts, paragraph composer, against lualatex with microtype (protrusion and 1%
+expansion) at the same font, size, width and spacing range and TeX's default penalties and
+tolerance (English only; that TeX has no Danish patterns), with the measures above (at a limit:
+within 2% of 75% or 175%):
+
+| Penalty | Hyphens | Consecutive | Mean | Within 5% | Past 25% | At a limit | Adjacent |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| 25, English and Danish (448 lines) | 179 | 62 | 33.5% | 108 | 229 | 94 | 31.9% |
+| 50 | 163 | 51 | 34.2% | 111 | 232 | 98 | 32.3% |
+| 75 | 160 | 50 | 34.3% | 109 | 232 | 98 | 32.8% |
+| 100 | 155 | 46 | 34.4% | 109 | 231 | 98 | 32.7% |
+| 25, English (305 lines) | 112 | 35 | 36.5% | 59 | 167 | 72 | 34.2% |
+| 50 | 106 | 30 | 36.6% | 64 | 164 | 75 | 33.9% |
+| 75 | 105 | 30 | 36.8% | 63 | 165 | 75 | 34.0% |
+| 100 | 102 | 28 | 36.9% | 63 | 165 | 75 | 33.6% |
+| TeX (294 lines, 38 overfull) | 102 | 29 | 30.2% | 63 | 138 | 62 | 38.8% |
+| TeX, `\emergencystretch=3em` (307 lines) | 61 | 11 | 80.3% | 44 | 210 | 127 | 71.3% |
+
+As in wider text, each step up trades a few tenths of a point of mean spacing for fewer hyphens
+and fewer consecutive ones, and no penalty changes how many lines are far from their spacing; 100
+takes TeX's number of hyphens at the same width without its overfull lines, so the preset leaves
+the justified default in place. Source Serif at 2.2in sets five paragraphs past twice their ranges
+at every penalty (warning 4040) where TeX overfills 30 lines; TeX's emergency stretch removes the
+overfull lines by spacing loose paragraphs far past the range instead of hyphenating them.
 
 ### Justified last lines
 
@@ -376,10 +444,11 @@ identity. Those values are deliberately reacquired by ordinary current-owner rep
 
 In uniform flow (every region and the virtual suffix one measure, the interactive fast
 index, a paragraph composed paragraph-wide), the uniform search selects breaks without the
-cursor, so the key names the one measure, the paragraph's transition, start floor, spacing
-and environment words, but not the incoming cursor or the regions' heights. Each entry also
-keeps, exactly, its placement's inputs: the incoming region/used-height cursor, the region
-count and the remaining regions' widths, heights and starts. Equal ones restore the
+cursor, so the key names the one measure, the paragraph's transition, spacing and environment
+words, but not the incoming cursor, the regions' heights, its keep floor or its widow cut. Each
+entry also keeps, exactly, its placement's inputs: the incoming region/used-height cursor, the
+region count, the remaining regions' widths, heights and starts, its floor and its cut; a keep that
+moves it finds its plan, replayed at the move. Equal ones restore the
 outgoing cursor and every line's placement as before. A paragraph whose kept placement stayed
 inside its start region, with no break before it, no start floor that moves it, both starts
 region tops or neither (a top drops the before-space), and its whole extent (spacing included)
@@ -742,6 +811,26 @@ measures (justified lines; word spacing against its desired width):
 Both set the same two hyphens (`Noth-`, `apolo-`); a line's hyphen ends 380pt from the page's
 edge, against TeX's 379.99pt, and an opening quotation mark after the indent stands at it (72pt,
 TeX 71.93pt).
+
+Scaling first also distorts glyphs as TeX does. A line's glyph scale, measured from each word's
+width in the PDF against its width shaped by HarfBuzz at the natural size (TeX's 12pt being
+11.955 PDF points), is in LuaLaTeX exactly ±2.0% on every line whose spaces leave their natural
+width, and within 2.2% of natural spacing on the other 13 of 32: TeX scales first. Sharing each
+adjustment between the ranges in proportion to their capacities instead halves the distortion but
+moves the spaces (justified lines; mean |scale|, lines at the 2% limit, mean change of scale
+between adjacent lines, then word spacing):
+
+| | Scaling first | Shared by capacity | LuaLaTeX + microtype |
+| --- | --- | --- | --- |
+| Mean glyph scale | 1.60% | 0.84% | 1.64% |
+| Lines at the scaling limit | 20 of 32 | 0 | 19 of 32 |
+| Adjacent lines' change of scale | 1.65% | 1.00% | 1.42% |
+| Word spacing, mean distance from desired | 11.9% | 18.5% | 12.5% |
+| Within 5% | 15 of 33 | 5 | 13 |
+
+In the corpus (paragraph composer, glyph scaling 98% to 102%) sharing takes the mean from 13.8%
+to 21.5% and the lines within 5% from 327 to 77, and on the editor's numbered prose (justified
+lines) from 15.1% to 18.2%; the breaks are the same, since the fit counts both capacities either way.
 `font_expansion_internal` owns effective-fragment discovery, policy validity and ppm
 conversion. Exact candidates use its allocation-free visitor over transient composition
 and spacing views. Invalid expansion limits make that edge unusable; alternate complete
@@ -1608,19 +1697,35 @@ from settings the document already has (`litryn_paragraph_tolerance`, scored by
   it, else BEYOND. The zone is `hyphenate-zone` where set, else a quarter of the line's measure.
 - A line that overflows is BEYOND. A ragged last or forced line, and an empty line, are WITHIN.
 
-Each mandatory segment (a flow's whole paragraph) is searched by one composer in up to four
-passes (`passes` in `paragraph_optimizer_internal.c`, the same while typing and at export). In
-justified text (`unhyphenated_first` in the scoring) the first admits only edges whose lines are
-WITHIN and that end at no automatic hyphenation break, as TeX's `\pretolerance` pass does; a
-segment with no automatic hyphenation break skips the next pass, which would search the same
-edges. Then one admits only WITHIN edges, the next WIDENED ones too (TeX's emergency stretch as a
-fixed factor), the last every edge. The first pass that reaches the segment's end selects, ranked
-fit-first as above; a pass that does not costs only its own refused edges, few, since tolerance
-leaves few edges from each start. Ragged text starts at the WITHIN pass: its rag zone already
-decides where a hyphen is worth taking ([hyphen frequency](#hyphen-frequency)). A forced path (the uniform flow's placement
+Each mandatory segment (a flow's whole paragraph) is searched by one composer in up to three
+passes (`passes` in `paragraph_optimizer_internal.c`, the same while typing and at export): the
+first admits only WITHIN edges, the next WIDENED ones too (TeX's emergency stretch as a fixed
+factor), the last every edge. Every pass admits automatic hyphenation breaks; their penalty alone
+decides where a hyphen is worth taking ([hyphen frequency](#hyphen-frequency)), so there is no
+unhyphenated pass like TeX's `\pretolerance` one, whose result stands whenever it finds one.
+
+The first pass is searched first without automatic hyphenation breaks where that may prove its
+result (`hyphen_free_first`): the segment has one and the automatic hyphenation penalty exceeds the
+line penalty. A path with such a break adds at least the penalty's square to the segment's
+entry score, and never less overflow, while every line adds at least the line penalty's square;
+so where the hyphen-free search's best path adds no overflow and less than the penalty's square,
+it is the full pass's best path too, and selects (`litryn_optimizer_finish_segment`). Otherwise the
+passes run as below, with hyphenation. Where the window of lines bounds the search, the selected
+path still costs less than every hyphenated path; it is the best path without a hyphen that the
+window keeps. The search without hyphens prepares no hyphenation candidate (neither side of a
+hyphen is shaped, and no letter-spacing facts are taken for one), which is most of a justified
+paragraph's composition, and in most justified paragraphs a path without one proves best. It
+keeps its own resumed search. The report counts both
+(`hyphen_free_segments`, `hyphen_free_selected`); a ragged default penalty (5, below the line
+penalty 10) never runs it. The complete traversal, the search's control, runs every segment in
+the passes alone and so checks it.
+
+The first pass that reaches the segment's end
+selects, ranked fit-first as above; a pass that does not costs only its own refused edges, few,
+since tolerance leaves few edges from each start. A forced path (the uniform flow's placement
 of the breaks it selected) and the line composer take every edge in one pass. The paragraph
-record holds the pass that selected (`pass`, 1 to 3 for the WITHIN, WIDENED and last pass, the
-unhyphenated pass reported as the WITHIN one) and its BEYOND lines (`beyond_tolerance`), those
+record holds the pass that selected (`pass`, 1 to 3 for the WITHIN, WIDENED and last pass) and
+its BEYOND lines (`beyond_tolerance`), those
 only the last pass admits, which are set and reported (warning 4040), never refused; a WIDENED
 line is set without a warning. Width retirement stays exact extra pruning; in every pass
 before the last a search whose retirement left the end unreached is not repeated without it,

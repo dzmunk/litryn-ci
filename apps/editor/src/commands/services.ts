@@ -38,6 +38,8 @@ export interface CommandServices {
         | 'connect'
         | 'pump'
         | 'sourceBarrier'
+        | 'completePages'
+        | 'settled'
         | 'changePublishing'
         | 'supplyLibrary'
     >;

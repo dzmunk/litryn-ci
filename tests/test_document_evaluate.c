@@ -1,5 +1,12 @@
 #include "authored_update.h"
 #include "document_fixture.h"
+#ifndef LITRYN_TEST_LINEBREAK
+#define LITRYN_TEST_LINEBREAK 0
+#endif
+#if LITRYN_TEST_LINEBREAK
+#include "linebreak.h"
+#include "utf8.h"
+#endif
 #include "problem_text.h"
 #include "syntax_evidence.h"
 #include "typography_basis.h"
@@ -2325,8 +2332,13 @@ static bool publishing_paragraph_styles(void)
                            : 0u));
                 if (masks[test] & (1u << pi))
                 {
-                    const unsigned keep =
-                        para->heading_level ? 1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT : 0u;
+                    /* A heading's built-in look: keep-with-next, no first indent and balanced
+                     * lines. */
+                    const unsigned keep = para->heading_level
+                                              ? 1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT |
+                                                    1u << LITRYN_PUBLISHING_FIRST_INDENT |
+                                                    1u << LITRYN_PUBLISHING_BALANCE_LINES
+                                              : 0u;
                     CHECK(p->specified == (7u | keep) &&
                           p->lengths[LITRYN_PUBLISHING_LEADING].absolute.numerator == 13 &&
                           p->lengths[LITRYN_PUBLISHING_LEADING].absolute.denominator == 36 &&
@@ -2338,8 +2350,10 @@ static bool publishing_paragraph_styles(void)
                 else if (para->heading_level != 0 && (test == 6 || test == 8))
                 {
                     /* A native heading after the block keeps its own native keep-with-next and
-                     * nothing of the block's style. */
-                    CHECK(p->specified == 1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT);
+                     * first indent and balanced lines and nothing of the block's style. */
+                    CHECK(p->specified == (1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT |
+                                           1u << LITRYN_PUBLISHING_FIRST_INDENT |
+                                           1u << LITRYN_PUBLISHING_BALANCE_LINES));
                 }
                 else
                     CHECK(!p->specified);
@@ -4010,6 +4024,281 @@ static bool unknown_label_style_at_its_name(void)
         destroy(&f);
     }
     puts("PASS an unknown label style written on an element is a problem at its name");
+    return true;
+}
+
+#if LITRYN_TEST_LINEBREAK
+/* A stub font and shaper for line-break analysis: every scalar one glyph. */
+static litryn_result stub_font(void *user, const litryn_typesetting_font_request *q,
+                               litryn_typesetting_font *out)
+{
+    (void)user;
+    (void)q;
+    *out = (litryn_typesetting_font){.found = true, .face = {.value = 1}};
+    return LITRYN_OK;
+}
+
+static litryn_result stub_shape(void *user, const litryn_typesetting_shape_request *q,
+                                litryn_typesetting_emit_fn emit, void *sink, bool *accepted)
+{
+    (void)user;
+    litryn_typesetting_shaper_glyph glyphs[256];
+    size_t count = 0, start = 0;
+    litryn_utf8_decoder decoder = {.valid = true};
+    for (size_t i = 0; i < q->logical_length; ++i)
+    {
+        if (litryn_utf8_decode_byte(&decoder, q->utf8[q->logical_start + i]))
+        {
+            if (count == 256)
+            {
+                return LITRYN_ERROR_LIMIT;
+            }
+            glyphs[count++] =
+                (litryn_typesetting_shaper_glyph){.glyph = litryn_utf8_decoded_scalar(&decoder),
+                                                  .cluster_start = start,
+                                                  .x_advance = 500};
+            start = i + 1;
+        }
+    }
+    *accepted = true;
+    return emit(sink, glyphs, count, 1000, 0);
+}
+
+/* A note's mark at the edge of a \\nobreak body (LANGUAGE "its edges stay as they are"): the breaks
+ * beside the body stay, whether the mark ends the body or follows it, and those inside it go. Each
+ * case's first paragraph, its optional breaks' boundaries. */
+static bool nobreak_note_marks(void)
+{
+    static const struct
+    {
+        const char *body, *text;
+        size_t count, boundaries[4];
+    } cases[] = {
+        {"ab\\footnote{x}\u2014cd", "ab1\u2014cd", 3, {3, 6, 8}},
+        {"\\nobreak{ab\\footnote{x}}\u2014cd", "ab1\u2014cd", 3, {3, 6, 8}},
+        {"ab\\footnote{x}\u2014\\nobreak{cd}", "ab1\u2014cd", 3, {3, 6, 8}},
+        {"\\nobreak{ab\\footnote{x}\u2014cd}", "ab1\u2014cd", 1, {8}},
+        {"\\nobreak{ab\\footnote{x}} cd", "ab1 cd", 2, {4, 6}},
+        {"\\nobreak{ab\\footnote{x} cd}", "ab1 cd", 1, {6}},
+    };
+
+    for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k)
+    {
+        char source[256];
+        CHECK(snprintf(source, sizeof(source), "\\paginate(s){%s}\n", cases[k].body) <
+              (int)sizeof(source));
+        fixture f;
+        litryn_publishing_report graph = {0};
+        litryn_document_report report;
+        CHECK(story_report(&f, source, &graph, &report) && report.result);
+        const litryn_text_itemization *items =
+            litryn_content_realization_items(litryn_document_realization(report.result));
+        litryn_text_itemization_view view;
+        CHECK(litryn_text_itemization_get(items, &view) == LITRYN_OK && view.paragraph_count);
+        const size_t length = strlen(cases[k].text);
+        CHECK(view.paragraphs[0].logical_length == length &&
+              !memcmp(view.utf8 + view.paragraphs[0].logical_start, cases[k].text, length));
+        litryn_typesetting_request shape = {
+            .itemization = items, .resolve_font = stub_font, .shape = stub_shape};
+        litryn_typesetting_report shaped;
+        CHECK(litryn_typesetting_shape(litryn_allocator_system(), &shape, &shaped) == LITRYN_OK &&
+              shaped.outcome == LITRYN_TYPESETTING_SHAPED);
+        litryn_linebreak_report breaks;
+        litryn_linebreak_view v;
+        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), shaped.result, NULL, &breaks) ==
+                  LITRYN_OK &&
+              litryn_linebreak_get(breaks.result, &v) == LITRYN_OK);
+        size_t found = 0;
+        bool same = true;
+        for (size_t i = 0; i < v.opportunity_count; ++i)
+        {
+            if (v.opportunities[i].logical_boundary > length)
+            {
+                continue; /* The note's own paragraph. */
+            }
+            same &= found < cases[k].count &&
+                    v.opportunities[i].logical_boundary == cases[k].boundaries[found];
+            ++found;
+        }
+        if (!same || found != cases[k].count)
+        {
+            fprintf(stderr, "%s:", cases[k].body);
+            for (size_t i = 0; i < v.opportunity_count; ++i)
+            {
+                fprintf(stderr, " %zu", v.opportunities[i].logical_boundary);
+            }
+            fputc('\n', stderr);
+        }
+        CHECK(same && found == cases[k].count);
+        litryn_linebreak_destroy(breaks.result);
+        litryn_typesetting_destroy(shaped.result);
+        litryn_document_destroy(report.result);
+        litryn_publishing_destroy(graph.result);
+        destroy(&f);
+    }
+    puts("PASS a note's mark at a \\nobreak body's edge keeps the breaks beside the body; those "
+         "inside go");
+    return true;
+}
+#else
+static bool nobreak_note_marks(void)
+{
+    return true; /* No line-break analysis in this build. */
+}
+#endif
+
+/* `label-separator:` (LANGUAGE §8): the text between a caption's label and its text, ". " unless
+ * set, from the caption's own option, its `style:` chain or a `for: \\caption` style; a value out
+ * of range stands in at the default. A reference and the contents show the label alone. */
+static bool caption_separators(void)
+{
+    static const char source[] =
+        "\\style(dash, label-separator: \" \u2014 \")\n"
+        "\\style(for: \\caption, label-separator: \": \")\n"
+        "\\paginate(s){\\figure(id: ford){\\rectangle(width: 1in, height: 1in, fill: black)"
+        "\\caption{Ford.}}\n"
+        "\n"
+        "\\figure{\\rectangle(width: 1in, height: 1in, fill: black)\\caption(style: dash){Weir.}}\n"
+        "\n"
+        "\\figure{\\rectangle(width: 1in, height: 1in, fill: black)\\caption(label-separator: "
+        "\"\"){Mill.}}\n"
+        "\n"
+        "\\figure{\\rectangle(width: 1in, height: 1in, fill: black)\\caption(label-separator: "
+        "3){Lock.}}\n"
+        "\n"
+        "\\table{\\caption{Tides.}\\row{\\cell{x}}}\n"
+        "\n"
+        "See \\ref(ford).}\n";
+    fixture f;
+    litryn_publishing_report graph = {0};
+    litryn_document_report report;
+    CHECK(story_report(&f, source, &graph, &report));
+    litryn_text_itemization_view view;
+    CHECK(litryn_text_itemization_get(
+              litryn_content_realization_items(litryn_document_realization(report.result)),
+              &view) == LITRYN_OK);
+    static const char *const shown[] = {"Figure 1: Ford.", "Figure 2 \u2014 Weir.",
+                                        "Figure 3Mill.",   "Figure 4. Lock.",
+                                        "Table 1: Tides.", "See Figure 1."};
+    for (size_t k = 0; k < sizeof(shown) / sizeof(*shown); ++k)
+    {
+        bool found = false;
+        for (size_t p = 0; p < view.paragraph_count && !found; ++p)
+        {
+            const litryn_text_paragraph *q = &view.paragraphs[p];
+            found = q->logical_length >= strlen(shown[k]) &&
+                    !memcmp(view.utf8 + q->logical_start, shown[k], strlen(shown[k]));
+        }
+        CHECK(found);
+    }
+    /* The value out of range is located at its bytes. */
+    const litryn_semantic_index *index = litryn_publishing_semantics(graph.result);
+    const size_t at = (size_t)(strstr(source, "separator: 3") - source) + 11;
+    size_t located = 0;
+    for (size_t k = 0; index && k < index->issues.length; ++k)
+    {
+        const litryn_semantic_issue *issue = (const litryn_semantic_issue *)index->issues.data + k;
+        located += issue->kind == LITRYN_SEMANTIC_LABEL_OPTION &&
+                   issue->code == LITRYN_SEMANTIC_SEPARATOR_CODE && issue->origin.start == at &&
+                   issue->origin.length == 1;
+    }
+    CHECK(located == 1);
+    litryn_document_destroy(report.result);
+    litryn_publishing_destroy(graph.result);
+    destroy(&f);
+    puts("PASS a caption's label separator comes from it, its style or for: \\caption, a full stop "
+         "and a space unless set; a reference shows the label alone");
+    return true;
+}
+
+/* Which paragraphs take no first indent they inherit (LANGUAGE §4 "Indents"): the first of the
+ * text and of a footnote, one directly after a heading or after an element whose `indent-after` is
+ * false (its own, its style's or its `for:` style's), figures and notes between passed over; not
+ * one whose own block writes a first indent, nor one after an element left true. */
+static bool indent_after_paragraphs(void)
+{
+    static const char source[] =
+        "\\style(own, first-indent: 4em)\n"
+        "\\style(flush, indent-after: false)\n"
+        "\\style(for: \\table, indent-after: false)\n"
+        "\\paginate(s){Opening.\\footnote{Note first.\n\nNote second.}\n\n"
+        "Second.\n\n"
+        "\\heading{Head}\n\n"
+        "\\figure{\\rectangle(width: 1in, height: 1in, fill: black)\\caption{Cap.}}\n\n"
+        "Past the figure.\n\n"
+        "\\block(own){Own.}\n\n"
+        "\\heading(indent-after: true){Kept}\n\n"
+        "After true.\n\n"
+        "\\block(flush){Flush.}\n\n"
+        "After flush.\n\n"
+        "\\quote{Quoted.}\n\n"
+        "After the quote.\n\n"
+        "\\table{\\row{a|b}}\n\n"
+        "After the table.\n\n"
+        "\\list(indent-after: false){\\item{One}}\n\n"
+        "After the list.\n\n"
+        "Plain.}\n";
+
+    static const struct
+    {
+        const char *text;
+        bool unindented;
+    } expected[] = {{"Opening.", true},
+                    {"Note first.", true},
+                    {"Note second.", false},
+                    {"Second.", false},
+                    {"Head", false},
+                    {"Past the figure.", true},
+                    {"Own.", false},
+                    {"Kept", false},
+                    {"After true.", false},
+                    {"Flush.", false},
+                    {"After flush.", true},
+                    {"Quoted.", false},
+                    {"After the quote.", false},
+                    {"After the table.", true},
+                    {"One", false},
+                    {"After the list.", true},
+                    {"Plain.", false}};
+
+    fixture f;
+    litryn_publishing_report graph;
+    litryn_document_report report;
+    CHECK(story_report(&f, source, &graph, &report));
+    CHECK(report.result);
+    litryn_text_itemization_view view;
+    CHECK(litryn_text_itemization_get(
+              litryn_content_realization_items(litryn_document_realization(report.result)),
+              &view) == LITRYN_OK);
+    size_t found = 0;
+    for (size_t k = 0; k < sizeof(expected) / sizeof(*expected); ++k)
+    {
+        const size_t n = strlen(expected[k].text);
+        for (size_t p = 0; p < view.paragraph_count; ++p)
+        {
+            const litryn_text_paragraph *q = &view.paragraphs[p];
+            if (q->list_marker || q->logical_length < n ||
+                memcmp(view.utf8 + q->logical_start, expected[k].text, n))
+            {
+                continue;
+            }
+            if (q->unindented != expected[k].unindented)
+            {
+                fprintf(stderr, "indent after: \"%s\" unindented %d\n", expected[k].text,
+                        (int)q->unindented);
+            }
+            CHECK(q->unindented == expected[k].unindented);
+            ++found;
+            break;
+        }
+    }
+    CHECK(found == sizeof(expected) / sizeof(*expected));
+    litryn_document_destroy(report.result);
+    litryn_publishing_destroy(graph.result);
+    destroy(&f);
+    puts("PASS indent-after: the first paragraph of a text and of a footnote, and one after a "
+         "heading "
+         "or an element saying false, past figures and notes, take no inherited first indent");
     return true;
 }
 
@@ -5798,7 +6087,8 @@ int main(int argc, char **argv)
         !construction_axes() || !failures() || !located_refusals() || !table_refusals() ||
         !short_formats() || !for_styles() || !own_styles() || !many_for_styles() || !text_lines() ||
         !text_strokes() || !space_kinds() || !call_kinds() || !needs_trust() || !quote_blocks() ||
-        !endnote_collection() || !label_styles() || !unknown_label_style_at_its_name() ||
+        !endnote_collection() || !label_styles() || !indent_after_paragraphs() ||
+        !unknown_label_style_at_its_name() || !caption_separators() || !nobreak_note_marks() ||
         !indent_cascade() || !paragraph_boxes() || !input_kinds() || !shared_contexts() ||
         !generated_pictures())
         return 1;

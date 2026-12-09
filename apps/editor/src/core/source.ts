@@ -7,7 +7,7 @@ import { EditorView } from '@codemirror/view';
 import type { Problem, SourceChange } from '../protocol';
 import type { SessionSource } from './session';
 import { installComposition } from './source_composition';
-import { problemUpdate, whenNoted } from './source_problems';
+import { problemUpdate } from './source_problems';
 import { type Projection, type SourceDeps, remote } from './source_projection';
 import { makeState, position } from './source_state';
 
@@ -59,8 +59,6 @@ function sessionSide(p: Projection, view: () => EditorView) {
     let focusing = false;
     const mark = (problems: Problem[]): void => {
         view().dispatch({ effects: problemUpdate.of(problems), annotations: remote.of(true) });
-        const doc = view().state.doc; // marked again, unchanged, once a value's note can be said
-        whenNoted(problems, () => p.view && view().state.doc === doc && mark(problems));
     };
     p.deps.rest.onRest(() => {
         if (held && p.view) mark(held);

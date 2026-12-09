@@ -917,9 +917,7 @@ static bool style_preset_at(int line, const char *source, unsigned recipe, const
                             0,
                             !display,
                             10,
-                            display  ? 0
-                            : narrow ? 25
-                                     : 50};
+                            display ? 0 : 100};
     test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *session;
@@ -993,28 +991,32 @@ static bool style_create_composes(void)
 #undef STYLE_EIGHT
     /* Over the engine's defaults: the language, weight, upright, break, keep, alignment,
      * hyphenation, unscaled glyphs, unspaced letters, line penalty and protrusion they restate
-     * are left out. Leading and spacing are layout's, a heading's apart, so each is written. The
-     * hyphen penalty is read as the style resolves it once justified, by the function the
-     * composer reads: Book body's is left out where it equals justified text's. */
+     * are left out, and layout's 6pt after and 1.2em leading (litryn_publishing_paragraph_default):
+     * none of the presets leads at 1.2em. Space before is a heading's 12pt, so it is written.
+     * The hyphen penalty is read as the style resolves it once justified, settled as the composer
+     * reads it: Book body's and Narrow column's are left out where they equal justified text's. */
     char book[320];
-    const litryn_composition_spec justified = {
-        .justify = true, .scoring = {10, LITRYN_COMPOSITION_HYPHEN_PENALTY_UNSET}};
-    const unsigned penalty = litryn_composition_hyphen_penalty(&justified);
+    litryn_composition_spec justified = litryn_composition_defaults();
+    CHECK(litryn_composition_set(&justified, LITRYN_COMPOSITION_ALIGNMENT, 1) ==
+          LITRYN_DOCUMENT_CONFIG_RESOLVED);
+    const unsigned penalty = justified.scoring[1];
     snprintf(book, sizeof(book),
-             "\\style(BookBody,font-size:11pt,leading:14pt,space-before:0pt,space-after:6pt,"
-             "orphans:2,widows:2,align:justify,word-spacing:(min:75%%,max:150%%),glyph-scaling:"
+             "\\style(BookBody,font-size:11pt,leading:14pt,space-before:0pt,orphans:2,widows:2,"
+             "align:justify,word-spacing:(min:75%%,max:150%%),glyph-scaling:"
              "(min:99%%,max:101%%),protrusion:true%s)",
-             penalty == 50 ? "" : ",scoring:(auto-hyphen-penalty:50)");
+             penalty == 100 ? "" : ",scoring:(auto-hyphen-penalty:100)");
     CHECK(style_preset(plain, 0, book));
     /* A penalty the document writes is what the style would have, whatever its alignment. */
     CHECK(style_preset("\\document(scoring: (auto-hyphen-penalty: 5))\n"
                        "\\paginate(s){\\block(BookBody){A paragraph.}}\n",
-                       0, "protrusion:true,scoring:(auto-hyphen-penalty:50))"));
-    CHECK(style_preset(plain, 1,
-                       "\\style(BookBody,font-size:10pt,leading:13pt,space-before:0pt,"
-                       "space-after:6pt,orphans:2,widows:2,align:justify,word-spacing:(min:75%,"
-                       "max:175%),glyph-scaling:(min:99%,max:101%),protrusion:true,scoring:(auto-"
-                       "hyphen-penalty:25))"));
+                       0, "protrusion:true,scoring:(auto-hyphen-penalty:100))"));
+    char narrow[320];
+    snprintf(narrow, sizeof(narrow),
+             "\\style(BookBody,font-size:10pt,leading:13pt,space-before:0pt,orphans:2,"
+             "widows:2,align:justify,word-spacing:(min:75%%,max:175%%),glyph-scaling:"
+             "(min:99%%,max:101%%),protrusion:true%s)",
+             penalty == 100 ? "" : ",scoring:(auto-hyphen-penalty:100)");
+    CHECK(style_preset(plain, 1, narrow));
     CHECK(style_preset(plain, 2,
                        "\\style(BookBody,font-size:24pt,font-weight:700,leading:28pt,space-before:"
                        "0pt,space-after:12pt,keep-with-next:1,hyphenate:false,word-spacing:(min:"
@@ -1025,7 +1027,7 @@ static bool style_create_composes(void)
                        "orphans: 2, protrusion: true)\n"
                        "\\paginate(s){\\block(BookBody){A paragraph.}}\n",
                        0,
-                       "\\style(BookBody,leading:14pt,space-before:0pt,space-after:6pt,widows:2,"
+                       "\\style(BookBody,leading:14pt,space-before:0pt,widows:2,"
                        "align:justify,hyphenate:true,word-spacing:(min:75%,max:150%),glyph-"
                        "scaling:(min:99%,max:101%))"));
     /* Through the style `\document` names: its bold italic makes the engine's upright 400 a
@@ -1043,6 +1045,17 @@ static bool style_create_composes(void)
                        2,
                        "\\style(BookBody,italic:false,space-before:0pt,space-after:12pt,"
                        "keep-with-next:1,"));
+    /* A spacing the document writes in em is the new style's at its own size: 0.5em of the
+     * display's 24pt is its 12pt after, left out, and layout's 6pt after is no longer what the
+     * body would have. */
+    CHECK(style_preset("\\document(space-after: 0.5em)\n"
+                       "\\paginate(s){\\block(BookBody){A paragraph.}}\n",
+                       2,
+                       "\\style(BookBody,font-size:24pt,font-weight:700,leading:28pt,space-before:"
+                       "0pt,keep-with-next:1,"));
+    CHECK(style_preset("\\document(space-after: 0.5em)\n"
+                       "\\paginate(s){\\block(BookBody){A paragraph.}}\n",
+                       0, "space-before:0pt,space-after:6pt,orphans:2,"));
     puts("PASS every new-style shortcut composes and writes only what changes");
     return true;
 }

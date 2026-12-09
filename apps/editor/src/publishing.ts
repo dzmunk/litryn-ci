@@ -144,6 +144,14 @@ function paintChoices(
               : (paint.name ?? graph?.values[paint.value ?? -1]?.id ?? '');
 }
 
+/** Whether a field of the publishing controls is in use: work in flight disables their
+ * fieldsets (sync), and a disabled fieldset takes the focus from its field. */
+function fieldInUse(field: Element | null) {
+    return (
+        !!field?.closest('fieldset[id^="publishing-"]') && field.matches('select, input, textarea')
+    );
+}
+
 export function createPublishing(
     ports: Pick<
         EditorPorts,
@@ -172,6 +180,9 @@ export function createPublishing(
         | 'activePane'
         | 'view'
         | 'queryProof'
+        | 'completePages'
+        | 'settled'
+        | 'holdCompletion'
         | 'bytes'
         | 'download'
         | 'selectStory'
@@ -244,6 +255,8 @@ export function createPublishing(
         readPublication = '',
         attempt = 0,
         reading = false;
+    // The graph read in flight, which a proof waits for.
+    let readingGraph: Promise<void> | null = null;
     let graph: PublishingState | null = null;
     let frameMode = false;
     let tool: CanvasTool = 'select';
@@ -495,9 +508,10 @@ export function createPublishing(
             text('publishing-proof-result', say('publishing.preflight-stale'));
             $('publishing-preflight-stories').replaceChildren();
         }
+        // Not disabled while a publication is on its way to the page: the proof waits for it.
         writeDisabled(
             $<HTMLFieldSetElement>('publishing-proof-controls'),
-            !available || !full || !ports.current?.authorized || !ports.upToDate() || proofBusy,
+            !available || !full || !ports.current?.authorized || proofBusy,
         );
         // The question an export of a document with problems asks lasts while they do.
         if (!problemCount()) asked = null;
@@ -726,13 +740,36 @@ export function createPublishing(
         if (request) void proof({ ...request, problems: true });
     });
     async function proof(request: ProofRequest) {
-        const current = ports.current,
-            captured = sourceKey(),
-            activeGraph = graph;
         if (proofBusy) return;
         const mine = ++proofAttempt;
         text('publishing-proof-error', '');
-        const publication = current?.artifact?.publication;
+        try {
+            // Output reads every page: pages left pending are completed first (PUBLISHING), and
+            // the proof waits, on the session's own transitions, for that publication to be shown
+            // with the session idle and its graph read, the reads its showing starts included:
+            // it never refuses for the completion it asked for. A change it did not make refuses.
+            await ports.completePages();
+            const completed = sourceKey();
+            for (let reads = 0, turns = 0; ; ) {
+                await ports.settled();
+                if (sourceKey() !== completed) throw changed();
+                if (pendingInput() || ++turns > 64) throw busy();
+                if (readingGraph) await readingGraph;
+                else if (key !== completed || readPublication !== publicationKey()) {
+                    if (++reads > 3) throw busy();
+                    await read();
+                } else if (idle()) break;
+            }
+        } catch (error) {
+            if (mine === proofAttempt) text('publishing-proof-error', shown(error));
+            return;
+        }
+        // Nothing awaited since the loop's last check: the proof is asked in the same turn.
+        if (mine !== proofAttempt) return;
+        const current = ports.current,
+            captured = sourceKey(),
+            activeGraph = graph,
+            publication = current?.artifact?.publication;
         try {
             if (
                 !current ||
@@ -1290,6 +1327,8 @@ export function createPublishing(
             capturedPublication = publicationKey();
         let leaveStory = false;
         reading = true;
+        let readDone = () => {};
+        readingGraph = new Promise<void>((resolve) => (readDone = resolve));
         try {
             const query = ports.readPublishing();
             readComposition();
@@ -1377,6 +1416,8 @@ export function createPublishing(
             text('publishing-query-error', shown(error));
         } finally {
             reading = false;
+            readingGraph = null;
+            readDone();
             sync();
             readComposition();
             if (leaveStory) show(null);
@@ -1387,26 +1428,35 @@ export function createPublishing(
                 queueMicrotask(() => void read());
         }
     }
-    function canvasContext(): CanvasContext | null {
+    /** The key of the publication and source the canvas stands on, idle or not: a read in
+     * flight changes neither, so a gesture on it goes on and its change waits the read out. */
+    function canvasKey() {
         const state = ports.current;
-        if (
-            !state ||
+        return !state ||
             key !== sourceKey() ||
             graph?.outcome !== 0 ||
-            !idle() ||
+            ports.pending.length ||
+            ports.disconnected ||
+            ports.sourceComposition ||
             pendingInput() ||
             !ports.upToDate() ||
             state.selectedStory ||
             state.compositionView !== 'Publication' ||
             !ports.frame.contentDocument
-        )
-            return null;
+            ? ''
+            : `${sourceKey()}:${state.artifact?.publication}`;
+    }
+    function canvasContext(): CanvasContext | null {
+        const state = ports.current,
+            held = canvasKey();
+        const root = ports.frame.contentDocument;
+        if (!state || !held || !idle() || !graph || !root) return null;
         return {
-            key: `${sourceKey()}:${state.artifact?.publication}`,
+            key: held,
             document: state.document,
             revision: state.revision,
             graph,
-            root: ports.frame.contentDocument,
+            root,
             tool,
             guidesOnly: !frameMode,
             gridLines: ports.store.get().workspace.baselineGrid,
@@ -1435,6 +1485,7 @@ export function createPublishing(
     }
     const canvas = createCanvasOverlay({
         context: canvasContext,
+        held: canvasKey,
         layerBlocked: (id) => layers.blocked(id),
         select(frame) {
             if (!graph) return;
@@ -1504,7 +1555,7 @@ export function createPublishing(
             const action = ++attempt;
             text('publishing-canvas-error', '');
             try {
-                if (canvasContext()?.key !== captured.key) throw refusal('publishing.select-again');
+                if (canvasKey() !== captured.key) throw refusal('publishing.select-again');
                 followWrap(intention);
                 await ports.changePublishing(intention, captured.document, captured.revision);
             } catch (error) {
@@ -1518,6 +1569,8 @@ export function createPublishing(
         },
     });
     gesturing = canvas.gesturing;
+    // Completion waits out a gesture, which a new publication would end, and a field in use.
+    ports.holdCompletion(() => gesturing() || fieldInUse(document.activeElement), gesturing);
     for (const [id, value] of [
         ['publishing-frame-tool', true],
         ['publishing-text-tool', false],
@@ -3025,7 +3078,7 @@ export function createPublishing(
                 pendingInput() ||
                 key !== captured ||
                 graph?.outcome !== 0 ||
-                (context && canvasContext()?.key !== context.key)
+                (context && canvasKey() !== context.key)
             )
                 throw busy();
             text('publishing-action-error', '');

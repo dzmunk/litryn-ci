@@ -131,7 +131,10 @@ typedef struct litryn_typography_shape
     litryn_authored_handle own_style;  /* The value of its `style:` option, or null. */
     litryn_typography_literal literal; /* \verb or \verbatim whitespace display. */
     bool nobreak;                      /* \nobreak: no line break inside its text. */
-    unsigned char position;            /* A prose script: LITRYN_TYPOGRAPHY_POSITION_*. */
+    /* \break(kind): the next paragraph's transition (litryn_publishing_paragraph.break_before,
+     * 1 column to 5 right); zero for any other. */
+    unsigned char break_kind;
+    unsigned char position; /* A prose script: LITRYN_TYPOGRAPHY_POSITION_*. */
     /* Generated text: a whole \ref/\page-number, or a heading/caption prefix, as many bytes as
      * it holds at generated_at in its builder's `generated`. */
     size_t generated_at, generated_length;
@@ -151,9 +154,13 @@ typedef struct litryn_typography_shape
     bool field_call_set;
     litryn_authored_origin field_call;
     size_t field_ordinal; /* Its place among its call's fields, from zero. */
-    bool list_item;       /* A list item or \quote: nests block scopes, indented by its own step. */
-    bool container;       /* \block: holds block scopes, which take its text by inheritance. */
-    bool list;            /* \\list: one level deeper; ordered and start count generated items. */
+    /* `indent-after` (LANGUAGE §4): whether it is a heading, \\block, \\quote, \\list, \\figure,
+     * \\table, \\equation, \\verbatim or \\contents, which take it, and with indent_after_set the
+     * value written on it, else its `style:` chain's, else its most specific `for:` style's. */
+    bool takes_indent_after, indent_after_set, indent_after;
+    bool list_item; /* A list item or \quote: nests block scopes, indented by its own step. */
+    bool container; /* \block: holds block scopes, which take its text by inheritance. */
+    bool list;      /* \\list: one level deeper; ordered and start count generated items. */
     bool list_ordered;
     /* A table's scope (LANGUAGE §8): 1 table, 2 row, 3 written cell, zero otherwise; packed
      * here, as every realization frame holds a shape. */

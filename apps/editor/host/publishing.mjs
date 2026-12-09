@@ -55,6 +55,9 @@ const PARAGRAPH_FIELDS = [
     'hyphenate-capitalized',
     'hyphenate-zone',
     'keep-together',
+    'indent-after',
+    'balance-lines',
+    'hyphenate-across',
 ];
 const TEXT_PROPERTIES = [
     'font-family',
@@ -479,8 +482,8 @@ export function decodePublishing(bytes, sourceLength) {
         // Its names: its id and its `for:` selector's kind.
         const name = takeName(),
             kind = takeName();
-        // Bit k for each paragraph field the style writes, LITRYN_PUBLISHING_* order: 29.
-        const specified = bounded(at + 8, 2 ** 29 - 1);
+        // Bit k for each paragraph field the style writes, LITRYN_PUBLISHING_* order.
+        const specified = bounded(at + 8, 2 ** PARAGRAPH_FIELDS.length - 1);
         // A relative leading (LANGUAGE §6) is 0/1 with sign word 2: its em is written in Source.
         const lengths = Array.from({ length: 3 }, (_, field) =>
             field === 0 &&
@@ -1115,7 +1118,7 @@ export function decodePublishing(bytes, sourceLength) {
     // A ready graph ends with the document's identity, its CMYK profile's path and its
     // hyphenation exceptions: six lengths, then each value's bytes padded to eight; then its
     // layers, bottom first: their count, then each one's name and its word, 1 when it is
-    // non-printing; then its baseline grid.
+    // non-printing; then its baseline grid and the size a page writing none takes.
     result.documentLayers = [];
     if (outcome === 0) {
         const lengths = [0, 1, 2, 3, 4, 5].map((k) => bounded(at + k * 8, bytes.length));
@@ -1157,6 +1160,13 @@ export function decodePublishing(bytes, sourceLength) {
             return { numerator: numerator.toString(), denominator: denominator.toString() };
         };
         result.baselineGrid = { increment: exact(at), start: exact(at + 16) };
+        at += 32;
+        // The size a paginate or page writing none takes: its width and height in inches, exact
+        // and positive.
+        if (at + 32 > bytes.length) invalid();
+        result.pageSize = { width: exact(at), height: exact(at + 16) };
+        if (result.pageSize.width.numerator === '0' || result.pageSize.height.numerator === '0')
+            invalid();
         at += 32;
         // The paper's colour: its name when it is one, set, and 0xRRGGBB.
         const name = takeName();

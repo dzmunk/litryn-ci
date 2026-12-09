@@ -344,7 +344,9 @@ const filesDeps = (fake) => ({
     session: {
         current: () => fake.current,
         busy: () => fake.busy,
+        querying: () => !!fake.querying,
         setBusy: (busy) => (fake.busy = busy),
+        turn: () => fake.turn(),
         pending: () => fake.pending,
         composing: () => fake.sourceComposition,
         discardPending() {
@@ -606,6 +608,29 @@ try {
         );
         assert(!messages.some((m) => m.startsWith('Opened')));
     }
+    {
+        // An Open made while a query is in flight waits for it and is posted after it, never
+        // refused (EDITOR_APP "Protocol"): a completion's reads hold the session a while.
+        ports.current = fresh();
+        posts = [];
+        messages = [];
+        ports.querying = true;
+        const turn = deferred();
+        ports.turn = () => turn.promise;
+        const waiting = open('Waiting.litryn-project', packageBytes);
+        waiting.resolve(packageBytes);
+        await settle();
+        await settle();
+        assert.equal(posts.length, 0, 'the query in flight is waited out');
+        assert.deepEqual(messages, []);
+        ports.querying = false;
+        turn.resolve();
+        await waiting.done;
+        await settle();
+        assert.equal(posts.length, 1);
+        assert.equal(posts[0].route, 'open');
+        assert.equal(posts[0].body.name, 'Waiting.litryn');
+    }
     ports.current = fresh();
     posts = [];
     const delayed = open('Late.litryn-project', packageBytes);
@@ -776,7 +801,13 @@ if (!process.argv.includes('--profile-inventory')) {
             },
             position() {},
         },
-        publication: { ...sessionPorts, base: () => null, retire: () => sessionPorts.retire() },
+        publication: {
+            ...sessionPorts,
+            base: () => null,
+            pendingPages: () => null,
+            upToDate: () => true,
+            retire: () => sessionPorts.retire(),
+        },
         input: {
             active: false,
             holding: false,

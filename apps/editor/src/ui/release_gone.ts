@@ -18,8 +18,7 @@ interface ReleaseGoneDeps {
 
 export function watchReleaseGone(deps: ReleaseGoneDeps) {
     let bar: HTMLElement | null = null;
-    // A root composed without a page (the assembly test) has no window to hear it.
-    globalThis.window?.addEventListener('litryn-release-gone', () => {
+    const show = () => {
         if (bar) return;
         bar = notice({
             test: 'release.gone',
@@ -38,5 +37,10 @@ export function watchReleaseGone(deps: ReleaseGoneDeps) {
             ],
         });
         deps.mount(bar);
-    });
+    };
+    // A root composed without a page (the assembly test) has no window to hear it. The start
+    // (browser/start.mjs) may have found the release gone before the app listened.
+    globalThis.window?.addEventListener('litryn-release-gone', show);
+    if ((globalThis.window as { litrynReleaseGone?: boolean } | undefined)?.litrynReleaseGone)
+        show();
 }

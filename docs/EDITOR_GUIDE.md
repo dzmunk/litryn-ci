@@ -61,7 +61,8 @@ Rules: [Application and files](EDITOR_APP.md#application-and-files),
 The workspaces change the chrome, never the document: **Write** shows the page for writing,
 **Design** adds the drawing tools and the layout panels, **Review** the Problems list. **Object**
 arranges the selected object; **Page** adds, moves and deletes pages, and **Add Paginate** writes
-an empty paginate of the chosen page's size. The workspace, the theme and the declaration
+an empty paginate of the chosen page's size, leaving out a width or height the document's own
+page size already gives it. The workspace, the theme and the declaration
 format are remembered in this browser.
 
 #### Keys
@@ -76,6 +77,7 @@ format are remembered in this browser.
 | Ctrl+K | Link… |
 | Ctrl+Alt+1, 2, 3 | Heading 1, 2, 3 |
 | Ctrl+Alt+F; Ctrl+Alt+D | Footnote; Endnote |
+| Ctrl+Enter; Ctrl+Shift+Enter | Page Break; Column Break |
 | Ctrl+Backspace, Ctrl+Delete | Delete to the word's edge |
 | Ctrl+` | Show or hide Source |
 | F6 | Move the keyboard between Source and the page |
@@ -165,12 +167,19 @@ Open **Formatting**.
 3. In Source change the numbers in `\color(r: 160, g: 40, b: 20)`: the phrase takes the new
    colour.
 4. Type words before `\nobreak{10 mm}` until it reaches the line's end: it moves to the next line
-   whole. `6\nobreak{ }p.m.` is a space that never breaks.
+   whole. `6\nobreak{ }p.m.` is a space that never breaks. `\nobreak{and/or}` never breaks after
+   its slash; the breaks either side of its braces are the surrounding text's.
 5. In `12\space(thin)500`, change `thin` to `em`, `en`, `hair` or `figure` for another fixed
    width; `wide` is a problem that names the kinds there are.
+6. Select `10 mm` on the page and press Delete: `\nobreak{…}` goes with its text, one Undo step.
+   Undo. In Source write `\emph{}` after `metres`: Problems warns that it formats nothing (4600).
+   Choose **Remove** in its row: it goes, one Undo step.
+7. Select `emphasis` on the page and press Delete: `\emph{…}` goes with it. Type `stress` at
+   once: the caret kept its style, so Source writes `\emph{stress}`, one Undo step. Undo twice.
+   Delete it again, press → then ←, and type: a moved caret drops the style and the word is plain.
 
 Rules: [formatting](LANGUAGE.md#emph-strong-strike-underline-color-format),
-[spaces](LANGUAGE.md#space-newline-tab-nobreak-blankline),
+[spaces](LANGUAGE.md#space-newline-tab-nobreak-blankline-break),
 [Format](EDITOR_APP.md#gestures-and-commitment).
 
 #### Headings
@@ -420,6 +429,16 @@ Open **Counters**.
    label`. Click in a level-2 heading's title, type `label` in the Numbering section's **Label
    style** and press Enter: the level-2 style gains `label-style: label` and "1.1" turns dark red
    too, one Undo step.
+7. Each chapter's title stands at a tab stop after "Chapter 1", since its format ends in `{tab}`.
+   Click in **The river** and type `{{{n}}}` in **Numbering**: the chapters read {1} and {2}.
+   Undo. In Source change `{tab}` to `{tab`: Problems locates `{tab` itself (3600) and the
+   chapters show no label, a heading's default. Undo.
+8. Captions read "Figure 1.1: Depths at the weir." since the captions' style says
+   `label-separator: ": "`. Click in a caption: the Numbering section shows **Label separator**
+   `: ` beside **Numbering**. Type ` — ` and press Enter: the style's value changes and every
+   caption reads "Figure 1.1 — …", while the lists at the top keep "Figure 1.1" alone. Undo. In
+   Source write `label-separator: 3` on one `\caption`: Problems locates the `3` (3603) and that
+   caption reads "Figure 1.1. …", the default. Undo.
 
 Rules: [numbering](LANGUAGE.md#numbering-logical-order-and-the-outline). Not implemented:
 restarting a count at each page (`reset-at: page`).
@@ -647,7 +666,7 @@ line ends there.
 3. On the page, put the caret at the start of a paragraph and type `--`: Source writes `\--`,
    since a source line beginning with `--` would be a comment.
 
-Rules: [spaces, tabs and hyphens](LANGUAGE.md#space-newline-tab-nobreak-blankline).
+Rules: [spaces, tabs and hyphens](LANGUAGE.md#space-newline-tab-nobreak-blankline-break).
 
 #### Writing direction
 
@@ -671,11 +690,16 @@ Rules: [Prose and formatting](LANGUAGE.md#prose-and-formatting).
 Open **Indents**: `start-indent` and `end-indent` narrow a paragraph, and `first-indent` moves its
 first line alone.
 
-1. The `book` paragraphs start 6mm in, the pull quote stands between two 15mm indents, and each
-   glossary entry hangs (`start-indent: 12mm, first-indent: -12mm`).
-2. Choose **Type → Edit Style…**, pick **book** and type `12pt` in **Paragraph › First-line
-   indent**: both first lines move. Undo.
+1. The document indents first lines 6mm, but the paragraph after the heading starts flush, as
+   books set it; so does the one after the pull quote, whose style says `indent-after: false`. The
+   quote stands between two 15mm indents, and each glossary entry hangs (`start-indent: 12mm,
+   first-indent: -12mm`).
+2. Choose **Type → Edit Style…**, pick **Document** and type `12pt` in **Paragraph › First-line
+   indent**: the indented first lines move, the flush ones stay. Undo.
 3. Pick **pull** and type `0` in **End indent**: the quote widens to the right edge. Undo.
+4. Click in the pull quote and, in Properties under **Keeps and breaks**, tick **Indent the next
+   paragraph**: the quote writes `indent-after:true` and the paragraph after it indents. Undo. A
+   heading shows the box clear; the box is offered only on a heading or a block.
 
 Rules: [Indents](LANGUAGE.md#indents).
 
@@ -769,8 +793,42 @@ Open **Keeps**: a two-page harbour log.
    together** to **Off**: three of its lines stay on page 1. Undo.
 3. In Source change the document's `leading: 1.3em` to `13pt`: the text stays, and the larger
    headings close up, since `1.3em` is relative to each paragraph's size. Undo.
+4. With **Keep lines together** **Off** again, delete "above the slipway" in the notice: three of
+   its four lines would stay on page 1 with one alone on page 2, so page 1 ends a line early and
+   two go on, since `orphans` and `widows` are 2 unless written. Type `0` in **Keeps and breaks ›
+   Lines after a split**: three lines stay and one goes on. Undo.
 
 Rules: [Keeps](LANGUAGE.md#keeps), [relative values](LANGUAGE.md#relative-values).
+
+#### Breaks
+
+Open **Breaks**: harbour notes in two columns, whose second column and second page each start
+after a `\break`.
+
+1. Click at the start of the moorings paragraph and press **Backspace**: the column break goes,
+   and the paragraph follows the first in its column. Undo brings it back.
+2. Click before "High water" and press **Ctrl+Enter**: Source writes `\break(page)` and the
+   paragraph splits there, its second part starting page 2. **Ctrl+Shift+Enter** writes
+   `\break(column)`, and **Insert → Frame Break** `\break(frame)`. Undo.
+3. In Source change `\break(page)` to `\break(right)`: a problem says the document needs a
+   binding for sides. Undo.
+
+Rules: [breaks](LANGUAGE.md#space-newline-tab-nobreak-blankline-break), [Keeps](LANGUAGE.md#keeps).
+
+#### Line endings
+
+Open **Line endings**: notes for visiting yachts in two columns under a three-line title.
+
+1. The title breaks into three even lines: a heading's built-in look balances its lines
+   (`balance-lines`). Click in it and set **Properties › Paragraph › Balance ragged lines** to
+   **Off**: Source writes `balance-lines: false`, and "Yachts" stands alone on the last line. Undo.
+2. The first column ends on "Visiting", whole: the document sets `hyphenate-across: false`, so no
+   automatic hyphen ends a column. Click in the moorings paragraph and set **Composition ›
+   Hyphenate across** to **Columns and pages**: the column ends "Visit-" instead. Undo.
+3. **Columns, not a page turn** (`spread`) allows a hyphen at a column's end but not before a page
+   turn; the **Book** starter sets it.
+
+Rules: [Justification](LANGUAGE.md#justification), [Hyphenation](LANGUAGE.md#hyphenation).
 
 #### Split paragraphs
 
@@ -824,7 +882,9 @@ spacing** -0.4 to 0.8, so justified lines adjust glyph widths and letter spacing
    `glyph-scaling: (min: 99%, max: 100.4%)`, and the justified lines compose again.
 2. Set **Glyph scaling** Min and Max to `100`: letter spacing alone takes up the width. Undo
    each change.
-3. **Optical margin alignment** writes `protrusion:`, hanging punctuation past the margin.
+3. **Optical margin alignment** writes `protrusion:`, hanging punctuation, hyphens, quotes and
+   letters such as A, V and W past the margin. Open **Optical edges**: in its drop-cap paragraph,
+   the line beside the cap starts at the cap's edge, its opening quotation mark not hanging toward it.
 
 Rules: [Justification](LANGUAGE.md#justification).
 
@@ -832,8 +892,9 @@ Rules: [Justification](LANGUAGE.md#justification).
 
 Open **Typography preferences**, then **File → Document Settings**.
 
-1. Under **Composition** set **Hyphen penalty** to `100000`: Source changes that one value, and
-   a hyphen becomes the composer's last choice, never forbidden. Undo.
+1. Under **Composition** drag the **Hyphen penalty** slider from **Better spacing** toward
+   **Fewer hyphens**: on release Source changes that one value. Type `100000` in its field, and a
+   hyphen becomes the composer's last choice, never forbidden. Undo.
 2. For a paragraph of its own, use **Properties** for text; for a shared style, **Type → Edit
    Style…**; for a new style, **Type → New Style from Preset…**.
 
@@ -1064,11 +1125,14 @@ Rules: [\page](LANGUAGE.md#page).
 
 #### Starter files, Fit and Extend
 
-**File → New…** offers **Create document** and the starters **Report**, **Fixed page** and
-**Editorial**. Each copies an ordinary file from `examples/starters/` into a new document with no
-link back; Editorial brings its picture with it. Each is written as the examples are: a space after
-each `,` and `:`, no option that restates its default, the page size once on `\document`, and text
-that fits one frame written in that frame.
+**File → New…** offers **Create document** and the starters **Report**, **Fixed page**,
+**Editorial** and **Book**. Each copies an ordinary file from `examples/starters/` into a new
+document with no link back; Editorial brings its picture with it. Each is written as the examples
+are: a space after each `,` and `:`, no option that restates its default, the page size once on
+`\document`, and text that fits one frame written in that frame. Book binds A5 pages on the left,
+sets justified text with protrusion, slight glyph scaling and an indented first line, opens each
+chapter on a right-hand page, and keeps automatic hyphens from carrying a word over a page turn
+(`hyphenate-across: spread`): choose it, and Chapter two opens on page 3, after a blank left page.
 
 Open **Fixed capacity**: the story's frame is too short, so the status bar reports it overset and
 export is blocked.
@@ -1270,7 +1334,9 @@ outlined ellipse, a line, a star and a wave drawn with `\path`, two leaves drawn
 named with `\let`, a ring cut from a disc, and two rectangles seen through a porthole.
 
 1. Choose **Draw ellipse** and drag on the page: Source writes a filled `\ellipse(…)`, one Undo
-   step. **Draw rectangle** and **Draw line** work the same way.
+   step. **Draw rectangle** and **Draw line** work the same way. On a paginate's page (a **New**
+   Blank document's), which holds only its text, a drag writes nothing and says so: choose
+   **Page › Add Page** and draw on the page it adds.
 2. With the new ellipse selected, press the **rust** swatch under its colour in Properties:
    Source writes `fill: rust`.
 3. Click the star: Layers lists it as **Path**, and **Reveal** shows its `\path(…){…}` in Source.
