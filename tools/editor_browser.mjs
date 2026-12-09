@@ -5,7 +5,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomUUID } from 'node:crypto';
 import zlib from 'node:zlib';
-import { hashedName, releaseList } from '../apps/editor/served_form.mjs';
+import { contentNamed, hashedName, releaseList } from '../apps/editor/served_form.mjs';
 import { fileURLToPath } from 'node:url';
 const types = [
     [/\.wasm$/, 'application/wasm'],
@@ -75,8 +75,10 @@ async function releaseAssets(directory) {
             if (assets.has(name) || /\.(br|gz)$/.test(name)) continue;
             if (path.basename(name) !== name) throw Error('Invalid asset filename');
             const bytes = await fs.readFile(path.join(root, name));
+            // A chunk is named by esbuild's hash of its content, which its list vouches for.
             const stem = /\.([0-9a-f]{16})(\.[^.]+)?$/.exec(name);
-            if (!stem || !digest(bytes).startsWith(stem[1])) throw Error('Asset mismatch: ' + name);
+            if (!contentNamed(name) && (!stem || !digest(bytes).startsWith(stem[1])))
+                throw Error('Asset mismatch: ' + name);
             await add(name, bytes, true);
         }
     }
@@ -87,10 +89,12 @@ async function releaseAssets(directory) {
 // hashed names immutable, the rest revalidated by their digest; the Brotli or gzip copy when the
 // browser takes it. Every file is checked before it is served (releaseAssets). `unreachable` (a
 // test's) answers 503 for each file name it matches, as a link that is down would leave it
-// unfetched; `requested` lists every name asked for.
-export async function launchBrowserEditor(directory) {
+// unfetched; `requested` lists every name asked for. `revalidated` (a test's) serves the names it
+// matches revalidated even when hashed, so each fetch of one reaches the host.
+export async function launchBrowserEditor(directory, { revalidated = null } = {}) {
     let unreachable = null,
-        gone = null;
+        gone = null,
+        dropped = null;
     const requested = [];
     let assets = await releaseAssets(directory);
     const sockets = new Set();
@@ -107,12 +111,18 @@ export async function launchBrowserEditor(directory) {
             req.headers['sec-fetch-site'] === 'cross-site'
         )
             return reject();
-        const match = /^\/(?:[a-f0-9-]{36}\/)?([^/?]*)$/.exec(req.url);
+        // `?again`: a module fetched anew at a fresh address (src/state/code_parts.ts).
+        const match = /^\/(?:[a-f0-9-]{36}\/)?([^/?]*)(?:\?again)?$/.exec(req.url);
         if (!match) return reject();
         const name = match[1] || 'index.html',
             asset = assets.get(name);
         if (!asset) return reject();
         requested.push(name);
+        if (dropped?.test(name)) {
+            dropped = null;
+            res.writeHead(503);
+            return res.end();
+        }
         if (unreachable?.test(name)) {
             res.writeHead(503);
             return res.end();
@@ -120,7 +130,9 @@ export async function launchBrowserEditor(directory) {
         if (gone?.test(name)) return reject();
         res.setHeader(
             'Cache-Control',
-            asset.immutable ? 'public, max-age=31536000, immutable' : 'no-cache',
+            asset.immutable && !revalidated?.test(name)
+                ? 'public, max-age=31536000, immutable'
+                : 'no-cache',
         );
         res.setHeader('ETag', asset.etag);
         res.setHeader('X-Content-Type-Options', 'nosniff');
@@ -158,6 +170,11 @@ export async function launchBrowserEditor(directory) {
         requested,
         unreachable: (pattern) => {
             unreachable = pattern;
+        },
+        // A test's: answers 503 for the next file name it matches, once, as a link that drops one
+        // request would leave it unfetched.
+        dropOnce: (pattern) => {
+            dropped = pattern;
         },
         // A test's: answers 404 for each file name it matches, as a host that pruned it would.
         gone: (pattern) => {
