@@ -12,18 +12,14 @@
 // glides; View › Steady Caret holds it steady (`data-caret="steady"` and
 // `data-caret-motion="off"` on the editor's root, announced by a `litryn-caret` event). Typing
 // that moves it along its line glides it there (60 ms, easing out); a click, an arrow or a new
-// line moves it at once, and so does an edit that replaced a selection, whose caret stood at the
-// range's end. While an edit lands it stands where it was: it never steps back against the
-// typing, flickers or hides until the page shows its next place (or a second passes with none).
-// A step back it held is drawn once that second ends. The editor scaling the pages without a
-// scroll (a pinch, `litryn-view`) moves it with them at once, never gliding.
+// line moves it at once. While an edit lands it stands where it was: it never steps back against
+// the typing, flickers or hides until the page shows its next place (or a second passes with
+// none). The editor scaling the pages without a scroll (a pinch, `litryn-view`) moves it with
+// them at once, never gliding.
 const litrynCaret = (() => {
     const HOLD_MS = 1000; // The longest the caret stands at its last place while an edit lands.
     let element = null,
         line = null,
-        // Whether the line placed is a selection's end, not a caret's: the move from it is no
-        // step of typing.
-        range = false,
         shown = null,
         burst = null, // What the typing does, until it rests: 'insert' or 'delete'.
         holdUntil = -Infinity,
@@ -32,7 +28,6 @@ const litrynCaret = (() => {
         observer = null,
         queued = 0,
         hideTimer = 0,
-        holdTimer = 0,
         viewing = false; // The view moved under it: it follows at once.
     const layer = () => {
         if (element?.isConnected) return element;
@@ -125,7 +120,7 @@ const litrynCaret = (() => {
         el.dataset.paper = to.dark ? 'dark' : 'light';
         settings();
         el.hidden = false;
-        shown = { ...to, range };
+        shown = to;
     };
     const hide = () => {
         if (element) element.hidden = true;
@@ -155,13 +150,9 @@ const litrynCaret = (() => {
             to.angle === shown.angle &&
             to.dark === shown.dark &&
             !element.hidden
-        ) {
-            shown.range = range;
+        )
             return;
-        }
-        // From a selection's end the caret moves at once: the edit that replaced the range is no
-        // step along the line.
-        const typing = !!burst && !shown?.range;
+        const typing = !!burst;
         const along =
             shown &&
             Math.abs(to.y - shown.y) < 0.5 &&
@@ -176,12 +167,8 @@ const litrynCaret = (() => {
             along &&
             (burst === 'insert' ? dx < 0 : dx > 0) &&
             now < holdUntil
-        ) {
-            // Held only while the edit lands: once the hold ends the place shown is the caret's.
-            clearTimeout(holdTimer);
-            holdTimer = setTimeout(request, holdUntil - now);
+        )
             return;
-        }
         const glide =
             !viewing &&
             motion &&
@@ -213,11 +200,9 @@ const litrynCaret = (() => {
     // A press anywhere on the page ends the typing: what follows is a move.
     document.addEventListener('pointerdown', () => (burst = null), { capture: true });
     return Object.freeze({
-        /** The reader drew the native caret `l` (an SVG line), or none (null); `selection` when
-         * it is the end of a selected range. */
-        place(l, selection = false) {
+        /** The reader drew the native caret `l` (an SVG line), or none (null). */
+        place(l) {
             line = l;
-            range = !!l && selection;
             if (l) {
                 if (!observer && typeof ResizeObserver === 'function')
                     observer = new ResizeObserver(request);

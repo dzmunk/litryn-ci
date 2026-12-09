@@ -288,10 +288,8 @@ it).
 START and END write inside the innermost `\block` holding that edge, outside suppressed edge
 whitespace and comment lines. Explicit `\space` and hard breaks at the caret are
 UNSUPPORTED_BOUNDARY_TRIVIA; declarations, malformed shells and
-unsupported neighbours are barriers. Enter with Ctrl, Alt or Cmd is no paragraph intention.
-Shift+Enter is none either: it is a typed line break, which the literal planner writes
-`\newline{}` at the caret or over the selection, its empty body ending the name before whatever
-follows (LANGUAGE "Tokens").
+unsupported neighbours are barriers. Shift+Enter and modified Enter refuse; there is no newline
+fallback.
 
 A fixed scope's or span's body is inline text (LANGUAGE §12), so Enter inside one closes every
 scope and span up to the paragraph or a `\block`'s body and reopens them outer first, a span with
@@ -589,13 +587,8 @@ intervals never enter margins.
 `litryn_native_edit_move` queries only the detached owner. Left/Right move in physical x order on a
 line, then to the adjacent line holding the target, across pages; the two affinities of one
 boundary (`same_boundary`) are one position, the `after` member when co-located, and each step
-strictly changes rank. Where they stand on two lines (a soft wrap, or a word hyphenated there) the
-position is the next line's start, where typing appears, as Word's caret is: Right onto it stands
-there (downstream), Left onto it from that line stays there and the next Left leaves it, Home on
-that line gives it; only End (`litryn_native_edit_line_edge`) or a click there gives the line
-end's own place (upstream), the caret staying on the line clicked. At a target's end a Text caret
-continues into the adjacent Text of its navigation group (a read-only publication-local
-partition), skipping the shared boundary;
+strictly changes rank. At a target's end a Text caret continues into the adjacent Text of its
+navigation group (a read-only publication-local partition), skipping the shared boundary;
 fallback inspects only the immediate neighbour, through a blank, or line ±1. Up/Down pick the
 nearest x on the adjacent line of the group. A line with no cell (a list marker's) is crossed
 (`lines_adjacent` in `src/native_edit.c`). Adjacency is reading order through columns, lanes and

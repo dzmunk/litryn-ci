@@ -1338,6 +1338,10 @@ the paragraph-local edit again.
   holding its records, moved by one difference per number and position, and they are not built
   (`pageReuse`'s last count), unless a pass reads them (rules) or its page is better built flat. Its
   styles keep their numbering by one difference, merged with the line before at its first only.
+  Its page's bases take its least numbers from those the last display kept for the line it was,
+  moved by the same differences, so a carried line's records are not read for them; the display
+  keeps each packed line's least numbers in turn. Nothing reads a carried line's slots of the
+  capture's flat records before they are built, so they are not cleared.
   Under verify its records are built as well and a piece or base differing from theirs refuses. Its
   cells and regions are taken, moved by one difference per kind, when the line is
   proved to read the same chunks at the same places with equal cluster count and logical length, its
@@ -1347,7 +1351,11 @@ the paragraph-local edit again.
   by record; the indexes count the records they still read (`checked_regions`, `checked_cells`). Gap placements, empty paragraphs and
   other cell kinds are built. Glyph outlines are bounded only for what the inspection capture builds: none for
   a page whose regions are taken, none for a moved line whose regions pass on
-  (`litryn_inspection_passing_lines`, the same proof the capture makes).
+  (`litryn_inspection_passing_lines`, the same proof the capture makes). Each chunk of regions or
+  cells keeps a table of its lines (where each starts, its extent and the kinds it holds), so a moved
+  line is found, admitted and its range's extent joined line by line without reading its records,
+  and the inspection packet measures a line held whole by a table the same way; the tables cost
+  each chunk about one extent per line. Under verify the capture from nothing compares equal.
 - **Page records** live in immutable reference-counted chunks read through a page directory of bases,
   numbers relative to their page and run in 32-bit fields (a width refused past, never truncated);
   consumers walk pages by cursor and hold no pointer into another generation. A matched page
