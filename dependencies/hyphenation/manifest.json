@@ -1,6 +1,6 @@
 {
-  "format_version": 1,
-  "generator_version": 1,
+  "format_version": 3,
+  "generator_version": 3,
   "upstream_project": "https://github.com/hyphenation/tex-hyphen",
   "snapshot": "CTAN-2026.02.21",
   "snapshot_kind": "branch",
@@ -9,18 +9,1111 @@
     "url": "https://mirrors.ibiblio.org/CTAN/language/hyph-utf8.zip",
     "sha256": "ef3c55f7921eb6c1cdbacac2815c005a010473aed4f0c757040eab126a969b6b"
   },
+  "languages": [
+    {
+      "tag": "af",
+      "name": "Afrikaans",
+      "pack": "af"
+    },
+    {
+      "tag": "am",
+      "name": "Amharic",
+      "pack": "mul-ethi"
+    },
+    {
+      "tag": "ar",
+      "name": "Arabic",
+      "pack": null
+    },
+    {
+      "tag": "as",
+      "name": "Assamese",
+      "pack": null
+    },
+    {
+      "tag": "be",
+      "name": "Belarusian",
+      "pack": "be"
+    },
+    {
+      "tag": "bg",
+      "name": "Bulgarian",
+      "pack": "bg"
+    },
+    {
+      "tag": "bn",
+      "name": "Bengali",
+      "pack": null
+    },
+    {
+      "tag": "bs",
+      "name": "Bosnian",
+      "pack": "sh-latn"
+    },
+    {
+      "tag": "ca",
+      "name": "Catalan",
+      "pack": "ca"
+    },
+    {
+      "tag": "cop",
+      "name": "Coptic",
+      "pack": null
+    },
+    {
+      "tag": "cs",
+      "name": "Czech",
+      "pack": "cs"
+    },
+    {
+      "tag": "cu",
+      "name": "Church Slavonic",
+      "pack": null
+    },
+    {
+      "tag": "cy",
+      "name": "Welsh",
+      "pack": "cy"
+    },
+    {
+      "tag": "da",
+      "name": "Danish",
+      "pack": "da"
+    },
+    {
+      "tag": "de",
+      "name": "German",
+      "pack": "de-1996"
+    },
+    {
+      "tag": "de-1901",
+      "name": "German (1901 spelling)",
+      "pack": "de-1901"
+    },
+    {
+      "tag": "de-CH-1901",
+      "name": "German (Switzerland, 1901 spelling)",
+      "pack": "de-ch-1901"
+    },
+    {
+      "tag": "el",
+      "name": "Greek",
+      "pack": "el-monoton"
+    },
+    {
+      "tag": "el-polyton",
+      "name": "Greek (polytonic)",
+      "pack": "el-polyton"
+    },
+    {
+      "tag": "en",
+      "name": "English",
+      "pack": "en-us"
+    },
+    {
+      "tag": "en-AU",
+      "name": "English (Australia)",
+      "pack": "en-gb"
+    },
+    {
+      "tag": "en-GB",
+      "name": "English (United Kingdom)",
+      "pack": "en-gb"
+    },
+    {
+      "tag": "en-IE",
+      "name": "English (Ireland)",
+      "pack": "en-gb"
+    },
+    {
+      "tag": "en-IN",
+      "name": "English (India)",
+      "pack": "en-gb"
+    },
+    {
+      "tag": "en-NZ",
+      "name": "English (New Zealand)",
+      "pack": "en-gb"
+    },
+    {
+      "tag": "en-ZA",
+      "name": "English (South Africa)",
+      "pack": "en-gb"
+    },
+    {
+      "tag": "eo",
+      "name": "Esperanto",
+      "pack": "eo"
+    },
+    {
+      "tag": "es",
+      "name": "Spanish",
+      "pack": "es"
+    },
+    {
+      "tag": "et",
+      "name": "Estonian",
+      "pack": "et"
+    },
+    {
+      "tag": "eu",
+      "name": "Basque",
+      "pack": "eu"
+    },
+    {
+      "tag": "fa",
+      "name": "Persian",
+      "pack": null
+    },
+    {
+      "tag": "fi",
+      "name": "Finnish",
+      "pack": "fi"
+    },
+    {
+      "tag": "fi-x-school",
+      "name": "Finnish (school hyphenation)",
+      "pack": "fi-x-school"
+    },
+    {
+      "tag": "fr",
+      "name": "French",
+      "pack": "fr"
+    },
+    {
+      "tag": "fur",
+      "name": "Friulian",
+      "pack": "fur"
+    },
+    {
+      "tag": "ga",
+      "name": "Irish",
+      "pack": "ga"
+    },
+    {
+      "tag": "gl",
+      "name": "Galician",
+      "pack": "gl"
+    },
+    {
+      "tag": "grc",
+      "name": "Ancient Greek",
+      "pack": "grc"
+    },
+    {
+      "tag": "gu",
+      "name": "Gujarati",
+      "pack": null
+    },
+    {
+      "tag": "he",
+      "name": "Hebrew",
+      "pack": null
+    },
+    {
+      "tag": "hi",
+      "name": "Hindi",
+      "pack": null
+    },
+    {
+      "tag": "hr",
+      "name": "Croatian",
+      "pack": "hr"
+    },
+    {
+      "tag": "hsb",
+      "name": "Upper Sorbian",
+      "pack": "hsb"
+    },
+    {
+      "tag": "hu",
+      "name": "Hungarian",
+      "pack": "hu"
+    },
+    {
+      "tag": "hy",
+      "name": "Armenian",
+      "pack": "hy"
+    },
+    {
+      "tag": "ia",
+      "name": "Interlingua",
+      "pack": "ia"
+    },
+    {
+      "tag": "id",
+      "name": "Indonesian",
+      "pack": "id"
+    },
+    {
+      "tag": "is",
+      "name": "Icelandic",
+      "pack": "is"
+    },
+    {
+      "tag": "it",
+      "name": "Italian",
+      "pack": "it"
+    },
+    {
+      "tag": "ja",
+      "name": "Japanese",
+      "pack": null
+    },
+    {
+      "tag": "ka",
+      "name": "Georgian",
+      "pack": "ka"
+    },
+    {
+      "tag": "kk",
+      "name": "Kazakh",
+      "pack": "kk"
+    },
+    {
+      "tag": "km",
+      "name": "Khmer",
+      "pack": null,
+      "lines": "dictionary"
+    },
+    {
+      "tag": "kmr",
+      "name": "Kurdish (Kurmanji)",
+      "pack": "kmr"
+    },
+    {
+      "tag": "kn",
+      "name": "Kannada",
+      "pack": null
+    },
+    {
+      "tag": "ko",
+      "name": "Korean",
+      "pack": null
+    },
+    {
+      "tag": "la",
+      "name": "Latin",
+      "pack": "la"
+    },
+    {
+      "tag": "lo",
+      "name": "Lao",
+      "pack": null,
+      "lines": "dictionary"
+    },
+    {
+      "tag": "lt",
+      "name": "Lithuanian",
+      "pack": "lt"
+    },
+    {
+      "tag": "lv",
+      "name": "Latvian",
+      "pack": "lv"
+    },
+    {
+      "tag": "mk",
+      "name": "Macedonian",
+      "pack": "mk"
+    },
+    {
+      "tag": "ml",
+      "name": "Malayalam",
+      "pack": null
+    },
+    {
+      "tag": "mn",
+      "name": "Mongolian",
+      "pack": "mn-cyrl"
+    },
+    {
+      "tag": "mr",
+      "name": "Marathi",
+      "pack": null
+    },
+    {
+      "tag": "my",
+      "name": "Burmese",
+      "pack": null,
+      "lines": "dictionary"
+    },
+    {
+      "tag": "nb",
+      "name": "Norwegian Bokmål",
+      "pack": "nb"
+    },
+    {
+      "tag": "nl",
+      "name": "Dutch",
+      "pack": "nl"
+    },
+    {
+      "tag": "nn",
+      "name": "Norwegian Nynorsk",
+      "pack": "nn"
+    },
+    {
+      "tag": "no",
+      "name": "Norwegian",
+      "pack": "nb"
+    },
+    {
+      "tag": "oc",
+      "name": "Occitan",
+      "pack": "oc"
+    },
+    {
+      "tag": "or",
+      "name": "Odia",
+      "pack": null
+    },
+    {
+      "tag": "pa",
+      "name": "Punjabi",
+      "pack": null
+    },
+    {
+      "tag": "pi",
+      "name": "Pali",
+      "pack": "pi"
+    },
+    {
+      "tag": "pl",
+      "name": "Polish",
+      "pack": "pl"
+    },
+    {
+      "tag": "pms",
+      "name": "Piedmontese",
+      "pack": "pms"
+    },
+    {
+      "tag": "pt",
+      "name": "Portuguese",
+      "pack": "pt"
+    },
+    {
+      "tag": "rm",
+      "name": "Romansh",
+      "pack": "rm"
+    },
+    {
+      "tag": "ro",
+      "name": "Romanian",
+      "pack": null
+    },
+    {
+      "tag": "ru",
+      "name": "Russian",
+      "pack": "ru"
+    },
+    {
+      "tag": "sa",
+      "name": "Sanskrit",
+      "pack": null
+    },
+    {
+      "tag": "sh-Cyrl",
+      "name": "Serbo-Croatian (Cyrillic)",
+      "pack": "sh-cyrl"
+    },
+    {
+      "tag": "sh-Latn",
+      "name": "Serbo-Croatian (Latin)",
+      "pack": "sh-latn"
+    },
+    {
+      "tag": "sk",
+      "name": "Slovak",
+      "pack": "sk"
+    },
+    {
+      "tag": "sl",
+      "name": "Slovenian",
+      "pack": "sl"
+    },
+    {
+      "tag": "sq",
+      "name": "Albanian",
+      "pack": "sq"
+    },
+    {
+      "tag": "sr",
+      "name": "Serbian",
+      "pack": "sr-cyrl"
+    },
+    {
+      "tag": "sr-Latn",
+      "name": "Serbian (Latin)",
+      "pack": "sh-latn"
+    },
+    {
+      "tag": "sv",
+      "name": "Swedish",
+      "pack": "sv"
+    },
+    {
+      "tag": "ta",
+      "name": "Tamil",
+      "pack": null
+    },
+    {
+      "tag": "te",
+      "name": "Telugu",
+      "pack": null
+    },
+    {
+      "tag": "th",
+      "name": "Thai",
+      "pack": null,
+      "lines": "dictionary"
+    },
+    {
+      "tag": "ti",
+      "name": "Tigrinya",
+      "pack": "mul-ethi"
+    },
+    {
+      "tag": "tk",
+      "name": "Turkmen",
+      "pack": "tk"
+    },
+    {
+      "tag": "tr",
+      "name": "Turkish",
+      "pack": "tr"
+    },
+    {
+      "tag": "uk",
+      "name": "Ukrainian",
+      "pack": "uk"
+    },
+    {
+      "tag": "ur",
+      "name": "Urdu",
+      "pack": null
+    },
+    {
+      "tag": "vi",
+      "name": "Vietnamese",
+      "pack": null
+    },
+    {
+      "tag": "zh",
+      "name": "Chinese",
+      "pack": null
+    },
+    {
+      "tag": "zh-Latn-pinyin",
+      "name": "Chinese (Pinyin)",
+      "pack": "zh-latn-pinyin"
+    }
+  ],
   "packs": [
     {
-      "language": "en-us",
-      "aliases": [
-        "en-us"
+      "language": "af",
+      "name": "Afrikaans",
+      "left_min": 1,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "1.0 (September 2013)",
+      "author": "Tilla Fick, Chris Swanepoel",
+      "license": "MIT",
+      "license_file": "af/LICENSE",
+      "notice": "af/NOTICE",
+      "sources": [
+        {
+          "file": "af/upstream/hyph-af.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-af.tex",
+          "sha256": "a5de62ec8e5fd38251de838d8ebbdc44b21c76d30e9b486005fbfa641a93abe6"
+        },
+        {
+          "file": "af/upstream/hyph-af.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-af.pat.txt",
+          "sha256": "094be0ccc966cb8a9919abffb4d481566bbc25d62bb182647be9feb431de5b5b"
+        },
+        {
+          "file": "af/upstream/hyph-af.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-af.hyp.txt",
+          "sha256": "f1a77063f393d227aa29b085279307d2c728f4200e54c41e4507707ae5aca6b8"
+        }
       ],
+      "alphabet": [39,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,228,232,234,235,238,239,244,246,251,252,8217],
+      "case_map": [[39,39],[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[196,228],[200,232],[202,234],[203,235],[206,238],[207,239],[212,244],[214,246],[219,251],[220,252],[228,228],[232,232],[234,234],[235,235],[238,238],[239,239],[244,244],[246,246],[251,251],[252,252],[8217,8217],[8490,107]],
+      "pack_file": "packs/af.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "af/upstream/hyph-af.pat.txt",
+      "exception_file": "af/upstream/hyph-af.hyp.txt",
+      "pack": {
+        "pattern_count": 10292,
+        "dropped_patterns": 57,
+        "exception_count": 185,
+        "alphabet_size": 38,
+        "case_map_size": 75,
+        "trie_nodes": 22586,
+        "trie_edges": 22585,
+        "max_pattern_depth": 10,
+        "max_exception_length": 26,
+        "weight_bytes": 64417,
+        "pack_bytes": 112730,
+        "pack_sha256": "eee68125f9abdd5131d5f85787285f65d7f093b9cb0936e49431dffa654c8746"
+      }
+    },
+    {
+      "language": "be",
+      "name": "Belarusian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "1.01 (October 2016)",
+      "author": "Maksim Salau",
+      "license": "MIT",
+      "license_file": "be/LICENSE",
+      "notice": "be/NOTICE",
+      "sources": [
+        {
+          "file": "be/upstream/hyph-be.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-be.tex",
+          "sha256": "ce0c69d86e03c40bdd0ab9f4535cee2503fe2894590380e45a99974f029cea6f"
+        },
+        {
+          "file": "be/upstream/hyph-be.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-be.pat.txt",
+          "sha256": "ee8f3dc26a89a1b4428bc2cb82260ca0dc242f2833c9c5b23fb6d0cc71f00ba4"
+        }
+      ],
+      "alphabet": [39,1072,1073,1074,1075,1076,1077,1078,1079,1081,1082,1083,1084,1085,1086,1087,1088,1089,1090,1091,1092,1093,1094,1095,1096,1099,1100,1101,1102,1103,1105,1110,1118,1169,8217],
+      "case_map": [[39,39],[1025,1105],[1030,1110],[1038,1118],[1040,1072],[1041,1073],[1042,1074],[1043,1075],[1044,1076],[1045,1077],[1046,1078],[1047,1079],[1049,1081],[1050,1082],[1051,1083],[1052,1084],[1053,1085],[1054,1086],[1055,1087],[1056,1088],[1057,1089],[1058,1090],[1059,1091],[1060,1092],[1061,1093],[1062,1094],[1063,1095],[1064,1096],[1067,1099],[1068,1100],[1069,1101],[1070,1102],[1071,1103],[1072,1072],[1073,1073],[1074,1074],[1075,1075],[1076,1076],[1077,1077],[1078,1078],[1079,1079],[1081,1081],[1082,1082],[1083,1083],[1084,1084],[1085,1085],[1086,1086],[1087,1087],[1088,1088],[1089,1089],[1090,1090],[1091,1091],[1092,1092],[1093,1093],[1094,1094],[1095,1095],[1096,1096],[1099,1099],[1100,1100],[1101,1101],[1102,1102],[1103,1103],[1105,1105],[1110,1110],[1118,1118],[1168,1169],[1169,1169],[8217,8217]],
+      "pack_file": "packs/be.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "be/upstream/hyph-be.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 1887,
+        "dropped_patterns": 1411,
+        "exception_count": 0,
+        "alphabet_size": 35,
+        "case_map_size": 68,
+        "trie_nodes": 2093,
+        "trie_edges": 2092,
+        "max_pattern_depth": 12,
+        "max_exception_length": 0,
+        "weight_bytes": 8091,
+        "pack_bytes": 12506,
+        "pack_sha256": "7f3163e114bf38b06d5029855cffb6bd49274298f4292cbbd6a4e9a5e6bb32a4"
+      }
+    },
+    {
+      "language": "bg",
+      "name": "Bulgarian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "21 October 2017",
+      "author": "Anton Zinoviev",
+      "license": "LicenseRef-hyph-bg",
+      "license_file": "bg/LICENSE",
+      "notice": "bg/NOTICE",
+      "sources": [
+        {
+          "file": "bg/upstream/hyph-bg.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-bg.tex",
+          "sha256": "d37886f8cecea60bf829e4dd9dc1107aea8e8ee3eb92425423534bafac5f59b0"
+        },
+        {
+          "file": "bg/upstream/hyph-bg.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-bg.pat.txt",
+          "sha256": "ca3a154c7b5303050bb78e6ac1d4090b2130795db0e6d9665156b1126a4ad402"
+        }
+      ],
+      "alphabet": [1072,1073,1074,1075,1076,1077,1078,1079,1080,1081,1082,1083,1084,1085,1086,1087,1088,1089,1090,1091,1092,1093,1094,1095,1096,1097,1098,1102,1103],
+      "case_map": [[1040,1072],[1041,1073],[1042,1074],[1043,1075],[1044,1076],[1045,1077],[1046,1078],[1047,1079],[1048,1080],[1049,1081],[1050,1082],[1051,1083],[1052,1084],[1053,1085],[1054,1086],[1055,1087],[1056,1088],[1057,1089],[1058,1090],[1059,1091],[1060,1092],[1061,1093],[1062,1094],[1063,1095],[1064,1096],[1065,1097],[1066,1098],[1070,1102],[1071,1103],[1072,1072],[1073,1073],[1074,1074],[1075,1075],[1076,1076],[1077,1077],[1078,1078],[1079,1079],[1080,1080],[1081,1081],[1082,1082],[1083,1083],[1084,1084],[1085,1085],[1086,1086],[1087,1087],[1088,1088],[1089,1089],[1090,1090],[1091,1091],[1092,1092],[1093,1093],[1094,1094],[1095,1095],[1096,1096],[1097,1097],[1098,1098],[1102,1102],[1103,1103]],
+      "pack_file": "packs/bg.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "bg/upstream/hyph-bg.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 6886,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 29,
+        "case_map_size": 58,
+        "trie_nodes": 7163,
+        "trie_edges": 7162,
+        "max_pattern_depth": 10,
+        "max_exception_length": 0,
+        "weight_bytes": 30376,
+        "pack_bytes": 44918,
+        "pack_sha256": "97f2752c9a14914139ba487e9741a52a619704e5d69b325896a77d2ad9fdf51b"
+      }
+    },
+    {
+      "language": "ca",
+      "name": "Catalan",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "1.11 15 July 2003 15:08:12 CET",
+      "author": "Gonçal Badenes, Francina Turon",
+      "license": "LPPL-1.3c",
+      "license_file": "ca/LICENSE",
+      "notice": "ca/NOTICE",
+      "sources": [
+        {
+          "file": "ca/upstream/hyph-ca.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-ca.tex",
+          "sha256": "153b51e2a9f8afdd87a8848f73f4462a902c58d597aa55c66506af65c5596e7a"
+        },
+        {
+          "file": "ca/upstream/hyph-ca.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-ca.pat.txt",
+          "sha256": "2dc1bdf12b59ade48a70a3af4692c79bbc1be4e786ad625164cdf90f0e5e7753"
+        },
+        {
+          "file": "ca/upstream/hyph-ca.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-ca.hyp.txt",
+          "sha256": "e499a2936114dccf2912a9b8f3fdcd13e0935c0c43f068caf9b831f1b783778c"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,224,231,232,233,237,239,242,243,250,252],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[192,224],[199,231],[200,232],[201,233],[205,237],[207,239],[210,242],[211,243],[218,250],[220,252],[224,224],[231,231],[232,232],[233,233],[237,237],[239,239],[242,242],[243,243],[250,250],[252,252],[8490,107]],
+      "pack_file": "packs/ca.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "ca/upstream/hyph-ca.pat.txt",
+      "exception_file": "ca/upstream/hyph-ca.hyp.txt",
+      "pack": {
+        "pattern_count": 869,
+        "dropped_patterns": 0,
+        "exception_count": 26,
+        "alphabet_size": 36,
+        "case_map_size": 73,
+        "trie_nodes": 1081,
+        "trie_edges": 1080,
+        "max_pattern_depth": 10,
+        "max_exception_length": 9,
+        "weight_bytes": 3317,
+        "pack_bytes": 5974,
+        "pack_sha256": "17f8c8742dac210c3a039ae98a9911f06ddda1317ba179a12384ec61ec6342a1"
+      }
+    },
+    {
+      "language": "cs",
+      "name": "Czech",
       "left_min": 2,
       "right_min": 3,
+      "minima": "typesetting",
+      "pattern_version": "v3, 1995",
+      "author": "Pavel Ševeček",
+      "license": "GPL-2.0-or-later",
+      "license_file": "cs/LICENSE",
+      "notice": "cs/NOTICE",
+      "sources": [
+        {
+          "file": "cs/upstream/hyph-cs.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-cs.tex",
+          "sha256": "37b16173109c9c1a34d04c87eeb4ea8206d55e636c380dbcd72e912b4ca5033a"
+        },
+        {
+          "file": "cs/upstream/hyph-cs.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-cs.pat.txt",
+          "sha256": "6d868b0196c049cb834640902068857617e6697748b039941feee4402a3508ac"
+        },
+        {
+          "file": "cs/upstream/hyph-cs.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-cs.hyp.txt",
+          "sha256": "a31b19189676f5d31d1fa75042a43a16eacfa80bc42a9d02c2bda9d37c91e2b7"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,225,233,237,243,250,253,269,271,283,328,345,353,357,367,382],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[193,225],[201,233],[205,237],[211,243],[218,250],[221,253],[225,225],[233,233],[237,237],[243,243],[250,250],[253,253],[268,269],[269,269],[270,271],[271,271],[282,283],[283,283],[327,328],[328,328],[344,345],[345,345],[352,353],[353,353],[356,357],[357,357],[366,367],[367,367],[381,382],[382,382],[8490,107]],
+      "pack_file": "packs/cs.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "cs/upstream/hyph-cs.pat.txt",
+      "exception_file": "cs/upstream/hyph-cs.hyp.txt",
+      "pack": {
+        "pattern_count": 3636,
+        "dropped_patterns": 0,
+        "exception_count": 5,
+        "alphabet_size": 41,
+        "case_map_size": 83,
+        "trie_nodes": 5245,
+        "trie_edges": 5244,
+        "max_pattern_depth": 6,
+        "max_exception_length": 11,
+        "weight_bytes": 16174,
+        "pack_bytes": 27012,
+        "pack_sha256": "dcf384ff1471c6af7015e409abcb4cf6a12f7f5a406ca1ffcca4ab1cbe596917"
+      }
+    },
+    {
+      "language": "cy",
+      "name": "Welsh",
+      "left_min": 2,
+      "right_min": 3,
+      "minima": "typesetting",
+      "pattern_version": "1996",
+      "author": "Yannis Haralambous",
+      "license": "MIT",
+      "license_file": "cy/LICENSE",
+      "notice": "cy/NOTICE",
+      "sources": [
+        {
+          "file": "cy/upstream/hyph-cy.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-cy.tex",
+          "sha256": "22c4d441e790c035bd208c4cccbe9a8254ab81c3da0ca0a8b062f8ed34f3e14c"
+        },
+        {
+          "file": "cy/upstream/hyph-cy.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-cy.pat.txt",
+          "sha256": "ba1025eecf4464bd1709d6e4d19c4744fd79d540509ed1dc8d8e00e4b243786c"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,108,109,110,111,112,114,115,116,117,119,121,225,226,234,235,239,244,246],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[87,119],[89,121],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[119,119],[121,121],[193,225],[194,226],[202,234],[203,235],[207,239],[212,244],[214,246],[225,225],[226,226],[234,234],[235,235],[239,239],[244,244],[246,246]],
+      "pack_file": "packs/cy.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "cy/upstream/hyph-cy.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 6728,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 27,
+        "case_map_size": 54,
+        "trie_nodes": 10601,
+        "trie_edges": 10600,
+        "max_pattern_depth": 10,
+        "max_exception_length": 0,
+        "weight_bytes": 35830,
+        "pack_bytes": 57221,
+        "pack_sha256": "4c6c04c2c9195d2168621292aa910e032900400854fe35976fdeaebf6726c8b4"
+      }
+    },
+    {
+      "language": "da",
+      "name": "Danish",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2011-01-11",
+      "author": "Frank Jensen",
+      "license": "MIT",
+      "license_file": "da/LICENSE",
+      "notice": "da/NOTICE",
+      "sources": [
+        {
+          "file": "da/upstream/hyph-da.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-da.tex",
+          "sha256": "23e0a50f0c20d632be06f973e700323463961eac737bb14f6c3787675a4f5575"
+        },
+        {
+          "file": "da/upstream/hyph-da.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-da.pat.txt",
+          "sha256": "a093ef99375717fe34d261b05d2fdc8e64f8a9f741578c020204374f4c39a20c"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,229,230,248],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[197,229],[198,230],[216,248],[229,229],[230,230],[248,248],[8490,107],[8491,229]],
+      "pack_file": "packs/da.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "da/upstream/hyph-da.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 1144,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 29,
+        "case_map_size": 60,
+        "trie_nodes": 1676,
+        "trie_edges": 1675,
+        "max_pattern_depth": 8,
+        "max_exception_length": 0,
+        "weight_bytes": 4790,
+        "pack_bytes": 8346,
+        "pack_sha256": "1a2d3e5d84c924d3949f7a5b668f8904bc3d309b56499a1f7a0800311cc1b25f"
+      }
+    },
+    {
+      "language": "de-1901",
+      "name": "German, traditional spelling",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2024-02-28",
+      "author": "Deutschsprachige Trennmustermannschaft",
+      "license": "MIT",
+      "license_file": "de-1901/LICENSE",
+      "notice": "de-1901/NOTICE",
+      "sources": [
+        {
+          "file": "de-1901/upstream/hyph-de-1901.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-de-1901.tex",
+          "sha256": "fe3cc8f71d5bce07ca8bbaf7396ece6da004d5cd88a02a448467956cd34b7482"
+        },
+        {
+          "file": "de-1901/upstream/hyph-de-1901.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-de-1901.pat.txt",
+          "sha256": "24a5c91566116120625ccd79beb46deec28f89cf382f08afd1a9b1c871b4a83e"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,223,224,225,226,228,231,232,233,234,235,237,239,241,243,244,246,252],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[192,224],[193,225],[194,226],[196,228],[199,231],[200,232],[201,233],[202,234],[203,235],[205,237],[207,239],[209,241],[211,243],[212,244],[214,246],[220,252],[223,223],[224,224],[225,225],[226,226],[228,228],[231,231],[232,232],[233,233],[234,234],[235,235],[237,237],[239,239],[241,241],[243,243],[244,244],[246,246],[252,252],[7838,223],[8490,107]],
+      "pack_file": "packs/de-1901.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "de-1901/upstream/hyph-de-1901.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 36397,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 43,
+        "case_map_size": 87,
+        "trie_nodes": 57710,
+        "trie_edges": 57709,
+        "max_pattern_depth": 12,
+        "max_exception_length": 0,
+        "weight_bytes": 218258,
+        "pack_bytes": 333957,
+        "pack_sha256": "c48663bdd5e5845b87d03d0ecfcd8ae23874cbf31adc20ec0cd88d08efff2771"
+      }
+    },
+    {
+      "language": "de-1996",
+      "name": "German, reformed spelling",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2024-02-28",
+      "author": "Deutschsprachige Trennmustermannschaft",
+      "license": "MIT",
+      "license_file": "de-1996/LICENSE",
+      "notice": "de-1996/NOTICE",
+      "sources": [
+        {
+          "file": "de-1996/upstream/hyph-de-1996.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-de-1996.tex",
+          "sha256": "374ad1ce3263f8a2791ec070ef9b516c532dae64456f3fb656e617e8ae53a9d3"
+        },
+        {
+          "file": "de-1996/upstream/hyph-de-1996.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-de-1996.pat.txt",
+          "sha256": "0570839683e4843a6210b188e2a586fe06f2b6b73952ec8106a634209d735adb"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,223,224,225,226,228,231,232,233,234,235,237,239,241,243,244,246,252],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[192,224],[193,225],[194,226],[196,228],[199,231],[200,232],[201,233],[202,234],[203,235],[205,237],[207,239],[209,241],[211,243],[212,244],[214,246],[220,252],[223,223],[224,224],[225,225],[226,226],[228,228],[231,231],[232,232],[233,233],[234,234],[235,235],[237,237],[239,239],[241,241],[243,243],[244,244],[246,246],[252,252],[7838,223],[8490,107]],
+      "pack_file": "packs/de-1996.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "de-1996/upstream/hyph-de-1996.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 36709,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 43,
+        "case_map_size": 87,
+        "trie_nodes": 57875,
+        "trie_edges": 57874,
+        "max_pattern_depth": 12,
+        "max_exception_length": 0,
+        "weight_bytes": 219949,
+        "pack_bytes": 335978,
+        "pack_sha256": "9551874a19f4211aa19458c5f685bd1585774c0ea06d88776bb81944e7e3878e"
+      }
+    },
+    {
+      "language": "de-ch-1901",
+      "name": "German, traditional Swiss spelling",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2024-02-28",
+      "author": "Deutschsprachige Trennmustermannschaft",
+      "license": "MIT",
+      "license_file": "de-ch-1901/LICENSE",
+      "notice": "de-ch-1901/NOTICE",
+      "sources": [
+        {
+          "file": "de-ch-1901/upstream/hyph-de-ch-1901.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-de-ch-1901.tex",
+          "sha256": "5a72deec0543bf428d073a40f9abf626baaab5f58b75e620b9504309f1980bf3"
+        },
+        {
+          "file": "de-ch-1901/upstream/hyph-de-ch-1901.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-de-ch-1901.pat.txt",
+          "sha256": "dd77dff72013d0a0b2fe628da94a6ba95b206ea3dd3108e214b5eb401f994bf5"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,223,224,225,226,228,231,232,233,234,235,237,239,241,243,244,246,252],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[192,224],[193,225],[194,226],[196,228],[199,231],[200,232],[201,233],[202,234],[203,235],[205,237],[207,239],[209,241],[211,243],[212,244],[214,246],[220,252],[223,223],[224,224],[225,225],[226,226],[228,228],[231,231],[232,232],[233,233],[234,234],[235,235],[237,237],[239,239],[241,241],[243,243],[244,244],[246,246],[252,252],[7838,223],[8490,107]],
+      "pack_file": "packs/de-ch-1901.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "de-ch-1901/upstream/hyph-de-ch-1901.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 35840,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 43,
+        "case_map_size": 87,
+        "trie_nodes": 56820,
+        "trie_edges": 56819,
+        "max_pattern_depth": 12,
+        "max_exception_length": 0,
+        "weight_bytes": 214703,
+        "pack_bytes": 328625,
+        "pack_sha256": "ce5ab066713b69b7621eac670b0e38e27bc801b49764cbde15fd70c77e83a23f"
+      }
+    },
+    {
+      "language": "el-monoton",
+      "name": "Modern Greek, monotonic spelling",
+      "left_min": 1,
+      "right_min": 1,
+      "minima": "typesetting",
+      "pattern_version": "5.0",
+      "author": "Dimitrios Filippou",
+      "license": "MIT",
+      "license_file": "el-monoton/LICENSE",
+      "notice": "el-monoton/NOTICE",
+      "sources": [
+        {
+          "file": "el-monoton/upstream/hyph-el-monoton.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-el-monoton.tex",
+          "sha256": "a3aa9ecba9c00dd958a2b1d1d3b3aa851701f6d0027ef9cc9d7365e432c5acb0"
+        },
+        {
+          "file": "el-monoton/upstream/hyph-el-monoton.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-el-monoton.pat.txt",
+          "sha256": "ae58ac05e9c88dcfa6a2ebecb2fd6aebb08c3f36c4bf3c4e96984c0a2a71ad2e"
+        }
+      ],
+      "alphabet": [39,700,912,940,941,942,943,944,945,946,947,948,949,950,951,952,953,954,955,956,957,958,959,960,961,962,963,964,965,966,967,968,969,970,971,972,973,974,1010,8049,8051,8053,8055,8057,8059,8061,8125,8127,8217],
+      "case_map": [[39,39],[700,700],[902,940],[904,941],[905,942],[906,943],[908,972],[910,973],[911,974],[912,912],[913,945],[914,946],[915,947],[916,948],[917,949],[918,950],[919,951],[920,952],[921,953],[922,954],[923,955],[924,956],[925,957],[926,958],[927,959],[928,960],[929,961],[931,963],[932,964],[933,965],[934,966],[935,967],[936,968],[937,969],[938,970],[939,971],[940,940],[941,941],[942,942],[943,943],[944,944],[945,945],[946,946],[947,947],[948,948],[949,949],[950,950],[951,951],[952,952],[953,953],[954,954],[955,955],[956,956],[957,957],[958,958],[959,959],[960,960],[961,961],[962,962],[963,963],[964,964],[965,965],[966,966],[967,967],[968,968],[969,969],[970,970],[971,971],[972,972],[973,973],[974,974],[1010,1010],[1012,952],[1017,1010],[8049,8049],[8051,8051],[8053,8053],[8055,8055],[8057,8057],[8059,8059],[8061,8061],[8123,8049],[8125,8125],[8127,8127],[8137,8051],[8139,8053],[8155,8055],[8171,8059],[8185,8057],[8187,8061],[8217,8217],[8486,969]],
+      "pack_file": "packs/el-monoton.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "el-monoton/upstream/hyph-el-monoton.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 573,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 49,
+        "case_map_size": 92,
+        "trie_nodes": 646,
+        "trie_edges": 645,
+        "max_pattern_depth": 4,
+        "max_exception_length": 0,
+        "weight_bytes": 1829,
+        "pack_bytes": 3423,
+        "pack_sha256": "4ced89dd6ad3e7caa397028e8ab56dcd55448972047cfa136733f32edac77c54"
+      }
+    },
+    {
+      "language": "el-polyton",
+      "name": "Modern Greek, polytonic spelling",
+      "left_min": 1,
+      "right_min": 1,
+      "minima": "typesetting",
+      "pattern_version": "5.0",
+      "author": "Dimitrios Filippou",
+      "license": "MIT",
+      "license_file": "el-polyton/LICENSE",
+      "notice": "el-polyton/NOTICE",
+      "sources": [
+        {
+          "file": "el-polyton/upstream/hyph-el-polyton.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-el-polyton.tex",
+          "sha256": "b5eae46414200e027b24aa5ff97c63b17567d772c2beac003cfeaa3bd1eddb4b"
+        },
+        {
+          "file": "el-polyton/upstream/hyph-el-polyton.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-el-polyton.pat.txt",
+          "sha256": "ee93362de2e568ec0254dad0595aa79804d1c26815976cace38522f5afac3ff6"
+        }
+      ],
+      "alphabet": [39,700,912,940,941,942,943,944,945,946,947,948,949,950,951,952,953,954,955,956,957,958,959,960,961,962,963,964,965,966,967,968,969,970,971,972,973,974,1010,7936,7937,7938,7939,7940,7941,7942,7943,7952,7953,7954,7955,7956,7957,7968,7969,7970,7971,7972,7973,7974,7975,7984,7985,7986,7987,7988,7989,7990,7991,8000,8001,8002,8003,8004,8005,8016,8017,8018,8019,8020,8021,8022,8023,8032,8033,8034,8035,8036,8037,8038,8039,8048,8049,8050,8051,8052,8053,8054,8055,8056,8057,8058,8059,8060,8061,8064,8065,8066,8067,8068,8069,8070,8071,8080,8081,8082,8083,8084,8085,8086,8087,8096,8097,8098,8099,8100,8101,8102,8103,8114,8115,8116,8118,8119,8125,8127,8130,8131,8132,8134,8135,8146,8147,8150,8151,8162,8163,8164,8165,8166,8167,8178,8179,8180,8182,8183,8217],
+      "case_map": [[39,39],[700,700],[902,940],[904,941],[905,942],[906,943],[908,972],[910,973],[911,974],[912,912],[913,945],[914,946],[915,947],[916,948],[917,949],[918,950],[919,951],[920,952],[921,953],[922,954],[923,955],[924,956],[925,957],[926,958],[927,959],[928,960],[929,961],[931,963],[932,964],[933,965],[934,966],[935,967],[936,968],[937,969],[938,970],[939,971],[940,940],[941,941],[942,942],[943,943],[944,944],[945,945],[946,946],[947,947],[948,948],[949,949],[950,950],[951,951],[952,952],[953,953],[954,954],[955,955],[956,956],[957,957],[958,958],[959,959],[960,960],[961,961],[962,962],[963,963],[964,964],[965,965],[966,966],[967,967],[968,968],[969,969],[970,970],[971,971],[972,972],[973,973],[974,974],[1010,1010],[1012,952],[1017,1010],[7936,7936],[7937,7937],[7938,7938],[7939,7939],[7940,7940],[7941,7941],[7942,7942],[7943,7943],[7944,7936],[7945,7937],[7946,7938],[7947,7939],[7948,7940],[7949,7941],[7950,7942],[7951,7943],[7952,7952],[7953,7953],[7954,7954],[7955,7955],[7956,7956],[7957,7957],[7960,7952],[7961,7953],[7962,7954],[7963,7955],[7964,7956],[7965,7957],[7968,7968],[7969,7969],[7970,7970],[7971,7971],[7972,7972],[7973,7973],[7974,7974],[7975,7975],[7976,7968],[7977,7969],[7978,7970],[7979,7971],[7980,7972],[7981,7973],[7982,7974],[7983,7975],[7984,7984],[7985,7985],[7986,7986],[7987,7987],[7988,7988],[7989,7989],[7990,7990],[7991,7991],[7992,7984],[7993,7985],[7994,7986],[7995,7987],[7996,7988],[7997,7989],[7998,7990],[7999,7991],[8000,8000],[8001,8001],[8002,8002],[8003,8003],[8004,8004],[8005,8005],[8008,8000],[8009,8001],[8010,8002],[8011,8003],[8012,8004],[8013,8005],[8016,8016],[8017,8017],[8018,8018],[8019,8019],[8020,8020],[8021,8021],[8022,8022],[8023,8023],[8025,8017],[8027,8019],[8029,8021],[8031,8023],[8032,8032],[8033,8033],[8034,8034],[8035,8035],[8036,8036],[8037,8037],[8038,8038],[8039,8039],[8040,8032],[8041,8033],[8042,8034],[8043,8035],[8044,8036],[8045,8037],[8046,8038],[8047,8039],[8048,8048],[8049,8049],[8050,8050],[8051,8051],[8052,8052],[8053,8053],[8054,8054],[8055,8055],[8056,8056],[8057,8057],[8058,8058],[8059,8059],[8060,8060],[8061,8061],[8064,8064],[8065,8065],[8066,8066],[8067,8067],[8068,8068],[8069,8069],[8070,8070],[8071,8071],[8072,8064],[8073,8065],[8074,8066],[8075,8067],[8076,8068],[8077,8069],[8078,8070],[8079,8071],[8080,8080],[8081,8081],[8082,8082],[8083,8083],[8084,8084],[8085,8085],[8086,8086],[8087,8087],[8088,8080],[8089,8081],[8090,8082],[8091,8083],[8092,8084],[8093,8085],[8094,8086],[8095,8087],[8096,8096],[8097,8097],[8098,8098],[8099,8099],[8100,8100],[8101,8101],[8102,8102],[8103,8103],[8104,8096],[8105,8097],[8106,8098],[8107,8099],[8108,8100],[8109,8101],[8110,8102],[8111,8103],[8114,8114],[8115,8115],[8116,8116],[8118,8118],[8119,8119],[8122,8048],[8123,8049],[8124,8115],[8125,8125],[8127,8127],[8130,8130],[8131,8131],[8132,8132],[8134,8134],[8135,8135],[8136,8050],[8137,8051],[8138,8052],[8139,8053],[8140,8131],[8146,8146],[8147,8147],[8150,8150],[8151,8151],[8154,8054],[8155,8055],[8162,8162],[8163,8163],[8164,8164],[8165,8165],[8166,8166],[8167,8167],[8170,8058],[8171,8059],[8172,8165],[8178,8178],[8179,8179],[8180,8180],[8182,8182],[8183,8183],[8184,8056],[8185,8057],[8186,8060],[8187,8061],[8188,8179],[8217,8217],[8486,969]],
+      "pack_file": "packs/el-polyton.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "el-polyton/upstream/hyph-el-polyton.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 1208,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 157,
+        "case_map_size": 283,
+        "trie_nodes": 2097,
+        "trie_edges": 2096,
+        "max_pattern_depth": 11,
+        "max_exception_length": 0,
+        "weight_bytes": 5494,
+        "pack_bytes": 10609,
+        "pack_sha256": "6607cd266507bc6b4eaa2550e478f381f6667839901e7ebfc3d67de90edfd25e"
+      }
+    },
+    {
+      "language": "en-gb",
+      "name": "English, British spelling",
+      "left_min": 2,
+      "right_min": 3,
+      "minima": "typesetting",
+      "pattern_version": null,
+      "author": "Dominik Wujastyk, Graham Toal",
+      "license": "MIT",
+      "license_file": "en-gb/LICENSE",
+      "notice": "en-gb/NOTICE",
+      "sources": [
+        {
+          "file": "en-gb/upstream/hyph-en-gb.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-en-gb.tex",
+          "sha256": "e95bb4ab350f620c41c231c4785d7bdb4f91949d3e631b30e08b3ead3c340a52"
+        },
+        {
+          "file": "en-gb/upstream/hyph-en-gb.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-en-gb.pat.txt",
+          "sha256": "651b89b4a0d4051995db8586e81ab109a4c7395d7706c06483893ebab5af013b"
+        },
+        {
+          "file": "en-gb/upstream/hyph-en-gb.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-en-gb.hyp.txt",
+          "sha256": "947b7b8e76f6a0d8ebe296178ff92ad624e4912ffbaaf59b26f81a395124e366"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[8490,107]],
+      "pack_file": "packs/en-gb.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "en-gb/upstream/hyph-en-gb.pat.txt",
+      "exception_file": "en-gb/upstream/hyph-en-gb.hyp.txt",
+      "pack": {
+        "pattern_count": 8527,
+        "dropped_patterns": 0,
+        "exception_count": 8,
+        "alphabet_size": 26,
+        "case_map_size": 53,
+        "trie_nodes": 13866,
+        "trie_edges": 13865,
+        "max_pattern_depth": 8,
+        "max_exception_length": 12,
+        "weight_bytes": 45563,
+        "pack_bytes": 73596,
+        "pack_sha256": "c879e57ab1f1860f36e5a7bd22cce1535c2d25b23cb8d7e262e3a586d7a0f921"
+      }
+    },
+    {
+      "language": "en-us",
+      "name": "English, American spelling",
+      "left_min": 2,
+      "right_min": 3,
+      "minima": "typesetting",
       "pattern_version": "2005-05-30",
       "author": "Gerard D.C. Kuiken",
-      "license": "LicenseRef-Kuiken-notice",
-      "notice": "en-us/PROVENANCE.md",
+      "license": "LicenseRef-hyph-en-us",
+      "license_file": "en-us/LICENSE",
+      "notice": "en-us/NOTICE",
       "sources": [
         {
           "file": "en-us/upstream/hyph-en-us.tex",
@@ -38,567 +1131,2361 @@
           "sha256": "5e785c27e151f878c312991d937b5582615b77737ab30bac413d5967d6aa21da"
         }
       ],
-      "alphabet": [
-        97,
-        98,
-        99,
-        100,
-        101,
-        102,
-        103,
-        104,
-        105,
-        106,
-        107,
-        108,
-        109,
-        110,
-        111,
-        112,
-        113,
-        114,
-        115,
-        116,
-        117,
-        118,
-        119,
-        120,
-        121,
-        122
-      ],
-      "case_map": [
-        [
-          65,
-          97
-        ],
-        [
-          66,
-          98
-        ],
-        [
-          67,
-          99
-        ],
-        [
-          68,
-          100
-        ],
-        [
-          69,
-          101
-        ],
-        [
-          70,
-          102
-        ],
-        [
-          71,
-          103
-        ],
-        [
-          72,
-          104
-        ],
-        [
-          73,
-          105
-        ],
-        [
-          74,
-          106
-        ],
-        [
-          75,
-          107
-        ],
-        [
-          76,
-          108
-        ],
-        [
-          77,
-          109
-        ],
-        [
-          78,
-          110
-        ],
-        [
-          79,
-          111
-        ],
-        [
-          80,
-          112
-        ],
-        [
-          81,
-          113
-        ],
-        [
-          82,
-          114
-        ],
-        [
-          83,
-          115
-        ],
-        [
-          84,
-          116
-        ],
-        [
-          85,
-          117
-        ],
-        [
-          86,
-          118
-        ],
-        [
-          87,
-          119
-        ],
-        [
-          88,
-          120
-        ],
-        [
-          89,
-          121
-        ],
-        [
-          90,
-          122
-        ],
-        [
-          97,
-          97
-        ],
-        [
-          98,
-          98
-        ],
-        [
-          99,
-          99
-        ],
-        [
-          100,
-          100
-        ],
-        [
-          101,
-          101
-        ],
-        [
-          102,
-          102
-        ],
-        [
-          103,
-          103
-        ],
-        [
-          104,
-          104
-        ],
-        [
-          105,
-          105
-        ],
-        [
-          106,
-          106
-        ],
-        [
-          107,
-          107
-        ],
-        [
-          108,
-          108
-        ],
-        [
-          109,
-          109
-        ],
-        [
-          110,
-          110
-        ],
-        [
-          111,
-          111
-        ],
-        [
-          112,
-          112
-        ],
-        [
-          113,
-          113
-        ],
-        [
-          114,
-          114
-        ],
-        [
-          115,
-          115
-        ],
-        [
-          116,
-          116
-        ],
-        [
-          117,
-          117
-        ],
-        [
-          118,
-          118
-        ],
-        [
-          119,
-          119
-        ],
-        [
-          120,
-          120
-        ],
-        [
-          121,
-          121
-        ],
-        [
-          122,
-          122
-        ]
-      ],
-      "generated_file": "en-us/generated.inc",
-      "generated": {
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[8490,107]],
+      "pack_file": "packs/en-us.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "en-us/upstream/hyph-en-us.pat.txt",
+      "exception_file": "en-us/upstream/hyph-en-us.hyp.txt",
+      "pack": {
         "pattern_count": 4938,
+        "dropped_patterns": 0,
         "exception_count": 14,
         "alphabet_size": 26,
-        "case_map_size": 52,
+        "case_map_size": 53,
         "trie_nodes": 8399,
         "trie_edges": 8398,
         "max_pattern_depth": 9,
         "max_exception_length": 13,
         "weight_bytes": 25798,
-        "generated_sha256": "cf49966638c5fc8ada4d283822a1e19b7de0c2c4cf5b0639e04c811d530d4d80"
-      },
-      "license_text": "Copyright (C) 1990, 2004, 2005 Gerard D.C. Kuiken\n\nCopying and distribution of this file, with or without modification,\nare permitted in any medium without royalty provided the copyright\nnotice and this notice are preserved.",
-      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
-      "pattern_file": "en-us/upstream/hyph-en-us.pat.txt",
-      "exception_file": "en-us/upstream/hyph-en-us.hyp.txt"
+        "pack_bytes": 42987,
+        "pack_sha256": "4fc2cf254a9c8c445340db008fce52df6357531104e77ad222e8f5df0b697be5"
+      }
     },
     {
-      "language": "da",
-      "aliases": [
-        "da"
-      ],
+      "language": "eo",
+      "name": "Esperanto",
       "left_min": 2,
       "right_min": 2,
-      "pattern_version": "2011-01-11",
-      "author": "Frank Jensen",
-      "license": "MIT",
-      "notice": "da/PROVENANCE.md",
+      "minima": "typesetting",
+      "pattern_version": "1.0 1999-08-10",
+      "author": "Sergei B. Pokrovsky",
+      "license": "LPPL-1.3c",
+      "license_file": "eo/LICENSE",
+      "notice": "eo/NOTICE",
       "sources": [
         {
-          "file": "da/upstream/hyph-da.tex",
-          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-da.tex",
-          "sha256": "23e0a50f0c20d632be06f973e700323463961eac737bb14f6c3787675a4f5575"
+          "file": "eo/upstream/hyph-eo.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-eo.tex",
+          "sha256": "6892e3758fd35a1cb509556bb06fcb008eda3e975a867ee87eb828f204460d18"
         },
         {
-          "file": "da/upstream/hyph-da.pat.txt",
-          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-da.pat.txt",
-          "sha256": "a093ef99375717fe34d261b05d2fdc8e64f8a9f741578c020204374f4c39a20c"
+          "file": "eo/upstream/hyph-eo.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-eo.pat.txt",
+          "sha256": "aecb4cf4ac1676c31f90a1329afca7f194f73ae418ec4740b7bb418c1c5375da"
         }
       ],
-      "alphabet": [
-        97,
-        98,
-        99,
-        100,
-        101,
-        102,
-        103,
-        104,
-        105,
-        106,
-        107,
-        108,
-        109,
-        110,
-        111,
-        112,
-        113,
-        114,
-        115,
-        116,
-        117,
-        118,
-        119,
-        120,
-        121,
-        122,
-        229,
-        230,
-        248
-      ],
-      "case_map": [
-        [
-          65,
-          97
-        ],
-        [
-          66,
-          98
-        ],
-        [
-          67,
-          99
-        ],
-        [
-          68,
-          100
-        ],
-        [
-          69,
-          101
-        ],
-        [
-          70,
-          102
-        ],
-        [
-          71,
-          103
-        ],
-        [
-          72,
-          104
-        ],
-        [
-          73,
-          105
-        ],
-        [
-          74,
-          106
-        ],
-        [
-          75,
-          107
-        ],
-        [
-          76,
-          108
-        ],
-        [
-          77,
-          109
-        ],
-        [
-          78,
-          110
-        ],
-        [
-          79,
-          111
-        ],
-        [
-          80,
-          112
-        ],
-        [
-          81,
-          113
-        ],
-        [
-          82,
-          114
-        ],
-        [
-          83,
-          115
-        ],
-        [
-          84,
-          116
-        ],
-        [
-          85,
-          117
-        ],
-        [
-          86,
-          118
-        ],
-        [
-          87,
-          119
-        ],
-        [
-          88,
-          120
-        ],
-        [
-          89,
-          121
-        ],
-        [
-          90,
-          122
-        ],
-        [
-          97,
-          97
-        ],
-        [
-          98,
-          98
-        ],
-        [
-          99,
-          99
-        ],
-        [
-          100,
-          100
-        ],
-        [
-          101,
-          101
-        ],
-        [
-          102,
-          102
-        ],
-        [
-          103,
-          103
-        ],
-        [
-          104,
-          104
-        ],
-        [
-          105,
-          105
-        ],
-        [
-          106,
-          106
-        ],
-        [
-          107,
-          107
-        ],
-        [
-          108,
-          108
-        ],
-        [
-          109,
-          109
-        ],
-        [
-          110,
-          110
-        ],
-        [
-          111,
-          111
-        ],
-        [
-          112,
-          112
-        ],
-        [
-          113,
-          113
-        ],
-        [
-          114,
-          114
-        ],
-        [
-          115,
-          115
-        ],
-        [
-          116,
-          116
-        ],
-        [
-          117,
-          117
-        ],
-        [
-          118,
-          118
-        ],
-        [
-          119,
-          119
-        ],
-        [
-          120,
-          120
-        ],
-        [
-          121,
-          121
-        ],
-        [
-          122,
-          122
-        ],
-        [
-          197,
-          229
-        ],
-        [
-          198,
-          230
-        ],
-        [
-          216,
-          248
-        ],
-        [
-          229,
-          229
-        ],
-        [
-          230,
-          230
-        ],
-        [
-          248,
-          248
-        ]
-      ],
-      "generated_file": "da/generated.inc",
-      "generated": {
-        "pattern_count": 1144,
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,114,115,116,117,118,122,265,285,293,309,349,365],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[86,118],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[118,118],[122,122],[264,265],[265,265],[284,285],[285,285],[292,293],[293,293],[308,309],[309,309],[348,349],[349,349],[364,365],[365,365],[8490,107]],
+      "pack_file": "packs/eo.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "eo/upstream/hyph-eo.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 2203,
+        "dropped_patterns": 0,
         "exception_count": 0,
-        "alphabet_size": 29,
-        "case_map_size": 58,
-        "trie_nodes": 1676,
-        "trie_edges": 1675,
+        "alphabet_size": 28,
+        "case_map_size": 57,
+        "trie_nodes": 5371,
+        "trie_edges": 5370,
+        "max_pattern_depth": 11,
+        "max_exception_length": 0,
+        "weight_bytes": 13635,
+        "pack_bytes": 24582,
+        "pack_sha256": "6267d9207d6095b73fd38e35632ecf4863b88bbfe4e2d59cab2547898b41555f"
+      }
+    },
+    {
+      "language": "es",
+      "name": "Spanish",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "5.0 2019-09-24",
+      "author": "Javier Bezos",
+      "license": "MIT",
+      "license_file": "es/LICENSE",
+      "notice": "es/NOTICE",
+      "sources": [
+        {
+          "file": "es/upstream/hyph-es.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-es.tex",
+          "sha256": "6a2e5f39a991a23d1cd8a23dbd0f6fe96a9f07561a6695f4f3320f47030e236c"
+        },
+        {
+          "file": "es/upstream/hyph-es.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-es.pat.txt",
+          "sha256": "7ae8fa8d6a61ea4111c4a0412d019b62e7c07a62673121d0b711c5bc08d8e00c"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,225,233,237,241,243,250],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[193,225],[201,233],[205,237],[209,241],[211,243],[218,250],[225,225],[233,233],[237,237],[241,241],[243,243],[250,250],[8490,107]],
+      "pack_file": "packs/es.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "es/upstream/hyph-es.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 4694,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 32,
+        "case_map_size": 65,
+        "trie_nodes": 7401,
+        "trie_edges": 7400,
+        "max_pattern_depth": 13,
+        "max_exception_length": 0,
+        "weight_bytes": 30101,
+        "pack_bytes": 45120,
+        "pack_sha256": "cebc86c903c5313cc9156add1d6ed043066e90b6ad2490eb87b8866df8aedcd6"
+      }
+    },
+    {
+      "language": "et",
+      "name": "Estonian",
+      "left_min": 2,
+      "right_min": 3,
+      "minima": "typesetting",
+      "pattern_version": null,
+      "author": "Enn Saar",
+      "license": "MIT",
+      "license_file": "et/LICENSE",
+      "notice": "et/NOTICE",
+      "sources": [
+        {
+          "file": "et/upstream/hyph-et.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-et.tex",
+          "sha256": "617abc528446e33c1690a3d13ae7629292d2f00557b1b4ec96cb2a1d790ac090"
+        },
+        {
+          "file": "et/upstream/hyph-et.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-et.pat.txt",
+          "sha256": "e04675ba1851dca1cdaab9fe5cb8dea2f7b04dfc9bf89820fc6bc9ef7eb7fd16"
+        }
+      ],
+      "alphabet": [97,98,100,101,102,103,104,105,106,107,108,109,110,111,112,114,115,116,117,118,122,228,245,246,252,353,382],
+      "case_map": [[65,97],[66,98],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[86,118],[90,122],[97,97],[98,98],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[118,118],[122,122],[196,228],[213,245],[214,246],[220,252],[228,228],[245,245],[246,246],[252,252],[352,353],[353,353],[381,382],[382,382],[8490,107]],
+      "pack_file": "packs/et.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "et/upstream/hyph-et.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 3691,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 27,
+        "case_map_size": 55,
+        "trie_nodes": 6198,
+        "trie_edges": 6197,
         "max_pattern_depth": 8,
         "max_exception_length": 0,
-        "weight_bytes": 4790,
-        "generated_sha256": "5a437cc6db18fff1e976162b4392c316b6c7fdb10613e49b5d0f2a6159efa26f"
-      },
-      "license_text": "Copyright (C) 1994 Frank Jensen\n\nPermission is hereby granted, free of charge, to any person\nobtaining a copy of this software and associated documentation\nfiles (the \"Software\"), to deal in the Software without\nrestriction, including without limitation the rights to use,\ncopy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the\nSoftware is furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice shall be\nincluded in all copies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES\nOF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND\nNONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT\nHOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,\nWHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING\nFROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR\nOTHER DEALINGS IN THE SOFTWARE.",
+        "weight_bytes": 18461,
+        "pack_bytes": 31049,
+        "pack_sha256": "2ff53838443aa6e4be043c24c487f366abfae84d948f876720bf028ae677e145"
+      }
+    },
+    {
+      "language": "eu",
+      "name": "Basque",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "June 2008",
+      "author": "Juan M. Aguirregabiria",
+      "license": "LicenseRef-hyph-eu",
+      "license_file": "eu/LICENSE",
+      "notice": "eu/NOTICE",
+      "sources": [
+        {
+          "file": "eu/upstream/hyph-eu.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-eu.tex",
+          "sha256": "e080a1e42ac443d8451df46d9d6628e64e8317aa53d826f99099652aaba613d0"
+        },
+        {
+          "file": "eu/upstream/hyph-eu.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-eu.pat.txt",
+          "sha256": "bbb0b2619153956a8e15c9e6941e20d7f6d736499c4161f016172a6d2985cc4d"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,241],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[209,241],[241,241],[8490,107]],
+      "pack_file": "packs/eu.hyph",
       "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
-      "pattern_file": "da/upstream/hyph-da.pat.txt",
-      "exception_file": null
+      "pattern_file": "eu/upstream/hyph-eu.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 192,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 26,
+        "case_map_size": 53,
+        "trie_nodes": 232,
+        "trie_edges": 231,
+        "max_pattern_depth": 4,
+        "max_exception_length": 0,
+        "weight_bytes": 665,
+        "pack_bytes": 1331,
+        "pack_sha256": "96427a7480b71688acc5d86a6f9b9b4562aa29cb6e17b9e3ddb8b79751f6ae87"
+      }
+    },
+    {
+      "language": "fi",
+      "name": "Finnish",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2.2",
+      "author": "Kauko Saarinen",
+      "license": "LicenseRef-hyph-fi",
+      "license_file": "fi/LICENSE",
+      "notice": "fi/NOTICE",
+      "sources": [
+        {
+          "file": "fi/upstream/hyph-fi.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-fi.tex",
+          "sha256": "cf68be5eb003d299f85f2b7185f31d8ff5799c19dfad3f0300eaf9843e9cc8d3"
+        },
+        {
+          "file": "fi/upstream/hyph-fi.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-fi.pat.txt",
+          "sha256": "ccabb0b3f403eca9999c0cd73b75d16b0220f2052d8f6aad2f98b5f1854dc027"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,121,228,246],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[89,121],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[121,121],[196,228],[214,246],[228,228],[246,246],[8490,107]],
+      "pack_file": "packs/fi.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "fi/upstream/hyph-fi.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 286,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 25,
+        "case_map_size": 51,
+        "trie_nodes": 428,
+        "trie_edges": 427,
+        "max_pattern_depth": 7,
+        "max_exception_length": 0,
+        "weight_bytes": 1082,
+        "pack_bytes": 2135,
+        "pack_sha256": "d8ee863946532fb3148387dc9a2cd3fd67767eaec752a30236e9a214b7c4c0e6"
+      }
+    },
+    {
+      "language": "fi-x-school",
+      "name": "Finnish, school hyphenation",
+      "left_min": 1,
+      "right_min": 1,
+      "minima": "generation",
+      "pattern_version": "1.0 2021-03-21",
+      "author": "Teemu Likonen, Arthur Rosendahl",
+      "license": "MIT",
+      "license_file": "fi-x-school/LICENSE",
+      "notice": "fi-x-school/NOTICE",
+      "sources": [
+        {
+          "file": "fi-x-school/upstream/hyph-fi-x-school.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-fi-x-school.tex",
+          "sha256": "264a2ba2ab5237246f0bd902c7b3f111b03662ddd55c4dab03a9897e47e5491c"
+        },
+        {
+          "file": "fi-x-school/upstream/hyph-fi-x-school.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-fi-x-school.pat.txt",
+          "sha256": "2316cafa761a8a8888789164219ce645eaa0fd0893d6d4ee4c3180c018deb1f1"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,228,246,353,382],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[196,228],[214,246],[228,228],[246,246],[352,353],[353,353],[381,382],[382,382],[8490,107]],
+      "pack_file": "packs/fi-x-school.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "fi-x-school/upstream/hyph-fi-x-school.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 315,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 30,
+        "case_map_size": 61,
+        "trie_nodes": 390,
+        "trie_edges": 389,
+        "max_pattern_depth": 4,
+        "max_exception_length": 0,
+        "weight_bytes": 1048,
+        "pack_bytes": 2044,
+        "pack_sha256": "f048af8919481bdc5a6df0ba2cc1c9556d0a2da371bdf2df97144ae41e6cb7af"
+      }
+    },
+    {
+      "language": "fr",
+      "name": "French",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "V2.13 2016/05/12",
+      "author": "Daniel Flipo, Bernard Gaulle, Arthur Reutenauer",
+      "license": "MIT",
+      "license_file": "fr/LICENSE",
+      "notice": "fr/NOTICE",
+      "sources": [
+        {
+          "file": "fr/upstream/hyph-fr.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-fr.tex",
+          "sha256": "526cad6fe8f52fcd3caa3fcaf667cb1740cfc14bca198680e00dc343a84594de"
+        },
+        {
+          "file": "fr/upstream/hyph-fr.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-fr.pat.txt",
+          "sha256": "fd40a89e9e8eb0784a0919e50378814843e44afa41c5beaf0a85f6562820f6c2"
+        }
+      ],
+      "alphabet": [39,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,224,226,231,232,233,234,238,239,244,251,339,8217],
+      "case_map": [[39,39],[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[192,224],[194,226],[199,231],[200,232],[201,233],[202,234],[206,238],[207,239],[212,244],[219,251],[224,224],[226,226],[231,231],[232,232],[233,233],[234,234],[238,238],[239,239],[244,244],[251,251],[338,339],[339,339],[8217,8217],[8490,107]],
+      "pack_file": "packs/fr.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "fr/upstream/hyph-fr.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 1216,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 39,
+        "case_map_size": 77,
+        "trie_nodes": 3225,
+        "trie_edges": 3224,
+        "max_pattern_depth": 14,
+        "max_exception_length": 0,
+        "weight_bytes": 7462,
+        "pack_bytes": 14162,
+        "pack_sha256": "55d0d433284472741694a030d66d3e517f001b907f408aca88579e8d056a392f"
+      }
+    },
+    {
+      "language": "fur",
+      "name": "Friulan",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "1.1 2012/04/10",
+      "author": "Claudio Beccari",
+      "license": "MIT",
+      "license_file": "fur/LICENSE",
+      "notice": "fur/NOTICE",
+      "sources": [
+        {
+          "file": "fur/upstream/hyph-fur.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-fur.tex",
+          "sha256": "1987a744179d443677258f9ac0ef941fd2673e235aa576c20da64e352c95f6aa"
+        },
+        {
+          "file": "fur/upstream/hyph-fur.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-fur.pat.txt",
+          "sha256": "e51b6e51c29233b79b2ecc0493fe2b99177ef98e99b925d9603841fb30942478"
+        }
+      ],
+      "alphabet": [39,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,231,8217],
+      "case_map": [[39,39],[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[199,231],[231,231],[8217,8217],[8490,107]],
+      "pack_file": "packs/fur.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "fur/upstream/hyph-fur.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 446,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 29,
+        "case_map_size": 57,
+        "trie_nodes": 560,
+        "trie_edges": 559,
+        "max_pattern_depth": 8,
+        "max_exception_length": 0,
+        "weight_bytes": 1583,
+        "pack_bytes": 2904,
+        "pack_sha256": "7b620fec8c6dad4d66cb5db5cbd3ec4a09d0cf495611832dfa22de0bdb3a1d5e"
+      }
+    },
+    {
+      "language": "ga",
+      "name": "Irish",
+      "left_min": 2,
+      "right_min": 3,
+      "minima": "typesetting",
+      "pattern_version": "1.0 (2004-01-23:15:46:12 CST)",
+      "author": "Kevin P. Scannell",
+      "license": "MIT",
+      "license_file": "ga/LICENSE",
+      "notice": "ga/NOTICE",
+      "sources": [
+        {
+          "file": "ga/upstream/hyph-ga.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-ga.tex",
+          "sha256": "7856cb341fd978b910c3807aa6918b39791e2f507d803253daccb5c71bbc02c6"
+        },
+        {
+          "file": "ga/upstream/hyph-ga.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-ga.pat.txt",
+          "sha256": "207d76d5666607cf1ec73b736cc821f8502fc0eeae822e5c460ed5615cb7202b"
+        },
+        {
+          "file": "ga/upstream/hyph-ga.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-ga.hyp.txt",
+          "sha256": "80e8b010b6615bb43f8759d4339de69e556e249ed606f86c89781324f4ea89ac"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,108,109,110,111,112,114,115,116,117,118,119,120,121,122,225,233,237,243,250],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[193,225],[201,233],[205,237],[211,243],[218,250],[225,225],[233,233],[237,237],[243,243],[250,250]],
+      "pack_file": "packs/ga.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "ga/upstream/hyph-ga.pat.txt",
+      "exception_file": "ga/upstream/hyph-ga.hyp.txt",
+      "pack": {
+        "pattern_count": 6033,
+        "dropped_patterns": 0,
+        "exception_count": 46,
+        "alphabet_size": 28,
+        "case_map_size": 56,
+        "trie_nodes": 10264,
+        "trie_edges": 10263,
+        "max_pattern_depth": 9,
+        "max_exception_length": 10,
+        "weight_bytes": 33057,
+        "pack_bytes": 54203,
+        "pack_sha256": "c9a6a91ecb3c70fbebeadcc499b9a26c08c55d1b694bab1646af11148c9c3ba9"
+      }
+    },
+    {
+      "language": "gl",
+      "name": "Galician",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2.4 2010/04/23",
+      "author": "Javier A. Múgica",
+      "license": "Unlicense",
+      "license_file": "gl/LICENSE",
+      "notice": "gl/NOTICE",
+      "sources": [
+        {
+          "file": "gl/upstream/hyph-gl.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-gl.tex",
+          "sha256": "a7dbf7fd11c646921a40be561fb1ba362cd79ce93d0099dec9f86676abb5273a"
+        },
+        {
+          "file": "gl/upstream/hyph-gl.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-gl.pat.txt",
+          "sha256": "78185ecaff922fc2fb7c8acc164ed5a303119eb280d4af48745fd7513a628522"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,107,108,109,110,111,112,113,114,115,116,117,118,120,121,122,225,233,237,239,241,243,250],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[120,120],[121,121],[122,122],[193,225],[201,233],[205,237],[207,239],[209,241],[211,243],[218,250],[225,225],[233,233],[237,237],[239,239],[241,241],[243,243],[250,250],[8490,107]],
+      "pack_file": "packs/gl.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "gl/upstream/hyph-gl.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 2321,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 31,
+        "case_map_size": 63,
+        "trie_nodes": 4359,
+        "trie_edges": 4358,
+        "max_pattern_depth": 14,
+        "max_exception_length": 0,
+        "weight_bytes": 15714,
+        "pack_bytes": 24650,
+        "pack_sha256": "24f66a4520ddc77a172a52b783f7ecdfdfaaabe205f9e5c2d304d2e68e7367e1"
+      }
+    },
+    {
+      "language": "grc",
+      "name": "Ancient Greek",
+      "left_min": 1,
+      "right_min": 1,
+      "minima": "typesetting",
+      "pattern_version": "2016-05-12",
+      "author": "Dimitrios Filippou",
+      "license": "MIT",
+      "license_file": "grc/LICENSE",
+      "notice": "grc/NOTICE",
+      "sources": [
+        {
+          "file": "grc/upstream/hyph-grc.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-grc.tex",
+          "sha256": "38870c0292b1937517dd1709c5af5b1200f7a15a25469f5389a1783579abaf6a"
+        },
+        {
+          "file": "grc/upstream/hyph-grc.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-grc.pat.txt",
+          "sha256": "04b0e89603df4e8efdf5097a8f3f14a5f52c629abe8846db8c7e7b5558c9f62f"
+        }
+      ],
+      "alphabet": [39,700,912,940,941,942,943,944,945,946,947,948,949,950,951,952,953,954,955,956,957,958,959,960,961,962,963,964,965,966,967,968,969,970,971,972,973,974,976,1010,7936,7937,7938,7939,7940,7941,7942,7943,7952,7953,7954,7955,7956,7957,7968,7969,7970,7971,7972,7973,7974,7975,7984,7985,7986,7987,7988,7989,7990,7991,8000,8001,8002,8003,8004,8005,8016,8017,8018,8019,8020,8021,8022,8023,8032,8033,8034,8035,8036,8037,8038,8039,8048,8049,8050,8051,8052,8053,8054,8055,8056,8057,8058,8059,8060,8061,8064,8065,8066,8067,8068,8069,8070,8071,8080,8081,8082,8083,8084,8085,8086,8087,8096,8097,8098,8099,8100,8101,8102,8103,8114,8115,8116,8118,8119,8125,8127,8130,8131,8132,8134,8135,8146,8147,8150,8151,8162,8163,8164,8165,8166,8167,8178,8179,8180,8182,8183,8217],
+      "case_map": [[39,39],[700,700],[902,940],[904,941],[905,942],[906,943],[908,972],[910,973],[911,974],[912,912],[913,945],[914,946],[915,947],[916,948],[917,949],[918,950],[919,951],[920,952],[921,953],[922,954],[923,955],[924,956],[925,957],[926,958],[927,959],[928,960],[929,961],[931,963],[932,964],[933,965],[934,966],[935,967],[936,968],[937,969],[938,970],[939,971],[940,940],[941,941],[942,942],[943,943],[944,944],[945,945],[946,946],[947,947],[948,948],[949,949],[950,950],[951,951],[952,952],[953,953],[954,954],[955,955],[956,956],[957,957],[958,958],[959,959],[960,960],[961,961],[962,962],[963,963],[964,964],[965,965],[966,966],[967,967],[968,968],[969,969],[970,970],[971,971],[972,972],[973,973],[974,974],[976,976],[1010,1010],[1012,952],[1017,1010],[7936,7936],[7937,7937],[7938,7938],[7939,7939],[7940,7940],[7941,7941],[7942,7942],[7943,7943],[7944,7936],[7945,7937],[7946,7938],[7947,7939],[7948,7940],[7949,7941],[7950,7942],[7951,7943],[7952,7952],[7953,7953],[7954,7954],[7955,7955],[7956,7956],[7957,7957],[7960,7952],[7961,7953],[7962,7954],[7963,7955],[7964,7956],[7965,7957],[7968,7968],[7969,7969],[7970,7970],[7971,7971],[7972,7972],[7973,7973],[7974,7974],[7975,7975],[7976,7968],[7977,7969],[7978,7970],[7979,7971],[7980,7972],[7981,7973],[7982,7974],[7983,7975],[7984,7984],[7985,7985],[7986,7986],[7987,7987],[7988,7988],[7989,7989],[7990,7990],[7991,7991],[7992,7984],[7993,7985],[7994,7986],[7995,7987],[7996,7988],[7997,7989],[7998,7990],[7999,7991],[8000,8000],[8001,8001],[8002,8002],[8003,8003],[8004,8004],[8005,8005],[8008,8000],[8009,8001],[8010,8002],[8011,8003],[8012,8004],[8013,8005],[8016,8016],[8017,8017],[8018,8018],[8019,8019],[8020,8020],[8021,8021],[8022,8022],[8023,8023],[8025,8017],[8027,8019],[8029,8021],[8031,8023],[8032,8032],[8033,8033],[8034,8034],[8035,8035],[8036,8036],[8037,8037],[8038,8038],[8039,8039],[8040,8032],[8041,8033],[8042,8034],[8043,8035],[8044,8036],[8045,8037],[8046,8038],[8047,8039],[8048,8048],[8049,8049],[8050,8050],[8051,8051],[8052,8052],[8053,8053],[8054,8054],[8055,8055],[8056,8056],[8057,8057],[8058,8058],[8059,8059],[8060,8060],[8061,8061],[8064,8064],[8065,8065],[8066,8066],[8067,8067],[8068,8068],[8069,8069],[8070,8070],[8071,8071],[8072,8064],[8073,8065],[8074,8066],[8075,8067],[8076,8068],[8077,8069],[8078,8070],[8079,8071],[8080,8080],[8081,8081],[8082,8082],[8083,8083],[8084,8084],[8085,8085],[8086,8086],[8087,8087],[8088,8080],[8089,8081],[8090,8082],[8091,8083],[8092,8084],[8093,8085],[8094,8086],[8095,8087],[8096,8096],[8097,8097],[8098,8098],[8099,8099],[8100,8100],[8101,8101],[8102,8102],[8103,8103],[8104,8096],[8105,8097],[8106,8098],[8107,8099],[8108,8100],[8109,8101],[8110,8102],[8111,8103],[8114,8114],[8115,8115],[8116,8116],[8118,8118],[8119,8119],[8122,8048],[8123,8049],[8124,8115],[8125,8125],[8127,8127],[8130,8130],[8131,8131],[8132,8132],[8134,8134],[8135,8135],[8136,8050],[8137,8051],[8138,8052],[8139,8053],[8140,8131],[8146,8146],[8147,8147],[8150,8150],[8151,8151],[8154,8054],[8155,8055],[8162,8162],[8163,8163],[8164,8164],[8165,8165],[8166,8166],[8167,8167],[8170,8058],[8171,8059],[8172,8165],[8178,8178],[8179,8179],[8180,8180],[8182,8182],[8183,8183],[8184,8056],[8185,8057],[8186,8060],[8187,8061],[8188,8179],[8217,8217],[8486,969]],
+      "pack_file": "packs/grc.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "grc/upstream/hyph-grc.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 4418,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 158,
+        "case_map_size": 284,
+        "trie_nodes": 8415,
+        "trie_edges": 8414,
+        "max_pattern_depth": 16,
+        "max_exception_length": 0,
+        "weight_bytes": 28999,
+        "pack_bytes": 47005,
+        "pack_sha256": "f60c381d6660613a1527914d8e76bbe9968c9d4150cc4f00a19173b19ed8b1bd"
+      }
+    },
+    {
+      "language": "hr",
+      "name": "Croatian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": null,
+      "author": "Igor Marinović",
+      "license": "LicenseRef-hyph-hr",
+      "license_file": "hr/LICENSE",
+      "notice": "hr/NOTICE",
+      "sources": [
+        {
+          "file": "hr/upstream/hyph-hr.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-hr.tex",
+          "sha256": "69d684289c626c2576678112699c960d5821b52e7addbd473c0e8d0ef0c1694e"
+        },
+        {
+          "file": "hr/upstream/hyph-hr.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-hr.pat.txt",
+          "sha256": "4a2ad51bd5a2dba979d99b02bd0abad25c7ae15d9f1eb9c4b1b6cc2ac7bcf3d2"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,114,115,116,117,118,122,263,269,273,353,382],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[86,118],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[118,118],[122,122],[262,263],[263,263],[268,269],[269,269],[272,273],[273,273],[352,353],[353,353],[381,382],[382,382],[8490,107]],
+      "pack_file": "packs/hr.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "hr/upstream/hyph-hr.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 1475,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 27,
+        "case_map_size": 55,
+        "trie_nodes": 1640,
+        "trie_edges": 1639,
+        "max_pattern_depth": 4,
+        "max_exception_length": 0,
+        "weight_bytes": 5502,
+        "pack_bytes": 8991,
+        "pack_sha256": "193868b6f0f95dde954091225c72c721580447057aa07e38c6e8a1b1c3277ec7"
+      }
+    },
+    {
+      "language": "hsb",
+      "name": "Upper Sorbian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "1997-03-22",
+      "author": "Eduard Werner",
+      "license": "LPPL-1.3c",
+      "license_file": "hsb/LICENSE",
+      "notice": "hsb/NOTICE",
+      "sources": [
+        {
+          "file": "hsb/upstream/hyph-hsb.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-hsb.tex",
+          "sha256": "0b961d89317523960f41b2f32742abf807a253717200d9756b8d69c12f895fcf"
+        },
+        {
+          "file": "hsb/upstream/hyph-hsb.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-hsb.pat.txt",
+          "sha256": "2f9866fd489eaf2d8a64045ac2a12b9e3b57793d57da4795d2bbf5d36d3f7a45"
+        },
+        {
+          "file": "hsb/upstream/hyph-hsb.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-hsb.hyp.txt",
+          "sha256": "bede71ad02b55e8b725ba149e1b7dc08bc45c4259d7f2d12a649b21d8d0cd3b7"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,114,115,116,117,119,121,122,243,263,269,283,322,324,345,353,378,382],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[87,119],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[119,119],[121,121],[122,122],[211,243],[243,243],[262,263],[263,263],[268,269],[269,269],[282,283],[283,283],[321,322],[322,322],[323,324],[324,324],[344,345],[345,345],[352,353],[353,353],[377,378],[378,378],[381,382],[382,382],[8490,107]],
+      "pack_file": "packs/hsb.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "hsb/upstream/hyph-hsb.pat.txt",
+      "exception_file": "hsb/upstream/hyph-hsb.hyp.txt",
+      "pack": {
+        "pattern_count": 1516,
+        "dropped_patterns": 0,
+        "exception_count": 34,
+        "alphabet_size": 33,
+        "case_map_size": 67,
+        "trie_nodes": 1924,
+        "trie_edges": 1923,
+        "max_pattern_depth": 11,
+        "max_exception_length": 11,
+        "weight_bytes": 6336,
+        "pack_bytes": 10779,
+        "pack_sha256": "548325fd3c9009bf8a954d29e87faf41afe2558e42165c7d59c98c9c3a223c55"
+      }
+    },
+    {
+      "language": "hu",
+      "name": "Hungarian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2011-08-15",
+      "author": "Bence Nagy",
+      "license": "LGPL-2.1-only",
+      "license_file": "hu/LICENSE",
+      "notice": "hu/NOTICE",
+      "sources": [
+        {
+          "file": "hu/upstream/hyph-hu.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-hu.tex",
+          "sha256": "c6f02d2b6f49d5068035f7bbc91aaeefd0b691ff806c17539a033a716c374692"
+        },
+        {
+          "file": "hu/upstream/hyph-hu.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-hu.pat.txt",
+          "sha256": "7e0f87d5409c19a1aa772caa51bdfbdb8d1ac8850289783a53aae10ff31dbab1"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,225,228,233,237,243,246,250,252,337,369],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[193,225],[196,228],[201,233],[205,237],[211,243],[214,246],[218,250],[220,252],[225,225],[228,228],[233,233],[237,237],[243,243],[246,246],[250,250],[252,252],[336,337],[337,337],[368,369],[369,369],[8490,107]],
+      "pack_file": "packs/hu.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "hu/upstream/hyph-hu.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 62851,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 36,
+        "case_map_size": 73,
+        "trie_nodes": 102669,
+        "trie_edges": 102668,
+        "max_pattern_depth": 14,
+        "max_exception_length": 0,
+        "weight_bytes": 377680,
+        "pack_bytes": 583266,
+        "pack_sha256": "4565a44f241bd639afcfb0a387532421ecc2aaaa315c6cde8feaeb5abd215049"
+      }
+    },
+    {
+      "language": "hy",
+      "name": "Armenian",
+      "left_min": 1,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "May 2010",
+      "author": "Sahak Petrosyan",
+      "license": "LGPL-3.0-only",
+      "license_file": "hy/LICENSE",
+      "notice": "hy/NOTICE",
+      "sources": [
+        {
+          "file": "hy/upstream/hyph-hy.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-hy.tex",
+          "sha256": "a132d1fdfafbc601da8540c3bc8419335dde455369b80c3a0a8ce06116eec449"
+        },
+        {
+          "file": "hy/upstream/hyph-hy.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-hy.pat.txt",
+          "sha256": "badaeb19d5bda800ea870ccfb774e2db8ed14fc1104b6a3fe419644a84ccc43d"
+        }
+      ],
+      "alphabet": [1377,1378,1379,1380,1381,1382,1383,1384,1385,1386,1387,1388,1389,1390,1391,1392,1393,1394,1395,1396,1397,1398,1399,1400,1401,1402,1403,1404,1405,1406,1407,1408,1409,1411,1412,1413,1415],
+      "case_map": [[1329,1377],[1330,1378],[1331,1379],[1332,1380],[1333,1381],[1334,1382],[1335,1383],[1336,1384],[1337,1385],[1338,1386],[1339,1387],[1340,1388],[1341,1389],[1342,1390],[1343,1391],[1344,1392],[1345,1393],[1346,1394],[1347,1395],[1348,1396],[1349,1397],[1350,1398],[1351,1399],[1352,1400],[1353,1401],[1354,1402],[1355,1403],[1356,1404],[1357,1405],[1358,1406],[1359,1407],[1360,1408],[1361,1409],[1363,1411],[1364,1412],[1365,1413],[1377,1377],[1378,1378],[1379,1379],[1380,1380],[1381,1381],[1382,1382],[1383,1383],[1384,1384],[1385,1385],[1386,1386],[1387,1387],[1388,1388],[1389,1389],[1390,1390],[1391,1391],[1392,1392],[1393,1393],[1394,1394],[1395,1395],[1396,1396],[1397,1397],[1398,1398],[1399,1399],[1400,1400],[1401,1401],[1402,1402],[1403,1403],[1404,1404],[1405,1405],[1406,1406],[1407,1407],[1408,1408],[1409,1409],[1411,1411],[1412,1412],[1413,1413],[1415,1415]],
+      "pack_file": "packs/hy.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "hy/upstream/hyph-hy.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 1428,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 37,
+        "case_map_size": 73,
+        "trie_nodes": 1640,
+        "trie_edges": 1639,
+        "max_pattern_depth": 3,
+        "max_exception_length": 0,
+        "weight_bytes": 5705,
+        "pack_bytes": 9234,
+        "pack_sha256": "5cd663ec956cc336358dd49b2702189c6f6895f7f3a005be92bed5a7b8ef7445"
+      }
+    },
+    {
+      "language": "ia",
+      "name": "Interlingua",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "0.2c 2005-06-28",
+      "author": "Peter Kleiweg",
+      "license": "LPPL-1.3c",
+      "license_file": "ia/LICENSE",
+      "notice": "ia/NOTICE",
+      "sources": [
+        {
+          "file": "ia/upstream/hyph-ia.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-ia.tex",
+          "sha256": "c2e570831d02831f2c2c26e17ebe68d81c02a1c2cfbf4ac9d182610d6a0c6e3d"
+        },
+        {
+          "file": "ia/upstream/hyph-ia.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-ia.pat.txt",
+          "sha256": "cf0eb8ba228ec69d03318f6c9617a8a703be42c9880510786fbbb3271a2e4c6a"
+        },
+        {
+          "file": "ia/upstream/hyph-ia.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-ia.hyp.txt",
+          "sha256": "5c1c813043e1c4ad1d48fbba3d8187ba33561e901b92dc0de2f6751e35e05045"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[8490,107]],
+      "pack_file": "packs/ia.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "ia/upstream/hyph-ia.pat.txt",
+      "exception_file": "ia/upstream/hyph-ia.hyp.txt",
+      "pack": {
+        "pattern_count": 638,
+        "dropped_patterns": 0,
+        "exception_count": 10,
+        "alphabet_size": 26,
+        "case_map_size": 53,
+        "trie_nodes": 852,
+        "trie_edges": 851,
+        "max_pattern_depth": 4,
+        "max_exception_length": 13,
+        "weight_bytes": 2421,
+        "pack_bytes": 4459,
+        "pack_sha256": "b2f8f0bbdf01915edd2a9e0ea153c8c9a4f3c2ed8c55ded5e705c4dc455b3f08"
+      }
+    },
+    {
+      "language": "id",
+      "name": "Bahasa Indonesia, Indonesian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "1.3 19-SEP-1997",
+      "author": "Jörg Knappen, Terry Mart",
+      "license": "GPL-2.0-only",
+      "license_file": "id/LICENSE",
+      "notice": "id/NOTICE",
+      "sources": [
+        {
+          "file": "id/upstream/hyph-id.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-id.tex",
+          "sha256": "95bb9f56044f5f4bcceb838224a13d560df0188f0d91543c8d3b4c9a2abfc032"
+        },
+        {
+          "file": "id/upstream/hyph-id.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-id.pat.txt",
+          "sha256": "484a55a28d3cbffabd8b6ca0305079b2128dfb6c58cd140556b50dca6c7e29b2"
+        },
+        {
+          "file": "id/upstream/hyph-id.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-id.hyp.txt",
+          "sha256": "85260a236be4763cc5972be8a29ea94796e388a2528c9350df3a0519207c8482"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,121,122],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[121,121],[122,122],[8490,107]],
+      "pack_file": "packs/id.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "id/upstream/hyph-id.pat.txt",
+      "exception_file": "id/upstream/hyph-id.hyp.txt",
+      "pack": {
+        "pattern_count": 143,
+        "dropped_patterns": 0,
+        "exception_count": 55,
+        "alphabet_size": 25,
+        "case_map_size": 51,
+        "trie_nodes": 257,
+        "trie_edges": 256,
+        "max_pattern_depth": 8,
+        "max_exception_length": 10,
+        "weight_bytes": 529,
+        "pack_bytes": 1831,
+        "pack_sha256": "9926aefbe1d370905a4c0ec6cf18fd93ebdf5aa04097bad40646e19299364842"
+      }
+    },
+    {
+      "language": "is",
+      "name": "Icelandic",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": null,
+      "author": "Jörgen Pind",
+      "license": "LPPL-1.3c",
+      "license_file": "is/LICENSE",
+      "notice": "is/NOTICE",
+      "sources": [
+        {
+          "file": "is/upstream/hyph-is.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-is.tex",
+          "sha256": "2707969ebe34a9ddfd861aaef40619e75ac78453718a56401aed91c5cbdcfcec"
+        },
+        {
+          "file": "is/upstream/hyph-is.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-is.pat.txt",
+          "sha256": "68a5f188bebcb7714ecc71f55391ce27174f6683b26204500b258f28cf846c4e"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,225,230,233,237,240,243,246,250,253,254],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[193,225],[198,230],[201,233],[205,237],[208,240],[211,243],[214,246],[218,250],[221,253],[222,254],[225,225],[230,230],[233,233],[237,237],[240,240],[243,243],[246,246],[250,250],[253,253],[254,254],[8490,107]],
+      "pack_file": "packs/is.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "is/upstream/hyph-is.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 4188,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 36,
+        "case_map_size": 73,
+        "trie_nodes": 6254,
+        "trie_edges": 6253,
+        "max_pattern_depth": 8,
+        "max_exception_length": 0,
+        "weight_bytes": 19529,
+        "pack_bytes": 32280,
+        "pack_sha256": "9a19b9b0b006e94e85cbd5bcf7c63d2a266ae61ee67a2eb8b2dc9d57c561da02"
+      }
+    },
+    {
+      "language": "it",
+      "name": "Italian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "4.9 2014/04/22",
+      "author": "Claudio Beccari",
+      "license": "MIT",
+      "license_file": "it/LICENSE",
+      "notice": "it/NOTICE",
+      "sources": [
+        {
+          "file": "it/upstream/hyph-it.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-it.tex",
+          "sha256": "6ce56ed6ed2ca7c0688838e366e6595e0429f984f4fc6e96ec045cebb1e76a47"
+        },
+        {
+          "file": "it/upstream/hyph-it.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-it.pat.txt",
+          "sha256": "ce650cffad4e81ecaf04591f3274a8ed909e82c587698c55e33b00e2aa7746de"
+        }
+      ],
+      "alphabet": [39,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,8217],
+      "case_map": [[39,39],[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[8217,8217],[8490,107]],
+      "pack_file": "packs/it.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "it/upstream/hyph-it.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 384,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 28,
+        "case_map_size": 55,
+        "trie_nodes": 497,
+        "trie_edges": 496,
+        "max_pattern_depth": 8,
+        "max_exception_length": 0,
+        "weight_bytes": 1343,
+        "pack_bytes": 2532,
+        "pack_sha256": "fa27a27d7fbc71088d372ae8542bf120445130902dd69e9a01d0e13abe5cfd10"
+      }
+    },
+    {
+      "language": "ka",
+      "name": "Georgian",
+      "left_min": 1,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "0.3 (April 2013)",
+      "author": "Levan Shoshiashvili",
+      "license": "MIT",
+      "license_file": "ka/LICENSE",
+      "notice": "ka/NOTICE",
+      "sources": [
+        {
+          "file": "ka/upstream/hyph-ka.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-ka.tex",
+          "sha256": "909f290e3a018e6b28692606ed2c1cf26d64f2d8bb1ec43e6133aba6d4704759"
+        },
+        {
+          "file": "ka/upstream/hyph-ka.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-ka.pat.txt",
+          "sha256": "80eac1aa8ea0e34f9751858b22df777b22c65a6efdd9a92e0d71054d83550cbe"
+        }
+      ],
+      "alphabet": [4304,4305,4306,4307,4308,4309,4310,4311,4312,4313,4314,4315,4316,4317,4318,4319,4320,4321,4322,4323,4324,4325,4326,4327,4328,4329,4330,4331,4332,4333,4334,4335,4336],
+      "case_map": [[4304,4304],[4305,4305],[4306,4306],[4307,4307],[4308,4308],[4309,4309],[4310,4310],[4311,4311],[4312,4312],[4313,4313],[4314,4314],[4315,4315],[4316,4316],[4317,4317],[4318,4318],[4319,4319],[4320,4320],[4321,4321],[4322,4322],[4323,4323],[4324,4324],[4325,4325],[4326,4326],[4327,4327],[4328,4328],[4329,4329],[4330,4330],[4331,4331],[4332,4332],[4333,4333],[4334,4334],[4335,4335],[4336,4336],[7312,4304],[7313,4305],[7314,4306],[7315,4307],[7316,4308],[7317,4309],[7318,4310],[7319,4311],[7320,4312],[7321,4313],[7322,4314],[7323,4315],[7324,4316],[7325,4317],[7326,4318],[7327,4319],[7328,4320],[7329,4321],[7330,4322],[7331,4323],[7332,4324],[7333,4325],[7334,4326],[7335,4327],[7336,4328],[7337,4329],[7338,4330],[7339,4331],[7340,4332],[7341,4333],[7342,4334],[7343,4335],[7344,4336]],
+      "pack_file": "packs/ka.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "ka/upstream/hyph-ka.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 2110,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 33,
+        "case_map_size": 66,
+        "trie_nodes": 2879,
+        "trie_edges": 2878,
+        "max_pattern_depth": 8,
+        "max_exception_length": 0,
+        "weight_bytes": 9046,
+        "pack_bytes": 15026,
+        "pack_sha256": "2dda1b4d3caf948be25535f4ac77cfa346b6f11bcf4d6fd8d12640c99d14207d"
+      }
+    },
+    {
+      "language": "kk",
+      "name": "Kazakh",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "0.1 Date 7 june 2025",
+      "author": "Mojca Miklavec, Robert Ermers, Arthur Rosendahl",
+      "license": "LicenseRef-public-domain",
+      "license_file": "kk/LICENSE",
+      "notice": "kk/NOTICE",
+      "sources": [
+        {
+          "file": "kk/upstream/hyph-kk.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-kk.tex",
+          "sha256": "76a394f5b13f60862a9842bd399643af37d386a1737bc42a09439b090a623e19"
+        },
+        {
+          "file": "kk/upstream/hyph-kk.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-kk.pat.txt",
+          "sha256": "736c83bed9314f9793b1436e022030d4c74b7936ddb3cc74bdda28abdc61bc54"
+        }
+      ],
+      "alphabet": [1072,1073,1074,1075,1076,1077,1078,1079,1081,1082,1083,1084,1085,1086,1087,1088,1089,1090,1091,1092,1093,1094,1095,1096,1097,1099,1102,1103,1105,1110,1171,1179,1187,1199,1201,1211,1241,1257],
+      "case_map": [[1025,1105],[1030,1110],[1040,1072],[1041,1073],[1042,1074],[1043,1075],[1044,1076],[1045,1077],[1046,1078],[1047,1079],[1049,1081],[1050,1082],[1051,1083],[1052,1084],[1053,1085],[1054,1086],[1055,1087],[1056,1088],[1057,1089],[1058,1090],[1059,1091],[1060,1092],[1061,1093],[1062,1094],[1063,1095],[1064,1096],[1065,1097],[1067,1099],[1070,1102],[1071,1103],[1072,1072],[1073,1073],[1074,1074],[1075,1075],[1076,1076],[1077,1077],[1078,1078],[1079,1079],[1081,1081],[1082,1082],[1083,1083],[1084,1084],[1085,1085],[1086,1086],[1087,1087],[1088,1088],[1089,1089],[1090,1090],[1091,1091],[1092,1092],[1093,1093],[1094,1094],[1095,1095],[1096,1096],[1097,1097],[1099,1099],[1102,1102],[1103,1103],[1105,1105],[1110,1110],[1170,1171],[1171,1171],[1178,1179],[1179,1179],[1186,1187],[1187,1187],[1198,1199],[1199,1199],[1200,1201],[1201,1201],[1210,1211],[1211,1211],[1240,1241],[1241,1241],[1256,1257],[1257,1257]],
+      "pack_file": "packs/kk.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "kk/upstream/hyph-kk.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 5765,
+        "dropped_patterns": 1,
+        "exception_count": 0,
+        "alphabet_size": 38,
+        "case_map_size": 76,
+        "trie_nodes": 6143,
+        "trie_edges": 6142,
+        "max_pattern_depth": 3,
+        "max_exception_length": 0,
+        "weight_bytes": 22384,
+        "pack_bytes": 34937,
+        "pack_sha256": "b29d4c7d35f3f343c8d77bcdbc46fd3319f4ea78176e3056c4957a6a5f0e80e0"
+      }
+    },
+    {
+      "language": "kmr",
+      "name": "Kurmanji, Northern Kurdish",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "1.0",
+      "author": "Jörg Knappen, Medeni Shemdê",
+      "license": "LPPL-1.3c",
+      "license_file": "kmr/LICENSE",
+      "notice": "kmr/NOTICE",
+      "sources": [
+        {
+          "file": "kmr/upstream/hyph-kmr.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-kmr.tex",
+          "sha256": "2299d69ff2e093291338275b20fa85a35c62abc156835647d5d91a9dfad476eb"
+        },
+        {
+          "file": "kmr/upstream/hyph-kmr.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-kmr.pat.txt",
+          "sha256": "80bdb7635999aad9010654cfef8703f0f503e8f3b4b444ce9dedee1e44bf4fc7"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,231,234,238,251,351],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[199,231],[202,234],[206,238],[219,251],[231,231],[234,234],[238,238],[251,251],[350,351],[351,351],[8490,107]],
+      "pack_file": "packs/kmr.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "kmr/upstream/hyph-kmr.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 307,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 31,
+        "case_map_size": 63,
+        "trie_nodes": 371,
+        "trie_edges": 370,
+        "max_pattern_depth": 7,
+        "max_exception_length": 0,
+        "weight_bytes": 973,
+        "pack_bytes": 1934,
+        "pack_sha256": "88392eb21cce5d175ea499cc1aaa65b48df91e287ba5aee0fd0fa17092b6550c"
+      }
+    },
+    {
+      "language": "la",
+      "name": "Latin",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "3.201 2016-08-28",
+      "author": "Claudio Beccari",
+      "license": "MIT",
+      "license_file": "la/LICENSE",
+      "notice": "la/NOTICE",
+      "sources": [
+        {
+          "file": "la/upstream/hyph-la.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-la.tex",
+          "sha256": "84e0be1877beaf6d1d7a83d5639fb65a0e0645cd2447b0dbccfa5e63565abdfd"
+        },
+        {
+          "file": "la/upstream/hyph-la.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-la.pat.txt",
+          "sha256": "a16fd3a431fd5698391e71c35f1d159c0618061f7bac02278210fae87a4fc44b"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,120,122,230,339],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[88,120],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[120,120],[122,122],[198,230],[230,230],[338,339],[339,339],[8490,107]],
+      "pack_file": "packs/la.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "la/upstream/hyph-la.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 336,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 26,
+        "case_map_size": 53,
+        "trie_nodes": 435,
+        "trie_edges": 434,
+        "max_pattern_depth": 8,
+        "max_exception_length": 0,
+        "weight_bytes": 1300,
+        "pack_bytes": 2357,
+        "pack_sha256": "29796092b88769f9d8dab77c171f6c94737ffa36cc7a1b0fe8f94b2d38e99e48"
+      }
+    },
+    {
+      "language": "lt",
+      "name": "Lithuanian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "generation",
+      "pattern_version": null,
+      "author": "Vytas Statulevičius, Sigitas Tolušis, Yannis Haralambous",
+      "license": "MIT",
+      "license_file": "lt/LICENSE",
+      "notice": "lt/NOTICE",
+      "sources": [
+        {
+          "file": "lt/upstream/hyph-lt.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-lt.tex",
+          "sha256": "6162b566620367abb827ba1457567e7a79680596919886a7138e48b346e983d1"
+        },
+        {
+          "file": "lt/upstream/hyph-lt.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-lt.pat.txt",
+          "sha256": "38e3ac46376bc32db4197facffedff4ee442c3871f0244e08cd520d62665d56d"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,114,115,116,117,118,119,121,122,261,269,279,281,303,353,363,371,382],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[121,121],[122,122],[260,261],[261,261],[268,269],[269,269],[278,279],[279,279],[280,281],[281,281],[302,303],[303,303],[352,353],[353,353],[362,363],[363,363],[370,371],[371,371],[381,382],[382,382],[8490,107]],
+      "pack_file": "packs/lt.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "lt/upstream/hyph-lt.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 1546,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 33,
+        "case_map_size": 67,
+        "trie_nodes": 1886,
+        "trie_edges": 1885,
+        "max_pattern_depth": 6,
+        "max_exception_length": 0,
+        "weight_bytes": 5664,
+        "pack_bytes": 9660,
+        "pack_sha256": "17878e802a4a616b902a8d945be967b2204440f33289778c0b954ebb7fe826dc"
+      }
+    },
+    {
+      "language": "lv",
+      "name": "Latvian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "0.3, 2005-09-14",
+      "author": "Janis Vilims",
+      "license": "LGPL-2.1-only",
+      "license_file": "lv/LICENSE",
+      "notice": "lv/NOTICE",
+      "sources": [
+        {
+          "file": "lv/upstream/hyph-lv.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-lv.tex",
+          "sha256": "209e0a5b09aaf68517724a2cecc7b7bbd278355ffdd918051ce23110687e3d3c"
+        },
+        {
+          "file": "lv/upstream/hyph-lv.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-lv.pat.txt",
+          "sha256": "f24446f5c68d9732b4a017d193724241edff598f02573f0767894fb2f9abe10c"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,114,115,116,117,118,122,257,269,275,291,299,311,316,326,353,363,382],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[86,118],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[118,118],[122,122],[256,257],[257,257],[268,269],[269,269],[274,275],[275,275],[290,291],[291,291],[298,299],[299,299],[310,311],[311,311],[315,316],[316,316],[325,326],[326,326],[352,353],[353,353],[362,363],[363,363],[381,382],[382,382],[8490,107]],
+      "pack_file": "packs/lv.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "lv/upstream/hyph-lv.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 11583,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 33,
+        "case_map_size": 67,
+        "trie_nodes": 16413,
+        "trie_edges": 16412,
+        "max_pattern_depth": 8,
+        "max_exception_length": 0,
+        "weight_bytes": 62673,
+        "pack_bytes": 95734,
+        "pack_sha256": "7410d93c5ad057aef9d984ad269deaea170b44256b5e2b9e6329eb440012bf79"
+      }
+    },
+    {
+      "language": "mk",
+      "name": "Macedonian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "0.1",
+      "author": "Vasil Taneski, Stojan Trajanovski",
+      "license": "GPL-2.0-or-later",
+      "license_file": "mk/LICENSE",
+      "notice": "mk/NOTICE",
+      "sources": [
+        {
+          "file": "mk/upstream/hyph-mk.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-mk.tex",
+          "sha256": "3cd8cf3ad015adec006523ba0c087069ee262f06625275ad4a332d3051f655fd"
+        },
+        {
+          "file": "mk/upstream/hyph-mk.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-mk.pat.txt",
+          "sha256": "ed01a46b778f5e176aa44205ff27a4056cfa87d57d99cbd9c2d1d6f6b17642e9"
+        }
+      ],
+      "alphabet": [1072,1073,1074,1075,1076,1077,1078,1079,1080,1082,1083,1084,1085,1086,1087,1088,1089,1090,1091,1092,1093,1094,1095,1096,1107,1109,1112,1113,1114,1116,1119],
+      "case_map": [[1027,1107],[1029,1109],[1032,1112],[1033,1113],[1034,1114],[1036,1116],[1039,1119],[1040,1072],[1041,1073],[1042,1074],[1043,1075],[1044,1076],[1045,1077],[1046,1078],[1047,1079],[1048,1080],[1050,1082],[1051,1083],[1052,1084],[1053,1085],[1054,1086],[1055,1087],[1056,1088],[1057,1089],[1058,1090],[1059,1091],[1060,1092],[1061,1093],[1062,1094],[1063,1095],[1064,1096],[1072,1072],[1073,1073],[1074,1074],[1075,1075],[1076,1076],[1077,1077],[1078,1078],[1079,1079],[1080,1080],[1082,1082],[1083,1083],[1084,1084],[1085,1085],[1086,1086],[1087,1087],[1088,1088],[1089,1089],[1090,1090],[1091,1091],[1092,1092],[1093,1093],[1094,1094],[1095,1095],[1096,1096],[1107,1107],[1109,1109],[1112,1112],[1113,1113],[1114,1114],[1116,1116],[1119,1119]],
+      "pack_file": "packs/mk.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "mk/upstream/hyph-mk.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 725,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 31,
+        "case_map_size": 62,
+        "trie_nodes": 944,
+        "trie_edges": 943,
+        "max_pattern_depth": 7,
+        "max_exception_length": 0,
+        "weight_bytes": 2727,
+        "pack_bytes": 4839,
+        "pack_sha256": "ba03a9d643abaa8ab7008bce1fc189f1b5a93c837f20a0d32c88596a1ec201de"
+      }
+    },
+    {
+      "language": "mn-cyrl",
+      "name": "Mongolian, Cyrillic script",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "v1.2 2008/03/23",
+      "author": "Dorjgotov Batmunkh",
+      "license": "MIT",
+      "license_file": "mn-cyrl/LICENSE",
+      "notice": "mn-cyrl/NOTICE",
+      "sources": [
+        {
+          "file": "mn-cyrl/upstream/hyph-mn-cyrl.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-mn-cyrl.tex",
+          "sha256": "22903e12e25e5348d7c2285f8d3173215540296e1b47f38515936618993988fa"
+        },
+        {
+          "file": "mn-cyrl/upstream/hyph-mn-cyrl.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-mn-cyrl.pat.txt",
+          "sha256": "476463ab5b28ad58b080259f85cf8a974a1cda36c0fb379a47fc4c37df00be42"
+        }
+      ],
+      "alphabet": [1072,1073,1074,1075,1076,1077,1078,1079,1080,1081,1082,1083,1084,1085,1086,1087,1088,1089,1090,1091,1092,1093,1094,1095,1096,1097,1098,1099,1100,1101,1102,1103,1105,1199,1257],
+      "case_map": [[1025,1105],[1040,1072],[1041,1073],[1042,1074],[1043,1075],[1044,1076],[1045,1077],[1046,1078],[1047,1079],[1048,1080],[1049,1081],[1050,1082],[1051,1083],[1052,1084],[1053,1085],[1054,1086],[1055,1087],[1056,1088],[1057,1089],[1058,1090],[1059,1091],[1060,1092],[1061,1093],[1062,1094],[1063,1095],[1064,1096],[1065,1097],[1066,1098],[1067,1099],[1068,1100],[1069,1101],[1070,1102],[1071,1103],[1072,1072],[1073,1073],[1074,1074],[1075,1075],[1076,1076],[1077,1077],[1078,1078],[1079,1079],[1080,1080],[1081,1081],[1082,1082],[1083,1083],[1084,1084],[1085,1085],[1086,1086],[1087,1087],[1088,1088],[1089,1089],[1090,1090],[1091,1091],[1092,1092],[1093,1093],[1094,1094],[1095,1095],[1096,1096],[1097,1097],[1098,1098],[1099,1099],[1100,1100],[1101,1101],[1102,1102],[1103,1103],[1105,1105],[1198,1199],[1199,1199],[1256,1257],[1257,1257]],
+      "pack_file": "packs/mn-cyrl.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "mn-cyrl/upstream/hyph-mn-cyrl.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 988,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 35,
+        "case_map_size": 70,
+        "trie_nodes": 1530,
+        "trie_edges": 1529,
+        "max_pattern_depth": 10,
+        "max_exception_length": 0,
+        "weight_bytes": 6362,
+        "pack_bytes": 9658,
+        "pack_sha256": "30cb25effee0cd13b1315d5245e3e6a1e8aea3ccf5d37046254934491ebdb80d"
+      }
+    },
+    {
+      "language": "mul-ethi",
+      "name": "Multiple languages using the Ethiopic script",
+      "left_min": 1,
+      "right_min": 1,
+      "minima": "generation",
+      "pattern_version": "0.2 2016-05-22",
+      "author": "Arthur Reutenauer, Mojca Miklavec",
+      "license": "MIT",
+      "license_file": "mul-ethi/LICENSE",
+      "notice": "mul-ethi/NOTICE",
+      "sources": [
+        {
+          "file": "mul-ethi/upstream/hyph-mul-ethi.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-mul-ethi.tex",
+          "sha256": "df702eec647db16b37056d7850b066fb7e006a0c9753006e2cd761f19f642bff"
+        },
+        {
+          "file": "mul-ethi/upstream/hyph-mul-ethi.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-mul-ethi.pat.txt",
+          "sha256": "7f68ce48ae723a1ca679916fb831b1dbc01818f92d25a9bf1d7da9accf0ba014"
+        }
+      ],
+      "alphabet": [4608,4609,4610,4611,4612,4613,4614,4615,4616,4617,4618,4619,4620,4621,4622,4623,4624,4625,4626,4627,4628,4629,4630,4631,4632,4633,4634,4635,4636,4637,4638,4639,4640,4641,4642,4643,4644,4645,4646,4647,4648,4649,4650,4651,4652,4653,4654,4655,4656,4657,4658,4659,4660,4661,4662,4663,4664,4665,4666,4667,4668,4669,4670,4671,4672,4673,4674,4675,4676,4677,4678,4679,4680,4682,4683,4684,4685,4688,4689,4690,4691,4692,4693,4694,4696,4698,4699,4700,4701,4704,4705,4706,4707,4708,4709,4710,4711,4712,4713,4714,4715,4716,4717,4718,4719,4720,4721,4722,4723,4724,4725,4726,4727,4728,4729,4730,4731,4732,4733,4734,4735,4736,4737,4738,4739,4740,4741,4742,4743,4744,4746,4747,4748,4749,4752,4753,4754,4755,4756,4757,4758,4759,4760,4761,4762,4763,4764,4765,4766,4767,4768,4769,4770,4771,4772,4773,4774,4775,4776,4777,4778,4779,4780,4781,4782,4783,4784,4786,4787,4788,4789,4792,4793,4794,4795,4796,4797,4798,4800,4802,4803,4804,4805,4808,4809,4810,4811,4812,4813,4814,4815,4816,4817,4818,4819,4820,4821,4822,4824,4825,4826,4827,4828,4829,4830,4831,4832,4833,4834,4835,4836,4837,4838,4839,4840,4841,4842,4843,4844,4845,4846,4847,4848,4849,4850,4851,4852,4853,4854,4855,4856,4857,4858,4859,4860,4861,4862,4863,4864,4865,4866,4867,4868,4869,4870,4871,4872,4873,4874,4875,4876,4877,4878,4879,4880,4882,4883,4884,4885,4888,4889,4890,4891,4892,4893,4894,4895,4896,4897,4898,4899,4900,4901,4902,4903,4904,4905,4906,4907,4908,4909,4910,4911,4912,4913,4914,4915,4916,4917,4918,4919,4920,4921,4922,4923,4924,4925,4926,4927,4928,4929,4930,4931,4932,4933,4934,4935,4936,4937,4938,4939,4940,4941,4942,4943,4944,4945,4946,4947,4948,4949,4950,4951,4952,4953,4954,4961,4962,4992,4993,4994,4995,4996,4997,4998,4999,5000,5001,5002,5003,5004,5005,5006,5007,11648,11649,11650,11651,11652,11653,11654,11655,11656,11657,11658,11659,11660,11661,11662,11663,11664,11665,11666,11667,11668,11669,11670,11680,11681,11682,11683,11684,11685,11686,11688,11689,11690,11691,11692,11693,11694,11696,11697,11698,11699,11700,11701,11702,11704,11705,11706,11707,11708,11709,11710,11712,11713,11714,11715,11716,11717,11718,11720,11721,11722,11723,11724,11725,11726,11728,11729,11730,11731,11732,11733,11734,11736,11737,11738,11739,11740,11741,11742,43777,43778,43779,43780,43781,43782,43785,43786,43787,43788,43789,43790,43793,43794,43795,43796,43797,43798,43808,43809,43810,43811,43812,43813,43814,43816,43817,43818,43819,43820,43821,43822],
+      "case_map": [[4608,4608],[4609,4609],[4610,4610],[4611,4611],[4612,4612],[4613,4613],[4614,4614],[4615,4615],[4616,4616],[4617,4617],[4618,4618],[4619,4619],[4620,4620],[4621,4621],[4622,4622],[4623,4623],[4624,4624],[4625,4625],[4626,4626],[4627,4627],[4628,4628],[4629,4629],[4630,4630],[4631,4631],[4632,4632],[4633,4633],[4634,4634],[4635,4635],[4636,4636],[4637,4637],[4638,4638],[4639,4639],[4640,4640],[4641,4641],[4642,4642],[4643,4643],[4644,4644],[4645,4645],[4646,4646],[4647,4647],[4648,4648],[4649,4649],[4650,4650],[4651,4651],[4652,4652],[4653,4653],[4654,4654],[4655,4655],[4656,4656],[4657,4657],[4658,4658],[4659,4659],[4660,4660],[4661,4661],[4662,4662],[4663,4663],[4664,4664],[4665,4665],[4666,4666],[4667,4667],[4668,4668],[4669,4669],[4670,4670],[4671,4671],[4672,4672],[4673,4673],[4674,4674],[4675,4675],[4676,4676],[4677,4677],[4678,4678],[4679,4679],[4680,4680],[4682,4682],[4683,4683],[4684,4684],[4685,4685],[4688,4688],[4689,4689],[4690,4690],[4691,4691],[4692,4692],[4693,4693],[4694,4694],[4696,4696],[4698,4698],[4699,4699],[4700,4700],[4701,4701],[4704,4704],[4705,4705],[4706,4706],[4707,4707],[4708,4708],[4709,4709],[4710,4710],[4711,4711],[4712,4712],[4713,4713],[4714,4714],[4715,4715],[4716,4716],[4717,4717],[4718,4718],[4719,4719],[4720,4720],[4721,4721],[4722,4722],[4723,4723],[4724,4724],[4725,4725],[4726,4726],[4727,4727],[4728,4728],[4729,4729],[4730,4730],[4731,4731],[4732,4732],[4733,4733],[4734,4734],[4735,4735],[4736,4736],[4737,4737],[4738,4738],[4739,4739],[4740,4740],[4741,4741],[4742,4742],[4743,4743],[4744,4744],[4746,4746],[4747,4747],[4748,4748],[4749,4749],[4752,4752],[4753,4753],[4754,4754],[4755,4755],[4756,4756],[4757,4757],[4758,4758],[4759,4759],[4760,4760],[4761,4761],[4762,4762],[4763,4763],[4764,4764],[4765,4765],[4766,4766],[4767,4767],[4768,4768],[4769,4769],[4770,4770],[4771,4771],[4772,4772],[4773,4773],[4774,4774],[4775,4775],[4776,4776],[4777,4777],[4778,4778],[4779,4779],[4780,4780],[4781,4781],[4782,4782],[4783,4783],[4784,4784],[4786,4786],[4787,4787],[4788,4788],[4789,4789],[4792,4792],[4793,4793],[4794,4794],[4795,4795],[4796,4796],[4797,4797],[4798,4798],[4800,4800],[4802,4802],[4803,4803],[4804,4804],[4805,4805],[4808,4808],[4809,4809],[4810,4810],[4811,4811],[4812,4812],[4813,4813],[4814,4814],[4815,4815],[4816,4816],[4817,4817],[4818,4818],[4819,4819],[4820,4820],[4821,4821],[4822,4822],[4824,4824],[4825,4825],[4826,4826],[4827,4827],[4828,4828],[4829,4829],[4830,4830],[4831,4831],[4832,4832],[4833,4833],[4834,4834],[4835,4835],[4836,4836],[4837,4837],[4838,4838],[4839,4839],[4840,4840],[4841,4841],[4842,4842],[4843,4843],[4844,4844],[4845,4845],[4846,4846],[4847,4847],[4848,4848],[4849,4849],[4850,4850],[4851,4851],[4852,4852],[4853,4853],[4854,4854],[4855,4855],[4856,4856],[4857,4857],[4858,4858],[4859,4859],[4860,4860],[4861,4861],[4862,4862],[4863,4863],[4864,4864],[4865,4865],[4866,4866],[4867,4867],[4868,4868],[4869,4869],[4870,4870],[4871,4871],[4872,4872],[4873,4873],[4874,4874],[4875,4875],[4876,4876],[4877,4877],[4878,4878],[4879,4879],[4880,4880],[4882,4882],[4883,4883],[4884,4884],[4885,4885],[4888,4888],[4889,4889],[4890,4890],[4891,4891],[4892,4892],[4893,4893],[4894,4894],[4895,4895],[4896,4896],[4897,4897],[4898,4898],[4899,4899],[4900,4900],[4901,4901],[4902,4902],[4903,4903],[4904,4904],[4905,4905],[4906,4906],[4907,4907],[4908,4908],[4909,4909],[4910,4910],[4911,4911],[4912,4912],[4913,4913],[4914,4914],[4915,4915],[4916,4916],[4917,4917],[4918,4918],[4919,4919],[4920,4920],[4921,4921],[4922,4922],[4923,4923],[4924,4924],[4925,4925],[4926,4926],[4927,4927],[4928,4928],[4929,4929],[4930,4930],[4931,4931],[4932,4932],[4933,4933],[4934,4934],[4935,4935],[4936,4936],[4937,4937],[4938,4938],[4939,4939],[4940,4940],[4941,4941],[4942,4942],[4943,4943],[4944,4944],[4945,4945],[4946,4946],[4947,4947],[4948,4948],[4949,4949],[4950,4950],[4951,4951],[4952,4952],[4953,4953],[4954,4954],[4961,4961],[4962,4962],[4992,4992],[4993,4993],[4994,4994],[4995,4995],[4996,4996],[4997,4997],[4998,4998],[4999,4999],[5000,5000],[5001,5001],[5002,5002],[5003,5003],[5004,5004],[5005,5005],[5006,5006],[5007,5007],[11648,11648],[11649,11649],[11650,11650],[11651,11651],[11652,11652],[11653,11653],[11654,11654],[11655,11655],[11656,11656],[11657,11657],[11658,11658],[11659,11659],[11660,11660],[11661,11661],[11662,11662],[11663,11663],[11664,11664],[11665,11665],[11666,11666],[11667,11667],[11668,11668],[11669,11669],[11670,11670],[11680,11680],[11681,11681],[11682,11682],[11683,11683],[11684,11684],[11685,11685],[11686,11686],[11688,11688],[11689,11689],[11690,11690],[11691,11691],[11692,11692],[11693,11693],[11694,11694],[11696,11696],[11697,11697],[11698,11698],[11699,11699],[11700,11700],[11701,11701],[11702,11702],[11704,11704],[11705,11705],[11706,11706],[11707,11707],[11708,11708],[11709,11709],[11710,11710],[11712,11712],[11713,11713],[11714,11714],[11715,11715],[11716,11716],[11717,11717],[11718,11718],[11720,11720],[11721,11721],[11722,11722],[11723,11723],[11724,11724],[11725,11725],[11726,11726],[11728,11728],[11729,11729],[11730,11730],[11731,11731],[11732,11732],[11733,11733],[11734,11734],[11736,11736],[11737,11737],[11738,11738],[11739,11739],[11740,11740],[11741,11741],[11742,11742],[43777,43777],[43778,43778],[43779,43779],[43780,43780],[43781,43781],[43782,43782],[43785,43785],[43786,43786],[43787,43787],[43788,43788],[43789,43789],[43790,43790],[43793,43793],[43794,43794],[43795,43795],[43796,43796],[43797,43797],[43798,43798],[43808,43808],[43809,43809],[43810,43810],[43811,43811],[43812,43812],[43813,43813],[43814,43814],[43816,43816],[43817,43817],[43818,43818],[43819,43819],[43820,43820],[43821,43821],[43822,43822]],
+      "pack_file": "packs/mul-ethi.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "mul-ethi/upstream/hyph-mul-ethi.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 455,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 455,
+        "case_map_size": 455,
+        "trie_nodes": 456,
+        "trie_edges": 455,
+        "max_pattern_depth": 1,
+        "max_exception_length": 0,
+        "weight_bytes": 910,
+        "pack_bytes": 3914,
+        "pack_sha256": "d32af12c9fe8dbadea4acab361ec57bb2273d6c26e33fc755ce9f5b9b94efda8"
+      }
+    },
+    {
+      "language": "nb",
+      "name": "Norwegian Bokmål, bokmål, norsk bokmål",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2007-02-10",
+      "author": "Rune Kleveland, Ole Michael Selberg, Karl Ove HuftHammer",
+      "license": "LicenseRef-hyph-nb",
+      "license_file": "nb/LICENSE",
+      "notice": "nb/NOTICE",
+      "sources": [
+        {
+          "file": "nb/upstream/hyph-nb.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-nb.tex",
+          "sha256": "b111264f46d59089d4cf96691c66b637166f5aae5b86719a5b9fe32737cc0169"
+        },
+        {
+          "file": "nb/upstream/hyph-nb.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-nb.pat.txt",
+          "sha256": "e080c77da3d0f8de7e464f69082f5e2485e43ed349a2a7018b84e0adef785806"
+        },
+        {
+          "file": "nb/upstream/hyph-nb.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-nb.hyp.txt",
+          "sha256": "6484bbd793e20a206a2f0d7abfc499a5f8688c54ea7e91ee7af87fba53959d00"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,229,230,232,233,234,242,243,244,248],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[197,229],[198,230],[200,232],[201,233],[202,234],[210,242],[211,243],[212,244],[216,248],[229,229],[230,230],[232,232],[233,233],[234,234],[242,242],[243,243],[244,244],[248,248],[8490,107],[8491,229]],
+      "pack_file": "packs/nb.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "nb/upstream/hyph-nb.pat.txt",
+      "exception_file": "nb/upstream/hyph-nb.hyp.txt",
+      "pack": {
+        "pattern_count": 27448,
+        "dropped_patterns": 0,
+        "exception_count": 2,
+        "alphabet_size": 35,
+        "case_map_size": 72,
+        "trie_nodes": 42854,
+        "trie_edges": 42853,
+        "max_pattern_depth": 10,
+        "max_exception_length": 7,
+        "weight_bytes": 156336,
+        "pack_bytes": 242313,
+        "pack_sha256": "00520de5b34da0063683c63c2b22f40995a3270f52d87340681f600f578a5f37"
+      }
+    },
+    {
+      "language": "nl",
+      "name": "Dutch",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "1.1 (November 1996)",
+      "author": "Piet Tutelaers",
+      "license": "MIT",
+      "license_file": "nl/LICENSE",
+      "notice": "nl/NOTICE",
+      "sources": [
+        {
+          "file": "nl/upstream/hyph-nl.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-nl.tex",
+          "sha256": "d21499bfbee53e4d50e867ef92a41fd28b65725d7c91c980e4f8f02889bf6b2a"
+        },
+        {
+          "file": "nl/upstream/hyph-nl.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-nl.pat.txt",
+          "sha256": "ac5795c1d6cd7027e6ec3a9e58e173789f999669e40ffd81755a4db7d3214165"
+        },
+        {
+          "file": "nl/upstream/hyph-nl.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-nl.hyp.txt",
+          "sha256": "5902ba4d760815a51a972b6d05f514dde1842c16fa2859b907e2d299edbb3299"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,228,231,232,233,234,235,238,239,241,246,251,252],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[196,228],[199,231],[200,232],[201,233],[202,234],[203,235],[206,238],[207,239],[209,241],[214,246],[219,251],[220,252],[228,228],[231,231],[232,232],[233,233],[234,234],[235,235],[238,238],[239,239],[241,241],[246,246],[251,251],[252,252],[8490,107]],
+      "pack_file": "packs/nl.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "nl/upstream/hyph-nl.pat.txt",
+      "exception_file": "nl/upstream/hyph-nl.hyp.txt",
+      "pack": {
+        "pattern_count": 12724,
+        "dropped_patterns": 0,
+        "exception_count": 40,
+        "alphabet_size": 38,
+        "case_map_size": 77,
+        "trie_nodes": 18215,
+        "trie_edges": 18214,
+        "max_pattern_depth": 8,
+        "max_exception_length": 22,
+        "weight_bytes": 67576,
+        "pack_bytes": 104970,
+        "pack_sha256": "316b05c209f60ce946ba418852c3d7de560bbda456831d093a52c688d01518d0"
+      }
+    },
+    {
+      "language": "nn",
+      "name": "Norwegian Nynorsk, nynorsk",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2007-02-10",
+      "author": "Karl Ove Hufthammer, Rune Kleveland, Ole Michael Selberg",
+      "license": "LicenseRef-hyph-nn",
+      "license_file": "nn/LICENSE",
+      "notice": "nn/NOTICE",
+      "sources": [
+        {
+          "file": "nn/upstream/hyph-nn.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-nn.tex",
+          "sha256": "f217dca0e815443bc9feac27d9eb48cf795b3f4f222afacf7f87fb6c2b0e196e"
+        },
+        {
+          "file": "nn/upstream/hyph-nn.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-nn.pat.txt",
+          "sha256": "e080c77da3d0f8de7e464f69082f5e2485e43ed349a2a7018b84e0adef785806"
+        },
+        {
+          "file": "nn/upstream/hyph-nn.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-nn.hyp.txt",
+          "sha256": "817480ec60623d17564f87366200de408421ed2ad3d6feba284ff5350ff245e4"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,229,230,232,233,234,242,243,244,248],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[197,229],[198,230],[200,232],[201,233],[202,234],[210,242],[211,243],[212,244],[216,248],[229,229],[230,230],[232,232],[233,233],[234,234],[242,242],[243,243],[244,244],[248,248],[8490,107],[8491,229]],
+      "pack_file": "packs/nn.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "nn/upstream/hyph-nn.pat.txt",
+      "exception_file": "nn/upstream/hyph-nn.hyp.txt",
+      "pack": {
+        "pattern_count": 27448,
+        "dropped_patterns": 0,
+        "exception_count": 2,
+        "alphabet_size": 35,
+        "case_map_size": 72,
+        "trie_nodes": 42854,
+        "trie_edges": 42853,
+        "max_pattern_depth": 10,
+        "max_exception_length": 7,
+        "weight_bytes": 156336,
+        "pack_bytes": 242313,
+        "pack_sha256": "0f0c45428397801abcb8a3234d714433c71b0361c55d5499da4e2df66af7fdbd"
+      }
+    },
+    {
+      "language": "oc",
+      "name": "Occitan",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "0.1 2016/02/04",
+      "author": "Claudio Beccari",
+      "license": "MIT",
+      "license_file": "oc/LICENSE",
+      "notice": "oc/NOTICE",
+      "sources": [
+        {
+          "file": "oc/upstream/hyph-oc.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-oc.tex",
+          "sha256": "0a968a3588697da7c0ef13f219f45973fc75c08e8ee9253ff1a4bf567167c8fb"
+        },
+        {
+          "file": "oc/upstream/hyph-oc.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-oc.pat.txt",
+          "sha256": "1645fb6be70a2a13c9cee9dbbd4b1e8e18950fd6ebada2e73261c813e3884293"
+        }
+      ],
+      "alphabet": [39,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,122,231,239,252,8217],
+      "case_map": [[39,39],[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[122,122],[199,231],[207,239],[220,252],[231,231],[239,239],[252,252],[8217,8217],[8490,107]],
+      "pack_file": "packs/oc.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "oc/upstream/hyph-oc.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 306,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 30,
+        "case_map_size": 59,
+        "trie_nodes": 363,
+        "trie_edges": 362,
+        "max_pattern_depth": 7,
+        "max_exception_length": 0,
+        "weight_bytes": 1031,
+        "pack_bytes": 1962,
+        "pack_sha256": "42818862c964c4f988a5f9b0259ec32a4098eac4aabebeff922f21844d76c4ee"
+      }
+    },
+    {
+      "language": "pi",
+      "name": "Pāli",
+      "left_min": 1,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2018-06-29",
+      "author": "Wie-Ming Cittānurakkho Bhikkhu",
+      "license": "MIT",
+      "license_file": "pi/LICENSE",
+      "notice": "pi/NOTICE",
+      "sources": [
+        {
+          "file": "pi/upstream/hyph-pi.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-pi.tex",
+          "sha256": "d27f9141dc55bfff0a00a204fd8af2031a1fd23ead83836ffec61debf4eb9033"
+        },
+        {
+          "file": "pi/upstream/hyph-pi.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-pi.pat.txt",
+          "sha256": "50c7ae2261d541a2c325086180aeccd3c77bb0df0b43a3655ba5de5597e9898d"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,103,104,105,106,107,108,109,110,111,112,114,115,116,117,118,121,241,257,299,363,7693,7735,7745,7747,7749,7751,7789],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[86,118],[89,121],[97,97],[98,98],[99,99],[100,100],[101,101],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[118,118],[121,121],[209,241],[241,241],[256,257],[257,257],[298,299],[299,299],[362,363],[363,363],[7692,7693],[7693,7693],[7734,7735],[7735,7735],[7744,7745],[7745,7745],[7746,7747],[7747,7747],[7748,7749],[7749,7749],[7750,7751],[7751,7751],[7788,7789],[7789,7789],[8490,107]],
+      "pack_file": "packs/pi.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "pi/upstream/hyph-pi.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 89,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 32,
+        "case_map_size": 65,
+        "trie_nodes": 117,
+        "trie_edges": 116,
+        "max_pattern_depth": 4,
+        "max_exception_length": 0,
+        "weight_bytes": 263,
+        "pack_bytes": 715,
+        "pack_sha256": "91ad63aa64811a4ab6ad42814177eeba5999adb4e4168fb3077aee8eeb559ce4"
+      }
+    },
+    {
+      "language": "pl",
+      "name": "Polish",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "3.0a, Wednesday, May 17th, 1995",
+      "author": "Hanna Kołodziejska, Bogusław Jackowski, Marek Ryćko",
+      "license": "MIT",
+      "license_file": "pl/LICENSE",
+      "notice": "pl/NOTICE",
+      "sources": [
+        {
+          "file": "pl/upstream/hyph-pl.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-pl.tex",
+          "sha256": "83ddbbd21bc06a44bc4f4a4c49c38782e809cff5f026b764c044daa29e818843"
+        },
+        {
+          "file": "pl/upstream/hyph-pl.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-pl.pat.txt",
+          "sha256": "4b9c3583f176efb76dccee7e630ac7516567abd96dcbc3ebaa2388e795774b48"
+        },
+        {
+          "file": "pl/upstream/hyph-pl.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-pl.hyp.txt",
+          "sha256": "0e3fd28ea45ec144f5f1438a7bbfb5b55c14dd0cccfefe4ddfbe95fee14d82cf"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,114,115,116,117,118,119,120,121,122,243,261,263,281,322,324,347,378,380],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[211,243],[243,243],[260,261],[261,261],[262,263],[263,263],[280,281],[281,281],[321,322],[322,322],[323,324],[324,324],[346,347],[347,347],[377,378],[378,378],[379,380],[380,380],[8490,107]],
+      "pack_file": "packs/pl.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "pl/upstream/hyph-pl.pat.txt",
+      "exception_file": "pl/upstream/hyph-pl.hyp.txt",
+      "pack": {
+        "pattern_count": 4053,
+        "dropped_patterns": 0,
+        "exception_count": 20,
+        "alphabet_size": 34,
+        "case_map_size": 69,
+        "trie_nodes": 5456,
+        "trie_edges": 5455,
+        "max_pattern_depth": 14,
+        "max_exception_length": 13,
+        "weight_bytes": 22655,
+        "pack_bytes": 34003,
+        "pack_sha256": "1baf1838267f2581a8fd846cd294405482a0cc008ee48ef2db8538ecb40ab26e"
+      }
+    },
+    {
+      "language": "pms",
+      "name": "Piedmontese",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "1.0 2013/02/14",
+      "author": "Claudio Beccari",
+      "license": "MIT",
+      "license_file": "pms/LICENSE",
+      "notice": "pms/NOTICE",
+      "sources": [
+        {
+          "file": "pms/upstream/hyph-pms.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-pms.tex",
+          "sha256": "a5af2db65a7bc27318c3d0300d1a3ef332997a6d447a572aa728e0710ac3243e"
+        },
+        {
+          "file": "pms/upstream/hyph-pms.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-pms.pat.txt",
+          "sha256": "0462ddb61c346db315493c914c80b04d2e2ef1d13b48f92b8deda6f033f323e9"
+        }
+      ],
+      "alphabet": [39,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,8217],
+      "case_map": [[39,39],[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[8217,8217],[8490,107]],
+      "pack_file": "packs/pms.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "pms/upstream/hyph-pms.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 391,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 28,
+        "case_map_size": 55,
+        "trie_nodes": 492,
+        "trie_edges": 491,
+        "max_pattern_depth": 8,
+        "max_exception_length": 0,
+        "weight_bytes": 1356,
+        "pack_bytes": 2536,
+        "pack_sha256": "a64b1d0123669d73f44e745514d220dfaffec52ce6140ad817a38fc257b3a6be"
+      }
+    },
+    {
+      "language": "pt",
+      "name": "Portuguese",
+      "left_min": 2,
+      "right_min": 3,
+      "minima": "typesetting",
+      "pattern_version": "1.4 2024-07-13",
+      "author": "Pedro J. de Rezende, J. Joao Dias Almeida, Leonardo Araujo, Aline Benevides",
+      "license": "BSD-3-Clause",
+      "license_file": "pt/LICENSE",
+      "notice": "pt/NOTICE",
+      "sources": [
+        {
+          "file": "pt/upstream/hyph-pt.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-pt.tex",
+          "sha256": "c110a39e501db372d1d755e1c64464321a2efa7d8e9617f66001000389b941f2"
+        },
+        {
+          "file": "pt/upstream/hyph-pt.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-pt.pat.txt",
+          "sha256": "37cab85eee09030843f74d7e34453422b69404491abb0d8fa61ad42539b22ee8"
+        },
+        {
+          "file": "pt/upstream/hyph-pt.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-pt.hyp.txt",
+          "sha256": "5c093a9e48dc8f87624693f31b8da7d090ed1e6eeb07fce7bcfd5689d7f941a8"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,122,225,226,227,231,233,234,237,243,244,245,250],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[122,122],[193,225],[194,226],[195,227],[199,231],[201,233],[202,234],[205,237],[211,243],[212,244],[213,245],[218,250],[225,225],[226,226],[227,227],[231,231],[233,233],[234,234],[237,237],[243,243],[244,244],[245,245],[250,250],[8490,107]],
+      "pack_file": "packs/pt.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "pt/upstream/hyph-pt.pat.txt",
+      "exception_file": "pt/upstream/hyph-pt.hyp.txt",
+      "pack": {
+        "pattern_count": 426,
+        "dropped_patterns": 1,
+        "exception_count": 2,
+        "alphabet_size": 36,
+        "case_map_size": 73,
+        "trie_nodes": 490,
+        "trie_edges": 489,
+        "max_pattern_depth": 6,
+        "max_exception_length": 8,
+        "weight_bytes": 1378,
+        "pack_bytes": 2626,
+        "pack_sha256": "52072c9f1205fcfc33530c65e45e0654e926f3d53ad828e6b22ec37c5c142eae"
+      }
+    },
+    {
+      "language": "rm",
+      "name": "Romansh",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2.0 2024-10-29",
+      "author": "Claudio Beccari, Martin Cantieni, far.ch",
+      "license": "MIT",
+      "license_file": "rm/LICENSE",
+      "notice": "rm/NOTICE",
+      "sources": [
+        {
+          "file": "rm/upstream/hyph-rm.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-rm.tex",
+          "sha256": "e79c432ffdf1611a23ed9368ee25612a8e7bde78f6cff24a8f6a36abd02440c9"
+        },
+        {
+          "file": "rm/upstream/hyph-rm.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-rm.pat.txt",
+          "sha256": "d0d52b25a0106699a94c7912f63c94b690cdff949452d5bd165e5db8cec16f8d"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,249],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[217,249],[249,249],[8490,107]],
+      "pack_file": "packs/rm.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "rm/upstream/hyph-rm.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 384,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 27,
+        "case_map_size": 55,
+        "trie_nodes": 636,
+        "trie_edges": 635,
+        "max_pattern_depth": 13,
+        "max_exception_length": 0,
+        "weight_bytes": 1538,
+        "pack_bytes": 3002,
+        "pack_sha256": "a6aef3b50c76727c9e82356937e8c665796fb71f9175a49a6af91e750922d411"
+      }
+    },
+    {
+      "language": "ru",
+      "name": "Russian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2003/03/10",
+      "author": "Alexander I. Lebedev",
+      "license": "LPPL-1.3c",
+      "license_file": "ru/LICENSE",
+      "notice": "ru/NOTICE",
+      "sources": [
+        {
+          "file": "ru/upstream/hyph-ru.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-ru.tex",
+          "sha256": "ce988fcc66e5e29d7474df5ab5b489d3f52a50ebccf570997f992d84221b922a"
+        },
+        {
+          "file": "ru/upstream/hyph-ru.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-ru.pat.txt",
+          "sha256": "12fa91c83d56ffefa589cf022d9f24ec5a5f4035b4c09484cf4270128c2c162a"
+        },
+        {
+          "file": "ru/upstream/hyph-ru.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-ru.hyp.txt",
+          "sha256": "11b1c36c26bab4770505c2331eb85fb3e13f0c0841a7fa80142aee3be332facb"
+        }
+      ],
+      "alphabet": [1072,1073,1074,1075,1076,1077,1078,1079,1080,1081,1082,1083,1084,1085,1086,1087,1088,1089,1090,1091,1092,1093,1094,1095,1096,1097,1098,1099,1100,1101,1102,1103,1105],
+      "case_map": [[1025,1105],[1040,1072],[1041,1073],[1042,1074],[1043,1075],[1044,1076],[1045,1077],[1046,1078],[1047,1079],[1048,1080],[1049,1081],[1050,1082],[1051,1083],[1052,1084],[1053,1085],[1054,1086],[1055,1087],[1056,1088],[1057,1089],[1058,1090],[1059,1091],[1060,1092],[1061,1093],[1062,1094],[1063,1095],[1064,1096],[1065,1097],[1066,1098],[1067,1099],[1068,1100],[1069,1101],[1070,1102],[1071,1103],[1072,1072],[1073,1073],[1074,1074],[1075,1075],[1076,1076],[1077,1077],[1078,1078],[1079,1079],[1080,1080],[1081,1081],[1082,1082],[1083,1083],[1084,1084],[1085,1085],[1086,1086],[1087,1087],[1088,1088],[1089,1089],[1090,1090],[1091,1091],[1092,1092],[1093,1093],[1094,1094],[1095,1095],[1096,1096],[1097,1097],[1098,1098],[1099,1099],[1100,1100],[1101,1101],[1102,1102],[1103,1103],[1105,1105]],
+      "pack_file": "packs/ru.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "ru/upstream/hyph-ru.pat.txt",
+      "exception_file": "ru/upstream/hyph-ru.hyp.txt",
+      "pack": {
+        "pattern_count": 4808,
+        "dropped_patterns": 2213,
+        "exception_count": 184,
+        "alphabet_size": 33,
+        "case_map_size": 66,
+        "trie_nodes": 6939,
+        "trie_edges": 6938,
+        "max_pattern_depth": 7,
+        "max_exception_length": 12,
+        "weight_bytes": 22417,
+        "pack_bytes": 38534,
+        "pack_sha256": "6450a90151859de749476c69fe5de72d3a70490e339c7b61637a1c4268e4e604"
+      }
+    },
+    {
+      "language": "sh-cyrl",
+      "name": "Serbocroatian, Cyrillic script",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2.02 Jun 22, 2008",
+      "author": "Dejan Muhamedagić",
+      "license": "LPPL-1.3c",
+      "license_file": "sh-cyrl/LICENSE",
+      "notice": "sh-cyrl/NOTICE",
+      "sources": [
+        {
+          "file": "sh-cyrl/upstream/hyph-sh-cyrl.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-sh-cyrl.tex",
+          "sha256": "9b0f8f489868d3f98d4dec8a5d71f465ad5a70afde6857c6c2d79ec0344618fc"
+        },
+        {
+          "file": "sh-cyrl/upstream/hyph-sh-cyrl.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-sh-cyrl.pat.txt",
+          "sha256": "f637b0c1ab70e840200e1f99ebad87459c4cb9c7fada03229b616ecf6117b45b"
+        },
+        {
+          "file": "sh-cyrl/upstream/hyph-sh-cyrl.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-sh-cyrl.hyp.txt",
+          "sha256": "33df07418cf5c11a0f3c8e7c2deecd810dd3c9feea16fde179a56bc27c791519"
+        }
+      ],
+      "alphabet": [1072,1073,1074,1075,1076,1077,1078,1079,1080,1082,1083,1084,1085,1086,1087,1088,1089,1090,1091,1092,1093,1094,1095,1096,1106,1112,1113,1114,1115,1119],
+      "case_map": [[1026,1106],[1032,1112],[1033,1113],[1034,1114],[1035,1115],[1039,1119],[1040,1072],[1041,1073],[1042,1074],[1043,1075],[1044,1076],[1045,1077],[1046,1078],[1047,1079],[1048,1080],[1050,1082],[1051,1083],[1052,1084],[1053,1085],[1054,1086],[1055,1087],[1056,1088],[1057,1089],[1058,1090],[1059,1091],[1060,1092],[1061,1093],[1062,1094],[1063,1095],[1064,1096],[1072,1072],[1073,1073],[1074,1074],[1075,1075],[1076,1076],[1077,1077],[1078,1078],[1079,1079],[1080,1080],[1082,1082],[1083,1083],[1084,1084],[1085,1085],[1086,1086],[1087,1087],[1088,1088],[1089,1089],[1090,1090],[1091,1091],[1092,1092],[1093,1093],[1094,1094],[1095,1095],[1096,1096],[1106,1106],[1112,1112],[1113,1113],[1114,1114],[1115,1115],[1119,1119]],
+      "pack_file": "packs/sh-cyrl.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "sh-cyrl/upstream/hyph-sh-cyrl.pat.txt",
+      "exception_file": "sh-cyrl/upstream/hyph-sh-cyrl.hyp.txt",
+      "pack": {
+        "pattern_count": 2652,
+        "dropped_patterns": 0,
+        "exception_count": 116,
+        "alphabet_size": 30,
+        "case_map_size": 60,
+        "trie_nodes": 3780,
+        "trie_edges": 3779,
+        "max_pattern_depth": 11,
+        "max_exception_length": 8,
+        "weight_bytes": 14659,
+        "pack_bytes": 23430,
+        "pack_sha256": "2a17d54ec28421e3cddb49fadc75fc307ed2a4ab9e39118391a3bbf51400368e"
+      }
+    },
+    {
+      "language": "sh-latn",
+      "name": "Serbocroatian, Latin script",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2.02 22 June 2008",
+      "author": "Dejan Muhamedagić",
+      "license": "LPPL-1.3c",
+      "license_file": "sh-latn/LICENSE",
+      "notice": "sh-latn/NOTICE",
+      "sources": [
+        {
+          "file": "sh-latn/upstream/hyph-sh-latn.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-sh-latn.tex",
+          "sha256": "5aea49c845df3c21b95e417abfc28349909a4c9565523702055a122153486a4a"
+        },
+        {
+          "file": "sh-latn/upstream/hyph-sh-latn.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-sh-latn.pat.txt",
+          "sha256": "600d327c7326cafb6854063083e2d7d9bec8da99214be05745ec3274ce6aae25"
+        },
+        {
+          "file": "sh-latn/upstream/hyph-sh-latn.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-sh-latn.hyp.txt",
+          "sha256": "276ea2a0b5e4d056b2e0ca5fb6211fc8a60975012caab790577136ebb06d5e6b"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,114,115,116,117,118,122,263,269,273,353,382],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[86,118],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[118,118],[122,122],[262,263],[263,263],[268,269],[269,269],[272,273],[273,273],[352,353],[353,353],[381,382],[382,382],[8490,107]],
+      "pack_file": "packs/sh-latn.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "sh-latn/upstream/hyph-sh-latn.pat.txt",
+      "exception_file": "sh-latn/upstream/hyph-sh-latn.hyp.txt",
+      "pack": {
+        "pattern_count": 2669,
+        "dropped_patterns": 0,
+        "exception_count": 116,
+        "alphabet_size": 27,
+        "case_map_size": 55,
+        "trie_nodes": 3838,
+        "trie_edges": 3837,
+        "max_pattern_depth": 11,
+        "max_exception_length": 8,
+        "weight_bytes": 15115,
+        "pack_bytes": 23990,
+        "pack_sha256": "ed1aa3a09f721ac9f5e44f8643eeb5fad9e9d160653718b3e16399dd899e6a45"
+      }
+    },
+    {
+      "language": "sk",
+      "name": "Slovak",
+      "left_min": 2,
+      "right_min": 3,
+      "minima": "typesetting",
+      "pattern_version": "2.0 1992-04-24",
+      "author": "Jana Chlebíková",
+      "license": "MIT",
+      "license_file": "sk/LICENSE",
+      "notice": "sk/NOTICE",
+      "sources": [
+        {
+          "file": "sk/upstream/hyph-sk.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-sk.tex",
+          "sha256": "55b51962da5ad3f48ff62007006ecb7768bf2665e407c920e968d08b10b40369"
+        },
+        {
+          "file": "sk/upstream/hyph-sk.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-sk.pat.txt",
+          "sha256": "6d98c4164657cbf2da4dfb7e34cc919a6304aa4416e7bd03807e4f321dfc7102"
+        },
+        {
+          "file": "sk/upstream/hyph-sk.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-sk.hyp.txt",
+          "sha256": "f5c5f2728787dc00a4a1600437f6dc39d1eaa2b0f33d857f6759a1001befe1cb"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,114,115,116,117,118,119,120,121,122,225,228,233,237,243,244,250,253,269,271,318,328,341,353,357,382],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[193,225],[196,228],[201,233],[205,237],[211,243],[212,244],[218,250],[221,253],[225,225],[228,228],[233,233],[237,237],[243,243],[244,244],[250,250],[253,253],[268,269],[269,269],[270,271],[271,271],[317,318],[318,318],[327,328],[328,328],[340,341],[341,341],[352,353],[353,353],[356,357],[357,357],[381,382],[382,382],[8490,107]],
+      "pack_file": "packs/sk.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "sk/upstream/hyph-sk.pat.txt",
+      "exception_file": "sk/upstream/hyph-sk.hyp.txt",
+      "pack": {
+        "pattern_count": 2467,
+        "dropped_patterns": 0,
+        "exception_count": 5,
+        "alphabet_size": 41,
+        "case_map_size": 83,
+        "trie_nodes": 3890,
+        "trie_edges": 3889,
+        "max_pattern_depth": 11,
+        "max_exception_length": 12,
+        "weight_bytes": 12412,
+        "pack_bytes": 20511,
+        "pack_sha256": "a361d2649eee55529046a93f6f81a1bd5799971038d96bf5fe1da77de683d172"
+      }
+    },
+    {
+      "language": "sl",
+      "name": "Slovenian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2.3",
+      "author": "Matjaž Vrečko",
+      "license": "MIT",
+      "license_file": "sl/LICENSE",
+      "notice": "sl/NOTICE",
+      "sources": [
+        {
+          "file": "sl/upstream/hyph-sl.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-sl.tex",
+          "sha256": "27da982d03b881fe84f1c4fb42ba0948f33e01a3a44eaa5ebd07e01d20c72691"
+        },
+        {
+          "file": "sl/upstream/hyph-sl.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-sl.pat.txt",
+          "sha256": "7a08718a42e1bfbfc0547ec117d82b51c55987c46f7445cf14f1af3cffd69c39"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,269,353,382],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[268,269],[269,269],[352,353],[353,353],[381,382],[382,382],[8490,107]],
+      "pack_file": "packs/sl.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "sl/upstream/hyph-sl.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 1068,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 29,
+        "case_map_size": 59,
+        "trie_nodes": 1598,
+        "trie_edges": 1597,
+        "max_pattern_depth": 6,
+        "max_exception_length": 0,
+        "weight_bytes": 4537,
+        "pack_bytes": 7937,
+        "pack_sha256": "b73e143fc7af1e8f78bd2346ef9ce572ef57af76b8ef6450d47f6e4f1992ac6b"
+      }
+    },
+    {
+      "language": "sq",
+      "name": "Albanian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2025-01-10",
+      "author": "Claudio Beccari, Sabina Koliqi, Arthur Rosendahl",
+      "license": "MIT",
+      "license_file": "sq/LICENSE",
+      "notice": "sq/NOTICE",
+      "sources": [
+        {
+          "file": "sq/upstream/hyph-sq.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-sq.tex",
+          "sha256": "632e3c5c02d0f2260b4195e7b6e9f6e348c2deb57c61d2a0dc832209a332ee9f"
+        },
+        {
+          "file": "sq/upstream/hyph-sq.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-sq.pat.txt",
+          "sha256": "b5a91734b8ec76a8178dacd9606c8de67e3acde81e1e0330da16c188937330ad"
+        }
+      ],
+      "alphabet": [39,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,120,121,122,231,235,8217],
+      "case_map": [[39,39],[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[120,120],[121,121],[122,122],[199,231],[203,235],[231,231],[235,235],[8217,8217],[8490,107]],
+      "pack_file": "packs/sq.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "sq/upstream/hyph-sq.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 304,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 29,
+        "case_map_size": 57,
+        "trie_nodes": 361,
+        "trie_edges": 360,
+        "max_pattern_depth": 6,
+        "max_exception_length": 0,
+        "weight_bytes": 1049,
+        "pack_bytes": 1971,
+        "pack_sha256": "1efb431cadde4a61624280d9b5d6e84aa02d4a3ab71d02d21836db6b9d00c83a"
+      }
+    },
+    {
+      "language": "sr-cyrl",
+      "name": "Serbian, Cyrillic script",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "1.0a 2003-06-09",
+      "author": "Dejan Muhamedagić, Aleksandar Jelenak",
+      "license": "GPL-2.0-or-later",
+      "license_file": "sr-cyrl/LICENSE",
+      "notice": "sr-cyrl/NOTICE",
+      "sources": [
+        {
+          "file": "sr-cyrl/upstream/hyph-sr-cyrl.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-sr-cyrl.tex",
+          "sha256": "f1752536f668ddf0cd59b9e7513222763b0f1f4501188cfa41b296358604ec47"
+        },
+        {
+          "file": "sr-cyrl/upstream/hyph-sr-cyrl.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-sr-cyrl.pat.txt",
+          "sha256": "ec8a3415d75a7a5899aada1379cf980373832a2bbe5814fcc339e242845322e0"
+        },
+        {
+          "file": "sr-cyrl/upstream/hyph-sr-cyrl.hyp.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-sr-cyrl.hyp.txt",
+          "sha256": "4f1775d7a860079b48c1135a1b952a45461fb940accda7370dd100bead9a9362"
+        }
+      ],
+      "alphabet": [1072,1073,1074,1075,1076,1077,1078,1079,1080,1082,1083,1084,1085,1086,1087,1088,1089,1090,1091,1092,1093,1094,1095,1096,1106,1112,1113,1114,1115,1119],
+      "case_map": [[1026,1106],[1032,1112],[1033,1113],[1034,1114],[1035,1115],[1039,1119],[1040,1072],[1041,1073],[1042,1074],[1043,1075],[1044,1076],[1045,1077],[1046,1078],[1047,1079],[1048,1080],[1050,1082],[1051,1083],[1052,1084],[1053,1085],[1054,1086],[1055,1087],[1056,1088],[1057,1089],[1058,1090],[1059,1091],[1060,1092],[1061,1093],[1062,1094],[1063,1095],[1064,1096],[1072,1072],[1073,1073],[1074,1074],[1075,1075],[1076,1076],[1077,1077],[1078,1078],[1079,1079],[1080,1080],[1082,1082],[1083,1083],[1084,1084],[1085,1085],[1086,1086],[1087,1087],[1088,1088],[1089,1089],[1090,1090],[1091,1091],[1092,1092],[1093,1093],[1094,1094],[1095,1095],[1096,1096],[1106,1106],[1112,1112],[1113,1113],[1114,1114],[1115,1115],[1119,1119]],
+      "pack_file": "packs/sr-cyrl.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "sr-cyrl/upstream/hyph-sr-cyrl.pat.txt",
+      "exception_file": "sr-cyrl/upstream/hyph-sr-cyrl.hyp.txt",
+      "pack": {
+        "pattern_count": 2425,
+        "dropped_patterns": 0,
+        "exception_count": 130,
+        "alphabet_size": 30,
+        "case_map_size": 60,
+        "trie_nodes": 3592,
+        "trie_edges": 3591,
+        "max_pattern_depth": 11,
+        "max_exception_length": 12,
+        "weight_bytes": 13915,
+        "pack_bytes": 22513,
+        "pack_sha256": "dfdd775463bdb1d5d6af039f632ddf2e60a483ed77c8b0d48f081cd2c104fec3"
+      }
+    },
+    {
+      "language": "sv",
+      "name": "Swedish",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "1994-03-03",
+      "author": "Jan Michael Rynning",
+      "license": "LPPL-1.3c",
+      "license_file": "sv/LICENSE",
+      "notice": "sv/NOTICE",
+      "sources": [
+        {
+          "file": "sv/upstream/hyph-sv.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-sv.tex",
+          "sha256": "102253382bd91cdb7535de5c20744254c9ac9aaa4ca12ed420eb835e5004c0b3"
+        },
+        {
+          "file": "sv/upstream/hyph-sv.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-sv.pat.txt",
+          "sha256": "1fbf98f5d316712fd4e86f564643ad7341184f9ce8b30e0e18d06eceb4f52a79"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,228,229,233,246],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[86,118],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[118,118],[119,119],[120,120],[121,121],[122,122],[196,228],[197,229],[201,233],[214,246],[228,228],[229,229],[233,233],[246,246],[8490,107],[8491,229]],
+      "pack_file": "packs/sv.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "sv/upstream/hyph-sv.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 4693,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 30,
+        "case_map_size": 62,
+        "trie_nodes": 7485,
+        "trie_edges": 7484,
+        "max_pattern_depth": 8,
+        "max_exception_length": 0,
+        "weight_bytes": 23378,
+        "pack_bytes": 38563,
+        "pack_sha256": "48b97b470253011d1fd5b9bc623454ec899886c1517035a91c3a9397b6baaa1f"
+      }
+    },
+    {
+      "language": "tk",
+      "name": "Turkmen",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "0.1 16 March 2010",
+      "author": "Nazar Annagurban",
+      "license": "MIT",
+      "license_file": "tk/LICENSE",
+      "notice": "tk/NOTICE",
+      "sources": [
+        {
+          "file": "tk/upstream/hyph-tk.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-tk.tex",
+          "sha256": "801ef59c14dab4fec0a9ae178632e63b8ef9f0362dcea74f4a3689a4a7908690"
+        },
+        {
+          "file": "tk/upstream/hyph-tk.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-tk.pat.txt",
+          "sha256": "a016ebc51d23accd92d958f58b4c10583432f56ea4e70ab2987bbf517ca8ec50"
+        }
+      ],
+      "alphabet": [97,98,100,101,102,103,104,105,106,107,108,109,110,111,112,114,115,116,117,119,121,122,228,231,246,252,253,328,351,382],
+      "case_map": [[65,97],[66,98],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[87,119],[89,121],[90,122],[97,97],[98,98],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[119,119],[121,121],[122,122],[196,228],[199,231],[214,246],[220,252],[221,253],[228,228],[231,231],[246,246],[252,252],[253,253],[327,328],[328,328],[350,351],[351,351],[381,382],[382,382],[8490,107]],
+      "pack_file": "packs/tk.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "tk/upstream/hyph-tk.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 2371,
+        "dropped_patterns": 1,
+        "exception_count": 0,
+        "alphabet_size": 30,
+        "case_map_size": 61,
+        "trie_nodes": 2613,
+        "trie_edges": 2612,
+        "max_pattern_depth": 3,
+        "max_exception_length": 0,
+        "weight_bytes": 9043,
+        "pack_bytes": 14476,
+        "pack_sha256": "ccb0c45e7e3f4cc124bb54b4fb2e3d8a69d5353c1fc5588b5d80b36cdcaf42d0"
+      }
+    },
+    {
+      "language": "tr",
+      "name": "Turkish",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": null,
+      "author": "Pierre A. MacKay, H. Turgut Uyar, S. Ekin Kocabas, Mojca Miklavec",
+      "license": "LPPL-1.3c",
+      "license_file": "tr/LICENSE",
+      "notice": "tr/NOTICE",
+      "sources": [
+        {
+          "file": "tr/upstream/hyph-tr.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-tr.tex",
+          "sha256": "9243b6fc1426b07dae71c6136bd7d4a907e01a36ab6326f349ee6c310e6bb2b5"
+        },
+        {
+          "file": "tr/upstream/hyph-tr.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-tr.pat.txt",
+          "sha256": "0e7dda13d183f667e3eca0f7ea426dbe51458ca6072b878eb35102966ec22f03"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,114,115,116,117,118,121,122,226,231,238,246,251,252,287,305,351],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,305],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[82,114],[83,115],[84,116],[85,117],[86,118],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[114,114],[115,115],[116,116],[117,117],[118,118],[121,121],[122,122],[194,226],[199,231],[206,238],[214,246],[219,251],[220,252],[226,226],[231,231],[238,238],[246,246],[251,251],[252,252],[286,287],[287,287],[304,105],[305,305],[350,351],[351,351],[8490,107]],
+      "pack_file": "packs/tr.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "tr/upstream/hyph-tr.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 597,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 32,
+        "case_map_size": 65,
+        "trie_nodes": 605,
+        "trie_edges": 604,
+        "max_pattern_depth": 5,
+        "max_exception_length": 0,
+        "weight_bytes": 1767,
+        "pack_bytes": 3200,
+        "pack_sha256": "b24eb096a96ead0a3df31e2a9bf2de71fcec61cc81ed91ce102235e80db26c2c"
+      }
+    },
+    {
+      "language": "uk",
+      "name": "Ukrainian",
+      "left_min": 2,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2001/05/10",
+      "author": "Maksym Polyakov",
+      "license": "MIT",
+      "license_file": "uk/LICENSE",
+      "notice": "uk/NOTICE",
+      "sources": [
+        {
+          "file": "uk/upstream/hyph-uk.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-uk.tex",
+          "sha256": "9f57d9593f4b8a93e033f7f9649aaf3abb49d17117cbd987692b626e13374c55"
+        },
+        {
+          "file": "uk/upstream/hyph-uk.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-uk.pat.txt",
+          "sha256": "48c8640eb073bee879fb3d57cd91068bf70129b0bb8f7f5db6ecf9e056b57d1e"
+        }
+      ],
+      "alphabet": [39,1072,1073,1074,1075,1076,1077,1078,1079,1080,1081,1082,1083,1084,1085,1086,1087,1088,1089,1090,1091,1092,1093,1094,1095,1096,1097,1100,1102,1103,1108,1110,1111,1169,8217],
+      "case_map": [[39,39],[1028,1108],[1030,1110],[1031,1111],[1040,1072],[1041,1073],[1042,1074],[1043,1075],[1044,1076],[1045,1077],[1046,1078],[1047,1079],[1048,1080],[1049,1081],[1050,1082],[1051,1083],[1052,1084],[1053,1085],[1054,1086],[1055,1087],[1056,1088],[1057,1089],[1058,1090],[1059,1091],[1060,1092],[1061,1093],[1062,1094],[1063,1095],[1064,1096],[1065,1097],[1068,1100],[1070,1102],[1071,1103],[1072,1072],[1073,1073],[1074,1074],[1075,1075],[1076,1076],[1077,1077],[1078,1078],[1079,1079],[1080,1080],[1081,1081],[1082,1082],[1083,1083],[1084,1084],[1085,1085],[1086,1086],[1087,1087],[1088,1088],[1089,1089],[1090,1090],[1091,1091],[1092,1092],[1093,1093],[1094,1094],[1095,1095],[1096,1096],[1097,1097],[1100,1100],[1102,1102],[1103,1103],[1108,1108],[1110,1110],[1111,1111],[1168,1169],[1169,1169],[8217,8217]],
+      "pack_file": "packs/uk.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "uk/upstream/hyph-uk.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 2082,
+        "dropped_patterns": 2483,
+        "exception_count": 0,
+        "alphabet_size": 35,
+        "case_map_size": 68,
+        "trie_nodes": 4605,
+        "trie_edges": 4604,
+        "max_pattern_depth": 12,
+        "max_exception_length": 0,
+        "weight_bytes": 11485,
+        "pack_bytes": 20924,
+        "pack_sha256": "b5c1c8c0cfa2be7ccd34307c7d9b43c9e588baa08f994c3e09e9730ddd8d925d"
+      }
+    },
+    {
+      "language": "zh-latn-pinyin",
+      "name": "Mandarin Chinese, pinyin transliteration",
+      "left_min": 1,
+      "right_min": 2,
+      "minima": "typesetting",
+      "pattern_version": "2018-11-25",
+      "author": "Werner Lemberg",
+      "license": "MIT",
+      "license_file": "zh-latn-pinyin/LICENSE",
+      "notice": "zh-latn-pinyin/NOTICE",
+      "sources": [
+        {
+          "file": "zh-latn-pinyin/upstream/hyph-zh-latn-pinyin.tex",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/tex/hyph-zh-latn-pinyin.tex",
+          "sha256": "c007e61bd59a16a00e12603b9a97968d730b955627d1aed5d856c5e425f7970e"
+        },
+        {
+          "file": "zh-latn-pinyin/upstream/hyph-zh-latn-pinyin.pat.txt",
+          "upstream_path": "hyph-utf8/tex/generic/hyph-utf8/patterns/txt/hyph-zh-latn-pinyin.pat.txt",
+          "sha256": "33cb4ef6f14ae339f1454a5e8a34ab751517862e98c52e9a4f0adeecda0f3fc7"
+        }
+      ],
+      "alphabet": [97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,119,120,121,122,224,225,232,233,236,237,242,243,249,250,252,257,275,283,299,333,363,462,464,466,468,470,472,474,476],
+      "case_map": [[65,97],[66,98],[67,99],[68,100],[69,101],[70,102],[71,103],[72,104],[73,105],[74,106],[75,107],[76,108],[77,109],[78,110],[79,111],[80,112],[81,113],[82,114],[83,115],[84,116],[85,117],[87,119],[88,120],[89,121],[90,122],[97,97],[98,98],[99,99],[100,100],[101,101],[102,102],[103,103],[104,104],[105,105],[106,106],[107,107],[108,108],[109,109],[110,110],[111,111],[112,112],[113,113],[114,114],[115,115],[116,116],[117,117],[119,119],[120,120],[121,121],[122,122],[192,224],[193,225],[200,232],[201,233],[204,236],[205,237],[210,242],[211,243],[217,249],[218,250],[220,252],[224,224],[225,225],[232,232],[233,233],[236,236],[237,237],[242,242],[243,243],[249,249],[250,250],[252,252],[256,257],[257,257],[274,275],[275,275],[282,283],[283,283],[298,299],[299,299],[332,333],[333,333],[362,363],[363,363],[461,462],[462,462],[463,464],[464,464],[465,466],[466,466],[467,468],[468,468],[469,470],[470,470],[471,472],[472,472],[473,474],[474,474],[475,476],[476,476],[8490,107]],
+      "pack_file": "packs/zh-latn-pinyin.hyph",
+      "upstream_commit": "bf00fcd3fda64ff2d4325744083b6c97b9f02755",
+      "pattern_file": "zh-latn-pinyin/upstream/hyph-zh-latn-pinyin.pat.txt",
+      "exception_file": null,
+      "pack": {
+        "pattern_count": 684,
+        "dropped_patterns": 0,
+        "exception_count": 0,
+        "alphabet_size": 50,
+        "case_map_size": 101,
+        "trie_nodes": 718,
+        "trie_edges": 717,
+        "max_pattern_depth": 2,
+        "max_exception_length": 0,
+        "weight_bytes": 2052,
+        "pack_bytes": 3807,
+        "pack_sha256": "db372d3df609205db05f5827683d9480b2e0dfc5dd8738abbe1f619f8ef98ae8"
+      }
     }
-  ]
+  ],
+  "deferred": [
+    {
+      "language": "as",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "bn",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "cop",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "cu",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "gu",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "hi",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "kn",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "la-x-classic",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "la-x-liturgic",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "ml",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "mr",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "or",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "pa",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "sa",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "ta",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "te",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    },
+    {
+      "language": "th",
+      "reason": "patterns over letters of more than one code point (combining marks, zero-width joiners)"
+    }
+  ],
+  "excluded": [
+    {
+      "language": "ar",
+      "reason": "no patterns: hyph-utf8 disables hyphenation for Arabic"
+    },
+    {
+      "language": "fa",
+      "reason": "no patterns: hyph-utf8 disables hyphenation for Persian"
+    },
+    {
+      "language": "he",
+      "reason": "no patterns: hyph-utf8 disables hyphenation for Hebrew"
+    },
+    {
+      "language": "mn-cyrl-x-lmc",
+      "reason": "no patterns of its own (its .tex loads mn-cyrl with other minima) and licence text NONE; lookup gives it mn-cyrl's"
+    },
+    {
+      "language": "no",
+      "reason": "no patterns of its own (its .tex loads nb); the language table gives it nb's"
+    },
+    {
+      "language": "ro",
+      "reason": "no permission to redistribute found; looked in patterns/tex/hyph-ro.tex header (licence text: [None]); old/hyphen/rohyphen.tex and old/xu-hyphen/xu-rohyphen.tex (copyright only); collaboration/repository/offo/ro.xml ('licence terms are unchanged'); hyph-utf8/source/generic/hyph-utf8/lib/tex/hyphen/authors.yml (author record, not contacted); webpage/index.html and ROADMAP (no terms)"
+    },
+    {
+      "language": "vi",
+      "reason": "no patterns: hyph-utf8 disables hyphenation for Vietnamese"
+    }
+  ],
+  "licences": {
+    "LPPL-1.3c": "licences/LPPL-1.3c.txt",
+    "GPL-2.0": "licences/GPL-2.0.txt",
+    "LGPL-2.1": "licences/LGPL-2.1.txt",
+    "LGPL-3.0": "licences/LGPL-3.0.txt",
+    "GPL-3.0": "licences/GPL-3.0.txt",
+    "Unlicense": "licences/Unlicense.txt",
+    "MIT": "licences/MIT.txt"
+  }
 }

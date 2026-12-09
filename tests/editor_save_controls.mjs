@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, chooseSplit } from './editor_browser_driver.mjs';
+import { withEditorBrowser, openSourcePane } from './editor_browser_driver.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 const app = await launchEditor({
     worker: process.argv[2] || 'build-native-edit/litryn_editor_worker',
@@ -10,7 +11,7 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
     ),
 });
 try {
@@ -20,7 +21,7 @@ try {
         });
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-        await chooseSplit(b);
+        await openSourcePane(b);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.clickElement(selector);
@@ -28,20 +29,23 @@ try {
         for (const mode of ['cancel', 'write', 'close']) {
             const before = app.snapshot();
             await b.evaluate(`saveControl.mode=${JSON.stringify(mode)}`);
-            await click('[data-command=save]');
+            await click(hook('file.save-source'));
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#notice").textContent.includes("Save did not complete")',
+                    'document.querySelector("#notice").textContent.includes("The document was not saved")',
                 ),
             );
             assert(!app.snapshot().saved);
             assert.equal(app.snapshot().revision, before.revision);
             assert.equal(app.snapshot().steps, before.steps);
             assert.equal(app.snapshot().name, before.name);
+            // Cancelling the picker is the person's choice, not a fault the console reports; a
+            // failed write is the fault this fixture injects.
+            if (mode === 'cancel') assert.deepEqual(b.errors, []);
         }
         const original = Buffer.from(app.snapshot().source, 'base64');
         await b.evaluate("saveControl.mode='hold'");
-        await click('[data-command=save]');
+        await click(hook('file.save-source'));
         await b.wait(() => b.evaluate('!!saveControl.release'));
         assert(Buffer.from(await b.evaluate('saveControl.bytes')).equals(original));
         await click('.cm-content');
@@ -56,14 +60,14 @@ try {
         await b.evaluate('saveControl.release()');
         await b.wait(() =>
             b.evaluate(
-                'document.querySelector("#notice").textContent.includes("Saved earlier revision")',
+                'document.querySelector("#notice").textContent.includes("without your latest changes")',
             ),
         );
         assert(!app.snapshot().saved);
         assert.equal(app.snapshot().savedRevision, '1');
         assert.equal(app.snapshot().name, 'Chosen file.litryn');
-        await b.wait(() => b.evaluate('!document.querySelector("[data-command=undo]").disabled'));
-        await click('[data-command=undo]');
+        await b.wait(() => b.evaluate(`!document.querySelector(${jsHook('edit.undo')}).disabled`));
+        await click(hook('edit.undo'));
         await b.wait(() => app.snapshot().saved);
         assert(Buffer.from(app.snapshot().source, 'base64').equals(original));
         console.log(

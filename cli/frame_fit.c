@@ -6,7 +6,7 @@ typedef struct search
     const litryn_frame_fit_request *q;
     litryn_frame_fit_plan *plan;
     litryn_vector proposal;
-    char story[LITRYN_PUBLISHING_ID_BYTES];
+    const char *story; /* The thread's story id, its graph's (q->graph), whole. */
 } search;
 
 /* Exact bytes of the current source with ascending nonoverlapping edits applied. */
@@ -168,18 +168,23 @@ static litryn_result fit_height(search *m, const litryn_publishing_view *view,
     const litryn_publishing_page *page = view->pages + tail->page;
     litryn_u64 paper = 0;
     litryn_u64 top = 0;
+    litryn_u64 above = 0; /* How far its top stands above its page. */
     litryn_u64 inset = 0;
     litryn_frame_fit_plan *plan = m->plan;
+    litryn_quantity_rational y = tail->lengths[LITRYN_PUBLISHING_Y].absolute;
+    const bool raised = y.negative;
+    y.negative = false;
     if (!to_grid(page->height.absolute, false, &paper) ||
-        !to_grid(tail->lengths[LITRYN_PUBLISHING_Y].absolute, true, &top) ||
+        !to_grid(y, !raised, raised ? &above : &top) ||
         !to_grid(tail->lengths[LITRYN_PUBLISHING_INSET].absolute, true, &inset) ||
-        inset > UINT64_MAX / 2 - 1 || top >= paper || 2 * inset + 1 > paper - top)
+        inset > UINT64_MAX / 2 - 1 || top >= paper || above > UINT64_MAX - paper ||
+        2 * inset + 1 > paper - top + above)
     {
         plan->outcome = LITRYN_FRAME_FIT_NO_ROOM;
         return LITRYN_OK;
     }
     const litryn_u64 lowest = 2 * inset + 1;
-    const litryn_u64 highest = paper - top;
+    const litryn_u64 highest = paper - top + above;
     bool stop = false;
     bool overset = false;
     litryn_result r = probe_height(m, view, tail, highest, &overset, &stop);
@@ -388,7 +393,7 @@ litryn_result litryn_frame_fit_measure(const litryn_frame_fit_request *q,
         }
         else
         {
-            memcpy(m.story, view.stories[tail->story].id, sizeof(m.story));
+            m.story = view.stories[tail->story].id;
             r = q->action == LITRYN_FRAME_FIT_HEIGHT ? fit_height(&m, &view, tail)
                                                      : extend_pages(&m, &view, tail);
         }

@@ -190,124 +190,28 @@ litryn_result litryn_publishing_column_width(const litryn_publishing *model, siz
 litryn_result litryn_publishing_column_materialize(const litryn_publishing *model, size_t frame,
                                                    size_t column, litryn_publishing_column_box *out)
 {
+    litryn_publishing_column_edges e;
     if (!model || !out)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-#define EXACT(call) \
-    do \
-    { \
-        litryn_result result_ = (call); \
-        if (result_ != LITRYN_OK) \
-            return result_; \
-    } while (0)
-    litryn_publishing_view view;
-    EXACT(litryn_publishing_get(model, &view));
-    if (frame >= view.frame_count || column >= view.frames[frame].columns)
+    litryn_result r = litryn_publishing_column_edges_at(model, frame, column, &e);
+    if (r == LITRYN_OK)
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
+        r = e.status;
     }
-    const litryn_publishing_frame *f = &view.frames[frame];
-    litryn_quantity q[LITRYN_PUBLISHING_FRAME_LENGTHS];
-    for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
+    if (r == LITRYN_OK)
     {
-        q[i] = (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = f->lengths[i]};
+        *out = (litryn_publishing_column_box){.frame = frame,
+                                              .page = e.page,
+                                              .column = column,
+                                              .left = e.left,
+                                              .top = e.top,
+                                              .right = e.right,
+                                              .bottom = e.bottom,
+                                              .side = e.side};
     }
-    litryn_quantity scalar = {.kind = LITRYN_QUANTITY_SCALAR, .as.scalar = {2, 1, false}};
-    litryn_quantity used;
-    litryn_quantity width;
-    litryn_quantity step;
-    litryn_quantity left;
-    litryn_quantity top;
-    litryn_quantity right;
-    litryn_quantity bottom;
-    EXACT(
-        exact_binary(q[LITRYN_PUBLISHING_INSET], scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &used));
-    EXACT(
-        exact_binary(q[LITRYN_PUBLISHING_WIDTH], used, LITRYN_AUTHORED_OPERATOR_SUBTRACT, &width));
-    scalar.as.scalar.numerator = f->columns - 1;
-    EXACT(exact_binary(q[LITRYN_PUBLISHING_GUTTER], scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY,
-                       &used));
-    EXACT(exact_binary(width, used, LITRYN_AUTHORED_OPERATOR_SUBTRACT, &width));
-    scalar.as.scalar.numerator = f->columns;
-    EXACT(exact_binary(width, scalar, LITRYN_AUTHORED_OPERATOR_DIVIDE, &width));
-    EXACT(exact_binary(q[LITRYN_PUBLISHING_X], q[LITRYN_PUBLISHING_INSET],
-                       LITRYN_AUTHORED_OPERATOR_ADD, &left));
-    if (column)
-    {
-        /* Column zero has no offset. An unused gutter must not introduce an
-         * overflowing intermediate for an otherwise representable box. */
-        EXACT(
-            exact_binary(width, q[LITRYN_PUBLISHING_GUTTER], LITRYN_AUTHORED_OPERATOR_ADD, &step));
-        scalar.as.scalar.numerator = column;
-        EXACT(exact_binary(step, scalar, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &used));
-        EXACT(exact_binary(left, used, LITRYN_AUTHORED_OPERATOR_ADD, &left));
-    }
-    EXACT(exact_binary(left, width, LITRYN_AUTHORED_OPERATOR_ADD, &right));
-    EXACT(exact_binary(q[LITRYN_PUBLISHING_Y], q[LITRYN_PUBLISHING_INSET],
-                       LITRYN_AUTHORED_OPERATOR_ADD, &top));
-    EXACT(exact_binary(q[LITRYN_PUBLISHING_Y], q[LITRYN_PUBLISHING_HEIGHT],
-                       LITRYN_AUTHORED_OPERATOR_ADD, &bottom));
-    EXACT(exact_binary(bottom, q[LITRYN_PUBLISHING_INSET], LITRYN_AUTHORED_OPERATOR_SUBTRACT,
-                       &bottom));
-    litryn_publishing_column_box box = {.frame = frame,
-                                        .page = f->page,
-                                        .column = column,
-                                        .side = f->page < view.page_count ? view.pages[f->page].side
-                                                                          : 0};
-    EXACT(coordinate(left, &box.left));
-    EXACT(coordinate(right, &box.right));
-    if (f->column_balance)
-    {
-        /* Balanced columns share one measure, which balancing needs to move a line between them
-         * unchanged: the column width rounded once, rather than each edge. */
-        litryn_layout_unit measure;
-        EXACT(coordinate(width, &measure));
-        if (measure > INT64_MAX - box.left)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        box.right = box.left + measure;
-    }
-    EXACT(coordinate(top, &box.top));
-    EXACT(coordinate(bottom, &box.bottom));
-    if (f->shaped)
-    {
-        /* A shaped frame's box is its outline's bounds where its origin stands (LANGUAGE_12 §5):
-         * x and y place the origin, the bounds start shape_box from it. */
-        const int64_t dx = f->shape_box[0], dy = f->shape_box[1];
-        if ((dx > 0 && (box.left > INT64_MAX - dx || box.right > INT64_MAX - dx)) ||
-            (dx < 0 && (box.left < INT64_MIN - dx || box.right < INT64_MIN - dx)) ||
-            (dy > 0 && (box.top > INT64_MAX - dy || box.bottom > INT64_MAX - dy)) ||
-            (dy < 0 && (box.top < INT64_MIN - dy || box.bottom < INT64_MIN - dy)))
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        box.left += dx;
-        box.right += dx;
-        box.top += dy;
-        box.bottom += dy;
-        if (f->along)
-        {
-            /* A path frame's one line, unbent (STATUS "Text on a path"): from its bounds' top
-             * left, its reach wide and LITRYN_PUBLISHING_ALONG_EXTENT high. */
-            const int64_t measure = f->along_end - f->along_start;
-            if (measure <= 0 || box.left > INT64_MAX - measure ||
-                box.top > INT64_MAX - LITRYN_PUBLISHING_ALONG_EXTENT)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            box.right = box.left + measure;
-            box.bottom = box.top + LITRYN_PUBLISHING_ALONG_EXTENT;
-        }
-    }
-    if (box.left >= box.right || box.top >= box.bottom)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out = box;
-    return LITRYN_OK;
-#undef EXACT
+    return r;
 }
 
 static litryn_result signed_coordinate(litryn_quantity q, litryn_layout_unit *out)
@@ -329,9 +233,10 @@ static litryn_result signed_coordinate(litryn_quantity q, litryn_layout_unit *ou
 }
 
 litryn_result litryn_publishing_graphic_materialize(const litryn_publishing_graphic *g,
+                                                    const litryn_publishing_corner *corner,
                                                     litryn_publishing_graphic_box *out)
 {
-    if (!g || !out || g->kind > LITRYN_PUBLISHING_ELLIPSE)
+    if (!g || !corner || !out || g->kind > LITRYN_PUBLISHING_ELLIPSE)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -380,12 +285,12 @@ litryn_result litryn_publishing_graphic_materialize(const litryn_publishing_grap
     }
     litryn_publishing_graphic_box box = {positions[0], positions[1], positions[2],
                                          positions[3], stroke,       {0, 0, 0, 0}};
-    if (g->kind == LITRYN_PUBLISHING_RECTANGLE && g->corner.form)
+    if (g->kind == LITRYN_PUBLISHING_RECTANGLE && corner->form)
     {
         for (size_t k = 0; k < 4; ++k)
         {
             const litryn_quantity q = {.kind = LITRYN_QUANTITY_LENGTH,
-                                       .as.length = g->corner.radius[k]};
+                                       .as.length = corner->radius[k]};
             GRAPHIC_TRY(coordinate(q, &box.corner[k]));
         }
         litryn_path_corners_clamp(box.right - box.left, box.bottom - box.top, box.corner);
@@ -594,7 +499,7 @@ litryn_result litryn_publishing_picture_materialize(const litryn_quantity_length
 #undef IMAGE_TRY
 }
 
-/* One wrap's page box (LANGUAGE_12 §5): `box` (left, top, right, bottom) through `world`,
+/* One wrap's page box (LANGUAGE §5): `box` (left, top, right, bottom) through `world`,
  * axis-aligned. */
 static litryn_result wrap_box(const litryn_affine *world, const litryn_layout_unit box[4],
                               litryn_layout_unit out[4])
@@ -618,7 +523,7 @@ static litryn_result wrap_box(const litryn_affine *world, const litryn_layout_un
     return LITRYN_OK;
 }
 
-/* A wrap's visible box (LANGUAGE_12 §12 "Wrap": `bounds` is the box after clipping): `box`, in
+/* A wrap's visible box (LANGUAGE §12 "Wrap": `bounds` is the box after clipping): `box`, in
  * page coordinates, kept within the bounds of group `up`'s clip, if it has one, through the group's
  * own map (`world`: a clip is in the group's coordinates, outside its fit, as paint's scope opens
  * it) and `to_page` (page from its owner's coordinates). Upright, so under a turned clip a
@@ -628,7 +533,7 @@ static litryn_result wrap_clip(const litryn_publishing_view *m, size_t up,
                                const litryn_affine *to_page, litryn_layout_unit box[4],
                                bool *hidden)
 {
-    const size_t clip = m->nodes[up].effect.clip;
+    const size_t clip = litryn_publishing_node_effect(m, &m->nodes[up])->clip;
     if (clip == SIZE_MAX)
     {
         return LITRYN_OK;
@@ -666,8 +571,8 @@ static litryn_result wrap_clip(const litryn_publishing_view *m, size_t up,
     return LITRYN_OK;
 }
 
-/* A use's inputs for one of its artwork's leaves (litryn_publishing_placement_override): its x, y,
- * width and height as that use gives them, as paint reads them. */
+/* A decoration's own box for one of its artwork's leaves with `area:`
+ * (litryn_publishing_placement_override): its x, y, width and height on a page of side `side`. */
 static void placed_lengths(const litryn_publishing_view *m,
                            const litryn_publishing_placement *placement, size_t node, unsigned side,
                            litryn_quantity_length lengths[4])
@@ -704,7 +609,7 @@ static litryn_result sized_box(const litryn_quantity_length lengths[4], litryn_l
     return r;
 }
 
-/* A leaf's box in its own coordinates (W1, W2): a rectangle's, an ellipse's or an image's x, y
+/* A leaf's box in its own coordinates: a rectangle's, an ellipse's or an image's x, y
  * and size (an image's natural or written one); a line's from its start to its end, either way; a
  * path's or a drawn outline's end points and curves' extremes from its x and y; a frame's box. Its
  * stroke beyond the box is not counted. `placement` is the use whose artwork it is in, NULL on a
@@ -739,7 +644,7 @@ static litryn_result leaf_box(const litryn_publishing_view *m, size_t node,
             }
             for (size_t k = 0; r == LITRYN_OK && k < 4; ++k)
             {
-                litryn_layout_unit origin;
+                litryn_layout_unit origin = 0;
                 const litryn_quantity q = {.kind = LITRYN_QUANTITY_LENGTH,
                                            .as.length = g.lengths[k & 1u]};
                 r = signed_coordinate(q, &origin);
@@ -748,7 +653,8 @@ static litryn_result leaf_box(const litryn_publishing_view *m, size_t node,
             return r;
         }
         litryn_publishing_graphic_box b;
-        r = litryn_publishing_graphic_materialize(&g, &b);
+        r = litryn_publishing_graphic_materialize(
+            &g, &litryn_publishing_graphic_parts(m, &g).corner->corner, &b);
         box[0] = b.left < b.right ? b.left : b.right;
         box[1] = b.top < b.bottom ? b.top : b.bottom;
         box[2] = b.left < b.right ? b.right : b.left;
@@ -793,7 +699,7 @@ static void join_box(litryn_layout_unit into[4], bool *none, const litryn_layout
     *none = false;
 }
 
-/* What node `node` shows (LANGUAGE_12 §12, `bounds`), in page coordinates, upright: a leaf's box
+/* What node `node` shows (LANGUAGE §12, `bounds`), in page coordinates, upright: a leaf's box
  * through its transforms; a group's, the union of what its children show, within its own clip;
  * a use's, the union of what its artwork's top-level nodes show, through the use. `to_page` maps
  * its owner's coordinates to the page; `placement` is the use whose artwork it is in, NULL on a
@@ -833,7 +739,7 @@ static litryn_result shown_box(const litryn_publishing_view *m, size_t node,
         return r;
     }
     litryn_affine map;
-    r = litryn_affine_multiply(to_page, &n->content, &map);
+    r = litryn_affine_multiply(to_page, &m->nodes[node].content, &map);
     if (r != LITRYN_OK)
     {
         return r;
@@ -874,12 +780,14 @@ static const litryn_publishing_wrap *node_wrap(const litryn_publishing_view *m, 
     switch (n->kind)
     {
         case LITRYN_PUBLISHING_NODE_GRAPHIC:
-            return n->object < m->graphic_count ? &m->graphics[n->object].wrap : NULL;
+            return n->object < m->graphic_count
+                       ? litryn_publishing_shape_wrap(m, &m->graphics[n->object])
+                       : NULL;
         case LITRYN_PUBLISHING_NODE_IMAGE:
             return n->object < m->image_count ? &m->images[n->object].wrap : NULL;
         case LITRYN_PUBLISHING_NODE_GROUP:
         case LITRYN_PUBLISHING_NODE_INSTANCE:
-            return &n->wrap;
+            return litryn_publishing_node_wrap(m, n);
         default:
             return NULL;
     }
@@ -1049,7 +957,7 @@ static litryn_result wrap_block(wrap_reader *w, const litryn_publishing_wrap *wr
         }
         if (keep == LITRYN_PUBLISHING_WRAP_BOTH)
         {
-            /* Text on both sides: it blocks only its own box (STATUS "Text wrap"). */
+            /* Text on both sides: it blocks only its own box. */
             block.left = left > 0 ? left : 0;
             block.right = right < width ? right : width;
         }
@@ -1075,7 +983,7 @@ static litryn_result wrap_block(wrap_reader *w, const litryn_publishing_wrap *wr
     return LITRYN_OK;
 }
 
-/* The wraps inside the artwork of use `levels[depth - 1].use` (W2e, STATUS "Text wrap"): every
+/* The wraps inside the artwork of use `levels[depth - 1].use`: every
  * drawn shape, image, group and nested use in it with a wrap, what it shows there through the
  * use's map and each use's inputs, within the clips above it in the artwork and above each use it
  * stands in, in the artwork's node order; a nested use's artwork next, at its place. A group
@@ -1120,9 +1028,29 @@ static litryn_result artwork_wraps(wrap_reader *w, wrap_level *levels, size_t de
     return r;
 }
 
+/* The map from `frame`'s own coordinates, where its columns and lines stand, to its page's: a
+ * frame in a group stands in its group's coordinates, a use's text in its artwork's text node's
+ * through the use (`*text` that node, else SIZE_MAX). */
+static litryn_result frame_map(const litryn_publishing_view *m, size_t frame, litryn_affine *out,
+                               size_t *text)
+{
+    const size_t holder = m->frames[frame].node;
+    *text = SIZE_MAX;
+    *out = holder < m->node_count ? m->nodes[holder].world : litryn_affine_identity();
+    const size_t instance = m->frames[frame].instance;
+    if (instance && instance <= m->instance_count && holder < m->node_count &&
+        m->instances[instance - 1].resolved.node < m->node_count)
+    {
+        *text = m->instances[instance - 1].resolved.node;
+        /* Its text node's map in that use's instance of its artwork. */
+        return litryn_affine_multiply(&m->nodes[holder].content, &m->nodes[*text].world, out);
+    }
+    return LITRYN_OK;
+}
+
 /* The reader of the wraps reaching column `column` of `frame`: its page, its holder node and the
  * map from its own coordinates to the page's. `*none` when no wrap reaches it: a frame with
- * `wrap-ignore: true`, a path frame (STATUS "Text on a path"), an auto-size frame's provisional
+ * `wrap-ignore: true`, a path frame, an auto-size frame's provisional
  * box, a frame on no page. */
 static litryn_result wrap_open(const litryn_publishing *p, size_t frame, size_t column,
                                const litryn_publishing_view *m, wrap_reader *w, bool *none)
@@ -1135,8 +1063,8 @@ static litryn_result wrap_open(const litryn_publishing *p, size_t frame, size_t 
     if (m->frames[frame].wrap_ignore || m->frames[frame].along ||
         (m->frames[frame].grow && !m->frames[frame].grow_measured))
     {
-        /* An auto-size frame's provisional box reaches wraps its text never meets (STATUS "Frame
-         * alignment and growth"): its measured one is checked in text layout. */
+        /* An auto-size frame's provisional box reaches wraps its text never meets: its measured one
+         * is checked in text layout. */
         return LITRYN_OK;
     }
     w->m = m;
@@ -1148,22 +1076,10 @@ static litryn_result wrap_open(const litryn_publishing *p, size_t frame, size_t 
     {
         return r;
     }
-    const size_t holder = w->holder;
-    /* The frame's own coordinates, where its columns stand, from the page's: a frame in a group
-     * stands in its group's coordinates, a use's text in its artwork's text node's through the
-     * use. Inverted only once a wrap reaches it. */
-    w->to_frame = holder < m->node_count ? m->nodes[holder].world : litryn_affine_identity();
-    const size_t instance = m->frames[frame].instance;
-    if (instance && instance <= m->instance_count && holder < m->node_count &&
-        m->instances[instance - 1].resolved.node < m->node_count)
+    r = frame_map(m, frame, &w->to_frame, &w->text);
+    if (r != LITRYN_OK)
     {
-        w->text = m->instances[instance - 1].resolved.node;
-        r = litryn_affine_multiply(&m->nodes[holder].content, &m->nodes[w->text].world,
-                                   &w->to_frame);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
+        return r;
     }
     w->moved = !litryn_affine_is_identity(&w->to_frame);
     *none = false;
@@ -1194,8 +1110,8 @@ litryn_result litryn_publishing_wraps(const litryn_publishing *p, size_t frame, 
     }
     const size_t page = w.page, holder = w.holder;
     const litryn_affine page_map = litryn_affine_identity();
-    /* Each drawn shape and image with a wrap (W1, W2a), then each group, use and decoration with
-     * one (W2c, W2d, W2e). */
+    /* Each drawn shape and image with a wrap, then each group, use and decoration with
+     * one. */
     for (size_t at = 0; at < m.graphic_count + m.image_count + m.node_count; ++at)
     {
         const bool graphic = at < m.graphic_count;
@@ -1221,7 +1137,7 @@ litryn_result litryn_publishing_wraps(const litryn_publishing *p, size_t frame, 
         {
             continue;
         }
-        /* Not the frames inside the wrapping object itself (LANGUAGE_12 §12): a group's, or a
+        /* Not the frames inside the wrapping object itself (LANGUAGE §12): a group's, or a
          * use's or a decoration's own text, whose frames stand at its node. */
         if (holder >= node && holder < m.nodes[node].end)
         {
@@ -1237,7 +1153,7 @@ litryn_result litryn_publishing_wraps(const litryn_publishing *p, size_t frame, 
             return r;
         }
     }
-    /* Then what wraps inside each artwork placed on the page, by a use or a decoration (W2e), in
+    /* Then what wraps inside each artwork placed on the page, by a use or a decoration, in
      * node order. */
     for (size_t node = 0; node < m.node_count; ++node)
     {
@@ -1258,10 +1174,30 @@ litryn_result litryn_publishing_wraps(const litryn_publishing *p, size_t frame, 
             return r;
         }
     }
+    /* Then each object written in text with a wrap, where composition stood it on this page
+     * (litryn_publishing_anchor_wrap): its box from its own frame's coordinates. */
+    for (size_t k = 0; k < m.anchor_wrap_count; ++k)
+    {
+        const litryn_publishing_anchor_wrap *a = &m.anchor_wraps[k];
+        if (a->frame >= m.frame_count || m.frames[a->frame].page != page)
+        {
+            continue;
+        }
+        litryn_affine map;
+        size_t text;
+        litryn_layout_unit placed[4] = {a->box[0], a->box[1], a->box[2], a->box[3]};
+        r = frame_map(&m, a->frame, &map, &text);
+        r = r == LITRYN_OK && !litryn_affine_is_identity(&map) ? wrap_box(&map, a->box, placed) : r;
+        r = r == LITRYN_OK ? wrap_block(&w, &a->wrap, placed) : r;
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+    }
     return LITRYN_OK;
 }
 
-/* A drawn shape's outline (W3): its geometry, flattened as the boolean operations flatten it in
+/* A drawn shape's outline: its geometry, flattened as the boolean operations flatten it in
  * its own coordinates (chords within 1/4096in on the 1/65536in grid, nonzero), then each point
  * mapped to the page through its node's map, appended to `rings`. Its path, not its stroke. */
 static litryn_result outline_leaf(const litryn_publishing_view *m, size_t node,
@@ -1298,7 +1234,8 @@ static litryn_result outline_leaf(const litryn_publishing_view *m, size_t node,
     else if (g->kind == LITRYN_PUBLISHING_RECTANGLE || g->kind == LITRYN_PUBLISHING_ELLIPSE)
     {
         litryn_publishing_graphic_box b;
-        r = litryn_publishing_graphic_materialize(g, &b);
+        r = litryn_publishing_graphic_materialize(
+            g, &litryn_publishing_graphic_parts(m, g).corner->corner, &b);
         const int64_t l = b.left < b.right ? b.left : b.right,
                       rt = b.left < b.right ? b.right : b.left;
         const int64_t tp = b.top < b.bottom ? b.top : b.bottom,
@@ -1370,7 +1307,7 @@ static litryn_result pixel_edge(uint32_t at, uint32_t count, int64_t extent, boo
     return LITRYN_OK;
 }
 
-/* An image's outline (LANGUAGE_12 §5, "follows its alpha channel"): its picture's rectangle, or
+/* An image's outline (LANGUAGE §5, "follows its alpha channel"): its picture's rectangle, or
  * a transparent PNG's alpha outline, the outer span of each row's visible pixels with no hole,
  * one ring for each run of rows that show any, its edges on the pixel grid mapped outward onto
  * the layout grid (left and top down, right and bottom up), so no visible pixel lies outside it;
@@ -2067,19 +2004,33 @@ static litryn_result rings_extent(const litryn_path_segment *rings, size_t count
 litryn_result litryn_publishing_outline_cut(
     const litryn_path_segment *rings, const litryn_publishing_wrap_outline *outlines, size_t count,
     litryn_layout_unit left, litryn_layout_unit right, litryn_layout_unit top,
-    litryn_layout_unit bottom, litryn_layout_unit room[2 * LITRYN_PUBLISHING_STRETCHES],
-    size_t *rooms)
+    litryn_layout_unit bottom, litryn_allocator allocator,
+    litryn_layout_unit room[2 * LITRYN_PUBLISHING_STRETCHES], size_t *rooms)
 {
     if ((!outlines && count) || !room || !rooms || *rooms > LITRYN_PUBLISHING_STRETCHES ||
-        right <= left || top < INT64_MIN / 4 || top > INT64_MAX / 4 || bottom > INT64_MAX / 4 ||
-        count > 64)
+        right <= left || top < INT64_MIN / 4 || top > INT64_MAX / 4 || bottom > INT64_MAX / 4)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (count > SIZE_MAX / (2 * sizeof(int64_t)))
+    {
+        return LITRYN_ERROR_OVERFLOW;
     }
     const int64_t band_bottom = bottom > top ? bottom : top + 1;
     /* Each outline's blocked interval across the band: its extent where it, grown by its gap,
      * meets the band, grown by its gap, to the column's edge on the side it keeps text from. */
-    int64_t blocks[2 * 64];
+    int64_t inline_blocks[2 * 64];
+    int64_t *blocks = inline_blocks;
+    if (count > 64)
+    {
+        const litryn_result held = litryn_allocate(allocator, 2 * count * sizeof(int64_t),
+                                                   _Alignof(int64_t), (void **)&blocks);
+        if (held != LITRYN_OK)
+        {
+            return held;
+        }
+    }
+    litryn_result status = LITRYN_OK;
     size_t block_count = 0;
     for (size_t k = 0; k < count; ++k)
     {
@@ -2087,15 +2038,16 @@ litryn_result litryn_publishing_outline_cut(
         if (!rings || o->gap[0] < 0 || o->gap[2] < 0 || o->gap[0] > INT64_MAX / 4 ||
             o->gap[2] > INT64_MAX / 4 || o->gap[1] > INT64_MAX / 4 || o->gap[3] > INT64_MAX / 4)
         {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
+            status = LITRYN_ERROR_INVALID_ARGUMENT;
+            break;
         }
         int64_t least = 0, most = 0;
         bool met = false;
-        const litryn_result r = rings_extent(rings + o->first, o->count, top - o->gap[2],
-                                             band_bottom + o->gap[0], &least, &most, &met);
-        if (r != LITRYN_OK)
+        status = rings_extent(rings + o->first, o->count, top - o->gap[2], band_bottom + o->gap[0],
+                              &least, &most, &met);
+        if (status != LITRYN_OK)
         {
-            return r;
+            break;
         }
         if (!met)
         {
@@ -2112,7 +2064,7 @@ litryn_result litryn_publishing_outline_cut(
     const litryn_layout_unit quarter = width / 4 + (width % 4 != 0);
     litryn_layout_unit kept[2 * LITRYN_PUBLISHING_STRETCHES];
     size_t kept_count = 0;
-    for (size_t k = 0; k < *rooms; ++k)
+    for (size_t k = 0; status == LITRYN_OK && k < *rooms; ++k)
     {
         int64_t x = room[2 * k];
         const int64_t to = room[2 * k + 1];
@@ -2148,7 +2100,18 @@ litryn_result litryn_publishing_outline_cut(
             x = y;
         }
     }
-    memcpy(room, kept, 2 * kept_count * sizeof(*room));
+    if (blocks != inline_blocks)
+    {
+        litryn_deallocate(allocator, blocks, 2 * count * sizeof(int64_t), _Alignof(int64_t));
+    }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    if (kept_count)
+    {
+        memcpy(room, kept, 2 * kept_count * sizeof(*room));
+    }
     *rooms = kept_count;
     return LITRYN_OK;
 }

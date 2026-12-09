@@ -1,15 +1,19 @@
 /* Independent evidence of composed output: this runs the shipped `litryn compile` and reads the
  * files it writes, with its own small PDF reader and no engine code but core's inflater for image
  * samples. What it asserts comes from
- * AUTHORING's processing order and from PDF 1.7, not from the emitter. pdftoppm, when present, adds
- * real rendered pixels; without it those checks say so and are skipped. */
+ * PUBLISHING's processing order and from PDF 1.7, not from the emitter. pdftoppm, when present,
+ * adds real rendered pixels; without it those checks say so and are skipped. */
+#include <limits.h>
+#include <math.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/wait.h>
+#include <time.h>
 
+#include "pdf_streams.h"
 #include "test_pdf_samples.h"
 
 #define CHECK(x) \
@@ -84,9 +88,28 @@ static int compile_as(const char *source, const char *name, const char *ext, con
         snprintf(project, sizeof(project), "--library-root '%s/examples'", root);
     }
     snprintf(command, sizeof(command),
-             "'%s' compile '%s' -o '%s/%s%s' --font-dir '%s/tests/fonts/tinos' %s %s 2>'%s/%s.err'",
+             "'%s' compile '%s' -o '%s/%s%s' --font-dir '%s/dependencies/fonts/tinos' %s %s "
+             "2>'%s/%s.err'",
              litryn, input, work, name, ext, root, project, extra, work, name);
     return run(command);
+}
+
+/* A PDF written at `path`, its compressed streams inflated (pdf_streams.h). */
+static bool read_pdf(const char *path, bytes *out)
+{
+    bytes packed = {0};
+    CHECK(read_file(path, &packed));
+    litryn_vector expanded;
+    const bool made = pdf_streams_expand(packed.data, packed.length, &expanded);
+    bytes_free(&packed);
+    CHECK(made);
+    out->data = malloc(expanded.length + 1);
+    CHECK(out->data);
+    memcpy(out->data, expanded.data, expanded.length);
+    out->data[expanded.length] = 0;
+    out->length = expanded.length;
+    litryn_vector_destroy(&expanded);
+    return true;
 }
 
 static bool output_of(const char *source, const char *name, const char *ext, const char *extra,
@@ -107,7 +130,34 @@ static bool output_of(const char *source, const char *name, const char *ext, con
     }
     char path[1024];
     snprintf(path, sizeof(path), "%s/%s%s", work, name, ext);
-    return read_file(path, out);
+    if (strcmp(ext, ".pdf"))
+    {
+        return read_file(path, out);
+    }
+    /* A PDF is read with every stream the writer compressed inflated (pdf_streams.h): as
+     * --pdf-uncompressed writes it but for cross-reference offsets (uncompressed_twin). */
+    return read_pdf(path, out);
+}
+
+/* name.pdf, written from `source`, is the same source written with --pdf-uncompressed, every
+ * stream inflated, object by object (pdf_streams.h), and no longer. */
+static bool uncompressed_twin(const char *source, const char *name, const char *extra)
+{
+    char path[1024], plain_name[512], plain_extra[1024];
+    snprintf(plain_name, sizeof(plain_name), "%s-plain", name);
+    snprintf(plain_extra, sizeof(plain_extra), "%s --pdf-uncompressed", extra);
+    CHECK(compile_as(source, plain_name, ".pdf", plain_extra) == 0);
+    bytes packed = {0}, plain = {0};
+    snprintf(path, sizeof(path), "%s/%s.pdf", work, name);
+    CHECK(read_file(path, &packed));
+    snprintf(path, sizeof(path), "%s/%s.pdf", work, plain_name);
+    CHECK(read_file(path, &plain));
+    const litryn_vector a = {.data = packed.data, .length = packed.length, .element_size = 1};
+    const litryn_vector b = {.data = plain.data, .length = plain.length, .element_size = 1};
+    const bool same = pdf_streams_same(&a, &b) && packed.length < plain.length;
+    bytes_free(&packed);
+    bytes_free(&plain);
+    return same;
 }
 
 static const unsigned char *find_in(const unsigned char *data, size_t length, const char *needle)
@@ -139,7 +189,7 @@ static size_t count(const bytes *b, const char *needle)
     return count_in(b->data, b->length, needle);
 }
 
-/* The bytes of object `id`'s stream, by its indirect /Length: exact even over binary samples. */
+/* The bytes of object `id`'s stream, by its /Length: exact even over binary samples. */
 static bool pdf_object(const bytes *pdf, unsigned long id, const unsigned char **out,
                        size_t *length)
 {
@@ -170,11 +220,19 @@ static bool pdf_stream_after(const bytes *pdf, const unsigned char *dictionary,
         }
     }
     CHECK(key);
-    const unsigned long id = strtoul((const char *)key + 8, NULL, 10);
-    const unsigned char *number;
-    size_t number_length;
-    CHECK(pdf_object(pdf, id, &number, &number_length));
-    *length = strtoul((const char *)number, NULL, 10);
+    char *after = NULL;
+    const unsigned long value = strtoul((const char *)key + 8, &after, 10);
+    if (!strncmp(after, " 0 R", 4))
+    {
+        const unsigned char *number;
+        size_t number_length;
+        CHECK(pdf_object(pdf, value, &number, &number_length));
+        *length = strtoul((const char *)number, NULL, 10);
+    }
+    else
+    {
+        *length = value; /* A font program's, written direct. */
+    }
     *out = dict_end + strlen(">>\nstream\n");
     CHECK(*out + *length <= pdf->data + pdf->length);
     CHECK(!memcmp(*out + *length, "\nendstream", 10));
@@ -258,9 +316,10 @@ static bool group_opacity_evidence(void)
     /* Exactly one transparency group, with its alpha in one graphics state. */
     CHECK(count(&pdf, "/S /Transparency") == 1);
     CHECK(count(&pdf, "/Type /ExtGState") == 1);
-    CHECK(count(&pdf, "/ca 0.500000000 /CA 0.500000000") == 1);
+    CHECK(count(&pdf, "/ca .5 /CA .5") == 1);
     CHECK(count(&pdf, "/SMask /None") == 1);
-    CHECK(count(&pdf, "/Subtype /Form /FormType 1 /BBox [-100000") == 1);
+    /* Its box is the page and an inch around it: nothing beyond the page shows. */
+    CHECK(count(&pdf, "/Subtype /Form /FormType 1 /BBox [-1 -1 7 10] /Group") == 1);
     const unsigned char *page, *form;
     size_t page_length, form_length;
     CHECK(pdf_page_stream(&pdf, 0, &page, &page_length));
@@ -273,9 +332,9 @@ static bool group_opacity_evidence(void)
     CHECK(clip && state && use && clip < state && state < use);
     CHECK(count_in(page, page_length, " gs ") == 1 && count_in(page, page_length, " Do\n") == 1);
     /* The rectangles paint in the form, fully opaque there: no alpha reaches a child. */
-    CHECK(!find_in(page, page_length, "0.117647059 0.352941176 0.627450980 rg"));
-    CHECK(count_in(form, form_length, "0.117647059 0.352941176 0.627450980 rg") == 1);
-    CHECK(count_in(form, form_length, "0.784313725 0.352941176 0.156862745 rg") == 1);
+    CHECK(!find_in(page, page_length, ".117647059 .352941176 .62745098 rg"));
+    CHECK(count_in(form, form_length, ".117647059 .352941176 .62745098 rg") == 1);
+    CHECK(count_in(form, form_length, ".784313725 .352941176 .156862745 rg") == 1);
     CHECK(!find_in(form, form_length, " gs") && !find_in(form, form_length, "/ca"));
     /* SVG: one scope with the opacity and the clip, and no opacity on anything else. */
     CHECK(count(&svg, "opacity=") == 1);
@@ -317,10 +376,9 @@ static bool mask_evidence(void)
     /* The translation applies once, on the page, before the mask's state is set. */
     const unsigned char *moved = find_in(page, page_length, " cm\n");
     const unsigned char *state = find_in(page, page_length, " gs ");
-    CHECK(count_in(page, page_length, "1.000000000 1.000000000 cm") == 1);
+    CHECK(count_in(page, page_length, "1 1 cm") == 1);
     CHECK(moved && state && moved < state);
-    CHECK(!find_in(painted, painted_length, " cm") &&
-          !find_in(art, art_length, "1.000000000 1.000000000 cm"));
+    CHECK(!find_in(painted, painted_length, " cm") && !find_in(art, art_length, "1 1 cm"));
     /* SVG: an alpha mask, defined before the scope that names it, by exactly that name. */
     CHECK(count(&svg, "mask-type=\"alpha\"") == 1);
     const unsigned char *def = find_in(svg.data, svg.length, "<mask id=\"litryn-mask-0_1\"");
@@ -334,13 +392,14 @@ static bool mask_evidence(void)
 
 /* An image paints its file's own samples: the 8 by 6 pixels (30x, 40y, 90, 255) of gradient.png
  * are the PDF's, and the SVG embeds the file unchanged. Photo adjustments capture a new image
- * (LANGUAGE_12 §11): `adjust:` is no field of an image. */
+ * (LANGUAGE §10): `adjust:` is no field of an image. */
 static bool image_sample_evidence(void)
 {
     static const char source[] =
         PAGE_OPEN "\\image(\"resources/gradient.png\",x:1in,y:1in,width:2in)\n}\n";
     bytes pdf = {0}, svg = {0};
     CHECK(output_of(source, "samples", ".pdf", "", &pdf));
+    CHECK(uncompressed_twin(source, "samples", ""));
     CHECK(output_of(source, "samples", ".svg", "", &svg));
     /* Its samples compressed (its alpha is opaque, so no soft mask), read back by core's
      * inflater and PNG's predictors (test_pdf_samples.h). */
@@ -369,6 +428,107 @@ static bool image_sample_evidence(void)
                   "adjust:(brightness:10%,contrast:120%))\n}\n";
     CHECK(compile_as(adjusted, "adjusted", ".pdf", "") == 3); /* An unknown name. */
     puts("PASS image samples: the file's own in PDF and SVG; adjust: is no field");
+    return true;
+}
+
+/* `text-style:` on a text owner (LANGUAGE §4, §6) is the style its text starts in: the same
+ * PDF, byte for byte, as its text wrapped in a \block of that style, for each kind of owner. */
+static bool text_style_identity_evidence(void)
+{
+#define TEXT_STYLES \
+    "\\document(font-size: 10pt, leading: 12pt)\n" \
+    "\\style(lead, font-size: 1.5em, leading: 18pt, start-indent: 12pt, space-before: 6pt,\n" \
+    "  italic: true, align: center, word-spacing: (desired: 120%, max: 150%))\n" \
+    "\\style(aside, base: lead, font-size: 8pt, italic: false)\n"
+#define TEXT_BODY \
+    "First paragraph of the text.\n\nA second, \\strong{with} \\block(aside){an aside}.\n"
+    static const char *const pairs[][2] = {
+        {TEXT_STYLES "\\story(s,text-style:lead,through:[t]){" TEXT_BODY "}\n" PAGE_OPEN
+                     "\\frame(t,x:1in,y:1in,width:3in,height:4in)\n}\n",
+         TEXT_STYLES "\\story(s,through:[t]){\\block(lead){" TEXT_BODY "}}\n" PAGE_OPEN
+                     "\\frame(t,x:1in,y:1in,width:3in,height:4in)\n}\n"},
+        {TEXT_STYLES PAGE_OPEN
+         "\\frame(t,x:1in,y:1in,width:3in,height:4in,text-style:aside){" TEXT_BODY "}\n}\n",
+         TEXT_STYLES PAGE_OPEN
+         "\\frame(t,x:1in,y:1in,width:3in,height:4in){\\block(aside){" TEXT_BODY "}}\n}\n"},
+        {TEXT_STYLES "\\paginate(text,size:a6,margin:14mm,text-style:lead){" TEXT_BODY "}\n",
+         TEXT_STYLES "\\paginate(text,size:a6,margin:14mm){\\block(lead){" TEXT_BODY "}}\n"},
+        {TEXT_STYLES
+         "\\artwork(head){\\frame(t,x:0in,y:0in,width:3in,height:4in,text-style:aside){" TEXT_BODY
+         "}}\n" PAGE_OPEN "\\head(x:1in,y:1in)\n}\n",
+         TEXT_STYLES
+         "\\artwork(head){\\frame(t,x:0in,y:0in,width:3in,height:4in){\\block(aside){" TEXT_BODY
+         "}}}\n" PAGE_OPEN "\\head(x:1in,y:1in)\n}\n"},
+    };
+#undef TEXT_BODY
+#undef TEXT_STYLES
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(*pairs); ++i)
+    {
+        bytes a = {0}, b = {0};
+        CHECK(output_of(pairs[i][0], "text-style-a", ".pdf", "", &a));
+        CHECK(output_of(pairs[i][1], "text-style-b", ".pdf", "", &b));
+        if (a.length != b.length || memcmp(a.data, b.data, a.length))
+        {
+            fprintf(stderr, "text-style owner %zu: %zu and %zu bytes\n", i, a.length, b.length);
+        }
+        CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+        bytes_free(&a);
+        bytes_free(&b);
+    }
+    static const char unknown[] = "\\story(s,text-style:missing,through:[t]){Text.}\n" PAGE_OPEN
+                                  "\\frame(t,x:1in,y:1in,width:3in,height:4in)\n}\n";
+    CHECK(compile_as(unknown, "text-style-unknown", ".pdf", "") != 0);
+    puts("PASS text-style: the same PDF as a \\block of the style round the text, for a story, a "
+         "frame's own text, a paginate and an artwork's frame");
+    return true;
+}
+
+/* A colour written as its parts (LANGUAGE §5, §8): `\\color(r:, g:, b:)` and `\\tint`'s parts are
+ * the same colour as their record, byte for byte, and a gradient stop's `paint:` the colour it
+ * places; parts that are no colour's, and a stop's unknown part, are refused. */
+static bool colour_parts_evidence(void)
+{
+    static const char *const pairs[][2] = {
+        {PAGE_OPEN
+         "\\frame(t,x:1in,y:1in,width:3in,height:2in){A \\color(r:200,g:0,b:0){red} word.}\n}\n",
+         PAGE_OPEN
+         "\\frame(t,x:1in,y:1in,width:3in,height:2in){A \\color((r:200,g:0,b:0)){red} word.}\n}\n"},
+        {PAGE_OPEN "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:\\tint(c:0%,m:60%,y:90%,k:0%,"
+                   "amount:40%))\n}\n",
+         PAGE_OPEN
+         "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:\\tint((c:0%,m:60%,y:90%,k:0%),"
+         "amount:40%))\n}\n"},
+        {PAGE_OPEN "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:\\linear-gradient([(at:0%,"
+                   "paint:black),(at:100%,paint:white)]))\n}\n",
+         PAGE_OPEN "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:\\linear-gradient([black,"
+                   "white]))\n}\n"},
+    };
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(*pairs); ++i)
+    {
+        bytes a = {0}, b = {0};
+        CHECK(output_of(pairs[i][0], "colour-parts-a", ".pdf", "", &a));
+        CHECK(output_of(pairs[i][1], "colour-parts-b", ".pdf", "", &b));
+        CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+        bytes_free(&a);
+        bytes_free(&b);
+    }
+    static const char *const refused[] = {
+        PAGE_OPEN "\\frame(t,x:1in,y:1in,width:3in,height:2in){\\color(r:200,g:0){red}}\n}\n",
+        PAGE_OPEN
+        "\\frame(t,x:1in,y:1in,width:3in,height:2in){\\color(r:1,g:2,b:3,size:2){red}}\n}\n",
+        PAGE_OPEN "\\frame(t,x:1in,y:1in,width:3in,height:2in){\\color(rust,r:1){red}}\n}\n",
+        PAGE_OPEN
+        "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:\\tint(rust,r:1,amount:40%))\n}\n",
+        PAGE_OPEN "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:\\linear-gradient([(at:0%,"
+                  "color:black),(at:100%,color:white)]))\n}\n",
+    };
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
+    {
+        CHECK(compile_as(refused[i], "colour-parts-refused", ".pdf", "") != 0);
+    }
+    puts("PASS a colour's parts as \\color's and \\tint's options are its record, and a stop's "
+         "paint: "
+         "its colour; other parts refuse");
     return true;
 }
 
@@ -459,7 +619,7 @@ static bool leaf_effect_evidence(void)
         snprintf(err, sizeof(err), "%s/%s.err", work, name);
         bytes said = {0};
         CHECK(read_file(err, &said));
-        CHECK(count(&said, "no field with this name") == 1);
+        CHECK(count(&said, "no option of this name") == 1);
         bytes_free(&said);
     }
     /* A named mask and an inline one with the same artwork paint alike. */
@@ -543,7 +703,7 @@ static bool flow_and_artwork_evidence(void)
                          "\\artwork(a){\\frame(f,x:0in,y:0in,width:1in,height:1in)}\n",
                          "use-frame", ".pdf", "") != 0);
     }
-    /* Inputs (LANGUAGE_12 §3): a length an artwork's leaf takes whole, given per use or by default.
+    /* Inputs (LANGUAGE §3): a length an artwork's leaf takes whole, given per use or by default.
      * Two uses paint exactly as the two literal expansions would. */
     {
 #define INPUT_ART \
@@ -570,9 +730,9 @@ static bool flow_and_artwork_evidence(void)
         /* A line's `to:` is a coordinate an input may give, whole, even below zero: each use's
          * line from x 0.5in ends where its literal twin's does. */
         static const char lined[] =
-            "\\artwork(rule,inputs:(end:1.5in)){\\line(x:0.5in,y:0.2in,to:(x:end,y:0in))}\n"
-            "\\page(p,width:6in,height:6in){\\rule(x:1in,y:1in,end:2.5in)\\rule(x:1in,y:2in)"
-            "\\rule(x:2in,y:3in,end:-1.5in)}\n";
+            "\\artwork(rule,inputs:(reach:1.5in)){\\line(x:0.5in,y:0.2in,to:(x:reach,y:0in))}\n"
+            "\\page(p,width:6in,height:6in){\\rule(x:1in,y:1in,reach:2.5in)\\rule(x:1in,y:2in)"
+            "\\rule(x:2in,y:3in,reach:-1.5in)}\n";
         static const char lined_literal[] =
             "\\artwork(r3){\\line(x:0.5in,y:0.2in,to:(x:2.5in,y:0in))}\n"
             "\\artwork(r2){\\line(x:0.5in,y:0.2in,to:(x:1.5in,y:0in))}\n"
@@ -583,14 +743,21 @@ static bool flow_and_artwork_evidence(void)
         CHECK(first.length == second.length && !memcmp(first.data, second.data, first.length));
         bytes_free(&first);
         bytes_free(&second);
-        /* Refused, located: an input read anywhere but a leaf's whole geometry, one with no default
-         * or named like a use's option, and a use giving an input its artwork lacks. */
+        /* An input is read wherever a length is, a group's x and arithmetic among them. */
+        static const char computed[] =
+            "\\artwork(t,inputs:(w:1in)){\\group(x:w,y:0in){\\rectangle(x:0in,y:0in,width:w * 2,"
+            "height:1in,fill:(r:1,g:2,b:3))}}\n\\page(p,width:3in,height:2in){\\t(w:0.5in)}\n";
+        static const char computed_literal[] =
+            "\\artwork(t){\\group(x:0.5in,y:0in){\\rectangle(x:0in,y:0in,width:1in,"
+            "height:1in,fill:(r:1,g:2,b:3))}}\n\\page(p,width:3in,height:2in){\\t}\n";
+        CHECK(output_of(computed, "computed-inputs", ".pdf", "", &first));
+        CHECK(output_of(computed_literal, "computed-literal", ".pdf", "", &second));
+        CHECK(first.length == second.length && !memcmp(first.data, second.data, first.length));
+        bytes_free(&first);
+        bytes_free(&second);
+        /* Refused, located: an input with no default or named like a use's option, a use giving
+         * an input its artwork lacks, and a value no width is. */
         static const char *const refused[] = {
-            "\\artwork(t,inputs:(w:1in)){\\group(x:w,y:0in){"
-            "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:(r:1,g:2,b:3))}}"
-            "\n\\page(p,width:2in,height:2in){\\t}\n",
-            "\\artwork(t,inputs:(w:1in)){\\rectangle(x:0in,y:0in,width:w * "
-            "2,height:1in,fill:(r:1,g:2,b:3))}\n\\page(p,width:2in,height:2in){\\t}\n",
             "\\artwork(t,inputs:(w:length)){\\rectangle(x:0in,y:0in,width:w,"
             "height:1in,fill:(r:1,g:2,b:3))}\n\\page(p,width:2in,height:2in){\\t}\n",
             "\\artwork(t,inputs:(x:1in)){\\rectangle(x:0in,y:0in,width:1in,"
@@ -621,7 +788,7 @@ static bool flow_and_artwork_evidence(void)
         CHECK(compile_as("\\artwork(head){\\frame(t,x:0in,y:0in,width:3in,height:0.4in){\\body}}"
                          "\n\\paginate(text,decorations:[\\head(x:1in){R}]){Body.}\n",
                          "decoration-call-x", ".pdf", "") != 0);
-        /* A leaf needs no id (LANGUAGE_12 §3): an input and an `area:` reach exactly the leaf
+        /* A leaf needs no id (LANGUAGE §3): an input and an `area:` reach exactly the leaf
          * that reads them, never another leaf without one. Each pair paints byte-identically. */
         static const char *const pairs[][2] = {
             {"\\artwork(t,inputs:(w:1in)){\\rectangle(x:0in,y:0in,width:w,"
@@ -706,7 +873,7 @@ static bool placement_evidence(void)
     {
         char source[512];
         snprintf(source, sizeof(source),
-                 "\\story(s,through:[f]){\\block(objective:fit-first,align:%s){Short.}}\n"
+                 "\\story(s,through:[f]){\\block(align:%s){Short.}}\n"
                  "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:4in,height:1in)}\n",
                  choices[i]);
         bytes out = {0};
@@ -729,14 +896,14 @@ static bool text_appearance_evidence(void)
 {
 #define APPEARANCE(fields) \
     "\\style(loud," fields ")\n" \
-    "\\story(s,through:[f]){Plain \\format(loud){styled words} plain.}\n" \
+    "\\story(s,through:[f]){Plain \\format(loud){rolled words} plain.}\n" \
     "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:4in,height:1in)}\n"
     bytes a = {0};
     CHECK(output_of(APPEARANCE("color:(r:255,g:0,b:17)"), "color", ".svg", "", &a));
     CHECK(count(&a, "fill=\"#ff0011\"") > 0 && !count(&a, "data-rule"));
     bytes_free(&a);
     CHECK(output_of(APPEARANCE("color:(r:255,g:0,b:17)"), "color", ".pdf", "", &a));
-    CHECK(count(&a, "rg\n") > 1); /* The page's black, then each colored glyph's own fill. */
+    CHECK(count(&a, "\n1 0 .066666667 rg\n") == 1); /* The coloured words' fill. */
     bytes_free(&a);
     /* What a viewer sees: a big colored word has pixels of that color and none of black. */
     if (run("pdftoppm -v > /dev/null 2>&1") == 0)
@@ -770,7 +937,7 @@ static bool text_appearance_evidence(void)
     return true;
 }
 
-/* Text a stranger's PDF reader finds, whatever paints it: the outlines stay what is drawn. */
+/* Text a stranger's PDF reader finds, in the fonts that paint it. */
 static bool searchable_evidence(void)
 {
     static const char source[] =
@@ -790,7 +957,9 @@ static bool searchable_evidence(void)
         "\\story(w,through:[v]){Faded form words.}\n";
     bytes pdf = {0};
     CHECK(output_of(source, "searchable", ".pdf", "", &pdf));
-    CHECK(count(&pdf, "/Subtype /Type3") == 1 && count(&pdf, "/ToUnicode") == 1);
+    /* Tinos in three faces, each a subset of its own. */
+    CHECK(count(&pdf, "/Subtype /Type0 ") >= 3 && count(&pdf, "/Subtype /CIDFontType2 ") >= 3 &&
+          count(&pdf, "/FontFile2 ") == 3 && !count(&pdf, "/Type3"));
     CHECK(count(&pdf, "/Type /XObject /Subtype /Form"));
     bytes_free(&pdf);
     if (system("pdftotext -v > /dev/null 2>&1") != 0)
@@ -903,6 +1072,7 @@ static bool stream_structure_evidence(void)
     bytes_free(&facts);
     bytes pdf = {0};
     CHECK(output_of(source, "stream", ".pdf", "", &pdf));
+    CHECK(uncompressed_twin(source, "stream", ""));
     /* Three masks by now: first's, the figure's, last's. Each mask a form, each masked group too.
      */
     CHECK(count(&pdf, "/SMask << /Type /Mask /S /Alpha /G ") == 3);
@@ -1008,9 +1178,17 @@ static bool command_line_evidence(void)
     snprintf(path, sizeof(path), "%s/help.txt", work);
     bytes help = {0};
     CHECK(read_file(path, &help));
-    CHECK(!count(&help, "--output") && count(&help, "--format") == 1);
+    CHECK(!count(&help, "--output") && count(&help, "--format") == 1 &&
+          count(&help, "--pdf-uncompressed") == 1);
     bytes_free(&help);
-    puts("PASS --output is an unknown option with the usage exit class");
+    /* The uncompressed switch is PDF's alone. */
+    CHECK(compile_as(source, "usage-uncompressed", ".svg", "--pdf-uncompressed") == 2);
+    bytes said = {0};
+    snprintf(path, sizeof(path), "%s/usage-uncompressed.err", work);
+    CHECK(read_file(path, &said) && count(&said, "--pdf-uncompressed needs pdf output") == 1);
+    bytes_free(&said);
+    puts("PASS --output is an unknown option with the usage exit class; --pdf-uncompressed needs "
+         "PDF");
     return true;
 }
 
@@ -1088,7 +1266,7 @@ static bool rendered_evidence(void)
     snprintf(pdf, sizeof(pdf), "%s/composition.pdf", work);
     snprintf(command, sizeof(command),
              "'%s' compile '%s/examples/composition.litryn' -o '%s' --font-dir "
-             "'%s/tests/fonts/tinos'",
+             "'%s/dependencies/fonts/tinos'",
              litryn, root, pdf, root);
     CHECK(run(command) == 0);
     image groups = {0};
@@ -1132,8 +1310,9 @@ static bool rendered_evidence(void)
 #include "test_pdf_reading.h"
 
 /* A page of 17,000 graphics, past the former 16,384 paint records, renders to SVG and PDF
- * (ROADMAP D11). */
-static bool many_records_evidence(void)
+ * (DEVELOPMENT "No artificial limits"): two cases, each composing the page once (each alone in a
+ * ctest shard). */
+static bool many_records_output(const char *ext, bytes *out)
 {
     const size_t objects = 17000;
     const size_t capacity = objects * 110 + 128;
@@ -1148,19 +1327,31 @@ static bool many_records_evidence(void)
                                i % 7);
     }
     snprintf(text + at, capacity - at, "}\n");
-    bytes svg = {0}, pdf = {0};
-    const bool rendered = output_of(text, "many-records", ".svg", "", &svg) &&
-                          output_of(text, "many-records", ".pdf", "", &pdf);
+    const bool rendered = output_of(text, "many-records", ext, "", out);
     free(text);
-    CHECK(rendered);
+    return rendered;
+}
+
+static bool many_records_svg(void)
+{
+    bytes svg = {0};
+    CHECK(many_records_output(".svg", &svg));
     CHECK(count(&svg, "<rect") + count(&svg, "<path") >= 17000);
-    CHECK(pdf.length > 0);
     bytes_free(&svg);
+    return true;
+}
+
+static bool many_records_pdf(void)
+{
+    bytes pdf = {0};
+    CHECK(many_records_output(".pdf", &pdf));
+    CHECK(pdf.length > 0);
     bytes_free(&pdf);
     return true;
 }
 
-/* A story of 10,001 paragraphs, past the former 10,000, composes (ROADMAP D11). */
+/* A story of 10,001 paragraphs, past the former 10,000, composes (DEVELOPMENT "No artificial
+ * limits"). */
 static bool many_paragraphs_evidence(void)
 {
     const size_t paragraphs = 10001;
@@ -1180,7 +1371,7 @@ static bool many_paragraphs_evidence(void)
 }
 
 /* 1,001 evaluated command calls, past the former 1,000 a document could make, compose; each call
- * keeps its own bounds (ROADMAP D11). */
+ * keeps its own bounds (DEVELOPMENT "No artificial limits"). */
 static bool many_calls_evidence(void)
 {
     static const char head[] = "\\command(aside, takes: inline){ return body }\n"
@@ -1263,7 +1454,7 @@ static bool near(double a, double b)
     return a - b < 1e-6 && b - a < 1e-6;
 }
 
-/* A group's fit (LANGUAGE_12 §5) paints where the same placement written out does, Fit once's
+/* A group's fit (LANGUAGE §5) paints where the same placement written out does, Fit once's
  * spelling: the river picture is 640 by 400 pixels, so 3.2in wide is 2in tall, and covering a 2in
  * by 1.5in box scales it by 3/4 and centres it, 0.2in left. The written-out one is three inches
  * right of the other, clipped by its own group's box. A stretched graphic fills its box. */
@@ -1375,39 +1566,2117 @@ static bool group_fit_evidence(void)
     return true;
 }
 
+/* What a form's content stream paints (PDF 1.7 8.5): the box of its path's control points, and
+ * the stroke state its S uses, its width, cap and join, miter limit 10 unless set. */
+typedef struct form_paint
+{
+    double box[4];
+    size_t points, segments;
+    bool closed;
+    double width, miter;
+    int cap, join;
+} form_paint;
+
+static void form_paint_point(form_paint *p, double x, double y)
+{
+    p->box[0] = !p->points || x < p->box[0] ? x : p->box[0];
+    p->box[1] = !p->points || y < p->box[1] ? y : p->box[1];
+    p->box[2] = !p->points || x > p->box[2] ? x : p->box[2];
+    p->box[3] = !p->points || y > p->box[3] ? y : p->box[3];
+    ++p->points;
+}
+
+static void form_paint_read(const unsigned char *data, size_t length, form_paint *p)
+{
+    *p = (form_paint){.miter = 10};
+    double recent[6] = {0};
+    for (size_t i = 0; i < length;)
+    {
+        size_t end = i;
+        while (end < length && !strchr(" \n\r[]", data[end]))
+        {
+            ++end;
+        }
+        if (end == i)
+        {
+            ++i;
+            continue;
+        }
+        char token[64] = {0};
+        memcpy(token, data + i, end - i < sizeof(token) - 1 ? end - i : sizeof(token) - 1);
+        i = end;
+        char *rest = NULL;
+        const double value = strtod(token, &rest);
+        if (rest != token && !*rest)
+        {
+            memmove(recent, recent + 1, sizeof(double) * 5);
+            recent[5] = value;
+            continue;
+        }
+        if (!strcmp(token, "m") || !strcmp(token, "l"))
+        {
+            form_paint_point(p, recent[4], recent[5]);
+            p->segments = *token == 'm' ? 0 : p->segments + 1;
+        }
+        else if (!strcmp(token, "c"))
+        {
+            for (size_t k = 0; k < 6; k += 2)
+            {
+                form_paint_point(p, recent[k], recent[k + 1]);
+            }
+            ++p->segments;
+        }
+        p->closed |= !strcmp(token, "h");
+        p->width = !strcmp(token, "w") ? recent[5] : p->width;
+        p->cap = !strcmp(token, "J") ? (int)recent[5] : p->cap;
+        p->join = !strcmp(token, "j") ? (int)recent[5] : p->join;
+        p->miter = !strcmp(token, "M") ? recent[5] : p->miter;
+    }
+}
+
+/* Whether `box` holds a form's paint with the same room on every side, `room` or one of `rooms`
+ * when `room` is zero (a glyph's, an em of its face), after rounding outward to multiples of
+ * `step`. The paint reaches past its path by the stroke's reach (PDF 1.7 8.4.3): half its width,
+ * times the miter limit at mitred joins (a path of more than one segment) and the square root of
+ * two at a projecting square cap's corners; a fill by nothing. */
+static bool form_box_fits(const double box[4], const form_paint *p, bool stroked, double room,
+                          double step)
+{
+    if (!p->points)
+    {
+        CHECK(box[0] == 0 && box[1] == 0 && box[2] == 0 && box[3] == 0);
+        return true;
+    }
+    double times = stroked && p->cap == 2 ? sqrt(2.0) : 1;
+    if (stroked && !p->join && (p->segments > 1 || p->closed) && p->miter > times)
+    {
+        times = p->miter;
+    }
+    const double reach = stroked ? p->width / 2 * times : 0, slack = 1e-6;
+    if (room == 0)
+    {
+        /* A glyph's em: Tinos's 2048 units or STIX Two Math's 1000. */
+        room = p->box[0] - reach - box[0] >= 2048 - slack ? 2048 : 1000;
+    }
+    for (size_t k = 0; k < 2; ++k)
+    {
+        const double below = p->box[k] - reach - box[k], above = box[k + 2] - p->box[k + 2] - reach;
+        CHECK(below >= room - slack && below < room + step + slack);
+        CHECK(above >= room - slack && above < room + step + slack);
+    }
+    return true;
+}
+
+/* The four numbers after `key` in `data`. */
+static bool four_after(const unsigned char *data, size_t length, const char *key, double out[4])
+{
+    const unsigned char *at = find_in(data, length, key);
+    CHECK(at);
+    const char *p = (const char *)at + strlen(key);
+    for (size_t k = 0; k < 4; ++k)
+    {
+        char *rest = NULL;
+        out[k] = strtod(p, &rest);
+        CHECK(rest != p);
+        p = rest;
+    }
+    return true;
+}
+
+/* The map in force where a page's content draws resource `name` (`/f2 Do`, `/gs1 gs`): its cm's
+ * composed through q and Q, in points. */
+static bool map_at(const unsigned char *data, size_t length, const char *name, double out[6])
+{
+    double stack[64][6] = {{1, 0, 0, 1, 0, 0}}, recent[6] = {0};
+    size_t depth = 0;
+    const size_t n = strlen(name);
+    for (size_t i = 0; i < length;)
+    {
+        size_t end = i;
+        while (end < length && !strchr(" \n\r", data[end]))
+        {
+            ++end;
+        }
+        if (end == i)
+        {
+            ++i;
+            continue;
+        }
+        char token[64] = {0};
+        memcpy(token, data + i, end - i < sizeof(token) - 1 ? end - i : sizeof(token) - 1);
+        if (end - i == n && !memcmp(data + i, name, n))
+        {
+            memcpy(out, stack[depth], sizeof(stack[depth]));
+            return true;
+        }
+        i = end;
+        char *rest = NULL;
+        const double value = strtod(token, &rest);
+        if (rest != token && !*rest)
+        {
+            memmove(recent, recent + 1, sizeof(double) * 5);
+            recent[5] = value;
+        }
+        else if (!strcmp(token, "q"))
+        {
+            CHECK(depth + 1 < 64);
+            memcpy(stack[depth + 1], stack[depth], sizeof(stack[depth]));
+            ++depth;
+        }
+        else if (!strcmp(token, "Q"))
+        {
+            CHECK(depth);
+            --depth;
+        }
+        else if (!strcmp(token, "cm"))
+        {
+            compose(stack[depth], recent, stack[depth]);
+        }
+    }
+    return false;
+}
+
+/* Whether a transparency group's or mask's `box` is the media box, `media` in points, and an inch
+ * around it, mapped back through `map` and rounded outward to thousandths: nothing beyond the
+ * media shows. */
+static bool form_box_is_media(const double box[4], const double map[6], const double media[4])
+{
+    const double det = map[0] * map[3] - map[1] * map[2];
+    CHECK(det != 0);
+    const double room[4] = {media[0] - 72, media[1] - 72, media[2] + 72, media[3] + 72};
+    double least[2] = {INFINITY, INFINITY}, most[2] = {-INFINITY, -INFINITY};
+    for (size_t k = 0; k < 4; ++k)
+    {
+        const double x = room[k & 1 ? 2 : 0] - map[4], y = room[k & 2 ? 3 : 1] - map[5];
+        const double back[2] = {(map[3] * x - map[2] * y) / det, (map[0] * y - map[1] * x) / det};
+        for (size_t c = 0; c < 2; ++c)
+        {
+            least[c] = back[c] < least[c] ? back[c] : least[c];
+            most[c] = back[c] > most[c] ? back[c] : most[c];
+        }
+    }
+    for (size_t c = 0; c < 2; ++c)
+    {
+        CHECK(box[c] <= least[c] + 1e-6 && box[c] > least[c] - 0.001 - 1e-6);
+        CHECK(box[c + 2] >= most[c] - 1e-6 && box[c + 2] < most[c] + 0.001 + 1e-6);
+    }
+    return true;
+}
+
+/* Every form's /BBox bounds what it paints, so a reader that clips to it in device space (pdf.js
+ * does) keeps the clip near the form's own size at any zoom, and leaves room past the ink so an
+ * antialiased clip edge changes no pixel. A gradient stroke's path (a line, a square-capped line,
+ * a mitred outline) lies in its box, its control box plus the stroke's reach and an inch. A
+ * transparency group's and a mask's box is the page's media box and an inch around it in the
+ * group's space: a moved group's and a turned and scaled masked group's, its mask's the same, and
+ * SVG's region for that mask too. Glyphs, maths among them, are text in fonts: no form. */
+static bool form_bounds_evidence(void)
+{
+    static const char source[] =
+        "\\let(sky:\\linear-gradient([(r:255,g:0,b:0),(r:0,g:0,b:255)],angle:30deg))\n"
+        "\\artwork(art){\\rectangle(width:1in,height:0.5in,fill:(r:0,g:0,b:0))}\n"
+        "\\paginate(t,width:6in,height:9in,margin:1in){Sums \\(x = \\sqrt{a^2 + b^2} + "
+        "\\sum_{i=1}^{n} i\\) and \\(\\int_0^1 f\\,dx\\) set.}\n" PAGE_OPEN
+        "\\line(x:0.5in,y:1.75in,to:(x:3in,y:0in),stroke:(paint:sky,width:1in))\n"
+        "\\line(x:0.5in,y:2.5in,to:(x:3in,y:2.5in),stroke:(paint:sky,width:0.25in,cap:square))\n"
+        "\\rectangle(x:0.5in,y:3in,width:1in,height:1in,stroke:(paint:sky,width:0.2in))\n"
+        "\\group(x:2in,y:3in,opacity:50%){" RECT_AT(
+            "0in", "0in", "1in", "1in", "200", "90",
+            "40") "}\n"
+                  "\\group(x:3in,y:5in,rotation:30deg,scale:200%,opacity:50%,mask:art){" RECT_AT(
+                      "0in", "0in", "1in", "0.5in", "30", "90", "160") "}\n}\n";
+    char extra[1200];
+    snprintf(extra, sizeof(extra),
+             "--math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
+    bytes pdf = {0};
+    CHECK(output_of(source, "form-bounds", ".pdf", extra, &pdf));
+    static const char form[] = "/Subtype /Form /FormType 1 /BBox [";
+    size_t others = 0, strokes = 0, groups = 0;
+    const unsigned char *resources = find_in(pdf.data, pdf.length, "\n3 0 obj\n");
+    CHECK(resources);
+    for (const unsigned char *at = pdf.data;
+         (at = find_in(at, pdf.length - (size_t)(at - pdf.data), form)); at += sizeof(form) - 1)
+    {
+        double box[4];
+        CHECK(four_after(at, sizeof(form) - 1 + 200, "/BBox [", box));
+        const unsigned char *stream;
+        size_t stream_length;
+        CHECK(pdf_stream_after(&pdf, at, &stream, &stream_length));
+        const size_t dictionary = (size_t)(stream - at);
+        form_paint paint;
+        if (find_in(at, dictionary, "/Group << /S /Transparency"))
+        {
+            /* Its object number, the resource naming it, and where the page draws that. */
+            const unsigned char *head = at;
+            while (head > pdf.data && memcmp(head, " 0 obj\n", 7))
+            {
+                --head;
+            }
+            const unsigned char *digits = head;
+            while (digits > pdf.data && digits[-1] >= '0' && digits[-1] <= '9')
+            {
+                --digits;
+            }
+            char reference[40], name[40] = {0};
+            snprintf(reference, sizeof(reference), " %lu 0 R",
+                     strtoul((const char *)digits, NULL, 10));
+            const unsigned char *named =
+                find_in(resources, pdf.length - (size_t)(resources - pdf.data), reference);
+            CHECK(named);
+            /* A group's form is named in /XObject; a mask's first in the state that sets it,
+             * `/gsN << … /G ref`, and drawn where that state is. */
+            const unsigned char *slash = named;
+            while (*slash != '/')
+            {
+                --slash;
+            }
+            if (!memcmp(slash, "/G ", 3))
+            {
+                while (memcmp(slash, "/gs", 3))
+                {
+                    --slash;
+                }
+            }
+            memcpy(name, slash, (size_t)(strchr((const char *)slash, ' ') - (const char *)slash));
+            double map[6], media[4];
+            bool drawn = false;
+            for (size_t page = 0; !drawn && page < 2; ++page)
+            {
+                const unsigned char *content;
+                size_t content_length;
+                CHECK(pdf_page_stream(&pdf, page, &content, &content_length));
+                drawn = map_at(content, content_length, name, map);
+                if (drawn)
+                {
+                    const unsigned char *page_at = pdf.data;
+                    for (size_t k = 0; k <= page; ++k)
+                    {
+                        page_at =
+                            find_in(page_at + 1, pdf.length - (size_t)(page_at + 1 - pdf.data),
+                                    "/MediaBox [");
+                        CHECK(page_at);
+                    }
+                    CHECK(four_after(page_at, 200, "/MediaBox [", media));
+                }
+            }
+            CHECK(drawn && form_box_is_media(box, map, media));
+            ++groups;
+        }
+        else if (find_in(at, dictionary, "/PatternType 2"))
+        {
+            form_paint_read(stream, stream_length, &paint);
+            CHECK(paint.points && paint.width > 0 && find_in(stream, stream_length, " S\n"));
+            CHECK(form_box_fits(box, &paint, true, 1, 0.001));
+            ++strokes;
+        }
+        else
+        {
+            ++others;
+        }
+    }
+    /* Three strokes; two groups and a mask; nothing else. */
+    CHECK(!others && strokes == 3 && groups == 3);
+    bytes_free(&pdf);
+    /* SVG's region for a mask is the PDF's box for its form, the page and an inch around it in
+     * the group it masks. */
+    static const char masked[] =
+        "\\artwork(art){\\rectangle(width:1in,height:0.5in,fill:(r:0,g:0,b:0))}\n" PAGE_OPEN
+        "\\group(x:3in,y:5in,rotation:30deg,scale:200%,opacity:50%,mask:art){" RECT_AT(
+            "0in", "0in", "1in", "0.5in", "30", "90", "160") "}\n}\n";
+    bytes svg = {0};
+    CHECK(output_of(masked, "mask-region", ".pdf", "", &pdf));
+    CHECK(output_of(masked, "mask-region", ".svg", "", &svg));
+    double box[4], region[4];
+    CHECK(count(&pdf, "/Group << /S /Transparency") == 2);
+    CHECK(four_after(pdf.data, pdf.length, "/Subtype /Form /FormType 1 /BBox [", box));
+    const unsigned char *mask = find_in(svg.data, svg.length, "<mask id=");
+    CHECK(mask && count(&svg, "<mask id=") == 1);
+    const char *at = (const char *)mask;
+    static const char *const names[] = {" x=\"", " y=\"", " width=\"", " height=\""};
+    for (size_t k = 0; k < 4; ++k)
+    {
+        at = strstr(at, names[k]);
+        CHECK(at);
+        at += strlen(names[k]);
+        region[k] = strtod(at, NULL);
+    }
+    CHECK(near(region[0], box[0]) && near(region[1], box[1]) &&
+          near(region[0] + region[2], box[2]) && near(region[1] + region[3], box[3]));
+    bytes_free(&pdf);
+    bytes_free(&svg);
+    puts("PASS form bounds: each glyph's, stroke's, group's and mask's /BBox bounds its paint, and "
+         "an SVG mask's region is its form's box");
+    return true;
+}
+
+/* The first point of the outline filled in `fill` in an SVG output: its x. */
+static bool first_x(const bytes *svg, const char *fill, double *x)
+{
+    const char *at = strstr((const char *)svg->data, fill);
+    CHECK(at);
+    while (at > (const char *)svg->data && strncmp(at, "<path", 5))
+    {
+        --at;
+    }
+    const char *d = strstr(at, " d=\"M ");
+    CHECK(d && sscanf(d + 6, "%lf", x) == 1);
+    return true;
+}
+
+/* Text in a placed SVG is set in the document's declared face, painted as its
+ * outlines in its colour inside the drawing, in SVG and PDF alike: its anchor takes none, half or
+ * all of its advance (the middle run stands half as far left of the start as the end one); a
+ * family the document does not declare, a character the face has no glyph for, and right-to-left
+ * text refuse at the image (exit 3). */
+static bool svg_text_evidence(void)
+{
+    char dir[1100], path[1200], command[4096];
+    snprintf(dir, sizeof(dir), "%s/svg-text", work);
+    snprintf(command, sizeof(command),
+             "mkdir -p '%s/fonts' && cp '%s/dependencies/fonts/tinos/"
+             "Tinos-Regular.ttf' '%s/fonts/tinos.ttf'",
+             dir, root, dir);
+    CHECK(run(command) == 0);
+    char extra[1200];
+    snprintf(extra, sizeof(extra), "--library-root '%s'", dir);
+    static const char source[] = "\\font(\"Tinos\",file:\"fonts/tinos.ttf\")\n"
+                                 "\\page(p,width:4in,height:3in){\n"
+                                 "\\image(\"label.svg\",x:1in,y:1in)\n}\n";
+    static const char *const anchors[] = {"start", "middle", "end"};
+    double x[3];
+    for (size_t k = 0; k < 3; ++k)
+    {
+        char drawing[1024];
+        snprintf(drawing, sizeof(drawing),
+                 "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2in\" height=\"1in\" "
+                 "viewBox=\"0 0 200 100\"><rect width=\"200\" height=\"100\" fill=\"#f0e8d8\"/>"
+                 "<text x=\"100\" y=\"60\" font-family=\"Tinos\" font-size=\"24\" "
+                 "text-anchor=\"%s\" fill=\"#a03020\">Harbour</text></svg>",
+                 anchors[k]);
+        snprintf(path, sizeof(path), "%s/label.svg", dir);
+        CHECK(write_text(path, drawing));
+        bytes svg = {0};
+        CHECK(output_of(source, "svg-text", ".svg", extra, &svg));
+        CHECK(count(&svg, "fill=\"#a03020\"") == 1 && count(&svg, "data-image=") == 1);
+        CHECK(first_x(&svg, "fill=\"#a03020\"", &x[k]));
+        bytes_free(&svg);
+        bytes pdf = {0};
+        CHECK(output_of(source, "svg-text", ".pdf", extra, &pdf));
+        CHECK(pdf.length > 8 && !memcmp(pdf.data, "%PDF-1.7", 8));
+        bytes_free(&pdf);
+    }
+    const double halves = (x[0] - x[1]) * 2 - (x[0] - x[2]);
+    CHECK(x[0] > 100 && x[1] < x[0] && x[2] < x[1] && halves < 1e-6 && halves > -1e-6);
+    static const char *const refused[] = {
+        "<text x=\"9\" y=\"50\" font-family=\"Arimo\">a</text>",
+        "<text x=\"9\" y=\"50\" font-family=\"Tinos\">\xe6\xbc\xa2</text>",
+        "<text x=\"9\" y=\"50\" font-family=\"Tinos\">\xd7\xa9\xd7\x9c</text>",
+    };
+    for (size_t k = 0; k < sizeof(refused) / sizeof(refused[0]); ++k)
+    {
+        char drawing[1024];
+        snprintf(drawing, sizeof(drawing),
+                 "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2in\" height=\"1in\">%s</svg>",
+                 refused[k]);
+        snprintf(path, sizeof(path), "%s/label.svg", dir);
+        CHECK(write_text(path, drawing));
+        CHECK(compile_as(source, "svg-text-refused", ".pdf", extra) == 3);
+        snprintf(path, sizeof(path), "%s/svg-text-refused.err", work);
+        bytes err = {0};
+        CHECK(read_file(path, &err));
+        CHECK(strstr((const char *)err.data, ":3:1: this SVG has text a placed SVG cannot set"));
+        bytes_free(&err);
+    }
+    puts("PASS text in a placed SVG is set in its declared face, anchored, in SVG and PDF alike");
+    return true;
+}
+
+/* The outline data (`d`) of the `nth` path filled `fill` in an SVG output, copied into `out`. */
+static bool fill_path(const bytes *svg, const char *fill, size_t nth, char *out, size_t room)
+{
+    char needle[32];
+    snprintf(needle, sizeof(needle), "fill=\"%s\"", fill);
+    size_t seen = 0;
+    for (const char *at = strstr((const char *)svg->data, "<path "); at;
+         at = strstr(at + 1, "<path "))
+    {
+        const char *end = strchr(at, '>');
+        const char *f = strstr(at, needle);
+        if (!end || !f || f > end || seen++ != nth)
+        {
+            continue;
+        }
+        const char *d = strstr(at, " d=\"");
+        CHECK(d && d < end);
+        d += 4;
+        const char *close = strchr(d, '"');
+        CHECK(close && (size_t)(close - d) < room);
+        memcpy(out, d, (size_t)(close - d));
+        out[close - d] = 0;
+        return true;
+    }
+    return false;
+}
+
+/* `text` appended to `out` (of `room` bytes), after a space unless `out` is empty. */
+static bool append_path(char *out, size_t room, const char *text)
+{
+    const size_t n = strlen(out), more = strlen(text), space = n ? 1 : 0;
+    CHECK(n + space + more < room);
+    out[n] = ' ';
+    memcpy(out + n + space, text, more + 1);
+    return true;
+}
+
+/* Whether outline data `moved` is `from` with every point mapped by (x, y) -> (a x + c y + e,
+ * b x + d y + f), each within 1e-6. */
+static bool moved_by(const char *from, const char *moved, const double m[6])
+{
+    const char *p = from, *q = moved;
+    size_t points = 0;
+    for (;;)
+    {
+        while (*p == ' ' || (*p >= 'A' && *p <= 'Z'))
+        {
+            CHECK(*q == *p);
+            ++p;
+            ++q;
+        }
+        if (!*p)
+        {
+            return !*q && points > 4;
+        }
+        char *after_p, *after_q;
+        const double x = strtod(p, &after_p);
+        CHECK(*after_p == ' ');
+        const double y = strtod(after_p + 1, &after_p);
+        const double x2 = strtod(q, &after_q);
+        CHECK(*after_q == ' ');
+        const double y2 = strtod(after_q + 1, &after_q);
+        const double ex = m[0] * x + m[2] * y + m[4], ey = m[1] * x + m[3] * y + m[5];
+        if (!(x2 - ex < 1e-6 && ex - x2 < 1e-6 && y2 - ey < 1e-6 && ey - y2 < 1e-6))
+        {
+            fprintf(stderr, "point %zu: %f %f, not %f %f\n", points, x2, y2, ex, ey);
+            return false;
+        }
+        ++points;
+        p = after_p;
+        q = after_q;
+    }
+}
+
+/* A positioned text in a placed SVG (SVG 2 §11.5): its characters placed by x, y, dx, dy and
+ * rotate lists and its runs going on from one another set exactly as the same glyphs set by texts
+ * of one run each, at sizes whose scale is exact: lists as separate texts; a tspan going on as one
+ * run; dx as the glyphs after it moved; rotate as the upright glyph turned about its origin; each
+ * chunk anchored alone; a mark's own x not read, so it stands with its base; a ligature broken
+ * where its second letter has an x of its own; a transparent run advancing those after it; one
+ * space joining runs where the file has white space. PDF output compiles too. */
+static bool svg_positioned_text_evidence(void)
+{
+    char dir[1100], path[1200], command[4096];
+    snprintf(dir, sizeof(dir), "%s/svg-positioned", work);
+    snprintf(command, sizeof(command),
+             "mkdir -p '%s/fonts' && cp '%s/dependencies/fonts/tinos/Tinos-Regular.ttf' "
+             "'%s/fonts/tinos.ttf' && cp '%s/tests/fonts/source-serif/SourceSerif4-Regular.otf' "
+             "'%s/fonts/serif.otf'",
+             dir, root, dir, root, dir);
+    CHECK(run(command) == 0);
+    char extra[1200];
+    snprintf(extra, sizeof(extra), "--library-root '%s'", dir);
+    static const char source[] = "\\font(\"Tinos\",file:\"fonts/tinos.ttf\")\n"
+                                 "\\font(\"Source Serif 4\",file:\"fonts/serif.otf\")\n"
+                                 "\\page(p,width:4in,height:3in){\n"
+                                 "\\image(\"label.svg\",x:1in,y:1in)\n}\n";
+    static const char drawing[] =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2in\" height=\"1in\" "
+        "viewBox=\"0 0 200 100\"><g font-family=\"Tinos\" font-size=\"32\">"
+        "<text x=\"10 60 110\" y=\"20\" fill=\"#010000\">abc</text>"
+        "<text x=\"10\" y=\"20\" fill=\"#010001\">a</text>"
+        "<text x=\"60\" y=\"20\" fill=\"#010001\">b</text>"
+        "<text x=\"110\" y=\"20\" fill=\"#010001\">c</text>"
+        "<text x=\"10\" y=\"45\" fill=\"#020000\">ab<tspan fill=\"#020001\">cd</tspan></text>"
+        "<text x=\"10\" y=\"45\" fill=\"#020002\">abcd</text>"
+        "<text x=\"10\" y=\"70\" dx=\"0 5\" fill=\"#030000\">ab</text>"
+        "<text x=\"10\" y=\"70\" fill=\"#030001\">ab</text>"
+        "<text x=\"10\" y=\"70\" fill=\"#030002\">a</text>"
+        "<text x=\"150\" y=\"70\" rotate=\"90\" fill=\"#040000\">l</text>"
+        "<text x=\"150\" y=\"70\" fill=\"#040001\">l</text>"
+        "<text x=\"100\" y=\"95\" text-anchor=\"middle\" fill=\"#050000\">ab<tspan x=\"160\">"
+        "cd</tspan></text>"
+        "<text x=\"100\" y=\"95\" text-anchor=\"middle\" fill=\"#050001\">ab</text>"
+        "<text x=\"160\" y=\"95\" text-anchor=\"middle\" fill=\"#050001\">cd</text>"
+        "<text x=\"10 80\" y=\"95\" fill=\"#060000\">e\xcc\x81</text>"
+        "<text x=\"10\" y=\"95\" fill=\"#060001\">e\xcc\x81</text>"
+        "<text x=\"10\" y=\"20\" fill=\"#080000\">ab<tspan opacity=\"0\">cd</tspan>"
+        "<tspan fill=\"#080001\">ef</tspan></text>"
+        "<text x=\"10\" y=\"20\" fill=\"#080002\">abcdef</text>"
+        "<text x=\"10\" y=\"45\" fill=\"#090000\">ab\n  <tspan fill=\"#090001\">cd</tspan></text>"
+        "<text x=\"10\" y=\"45\" fill=\"#090002\">ab cd</text>"
+        "<text x=\"100\" dx=\"20\" y=\"70\" text-anchor=\"middle\" fill=\"#0a0000\">ab</text>"
+        "<text x=\"120\" y=\"70\" text-anchor=\"middle\" fill=\"#0a0001\">ab</text>"
+        "<text x=\"10\" y=\"95\" fill=\"#0b0000\">ab <tspan font-size=\"8\">cd</tspan></text>"
+        "<text x=\"10\" y=\"95\" fill=\"#0b0001\">ab<tspan> </tspan><tspan font-size=\"8\">cd"
+        "</tspan></text>"
+        "<text x=\"10\" y=\"45\" fill=\"#0c0000\">ab<tspan dx=\"5 6\"> cd</tspan></text>"
+        "<text x=\"10\" y=\"45\" dx=\"0 0 5 6\" fill=\"#0c0001\">ab cd</text></g>"
+        "<g font-family=\"Source Serif 4\" font-size=\"31.25\">"
+        "<text x=\"120 150\" y=\"20\" fill=\"#070000\">fi</text>"
+        "<text x=\"120\" y=\"20\" fill=\"#070001\">f</text>"
+        "<text x=\"150\" y=\"20\" fill=\"#070001\">i</text>"
+        "<text x=\"120\" y=\"20\" fill=\"#070002\">fi</text>"
+        "<text x=\"120\" y=\"20\" fill=\"#070002\">i</text>"
+        "<text x=\"120\" y=\"20\" rotate=\"10\" dx=\"0 0\" fill=\"#070003\">fi</text></g></svg>";
+    snprintf(path, sizeof(path), "%s/label.svg", dir);
+    CHECK(write_text(path, drawing));
+    bytes svg = {0};
+    CHECK(output_of(source, "svg-positioned", ".svg", extra, &svg));
+    static char a[1 << 17], b[1 << 16], c[1 << 16], joined[1 << 17];
+
+    /* Lists, a run going on, chunks and a ligature broken: the runs of one run each, joined. */
+    static const struct
+    {
+        const char *positioned[2], *alone;
+        size_t own, parts; /* The records of positioned[0], and of alone. */
+    } joins[] = {{{"#010000", NULL}, "#010001", 1, 3}, {{"#020000", "#020001"}, "#020002", 1, 1},
+                 {{"#050000", NULL}, "#050001", 2, 2}, {{"#060000", NULL}, "#060001", 1, 1},
+                 {{"#070000", NULL}, "#070001", 1, 2}, {{"#090000", "#090001"}, "#090002", 1, 1},
+                 {{"#0a0000", NULL}, "#0a0001", 1, 1}, {{"#0b0000", NULL}, "#0b0001", 2, 2},
+                 {{"#0c0000", NULL}, "#0c0001", 2, 1}};
+
+    for (size_t k = 0; k < sizeof(joins) / sizeof(joins[0]); ++k)
+    {
+        joined[0] = 0;
+        for (size_t part = 0; part < joins[k].own; ++part)
+        {
+            CHECK(fill_path(&svg, joins[k].positioned[0], part, c, sizeof(c)) &&
+                  append_path(joined, sizeof(joined), c));
+        }
+        CHECK(!joins[k].positioned[1] ||
+              (fill_path(&svg, joins[k].positioned[1], 0, c, sizeof(c)) &&
+               append_path(joined, sizeof(joined), c)));
+        a[0] = 0;
+        for (size_t part = 0; part < joins[k].parts; ++part)
+        {
+            CHECK(fill_path(&svg, joins[k].alone, part, c, sizeof(c)) &&
+                  append_path(a, sizeof(a), c));
+        }
+        if (strcmp(joined, a))
+        {
+            fprintf(stderr, "positioned %s differs from its runs alone\n", joins[k].positioned[0]);
+        }
+        CHECK(!strcmp(joined, a));
+    }
+    /* The ligature is one: "fi" set whole is not f then i at its advance. */
+    CHECK(fill_path(&svg, "#070002", 0, a, sizeof(a)) &&
+          fill_path(&svg, "#070001", 0, b, sizeof(b)));
+    CHECK(strncmp(a, b, strlen(b)));
+    /* One turn and no move on all of its letters keep it one: the same commands as upright. */
+    CHECK(fill_path(&svg, "#070003", 0, b, sizeof(b)));
+    size_t letters[2] = {0, 0};
+    for (const char *t = a; *t; ++t)
+    {
+        letters[0] += *t >= 'A' && *t <= 'Z';
+    }
+    for (const char *t = b; *t; ++t)
+    {
+        letters[1] += *t >= 'A' && *t <= 'Z';
+    }
+    CHECK(letters[0] == letters[1] && strcmp(a, b));
+    /* dx: the glyphs after it moved by it. */
+    CHECK(fill_path(&svg, "#030000", 0, a, sizeof(a)) &&
+          fill_path(&svg, "#030001", 0, b, sizeof(b)) &&
+          fill_path(&svg, "#030002", 0, c, sizeof(c)));
+    const size_t first = strlen(c);
+    CHECK(!strncmp(a, c, first) && !strncmp(b, c, first) && a[first] == ' ' && b[first] == ' ');
+    static const double shifted[6] = {1, 0, 0, 1, 5, 0};
+    CHECK(moved_by(b + first + 1, a + first + 1, shifted));
+    /* rotate 90: turned clockwise about its origin (150, 70). */
+    CHECK(fill_path(&svg, "#040000", 0, a, sizeof(a)) &&
+          fill_path(&svg, "#040001", 0, b, sizeof(b)));
+    static const double turned[6] = {0, 1, -1, 0, 150 + 70, 70 - 150};
+    CHECK(moved_by(b, a, turned));
+    /* A transparent run is laid out: the runs about it stand where the whole text sets them. */
+    CHECK(fill_path(&svg, "#080000", 0, a, sizeof(a)) &&
+          fill_path(&svg, "#080001", 0, b, sizeof(b)) &&
+          fill_path(&svg, "#080002", 0, c, sizeof(c)));
+    const size_t whole = strlen(c), tail = strlen(b);
+    CHECK(!strncmp(c, a, strlen(a)) && c[strlen(a)] == ' ' && whole > tail &&
+          !strcmp(c + whole - tail, b) && c[whole - tail - 1] == ' ');
+    bytes_free(&svg);
+    bytes pdf = {0};
+    CHECK(output_of(source, "svg-positioned", ".pdf", extra, &pdf));
+    CHECK(pdf.length > 8 && !memcmp(pdf.data, "%PDF-1.7", 8));
+    bytes_free(&pdf);
+    puts("PASS a positioned text in a placed SVG is set as its glyphs set alone: lists, runs going "
+         "on, dx, rotate, chunks anchored alone, marks with their base, ligatures broken, "
+         "transparent runs laid out");
+    return true;
+}
+
+/* The number of subpaths (moves) of the outlines filled `fill` in an SVG output. */
+static size_t moves_of(const bytes *svg, const char *fill)
+{
+    static char d[1 << 16];
+    size_t moves = 0;
+    for (size_t nth = 0; fill_path(svg, fill, nth, d, sizeof(d)); ++nth)
+    {
+        for (const char *c = d; *c; ++c)
+        {
+            moves += *c == 'M';
+        }
+    }
+    return moves;
+}
+
+/* Text on a path in a placed SVG (SVG 2 §11.8): set as the same glyphs set by plain
+ * texts where the path makes that exact: along a straight line as at its start; startOffset as a
+ * dx; half its length, centred, as a centred text at its middle; the right side of a reversed line
+ * as the left of the line; the second leg of a right angle as the text turned a quarter about the
+ * corner; bent (method="stretch") along a line as upright, decorations with it; a run after the
+ * path at its end point; glyphs off an open path not drawn and a closed one wrapping round. PDF
+ * output compiles too. */
+static bool svg_text_path_evidence(void)
+{
+    char dir[1100], path[1200], command[4096];
+    snprintf(dir, sizeof(dir), "%s/svg-text-path", work);
+    snprintf(command, sizeof(command),
+             "mkdir -p '%s/fonts' && cp '%s/dependencies/fonts/tinos/Tinos-Regular.ttf' "
+             "'%s/fonts/tinos.ttf'",
+             dir, root, dir);
+    CHECK(run(command) == 0);
+    char extra[1200];
+    snprintf(extra, sizeof(extra), "--library-root '%s'", dir);
+    static const char source[] = "\\font(\"Tinos\",file:\"fonts/tinos.ttf\")\n"
+                                 "\\page(p,width:4in,height:3in){\n"
+                                 "\\image(\"label.svg\",x:1in,y:1in)\n}\n";
+    static const char drawing[] =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2in\" height=\"1in\" "
+        "viewBox=\"0 0 200 100\"><defs><path id=\"h\" d=\"M10 40 L190 40\"/>"
+        "<path id=\"r\" d=\"M190 40 L10 40\"/><path id=\"v\" d=\"M10 40 L100 40 L100 100\"/>"
+        "<circle id=\"o\" cx=\"100\" cy=\"50\" r=\"30\"/></defs>"
+        "<g font-family=\"Tinos\" font-size=\"16\">"
+        "<text fill=\"#010000\"><textPath href=\"#h\">Harbour</textPath></text>"
+        "<text x=\"10\" y=\"40\" fill=\"#010001\">Harbour</text>"
+        "<text fill=\"#020000\"><textPath href=\"#h\" startOffset=\"20\">Harbour</textPath></text>"
+        "<text x=\"10\" y=\"40\" dx=\"20\" fill=\"#020001\">Harbour</text>"
+        "<text fill=\"#030000\" text-anchor=\"middle\"><textPath href=\"#h\" startOffset=\"50%\">"
+        "Harbour</textPath></text>"
+        "<text x=\"100\" y=\"40\" text-anchor=\"middle\" fill=\"#030001\">Harbour</text>"
+        "<text fill=\"#040000\"><textPath href=\"#r\" side=\"right\">Harbour</textPath></text>"
+        "<text fill=\"#050000\"><textPath href=\"#v\" startOffset=\"90\">lll</textPath></text>"
+        "<text x=\"100\" y=\"40\" fill=\"#050001\">lll</text>"
+        "<text fill=\"#060000\"><textPath href=\"#h\" method=\"stretch\">Harbour</textPath></text>"
+        "<text fill=\"#070000\"><textPath href=\"#h\">ab</textPath><tspan fill=\"#070001\">cd"
+        "</tspan></text>"
+        "<text x=\"190\" y=\"40\" fill=\"#070002\">cd</text>"
+        "<text fill=\"#080000\"><textPath href=\"#h\" startOffset=\"300\">ll</textPath></text>"
+        "<text fill=\"#090000\"><textPath href=\"#o\" startOffset=\"95%\">Harbour</textPath>"
+        "</text><text fill=\"#0a0000\" text-decoration=\"underline\"><textPath href=\"#h\" "
+        "method=\"stretch\">Harbour</textPath></text><text x=\"10\" y=\"40\" fill=\"#0a0001\" "
+        "text-decoration=\"underline\">Harbour</text><text fill=\"#0b0000\" "
+        "style=\"text-decoration: overline dashed\"><textPath href=\"#h\" method=\"stretch\">"
+        "Harbour</textPath></text><text x=\"10\" y=\"40\" fill=\"#0b0001\" "
+        "style=\"text-decoration: overline dashed\">Harbour</text><text fill=\"#0c0000\" "
+        "style=\"text-decoration: underline wavy\"><textPath href=\"#o\" method=\"stretch\">"
+        "Harbour</textPath></text><text fill=\"#0d0000\" text-decoration=\"underline\">"
+        "<textPath href=\"#o\" method=\"stretch\" startOffset=\"95%\">Harbour</textPath>"
+        "</text><text fill=\"#0e0000\" text-decoration=\"underline\"><textPath href=\"#o\" "
+        "method=\"stretch\">Harbour</textPath></text></g></svg>";
+    snprintf(path, sizeof(path), "%s/label.svg", dir);
+    CHECK(write_text(path, drawing));
+    bytes svg = {0};
+    CHECK(output_of(source, "svg-text-path", ".svg", extra, &svg));
+    static char a[1 << 16], b[1 << 16];
+    static const char *const same[][2] = {{"#010000", "#010001"},
+                                          {"#020000", "#020001"},
+                                          {"#030000", "#030001"},
+                                          {"#040000", "#010001"},
+                                          {"#070001", "#070002"}};
+    for (size_t k = 0; k < sizeof(same) / sizeof(same[0]); ++k)
+    {
+        CHECK(fill_path(&svg, same[k][0], 0, a, sizeof(a)) &&
+              fill_path(&svg, same[k][1], 0, b, sizeof(b)));
+        if (strcmp(a, b))
+        {
+            fprintf(stderr, "on a path %s differs from %s\n", same[k][0], same[k][1]);
+        }
+        CHECK(!strcmp(a, b));
+    }
+    /* Down the second leg: turned clockwise a quarter about the corner (100, 40). */
+    CHECK(fill_path(&svg, "#050000", 0, a, sizeof(a)) &&
+          fill_path(&svg, "#050001", 0, b, sizeof(b)));
+    static const double turned[6] = {0, 1, -1, 0, 100 + 40, 40 - 100};
+    CHECK(moved_by(b, a, turned));
+    /* Bent along a straight line: as upright, within the flattening's rounding. */
+    CHECK(fill_path(&svg, "#060000", 0, a, sizeof(a)) &&
+          fill_path(&svg, "#010001", 0, b, sizeof(b)));
+    static const double unmoved[6] = {1, 0, 0, 1, 0, 0};
+    CHECK(moved_by(b, a, unmoved));
+    /* Off the end of an open path: nothing drawn; round a closed one: every letter. */
+    CHECK(count(&svg, "fill=\"#080000\"") == 0);
+    CHECK(moves_of(&svg, "#090000") == moves_of(&svg, "#010001"));
+    /* Decorations bent with their glyphs (method="stretch"): along a line, an underline and a
+     * dashed overline exactly as on the plain text; round the circle (r 30 about (100, 50)) one
+     * ribbon, Tinos's underline at 16 units from 223/128 to 323/128 inside it, and a wave from the
+     * underline's top four thicknesses (100/128 each) further in, every point within 0.03 of its
+     * radii (the flattening's chords); across a closed path's start, where its glyphs wrap, two. */
+    static const char *const decorated[][2] = {{"#0a0000", "#0a0001"}, {"#0b0000", "#0b0001"}};
+    for (size_t k = 0; k < 2; ++k)
+    {
+        CHECK(fill_path(&svg, decorated[k][0], 0, a, sizeof(a)) &&
+              fill_path(&svg, decorated[k][1], 0, b, sizeof(b)) && !strcmp(a, b));
+    }
+
+    static const struct
+    {
+        const char *fill;
+        double inner, outer;
+    } round[] = {{"#0e0000", 30 - 323.0 / 128, 30 - 223.0 / 128},
+                 {"#0c0000", 30 - 223.0 / 128 - 400.0 / 128, 30 - 223.0 / 128}};
+
+    for (size_t k = 0; k < 2; ++k)
+    {
+        CHECK(fill_path(&svg, round[k].fill, 0, a, sizeof(a)));
+        size_t points = 0, moves = 0;
+        double v[2], least = 1e300, most = 0;
+        for (const char *c = a; *c;)
+        {
+            moves += *c == 'M';
+            if ((*c >= '0' && *c <= '9') || *c == '-')
+            {
+                char *end;
+                v[points++ % 2] = strtod(c, &end);
+                c = end;
+                if (points % 2 == 0)
+                {
+                    const double radius = (v[0] - 100) * (v[0] - 100) + (v[1] - 50) * (v[1] - 50);
+                    least = radius < least ? radius : least;
+                    most = radius > most ? radius : most;
+                }
+                continue;
+            }
+            ++c;
+        }
+        /* Squared radii against squared bounds. */
+        const double low[2] = {(round[k].inner - 0.03) * (round[k].inner - 0.03),
+                               (round[k].inner + 0.03) * (round[k].inner + 0.03)};
+        const double high[2] = {(round[k].outer - 0.03) * (round[k].outer - 0.03),
+                                (round[k].outer + 0.03) * (round[k].outer + 0.03)};
+        if (moves != 1 || least < low[0] || least > low[1] || most < high[0] || most > high[1])
+        {
+            fprintf(stderr, "%s round the circle: %zu ribbons, radii squared %.6f to %.6f\n",
+                    round[k].fill, moves, least, most);
+        }
+        CHECK(moves == 1 && least > low[0] && least < low[1] && most > high[0] && most < high[1]);
+    }
+    CHECK(moves_of(&svg, "#0d0000") > 0 && fill_path(&svg, "#0d0000", 0, a, sizeof(a)) &&
+          count_in((const unsigned char *)a, strlen(a), "M ") == 2);
+    bytes_free(&svg);
+    bytes pdf = {0};
+    CHECK(output_of(source, "svg-text-path", ".pdf", extra, &pdf));
+    CHECK(pdf.length > 8 && !memcmp(pdf.data, "%PDF-1.7", 8));
+    bytes_free(&pdf);
+    puts("PASS text on a path in a placed SVG: along a line as plain text, offsets, centring, the "
+         "right side, a corner turned, bent along a line and decorated, a run after it, glyphs off "
+         "an "
+         "open path "
+         "hidden and round a closed one wrapped");
+    return true;
+}
+
+/* The `nth` subpath (from its M up to the next) of outline data `d`, copied into `out`. */
+static bool subpath(const char *d, size_t nth, char *out, size_t room)
+{
+    const char *at = d;
+    for (size_t k = 0; at && k < nth; ++k)
+    {
+        at = strstr(at + 1, "M ");
+    }
+    CHECK(at && *at == 'M');
+    const char *end = strstr(at + 1, " M ");
+    const size_t n = end ? (size_t)(end - at) : strlen(at);
+    CHECK(n < room);
+    memcpy(out, at, n);
+    out[n] = 0;
+    return true;
+}
+
+/* textLength in a placed SVG (SVG 2 §11.5.2): lengthAdjust="spacing" moves each
+ * character after the first by an equal step, the last by the whole difference, and nothing after
+ * the element; "spacingAndGlyphs" scales the glyphs and their places about the start. Set at a
+ * size whose scale is exact, compared between two lengths. */
+static bool svg_text_length_evidence(void)
+{
+    char dir[1100], path[1200], command[4096];
+    snprintf(dir, sizeof(dir), "%s/svg-text-length", work);
+    snprintf(command, sizeof(command),
+             "mkdir -p '%s/fonts' && cp '%s/dependencies/fonts/tinos/Tinos-Regular.ttf' "
+             "'%s/fonts/tinos.ttf'",
+             dir, root, dir);
+    CHECK(run(command) == 0);
+    char extra[1200];
+    snprintf(extra, sizeof(extra), "--library-root '%s'", dir);
+    static const char source[] = "\\font(\"Tinos\",file:\"fonts/tinos.ttf\")\n"
+                                 "\\page(p,width:4in,height:3in){\n"
+                                 "\\image(\"label.svg\",x:1in,y:1in)\n}\n";
+    static const char drawing[] =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2in\" height=\"1in\" "
+        "viewBox=\"0 0 200 100\"><g font-family=\"Tinos\" font-size=\"32\">"
+        "<text x=\"10\" y=\"30\" textLength=\"40\" fill=\"#010000\">lll</text>"
+        "<text x=\"10\" y=\"30\" textLength=\"50\" fill=\"#010001\">lll</text>"
+        "<text x=\"10\" y=\"60\" textLength=\"30\" lengthAdjust=\"spacingAndGlyphs\" "
+        "fill=\"#020000\">lol</text>"
+        "<text x=\"10\" y=\"60\" textLength=\"60\" lengthAdjust=\"spacingAndGlyphs\" "
+        "fill=\"#020001\">lol</text>"
+        "<text x=\"10\" y=\"90\" fill=\"#030000\">ab<tspan textLength=\"70\" fill=\"#030001\">cd"
+        "</tspan>ef</text>"
+        "<text x=\"10\" y=\"90\" fill=\"#030002\">ab<tspan fill=\"#030003\">cd</tspan>ef</text>"
+        "</g></svg>";
+    snprintf(path, sizeof(path), "%s/label.svg", dir);
+    CHECK(write_text(path, drawing));
+    bytes svg = {0};
+    CHECK(output_of(source, "svg-text-length", ".svg", extra, &svg));
+    static char a[1 << 16], b[1 << 16], c[1 << 16], e[1 << 16];
+    /* spacing: ten more units move the second letter by five and the third by ten. */
+    CHECK(fill_path(&svg, "#010000", 0, a, sizeof(a)) &&
+          fill_path(&svg, "#010001", 0, b, sizeof(b)));
+    for (size_t k = 0; k < 3; ++k)
+    {
+        const double moved[6] = {1, 0, 0, 1, 5.0 * (double)k, 0};
+        CHECK(subpath(a, k, c, sizeof(c)) && subpath(b, k, e, sizeof(e)) && moved_by(c, e, moved));
+    }
+    /* spacingAndGlyphs: twice the length is every point twice as far from the start. */
+    CHECK(fill_path(&svg, "#020000", 0, a, sizeof(a)) &&
+          fill_path(&svg, "#020001", 0, b, sizeof(b)));
+    static const double doubled[6] = {2, 0, 0, 1, -10, 0};
+    CHECK(moved_by(a, b, doubled));
+    /* A tspan's textLength moves its own letters, not those after it. */
+    CHECK(fill_path(&svg, "#030000", 1, a, sizeof(a)) &&
+          fill_path(&svg, "#030002", 1, b, sizeof(b)) && !strcmp(a, b));
+    CHECK(fill_path(&svg, "#030001", 0, a, sizeof(a)) &&
+          fill_path(&svg, "#030003", 0, b, sizeof(b)) && strcmp(a, b));
+    bytes_free(&svg);
+    bytes pdf = {0};
+    CHECK(output_of(source, "svg-text-length", ".pdf", extra, &pdf));
+    CHECK(pdf.length > 8 && !memcmp(pdf.data, "%PDF-1.7", 8));
+    bytes_free(&pdf);
+    puts("PASS textLength in a placed SVG: spacing in equal steps to the last letter, glyphs and "
+         "spacing scaled about the start, a tspan's length not moving what follows it");
+    return true;
+}
+
+/* SVG text painted as shapes are and spaced as CSS spaces it: a stroke drawn over
+ * the very outlines filled, a stroke alone with no fill, letter-spacing as a dx after each letter,
+ * word-spacing as one after each space, xml:space="preserve" keeping two spaces as two no-break
+ * spaces stand, and a tspan's clip. PDF output compiles too. */
+/* The geometry of the first gradient whose first stop is `first` (x1, y1, x2, y2 of a linear one;
+ * cx, cy, r of a radial one), user units as the SVG writes them. */
+static bool gradient_geometry(const bytes *svg, const char *first, double out[4])
+{
+    char needle[48];
+    snprintf(needle, sizeof(needle), "stop-color=\"%s\"", first);
+    const char *text = (const char *)svg->data;
+    const char *stop = strstr(text, needle);
+    if (!stop)
+    {
+        return false;
+    }
+    const char *head = NULL;
+    for (const char *at = strstr(text, "Gradient id="); at && at < stop;
+         at = strstr(at + 1, "Gradient id="))
+    {
+        head = at;
+    }
+    if (!head)
+    {
+        return false;
+    }
+    const char *x = strstr(head, " x1=\"");
+    if (x && x < stop)
+    {
+        return sscanf(x, " x1=\"%lf\" y1=\"%lf\" x2=\"%lf\" y2=\"%lf\"", &out[0], &out[1], &out[2],
+                      &out[3]) == 4;
+    }
+    const char *c = strstr(head, " cx=\"");
+    out[3] = 0;
+    return c && c < stop &&
+           sscanf(c, " cx=\"%lf\" cy=\"%lf\" r=\"%lf\"", &out[0], &out[1], &out[2]) == 3;
+}
+
+/* A path's extent over every point it names (left, top, right, bottom) and its subpaths. */
+static void path_extent(const char *d, double box[4], size_t *subpaths)
+{
+    box[0] = box[1] = 1e300;
+    box[2] = box[3] = -1e300;
+    *subpaths = 0;
+    double v[2];
+    size_t k = 0;
+    for (const char *p = d; *p;)
+    {
+        if (*p == 'M')
+        {
+            ++*subpaths;
+        }
+        if ((*p >= '0' && *p <= '9') || *p == '-')
+        {
+            char *end;
+            v[k++ % 2] = strtod(p, &end);
+            p = end;
+            if (k % 2 == 0)
+            {
+                box[0] = v[0] < box[0] ? v[0] : box[0];
+                box[1] = v[1] < box[1] ? v[1] : box[1];
+                box[2] = v[0] > box[2] ? v[0] : box[2];
+                box[3] = v[1] > box[3] ? v[1] : box[3];
+            }
+            continue;
+        }
+        ++p;
+    }
+}
+
+static bool svg_text_paint_evidence(void)
+{
+    char dir[1100], path[1200], command[4096];
+    snprintf(dir, sizeof(dir), "%s/svg-text-paint", work);
+    snprintf(command, sizeof(command),
+             "mkdir -p '%s/fonts' && cp '%s/dependencies/fonts/tinos/Tinos-Regular.ttf' "
+             "'%s/fonts/tinos.ttf'",
+             dir, root, dir);
+    CHECK(run(command) == 0);
+    char extra[1200];
+    snprintf(extra, sizeof(extra), "--library-root '%s'", dir);
+    static const char source[] = "\\font(\"Tinos\",file:\"fonts/tinos.ttf\")\n"
+                                 "\\page(p,width:4in,height:3in){\n"
+                                 "\\image(\"label.svg\",x:1in,y:1in)\n}\n";
+    static const char drawing[] =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2in\" height=\"1in\" "
+        "viewBox=\"0 0 200 100\"><defs><clipPath id=\"c\"><rect width=\"15\" height=\"100\"/>"
+        "</clipPath></defs><g font-family=\"Tinos\" font-size=\"32\">"
+        "<text x=\"10\" y=\"30\" fill=\"#110000\" stroke=\"#110001\" stroke-width=\"2\" "
+        "stroke-dasharray=\"3 1\">ab</text>"
+        "<text x=\"10\" y=\"30\" fill=\"#110002\">ab</text>"
+        "<text x=\"10\" y=\"30\" fill=\"none\" stroke=\"#120001\">ab</text>"
+        "<text x=\"10\" y=\"60\" letter-spacing=\"5\" fill=\"#130000\">lll</text>"
+        "<text x=\"10\" y=\"60\" dx=\"0 5 5\" fill=\"#130001\">lll</text>"
+        "<text x=\"10\" y=\"60\" word-spacing=\"7\" fill=\"#150000\">l l</text>"
+        "<text x=\"10\" y=\"60\" dx=\"0 0 7\" fill=\"#150001\">l l</text>"
+        "<text x=\"10\" y=\"60\" letter-spacing=\"5\" fill=\"#170000\">fi</text>"
+        "<text x=\"10\" y=\"60\" dx=\"0 5\" fill=\"#170001\">fi</text>"
+        "<text x=\"10\" y=\"90\" xml:space=\"preserve\" fill=\"#160000\">l  l</text>"
+        "<text x=\"10\" y=\"90\" fill=\"#160001\">l&#160;&#160;l</text>"
+        "<text x=\"10\" y=\"90\"><tspan clip-path=\"url(#c)\" fill=\"#140000\">ll</tspan></text>"
+        "</g></svg>";
+    /* Gradient fills: each box gradient across its text's box, the union of its glyph cells
+     * (its advance wide, Tinos's ascent 1825 and descent 443 of 2048 to the em high); one in user
+     * units as written; on a straight path, turned or bent, the same box as along a line. */
+    static const char gradients[] =
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2in\" height=\"1in\" "
+        "viewBox=\"0 0 200 100\"><defs>"
+        "<linearGradient id=\"h1\"><stop stop-color=\"#210000\"/><stop offset=\"1\"/>"
+        "</linearGradient><linearGradient id=\"v\" x2=\"0\" y2=\"1\"><stop "
+        "stop-color=\"#220000\"/><stop offset=\"1\"/></linearGradient>"
+        "<linearGradient id=\"u\" gradientUnits=\"userSpaceOnUse\" x1=\"1\" x2=\"9\"><stop "
+        "stop-color=\"#230000\"/><stop offset=\"1\"/></linearGradient>"
+        "<linearGradient id=\"h2\" href=\"#h1\"><stop stop-color=\"#240000\"/><stop "
+        "offset=\"1\"/></linearGradient><linearGradient id=\"h3\" href=\"#h1\"><stop "
+        "stop-color=\"#250000\"/><stop offset=\"1\"/></linearGradient>"
+        "<path id=\"s\" d=\"M10 90H190\"/></defs><g font-family=\"Tinos\" font-size=\"32\">"
+        "<text x=\"10\" y=\"30\" fill=\"url(#h1)\">H<tspan>lb</tspan></text>"
+        "<text x=\"110\" y=\"60\" fill=\"url(#v)\" stroke=\"#000\">Hlb</text>"
+        "<text x=\"10\" y=\"60\" fill=\"url(#u)\">Hlb</text>"
+        "<text fill=\"url(#h2)\"><textPath href=\"#s\">Hlb</textPath></text>"
+        "<text fill=\"url(#h3)\"><textPath href=\"#s\" method=\"stretch\">Hlb</textPath>"
+        "</text></g></svg>";
+    snprintf(path, sizeof(path), "%s/label.svg", dir);
+    CHECK(write_text(path, drawing));
+    bytes svg = {0};
+    CHECK(output_of(source, "svg-text-paint", ".svg", extra, &svg));
+    static char a[1 << 16], b[1 << 16];
+    static const char *const same[][2] = {{"#110000", "#110002"},
+                                          {"#130000", "#130001"},
+                                          {"#150000", "#150001"},
+                                          {"#170000", "#170001"},
+                                          {"#160000", "#160001"}};
+    for (size_t k = 0; k < sizeof(same) / sizeof(same[0]); ++k)
+    {
+        CHECK(fill_path(&svg, same[k][0], 0, a, sizeof(a)) &&
+              fill_path(&svg, same[k][1], 0, b, sizeof(b)));
+        if (strcmp(a, b))
+        {
+            fprintf(stderr, "%s differs from %s\n", same[k][0], same[k][1]);
+        }
+        CHECK(!strcmp(a, b));
+    }
+    /* The strokes: one each, the first dashed, the second's text unfilled. */
+    CHECK(count(&svg, "stroke=\"#110001\"") == 1 && count(&svg, "stroke=\"#120001\"") == 1 &&
+          count(&svg, "stroke-dasharray=") >= 1);
+    CHECK(count(&svg, "fill=\"#140000\"") == 1 && count(&svg, "<clipPath") >= 2);
+    bytes_free(&svg);
+    bytes pdf = {0};
+    CHECK(output_of(source, "svg-text-paint", ".pdf", extra, &pdf));
+    CHECK(pdf.length > 8 && !memcmp(pdf.data, "%PDF-1.7", 8));
+    bytes_free(&pdf);
+
+    CHECK(write_text(path, gradients));
+    CHECK(output_of(source, "svg-text-gradient", ".svg", extra, &svg));
+
+    /* "Hlb": 1479 + 569 + 1024 = 3072 units, 48 user units at 32 to the em of 2048. */
+    static const struct
+    {
+        const char *stop;
+        double geometry[4];
+    } expected[] = {
+        {"#210000", {10, 30 - 28.515625, 10 + 48, 30 - 28.515625}},
+        {"#220000", {110, 60 - 28.515625, 110, 60 + 6.921875}},
+        {"#230000", {1, 0, 9, 0}},
+        {"#240000", {10, 90 - 28.515625, 10 + 48, 90 - 28.515625}},
+        {"#250000", {10, 90 - 28.515625, 10 + 48, 90 - 28.515625}},
+    };
+
+    for (size_t k = 0; k < sizeof(expected) / sizeof(expected[0]); ++k)
+    {
+        double v[4];
+        CHECK(gradient_geometry(&svg, expected[k].stop, v));
+        for (size_t c = 0; c < 4; ++c)
+        {
+            if (v[c] < expected[k].geometry[c] - 1e-6 || v[c] > expected[k].geometry[c] + 1e-6)
+            {
+                fprintf(stderr, "%s: %zu is %.9f, not %.9f\n", expected[k].stop, c, v[c],
+                        expected[k].geometry[c]);
+            }
+            CHECK(v[c] >= expected[k].geometry[c] - 1e-6 && v[c] <= expected[k].geometry[c] + 1e-6);
+        }
+    }
+    /* Every glyph of a text takes its gradient: "Hlb"'s three, the stroked one's stroke black. */
+    CHECK(count(&svg, "url(#litryn-gradient") >= 5 && count(&svg, "stroke=\"#000000\"") >= 1);
+    bytes_free(&svg);
+    CHECK(output_of(source, "svg-text-gradient", ".pdf", extra, &pdf));
+    CHECK(count(&pdf, "/ShadingType 2") >= 5);
+    bytes_free(&pdf);
+    /* A radial one on a box not square is an ellipse (SVG 1.1 §13.2.3, its geometry in the box's
+     * units): "Hlb" at 16 units is 24 wide, from 14.2578125 above its baseline at 30 to 3.4609375
+     * below, so radii 12 and 8.859375 about (22, 24.6015625); written as the unit circle under
+     * that map, a gradientTransform in SVG and in PDF a cm before the shading, whose circles
+     * are the unit circle's. */
+    CHECK(write_text(path, "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2in\" height=\"1in\" "
+                           "viewBox=\"0 0 200 100\"><defs><radialGradient id=\"r\"><stop "
+                           "stop-color=\"#260000\"/><stop offset=\"1\" stop-color=\"#fff\"/>"
+                           "</radialGradient></defs><text x=\"10\" y=\"30\" font-family=\"Tinos\" "
+                           "fill=\"url(#r)\">Hlb</text></svg>"));
+    CHECK(output_of(source, "svg-text-radial", ".svg", extra, &svg));
+    {
+        const char *text = (const char *)svg.data;
+        const char *stop = strstr(text, "stop-color=\"#260000\"");
+        static const char head[] = "cx=\"0.000000000\" cy=\"0.000000000\" r=\"1.000000000\" "
+                                   "gradientTransform=\"matrix(";
+        const char *map = strstr(text, head);
+        double m[6] = {0};
+        CHECK(stop && map && map < stop &&
+              sscanf(map + sizeof(head) - 1, "%lf %lf %lf %lf %lf %lf)", &m[0], &m[1], &m[2], &m[3],
+                     &m[4], &m[5]) == 6);
+        const double want[6] = {12, 0, 0, 8.859375, 22, 24.6015625};
+        for (size_t c = 0; c < 6; ++c)
+        {
+            CHECK(m[c] >= want[c] - 1e-6 && m[c] <= want[c] + 1e-6);
+        }
+    }
+    bytes_free(&svg);
+    CHECK(output_of(source, "svg-text-radial", ".pdf", extra, &pdf));
+    CHECK(count(&pdf, "/ShadingType 3") == 1 &&
+          count(&pdf, "/Coords [0 0 0 0 0 "
+                      "1 ]") == 1 &&
+          count(&pdf, "W n 12 0 0 8.859375 22 "
+                      "24.6015625 cm /sh") == 1);
+    bytes_free(&pdf);
+
+    /* Decorations (CSS Text Decoration 3): bands of Tinos's own lines at 32 units to
+     * its em of 2048 (an underline about -223, 100 thick; a strikeout from 420 down, 100 thick; an
+     * overline up from its ascender 1825), across each run's glyphs from the pen over the advance
+     * and the spacing after it, in the decorating element's paint: an underline before its text,
+     * a line-through after it, an overline across a tspan of another colour in its own text's, a
+     * turned glyph's band its own, one band at the text's own size across a larger tspan. */
+    CHECK(write_text(path,
+                     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2in\" height=\"1.5in\" "
+                     "viewBox=\"0 0 200 150\"><g font-family=\"Tinos\" font-size=\"32\">"
+                     "<text x=\"10\" y=\"30\" fill=\"#310000\" text-decoration=\"underline\">Hlb"
+                     "</text><text x=\"10\" y=\"60\" fill=\"#320000\" letter-spacing=\"2\" "
+                     "text-decoration=\"line-through\">Hlb</text><text x=\"10\" y=\"95\" "
+                     "fill=\"#330000\" text-decoration=\"overline\">H<tspan fill=\"#330001\">l"
+                     "</tspan>b</text><text x=\"10\" y=\"130\" rotate=\"90\" fill=\"#340000\" "
+                     "text-decoration=\"underline\">ll</text><text x=\"100\" y=\"30\" "
+                     "fill=\"#350000\" text-decoration=\"underline\">H<tspan font-size=\"64\">l"
+                     "</tspan>b</text></g></svg>"));
+    CHECK(output_of(source, "svg-text-decoration", ".svg", extra, &svg));
+
+    static const struct
+    {
+        const char *fill;
+        size_t nth;
+        double left, top, right, bottom;
+    } bands[] = {
+        {"#310000", 0, 10, 30 + 223.0 / 64, 58, 30 + 323.0 / 64},
+        {"#320000", 1, 10, 60 - 420.0 / 64, 58 + 3 * 2, 60 - 320.0 / 64},
+        {"#330000", 0, 10, 95 - 1925.0 / 64, 58, 95 - 1825.0 / 64},
+        /* One band across a larger tspan, at its text's size (CSS Text Decoration 3 §2.4): l's
+         * 569 units at 64 to the em. */
+        {"#350000", 0, 100, 30 + 223.0 / 64, 100 + 1479.0 / 64 + 569.0 / 32 + 1024.0 / 64,
+         30 + 323.0 / 64},
+    };
+
+    for (size_t k = 0; k < sizeof(bands) / sizeof(bands[0]); ++k)
+    {
+        double v[8];
+        CHECK(fill_path(&svg, bands[k].fill, bands[k].nth, a, sizeof(a)));
+        const int n = sscanf(a, "M %lf %lf L %lf %lf L %lf %lf L %lf %lf Z", &v[0], &v[1], &v[2],
+                             &v[3], &v[4], &v[5], &v[6], &v[7]);
+        const double want[8] = {bands[k].left,  bands[k].top,    bands[k].right, bands[k].top,
+                                bands[k].right, bands[k].bottom, bands[k].left,  bands[k].bottom};
+        bool placed = n == 8 && !strstr(a, "Z M");
+        for (size_t c = 0; placed && c < 8; ++c)
+        {
+            placed = v[c] > want[c] - 1e-6 && v[c] < want[c] + 1e-6;
+        }
+        if (!placed)
+        {
+            fprintf(stderr, "%s's band: %s\n", bands[k].fill, a);
+        }
+        CHECK(placed);
+    }
+    /* The tspan's glyph in its own colour; the turned glyphs' bands two. */
+    CHECK(fill_path(&svg, "#330001", 0, a, sizeof(a)) && !fill_path(&svg, "#330001", 1, a, 4));
+    CHECK(fill_path(&svg, "#340000", 0, a, sizeof(a)) &&
+          count_in((const unsigned char *)a, strlen(a), "M ") == 2);
+    bytes_free(&svg);
+    CHECK(output_of(source, "svg-text-decoration", ".pdf", extra, &pdf));
+    bytes_free(&pdf);
+
+    /* Styles and thicknesses (CSS Text Decoration 3 §2.3, 4 §2.4): Tinos's underline
+     * at 32 units, t = 100/64 thick from 223/64 to 323/64 below the baseline at 30, across "Hlb"
+     * from 10 to 58: dashed, six dashes 3t long every 6t from the start, the last cut at the end;
+     * double, a second band half a thickness below the first; dotted, sixteen dots of diameter t
+     * about the line's centre every 2t from the start; wavy, one outline from the line's top four
+     * thicknesses down, from the start to the end; a thickness of 4 down from the face's top
+     * (post underlinePosition is the line's top; an underline grows away from the text). */
+    CHECK(write_text(path,
+                     "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2in\" height=\"1in\" "
+                     "viewBox=\"0 0 200 100\"><g font-family=\"Tinos\" font-size=\"32\">"
+                     "<text x=\"10\" y=\"30\" fill=\"#360000\" style=\"text-decoration: underline "
+                     "dashed\">Hlb</text><text x=\"10\" y=\"30\" fill=\"#370000\" "
+                     "style=\"text-decoration: underline double\">Hlb</text><text x=\"10\" "
+                     "y=\"30\" fill=\"#380000\" style=\"text-decoration: underline dotted\">Hlb"
+                     "</text><text x=\"10\" y=\"30\" fill=\"#390000\" style=\"text-decoration: "
+                     "underline wavy\">Hlb</text><text x=\"10\" y=\"30\" fill=\"#3a0000\" "
+                     "style=\"text-decoration: underline 4px\">Hlb</text><text x=\"10\" y=\"30\" "
+                     "fill=\"#3b0001\" text-decoration=\"underline\">Hlb</text><g fill=\"#3b0000\" "
+                     "text-decoration=\"underline\"><text x=\"10\" y=\"30\" fill=\"#3b0002\">Hlb"
+                     "</text></g><defs><text id=\"t\" x=\"10\" y=\"30\" fill=\"#3c0002\">Hlb</text>"
+                     "</defs><g fill=\"#3c0000\" text-decoration=\"underline\"><use href=\"#t\"/>"
+                     "</g></g></svg>"));
+    CHECK(output_of(source, "svg-text-decoration-styles", ".svg", extra, &svg));
+    /* A container's underline (CSS Text Decoration 3 §2.1), in its own fill, across the text
+     * under it as the text's own, through a use too. */
+    {
+        static char own[1 << 12];
+        CHECK(fill_path(&svg, "#3b0001", 0, own, sizeof(own)));
+        CHECK(fill_path(&svg, "#3b0000", 0, a, sizeof(a)) && !strcmp(a, own));
+        CHECK(fill_path(&svg, "#3c0000", 0, a, sizeof(a)) && !strcmp(a, own));
+        CHECK(fill_path(&svg, "#3b0002", 0, a, sizeof(a)) &&
+              fill_path(&svg, "#3c0002", 0, a, sizeof(a)));
+    }
+    {
+        const double th = 100.0 / 64, top = 30 + 223.0 / 64, bottom = 30 + 323.0 / 64;
+
+        static const struct
+        {
+            const char *fill;
+            size_t subpaths;
+            double box[4];
+        } styled[] = {
+            {"#360000", 6, {10, 30 + 223.0 / 64, 58, 30 + 323.0 / 64}},
+            {"#370000", 2, {10, 30 + 223.0 / 64, 58, 30 + 473.0 / 64}},
+            {"#380000",
+             16,
+             {10 - 50.0 / 64, 30 + 223.0 / 64, 10 + 15 * 200.0 / 64 + 50.0 / 64, 30 + 323.0 / 64}},
+            {"#390000", 1, {10, 30 + 223.0 / 64, 58, 30 + 623.0 / 64}},
+            {"#3a0000", 1, {10, 30 + 223.0 / 64, 58, 30 + 223.0 / 64 + 4}},
+        };
+
+        for (size_t k = 0; k < sizeof(styled) / sizeof(styled[0]); ++k)
+        {
+            double box[4];
+            size_t subpaths = 0;
+            CHECK(fill_path(&svg, styled[k].fill, 0, a, sizeof(a)));
+            path_extent(a, box, &subpaths);
+            bool placed = subpaths == styled[k].subpaths;
+            for (size_t c = 0; placed && c < 4; ++c)
+            {
+                placed = box[c] > styled[k].box[c] - 1e-6 && box[c] < styled[k].box[c] + 1e-6;
+            }
+            if (!placed)
+            {
+                fprintf(stderr, "%s: %zu subpaths, %.9f %.9f %.9f %.9f\n", styled[k].fill, subpaths,
+                        box[0], box[1], box[2], box[3]);
+            }
+            CHECK(placed);
+        }
+        /* The first dash and the last, cut at the end; the double's second band. */
+        double v[8];
+        CHECK(fill_path(&svg, "#360000", 0, a, sizeof(a)) &&
+              sscanf(a, "M %lf %lf L %lf %lf L %lf %lf L %lf %lf Z", &v[0], &v[1], &v[2], &v[3],
+                     &v[4], &v[5], &v[6], &v[7]) == 8);
+        CHECK(near(v[0], 10) && near(v[2], (10 + 3 * th)) && near(v[1], top) && near(v[5], bottom));
+        const char *last = strrchr(a, 'M');
+        CHECK(last && sscanf(last, "M %lf %lf L %lf", &v[0], &v[1], &v[2]) == 3 &&
+              near(v[0], (10 + 30 * th)) && near(v[2], 58));
+        CHECK(fill_path(&svg, "#370000", 0, a, sizeof(a)));
+        const char *second = strstr(a + 1, "M");
+        CHECK(second &&
+              sscanf(second, "M %lf %lf L %lf %lf L %lf %lf", &v[0], &v[1], &v[2], &v[3], &v[4],
+                     &v[5]) == 6 &&
+              near(v[1], (bottom + th / 2)) && near(v[5], (bottom + 1.5 * th)));
+    }
+    bytes_free(&svg);
+    CHECK(output_of(source, "svg-text-decoration-styles", ".pdf", extra, &pdf));
+    bytes_free(&pdf);
+    puts("PASS SVG text stroked as shapes are, letter- and word-spaced, its white space preserved, "
+         "a tspan clipped, filled with gradients across its glyph cells' box, and decorated");
+    return true;
+}
+
+/* Points sampled along outline data `d` (absolute M, L, Q, C and Z, as the writers write them),
+ * at most 0.004 units apart along each segment's control polygon, into `out` (x, y pairs, room
+ * for `room`); their count. */
+static size_t outline_samples(const char *d, double (*out)[2], size_t room)
+{
+    size_t n = 0;
+    double pen[2] = {0, 0}, start[2] = {0, 0};
+    for (const char *c = d; *c;)
+    {
+        const char verb = *c;
+        if (verb != 'M' && verb != 'L' && verb != 'Q' && verb != 'C' && verb != 'Z')
+        {
+            ++c;
+            continue;
+        }
+        ++c;
+        const size_t points = verb == 'Q' ? 2 : verb == 'C' ? 3 : verb == 'Z' ? 0 : 1;
+        double p[4][2] = {{pen[0], pen[1]}};
+        for (size_t i = 0; i < points; ++i)
+        {
+            char *end;
+            p[i + 1][0] = strtod(c, &end);
+            p[i + 1][1] = strtod(end, &end);
+            c = end;
+        }
+        if (verb == 'M')
+        {
+            memcpy(start, p[1], sizeof(start));
+            memcpy(pen, p[1], sizeof(pen));
+            continue;
+        }
+        size_t degree = points;
+        if (verb == 'Z')
+        {
+            memcpy(p[1], start, sizeof(start));
+            degree = 1;
+        }
+        double reach = 0;
+        for (size_t i = 0; i < degree; ++i)
+        {
+            const double dx = p[i + 1][0] - p[i][0], dy = p[i + 1][1] - p[i][1];
+            reach += (dx < 0 ? -dx : dx) + (dy < 0 ? -dy : dy);
+        }
+        const size_t steps = (size_t)(reach / 0.004) + 8;
+        for (size_t k = 0; k <= steps && n < room; ++k)
+        {
+            const double t = (double)k / (double)steps, u = 1 - t;
+            for (size_t axis = 0; axis < 2; ++axis)
+            {
+                out[n][axis] =
+                    degree == 1   ? u * p[0][axis] + t * p[1][axis]
+                    : degree == 2 ? u * u * p[0][axis] + 2 * u * t * p[1][axis] + t * t * p[2][axis]
+                                  : u * u * u * p[0][axis] + 3 * u * u * t * p[1][axis] +
+                                        3 * u * t * t * p[2][axis] + t * t * t * p[3][axis];
+            }
+            ++n;
+        }
+        memcpy(pen, p[degree], sizeof(pen));
+    }
+    return n;
+}
+
+/* Whether an upright decoration's pieces (`cut`, rectangles as the writers write them) are its
+ * whole band (`whole`, one rectangle) less the gaps where the text's ink (`ink`, its outline
+ * data) crosses the band from `low` to `high` (y, down), each widened by the line's thickness
+ * on either side: each piece the band's height, inside it and in order; no ink sample in the
+ * band within a thickness of a piece; each end of a piece inside the band a thickness from an
+ * ink sample (to 0.02 units, the sampling's reach); *pieces their count. */
+static bool skips_ink(const char *cut, const char *whole, const char *ink, double low, double high,
+                      size_t *pieces)
+{
+    static double samples[1 << 20][2];
+    const size_t count = outline_samples(ink, samples, sizeof(samples) / sizeof(samples[0]));
+    double band[4], piece[64][4];
+    size_t one = 0;
+    path_extent(whole, band, &one);
+    CHECK(one == 1 && count > 0 && count < sizeof(samples) / sizeof(samples[0]));
+    const double th = band[3] - band[1], tol = 0.02;
+    *pieces = 0;
+    for (const char *m = strchr(cut, 'M'); m; m = strchr(m + 1, 'M'))
+    {
+        CHECK(*pieces < 64);
+        double *v = piece[*pieces];
+        double q[8];
+        CHECK(sscanf(m, "M %lf %lf L %lf %lf L %lf %lf L %lf %lf Z", &q[0], &q[1], &q[2], &q[3],
+                     &q[4], &q[5], &q[6], &q[7]) == 8);
+        v[0] = q[0];
+        v[1] = q[1];
+        v[2] = q[4];
+        v[3] = q[5];
+        CHECK(near(v[1], band[1]) && near(v[3], band[3]) && near(q[2], v[2]) && near(q[6], v[0]) &&
+              v[0] < v[2] && v[0] > band[0] - 1e-6 && v[2] < band[2] + 1e-6 &&
+              (!*pieces || v[0] > piece[*pieces - 1][2]));
+        ++*pieces;
+    }
+    for (size_t k = 0; k < *pieces; ++k)
+    {
+        bool near_left = piece[k][0]<band[0] + 1e-6, near_right = piece[k][2]> band[2] - 1e-6;
+        for (size_t i = 0; i < count; ++i)
+        {
+            const double x = samples[i][0], y = samples[i][1];
+            if (y < low || y > high)
+            {
+                continue;
+            }
+            CHECK(x <= piece[k][0] - th + tol || x >= piece[k][2] + th - tol);
+            const double left = x - (piece[k][0] - th), right = x - (piece[k][2] + th);
+            near_left |= left < tol && left > -tol;
+            near_right |= right < tol && right > -tol;
+        }
+        if (!near_left || !near_right)
+        {
+            fprintf(stderr, "piece %zu from %.6f to %.6f: no ink a thickness from its %s\n", k,
+                    piece[k][0], piece[k][2], near_left ? "right" : "left");
+        }
+        CHECK(near_left && near_right);
+    }
+    return true;
+}
+
+static int by_x(const void *a, const void *b)
+{
+    const double x = ((const double *)a)[0], y = ((const double *)b)[0];
+    return (x > y) - (x < y);
+}
+
+/* Whether a styled decoration's outline (`deco`) keeps clear of the text's ink (`ink`) in its
+ * reach from `low` to `high` (y, down) by its thickness `th` (less 0.02 units, the sampling's
+ * reach) along x, its outline sampled as the ink is; *drawn whether it drew anything. */
+static bool clear_of_ink(const char *deco, const char *ink, double low, double high, double th,
+                         bool *drawn)
+{
+    static double inked[1 << 20][2], line[1 << 18][2];
+    const size_t count = outline_samples(ink, inked, sizeof(inked) / sizeof(inked[0]));
+    const size_t points = outline_samples(deco, line, sizeof(line) / sizeof(line[0]));
+    CHECK(count < sizeof(inked) / sizeof(inked[0]) && points < sizeof(line) / sizeof(line[0]));
+    *drawn = points > 0;
+    size_t kept = 0;
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (inked[i][1] >= low && inked[i][1] <= high)
+        {
+            inked[kept][0] = inked[i][0];
+            inked[kept++][1] = inked[i][1];
+        }
+    }
+    /* By x, so each point of the line needs only the ink nearest it on either side. */
+    qsort(inked, kept, sizeof(inked[0]), by_x);
+    const double reach = th - 0.02;
+    for (size_t k = 0; k < points; ++k)
+    {
+        size_t lo = 0, hi = kept;
+        while (lo < hi)
+        {
+            const size_t mid = lo + (hi - lo) / 2;
+            if (inked[mid][0] < line[k][0])
+            {
+                lo = mid + 1;
+            }
+            else
+            {
+                hi = mid;
+            }
+        }
+        for (size_t i = lo ? lo - 1 : 0; i < kept && i <= lo; ++i)
+        {
+            const double dx = line[k][0] - inked[i][0];
+            if (dx < reach && dx > -reach)
+            {
+                fprintf(stderr, "a decoration's point (%.4f, %.4f) %.4f from ink at (%.4f, %.4f)\n",
+                        line[k][0], line[k][1], dx, inked[i][0], inked[i][1]);
+                return false;
+            }
+        }
+    }
+    return true;
+}
+
+/* Decorations skip ink (text-decoration-skip-ink, CSS Text Decoration 4 §2.6): an
+ * underline and an overline are cut where the glyphs' outlines cross their band, a thickness
+ * wide either side, checked against the outlines the writers wrote, sampled; a line-through is
+ * never cut; `none` (set on the text or inherited from a group) keeps them whole and a tspan's
+ * value does not govern its text's line; under `auto` a Han run's underline is whole, under
+ * `all` cut. */
+static bool svg_skip_ink_evidence(void)
+{
+    char dir[1100], path[1200], command[4096];
+    snprintf(dir, sizeof(dir), "%s/svg-skip-ink", work);
+    snprintf(command, sizeof(command),
+             "mkdir -p '%s/fonts' && cp '%s/dependencies/fonts/tinos/Tinos-Regular.ttf' "
+             "'%s/fonts/tinos.ttf' && cp '%s/tests/fonts/droid-japanese/DroidSansJapanese.ttf' "
+             "'%s/fonts/droid.ttf'",
+             dir, root, dir, root, dir);
+    CHECK(run(command) == 0);
+    char extra[1200];
+    snprintf(extra, sizeof(extra), "--library-root '%s'", dir);
+    static const char source[] = "\\font(\"Tinos\",file:\"fonts/tinos.ttf\")\n"
+                                 "\\font(\"Droid\",file:\"fonts/droid.ttf\")\n"
+                                 "\\page(p,width:4in,height:4in){\n"
+                                 "\\image(\"label.svg\",x:1in,y:1in)\n}\n";
+    snprintf(path, sizeof(path), "%s/label.svg", dir);
+    CHECK(write_text(
+        path,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2in\" height=\"2in\" "
+        "viewBox=\"0 0 200 200\"><g font-family=\"Tinos\" font-size=\"32\">"
+        "<text x=\"10\" y=\"30\" fill=\"#400000\" text-decoration=\"underline\">gjp yo</text>"
+        "<text x=\"10\" y=\"30\" fill=\"#400001\" style=\"text-decoration: underline; "
+        "text-decoration-skip-ink: none\">gjp yo</text>"
+        "<g style=\"text-decoration-skip-ink: none\"><text x=\"10\" y=\"30\" fill=\"#400002\" "
+        "text-decoration=\"underline\">gjp yo</text></g>"
+        "<text x=\"10\" y=\"30\" fill=\"#400003\" text-decoration=\"underline\">gj<tspan "
+        "style=\"text-decoration-skip-ink: none\">p</tspan> yo</text>"
+        "<text x=\"10\" y=\"80\" fill=\"#410000\" style=\"text-decoration: overline; "
+        "text-decoration-skip-ink: all\">a<tspan font-size=\"48\">bl\u00c9</tspan>a</text>"
+        "<text x=\"10\" y=\"80\" fill=\"#410001\" style=\"text-decoration: overline; "
+        "text-decoration-skip-ink: none\">a<tspan font-size=\"48\">bl\u00c9</tspan>a</text>"
+        "<text x=\"10\" y=\"120\" fill=\"#420000\" text-decoration=\"line-through\">gjp</text>"
+        "<text x=\"10\" y=\"120\" fill=\"#420001\" style=\"text-decoration: line-through; "
+        "text-decoration-skip-ink: none\">gjp</text>"
+        "<text x=\"110\" y=\"30\" fill=\"#440000\" style=\"text-decoration: underline "
+        "dotted\">gjp yo</text>"
+        "<text x=\"110\" y=\"30\" fill=\"#440001\" style=\"text-decoration: underline "
+        "dashed\">gjp yo</text>"
+        "<text x=\"110\" y=\"30\" fill=\"#440002\" style=\"text-decoration: underline "
+        "wavy\">gjp yo</text>"
+        "<text x=\"110\" y=\"30\" fill=\"#440003\" style=\"text-decoration: underline "
+        "double\">gjp yo</text>"
+        "<text x=\"10\" y=\"170\" font-family=\"Droid\" fill=\"#430000\" "
+        "text-decoration=\"underline\">\u6f22\u5b57</text>"
+        "<text x=\"10\" y=\"170\" font-family=\"Droid\" fill=\"#430001\" "
+        "style=\"text-decoration: underline; text-decoration-skip-ink: none\">\u6f22\u5b57</text>"
+        "<text x=\"10\" y=\"170\" font-family=\"Droid\" fill=\"#430002\" "
+        "style=\"text-decoration: underline; text-decoration-skip-ink: all\">\u6f22\u5b57</text>"
+        "</g></svg>"));
+    bytes svg = {0};
+    CHECK(output_of(source, "svg-skip-ink", ".svg", extra, &svg));
+    static char cut[1 << 14], whole[1 << 14], ink[1 << 17], other[1 << 16];
+    size_t pieces = 0;
+    /* Tinos at 32 units: the underline from 223/64 to 323/64 below the baseline at 30, the
+     * overline from the ascender, 1825/64, up 100/64. */
+    const double under[2] = {30 + 223.0 / 64, 30 + 323.0 / 64},
+                 over[2] = {80 - 1925.0 / 64, 80 - 1825.0 / 64};
+    CHECK(fill_path(&svg, "#400000", 0, cut, sizeof(cut)) &&
+          fill_path(&svg, "#400001", 0, whole, sizeof(whole)) &&
+          fill_path(&svg, "#400000", 1, ink, sizeof(ink)));
+    CHECK(skips_ink(cut, whole, ink, under[0], under[1], &pieces) && pieces >= 2);
+    const size_t descenders = pieces;
+    /* `none` inherited from a group keeps the line whole; a tspan's own does not govern it. */
+    CHECK(fill_path(&svg, "#400002", 0, other, sizeof(other)) && !strcmp(other, whole));
+    CHECK(fill_path(&svg, "#400003", 0, other, sizeof(other)) && !strcmp(other, cut));
+    /* An overline at the text's size over a larger tspan's ascenders and accent, under `all`:
+     * the ink of its three runs. */
+    CHECK(fill_path(&svg, "#410000", 0, cut, sizeof(cut)) &&
+          fill_path(&svg, "#410001", 0, whole, sizeof(whole)));
+    ink[0] = 0;
+    for (size_t run = 1; run <= 3; ++run)
+    {
+        CHECK(fill_path(&svg, "#410000", run, other, sizeof(other)) &&
+              append_path(ink, sizeof(ink), other));
+    }
+    CHECK(skips_ink(cut, whole, ink, over[0], over[1], &pieces) && pieces >= 2);
+    /* A line-through is never cut. */
+    CHECK(fill_path(&svg, "#420000", 1, cut, sizeof(cut)) &&
+          fill_path(&svg, "#420001", 1, whole, sizeof(whole)) && !strcmp(cut, whole));
+    /* Each style cut where it falls, clear of the ink over its reach: dots and dashes in part,
+     * the wave's outline, both bands of a double line. */
+    {
+        const double th = 100.0 / 64;
+
+        static const struct
+        {
+            const char *fill;
+            double low, high;
+        } styles[] = {{"#440000", 30 + 223.0 / 64, 30 + 323.0 / 64},
+                      {"#440001", 30 + 223.0 / 64, 30 + 323.0 / 64},
+                      {"#440002", 30 + 223.0 / 64, 30 + 623.0 / 64},
+                      {"#440003", 30 + 223.0 / 64, 30 + 473.0 / 64}};
+
+        for (size_t k = 0; k < sizeof(styles) / sizeof(styles[0]); ++k)
+        {
+            bool drawn = false;
+            CHECK(fill_path(&svg, styles[k].fill, 0, cut, sizeof(cut)) &&
+                  fill_path(&svg, styles[k].fill, 1, ink, sizeof(ink)) &&
+                  clear_of_ink(cut, ink, styles[k].low, styles[k].high, th, &drawn) && drawn);
+        }
+    }
+    /* Han under `auto`: whole; under `all`: cut as its ink crosses. */
+    CHECK(fill_path(&svg, "#430000", 0, cut, sizeof(cut)) &&
+          fill_path(&svg, "#430001", 0, whole, sizeof(whole)) && !strcmp(cut, whole));
+    double box[4];
+    size_t one = 0;
+    path_extent(whole, box, &one);
+    CHECK(fill_path(&svg, "#430002", 0, cut, sizeof(cut)) &&
+          fill_path(&svg, "#430002", 1, ink, sizeof(ink)));
+    CHECK(skips_ink(cut, whole, ink, box[1], box[3], &pieces));
+    printf("SVG skip-ink: %zu pieces under gjp yo, %zu under the Han text with all\n", descenders,
+           pieces);
+    bytes_free(&svg);
+    bytes pdf = {0};
+    CHECK(output_of(source, "svg-skip-ink", ".pdf", extra, &pdf));
+    bytes_free(&pdf);
+    puts("PASS SVG decorations skip ink: an underline and overline cut a thickness clear of the "
+         "glyphs' outlines, a line-through whole, none inherited, Han whole under auto");
+    return true;
+}
+
+/* Native underlines and overlines skip ink (LANGUAGE §5), by the
+ * algorithm an SVG's decorations take (svg_skip_ink_evidence): checked against what a reader
+ * sees. The PDF, rendered without anti-aliasing, of red text with a blue underline cut, drawn
+ * whole (`skip: false`) and absent: every blue pixel of the cut line is one of the whole line's,
+ * at least its thickness (less a pixel's rounding) from any red ink in its band, and where the
+ * line is cut the ink is; the cut line's parts are the SVG's rule elements, end for end. An
+ * overline over accents is cut too; a strike and an underline under Han are whole. */
+static bool native_skip_ink_evidence(void)
+{
+    if (run("command -v pdftoppm >/dev/null 2>&1"))
+    {
+        puts("SKIP native skip-ink: pdftoppm is not installed");
+        return true;
+    }
+    char dir[1100], command[4096];
+    snprintf(dir, sizeof(dir), "%s/native-skip-ink", work);
+    snprintf(command, sizeof(command),
+             "mkdir -p '%s/fonts' && cp '%s/dependencies/fonts/tinos/Tinos-Regular.ttf' "
+             "'%s/fonts/tinos.ttf' && cp '%s/tests/fonts/droid-japanese/DroidSansJapanese.ttf' "
+             "'%s/fonts/droid.ttf'",
+             dir, root, dir, root, dir);
+    CHECK(run(command) == 0);
+    char extra[1200];
+    snprintf(extra, sizeof(extra), "--library-root '%s'", dir);
+    static const char page[] =
+        "\\font(\"Tinos\",file:\"fonts/tinos.ttf\")\n"
+        "\\font(\"Droid\",file:\"fonts/droid.ttf\")\n"
+        "\\style(basic,font-family:\"Tinos\",font-size:40pt,color:(r:255,g:0,b:0))\n"
+        "\\document(style:basic)\n"
+        "\\paginate(t,width:5in,height:2in,margin:0.25in){\\format(%s){%s}}\n";
+    static const char *const lines[3] = {"underline:(paint:(r:0,g:0,b:255))",
+                                         "underline:(paint:(r:0,g:0,b:255),skip:false)",
+                                         "underline:false"};
+    image m[3];
+    bytes svg = {0};
+    for (size_t k = 0; k < 3; ++k)
+    {
+        char source[1024], name[64], pdf[1300];
+        snprintf(source, sizeof(source), page, lines[k], "ag ap ay a");
+        snprintf(name, sizeof(name), "native-skip-ink-%zu", k);
+        bytes out = {0};
+        CHECK(output_of(source, name, ".pdf", extra, &out));
+        bytes_free(&out);
+        if (!k)
+        {
+            CHECK(output_of(source, name, ".svg", extra, &svg));
+        }
+        snprintf(pdf, sizeof(pdf), "%s/%s.pdf", work, name);
+        snprintf(command, sizeof(command),
+                 "pdftoppm -r 144 -aa no -aaVector no -singlefile '%s' '%s/%s'", pdf, work, name);
+        CHECK(run(command) == 0);
+        snprintf(pdf, sizeof(pdf), "%s/%s.ppm", work, name);
+        CHECK(ppm_read(pdf, &m[k]));
+        CHECK(m[k].width == m[0].width && m[k].height == m[0].height);
+    }
+    const size_t w = m[0].width, h = m[0].height;
+#define PIXEL(k, x, y) (m[k].pixels + ((y) * w + (x)) * 3)
+#define BLUE(p) ((p)[2] > 200 && (p)[0] < 60 && (p)[1] < 60)
+#define RED(p) ((p)[0] > 200 && (p)[1] < 60 && (p)[2] < 60)
+    /* The band: the rows the whole line paints. */
+    size_t top = SIZE_MAX, bottom = 0, whole = 0, cut = 0;
+    for (size_t y = 0; y < h; ++y)
+    {
+        for (size_t x = 0; x < w; ++x)
+        {
+            if (BLUE(PIXEL(1, x, y)))
+            {
+                top = y < top ? y : top;
+                bottom = y > bottom ? y : bottom;
+                ++whole;
+            }
+        }
+    }
+    CHECK(top <= bottom && bottom - top < 12);
+    const size_t thickness = bottom - top + 1;
+    /* Each column's ink in the band, from the text alone. */
+    static bool ink[4096];
+    CHECK(w <= sizeof(ink));
+    for (size_t x = 0; x < w; ++x)
+    {
+        ink[x] = false;
+        for (size_t y = top; y <= bottom; ++y)
+        {
+            ink[x] |= RED(PIXEL(2, x, y));
+        }
+    }
+    /* The cut line: within the whole one, clear of the ink, in runs. */
+    size_t runs = 0, run_start[32], run_end[32];
+    bool previous = false;
+    for (size_t x = 0; x < w; ++x)
+    {
+        bool blue = false;
+        for (size_t y = 0; y < h; ++y)
+        {
+            const bool here = BLUE(PIXEL(0, x, y));
+            CHECK(!here || BLUE(PIXEL(1, x, y)));
+            blue |= here;
+            cut += here;
+        }
+        if (blue)
+        {
+            for (size_t d = 0; d + 1 < thickness; ++d)
+            {
+                CHECK((x < d || !ink[x - d]) && (x + d >= w || !ink[x + d]));
+            }
+        }
+        if (blue && !previous)
+        {
+            CHECK(runs < 32);
+            run_start[runs] = x;
+        }
+        if (!blue && previous)
+        {
+            run_end[runs++] = x;
+        }
+        previous = blue;
+    }
+    CHECK(!previous);
+    /* g, p and y cross it apart: at least three gaps inside the line, so four parts. */
+    CHECK(runs >= 4 && cut < whole);
+    /* The SVG's parts are the PDF's: each element's ends, in inches, at its run's to a pixel. */
+    CHECK(count(&svg, "data-rule") == runs);
+    const char *at = (const char *)svg.data;
+    for (size_t k = 0; k < runs; ++k)
+    {
+        at = strstr(at, "data-rule=");
+        CHECK(at);
+        const char *d = strstr(at, " d=\"M ");
+        double x0 = 0, y0 = 0, x1 = 0;
+        CHECK(d && sscanf(d, " d=\"M %lf %lf L %lf", &x0, &y0, &x1) == 3);
+        if (!(x0 * 144 - (double)run_start[k] < 1.5 && (double)run_start[k] - x0 * 144 < 1.5) ||
+            !(x1 * 144 - (double)run_end[k] < 1.5 && (double)run_end[k] - x1 * 144 < 1.5))
+        {
+            fprintf(stderr, "native skip-ink part %zu: SVG %.2f to %.2f px, PDF %zu to %zu\n", k,
+                    x0 * 144, x1 * 144, run_start[k], run_end[k]);
+            return false;
+        }
+        at = d;
+    }
+    bytes_free(&svg);
+    for (size_t k = 0; k < 3; ++k)
+    {
+        bytes_free(&m[k].raw);
+    }
+#undef PIXEL
+#undef BLUE
+#undef RED
+
+    /* An overline lowered through accents and ascenders cut (the face's own stands clear of
+     * Tinos's tallest accents); drawn whole by `skip: false`; a strike never
+     * cut, and refusing `skip`; Han under its underline whole, the Latin beside it cut. */
+    static const struct
+    {
+        const char *format, *text;
+        size_t rules; /* SIZE_MAX: more than one. */
+    } kinds[] = {{"overline:(offset:-27pt)", "\xc3\x85l\xc3\x89", SIZE_MAX},
+                 {"overline:(offset:-27pt,skip:false)", "\xc3\x85l\xc3\x89", 1},
+                 {"strike:true", "gjp", 1},
+                 {"underline:true,font-family:\"Droid\"", "\xe6\xbc\xa2\xe5\xad\x97", 1},
+                 {"underline:true", "\\format(font-family:\"Droid\"){\xe6\xbc\xa2\xe5\xad\x97}gy",
+                  SIZE_MAX}};
+
+    for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); ++k)
+    {
+        char source[1024], name[64];
+        snprintf(source, sizeof(source), page, kinds[k].format, kinds[k].text);
+        snprintf(name, sizeof(name), "native-skip-ink-kind-%zu", k);
+        CHECK(output_of(source, name, ".svg", extra, &svg));
+        const size_t n = count(&svg, "data-rule");
+        if (kinds[k].rules == SIZE_MAX ? n < 2 : n != kinds[k].rules)
+        {
+            fprintf(stderr, "native skip-ink %s: %zu rules\n", kinds[k].format, n);
+            return false;
+        }
+        bytes_free(&svg);
+    }
+    char source[1024];
+    snprintf(source, sizeof(source), page, "strike:(skip:false)", "gjp");
+    CHECK(compile_as(source, "native-skip-ink-strike", ".svg", extra) != 0);
+    printf("native skip-ink: %zu parts under ag ap ay a\n", runs);
+    puts("PASS native underlines and overlines skip ink: cut a thickness clear of the glyphs, "
+         "PDF and SVG alike; skip: false whole; strike and Han whole");
+    return true;
+}
+
+/* Letter spacing goes between typographic character units (CSS Text 3 §8): the
+ * engine's `tracking` and SVG `letter-spacing` keep a conjunct whole (Noto Sans Devanagari's ल्म is
+ * two shaping clusters, a half form and its consonant, in one grapheme cluster: no spacing
+ * between them), keep Arabic's joining forms and required lam-alef (Amiri: the same glyphs as
+ * untracked), and turn optional ligatures off (Source Serif's fi: two glyphs, each spaced). */
+static bool letter_spacing_cluster_evidence(void)
+{
+    char dir[1100], command[8192];
+    snprintf(dir, sizeof(dir), "%s/spacing-clusters", work);
+    snprintf(command, sizeof(command),
+             "mkdir -p '%s/fonts' && cp '%s/dependencies/harfbuzz/test/subset/data/fonts/"
+             "NotoSansDevanagari-Regular.ttf' '%s/fonts/deva.ttf' && cp '%s/dependencies/harfbuzz/"
+             "test/subset/data/fonts/Amiri-Regular.ttf' '%s/fonts/amiri.ttf' && cp "
+             "'%s/tests/fonts/source-serif/SourceSerif4-Regular.otf' '%s/fonts/serif.otf'",
+             dir, root, dir, root, dir, root, dir);
+    CHECK(run(command) == 0);
+    char extra[1200];
+    snprintf(extra, sizeof(extra), "--library-root '%s'", dir);
+    static const char page[] =
+        "\\font(\"Noto Sans Devanagari\",file:\"fonts/deva.ttf\")\n"
+        "\\font(\"Amiri\",file:\"fonts/amiri.ttf\")\n"
+        "\\font(\"Source Serif 4\",file:\"fonts/serif.otf\")\n"
+        "\\style(basic,font-family:\"%s\",font-size:12pt)\n\\document(style:basic)\n"
+        "\\paginate(t,width:5in,height:3in){%s%s%s}\n";
+    /* क्ष 0, मा 9 (म, then ा at 12), space 15, फ़ि 16, ल् 25 (a half form, joined to) म 31. */
+    static const char deva[] = "\xe0\xa4\x95\xe0\xa5\x8d\xe0\xa4\xb7\xe0\xa4\xae\xe0\xa4\xbe "
+                               "\xe0\xa4\xab\xe0\xa4\xbc\xe0\xa4\xbf\xe0\xa4\xb2\xe0\xa5\x8d"
+                               "\xe0\xa4\xae";
+    /* سلام لله */
+    static const char arabic[] = "\xd8\xb3\xd9\x84\xd8\xa7\xd9\x85 \xd9\x84\xd9\x84\xd9\x87";
+
+    static const struct
+    {
+        const char *family, *text;
+    } cases[] = {{"Noto Sans Devanagari", deva}, {"Amiri", arabic}, {"Source Serif 4", "fifl"}};
+
+    static drawn_glyph g[2][3][64];
+    static long long x[2][3][64];
+    static unsigned long long line[64];
+    size_t n[2][3];
+    for (size_t c = 0; c < 3; ++c)
+    {
+        for (size_t tracked = 0; tracked < 2; ++tracked)
+        {
+            char source[2048], name[64];
+            snprintf(source, sizeof(source), page, cases[c].family,
+                     tracked ? "\\format(tracking:0.25em){" : "", cases[c].text,
+                     tracked ? "}" : "");
+            snprintf(name, sizeof(name), "spacing-clusters-%zu-%zu", c, tracked);
+            bytes svg = {0};
+            CHECK(output_of(source, name, ".svg", extra, &svg));
+            n[tracked][c] = drawn_glyphs(&svg, g[tracked][c], 64);
+            CHECK(svg_glyphs(&svg, line, x[tracked][c], 64) == n[tracked][c]);
+            bytes_free(&svg);
+            CHECK(n[tracked][c] != SIZE_MAX && n[tracked][c] > 1);
+        }
+    }
+    /* Devanagari: the same glyphs, each moved by the spacing of the units before it; मा's sign
+     * moved as its consonant and the half form's consonant as the half form, so no spacing stands
+     * inside a unit (the engine's clusters are its characters: म and ा are two). */
+    const long long amount = 178956971; /* round(round(2^32 / 6) / 4) */
+    CHECK(n[0][0] == n[1][0]);
+    for (size_t k = 0; k < n[0][0]; ++k)
+    {
+        const unsigned long long at = g[0][0][k].logical;
+        const long long units = (at >= 9) + (at >= 15) + (at >= 25); /* क्ष, मा, फ़ि end. */
+        const long long moved = x[1][0][k] - x[0][0][k];
+        if (g[0][0][k].glyph != g[1][0][k].glyph || moved - units * amount > 1 ||
+            units * amount - moved > 1)
+        {
+            fprintf(stderr, "tracked Devanagari glyph %zu at %llu moved %lld, not %lld\n", k, at,
+                    moved, units * amount);
+            return false;
+        }
+    }
+    /* Arabic: its joining forms and lam-alef kept, glyph for glyph. */
+    CHECK(n[0][1] == n[1][1]);
+    for (size_t k = 0; k < n[0][1]; ++k)
+    {
+        CHECK(g[0][1][k].glyph == g[1][1][k].glyph);
+    }
+    /* Latin: fi and fl set as ligatures plain, as four letters tracked. */
+    CHECK(n[0][2] == 2 && n[1][2] == 4);
+    /* A letter and its zero-advance mark (कं; x and U+0301 in Tinos) take one amount, after the
+     * mark: the mark stands on its letter, the next letter one amount on. */
+    static const char marked[] =
+        "\\font(\"Noto Sans Devanagari\",file:\"fonts/deva.ttf\")\n"
+        "\\font(\"Tinos\",file:\"fonts/tinos.ttf\")\n"
+        "\\style(basic,font-family:\"Noto Sans Devanagari\",font-size:12pt)\n"
+        "\\document(style:basic)\n\\paginate(t,width:5in,height:3in){%s\xe0\xa4\x95\xe0\xa4"
+        "\x82\xe0\xa4\x95 \\format(font-family:\"Tinos\"){x\xcc\x81x}%s}\n";
+    snprintf(command, sizeof(command),
+             "cp '%s/dependencies/fonts/tinos/Tinos-Regular.ttf' '%s/fonts/tinos.ttf'", root, dir);
+    CHECK(run(command) == 0);
+    long long mx[2][16];
+    for (size_t tracked = 0; tracked < 2; ++tracked)
+    {
+        char text[2048], name[64];
+        snprintf(text, sizeof(text), marked, tracked ? "\\format(tracking:0.25em){" : "",
+                 tracked ? "}" : "");
+        snprintf(name, sizeof(name), "spacing-clusters-marks-%zu", tracked);
+        bytes svg = {0};
+        CHECK(output_of(text, name, ".svg", extra, &svg));
+        CHECK(svg_glyphs(&svg, line, mx[tracked], 16) == 7);
+        bytes_free(&svg);
+    }
+    /* क ं क space x ́ x: the units before each glyph. */
+    static const long long before[7] = {0, 0, 1, 2, 2, 2, 3};
+    for (size_t k = 0; k < 7; ++k)
+    {
+        const long long moved = mx[1][k] - mx[0][k];
+        if (moved - before[k] * amount > 1 || before[k] * amount - moved > 1)
+        {
+            fprintf(stderr, "tracked mark glyph %zu moved %lld, not %lld\n", k, moved,
+                    before[k] * amount);
+            return false;
+        }
+    }
+
+    /* SVG letter-spacing: the same Devanagari as a dx after each unit (none inside ल्म). */
+    static const char source[] = "\\font(\"Noto Sans Devanagari\",file:\"fonts/deva.ttf\")\n"
+                                 "\\page(p,width:4in,height:3in){\n"
+                                 "\\image(\"label.svg\",x:1in,y:1in)\n}\n";
+    char drawing[2048], path[1200];
+    snprintf(drawing, sizeof(drawing),
+             "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"2in\" height=\"1in\" "
+             "viewBox=\"0 0 200 100\"><g font-family=\"Noto Sans Devanagari\" font-size=\"24\">"
+             "<text x=\"10\" y=\"40\" letter-spacing=\"5\" fill=\"#010000\">%s</text>"
+             "<text x=\"10\" y=\"40\" dx=\"0 0 0 5 0 5 5 0 0 5\" fill=\"#010001\">%s</text>"
+             "<text x=\"10\" y=\"40\" dx=\"0 0 0 5 0 5 5 0 0 5 0 5\" fill=\"#010002\">%s</text>"
+             "</g></svg>",
+             deva, deva, deva);
+    snprintf(path, sizeof(path), "%s/label.svg", dir);
+    CHECK(write_text(path, drawing));
+    bytes svg = {0};
+    CHECK(output_of(source, "spacing-clusters-svg", ".svg", extra, &svg));
+    static char a[1 << 16], b[1 << 16];
+    CHECK(fill_path(&svg, "#010000", 0, a, sizeof(a)) &&
+          fill_path(&svg, "#010001", 0, b, sizeof(b)));
+    if (strcmp(a, b))
+    {
+        fprintf(stderr, "letter-spaced Devanagari differs from its dx\n");
+        return false;
+    }
+    /* Spacing between the half form and its consonant would move the consonant. */
+    CHECK(fill_path(&svg, "#010002", 0, b, sizeof(b)) && strcmp(a, b));
+    bytes_free(&svg);
+    puts("PASS letter spacing between typographic character units: a conjunct whole, Arabic's "
+         "forms kept, optional ligatures off; tracking and SVG letter-spacing alike");
+    return true;
+}
+
+/* Every case in order. ctest runs them in shards (--shard K/M), each its own process writing
+ * into its own folder WORK/K, so that names two cases share (page1.ppm, a -plain twin) never meet.
+ * The cases marked ALONE, each several times the others' mean, take the first shards, one each;
+ * the rest go round-robin over the shards after them. Without --shard every case runs in WORK.
+ * After a failure the shard's remaining cases are skipped. */
+#define CASE(name) {#name, name, false}
+#define ALONE(name) {#name, name, true}
+
+static const struct
+{
+    const char *name;
+    bool (*run)(void);
+    bool alone;
+} cases[] = {
+    CASE(group_opacity_evidence),
+    CASE(mask_evidence),
+    CASE(image_sample_evidence),
+    CASE(non_printing_evidence),
+    CASE(neutral_identity_evidence),
+    CASE(text_style_identity_evidence),
+    CASE(colour_parts_evidence),
+    CASE(leaf_effect_evidence),
+    CASE(flow_and_artwork_evidence),
+    CASE(placement_evidence),
+    CASE(text_appearance_evidence),
+    CASE(searchable_evidence),
+    CASE(reading_order_evidence),
+    CASE(written_page_evidence),
+    CASE(written_page_beside_endnotes_evidence),
+    CASE(written_page_in_paragraph_evidence),
+    CASE(block_in_paragraph_evidence),
+    CASE(identity_evidence),
+    CASE(page_label_evidence),
+    CASE(long_page_label_evidence),
+    CASE(label_title_evidence),
+    CASE(gradient_evidence),
+    CASE(opentype_evidence),
+    CASE(features_evidence),
+    CASE(optical_kerning_evidence),
+    CASE(script_evidence),
+    CASE(math_evidence),
+    CASE(math_script_evidence),
+    CASE(math_font_evidence),
+    CASE(tracking_evidence),
+    CASE(transform_evidence),
+    CASE(variable_font_evidence),
+    CASE(emphasis_toggle_evidence),
+    CASE(text_position_evidence),
+    CASE(text_mapping_evidence),
+    CASE(text_scope_evidence),
+    CASE(repeated_furniture_evidence),
+    CASE(writing_direction_evidence),
+    CASE(link_evidence),
+    CASE(tagged_structure_evidence),
+    CASE(tagged_nested_list_first),
+    CASE(tagged_table_evidence),
+    CASE(bookmark_evidence),
+    CASE(note_span_evidence),
+    CASE(math_tagging_evidence),
+    CASE(math_site_evidence),
+    CASE(math_break_evidence),
+    CASE(math_glue_evidence),
+    CASE(tagged_edge_evidence),
+    CASE(figure_caption_order),
+    CASE(figure_anchor_align),
+    CASE(natural_size_objects),
+    CASE(figure_pictures),
+    CASE(artwork_uses_in_text),
+    CASE(shapes_in_text),
+    CASE(objects_in_any_text),
+    CASE(objects_in_text_tagged),
+    CASE(nudged_objects),
+    CASE(nudged_tables),
+    CASE(anchored_edges),
+    CASE(anchored_margins),
+    CASE(edges_where_blocks_stand),
+    CASE(margin_notes_in_lines),
+    CASE(free_objects),
+    CASE(kern_across_notes),
+    CASE(element_ids_shared),
+    CASE(style_property_warnings),
+    CASE(style_applies_nothing),
+    CASE(artwork_frame_styles),
+    CASE(artwork_text_body),
+    CASE(element_references),
+    CASE(element_links),
+    CASE(anchored_spans),
+    ALONE(text_wrap_layout),
+    CASE(shaped_frame_layout),
+    CASE(frame_alignment_layout),
+    CASE(first_baseline_layout),
+    CASE(path_text_output),
+    CASE(path_text_in_group),
+    CASE(stream_structure_evidence),
+    CASE(command_line_evidence),
+    CASE(rendered_evidence),
+    ALONE(many_records_svg),
+    ALONE(many_records_pdf),
+    CASE(many_paragraphs_evidence),
+    CASE(many_calls_evidence),
+    CASE(group_fit_evidence),
+    CASE(form_bounds_evidence),
+    CASE(svg_text_evidence),
+    CASE(svg_positioned_text_evidence),
+    CASE(svg_text_path_evidence),
+    CASE(svg_text_length_evidence),
+    CASE(svg_text_paint_evidence),
+    CASE(svg_skip_ink_evidence),
+    CASE(native_skip_ink_evidence),
+    CASE(letter_spacing_cluster_evidence),
+    CASE(inputs_in_text),
+    CASE(objects_in_repeated_text),
+    CASE(frame_paint_inputs),
+    CASE(string_inputs),
+    CASE(list_inputs),
+    CASE(choice_inputs),
+    CASE(artwork_text_in_text),
+    CASE(valued_choices),
+    CASE(side_choices),
+    CASE(group_state_inputs),
+};
+
+#undef CASE
+#undef ALONE
+
 int main(int argc, char **argv)
 {
-    if (argc != 4)
+    size_t shard = 0, shards = SIZE_MAX; /* No shard: every case, in WORK. */
+    bool usage = argc != 4;
+    if (argc == 6 && !strcmp(argv[4], "--shard"))
     {
-        fprintf(stderr, "usage: %s LITRYN ROOT WORK\n", argv[0]);
+        char *end = NULL;
+        shard = strtoul(argv[5], &end, 10);
+        shards = *end == '/' ? strtoul(end + 1, &end, 10) : 0;
+        usage = *end || !shard || !shards || shard > shards;
+    }
+    if (usage)
+    {
+        fprintf(stderr, "usage: %s LITRYN ROOT WORK [--shard K/M]\n", argv[0]);
+        return 2;
+    }
+    const size_t total = sizeof(cases) / sizeof(cases[0]);
+    size_t alone = 0;
+    for (size_t i = 0; i < total; ++i)
+    {
+        alone += cases[i].alone;
+    }
+    if (shards <= alone)
+    {
+        fprintf(stderr, "%zu shards: the %zu cases run alone need one more\n", shards, alone);
         return 2;
     }
     litryn = argv[1];
     root = argv[2];
     work = argv[3];
-    return group_opacity_evidence() && mask_evidence() && image_sample_evidence() &&
-                   non_printing_evidence() && neutral_identity_evidence() &&
-                   leaf_effect_evidence() && flow_and_artwork_evidence() && placement_evidence() &&
-                   text_appearance_evidence() && searchable_evidence() &&
-                   reading_order_evidence() && written_page_evidence() &&
-                   written_page_beside_endnotes_evidence() &&
-                   written_page_in_paragraph_evidence() && block_in_paragraph_evidence() &&
-                   identity_evidence() && page_label_evidence() && gradient_evidence() &&
-                   opentype_evidence() && script_evidence() && math_evidence() &&
-                   math_font_evidence() && tracking_evidence() && text_position_evidence() &&
-                   text_mapping_evidence() && text_scope_evidence() &&
-                   repeated_furniture_evidence() && writing_direction_evidence() &&
-                   link_evidence() && tagged_structure_evidence() && tagged_nested_list_first() &&
-                   tagged_table_evidence() && bookmark_evidence() && note_span_evidence() &&
-                   math_tagging_evidence() && math_site_evidence() && math_break_evidence() &&
-                   math_glue_evidence() && tagged_edge_evidence() && figure_caption_order() &&
-                   figure_anchor_align() && natural_size_objects() && figure_pictures() &&
-                   artwork_uses_in_text() && anchored_edges() && anchored_margins() &&
-                   anchored_spans() && text_wrap_layout() && shaped_frame_layout() &&
-                   frame_alignment_layout() && first_baseline_layout() && path_text_output() &&
-                   path_text_in_group() && stream_structure_evidence() && command_line_evidence() &&
-                   rendered_evidence() && many_records_evidence() && many_paragraphs_evidence() &&
-                   many_calls_evidence() && group_fit_evidence()
-               ? 0
-               : 1;
+    static char shard_work[1024];
+    if (shard)
+    {
+        /* Each shard writes into its own folder, made here. */
+        char command[2200];
+        snprintf(shard_work, sizeof(shard_work), "%s/%zu", work, shard);
+        snprintf(command, sizeof(command), "mkdir -p '%s'", shard_work);
+        if (run(command))
+        {
+            fprintf(stderr, "cannot make %s\n", shard_work);
+            return 1;
+        }
+        work = shard_work;
+    }
+    for (size_t i = 0, alone_seen = 0, shared_seen = 0; i < total; ++i)
+    {
+        /* This case's shard, 1-based: its own, or its turn among the shards after those. */
+        const size_t own =
+            cases[i].alone ? ++alone_seen : alone + 1 + shared_seen++ % (shards - alone);
+        if (shard && own != shard)
+        {
+            continue;
+        }
+        /* Each case's wall time, its compiles included, to balance the shards by. */
+        struct timespec start, end;
+        clock_gettime(CLOCK_MONOTONIC, &start);
+        const bool passed = cases[i].run();
+        clock_gettime(CLOCK_MONOTONIC, &end);
+        printf("%s %s: %.2f s\n", passed ? "case" : "FAIL", cases[i].name,
+               (double)(end.tv_sec - start.tv_sec) + (double)(end.tv_nsec - start.tv_nsec) / 1e9);
+        if (!passed)
+        {
+            return 1;
+        }
+    }
+    return 0;
 }

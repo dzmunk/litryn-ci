@@ -13,9 +13,9 @@ source bytes + reversible journal
  atomic commit          generated/authored Content
         |                     |
  source projection      typography / shaping / composition
-                              |
+        |
                   pagination / glyph display / inspection
-                              |
+        |
                  current publication-bound editing authority
 ```
 
@@ -28,7 +28,14 @@ Owner-local revisions reject stale edits and overflow.
 
 `editor_session.c` owns the application commitment boundary over `live_session.c`.
 It stages plans and reserves journal/projection state before source commitment.
-Failed transactions are unobservable. After commitment, a derived render may fail
+Failed transactions are unobservable. A planned commitment (a paragraph style or
+composition change, a page reorder, a Layers tree action, a structural command:
+`litryn_live_apply_planned`) never writes source that does not parse: its edited
+bytes are lexed, parsed and lowered detached before commitment and refused when they
+hold more syntax diagnostics or lowering issues than the current revision. Source
+typing, Open and Undo keep whatever bytes they write; visual typing, Enter, deletion
+and inline formats rely on their planners' own boundary proofs (a whole front end
+per keystroke would exceed the responsiveness budgets). After commitment, a derived render may fail
 without rolling back source or losing Undo history. Receipt replay returns the
 original outcome for an identical command identity; changed duplicate payloads
 and evicted identities are refused.
@@ -36,35 +43,35 @@ and evicted identities are refused.
 Source and supported visual commands use the same journal. CodeMirror owns only
 a projection, selections and transient composition. Preedit never mutates source.
 No geometry, provenance, source offset or retained paint alone grants mutation.
-See [EDITING_CONTRACT](EDITING_CONTRACT.md), [EDITOR_APP](EDITOR_APP.md) and
-[INPUT_TRANSPORT](INPUT_TRANSPORT.md).
+See [EDITING](EDITING.md) and [EDITOR_APP](EDITOR_APP.md#input).
 
 ## Derived owners
 
 Parsing/lowering do not execute Lua. Explicit evaluation creates bounded owned
-Content and records authored versus generated provenance. Registered commands are
-resolved by the optional runtime; there is no native token registry.
+Content and records authored versus generated provenance. A `\command` implemented in Lua
+runs in the optional runtime; a native value function (`value:`) is computed natively, needing
+no trust.
 Generated output can expose proved forwarded input, while otherwise remaining read-only.
-[COMMANDS](COMMANDS.md), [CONTENT_VALUES](CONTENT_VALUES.md) and
-[DOCUMENT_EVALUATION](DOCUMENT_EVALUATION.md) own these contracts.
+[SCRIPTING](SCRIPTING.md) owns these contracts.
 
 Typography resolves current source settings. Shaping, line breaking, paragraph
 selection, reconstruction, page placement and glyph display use native quantities
 and immutable font identity. The browser never substitutes text metrics.
-[TYPESETTING](TYPESETTING.md), [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)
-and [PAGE_LAYOUT](PAGE_LAYOUT.md) describe those algorithms.
+[TEXT_COMPOSITION](TEXT_COMPOSITION.md), [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md)
+and [PUBLISHING](PUBLISHING.md) describe those algorithms.
 
 Editing and output compose every story with the document's authored paragraph
 or line policy; there is one composition model and no separate final-layout step.
 Exact dependency matches may retain selected inline plans, but all mappings,
 placement and edit authority are rebuilt. Full recomputation, exhaustive selection
 and cache-off controls remain independent checks; candidate-score caching is
-absent. See [AUTHORING](AUTHORING.md) and [EDITOR_PROSE](EDITOR_PROSE.md).
+absent. See [PUBLISHING](PUBLISHING.md) and [TEXT_COMPOSITION](TEXT_COMPOSITION.md#reuse).
 
-The current authored model is contract 23. It contains prose, presentation, the native
-structural vocabulary (heading, list, link, ref, code, listing, figure, table, outline, page-number),
-values, commands and Lua, with no math or source-constructor families. Literal groups lower to Content with one verbatim Text
-fragment, or to a String value.
+The current authored model is contract 26. It contains prose (with scripts and inline maths),
+presentation, the native structural vocabulary (heading, block, list, link, ref, verb, verbatim,
+figure, table, notes, contents, equation, page number and count, anchored objects), values,
+commands and Lua, with no source-constructor families. Literal groups lower to Content with one
+verbatim Text fragment, or to a String value.
 Live sessions always use native presentation; no browser-shaped preview exists.
 
 ## Publication
@@ -75,17 +82,20 @@ one writer. The browser stages a complete inspection reader as a new generation 
 session's reader module, checks current identity, then adopts it. Every query names its
 generation, so cancelled, stale or failed preparations cannot revive old interaction
 authority. Exact SVG reuse retains paint only, never an old generation.
-[PUBLICATION_UPDATES](PUBLICATION_UPDATES.md) defines transfer admission.
+[PUBLISHING](PUBLISHING.md#update-transport) defines transfer admission.
 
 The Wasm bridge owns the reader's live generations; retiring one is terminal for it.
-Publications arrive as packet v17, flattened to v15 before decoding; bridge ABI14 and the app wire must match their
-producers. There is no regional envelope or preparation-worker path.
+Publications arrive as packet v18, the v16 records grouped by page and line; a reader decodes one
+whole, or reusing a live generation's unchanged lines, exactly as its flat v16 form decodes.
+The reader's interface version ([OUTPUT](OUTPUT.md#read-only-wasm-and-transport)) and the app
+wire must match their producers.
 
 ## Memory and boundaries
 
 The portable C17 core has no C++, mutable globals, OS/graphics/network API or
-mandatory external dependency. Caller allocators own memory. Quotas bound records,
-work and retained bytes; failure cleanup must leave prior state valid. Private
+mandatory external dependency. Caller allocators own memory. No fixed ceiling refuses a
+document: the memory the platform has is the bound, met by a clean refusal
+([DEVELOPMENT](DEVELOPMENT.md#no-artificial-limits)); failure cleanup must leave prior state valid. Private
 interfaces remain private, including the application session API.
 
 Optional archives add Unicode editing and layout; native hosts own process/I/O,

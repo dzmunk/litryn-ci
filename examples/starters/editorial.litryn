@@ -1,34 +1,30 @@
 -- A mixed editorial: fixed cover, a body that grows with the text, and a fixed back
 -- page. The cover image is a file beside this source and travels with the project. A picture
 -- prints sharp at 300 pixels per inch or more: its 640 by 400 pixels fill 2 by 1.25 inches at 320.
-\style(basic,font-size:11pt)
-\document(style:basic)
+\document(font-size: 11pt, width: 6in, height: 9in)
 
-\page(cover,width:6in,height:9in){
-  \group(x:0.75in,y:0.75in,width:2in,height:1.25in,fit:cover,clip:bounds){
-    \image("images/river.png",sha256:"29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7",x:0in,y:0in)
+\style(cover-title, font-size: 30pt, font-weight: 700, leading: 34pt, composer: line)
+\style(article-body, leading: 15pt, space-after: 6pt, composer: line)
+\style(colophon-text, font-size: 9pt, leading: 12pt, composer: line)
+
+\page(cover){
+  \group(x: 0.75in, y: 0.75in, width: 2in, height: 1.25in, fit: cover, clip: bounds){
+    \image("images/river.png",
+      sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7")
   }
-  \frame(title-frame,x:0.75in,y:2.5in,width:4.5in,height:2in)
+  \frame(title, x: 0.75in, y: 2.5in, width: 4.5in, height: 2in, text-style: cover-title){Publication title}
 }
-\paginate(article,decorations:[folios]){\block(article-body){
-\heading(level:1){Opening article}
+\paginate(article, decorations: [folios], text-style: article-body){
+\heading{Opening article}
 
 Replace this text with the article. It runs through as many body pages as it needs, between the cover and the back page, and those pages are never written to the source.
 
-\heading(level:2){A section}
+\heading(level: 2){A section}
 
 Add sections with headings. Named styles above decide how they look.
-}}
-\page(back,width:6in,height:9in){
-  \frame(colophon-frame,x:0.75in,y:7.5in,width:4.5in,height:1in)
+}
+\page(back){
+  \frame(colophon, x: 0.75in, y: 7.5in, width: 4.5in, height: 1in, text-style: colophon-text){Say who made this, and when.}
 }
 
-\style(cover-title,font-size:30pt,font-weight:700,leading:34pt,composer:line)
-\style(article-body,font-size:11pt,leading:15pt,space-after:6pt,composer:line)
-\style(colophon-text,font-size:9pt,leading:12pt,composer:line)
-
-\story(title,through:[title-frame]){\block(cover-title){Publication title}}
-
-\story(colophon,through:[colophon-frame]){\block(colophon-text){Say who made this, and when.}}
-
-\artwork(folios){\frame(folio,x:0.75in,y:8.4in,width:4.5in,height:0.3in){\page-number}}
+\artwork(folios){\frame(folio, x: 0.75in, y: 8.4in, width: 4.5in, height: 0.3in){\page-number}}

@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import path from 'node:path';
 import http from 'node:http';
+import { inspectionAbi } from '../tools/inspection_abi.mjs';
 import { launchEditor } from '../tools/editor.mjs';
 const app = await launchEditor({
     worker: process.argv[2] || 'build-native-edit/litryn_editor_worker',
@@ -9,9 +10,12 @@ const app = await launchEditor({
         process.argv[4] || process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
     ),
 });
+// The session reports the reader's interface version from the one source (cli/inspection_abi.h).
+assert.equal(app.snapshot().protocols.abi, inspectionAbi());
+assert.equal(app.snapshot().protocols.inspection, 16);
 const origin = new URL(app.url).origin,
     w = 'writer-aaaaaaaaaaaaaaaaaaaa',
     p = 'page-aaaaaaaaaaaaaaaaaaaa',

@@ -1,6 +1,10 @@
 #include "effect_raster.h"
+#include "pdf.h"
 #include "resource_digest.h"
 #include "test.h"
+#ifdef LITRYN_TEST_ZLIB
+#include <zlib.h>
+#endif
 
 #include <math.h>
 #include <stdint.h>
@@ -105,22 +109,29 @@ static void plan_checks(void)
         even = even || !(g.box % 2);
     }
     CHECK(odd && even);
-    /* Refusals: no blur, a negative one, past 256in, too many pixels, a box turned inside out. */
+    /* Refusals: no blur, a negative one, past 256in, past the side, a box turned inside out. */
     litryn_effect_grid kept = g;
     CHECK(litryn_effect_plan(content, 0, &g) == LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(litryn_effect_plan(content, -mm, &g) == LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(litryn_effect_plan(content, IN(257), &g) == LITRYN_ERROR_LIMIT);
-    const int64_t wide[4] = {0, 0, IN(30), IN(30)}; /* 3000 x 3000 px at 1mm */
-    CHECK(litryn_effect_plan(wide, mm, &g) == LITRYN_ERROR_LIMIT);
     const int64_t thin[4] = {0, 0, IN(700), IN(0.1)}; /* 70000 px across */
     CHECK(litryn_effect_plan(thin, mm, &g) == LITRYN_ERROR_LIMIT);
     const int64_t backward[4] = {IN(2), 0, IN(1), IN(1)};
     CHECK(litryn_effect_plan(backward, mm, &g) == LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(!memcmp(&g, &kept, sizeof(g)));
-    /* Just within the bound: 2000 x 2000 px. */
-    const int64_t square[4] = {0, 0, IN(19.86), IN(19.86)};
-    CHECK(litryn_effect_plan(square, mm, &g) == LITRYN_OK);
-    CHECK((uint64_t)g.width * g.height <= LITRYN_EFFECT_PIXELS);
+    /* No count of pixels: 3000 x 3000 px at 1mm, a Letter page at the finest step (2550 x 3300 px
+     * and the blur's room), and 65536 px on a side exactly. */
+    const int64_t wide[4] = {0, 0, IN(30), IN(30)};
+    CHECK(litryn_effect_plan(wide, mm, &g) == LITRYN_OK && g.width > 3000 && g.height > 3000);
+    const int64_t letter[4] = {0, 0, IN(8.5), IN(11)};
+    CHECK(litryn_effect_plan(letter, IN(0.01), &g) == LITRYN_OK && g.step == 4 &&
+          g.width == 2550 + 2 * (3 * (g.box / 2) + 1) &&
+          g.height == 3300 + 2 * (3 * (g.box / 2) + 1));
+    const int64_t edge[4] = {0, 0, IN(218.4), IN(0.1)};
+    CHECK(litryn_effect_plan(edge, IN(0.001), &g) == LITRYN_OK && g.width <= LITRYN_EFFECT_SIDE &&
+          g.width > 65500);
+    const int64_t past[4] = {0, 0, IN(218.5), IN(0.1)};
+    CHECK(litryn_effect_plan(past, IN(0.001), &g) == LITRYN_ERROR_LIMIT);
 }
 
 static void exact_checks(void)
@@ -254,6 +265,102 @@ static void shape_checks(void)
             partial = partial || (a[k] && a[k] < 255);
         }
         CHECK(inked && clear && partial);
+    }
+}
+
+/* Masks: a scope's alpha times its mask's body's (an alpha soft mask), against the oracle. A
+ * rectangle through an opaque ellipse's mask is that ellipse exactly; a mask at half opacity
+ * halves; masks nest inside a body and inside a masked scope; a mask that is not followed by its
+ * masked scope, or a masked scope with no mask before it, is refused. */
+static void mask_checks(void)
+{
+    litryn_effect_grid g = grid(-2, -2, 12, 36, 30, 1);
+    unsigned char a[36 * 30], b[36 * 30];
+    litryn_path_segment r[5], e[6], small[5];
+    rectangle(r, 0.0, 0.0, 0.3, 0.25);
+    rectangle(small, 0.05, 0.05, 0.2, 0.15);
+    CHECK(litryn_path_ellipse_segments(IN(0.0), IN(0.0), IN(0.3), IN(0.25), e) == LITRYN_OK);
+    const litryn_effect_item mask = {.op = LITRYN_EFFECT_MASK};
+    litryn_effect_item masked = open_scope(NULL, 0, false, false, 1.0);
+    masked.masked = true;
+    const litryn_effect_item through[] = {mask,   fill(e, 6, false), close_scope,
+                                          masked, fill(r, 5, false), close_scope};
+    covered(through, 6, &g, a);
+    const litryn_effect_item direct = fill(e, 6, false);
+    covered(&direct, 1, &g, b);
+    CHECK(!memcmp(a, b, sizeof(a)));
+    /* The body at half opacity halves the alpha; the masked scope's own opacity multiplies. */
+    const litryn_effect_item half[] = {mask,
+                                       open_scope(NULL, 0, false, false, 0.5),
+                                       fill(e, 6, false),
+                                       close_scope,
+                                       close_scope,
+                                       masked,
+                                       fill(r, 5, false),
+                                       close_scope};
+    covered(half, 8, &g, a);
+    const size_t centre = (size_t)(12 + 2) * 36 + (15 + 2);
+    CHECK(a[centre] == 128);
+    /* Nested: a masked scope inside a mask's body, and inside a masked scope, with clips and
+     * transforms; both agree with the oracle. */
+    int64_t sine, cosine;
+    CHECK(litryn_affine_sincos(20, 1, false, &sine, &cosine) == LITRYN_OK);
+    const litryn_affine turned = {cosine, sine, -sine, cosine, IN(0.02), IN(-0.01)};
+    litryn_effect_item nested[] = {mask,
+                                   mask,
+                                   fill(small, 5, false),
+                                   close_scope,
+                                   masked,
+                                   fill(e, 6, false),
+                                   close_scope,
+                                   fill(small, 5, true),
+                                   close_scope,
+                                   masked,
+                                   open_scope(e, 6, true, false, 0.7),
+                                   mask,
+                                   fill(r, 5, false),
+                                   close_scope,
+                                   masked,
+                                   fill(r, 5, false),
+                                   close_scope,
+                                   close_scope,
+                                   close_scope};
+    for (size_t k = 0; k < sizeof(nested) / sizeof(nested[0]); ++k)
+    {
+        nested[k].matrix = k % 3 ? turned : identity();
+    }
+    covered(nested, sizeof(nested) / sizeof(nested[0]), &g, a);
+    bool inked = false, clear = false;
+    for (size_t k = 0; k < sizeof(a); ++k)
+    {
+        inked = inked || a[k] > 100;
+        clear = clear || !a[k];
+    }
+    CHECK(inked && clear);
+    /* Malformed: a body with no masked scope after it, a masked scope after no body, a masked
+     * scope after a plain scope's close, a mask with an outline. */
+    const litryn_effect_item lone[] = {mask, fill(e, 6, false), close_scope, fill(r, 5, false)};
+    const litryn_effect_item orphan[] = {masked, fill(r, 5, false), close_scope};
+    const litryn_effect_item after[] = {open_scope(NULL, 0, false, false, 1.0), close_scope, masked,
+                                        fill(r, 5, false), close_scope};
+    litryn_effect_item outlined = mask;
+    outlined.path = r;
+    outlined.count = 5;
+    const litryn_effect_item shaped[] = {outlined, close_scope, masked, close_scope};
+
+    const struct
+    {
+        const litryn_effect_item *items;
+        size_t count;
+    } bad[] = {{lone, 4}, {orphan, 3}, {after, 5}, {shaped, 4}};
+
+    for (size_t k = 0; k < sizeof(bad) / sizeof(bad[0]); ++k)
+    {
+        CHECK(litryn_effect_coverage(litryn_allocator_system(), bad[k].items, bad[k].count, &g,
+                                     a) == LITRYN_ERROR_INVALID_ARGUMENT);
+        CHECK(litryn_effect_coverage_reference(litryn_allocator_system(), bad[k].items,
+                                               bad[k].count, &g,
+                                               a) == LITRYN_ERROR_INVALID_ARGUMENT);
     }
 }
 
@@ -392,64 +499,300 @@ static uint32_t be32(const unsigned char *p)
     return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3];
 }
 
-static void png_read_back(const litryn_effect_pixels *px, uint32_t w, uint32_t h)
+#ifdef LITRYN_TEST_ZLIB
+/* The pinned zlib is built without allocators of its own. */
+static voidpf zlib_alloc(voidpf opaque, uInt items, uInt size)
+{
+    (void)opaque;
+    return calloc(items, size);
+}
+
+static void zlib_free(voidpf opaque, voidpf address)
+{
+    (void)opaque;
+    free(address);
+}
+#endif
+
+/* An effect's PNG read back by PNG's rules: chunks with their CRCs, IHDR (8 bits, indexed), a
+ * palette of the paint whose tRNS alphas are the indices, one zlib stream across every IDAT
+ * (`idats` of them, each at most `chunk` bytes), IEND. The stream inflated by core's inflater
+ * (and, where the test has it, by zlib), the rows unfiltered here, each index taken through the
+ * palette: the RGBA it shows, which core's own decoding must equal. The caller frees it. */
+static unsigned char *png_read_back_chunked(const litryn_effect_pixels *px, uint32_t *width,
+                                            uint32_t *height, size_t chunk, size_t idats)
 {
     const unsigned char *p = px->png;
     static const unsigned char signature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
-    CHECK(px->png_bytes > 8 + 12 * 3 && !memcmp(p, signature, 8));
+    CHECK(px->png_bytes > 8 + 12 * 5 && !memcmp(p, signature, 8));
     size_t at = 8;
-    unsigned char *raw = malloc(((size_t)w * 4 + 1) * h);
-    CHECK(raw);
-    size_t got = 0;
+    unsigned char *zlib = malloc(px->png_bytes);
+    CHECK(zlib);
+    size_t z = 0, seen = 0, entries = 0;
+    uint32_t w = 0, h = 0;
+    unsigned char palette[3 * 256];
     int chunks = 0;
+    bool ended = false;
     while (at < px->png_bytes)
     {
+        CHECK(!ended);
         const uint32_t length = be32(p + at);
         CHECK(at + 12 + length <= px->png_bytes);
         CHECK(crc_bits(p + at + 4, length + 4) == be32(p + at + 8 + length));
         const unsigned char *data = p + at + 8;
         if (!memcmp(p + at + 4, "IHDR", 4))
         {
-            CHECK(chunks == 0 && length == 13 && be32(data) == w && be32(data + 4) == h);
-            CHECK(data[8] == 8 && data[9] == 6 && !data[10] && !data[11] && !data[12]);
+            CHECK(chunks == 0 && length == 13);
+            w = be32(data);
+            h = be32(data + 4);
+            CHECK(data[8] == 8 && data[9] == 3 && !data[10] && !data[11] && !data[12]);
+        }
+        else if (!memcmp(p + at + 4, "PLTE", 4))
+        {
+            CHECK(chunks == 1 && length && length % 3 == 0 && length <= 3 * 256);
+            entries = length / 3;
+            memcpy(palette, data, length);
+            for (size_t i = 1; i < entries; ++i)
+            {
+                CHECK(!memcmp(palette + 3 * i, palette, 3)); /* One paint. */
+            }
+        }
+        else if (!memcmp(p + at + 4, "tRNS", 4))
+        {
+            CHECK(chunks == 2 && length == entries);
+            for (size_t i = 0; i < length; ++i)
+            {
+                CHECK(data[i] == i);
+            }
         }
         else if (!memcmp(p + at + 4, "IDAT", 4))
         {
-            CHECK(data[0] == 0x78 && data[1] == 0x01 && (data[0] * 256 + data[1]) % 31 == 0);
-            size_t k = 2;
-            for (bool last = false; !last;)
-            {
-                last = data[k] & 1;
-                CHECK((data[k] >> 1) == 0); /* stored */
-                const unsigned n = (unsigned)(data[k + 1] | data[k + 2] << 8);
-                CHECK((unsigned)(data[k + 3] | data[k + 4] << 8) == (~n & 0xffffu));
-                memcpy(raw + got, data + k + 5, n);
-                got += n;
-                k += 5 + n;
-            }
-            uint32_t s1 = 1, s2 = 0;
-            for (size_t i = 0; i < got; ++i)
-            {
-                s1 = (s1 + raw[i]) % 65521;
-                s2 = (s2 + s1) % 65521;
-            }
-            CHECK(be32(data + k) == (s2 << 16 | s1) && k + 4 == length);
+            CHECK(chunks == (int)seen + 3 && length && length <= chunk);
+            memcpy(zlib + z, data, length);
+            z += length;
+            ++seen;
         }
         else
         {
             CHECK(!memcmp(p + at + 4, "IEND", 4) && !length && at + 12 == px->png_bytes);
+            ended = true;
         }
         at += 12 + length;
         ++chunks;
     }
-    CHECK(chunks == 3 && got == ((size_t)w * 4 + 1) * h);
+    CHECK(ended && seen == idats && entries);
+    CHECK((zlib[0] & 15) == 8 && (zlib[0] * 256 + zlib[1]) % 31 == 0);
+    const size_t want = ((size_t)w + 1) * h;
+    unsigned char *raw = malloc(want);
+    CHECK(raw);
+    size_t got = 0;
+    CHECK(litryn_pdf_inflate(zlib, z, raw, want, &got) == LITRYN_OK && got == want);
+#ifdef LITRYN_TEST_ZLIB
+    unsigned char *again = malloc(want + 1);
+    CHECK(again);
+    z_stream inflater = {.zalloc = zlib_alloc, .zfree = zlib_free};
+    CHECK(inflateInit(&inflater) == Z_OK);
+    inflater.next_in = zlib;
+    inflater.avail_in = (uInt)z;
+    inflater.next_out = again;
+    inflater.avail_out = (uInt)(want + 1);
+    CHECK(inflate(&inflater, Z_FINISH) == Z_STREAM_END && inflater.total_out == want);
+    CHECK(inflateEnd(&inflater) == Z_OK && !memcmp(again, raw, want));
+    free(again);
+#endif
+    unsigned char *rgba = malloc((size_t)w * h * 4);
+    CHECK(rgba);
     for (uint32_t y = 0; y < h; ++y)
     {
-        CHECK(raw[y * ((size_t)w * 4 + 1)] == 0);
-        CHECK(!memcmp(raw + y * ((size_t)w * 4 + 1) + 1, px->rgba + (size_t)y * w * 4,
-                      (size_t)w * 4));
+        unsigned char *row = raw + y * ((size_t)w + 1);
+        const unsigned char *above = y ? row - w : NULL;
+        CHECK(row[0] <= 4);
+        for (size_t x = 0; x < w; ++x)
+        {
+            const int a = x ? row[x] : 0; /* row[1 + x - 1] */
+            const int b = above ? above[x] : 0;
+            const int c = above && x ? above[x - 1] : 0;
+            const int e = a + b - c, ea = abs(e - a), eb = abs(e - b), ec = abs(e - c);
+            const int predicted = row[0] == 0            ? 0
+                                  : row[0] == 1          ? a
+                                  : row[0] == 2          ? b
+                                  : row[0] == 3          ? (a + b) / 2
+                                  : ea <= eb && ea <= ec ? a
+                                  : eb <= ec             ? b
+                                                         : c;
+            row[1 + x] = (unsigned char)(row[1 + x] + predicted);
+            CHECK(row[1 + x] < entries);
+            memcpy(rgba + 4 * (y * (size_t)w + x), palette, 3);
+            rgba[4 * (y * (size_t)w + x) + 3] = row[1 + x];
+        }
     }
     free(raw);
+    free(zlib);
+    /* Core's decoding for a reader of pixels: the same RGBA. */
+    unsigned char *core = NULL;
+    CHECK(litryn_effect_pixels_decode(litryn_allocator_system(), px, w, h, &core) == LITRYN_OK);
+    CHECK(!memcmp(core, rgba, (size_t)w * h * 4));
+    litryn_deallocate(litryn_allocator_system(), core, (size_t)w * h * 4, 1);
+    CHECK(litryn_effect_pixels_decode(litryn_allocator_system(), px, w + 1, h, &core) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          !core);
+    /* Its paint read from the chunks alone (PDF's route): the palette's one colour; and, since
+     * each index is its alpha (tRNS above), the rows read as grey are the alpha shown. */
+    unsigned paint[3] = {0};
+    CHECK(litryn_effect_pixels_paint(px, w, h, paint) == LITRYN_OK && paint[0] == palette[0] &&
+          paint[1] == palette[1] && paint[2] == palette[2]);
+    CHECK(litryn_effect_pixels_paint(px, w, h + 1, paint) == LITRYN_ERROR_INVALID_ARGUMENT);
+    *width = w;
+    *height = h;
+    return rgba;
+}
+
+static unsigned char *png_read_back(const litryn_effect_pixels *px, uint32_t w, uint32_t h)
+{
+    uint32_t width = 0, height = 0;
+    unsigned char *rgba = png_read_back_chunked(px, &width, &height, LITRYN_EFFECT_IDAT, 1);
+    CHECK(width == w && height == h);
+    return rgba;
+}
+
+static void hex_of(const unsigned char digest[32], char hex[65])
+{
+    for (int k = 0; k < 32; ++k)
+    {
+        snprintf(hex + 2 * k, 3, "%02x", digest[k]);
+    }
+}
+
+/* What an effect paints, pinned twice: its pixels, as the SHA-256 of the PNG the raster wrote
+ * before its PNGs were compressed (RGBA rows, filter 0, stored blocks of 65,535 bytes in one IDAT),
+ * made here from the decoded RGBA, so that every pixel is the one pinned then; and its PNG's own
+ * bytes, the compressor's output on every host. */
+static void pinned_png(const litryn_effect_pixels *px, const char *label, const char *pixels_pin,
+                       const char *png_pin)
+{
+    uint32_t w = 0, h = 0;
+    unsigned char *rgba = png_read_back_chunked(px, &w, &h, LITRYN_EFFECT_IDAT, 1);
+    const size_t raw = ((size_t)w * 4 + 1) * h, blocks = (raw + 65534) / 65535;
+    const size_t idat = 2 + blocks * 5 + raw + 4, size = 8 + 25 + 12 + idat + 12;
+    unsigned char *png = malloc(size), *q = png;
+    CHECK(png);
+    static const unsigned char head[16] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n',
+                                           0,    0,   0,   13,  'I',  'H',  'D',  'R'};
+    memcpy(q, head, 16);
+    q += 16;
+    const unsigned char form[13] = {(unsigned char)(w >> 24),
+                                    (unsigned char)(w >> 16),
+                                    (unsigned char)(w >> 8),
+                                    (unsigned char)w,
+                                    (unsigned char)(h >> 24),
+                                    (unsigned char)(h >> 16),
+                                    (unsigned char)(h >> 8),
+                                    (unsigned char)h,
+                                    8,
+                                    6,
+                                    0,
+                                    0,
+                                    0};
+    memcpy(q, form, 13);
+    q += 13;
+    uint32_t crc = crc_bits(png + 12, 17);
+    for (int k = 24; k >= 0; k -= 8)
+    {
+        *q++ = (unsigned char)(crc >> k);
+    }
+    unsigned char *chunk = q;
+    for (int k = 24; k >= 0; k -= 8)
+    {
+        *q++ = (unsigned char)(idat >> k);
+    }
+    memcpy(q, "IDAT", 4);
+    q += 4;
+    *q++ = 0x78;
+    *q++ = 0x01;
+    uint32_t s1 = 1, s2 = 0;
+    for (size_t b = 0, written = 0; b < blocks; ++b)
+    {
+        const size_t n = raw - written < 65535 ? raw - written : 65535;
+        const unsigned char stored[5] = {b + 1 == blocks, (unsigned char)n, (unsigned char)(n >> 8),
+                                         (unsigned char)~n, (unsigned char)(~n >> 8)};
+        memcpy(q, stored, 5);
+        q += 5;
+        for (size_t i = written; i < written + n; ++i)
+        {
+            const size_t column = i % ((size_t)w * 4 + 1), row = i / ((size_t)w * 4 + 1);
+            *q = column ? rgba[row * w * 4 + column - 1] : 0;
+            s1 = (s1 + *q++) % 65521u;
+            s2 = (s2 + s1) % 65521u;
+        }
+        written += n;
+    }
+    const uint32_t adler = s2 << 16 | s1;
+    for (int k = 24; k >= 0; k -= 8)
+    {
+        *q++ = (unsigned char)(adler >> k);
+    }
+    crc = crc_bits(chunk + 4, idat + 4);
+    for (int k = 24; k >= 0; k -= 8)
+    {
+        *q++ = (unsigned char)(crc >> k);
+    }
+    static const unsigned char end[12] = {0, 0, 0, 0, 'I', 'E', 'N', 'D', 0xae, 0x42, 0x60, 0x82};
+    memcpy(q, end, 12);
+    q += 12;
+    CHECK((size_t)(q - png) == size);
+    unsigned char digest[32];
+    char hex[65];
+    CHECK(litryn_resource_digest(png, size, digest) == LITRYN_OK);
+    hex_of(digest, hex);
+    if (strcmp(hex, pixels_pin))
+    {
+        fprintf(stderr, "%s pixels digest %s\n", label, hex);
+        CHECK(!strcmp(hex, pixels_pin));
+    }
+    CHECK(litryn_resource_digest(px->png, px->png_bytes, digest) == LITRYN_OK);
+    hex_of(digest, hex);
+    if (strcmp(hex, png_pin))
+    {
+        fprintf(stderr, "%s PNG digest %s\n", label, hex);
+        CHECK(!strcmp(hex, png_pin));
+    }
+    free(png);
+    free(rgba);
+}
+
+/* No count of edges: a rectangle whose vertical sides are cut into 2^20 + 2 collinear edges covers
+ * what the rectangle covers, byte for byte. */
+static void edge_count_checks(void)
+{
+    const size_t half = ((size_t)1 << 19) + 1;
+    litryn_path_segment *path = malloc((2 * half + 3) * sizeof(*path));
+    CHECK(path);
+    const int64_t l = IN(0.02), r = IN(0.05), t = IN(0.01), b = IN(0.04);
+    size_t n = 0;
+    path[n++] = (litryn_path_segment){.verb = LITRYN_PATH_MOVE, .x = {l}, .y = {t}};
+    for (size_t k = 1; k <= half; ++k)
+    {
+        path[n++] = (litryn_path_segment){
+            .verb = LITRYN_PATH_LINE, .x = {l}, .y = {t + (b - t) / (int64_t)half * (int64_t)k}};
+    }
+    path[n - 1].y[0] = b;
+    path[n++] = (litryn_path_segment){.verb = LITRYN_PATH_LINE, .x = {r}, .y = {b}};
+    for (size_t k = 1; k <= half; ++k)
+    {
+        path[n++] = (litryn_path_segment){
+            .verb = LITRYN_PATH_LINE, .x = {r}, .y = {b - (b - t) / (int64_t)half * (int64_t)k}};
+    }
+    path[n - 1].y[0] = t;
+    path[n++] = (litryn_path_segment){.verb = LITRYN_PATH_CLOSE};
+    litryn_path_segment plain[5];
+    rectangle(plain, 0.02, 0.01, 0.05, 0.04);
+    const litryn_effect_grid g = grid(0, 0, 12, 8, 6, 1);
+    const litryn_effect_item many = fill(path, n, false), one = fill(plain, 5, false);
+    unsigned char a[48], want[48];
+    CHECK(litryn_effect_coverage(litryn_allocator_system(), &many, 1, &g, a) == LITRYN_OK);
+    CHECK(litryn_effect_coverage(litryn_allocator_system(), &one, 1, &g, want) == LITRYN_OK);
+    CHECK(!memcmp(a, want, sizeof(a)));
+    free(path);
 }
 
 static void image_checks(void)
@@ -467,29 +810,62 @@ static void image_checks(void)
         }
         const unsigned rgb[3] = {10, 200, 255};
         litryn_effect_pixels px;
-        CHECK(litryn_effect_image(litryn_allocator_system(), alpha, w, h, rgb, ONE * 3 / 4, &px) ==
-              LITRYN_OK);
-        CHECK(px.rgba_bytes == (size_t)w * h * 4);
+        CHECK(litryn_effect_image_chunked(litryn_allocator_system(), alpha, w, h, rgb, ONE * 3 / 4,
+                                          LITRYN_EFFECT_IDAT, &px) == LITRYN_OK);
+        /* What it shows, against the paint and each alpha times the opacity made here. */
+        unsigned char *rgba = png_read_back(&px, w, h);
+        unsigned most = 0;
         for (size_t i = 0; i < (size_t)w * h; ++i)
         {
-            CHECK(px.rgba[4 * i] == 10 && px.rgba[4 * i + 1] == 200 && px.rgba[4 * i + 2] == 255);
-            CHECK(px.rgba[4 * i + 3] == (alpha[i] * 49152u + 32768u) >> 16);
+            CHECK(rgba[4 * i] == 10 && rgba[4 * i + 1] == 200 && rgba[4 * i + 2] == 255);
+            CHECK(rgba[4 * i + 3] == (alpha[i] * 49152u + 32768u) >> 16);
+            most = rgba[4 * i + 3] > most ? rgba[4 * i + 3] : most;
         }
-        png_read_back(&px, w, h);
+        /* The palette ends at the largest alpha: 8 + 25, PLTE and tRNS, one IDAT, IEND. */
+        CHECK(be32(px.png + 33) == 3 * (most + 1) &&
+              be32(px.png + 33 + 12 + 3 * (most + 1)) == most + 1);
+        const size_t stream =
+            px.png_bytes - 8 - 25 - (12 + 3 * (most + 1)) - (12 + most + 1) - 12 - 12;
+        /* The stream cut into IDAT chunks of any size decodes to the same pixels: the same
+         * stream, in as many chunks as it needs. */
+        const size_t cuts[] = {1, 7, 1000, 65540, stream - 1, stream};
+        for (size_t c = 0; c < sizeof(cuts) / sizeof(cuts[0]); ++c)
+        {
+            litryn_effect_pixels cut;
+            CHECK(litryn_effect_image_chunked(litryn_allocator_system(), alpha, w, h, rgb,
+                                              ONE * 3 / 4, cuts[c], &cut) == LITRYN_OK);
+            const size_t idats = (stream + cuts[c] - 1) / cuts[c];
+            CHECK(cut.png_bytes == px.png_bytes + 12 * (idats - 1));
+            uint32_t cut_w = 0, cut_h = 0;
+            unsigned char *cut_rgba = png_read_back_chunked(&cut, &cut_w, &cut_h, cuts[c], idats);
+            CHECK(cut_w == w && cut_h == h && !memcmp(cut_rgba, rgba, (size_t)w * h * 4));
+            free(cut_rgba);
+            if (idats == 1)
+            {
+                CHECK(!memcmp(cut.png, px.png, px.png_bytes));
+            }
+            litryn_effect_pixels_release(litryn_allocator_system(), &cut);
+        }
+        free(rgba);
         litryn_effect_pixels_release(litryn_allocator_system(), &px);
-        CHECK(!px.rgba && !px.png);
+        CHECK(!px.png && !px.png_bytes);
         free(alpha);
     }
     unsigned char alpha[4] = {0};
     const unsigned bad[3] = {256, 0, 0}, rgb[3] = {0, 0, 0};
     litryn_effect_pixels px = {0};
-    CHECK(litryn_effect_image(litryn_allocator_system(), alpha, 2, 2, bad, ONE, &px) ==
+    CHECK(litryn_effect_image_chunked(litryn_allocator_system(), alpha, 2, 2, bad, ONE,
+                                      LITRYN_EFFECT_IDAT, &px) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_effect_image_chunked(litryn_allocator_system(), alpha, 2, 2, rgb, ONE + 1,
+                                      LITRYN_EFFECT_IDAT, &px) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_effect_image_chunked(litryn_allocator_system(), alpha, 0, 2, rgb, ONE,
+                                      LITRYN_EFFECT_IDAT, &px) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_effect_image_chunked(litryn_allocator_system(), alpha, 2, 2, rgb, ONE, 0, &px) ==
           LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(litryn_effect_image(litryn_allocator_system(), alpha, 2, 2, rgb, ONE + 1, &px) ==
-          LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(litryn_effect_image(litryn_allocator_system(), alpha, 0, 2, rgb, ONE, &px) ==
-          LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(!px.rgba && !px.png);
+    CHECK(litryn_effect_image_chunked(litryn_allocator_system(), alpha, 2, 2, rgb, ONE,
+                                      LITRYN_EFFECT_IDAT + 1,
+                                      &px) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(!px.png);
 }
 
 static void refusal_checks(void)
@@ -571,19 +947,8 @@ static void pinned_checks(void)
     litryn_result r;
     pinned_render(litryn_allocator_system(), &px, &r);
     CHECK(r == LITRYN_OK);
-    unsigned char digest[32];
-    CHECK(litryn_resource_digest(px.png, px.png_bytes, digest) == LITRYN_OK);
-    char hex[65];
-    for (int k = 0; k < 32; ++k)
-    {
-        snprintf(hex + 2 * k, 3, "%02x", digest[k]);
-    }
-    static const char pinned[] = "bf24b9aee32280b30b7ec778adedb7e8e0862cc31bcb609e43d9a23c77f3390b";
-    if (strcmp(hex, pinned))
-    {
-        fprintf(stderr, "effect digest %s\n", hex);
-        CHECK(!strcmp(hex, pinned));
-    }
+    pinned_png(&px, "effect", "bf24b9aee32280b30b7ec778adedb7e8e0862cc31bcb609e43d9a23c77f3390b",
+               "5c795873520a48bd938c430e64b88f62f041aaca0ec796965206040dfa476886");
     litryn_effect_pixels_release(litryn_allocator_system(), &px);
     /* Every allocation failing in turn: refused, nothing left allocated. */
     for (size_t fail = 1;; ++fail)
@@ -599,6 +964,54 @@ static void pinned_checks(void)
         }
         CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY && !failing.live_count && !failing.metadata_error);
     }
+    /* Its decoding for a reader of pixels: every allocation failing in turn refused, nothing left
+     * allocated; a damaged stream or a size it does not have refused alike. */
+    pinned_render(litryn_allocator_system(), &px, &r);
+    CHECK(r == LITRYN_OK);
+    const uint32_t w = be32(px.png + 16), h = be32(px.png + 20);
+    unsigned char *rgba = NULL;
+    for (size_t fail = 1;; ++fail)
+    {
+        test_allocator_state failing = {.fail_on_attempt = fail};
+        const litryn_allocator a = test_allocator_make(&failing);
+        r = litryn_effect_pixels_decode(a, &px, w, h, &rgba);
+        if (r == LITRYN_OK)
+        {
+            litryn_deallocate(a, rgba, (size_t)w * h * 4, 1);
+            CHECK(!failing.live_count && fail > 2);
+            break;
+        }
+        CHECK(r == LITRYN_ERROR_OUT_OF_MEMORY && !rgba && !failing.live_count);
+    }
+    CHECK(litryn_effect_pixels_decode(litryn_allocator_system(), &px, w, h - 1, &rgba) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          !rgba);
+    px.png[px.png_bytes - 20] ^= 0x55; /* In the stream's last bytes: its Adler-32. */
+    CHECK(litryn_effect_pixels_decode(litryn_allocator_system(), &px, w, h, &rgba) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          !rgba);
+    px.png_bytes -= 13; /* A chunk cut short. */
+    CHECK(litryn_effect_pixels_decode(litryn_allocator_system(), &px, w, h, &rgba) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          !rgba);
+    unsigned paint[3];
+    CHECK(litryn_effect_pixels_paint(&px, w, h, paint) == LITRYN_ERROR_INVALID_ARGUMENT);
+    px.png_bytes += 13;
+    /* Its paint is read only from a palette of one colour whose entry i has alpha i: another
+     * colour in an entry, or an alpha not its index, is no effect image (PDF would show other
+     * pixels than its stream's rows as alpha). */
+    const size_t entries = be32(px.png + 33) / 3;
+    CHECK(litryn_effect_pixels_paint(&px, w, h, paint) == LITRYN_OK && entries > 1);
+    px.png[41 + 3 * (entries - 1)] ^= 1; /* The last entry's red. */
+    CHECK(litryn_effect_pixels_paint(&px, w, h, paint) == LITRYN_ERROR_INVALID_ARGUMENT);
+    px.png[41 + 3 * (entries - 1)] ^= 1;
+    unsigned char *alphas = px.png + 33 + 12 + 3 * entries + 8;
+    CHECK(!memcmp(alphas - 4, "tRNS", 4));
+    alphas[entries - 1] ^= 1;
+    CHECK(litryn_effect_pixels_paint(&px, w, h, paint) == LITRYN_ERROR_INVALID_ARGUMENT);
+    alphas[entries - 1] ^= 1;
+    CHECK(litryn_effect_pixels_paint(&px, w, h, paint) == LITRYN_OK);
+    litryn_effect_pixels_release(litryn_allocator_system(), &px);
 }
 
 /* Strokes on every host: mitred, bevelled past the limit, round and dashed, square-capped, under a
@@ -630,7 +1043,7 @@ static void pinned_strokes(void)
                                     .cap = 1,
                                     .join = 1,
                                     .dash_count = 2,
-                                    .dash = {IN(0.05), IN(0.03)}}};
+                                    .dash = (const int64_t[]){IN(0.05), IN(0.03)}}};
     const int64_t content[4] = {IN(0), IN(0), IN(1.1), IN(0.9)};
     litryn_effect_grid g;
     CHECK(litryn_effect_plan(content, (int64_t)((double)ONE / 25.4), &g) == LITRYN_OK);
@@ -646,34 +1059,12 @@ static void pinned_strokes(void)
     litryn_effect_pixels skewed_px;
     CHECK(litryn_effect_render(litryn_allocator_system(), &skewed, 1, &g, rgb, ONE, &skewed_px) ==
           LITRYN_OK);
-    unsigned char skewed_digest[32];
-    CHECK(litryn_resource_digest(skewed_px.png, skewed_px.png_bytes, skewed_digest) == LITRYN_OK);
-    char skewed_hex[65];
-    for (int k = 0; k < 32; ++k)
-    {
-        snprintf(skewed_hex + 2 * k, 3, "%02x", skewed_digest[k]);
-    }
-    static const char skewed_pinned[] =
-        "1956e636e823738d0e76751d403493d94f7383ff97b3fc4aab608868ee2353b6";
-    if (strcmp(skewed_hex, skewed_pinned))
-    {
-        fprintf(stderr, "skewed stroke digest %s\n", skewed_hex);
-        CHECK(!strcmp(skewed_hex, skewed_pinned));
-    }
+    pinned_png(&skewed_px, "skewed stroke",
+               "1956e636e823738d0e76751d403493d94f7383ff97b3fc4aab608868ee2353b6",
+               "12901b50fd36cc9371271e898b9e483c339171fa7e4e6863f94217559de4cba7");
     litryn_effect_pixels_release(litryn_allocator_system(), &skewed_px);
-    unsigned char digest[32];
-    CHECK(litryn_resource_digest(px.png, px.png_bytes, digest) == LITRYN_OK);
-    char hex[65];
-    for (int k = 0; k < 32; ++k)
-    {
-        snprintf(hex + 2 * k, 3, "%02x", digest[k]);
-    }
-    static const char pinned[] = "aab7e0036a4aede5e3a6a76da15a370ca2f6a05d9250a09c36be6e4f7e9e097e";
-    if (strcmp(hex, pinned))
-    {
-        fprintf(stderr, "stroke digest %s\n", hex);
-        CHECK(!strcmp(hex, pinned));
-    }
+    pinned_png(&px, "stroke", "aab7e0036a4aede5e3a6a76da15a370ca2f6a05d9250a09c36be6e4f7e9e097e",
+               "348d552e5ccad4f6288d2676d33ceabb439a8c1b094459740388c99de0103041");
     litryn_effect_pixels_release(litryn_allocator_system(), &px);
 }
 
@@ -935,19 +1326,8 @@ static void pinned_glyphs(void)
     litryn_effect_pixels px;
     CHECK(litryn_effect_render(litryn_allocator_system(), items, 2, &g, rgb, ONE, &px) ==
           LITRYN_OK);
-    unsigned char digest[32];
-    CHECK(litryn_resource_digest(px.png, px.png_bytes, digest) == LITRYN_OK);
-    char hex[65];
-    for (int k = 0; k < 32; ++k)
-    {
-        snprintf(hex + 2 * k, 3, "%02x", digest[k]);
-    }
-    static const char pinned[] = "7d8ebe6b648a902d8653dfd2c7a0c5d034a3d7041fff7b03d78881d086ee4919";
-    if (strcmp(hex, pinned))
-    {
-        fprintf(stderr, "glyph digest %s\n", hex);
-        CHECK(!strcmp(hex, pinned));
-    }
+    pinned_png(&px, "glyph", "7d8ebe6b648a902d8653dfd2c7a0c5d034a3d7041fff7b03d78881d086ee4919",
+               "c43d4f12f797bf00d7a9aa37e685cfab4755f950303769aba8e6927e7f0aea4b");
     litryn_effect_pixels_release(litryn_allocator_system(), &px);
     puts("PASS pinned glyphs: two recorded outlines, quadratic and cubic, upright and turned");
 }
@@ -968,15 +1348,16 @@ static void feather_checks(void)
     CHECK(alpha);
     CHECK(litryn_effect_coverage(litryn_allocator_system(), &one, 1, &g, alpha) == LITRYN_OK);
     CHECK(litryn_effect_blur(litryn_allocator_system(), &g, alpha) == LITRYN_OK);
+    unsigned char *rgba = png_read_back(&px, g.width, g.height);
     for (size_t i = 0; i < (size_t)g.width * g.height; ++i)
     {
         const unsigned want = alpha[i] > 127 ? 2u * alpha[i] - 255u : 0u;
-        CHECK(px.rgba[4 * i] == 255 && px.rgba[4 * i + 1] == 255 && px.rgba[4 * i + 2] == 255 &&
-              px.rgba[4 * i + 3] == want);
+        CHECK(rgba[4 * i] == 255 && rgba[4 * i + 1] == 255 && rgba[4 * i + 2] == 255 &&
+              rgba[4 * i + 3] == want);
     }
     const size_t middle = (size_t)(g.height / 2) * g.width + g.width / 2;
-    CHECK(px.rgba[4 * middle + 3] == 255 && !px.rgba[3]);
-    png_read_back(&px, g.width, g.height);
+    CHECK(rgba[4 * middle + 3] == 255 && !rgba[3]);
+    free(rgba);
     litryn_effect_pixels_release(litryn_allocator_system(), &px);
     free(alpha);
     for (size_t fail = 1;; ++fail)
@@ -1222,10 +1603,13 @@ static void stroke_against_oracle(const ideal *d, double scale, double degrees, 
                              .cap = (unsigned char)d->cap,
                              .join = (unsigned char)d->join,
                              .dash_count = d->dashes};
+    int64_t dash[16];
+    CHECK(d->dashes <= 16);
     for (size_t k = 0; k < d->dashes; ++k)
     {
-        it.dash[k] = IN(d->dash[k] / scale);
+        dash[k] = IN(d->dash[k] / scale);
     }
+    it.dash = dash;
     /* The ideal uses the item's own numbers, so their rounding is not the stroker's. */
     const litryn_effect_grid g = grid(left, 0, step, w, h, 1);
     unsigned char *alpha = malloc((size_t)w * h);
@@ -1325,10 +1709,13 @@ static void skewed_against_oracle(const ideal *d, const double m[6], unsigned st
                              .join = (unsigned char)d->join,
                              .dash_count = d->dashes};
     CHECK(!litryn_effect_round_pen(&it.matrix));
+    int64_t dash[16];
+    CHECK(d->dashes <= 16);
     for (size_t k = 0; k < d->dashes; ++k)
     {
-        it.dash[k] = IN(d->dash[k]);
+        dash[k] = IN(d->dash[k]);
     }
+    it.dash = dash;
     const litryn_effect_grid g = grid(0, 0, step, w, h, 1);
     unsigned char *alpha = malloc((size_t)w * h);
     CHECK(alpha);
@@ -1489,8 +1876,9 @@ static void stroke_checks(void)
     }
     /* Dashes too short to follow are bounded work: past 2^20 cuts, a limit. */
     litryn_effect_item fine = one;
+    static const int64_t tiny[2] = {1, 1};
     fine.dash_count = 2;
-    fine.dash[0] = fine.dash[1] = 1;
+    fine.dash = tiny;
     CHECK(litryn_effect_coverage(litryn_allocator_system(), &fine, 1, &g, a) == LITRYN_ERROR_LIMIT);
     /* A skewed or unevenly scaled pen: the item's own stroke mapped, its pen an ellipse, against
      * the oracle of that stroke mapped back; every join and cap, closed, dashed. */
@@ -1514,8 +1902,9 @@ static void stroke_checks(void)
     CHECK(litryn_effect_coverage(litryn_allocator_system(), &bad, 1, &g, a) ==
           LITRYN_ERROR_INVALID_ARGUMENT);
     bad = one;
+    static const int64_t odd[1] = {ONE};
     bad.dash_count = 1;
-    bad.dash[0] = ONE;
+    bad.dash = odd;
     CHECK(litryn_effect_coverage(litryn_allocator_system(), &bad, 1, &g, a) ==
           LITRYN_ERROR_INVALID_ARGUMENT);
     bad = one;
@@ -1531,9 +1920,9 @@ static void stroke_checks(void)
     /* Every allocation failing in turn leaves nothing behind: round caps and dashes. */
     one.cap = 1;
     one.join = 1;
+    const int64_t short_dash[2] = {IN(0.01), IN(0.005)};
     one.dash_count = 2;
-    one.dash[0] = IN(0.01);
-    one.dash[1] = IN(0.005);
+    one.dash = short_dash;
     for (size_t fail = 1;; ++fail)
     {
         test_allocator_state failing = {.fail_on_attempt = fail};
@@ -1671,9 +2060,11 @@ int main(void)
     plan_checks();
     exact_checks();
     shape_checks();
+    mask_checks();
     random_checks();
     blur_checks();
     image_checks();
+    edge_count_checks();
     refusal_checks();
     pinned_checks();
     return 0;

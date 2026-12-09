@@ -2,6 +2,7 @@
 #include "authored_plan.h"
 #include "authored_update.h"
 #include "evaluated_html.h"
+#include "font_catalogue.h"
 #include "forward_range.h"
 #include "native_presentation.h"
 #include "native_publication.h"
@@ -20,6 +21,8 @@
 #include "native_timing.h"
 #include "preview_policy.h"
 #include "syntax_evidence.h"
+#include "typesetting_harfbuzz.h"
+#include "utf8.h"
 #include <stdlib.h>
 #include <string.h>
 
@@ -32,34 +35,62 @@ typedef struct snapshot
 #endif
     litryn_vector pieces; /* litryn_live_piece behind info.pieces. */
     /* Composed with Lua reached and no grant for it: its calls are needs-trust stand-ins
-     * (LANGUAGE_12 §9a), so no output (facts, preflight, proof) is made from it. */
+     * (LANGUAGE §9), so no output (facts, preflight, proof) is made from it. */
     bool needs_trust;
 } snapshot;
 
-/* A provider of declared faces and the digests (32 bytes each) it was made from. */
+/* A declared face's key in a font set: its file's digest, then its declared weight, width, italic
+ * and collection index, so a \font that changes a face of the same file makes a new set. */
+#define FACE_KEY 48u
+
+/* A provider of declared faces and the face keys it was made from. */
 typedef struct font_set
 {
     litryn_font_opentype *fonts;
-    unsigned char *digests;
+    unsigned char *digests; /* FACE_KEY bytes a face. */
     size_t count;
-    /* A maths set (LANGUAGE_12 §12): `base`'s faces and the release's maths face; NULL for a
-     * declared set. */
+    /* A release set: `base`'s faces, then the release's faces the document uses (LANGUAGE "Font
+     * catalogue", "Maths"); NULL for a declared set. */
     const litryn_font_opentype *base;
+    /* A release set's key: one byte a catalogue family, set when it joined, then the maths face's.
+     */
+    unsigned char *release;
 } font_set;
 
 /* A story's plan stores, by id: its final pass and its sizing pass, partners of each other. */
 typedef struct reuse_slot
 {
-    char id[LITRYN_PUBLISHING_ID_BYTES];
+    char *id; /* Its story's, whole, in id_bytes allocated bytes; NULL while the slot is free. */
+    size_t id_bytes;
     litryn_paragraph_reuse *store, *sizing;
 } reuse_slot;
+
+/* The release fallback's marks as its last scan left them (litryn_font_catalogue_fallback): for
+ * faces `base`, the `font-family` lists, the families named before it and the bank's generation,
+ * as of source `revision`. An edit that changes no character any list lacks, made as one splice
+ * inside a story's text, moves `revision` on: the scan would mark the same. */
+typedef struct faces_held
+{
+    bool held;
+    litryn_u64 revision, bank;
+    const litryn_font_opentype *base;
+    litryn_vector lists;
+    bool *named, *marked; /* One entry a family: before the scan, and after it. */
+    bool any;
+} faces_held;
+
+static void faces_drop(litryn_live_session *);
+static bool faces_edit_kept(const litryn_live_session *, litryn_u64 revision,
+                            const litryn_source_edit *, size_t count);
 
 struct litryn_live_session
 {
     litryn_allocator caller, allocator;
+    litryn_held_text report_names;   /* Its last report's issues' labels. */
+    litryn_vector report_diagnostic; /* Its last report's diagnostic, whole. */
     litryn_live_policy policy;
     /* The caller trusts the document's Lua: its graph runs the Lua-valued calls in options
-     * (LANGUAGE_12 §9a); otherwise such a call is refused as needing trust. The grant is bound to
+     * (LANGUAGE §9); otherwise such a call is refused as needing trust. The grant is bound to
      * the digest of the Lua reached when it was given (trusted_lua): any other Lua lapses it. */
     bool trusted;
     unsigned char trusted_lua[32];
@@ -72,7 +103,7 @@ struct litryn_live_session
      * what the values of Lua-valued calls are a function of, with the libraries a build uses. */
     unsigned char lua_declared[32];
     /* Those values, kept across builds and revisions while lua_declared and the uses they were
-     * computed with (results_uses) are unchanged (LANGUAGE_12 §9a: scripts are deterministic);
+     * computed with (results_uses) are unchanged (LANGUAGE §9: scripts are deterministic);
      * NULL when none is kept or the policy keeps none. */
     litryn_publishing_lua_values *results;
     unsigned char results_key[32], results_uses[32];
@@ -81,10 +112,24 @@ struct litryn_live_session
     /* Advanced whenever the authored result is made anew rather than spliced from the one
      * before: the lineage within which a node's locator keeps naming it (visual answers). */
     litryn_u64 authored_lineage;
+    /* What the edits since the last publication's revision did, stated to the next one
+     * (litryn_document_local_edit). */
+    litryn_document_local_edit local;
     bool limited;
     /* The last visual edit's named refusal and its source bytes (litryn_live_edit_refused). */
     litryn_live_edit_refusal refusal;
     size_t refusal_start, refusal_length;
+    /* The formatting the last visual deletion took away with all of its text (EDITING "Inside
+     * fixed formatting"): its headers then its closers, `kept_open` bytes of them headers, which
+     * stood at byte `kept_at` of revision `kept_revision` (0: none), where its caret stays. The
+     * next edit may write them around typed text there when `keep_style`
+     * (litryn_live_keep_style); `kept_written` the header and closer bytes while that edit is
+     * applied. */
+    litryn_vector kept_style;
+    size_t kept_open, kept_at;
+    litryn_u64 kept_revision;
+    bool keep_style;
+    size_t kept_written[2];
     /* The current publication's recorded flow outcome, for explanation queries. */
     unsigned flow_outcome;
     size_t flow_failed;
@@ -95,20 +140,49 @@ struct litryn_live_session
     litryn_syntax_tree *syntax;
     litryn_authored_result *authored; /* The main file alone, updated incrementally. */
     litryn_authored_sidecar *sidecar;
-    /* A document with \\include (LANGUAGE_12 §7): the main file and the files it includes, composed
+    /* A document with \\include (LANGUAGE §7): the main file and the files it includes, composed
      * at `book_revision` and bank generation `book_generation` (book_valid), or why not. Everything
      * derived reads document_authored(s); only the incremental update reads s->authored. */
     litryn_library_book book;
     litryn_publishing_report book_report;
     /* An included file's session within its book (litryn_live_book_context): the main file's
-     * project path in the bank and this file's own; both "" for the main file's session. */
-    char book_main[LITRYN_PUBLISHING_PATH_BYTES], book_own[LITRYN_PUBLISHING_PATH_BYTES];
+     * project path in the bank and this file's own, whole, held in book_paths; both NULL for
+     * the main file's session. */
+    const char *book_main, *book_own;
+    litryn_held_text book_paths;
     litryn_u64 book_revision, book_generation;
     bool book_valid;
     snapshot good, candidate;
-    /* The graph font selection built for this preparation, with no occurrence counts: the
-     * compile's own minimum graph, handed to it rather than built again. */
+    /* The graph font selection built for this preparation, handed to the compile rather than
+     * built again: at the occurrences its speculation tries first when font_counted (its
+     * request's `counted`), else with no occurrence counts (its `minimum`). */
     litryn_publishing_report font_graph;
+    bool font_counted;
+    /* The files the last composition's graph found missing or differing from their pins
+     * (litryn_publishing_dependency), a picture's that only Lua in text names among them, and the
+     * revision it was composed from; 0 when not recorded. */
+    litryn_vector composed_missing;
+    litryn_u64 composed_missing_revision;
+    litryn_u64 composed_missing_generation; /* The file bank's when it was missed. */
+    /* The files that composition's graph read (const char *, held in composed_text), a
+     * picture's among them, and its revision; 0 when not recorded. */
+    litryn_vector composed_reads;
+    /* The texts of composed_reads and composed_missing: until the next composition. */
+    litryn_held_text composed_text;
+    litryn_u64 composed_reads_revision;
+    /* What that composition's graph left out to build the rest (litryn_publishing_problem), and
+     * its revision; 0 when not recorded (LANGUAGE "Problems and their stand-ins"). */
+    litryn_vector composed_problems;
+    size_t composed_graph_problems; /* Of composed_problems, the graph's: the rest composition's. */
+    litryn_u64 composed_problems_revision;
+    /* That composition's issues in text (the report's semantic_issues), for asking without its
+     * report; listed while composed_issues_revision is the current revision. */
+    litryn_semantic_issue composed_issues[8];
+    size_t composed_issue_count;
+    litryn_u64 composed_issues_revision;
+    /* Shaping's buffers and font facts for every composition (litryn_live_native_policy
+     * .shaping); NULL until the first, and where it could not be made. */
+    litryn_typesetting_harfbuzz_cache *shaping;
 #ifdef LITRYN_TEXT_OPTIMIZER
     litryn_paragraph_reuse *reuse;
     const litryn_font_opentype *reuse_fonts;
@@ -116,7 +190,8 @@ struct litryn_live_session
     /* Selected plans per story and pass. Continuing-flow sizing composes against
      * the capacity graph and the final pass against the resolved graph; their
      * exact keys differ, so each keeps its own previous generation. */
-    litryn_vector story_reuse; /* reuse_slot, one per story seen (ROADMAP D11: no table). */
+    litryn_vector story_reuse; /* reuse_slot, one per story seen (DEVELOPMENT "No artificial
+                                  limits": no table). */
 
     litryn_publication_retention *retention;
     litryn_story_store *stories;  /* Retained story results; created with plan reuse. */
@@ -125,7 +200,8 @@ struct litryn_live_session
     const litryn_font_opentype *story_fonts;
 #endif
 #if LITRYN_NATIVE_RASTER
-    /* The exact image inventory, grown as resources are staged (ROADMAP D11: no table). */
+    /* The exact image inventory, grown as resources are staged (DEVELOPMENT "No artificial limits":
+     * no table). */
     litryn_raster_image **resources;
     size_t resource_count, resource_capacity;
     /* While a transaction that grew the inventory is undecided: the array before it. */
@@ -138,9 +214,14 @@ struct litryn_live_session
     litryn_font_opentype *fonts;    /* The document's faces: its declared ones, else the host's. */
 
     /* Providers of declared faces, by their digests. Publications hold them, so they stay; as
-     * many as the document has used (ROADMAP D11: no table). */
+     * many as the document has used (DEVELOPMENT "No artificial limits": no table). */
     font_set *font_sets;
     size_t font_set_count, font_set_capacity;
+    /* The faces the release's join (release_fonts) at the last selection: what decides which
+     * release fallback families the text needs. */
+    const litryn_font_opentype *release_base;
+    faces_held faces;
+    bool faces_kept; /* The last selection took the fallback's marks without the scan. */
     /* Each font set created in this session takes the next identity; 1 is the base fonts'. An
      * identity names one set's exact bytes, so layout reuse may key on it. */
     litryn_u64 font_identities;
@@ -150,8 +231,9 @@ struct litryn_live_session
     litryn_u64 flow_revision;
     bool flow_valid;
     bool flow_ready; /* flow_counts came from a ready composition, whatever its revision. */
+    bool flow_calls; /* That composition evaluated calls for document semantics. */
     /* flow_count of them, then flow_after_count places of pages written inside paginate text, in
-     * flow_capacity (ROADMAP D11: no table). */
+     * flow_capacity (DEVELOPMENT "No artificial limits": no table). */
     unsigned *flow_counts;
     size_t flow_capacity;
     size_t flow_count, flow_after_count;
@@ -160,6 +242,20 @@ struct litryn_live_session
      * of them in flow_grown_capacity. */
     int64_t *flow_grown;
     size_t flow_grown_count, flow_grown_capacity;
+    /* And where each copy of a use of an artwork holding text written in text stood
+     * (litryn_publishing_occurrences.places), flow_place_count of them in flow_place_capacity. */
+    litryn_publishing_text_place *flow_places;
+    size_t flow_place_count, flow_place_capacity;
+    /* And where each object written in text with a wrap stood
+     * (litryn_publishing_occurrences.anchor_wraps), flow_wrap_count of them in flow_wrap_capacity.
+     */
+    litryn_publishing_anchor_wrap *flow_wraps;
+    size_t flow_wrap_count, flow_wrap_capacity;
+    /* What Lua in text made at revision `pictures_revision` (zero: none kept), as the last complete
+     * compile drew it: every graph this revision builds again draws it too (graph_drawing), so
+     * facts, proofs and edits read the graph that composed what is shown. */
+    litryn_publication_pictures pictures;
+    litryn_u64 pictures_revision;
 };
 
 static void drop_snapshot(snapshot *p);
@@ -188,6 +284,7 @@ static litryn_result recompose(litryn_live_session *s)
         drop_snapshot(&s->good);
     }
     litryn_library_book_destroy(&s->book);
+    litryn_publishing_report_destroy(&s->book_report);
     s->book_report = (litryn_publishing_report){.outcome = LITRYN_PUBLISHING_READY};
     s->book_valid = false;
     if (!s->authored || !s->syntax)
@@ -196,8 +293,7 @@ static litryn_result recompose(litryn_live_session *s)
     }
     const litryn_result r = litryn_library_book_compose(
         s->allocator, s->source, s->syntax, (litryn_source_id){11103}, s->authored, s->libraries,
-        s->book_main[0] ? s->book_main : NULL, s->book_main[0] ? s->book_own : NULL, &s->book,
-        &s->book_report);
+        s->book_main, s->book_main ? s->book_own : NULL, &s->book, &s->book_report);
     if (r != LITRYN_OK)
     {
         return r;
@@ -206,14 +302,64 @@ static litryn_result recompose(litryn_live_session *s)
     {
         ++s->authored_lineage; /* A composed result's nodes are its own. */
     }
+    litryn_u64 settled = generation;
+    if (s->book.library)
+    {
+        /* A library session (EDITOR_APP "Library sessions"): its own bytes are the library the
+         * book's \use reads, supplied to the bank at its path (identical bytes change nothing). */
+        const size_t length = litryn_source_length(s->source);
+        unsigned char *bytes = NULL;
+        litryn_result supplied =
+            length ? litryn_allocate(s->allocator, length, 1, (void **)&bytes) : LITRYN_OK;
+        if (supplied == LITRYN_OK && length)
+        {
+            supplied =
+                litryn_source_copy(s->source, litryn_source_revision(s->source), 0, length, bytes);
+        }
+        if (supplied == LITRYN_OK)
+        {
+            supplied = litryn_library_bank_supply(s->libraries, s->book_own, bytes, length);
+        }
+        if (bytes)
+        {
+            litryn_deallocate(s->allocator, bytes, length, 1);
+        }
+        if (supplied != LITRYN_OK)
+        {
+            return supplied;
+        }
+        settled = litryn_library_bank_generation(s->libraries);
+        /* New bytes holding artworks, or bytes that held them: the book composed those
+         * artworks from the bytes before these, so once more from them (LANGUAGE §7
+         * "Project-local libraries"). */
+        const litryn_library_module *own = litryn_library_bank_find(s->libraries, s->book_own);
+        bool stale = settled != generation && own && litryn_library_module_view(own).artworks;
+        for (size_t i = 0; settled != generation && i < s->book.count; ++i)
+        {
+            stale = stale || (s->book.files[i].used && !strcmp(s->book.files[i].path, s->book_own));
+        }
+        if (stale)
+        {
+            litryn_library_book_destroy(&s->book);
+            litryn_publishing_report_destroy(&s->book_report);
+            s->book_report = (litryn_publishing_report){.outcome = LITRYN_PUBLISHING_READY};
+            const litryn_result again = litryn_library_book_compose(
+                s->allocator, s->source, s->syntax, (litryn_source_id){11103}, s->authored,
+                s->libraries, s->book_main, s->book_own, &s->book, &s->book_report);
+            if (again != LITRYN_OK)
+            {
+                return again;
+            }
+        }
+    }
     s->book_valid = true;
     s->book_revision = s->state.revision;
-    s->book_generation = generation;
+    s->book_generation = settled;
     return LITRYN_OK;
 }
 
 /* Where a problem stands. In an included file it is located at the \\include naming that file,
- * with the file's own line and column (LANGUAGE_12 §7): never at that file's offsets here. */
+ * with the file's own line and column (LANGUAGE §7): never at that file's offsets here. */
 static void locate_at(litryn_live_session *s, litryn_live_report *report,
                       litryn_authored_origin origin)
 {
@@ -222,12 +368,29 @@ static void locate_at(litryn_live_session *s, litryn_live_report *report,
     const litryn_authored_origin at = litryn_library_book_place(&s->book, origin);
     report->native_origin_start = at.start;
     report->native_origin_length = at.length;
-    report->included[0] = 0;
+    report->included = "";
     if (file)
     {
-        memcpy(report->included, file->path, sizeof(report->included)); /* Both are paths. */
+        report->included = file->path; /* Held by the session's book. */
         litryn_library_position(file->module, origin.start, &report->included_line,
                                 &report->included_column);
+    }
+}
+
+/* A library's own session (EDITOR_APP "Library sessions"): the document refuses the library at
+ * its \\use, and the problem stands in the library's bytes, which are this session's Source. */
+static void locate_own_library(litryn_live_session *s, litryn_live_report *report,
+                               const litryn_publishing_dependency *d)
+{
+    if (s->book.library && d->kind == LITRYN_PUBLISHING_DEPENDENCY_LIBRARY && !d->asset &&
+        !d->include && !strcmp(d->path, s->book_own))
+    {
+        report->native_has_origin = true;
+        report->native_origin_start = d->start;
+        report->native_origin_length = d->length;
+        report->included = "";
+        report->included_line = 0;
+        report->included_column = 0;
     }
 }
 
@@ -268,6 +431,7 @@ static litryn_result uses_digest(litryn_allocator allocator, const litryn_publis
  * miss names a node of this revision. */
 static litryn_result graph_with_results(litryn_live_session *s, litryn_source_id id,
                                         const litryn_publishing_occurrences *occurrences,
+                                        const litryn_publishing_pictures *pictures,
                                         litryn_publishing_report *out)
 {
     bool trusted = false;
@@ -295,7 +459,7 @@ static litryn_result graph_with_results(litryn_live_session *s, litryn_source_id
         r = r == LITRYN_OK
                 ? litryn_preview_graph_results(s->allocator, s->source, id, document_authored(s),
                                                occurrences, s->libraries, trusted, !trusted,
-                                               s->results, &ran, &report)
+                                               s->results, pictures, &ran, &report)
                 : r;
         s->state.lua_runs += ran;
         unsigned char uses[32] = {0};
@@ -315,7 +479,7 @@ static litryn_result graph_with_results(litryn_live_session *s, litryn_source_id
         }
         if (r == LITRYN_OK && stale)
         {
-            litryn_publishing_destroy(report.result);
+            litryn_publishing_report_destroy(&report);
             continue;
         }
         if (r == LITRYN_OK && s->results)
@@ -328,14 +492,17 @@ static litryn_result graph_with_results(litryn_live_session *s, litryn_source_id
         }
         else
         {
-            litryn_publishing_destroy(report.result);
+            litryn_publishing_report_destroy(&report);
         }
         return r;
     }
 }
 
-static litryn_result graph_build(litryn_live_session *s, litryn_source_id id,
-                                 litryn_publishing_report *out)
+/* The graph of the current source, drawing `pictures`, what Lua in text made (NULL: what this
+ * revision's complete compile drew, when it drew any). */
+static litryn_result graph_drawing(litryn_live_session *s, litryn_source_id id,
+                                   const litryn_publishing_pictures *pictures,
+                                   litryn_publishing_report *out)
 {
     const litryn_result composed = recompose(s);
     if (composed != LITRYN_OK)
@@ -346,7 +513,13 @@ static litryn_result graph_build(litryn_live_session *s, litryn_source_id id,
     {
         *out = s->book_report;
         out->result = NULL;
+        litryn_held_text_init(&out->text, s->allocator); /* Its texts stay the session's. */
         return LITRYN_OK;
+    }
+    const litryn_publishing_pictures kept = {s->pictures.items, s->pictures.count};
+    if (!pictures && kept.count && s->pictures_revision == s->state.revision)
+    {
+        pictures = &kept;
     }
     if (s->flow_valid && s->flow_revision == s->state.revision)
     {
@@ -357,10 +530,20 @@ static litryn_result graph_build(litryn_live_session *s, litryn_source_id id,
                                                         .marks = s->flow_marks.marks,
                                                         .mark_count = s->flow_marks.count,
                                                         .grown = s->flow_grown,
-                                                        .grown_count = s->flow_grown_count};
-        return graph_with_results(s, id, &resolved, out);
+                                                        .grown_count = s->flow_grown_count,
+                                                        .places = s->flow_places,
+                                                        .place_count = s->flow_place_count,
+                                                        .anchor_wraps = s->flow_wraps,
+                                                        .anchor_wrap_count = s->flow_wrap_count};
+        return graph_with_results(s, id, &resolved, pictures, out);
     }
-    return graph_with_results(s, id, NULL, out);
+    return graph_with_results(s, id, NULL, pictures, out);
+}
+
+static litryn_result graph_build(litryn_live_session *s, litryn_source_id id,
+                                 litryn_publishing_report *out)
+{
+    return graph_drawing(s, id, NULL, out);
 }
 
 /* One Lua body's bytes in its file. */
@@ -564,7 +747,7 @@ bool litryn_live_trusted(litryn_live_session *s)
     return s && s->trusted && lua_reached(s) == LITRYN_OK && litryn_live_trusts(s, s->lua);
 }
 
-/* Whether a composition now must stand its Lua calls in (LANGUAGE_12 §9a): Lua is reached and no
+/* Whether a composition now must stand its Lua calls in (LANGUAGE §9): Lua is reached and no
  * grant covers its bytes. A document reaching no Lua needs no grant. A failure to read the Lua
  * reached (out of memory) is the composition's failure. */
 static litryn_result needs_trust(litryn_live_session *s, bool *out)
@@ -578,7 +761,7 @@ static litryn_result needs_trust(litryn_live_session *s, bool *out)
  * problem list it is located at the \\use that brought the library in. */
 static void locate_library_refusal(litryn_live_session *s, litryn_live_report *report)
 {
-    if (!report->document.library[0])
+    if (!report->document.library)
     {
         return;
     }
@@ -587,15 +770,14 @@ static void locate_library_refusal(litryn_live_session *s, litryn_live_report *r
     if (graph_build(s, (litryn_source_id){11103}, &graph) == LITRYN_OK && graph.result &&
         litryn_publishing_get(graph.result, &view) == LITRYN_OK)
     {
-        for (size_t i = 0; i < view.use_count; ++i)
+        /* The same source's graph: its uses are the rows the evaluation read. */
+        const size_t i = report->document.library - 1;
+        if (i < view.use_count)
         {
-            if (!strcmp(view.uses[i].library, report->document.library))
-            {
-                locate_at(s, report, view.uses[i].declaration);
-            }
+            locate_at(s, report, view.uses[i].declaration);
         }
     }
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
 }
 
 #if LITRYN_NATIVE_RASTER
@@ -650,7 +832,7 @@ static litryn_result library_supply(litryn_live_session *s, const char *path, co
         }
         else if (hold && r == LITRYN_ERROR_INVALID_ARGUMENT && !staged)
         {
-            const unsigned problem = litryn_live_image_problem(s->allocator, path, bytes, length);
+            const unsigned problem = litryn_live_file_problem(s->allocator, path, bytes, length);
             /* Held only when its header reads (its size and resolution are known, so a repair
              * can keep its placed size); bytes that are no image at all still refuse Open. */
             if (problem > LITRYN_PUBLISHING_HINT_PROBLEM_BASE &&
@@ -678,12 +860,27 @@ static litryn_result library_supply(litryn_live_session *s, const char *path, co
     }
     else
     {
-        r = font ? litryn_library_bank_supply_asset(s->libraries, path, bytes, length)
-                 : litryn_library_bank_supply(s->libraries, path, bytes, length);
+        /* A font file is read when it arrives, as composition reads it: a file that is no usable
+         * font refuses its supply, named (litryn_live_file_problem); at Open it is held with its
+         * problem, and each face naming it stands in (LANGUAGE "Problems and their stand-ins"). A
+         * CMYK profile is read where the graph locates it. */
+        litryn_publishing_hint hint = LITRYN_PUBLISHING_HINT_NONE;
+        if (litryn_font_path_valid((const unsigned char *)path, strlen(path)))
+        {
+            r = litryn_publication_font_hint(bytes, length, &hint);
+            r = r == LITRYN_OK && hint != LITRYN_PUBLISHING_HINT_NONE && !hold
+                    ? LITRYN_ERROR_INVALID_ARGUMENT
+                    : r;
+        }
+        if (r == LITRYN_OK)
+        {
+            r = font ? litryn_library_bank_hold_asset(s->libraries, path, bytes, length, hint)
+                     : litryn_library_bank_supply(s->libraries, path, bytes, length);
+        }
     }
     if (r == LITRYN_OK && before != litryn_library_bank_generation(s->libraries))
     {
-        /* An included file's new bytes recompose the book now (LANGUAGE_12 §7). */
+        /* An included file's new bytes recompose the book now (LANGUAGE §7). */
         r = recompose(s);
         /* Library bytes are a publication input with no source revision of their own:
          * sized occurrences are stale and the next prepare resolves afresh. */
@@ -695,21 +892,28 @@ static litryn_result library_supply(litryn_live_session *s, const char *path, co
 
 litryn_result litryn_live_book_context(litryn_live_session *s, const char *book, const char *own)
 {
-    if (!s || !book || !own || strlen(book) >= sizeof(s->book_main) ||
-        strlen(own) >= sizeof(s->book_own) ||
+    if (!s || !book || !own ||
         !litryn_library_path_valid((const unsigned char *)book, strlen(book)) ||
         !litryn_library_path_valid((const unsigned char *)own, strlen(own)) || !strcmp(book, own) ||
         !litryn_library_bank_find(s->libraries, book) ||
-        (s->book_main[0] && (strcmp(s->book_main, book) || strcmp(s->book_own, own))))
+        (s->book_main && (strcmp(s->book_main, book) || strcmp(s->book_own, own))))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT; /* Once per session, and the same again. */
     }
-    if (s->book_main[0])
+    if (s->book_main)
     {
         return LITRYN_OK;
     }
-    memcpy(s->book_main, book, strlen(book) + 1);
-    memcpy(s->book_own, own, strlen(own) + 1);
+    const char *main_path = NULL, *own_path = NULL;
+    litryn_result held = litryn_held_text_copy(&s->book_paths, book, &main_path);
+    held = held == LITRYN_OK ? litryn_held_text_copy(&s->book_paths, own, &own_path) : held;
+    if (held != LITRYN_OK)
+    {
+        litryn_held_text_destroy(&s->book_paths);
+        return held;
+    }
+    s->book_main = main_path;
+    s->book_own = own_path;
     /* The book composes afresh: no publication of this file alone is queried again. */
     drop_snapshot(&s->candidate);
     drop_snapshot(&s->good);
@@ -722,6 +926,16 @@ litryn_result litryn_live_book_context(litryn_live_session *s, const char *book,
 const litryn_library_bank *litryn_live_libraries(const litryn_live_session *s)
 {
     return s ? s->libraries : NULL;
+}
+
+bool litryn_live_release_maths(const litryn_live_session *s)
+{
+    return s && s->policy.native && s->policy.native->math_font.length;
+}
+
+const litryn_typography_baseline *litryn_live_baseline(const litryn_live_session *s)
+{
+    return &s->policy.document.baseline;
 }
 
 litryn_result litryn_live_publishing(litryn_live_session *s, litryn_source_id id,
@@ -791,7 +1005,7 @@ static litryn_result story_current(litryn_live_session *s, size_t story)
                 ? litryn_native_publication_story_current(s->good.complete, graph.result, story)
                 : LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     return s->limited ? LITRYN_ERROR_LIMIT : r;
 #else
     (void)s;
@@ -825,7 +1039,7 @@ static void drop_frontend(litryn_live_session *s)
 {
     litryn_library_book_destroy(&s->book);
     s->book_valid = false;
-    s->book_report = (litryn_publishing_report){0};
+    litryn_publishing_report_destroy(&s->book_report);
     litryn_authored_sidecar_destroy(s->sidecar);
     litryn_authored_result_destroy(s->authored);
     litryn_syntax_tree_destroy(s->syntax);
@@ -835,6 +1049,7 @@ static void drop_frontend(litryn_live_session *s)
     s->syntax = NULL;
     s->tokens = NULL;
     s->state.derived = false;
+    s->local.stated = false;
 }
 
 static litryn_result canonical(litryn_live_session *s)
@@ -997,7 +1212,6 @@ litryn_result litryn_live_create(litryn_allocator allocator, litryn_u64 epoch,
         !policy->source_bytes || (length && !bytes) || !policy->edits || !policy->edit_bytes ||
         !policy->projection.bytes || !policy->projection.records || !policy->projection.visits ||
         !policy->projection.depth || !policy->projection.storage_bytes ||
-        !policy->projection.query_visits || !policy->projection.candidates ||
         policy->storage_bytes < sizeof(litryn_live_session) || !policy->html_bytes ||
         policy->line_ending < LITRYN_AUTHORED_EDIT_LINE_LF ||
         policy->line_ending > LITRYN_AUTHORED_EDIT_LINE_CR ||
@@ -1024,6 +1238,10 @@ litryn_result litryn_live_create(litryn_allocator allocator, litryn_u64 epoch,
                                          .live_bytes = sizeof(*s),
                                          .peak_bytes = sizeof(*s)}};
     s->allocator = (litryn_allocator){.user = s, .allocate = allocate, .deallocate = release};
+    litryn_held_text_init(&s->report_names, s->allocator);
+    litryn_vector_init(&s->report_diagnostic, s->allocator, 1, 1);
+    litryn_held_text_init(&s->book_paths, s->allocator);
+    litryn_held_text_init(&s->composed_text, s->allocator);
     s->fonts = policy->native->fonts;
     r = litryn_source_create(s->allocator, bytes, length, &s->source);
     if (r == LITRYN_OK)
@@ -1062,7 +1280,7 @@ litryn_result litryn_live_files_admit(const litryn_live_policy *policy, size_t s
         const litryn_live_file *f = files + i;
         const unsigned char *path = (const unsigned char *)f->path;
         litryn_result r = LITRYN_OK;
-        if (!path || !f->path_length || f->path_length >= LITRYN_PUBLISHING_PATH_BYTES ||
+        if (!path || !f->path_length || f->path_length == SIZE_MAX ||
             memchr(path, 0, f->path_length) || (!f->bytes && f->length))
         {
             r = LITRYN_ERROR_INVALID_ARGUMENT;
@@ -1125,10 +1343,16 @@ litryn_result litryn_live_create_with_files(litryn_allocator allocator, litryn_u
     r = litryn_live_create(allocator, epoch, policy, bytes, length, &s);
     for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
     {
-        char path[LITRYN_PUBLISHING_PATH_BYTES];
-        memcpy(path, files[i].path, files[i].path_length);
-        path[files[i].path_length] = 0;
-        r = library_supply(s, path, files[i].bytes, files[i].length, true);
+        /* NUL-terminated for the bank, which holds its own copy. */
+        char *path = NULL;
+        r = litryn_allocate(s->allocator, files[i].path_length + 1, 1, (void **)&path);
+        if (r == LITRYN_OK)
+        {
+            memcpy(path, files[i].path, files[i].path_length);
+            path[files[i].path_length] = 0;
+            r = library_supply(s, path, files[i].bytes, files[i].length, true);
+            litryn_deallocate(s->allocator, path, files[i].path_length + 1, 1);
+        }
         if (r != LITRYN_OK && refused)
         {
             *refused = i;
@@ -1144,9 +1368,18 @@ litryn_result litryn_live_create_with_files(litryn_allocator allocator, litryn_u
     return LITRYN_OK;
 }
 
-unsigned litryn_live_image_problem(litryn_allocator allocator, const char *path, const void *bytes,
-                                   size_t length)
+unsigned litryn_live_file_problem(litryn_allocator allocator, const char *path, const void *bytes,
+                                  size_t length)
 {
+    if (path && bytes && length &&
+        litryn_font_path_valid((const unsigned char *)path, strlen(path)))
+    {
+        litryn_publishing_hint hint = LITRYN_PUBLISHING_HINT_NONE;
+        return litryn_publication_font_hint(bytes, length, &hint) == LITRYN_OK &&
+                       hint != LITRYN_PUBLISHING_HINT_NONE
+                   ? LITRYN_PUBLISHING_HINT_PROBLEM_BASE + (unsigned)hint
+                   : 0;
+    }
 #if LITRYN_NATIVE_RASTER
     if (!bytes || !length ||
         (path && !litryn_resource_path_valid((const unsigned char *)path, strlen(path))))
@@ -1203,6 +1436,315 @@ litryn_result litryn_live_image_placed(const litryn_live_session *s, litryn_u64 
     return LITRYN_OK;
 }
 
+litryn_result litryn_live_face_uses(const litryn_live_session *s, litryn_u64 revision,
+                                    litryn_vector *out)
+{
+    const litryn_native_scene *scene = s ? snapshot_scene(&s->good) : NULL;
+    if (!scene || !out || s->good.info.revision != revision)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return litryn_native_scene_face_uses(scene, s->allocator, out);
+}
+
+size_t litryn_live_composed_missing(const litryn_live_session *s, litryn_u64 revision,
+                                    const litryn_publishing_dependency **out)
+{
+    if (!s || !out || !revision || s->composed_missing_revision != revision || !s->libraries ||
+        s->composed_missing_generation != litryn_library_bank_generation(s->libraries))
+    {
+        return 0;
+    }
+    *out = s->composed_missing.data;
+    return s->composed_missing.length;
+}
+
+bool litryn_live_composed_reads(const litryn_live_session *s, litryn_u64 revision, const char *path)
+{
+    if (!s || !path || !revision || s->composed_reads_revision != revision)
+    {
+        return false;
+    }
+    const char *const *paths = s->composed_reads.data;
+    for (size_t i = 0; i < s->composed_reads.length; ++i)
+    {
+        if (!strcmp(paths[i], path))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The source byte logical byte `logical` of paragraph `q` is written at, for an object written
+ * before it: the start of the first text or object at or after it in its paragraph, else false. A
+ * byte inside a text is its own when the text is spelled byte for byte. */
+static bool free_source(const litryn_evaluated_snapshot *v, const litryn_text_paragraph *q,
+                        size_t logical, size_t source_length, size_t *out)
+{
+    size_t chunk = 0;
+    for (size_t i = q->first_mapping; i < q->first_mapping + q->mapping_count; ++i)
+    {
+        const litryn_text_mapping m = litryn_text_mapping_at(&v->records, &chunk, i);
+        if ((m.role != LITRYN_TEXT_ITEM_TEXT && m.role != LITRYN_TEXT_ITEM_OBJECT) ||
+            !m.logical_length || m.logical_start + m.logical_length <= logical)
+        {
+            continue;
+        }
+        if (!litryn_authored_handle_is_valid(m.text) || m.origin.source_entry ||
+            m.origin.start > source_length || m.origin.length > source_length - m.origin.start)
+        {
+            return false; /* Generated, or another file's. */
+        }
+        if (logical <= m.logical_start)
+        {
+            *out = m.origin.start;
+            return true;
+        }
+        if (m.role != LITRYN_TEXT_ITEM_TEXT || m.logical_length != m.origin.length)
+        {
+            return false;
+        }
+        *out = m.origin.start + (logical - m.logical_start);
+        return true;
+    }
+    return false;
+}
+
+/* A layout length as an exact length on the drawing grid (litryn_live_free_place). */
+static litryn_quantity_length grid_length(litryn_layout_unit value)
+{
+    const litryn_u64 step = (litryn_u64)LITRYN_LAYOUT_ONE_INCH / 64u;
+    const bool negative = value < 0;
+    const litryn_u64 magnitude = negative ? 0u - (litryn_u64)value : (litryn_u64)value;
+    const litryn_u64 sixty_fourths = (magnitude + step / 2u) / step;
+    return (litryn_quantity_length){.absolute = {sixty_fourths, 64, negative && sixty_fourths},
+                                    .em = {0, 1, false}};
+}
+
+litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revision,
+                                      const litryn_publishing *graph, size_t page,
+                                      const litryn_quantity_length point[2],
+                                      litryn_live_free_place *out)
+{
+    const litryn_native_scene *scene = s ? snapshot_scene(&s->good) : NULL;
+    if (!scene || !graph || !point || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_layout_unit drawn[2] = {0, 0};
+    for (size_t k = 0; k < 2; ++k)
+    {
+        litryn_quantity_length magnitude = point[k];
+        magnitude.absolute.negative = false;
+        const litryn_result r = magnitude.absolute.numerator || magnitude.em.numerator
+                                    ? litryn_layout_from_length(magnitude, &drawn[k])
+                                    : LITRYN_OK;
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+        drawn[k] = point[k].absolute.negative ? -drawn[k] : drawn[k];
+    }
+    const litryn_layout_unit x = drawn[0], y = drawn[1];
+    if (s->good.info.revision != revision || s->state.revision != revision)
+    {
+        return LITRYN_ERROR_REVISION_MISMATCH;
+    }
+    litryn_publishing_view model;
+    litryn_result r = litryn_publishing_get(graph, &model);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    if (page >= model.page_count || model.pages[page].sequence >= model.sequence_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const size_t story = model.sequences[model.pages[page].sequence].story;
+    if (story >= model.story_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_native_presentation *child = NULL;
+    r = story_current(s, story);
+    r = r == LITRYN_OK ? litryn_native_scene_child(scene, story, &child) : r;
+    litryn_text_display_view d;
+    litryn_evaluated_snapshot v;
+    r = r == LITRYN_OK ? litryn_text_display_get(litryn_render_frame_display(child->frame), &d) : r;
+    r = r == LITRYN_OK ? litryn_evaluated_get(litryn_render_frame_semantics(child->frame), &v) : r;
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    if (!d.line_frames || !d.line_boxes)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* The line under the point, or nearest it on the page; on a page with none, the text's
+     * first. */
+    size_t best = SIZE_MAX, first = SIZE_MAX, at = 0, first_at = 0;
+    litryn_layout_unit best_down = 0, best_across = 0;
+    for (size_t l = 0; l < d.exact_lines; ++l)
+    {
+        const litryn_glyph_geometry_line *line = &d.lines[l];
+        const size_t frame = d.line_frames[l];
+        size_t written = 0;
+        if (frame >= model.frame_count || line->paragraph >= v.paragraph_count || line->turned ||
+            v.paragraphs[line->paragraph].object || v.paragraphs[line->paragraph].list_marker ||
+            v.paragraphs[line->paragraph].kind != LITRYN_TEXT_PARAGRAPH_TEXT ||
+            !free_source(&v, &v.paragraphs[line->paragraph], line->logical_start,
+                         s->state.source_length, &written))
+        {
+            continue;
+        }
+        if (first == SIZE_MAX || line->logical_start < d.lines[first].logical_start)
+        {
+            first = l;
+            first_at = written;
+        }
+        if (model.frames[frame].page != page)
+        {
+            continue;
+        }
+        const litryn_line_box *box = &d.line_boxes[l];
+        const litryn_layout_unit down = y < line->block_start ? line->block_start - y
+                                        : y > line->block_end ? y - line->block_end
+                                                              : 0;
+        const litryn_layout_unit across = x < box->left    ? box->left - x
+                                          : x > box->right ? x - box->right
+                                                           : 0;
+        if (best == SIZE_MAX || down < best_down || (down == best_down && across < best_across))
+        {
+            best = l;
+            at = written;
+            best_down = down;
+            best_across = across;
+        }
+    }
+    if (best == SIZE_MAX && first != SIZE_MAX)
+    {
+        best = first;
+        at = first_at;
+    }
+    if (best != SIZE_MAX)
+    {
+        /* Its column: the one of its frame holding the line's start (a wrap's stretch is not). */
+        const size_t frame = d.line_frames[best];
+        litryn_layout_unit left = d.line_boxes[best].left;
+        for (size_t k = 0; k < model.frames[frame].columns; ++k)
+        {
+            litryn_publishing_column_box column;
+            r = litryn_publishing_column_materialize(graph, frame, k, &column);
+            if (r != LITRYN_OK)
+            {
+                return r;
+            }
+            if (column.left <= d.line_boxes[best].left && d.line_boxes[best].left < column.right)
+            {
+                left = column.left;
+                break;
+            }
+        }
+        *out = (litryn_live_free_place){
+            .at = at, .x = grid_length(x - left), .y = grid_length(y - d.lines[best].block_start)};
+        return LITRYN_OK;
+    }
+    /* A text holding no line: inside its braces, at its first frame's first column there. */
+    const litryn_authored_origin text = model.stories[story].text;
+    if (text.source_entry || text.length < 2 || text.start > s->state.source_length - 2)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t f = 0; f < model.frame_count; ++f)
+    {
+        if (model.frames[f].page == page && model.frames[f].story == story &&
+            model.frames[f].columns)
+        {
+            litryn_publishing_column_box column;
+            r = litryn_publishing_column_materialize(graph, f, 0, &column);
+            if (r == LITRYN_OK)
+            {
+                *out = (litryn_live_free_place){.at = text.start + 1,
+                                                .x = grid_length(x - column.left),
+                                                .y = grid_length(y - column.top)};
+            }
+            return r;
+        }
+    }
+    return LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+litryn_result litryn_live_free_at(litryn_live_session *s, litryn_u64 revision, size_t story,
+                                  size_t figure, size_t *at, litryn_authored_handle *command)
+{
+    const litryn_native_scene *scene = s ? snapshot_scene(&s->good) : NULL;
+    if (!scene || !at || !command)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (s->good.info.revision != revision || s->state.revision != revision)
+    {
+        return LITRYN_ERROR_REVISION_MISMATCH;
+    }
+    const litryn_native_presentation *child = NULL;
+    litryn_result r = story_current(s, story);
+    r = r == LITRYN_OK ? litryn_native_scene_child(scene, story, &child) : r;
+    litryn_evaluated_snapshot v;
+    r = r == LITRYN_OK ? litryn_evaluated_get(litryn_render_frame_semantics(child->frame), &v) : r;
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    /* The story's free figure, and the object written for it: one on lines of its own is its
+     * paragraph's, one in a line of text the object at its logical byte. */
+    const litryn_native_figure *f = figure < child->figures.length
+                                        ? (const litryn_native_figure *)child->figures.data + figure
+                                        : NULL;
+    if (!f || !f->free)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_authored_handle owner = {0};
+    litryn_authored_origin origin = {0};
+    if (!f->in_text)
+    {
+        litryn_text_display_view display;
+        r = litryn_text_display_get(litryn_render_frame_display(child->frame), &display);
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+        const size_t paragraph =
+            f->line < display.line_count ? display.lines[f->line].paragraph : SIZE_MAX;
+        if (paragraph < v.paragraph_count && v.paragraphs[paragraph].object)
+        {
+            owner = v.paragraphs[paragraph].owner;
+            origin = v.paragraphs[paragraph].marker_origin;
+        }
+    }
+    size_t chunk = 0;
+    for (size_t i = 0; f->in_text && i < v.mapping_count; ++i)
+    {
+        const litryn_text_mapping m = litryn_text_mapping_at(&v.records, &chunk, i);
+        if (m.role == LITRYN_TEXT_ITEM_OBJECT && m.logical_start == f->logical)
+        {
+            owner = m.text;
+            origin = m.origin;
+            break;
+        }
+    }
+    /* Generated, or another file's, it is none of this source's. */
+    if (!litryn_authored_handle_is_valid(owner) || origin.source_entry ||
+        origin.start > s->state.source_length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *at = origin.start;
+    *command = owner;
+    return LITRYN_OK;
+}
+
 size_t litryn_live_resource_count(const litryn_live_session *s)
 {
 #if LITRYN_NATIVE_RASTER
@@ -1221,13 +1763,24 @@ void litryn_live_destroy(litryn_live_session *s)
     }
     drop_snapshot(&s->candidate);
     drop_snapshot(&s->good);
-    litryn_publishing_destroy(s->font_graph.result);
+    litryn_held_text_destroy(&s->report_names);
+    litryn_vector_destroy(&s->report_diagnostic);
+    litryn_held_text_destroy(&s->book_paths);
+    litryn_typesetting_harfbuzz_cache_destroy(s->shaping);
+    litryn_publishing_report_destroy(&s->font_graph);
+    faces_drop(s);
     for (size_t i = 0; i < s->font_set_count; ++i)
     {
         litryn_font_opentype_destroy(s->font_sets[i].fonts);
         if (s->font_sets[i].digests)
         {
-            litryn_deallocate(s->allocator, s->font_sets[i].digests, s->font_sets[i].count * 32, 1);
+            litryn_deallocate(s->allocator, s->font_sets[i].digests,
+                              s->font_sets[i].count * FACE_KEY, 1);
+        }
+        if (s->font_sets[i].release)
+        {
+            litryn_deallocate(s->allocator, s->font_sets[i].release,
+                              litryn_font_catalogue_family_count() + 1, 1);
         }
     }
     if (s->font_sets)
@@ -1248,15 +1801,34 @@ void litryn_live_destroy(litryn_live_session *s)
     {
         litryn_text_layout_reuse_destroy(slots[i].store);
         litryn_text_layout_reuse_destroy(slots[i].sizing);
+        litryn_deallocate(s->allocator, slots[i].id, slots[i].id_bytes, 1);
     }
     litryn_vector_destroy(&s->story_reuse);
 #endif
+    litryn_vector_destroy(&s->composed_reads);
+    litryn_vector_destroy(&s->composed_missing);
+    litryn_held_text_destroy(&s->composed_text);
+    litryn_vector_destroy(&s->composed_problems);
+    litryn_vector_destroy(&s->kept_style);
     if (s->flow_counts)
     {
         litryn_deallocate(s->allocator, s->flow_counts, s->flow_capacity * sizeof(unsigned),
                           _Alignof(unsigned));
     }
     litryn_native_page_marks_release(&s->flow_marks);
+    litryn_publication_pictures_release(&s->pictures);
+    if (s->flow_places)
+    {
+        litryn_deallocate(s->allocator, s->flow_places,
+                          s->flow_place_capacity * sizeof(litryn_publishing_text_place),
+                          _Alignof(litryn_publishing_text_place));
+    }
+    if (s->flow_wraps)
+    {
+        litryn_deallocate(s->allocator, s->flow_wraps,
+                          s->flow_wrap_capacity * sizeof(litryn_publishing_anchor_wrap),
+                          _Alignof(litryn_publishing_anchor_wrap));
+    }
     if (s->flow_grown)
     {
         litryn_deallocate(s->allocator, s->flow_grown, s->flow_grown_capacity * sizeof(int64_t),
@@ -1322,7 +1894,7 @@ const litryn_semantic_index *litryn_live_semantics(const litryn_live_session *s,
 
 void litryn_live_book_paths(const litryn_live_session *s, const char **book, const char **own)
 {
-    const bool within = s && s->book_main[0];
+    const bool within = s && s->book_main;
     *book = within ? s->book_main : NULL;
     *own = within ? s->book_own : NULL;
 }
@@ -1353,6 +1925,150 @@ static litryn_result association(const litryn_live_session *s, litryn_u64 epoch,
     return revision == s->state.revision ? LITRYN_OK : LITRYN_ERROR_REVISION_MISMATCH;
 }
 
+/* The problems a revision's own text holds: its syntax diagnostics and the issues its lowering
+ * located (a heading inside a formatting command, say). */
+static litryn_result source_problems(const litryn_syntax_tree *syntax,
+                                     const litryn_authored_result *authored, size_t *out)
+{
+    size_t count = litryn_syntax_tree_diagnostic_count(syntax);
+    const size_t nodes = litryn_authored_result_node_count(authored);
+    for (size_t i = 0; i < nodes; ++i)
+    {
+        litryn_authored_node_info info;
+        const litryn_result r =
+            litryn_authored_result_node(authored, (litryn_authored_handle){(litryn_u32)i}, &info);
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+        count += info.issue_count;
+    }
+    *out = count;
+    return LITRYN_OK;
+}
+
+/* The problems of `source` parsed on its own, detached from any session. */
+static litryn_result detached_problems(litryn_allocator allocator, const litryn_source *source,
+                                       size_t *out)
+{
+    litryn_token_stream *tokens = NULL;
+    litryn_syntax_tree *syntax = NULL;
+    litryn_authored_result *authored = NULL;
+    litryn_result r = litryn_token_stream_create(allocator, &tokens);
+    if (r == LITRYN_OK)
+    {
+        r = litryn_syntax_tree_create(allocator, &syntax);
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_token_stream_lex(tokens, source, litryn_source_revision(source));
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_syntax_tree_parse(syntax, source, tokens, litryn_source_revision(source));
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_authored_lower_full(allocator, source, syntax, (litryn_source_id){11103},
+                                       &authored);
+    }
+    if (r == LITRYN_OK)
+    {
+        r = source_problems(syntax, authored, out);
+    }
+    litryn_authored_result_destroy(authored);
+    litryn_syntax_tree_destroy(syntax);
+    litryn_token_stream_destroy(tokens);
+    return r;
+}
+
+/* A planned commitment never writes source that does not parse (AGENTS: complete staged
+ * transactions, failed ones unobservable): the bytes `edits` would make are lexed, parsed and
+ * lowered on their own, detached from the session, before anything commits, and `*out_parses` is
+ * false when they hold more problems than the current revision. Source typing is no plan and
+ * keeps whatever bytes it writes. */
+static litryn_result planned_source_parses(litryn_live_session *s, const litryn_source_edit *edits,
+                                           size_t count, bool *out_parses)
+{
+    *out_parses = !count;
+    if (!count)
+    {
+        return LITRYN_OK; /* No edit commits nothing: nothing to parse. */
+    }
+    s->limited = false;
+    size_t before = 0;
+    /* The main file's own lowering on both sides (a book's included files are not reparsed). */
+    litryn_result r = s->state.derived ? source_problems(s->syntax, s->authored, &before)
+                                       : detached_problems(s->allocator, s->source, &before);
+    size_t length = s->state.source_length;
+    for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
+    {
+        if (edits[i].delete_length > length ||
+            edits[i].insert_length > SIZE_MAX - (length - edits[i].delete_length))
+        {
+            r = LITRYN_ERROR_OVERFLOW;
+        }
+        else
+        {
+            length = length - edits[i].delete_length + edits[i].insert_length;
+        }
+    }
+    unsigned char *bytes = NULL;
+    if (r == LITRYN_OK && length)
+    {
+        r = litryn_allocate(s->allocator, length, 1, (void **)&bytes);
+    }
+    size_t from = 0;
+    size_t at = 0;
+    for (size_t i = 0; r == LITRYN_OK && i <= count; ++i)
+    {
+        const size_t to = i < count ? edits[i].start : s->state.source_length;
+        if (to < from || to > s->state.source_length || to - from > length - at)
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+            break;
+        }
+        if (to > from)
+        {
+            r = litryn_source_copy(s->source, s->state.revision, from, to - from, bytes + at);
+            at += to - from;
+        }
+        if (r == LITRYN_OK && i < count)
+        {
+            if (edits[i].insert_length > length - at)
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+                break;
+            }
+            if (edits[i].insert_length)
+            {
+                memcpy(bytes + at, edits[i].insert, edits[i].insert_length);
+            }
+            at += edits[i].insert_length;
+            from = to + edits[i].delete_length;
+        }
+    }
+    litryn_source *source = NULL;
+    if (r == LITRYN_OK)
+    {
+        r = litryn_source_create(s->allocator, bytes, length, &source);
+    }
+    if (bytes)
+    {
+        litryn_deallocate(s->allocator, bytes, length, 1);
+    }
+    size_t after = 0;
+    if (r == LITRYN_OK)
+    {
+        r = detached_problems(s->allocator, source, &after);
+    }
+    litryn_source_destroy(source);
+    *out_parses = r == LITRYN_OK && after <= before;
+    /* Its storage counts against the session's, as a measurement's does: at the quota the plan is
+     * refused as a limit, nothing committed. */
+    return s->limited ? LITRYN_ERROR_LIMIT : r;
+}
+
 litryn_result litryn_live_apply_structural(litryn_live_session *s, litryn_u64 epoch,
                                            litryn_u64 revision, const litryn_source_edit *edits,
                                            size_t count, litryn_live_update *out)
@@ -1368,16 +2084,39 @@ litryn_result litryn_live_apply_structural(litryn_live_session *s, litryn_u64 ep
         return r;
     }
     return hazard ? LITRYN_ERROR_INVALID_ARGUMENT
-                  : litryn_live_apply(s, epoch, revision, edits, count, out);
+                  : litryn_live_apply_planned(s, epoch, revision, edits, count, out);
 }
 
+litryn_result litryn_live_apply_planned(litryn_live_session *s, litryn_u64 epoch,
+                                        litryn_u64 revision, const litryn_source_edit *edits,
+                                        size_t count, litryn_live_update *out)
+{
+    litryn_result r = association(s, epoch, revision);
+    if (r == LITRYN_OK && (!out || (count && !edits)))
+    {
+        r = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    bool parses = false;
+    if (r == LITRYN_OK)
+    {
+        r = planned_source_parses(s, edits, count, &parses);
+    }
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    return parses ? litryn_live_apply(s, epoch, revision, edits, count, out)
+                  : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+/* A book transaction's other files, as many as it changes: one allocation of each file's
+ * change, its staged module and its digests before and after. */
 typedef struct staged_files
 {
-    litryn_live_file_change changes[LITRYN_LIBRARY_INCLUDE_FILES];
-    litryn_library_module *modules[LITRYN_LIBRARY_INCLUDE_FILES];
-    unsigned char before[LITRYN_LIBRARY_INCLUDE_FILES][32];
-    unsigned char after[LITRYN_LIBRARY_INCLUDE_FILES][32];
-    size_t count;
+    litryn_live_file_change *changes;
+    litryn_library_module **modules;
+    unsigned char (*digests)[2][32];
+    size_t count, capacity, bytes;
 } staged_files;
 
 static void staged_release(staged_files *f)
@@ -1388,14 +2127,48 @@ static void staged_release(staged_files *f)
     }
 }
 
+/* Room for `count` files, none staged; LITRYN_ERROR_OVERFLOW when they cannot be counted. */
+static litryn_result staged_open(litryn_live_session *s, size_t count, staged_files *out)
+{
+    *out = (staged_files){0};
+    const size_t each = sizeof(*out->changes) + sizeof(*out->modules) + sizeof(*out->digests);
+    if (!count || count > SIZE_MAX / each)
+    {
+        return count ? LITRYN_ERROR_OVERFLOW : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    unsigned char *block = NULL;
+    const litryn_result r = litryn_allocate(s->allocator, count * each,
+                                            _Alignof(litryn_live_file_change), (void **)&block);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    out->changes = (litryn_live_file_change *)(void *)block;
+    out->modules = (litryn_library_module **)(void *)(block + count * sizeof(*out->changes));
+    out->digests = (unsigned char (*)[2][32])(
+        void *)(block + count * (sizeof(*out->changes) + sizeof(*out->modules)));
+    out->capacity = count;
+    out->bytes = count * each;
+    return LITRYN_OK;
+}
+
+static void staged_close(litryn_live_session *s, staged_files *f)
+{
+    if (f->changes)
+    {
+        litryn_deallocate(s->allocator, f->changes, f->bytes, _Alignof(litryn_live_file_change));
+    }
+    *f = (staged_files){0};
+}
+
 /* Each other file's new module, made before commitment from its bank bytes and edits. */
 static litryn_result stage_files(litryn_live_session *s, const litryn_live_file_edit *files,
                                  size_t file_count, bool replay, staged_files *out)
 {
     out->count = 0;
-    if (file_count > LITRYN_LIBRARY_INCLUDE_FILES || (file_count && !files))
+    if (file_count > out->capacity || (file_count && !files))
     {
-        return LITRYN_ERROR_LIMIT;
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_result r = LITRYN_OK;
     for (size_t i = 0; r == LITRYN_OK && i < file_count; ++i)
@@ -1479,13 +2252,13 @@ static litryn_result stage_files(litryn_live_session *s, const litryn_live_file_
         {
             const size_t n = out->count++;
             out->modules[n] = staged;
-            memcpy(out->before[n], view.digest, sizeof(view.digest));
-            memcpy(out->after[n], litryn_library_module_view(staged).digest, 32);
+            memcpy(out->digests[n][0], view.digest, sizeof(view.digest));
+            memcpy(out->digests[n][1], litryn_library_module_view(staged).digest, 32);
             out->changes[n] = (litryn_live_file_change){
                 .path = f->path,
                 .source = view.source,
-                .before = out->before[n],
-                .after = out->after[n],
+                .before = out->digests[n][0],
+                .after = out->digests[n][1],
                 .edits = f->edits,
                 .count = f->count,
             };
@@ -1503,6 +2276,70 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
                            const litryn_source_edit *edits, size_t count,
                            const litryn_live_file_edit *files, size_t file_count, bool replay,
                            litryn_live_update *out);
+
+/* A book transaction never writes a file that does not parse, as a planned commitment never
+ * writes source that does not (planned_source_parses): each staged file's new bytes, lexed,
+ * parsed and lowered on their own, hold no more problems than its bytes now. */
+static litryn_result staged_files_parse(litryn_live_session *s, const staged_files *staged,
+                                        bool *out_parses)
+{
+    *out_parses = true;
+    s->limited = false;
+    litryn_result r = LITRYN_OK;
+    for (size_t i = 0; r == LITRYN_OK && *out_parses && i < staged->count; ++i)
+    {
+        size_t before = 0;
+        size_t after = 0;
+        r = detached_problems(s->allocator, staged->changes[i].source, &before);
+        r = r == LITRYN_OK
+                ? detached_problems(s->allocator,
+                                    litryn_library_module_view(staged->modules[i]).source, &after)
+                : r;
+        *out_parses = r == LITRYN_OK && after <= before;
+    }
+    return s->limited ? LITRYN_ERROR_LIMIT : r;
+}
+
+static bool is_blank(unsigned char byte)
+{
+    return byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n';
+}
+
+void litryn_live_restored_caret(litryn_live_session *s, litryn_u64 revision, size_t start,
+                                size_t end)
+{
+    /* The whitespace on either side of it, which a paragraph break leaves unshown: at most a
+     * window's, as a caret needs no more. */
+    size_t space[2] = {0, 0};
+    unsigned char window[64];
+    const size_t length = litryn_source_length(s->source);
+    const size_t before = start < sizeof(window) ? start : sizeof(window);
+    const size_t after = length - end < sizeof(window) ? length - end : sizeof(window);
+    if (litryn_source_copy(s->source, revision, start - before, before, window) == LITRYN_OK)
+    {
+        while (space[0] < before && is_blank(window[before - 1 - space[0]]))
+        {
+            ++space[0];
+        }
+    }
+    if (litryn_source_copy(s->source, revision, end, after, window) == LITRYN_OK)
+    {
+        while (space[1] < after && is_blank(window[space[1]]))
+        {
+            ++space[1];
+        }
+    }
+    s->post =
+        (litryn_authored_edit_post_selection){.source_id = {11103},
+                                              .revision = revision,
+                                              .start = start,
+                                              .length = end - start,
+                                              .start_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+                                              .end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+                                              .kind = LITRYN_AUTHORED_EDIT_POST_RESTORED,
+                                              .space_before = space[0],
+                                              .space_after = space[1]};
+}
 
 litryn_result litryn_live_apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
                                 const litryn_source_edit *edits, size_t count,
@@ -1526,12 +2363,61 @@ litryn_result litryn_live_apply_book(litryn_live_session *s, litryn_u64 epoch, l
     {
         r = litryn_source_comment_prefix_hazard(s->source, revision, edits, count, &hazard);
     }
+    /* The Source's new bytes parse as a planned commitment's must; an Undo or Redo restores bytes
+     * that were there, and is not reparsed. Each other file's are checked once staged (apply). */
+    bool parses = true;
+    if (r == LITRYN_OK && !replay && !hazard)
+    {
+        r = planned_source_parses(s, edits, count, &parses);
+    }
     if (r != LITRYN_OK)
     {
         return r;
     }
-    return hazard ? LITRYN_ERROR_INVALID_ARGUMENT
-                  : apply(s, epoch, revision, edits, count, files, file_count, replay, out);
+    return hazard || !parses
+               ? LITRYN_ERROR_INVALID_ARGUMENT
+               : apply(s, epoch, revision, edits, count, files, file_count, replay, out);
+}
+
+/* An edit the authored update made as one splice inside a story's text, one item for one, extends
+ * the statement it continues; any other edit ends it until the next publication states anew. */
+static void state_local_edit(litryn_document_local_edit *local, const litryn_text_transition *t,
+                             const litryn_authored_update_measurement *work)
+{
+    const bool one = work->body_spliced && work->full_lower_calls == 0 && work->body_count == 1 &&
+                     work->body_made == 1;
+    if (!local->stated || local->revision != t->old_revision || !one || !t->count ||
+        (local->edited &&
+         (local->root_child != work->body_story || local->item != work->body_first)))
+    {
+        local->stated = false;
+        return;
+    }
+    /* The bytes this transaction changed, in its old revision and its new. */
+    const litryn_text_change *first = &t->changes[0];
+    const litryn_text_change *last = &t->changes[t->count - 1];
+    const litryn_i64 difference = (litryn_i64)t->new_length - (litryn_i64)t->old_length;
+    const size_t old_end = last->old_start + last->old_length;
+    const size_t new_end = (size_t)((litryn_i64)old_end + difference);
+    if (!local->edited)
+    {
+        local->start = first->old_start;
+        local->end = new_end;
+    }
+    else
+    {
+        /* The bytes changed before, moved by this transaction, with its own. */
+        const size_t end = local->end >= old_end
+                               ? (size_t)((litryn_i64)local->end + difference)
+                               : (local->end > first->old_start ? new_end : local->end);
+        local->start = first->old_start < local->start ? first->old_start : local->start;
+        local->end = end > new_end ? end : new_end;
+    }
+    local->edited = true;
+    local->root_child = work->body_story;
+    local->item = work->body_first;
+    local->source += difference;
+    local->revision = t->new_revision;
 }
 
 static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
@@ -1611,17 +2497,28 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
             (litryn_text_change){edits[i].start, edits[i].delete_length, edits[i].insert_length};
     }
     /* A book transaction's other files are staged whole before anything commits. */
+    staged_files held = {0};
     staged_files *staged = NULL;
     if (file_count)
     {
-        r = litryn_allocate(s->allocator, sizeof(*staged), _Alignof(staged_files),
-                            (void **)&staged);
+        r = staged_open(s, file_count, &held);
         if (r == LITRYN_OK)
         {
+            staged = &held;
             r = stage_files(s, files, file_count, replay, staged);
+            bool parses = true;
+            if (r == LITRYN_OK && !replay)
+            {
+                r = staged_files_parse(s, staged, &parses);
+                r = r == LITRYN_OK && !parses ? LITRYN_ERROR_INVALID_ARGUMENT : r;
+                if (r != LITRYN_OK)
+                {
+                    staged_release(staged);
+                }
+            }
             if (r != LITRYN_OK)
             {
-                litryn_deallocate(s->allocator, staged, sizeof(*staged), _Alignof(staged_files));
+                staged_close(s, staged);
                 staged = NULL;
             }
         }
@@ -1631,6 +2528,8 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
             return s->limited ? LITRYN_ERROR_LIMIT : r;
         }
     }
+    /* Whether these edits keep the release fallback's held marks, read before they commit. */
+    const bool faces = faces_edit_kept(s, revision, edits, count);
     /* Application history/projection preparation joins this same commit point;
      * visual plans cannot bypass it. Reference hosts have no participant. */
     void *ticket = NULL;
@@ -1671,7 +2570,7 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
             s->flow_valid = false;
             s->flow_ready = false;
         }
-        litryn_deallocate(s->allocator, staged, sizeof(*staged), _Alignof(staged_files));
+        staged_close(s, staged);
     }
     if (r != LITRYN_OK)
     {
@@ -1706,6 +2605,22 @@ static litryn_result apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 
             }
             if (r == LITRYN_OK)
             {
+                state_local_edit(&s->local, &t, &work);
+                s->local.stated &= !file_count; /* Another file's text is no story's item. */
+                /* A splice inside one story's text that replaced and made no Lua body leaves every
+                 * Lua body's bytes as they were: the digest of the Lua reached holds. */
+                if (s->lua_known && s->lua_revision == t.old_revision && work.body_spliced &&
+                    !work.full_lower_calls && !work.storage.lua_bodies_replaced && !file_count &&
+                    !s->policy.native->paragraph_edits_full)
+                {
+                    s->lua_revision = t.new_revision;
+                }
+                /* So does it the fallback's marks when it changed no character a list lacks. */
+                if (faces && s->faces.revision == t.old_revision && work.body_spliced &&
+                    !work.full_lower_calls && !file_count)
+                {
+                    s->faces.revision = t.new_revision;
+                }
                 litryn_authored_sidecar_destroy(s->sidecar);
                 litryn_authored_result_destroy(s->authored);
                 s->authored = authored;
@@ -1825,6 +2740,17 @@ litryn_result litryn_live_image_apply(litryn_live_session *s, litryn_u64 epoch, 
             }
             r = litryn_publishing_resource_read(s->allocator, resource.encoded,
                                                 resource.encoded_bytes, &file);
+            /* A drawing's text is set in the document's declared faces: one they do not set
+             * would be refused at the image (3115), so it is refused here, nothing committed. */
+            litryn_publishing_view placing;
+            r = r == LITRYN_OK && resource.format == LITRYN_RASTER_SVG
+                    ? litryn_publishing_get(graph.result, &placing)
+                    : r;
+            r = r == LITRYN_OK && resource.format == LITRYN_RASTER_SVG &&
+                        !litryn_publishing_svg_text_set(placing.fonts, placing.font_count,
+                                                        resource.drawing)
+                    ? LITRYN_ERROR_INVALID_ARGUMENT
+                    : r;
             litryn_publishing_image_box box;
             r = r == LITRYN_OK ? litryn_publishing_image_materialize(&image, &file, &box) : r;
         }
@@ -1843,12 +2769,12 @@ litryn_result litryn_live_image_apply(litryn_live_session *s, litryn_u64 epoch, 
                                          revision, operation, &image, bytes, sizeof(bytes), &plan,
                                          compact_source);
     }
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
 #if LITRYN_NATIVE_RASTER
     /* A new resource's source names a project path, whose bytes must be there when it resolves.
      * Supplied before commit: a refused commit leaves one unreferenced file, never a dangling path.
      */
-    char located[LITRYN_PUBLISHING_PATH_BYTES];
+    char located[LITRYN_PUBLISHING_RESOURCE_PATH_SIZE];
     bool supplied = false;
     if (r == LITRYN_OK && length)
     {
@@ -1893,95 +2819,6 @@ litryn_result litryn_live_image_apply(litryn_live_session *s, litryn_u64 epoch, 
     return s->limited && r != LITRYN_OK ? LITRYN_ERROR_LIMIT : r;
 }
 
-typedef struct compare
-{
-    const unsigned char *bytes;
-    size_t length, old_length, offset, prefix, suffix;
-    bool different;
-} compare;
-
-static litryn_result compare_span(void *user, const unsigned char *bytes, size_t length)
-{
-    compare *c = user;
-    const size_t common = c->length < c->old_length ? c->length : c->old_length;
-    for (size_t i = 0; i < length; ++i)
-    {
-        const size_t at = c->offset + i;
-        if (!c->different)
-        {
-            if (at < common && bytes[i] == c->bytes[at])
-            {
-                ++c->prefix;
-            }
-            else
-            {
-                c->different = true;
-            }
-        }
-        if (at >= c->old_length - common)
-        {
-            const size_t j = c->length - common + (at - (c->old_length - common));
-            if (bytes[i] == c->bytes[j])
-            {
-                ++c->suffix;
-            }
-            else
-            {
-                c->suffix = 0;
-            }
-        }
-    }
-    c->offset += length;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_live_import(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
-                                 const void *bytes, size_t length, litryn_live_update *out)
-{
-    litryn_result r = association(s, epoch, revision);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    if (!out || (length && !bytes))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (length > s->policy.source_bytes ||
-        s->state.source_length > SIZE_MAX - s->state.source_compared)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    compare c = {.bytes = bytes, .length = length, .old_length = s->state.source_length};
-    r = litryn_source_visit(s->source, revision, 0, c.old_length, compare_span, &c);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    s->state.source_compared += c.offset;
-    if (c.prefix == length && length == c.old_length)
-    {
-        *out = (litryn_live_update){.revision = revision, .compared_bytes = c.offset};
-        return LITRYN_OK;
-    }
-    const size_t common = length < c.old_length ? length : c.old_length;
-    if (c.suffix > common - c.prefix)
-    {
-        c.suffix = common - c.prefix;
-    }
-    const litryn_source_edit edit = {c.prefix, c.old_length - c.prefix - c.suffix,
-                                     length ? (const unsigned char *)bytes + c.prefix : NULL,
-                                     length - c.prefix - c.suffix};
-    litryn_live_update result;
-    r = litryn_live_apply(s, epoch, revision, &edit, 1, &result);
-    if (r == LITRYN_OK)
-    {
-        result.compared_bytes = c.offset;
-        *out = result;
-    }
-    return r;
-}
-
 static void native_report_copy(litryn_live_session *s, litryn_live_report *report,
                                const litryn_native_report *native_report)
 {
@@ -2005,11 +2842,6 @@ static void native_report_copy(litryn_live_session *s, litryn_live_report *repor
     report->automatic_breaks = native_report->layout.automatic_breaks;
     report->unavailable_language_spans = native_report->layout.unavailable_language_spans;
     report->optimized = native_report->layout.optimized;
-    report->search_exhausted = native_report->layout.search_exhausted;
-    for (size_t i = 0; i < 4; ++i)
-    {
-        report->search_used[i] = native_report->layout.search_used[i];
-    }
     report->optimizer_states = native_report->layout.optimizer_states;
     report->optimizer_edges = native_report->layout.optimizer_edges;
     report->optimizer_certified = native_report->layout.optimizer_certified;
@@ -2059,6 +2891,12 @@ static void identities(litryn_live_session *s, litryn_paragraph_reuse *store)
     }
 }
 
+/* Whether a slot holds the stores of the story `id`. */
+static bool slot_is(const reuse_slot *slot, const char *id)
+{
+    return slot->id && !strcmp(slot->id, id);
+}
+
 static litryn_result story_stores(litryn_live_session *s, const litryn_publishing_view *graph,
                                   bool sizing, litryn_paragraph_reuse **out)
 {
@@ -2077,14 +2915,16 @@ static litryn_result story_stores(litryn_live_session *s, const litryn_publishin
         bool retained = false;
         for (size_t j = 0; j < graph->story_count && !retained; ++j)
         {
-            retained = !strcmp(slots[i].id, graph->stories[j].id);
+            retained = slot_is(&slots[i], graph->stories[j].id);
         }
         if (!retained || s->story_fonts != s->fonts || !s->policy.native->reuse_plans)
         {
             litryn_text_layout_reuse_destroy(slots[i].store);
             litryn_text_layout_reuse_destroy(slots[i].sizing);
             slots[i].store = slots[i].sizing = NULL;
-            slots[i].id[0] = 0;
+            litryn_deallocate(s->allocator, slots[i].id, slots[i].id_bytes, 1);
+            slots[i].id = NULL;
+            slots[i].id_bytes = 0;
         }
     }
     s->story_fonts = s->fonts;
@@ -2098,7 +2938,7 @@ static litryn_result story_stores(litryn_live_session *s, const litryn_publishin
         slots = s->story_reuse.data;
         for (size_t i = 0; i < s->story_reuse.length; ++i)
         {
-            if (slots[i].store && !strcmp(slots[i].id, graph->stories[j].id))
+            if (slots[i].store && slot_is(&slots[i], graph->stories[j].id))
             {
                 slot = i;
                 break;
@@ -2116,7 +2956,7 @@ static litryn_result story_stores(litryn_live_session *s, const litryn_publishin
             }
             if (slot == SIZE_MAX)
             {
-                const reuse_slot empty = {{0}, NULL, NULL};
+                const reuse_slot empty = {0};
                 const litryn_result grown = litryn_vector_append(&s->story_reuse, &empty, 1);
                 if (grown != LITRYN_OK)
                 {
@@ -2125,13 +2965,26 @@ static litryn_result story_stores(litryn_live_session *s, const litryn_publishin
                 slots = s->story_reuse.data;
                 slot = s->story_reuse.length - 1;
             }
-            litryn_result r = litryn_text_layout_reuse_create(s->allocator, &slots[slot].store);
+            const size_t bytes = strlen(graph->stories[j].id) + 1;
+            char *id = NULL;
+            litryn_result r = litryn_allocate(s->allocator, bytes, 1, (void **)&id);
+            if (r == LITRYN_OK)
+            {
+                r = litryn_text_layout_reuse_create(s->allocator, &slots[slot].store);
+                if (r != LITRYN_OK)
+                {
+                    litryn_deallocate(s->allocator, id, bytes, 1);
+                }
+            }
             if (r != LITRYN_OK)
             {
                 return r;
             }
             identities(s, slots[slot].store);
-            memcpy(slots[slot].id, graph->stories[j].id, LITRYN_PUBLISHING_ID_BYTES);
+            memcpy(id, graph->stories[j].id, bytes);
+            litryn_deallocate(s->allocator, slots[slot].id, slots[slot].id_bytes, 1);
+            slots[slot].id = id;
+            slots[slot].id_bytes = bytes;
         }
         if (sizing && !slots[slot].sizing)
         {
@@ -2151,7 +3004,7 @@ static litryn_result story_stores(litryn_live_session *s, const litryn_publishin
 }
 
 /* A document holding maths, or Lua that may generate it, composes with its faces and then the
- * host's maths face (LANGUAGE_12 §7): one provider per base, made once and kept as the declared
+ * host's maths face (LANGUAGE §7): one provider per base, made once and kept as the declared
  * sets are. */
 #define MATHS_TRY(x) \
     do \
@@ -2163,18 +3016,14 @@ static litryn_result story_stores(litryn_live_session *s, const litryn_publishin
         } \
     } while (0)
 
-static litryn_result maths_fonts(litryn_live_session *s, const litryn_publishing_view *graph,
-                                 litryn_font_opentype **chosen)
+/* Whether the document sets maths: written in it, or possibly generated by Lua. */
+static litryn_result holds_maths(const litryn_live_session *s, const litryn_publishing_view *graph,
+                                 bool *holds)
 {
-    const litryn_font_resource math = s->policy.native->math_font;
-    if (!math.length)
-    {
-        return LITRYN_OK;
-    }
     const litryn_authored_result *authored = document_authored(s);
-    bool holds = false;
+    *holds = false;
     const size_t count = litryn_authored_result_node_count(authored);
-    for (size_t i = 0; i < count && !holds; ++i)
+    for (size_t i = 0; i < count && !*holds; ++i)
     {
         litryn_authored_node_info info;
         const litryn_authored_handle h = {(litryn_u32)i};
@@ -2184,82 +3033,503 @@ static litryn_result maths_fonts(litryn_live_session *s, const litryn_publishing
         {
             MATHS_TRY(litryn_authored_result_construct(authored, h, &construct));
         }
-        holds = info.kind == LITRYN_AUTHORED_MATH || info.kind == LITRYN_AUTHORED_LUA ||
-                construct.core_form == LITRYN_AUTHORED_CORE_EQUATION;
+        *holds = info.kind == LITRYN_AUTHORED_MATH || info.kind == LITRYN_AUTHORED_LUA ||
+                 construct.core_form == LITRYN_AUTHORED_CORE_EQUATION;
         /* Lua may generate maths (`doc.math`, `doc.equation`): a \\command body holding it. */
-        for (size_t k = 0; !holds && k < info.origin_count; ++k)
+        for (size_t k = 0; !*holds && k < info.origin_count; ++k)
         {
             litryn_authored_origin origin;
             MATHS_TRY(litryn_authored_result_origin(authored, h, k, &origin));
-            holds = origin.role == LITRYN_AUTHORED_ORIGIN_LUA_BODY;
+            *holds = origin.role == LITRYN_AUTHORED_ORIGIN_LUA_BODY;
         }
     }
     /* A used library's Lua likewise (its setup or a command's body), as the CLI decides. */
-    for (size_t i = 0; i < graph->use_count && !holds; ++i)
+    for (size_t i = 0; i < graph->use_count && !*holds; ++i)
     {
         const litryn_library_view library = litryn_library_module_view(graph->uses[i].module);
-        holds = litryn_authored_handle_is_valid(library.setup) ||
-                litryn_command_manifest_has_lua(library.manifest);
+        *holds = litryn_authored_handle_is_valid(library.setup) ||
+                 litryn_command_manifest_has_lua(library.manifest);
     }
-    if (!holds)
+    return LITRYN_OK;
+}
+
+litryn_result litryn_live_release_uses(const litryn_live_session *s,
+                                       const litryn_publishing_view *graph, const char **names,
+                                       size_t cap, size_t *count, bool *maths,
+                                       litryn_live_fallback_use *fallback, size_t fallback_cap,
+                                       size_t *fallback_count)
+{
+    if (!s || !graph || !count || !maths || (cap && !names) || !fallback_count ||
+        (fallback_cap && !fallback))
     {
-        return LITRYN_OK;
+        return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    for (size_t i = 0; i < s->font_set_count; ++i)
+    const size_t families = litryn_font_catalogue_family_count();
+    bool *named = NULL;
+    litryn_font_catalogue_set *sets = NULL;
+    bool any = false;
+    *fallback_count = 0;
+    litryn_result r =
+        litryn_allocate(s->allocator, families * sizeof(bool), _Alignof(bool), (void **)&named);
+    r = r == LITRYN_OK ? litryn_allocate(s->allocator, families * sizeof(*sets),
+                                         _Alignof(litryn_font_catalogue_set), (void **)&sets)
+                       : r;
+    if (r == LITRYN_OK)
     {
-        if (s->font_sets[i].base == *chosen)
+        r = litryn_font_catalogue_named(s->allocator, document_authored(s), s->source, s->libraries,
+                                        graph->font_count ? graph : NULL, named, &any);
+    }
+    if (r == LITRYN_OK && s->release_base)
+    {
+        r = litryn_font_catalogue_fallback(s->allocator, document_authored(s), s->release_base,
+                                           s->policy.document.baseline.font_family,
+                                           s->policy.document.baseline.font_family_length,
+                                           s->source, s->libraries, named, sets, &any);
+    }
+    *count = 0;
+    for (size_t f = 0; r == LITRYN_OK && f < families; ++f)
+    {
+        if (named[f] && *count < cap)
         {
-            *chosen = s->font_sets[i].fonts;
-            return LITRYN_OK;
+            names[*count] = litryn_font_catalogue_family_at(f)->name;
+        }
+        *count += named[f];
+        if (s->release_base && sets[f].count && *fallback_count < fallback_cap)
+        {
+            litryn_live_fallback_use *use = &fallback[*fallback_count];
+            *use = (litryn_live_fallback_use){.family = litryn_font_catalogue_family_at(f)->name,
+                                              .characters = sets[f].count};
+            size_t n = 0;
+            for (size_t i = 0; i < sets[f].count && i < LITRYN_FONT_CATALOGUE_SAMPLE; ++i)
+            {
+                n += litryn_utf8_encode_scalar(sets[f].first[i], (unsigned char *)use->sample + n);
+            }
+        }
+        *fallback_count += s->release_base && sets[f].count;
+    }
+    if (named)
+    {
+        litryn_deallocate(s->allocator, named, families * sizeof(bool), _Alignof(bool));
+    }
+    if (sets)
+    {
+        litryn_deallocate(s->allocator, sets, families * sizeof(*sets),
+                          _Alignof(litryn_font_catalogue_set));
+    }
+    return r == LITRYN_OK ? holds_maths(s, graph, maths) : r;
+}
+
+static void faces_drop(litryn_live_session *s)
+{
+    const size_t families = litryn_font_catalogue_family_count();
+    litryn_vector_destroy(&s->faces.lists);
+    if (s->faces.named)
+    {
+        litryn_deallocate(s->allocator, s->faces.named, 2 * families * sizeof(bool),
+                          _Alignof(bool));
+    }
+    s->faces = (faces_held){0};
+}
+
+/* Whether bytes are whole UTF-8 holding no character the held lists lack (a control lacks none). */
+typedef struct faces_scan
+{
+    const litryn_live_session *s;
+    litryn_utf8_decoder decoder;
+    bool lacked;
+} faces_scan;
+
+static litryn_result faces_bytes(void *user, const unsigned char *bytes, size_t length)
+{
+    faces_scan *f = user;
+    for (size_t i = 0; i < length && !f->lacked; ++i)
+    {
+        if (bytes[i] < 0x80u && !f->decoder.need)
+        {
+            f->lacked =
+                litryn_font_catalogue_lacked(f->s->faces.base, &f->s->faces.lists, bytes[i]);
+            continue;
+        }
+        if (litryn_utf8_decode_byte(&f->decoder, bytes[i]))
+        {
+            f->lacked = litryn_font_catalogue_lacked(f->s->faces.base, &f->s->faces.lists,
+                                                     litryn_utf8_decoded_scalar(&f->decoder));
+        }
+        f->lacked = f->lacked || !f->decoder.valid;
+    }
+    return LITRYN_OK;
+}
+
+/* Whether edits of `revision` change no character the held lists lack: each removed range and
+ * each inserted text whole UTF-8 of characters every list holds, between an ASCII byte (or the
+ * start) and a byte that begins a character (or the end), so no character across an edge
+ * changes either. */
+static bool faces_edit_kept(const litryn_live_session *s, litryn_u64 revision,
+                            const litryn_source_edit *edits, size_t count)
+{
+    if (!s->faces.held || s->faces.revision != revision || s->policy.native->paragraph_edits_full)
+    {
+        return false;
+    }
+    const size_t length = litryn_source_length(s->source);
+    for (size_t i = 0; i < count; ++i)
+    {
+        const litryn_source_edit *e = &edits[i];
+        faces_scan f = {.s = s, .decoder = {.valid = true}};
+        unsigned char edge[2] = {0, 0};
+        if ((e->start &&
+             litryn_source_copy(s->source, revision, e->start - 1, 1, edge) != LITRYN_OK) ||
+            (e->start + e->delete_length < length &&
+             litryn_source_copy(s->source, revision, e->start + e->delete_length, 1, edge + 1) !=
+                 LITRYN_OK) ||
+            edge[0] >= 0x80u || (edge[1] >= 0x80u && edge[1] < 0xC0u) ||
+            (e->delete_length &&
+             litryn_source_visit(s->source, revision, e->start, e->delete_length, faces_bytes,
+                                 &f) != LITRYN_OK) ||
+            f.lacked || f.decoder.need)
+        {
+            return false;
+        }
+        f = (faces_scan){.s = s, .decoder = {.valid = true}};
+        (void)faces_bytes(&f, e->insert, e->insert_length);
+        if (f.lacked || f.decoder.need)
+        {
+            return false;
         }
     }
-    if (s->font_set_count == s->font_set_capacity)
+    return true;
+}
+
+/* The release fallback's families the text needs, marked in named[] after the families the
+ * document names: the held marks when the edits since the last scan were stated kept and its
+ * inputs are the same, else a scan, which is held. Under verify a held answer is scanned too and
+ * must equal it. */
+static litryn_result faces_fallback(litryn_live_session *s, const litryn_font_opentype *base,
+                                    bool *named, bool *any)
+{
+    const size_t families = litryn_font_catalogue_family_count();
+    litryn_vector lists = {0};
+    litryn_result r = litryn_font_catalogue_lists(
+        s->allocator, document_authored(s), s->policy.document.baseline.font_family,
+        s->policy.document.baseline.font_family_length, s->source, s->libraries, &lists);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    const litryn_u64 bank = s->libraries ? litryn_library_bank_generation(s->libraries) : 0;
+    const litryn_u64 revision = litryn_source_revision(s->source);
+    s->faces_kept = s->faces.held && s->faces.revision == revision && s->faces.base == base &&
+                    s->faces.bank == bank && s->faces.lists.length == lists.length &&
+                    !memcmp(s->faces.lists.data, lists.data, lists.length) &&
+                    !memcmp(s->faces.named, named, families * sizeof(bool)) &&
+                    !s->policy.native->paragraph_edits_full;
+    const bool verify = s->policy.native->publication_reuse == LITRYN_PUBLICATION_REUSE_VERIFY;
+    if (s->faces_kept)
+    {
+        memcpy(named, s->faces.marked, families * sizeof(bool));
+        *any = s->faces.any;
+        litryn_vector_destroy(&lists);
+        if (!verify)
+        {
+            return LITRYN_OK;
+        }
+        bool *scanned = NULL;
+        bool again = false;
+        r = litryn_allocate(s->allocator, families * sizeof(bool), _Alignof(bool),
+                            (void **)&scanned);
+        if (r == LITRYN_OK)
+        {
+            memcpy(scanned, s->faces.named, families * sizeof(bool));
+            r = litryn_font_catalogue_fallback_of(s->allocator, base, &s->faces.lists, s->source,
+                                                  s->libraries, scanned, NULL, &again);
+        }
+        /* The verify control: a held answer the scan does not give refuses the selection. */
+        if (r == LITRYN_OK && (again != *any || memcmp(scanned, named, families * sizeof(bool))))
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        if (scanned)
+        {
+            litryn_deallocate(s->allocator, scanned, families * sizeof(bool), _Alignof(bool));
+        }
+        return r;
+    }
+    faces_drop(s);
+    bool *held = NULL;
+    r = litryn_allocate(s->allocator, 2 * families * sizeof(bool), _Alignof(bool), (void **)&held);
+    if (r == LITRYN_OK)
+    {
+        memcpy(held, named, families * sizeof(bool));
+        r = litryn_font_catalogue_fallback_of(s->allocator, base, &lists, s->source, s->libraries,
+                                              named, NULL, any);
+    }
+    if (r != LITRYN_OK)
+    {
+        if (held)
+        {
+            litryn_deallocate(s->allocator, held, 2 * families * sizeof(bool), _Alignof(bool));
+        }
+        litryn_vector_destroy(&lists);
+        return r;
+    }
+    memcpy(held + families, named, families * sizeof(bool));
+    s->faces = (faces_held){.held = true,
+                            .revision = revision,
+                            .bank = bank,
+                            .base = base,
+                            .lists = lists,
+                            .named = held,
+                            .marked = held + families,
+                            .any = *any};
+    return LITRYN_OK;
+}
+
+/* The release's faces the document uses join `chosen`, after its faces, as the CLI adds them: each
+ * catalogue family it names whose faces are loaded, in catalogue order, then the maths face when
+ * it holds maths. */
+static litryn_result release_fonts(litryn_live_session *s, const litryn_publishing_view *graph,
+                                   litryn_font_opentype **chosen)
+{
+    const litryn_live_native_policy *native = s->policy.native;
+    const size_t families = litryn_font_catalogue_family_count();
+    unsigned char *key = NULL;
+    MATHS_TRY(litryn_allocate(s->allocator, families + 1, 1, (void **)&key));
+    memset(key, 0, families + 1);
+    bool any = false;
+    litryn_result r = LITRYN_OK;
+    if (native->catalogue)
+    {
+        bool *named = NULL;
+        r = litryn_allocate(s->allocator, families * sizeof(bool), _Alignof(bool), (void **)&named);
+        if (r == LITRYN_OK)
+        {
+            r = litryn_font_catalogue_named(s->allocator, document_authored(s), s->source,
+                                            s->libraries, graph->font_count ? graph : NULL, named,
+                                            &any);
+        }
+        bool fallback = false;
+        if (r == LITRYN_OK)
+        {
+            /* The release fallback's families the text needs after its lists. */
+            r = faces_fallback(s, *chosen, named, &fallback);
+            any = any || fallback;
+            s->release_base = *chosen;
+        }
+        for (size_t f = 0; r == LITRYN_OK && any && f < families; ++f)
+        {
+            const litryn_font_catalogue_family *family = litryn_font_catalogue_family_at(f);
+            bool complete = named[f];
+            for (size_t i = 0; complete && i < family->count; ++i)
+            {
+                complete = native->catalogue[family->first + i].length != 0;
+            }
+            if (named[f] && !complete && native->load_catalogue)
+            {
+                native->load_catalogue(native->load_catalogue_user, f);
+                complete = true;
+                for (size_t i = 0; complete && i < family->count; ++i)
+                {
+                    complete = native->catalogue[family->first + i].length != 0;
+                }
+            }
+            key[f] = complete;
+        }
+        if (named)
+        {
+            litryn_deallocate(s->allocator, named, families * sizeof(bool), _Alignof(bool));
+        }
+    }
+    bool holds = false;
+    if (r == LITRYN_OK && (native->math_font.length || native->load_math_font))
+    {
+        r = holds_maths(s, graph, &holds);
+    }
+    if (r == LITRYN_OK && holds && !native->math_font.length)
+    {
+        native->load_math_font(native->load_math_font_user);
+    }
+    key[families] = holds && native->math_font.length;
+    bool joins = key[families];
+    for (size_t f = 0; f < families && !joins; ++f)
+    {
+        joins = key[f];
+    }
+    for (size_t i = 0; r == LITRYN_OK && joins && i < s->font_set_count; ++i)
+    {
+        if (s->font_sets[i].base == *chosen && !memcmp(s->font_sets[i].release, key, families + 1))
+        {
+            *chosen = s->font_sets[i].fonts;
+            joins = false;
+        }
+    }
+    if (r == LITRYN_OK && joins && s->font_set_count == s->font_set_capacity)
     {
         const size_t at = s->font_set_count;
         const size_t grown = at ? at * 2 : 4;
         font_set *next = NULL;
-        MATHS_TRY(at > SIZE_MAX / 2 / sizeof(font_set)
-                      ? LITRYN_ERROR_OVERFLOW
-                      : litryn_allocate(s->allocator, grown * sizeof(font_set), _Alignof(font_set),
-                                        (void **)&next));
-        if (at)
+        r = at > SIZE_MAX / 2 / sizeof(font_set)
+                ? LITRYN_ERROR_OVERFLOW
+                : litryn_allocate(s->allocator, grown * sizeof(font_set), _Alignof(font_set),
+                                  (void **)&next);
+        if (r == LITRYN_OK)
         {
-            memcpy(next, s->font_sets, at * sizeof(font_set));
-            litryn_deallocate(s->allocator, s->font_sets, s->font_set_capacity * sizeof(font_set),
-                              _Alignof(font_set));
+            if (at)
+            {
+                memcpy(next, s->font_sets, at * sizeof(font_set));
+                litryn_deallocate(s->allocator, s->font_sets,
+                                  s->font_set_capacity * sizeof(font_set), _Alignof(font_set));
+            }
+            s->font_sets = next;
+            s->font_set_capacity = grown;
         }
-        s->font_sets = next;
-        s->font_set_capacity = grown;
     }
     litryn_font_opentype *with = NULL;
-    MATHS_TRY(litryn_font_opentype_with_math(s->allocator, ++s->font_identities + 1, *chosen, math,
-                                             &with));
-    s->font_sets[s->font_set_count++] = (font_set){.fonts = with, .base = *chosen};
-    *chosen = with;
-    return LITRYN_OK;
+    if (r == LITRYN_OK && joins)
+    {
+        bool *named = NULL;
+        r = litryn_allocate(s->allocator, families * sizeof(bool), _Alignof(bool), (void **)&named);
+        for (size_t f = 0; r == LITRYN_OK && f < families; ++f)
+        {
+            named[f] = key[f];
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_font_catalogue_provider(
+                s->allocator, ++s->font_identities + 1, *chosen, named, native->catalogue,
+                key[families] ? native->math_font : (litryn_font_resource){0}, &with);
+        }
+        if (named)
+        {
+            litryn_deallocate(s->allocator, named, families * sizeof(bool), _Alignof(bool));
+        }
+    }
+    if (r == LITRYN_OK && with)
+    {
+        s->font_sets[s->font_set_count++] =
+            (font_set){.fonts = with, .base = *chosen, .release = key};
+        *chosen = with;
+        return LITRYN_OK;
+    }
+    litryn_deallocate(s->allocator, key, families + 1, 1);
+    return r;
 }
 
 #undef MATHS_TRY
 
-/* Which faces this source composes with: what it declares, else the host's. Bytes are found by
- * digest, so two families of one file and a restored Undo reuse one provider. */
-static litryn_result fonts_select(litryn_live_session *s, litryn_live_report *report)
+static void face_key(const litryn_publishing_font *f, unsigned char key[FACE_KEY])
 {
-    /* Declared faces do not depend on occurrence counts, so the minimum graph serves. */
-    litryn_publishing_destroy(s->font_graph.result);
+    memcpy(key, f->digest, 32);
+    const litryn_u32 parts[4] = {f->weight, f->width, f->italic, f->index};
+    for (size_t i = 0; i < 4; ++i)
+    {
+        for (size_t b = 0; b < 4; ++b)
+        {
+            key[32 + i * 4 + b] = (unsigned char)(parts[i] >> (8 * b));
+        }
+    }
+}
+
+/* The last ready composition's occurrences, which the compile's speculation tries first. Cache-off
+ * stays the independent cold route. */
+static void expected_fields(const litryn_live_session *s, litryn_publication_compile_request *q)
+{
+    const bool ready = s->flow_ready && s->policy.native->reuse_plans;
+    q->expected_counts = ready ? s->flow_counts : NULL;
+    q->expected_count = ready ? s->flow_count : 0;
+    q->expected_after = ready ? s->flow_counts + s->flow_count : NULL;
+    q->expected_after_count = ready ? s->flow_after_count : 0;
+    q->expected_marks = ready ? s->flow_marks.marks : NULL;
+    q->expected_mark_count = ready ? s->flow_marks.count : 0;
+    q->expected_grown = ready ? s->flow_grown : NULL;
+    q->expected_grown_count = ready ? s->flow_grown_count : 0;
+    q->expected_places = s->flow_places;
+    q->expected_place_count = s->flow_place_count;
+    q->expected_placed = ready;
+    q->expected_wraps = s->flow_valid && s->flow_wrap_count && s->policy.native->reuse_plans;
+}
+
+/* The graph at the occurrences the compile's speculation tries first, for a complete
+ * publication whose last ready composition continued a flow, grew a frame or placed text, stood
+ * no object with a wrap and evaluated no calls: its composition then reads no other graph
+ * (litryn_publication_compile_request.counted). The control takes the minimum graph. */
+static litryn_result fonts_graph(litryn_live_session *s, bool complete, bool trusted,
+                                 litryn_publishing_report *out)
+{
+    litryn_publication_compile_request q = {0};
+    expected_fields(s, &q);
+    litryn_publishing_occurrences at;
+    litryn_publication_compile_expected(&q, &at);
+    s->font_counted = complete && q.expected_placed && !q.expected_wraps && !s->flow_calls &&
+                      (q.expected_count || q.expected_grown_count || q.expected_place_count) &&
+                      !s->policy.native->paragraph_edits_full;
+    if (s->font_counted)
+    {
+        const litryn_result r = litryn_preview_graph_composing(
+            s->allocator, s->source, (litryn_source_id){11103}, document_authored(s), &at,
+            s->libraries, trusted, NULL, out);
+        /* Counts that no longer fit the source refuse as invalid (a flow added or taken away):
+         * the minimum graph then stands, and says what refuses. */
+        if ((r != LITRYN_OK && r != LITRYN_ERROR_INVALID_ARGUMENT) ||
+            (r == LITRYN_OK && out->outcome == LITRYN_PUBLISHING_READY))
+        {
+            return r;
+        }
+        litryn_publishing_destroy(out->result);
+        *out = (litryn_publishing_report){0};
+        s->font_counted = false;
+    }
+    return litryn_preview_graph_composing(s->allocator, s->source, (litryn_source_id){11103},
+                                          document_authored(s), NULL, s->libraries, trusted, NULL,
+                                          out);
+}
+
+/* Under verify, the faces the minimum graph declares must be those the counted graph read. */
+static litryn_result fonts_counted_verify(litryn_live_session *s, bool trusted,
+                                          const litryn_publishing_view *counted)
+{
+    litryn_publishing_report minimum = {0};
+    litryn_result r = litryn_preview_graph_composing(
+        s->allocator, s->source, (litryn_source_id){11103}, document_authored(s), NULL,
+        s->libraries, trusted, NULL, &minimum);
+    litryn_publishing_view view = {0};
+    r = r == LITRYN_OK && minimum.outcome == LITRYN_PUBLISHING_READY
+            ? litryn_publishing_get(minimum.result, &view)
+            : (r == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : r);
+    r = r == LITRYN_OK && view.font_count != counted->font_count ? LITRYN_ERROR_INVALID_ARGUMENT
+                                                                 : r;
+    for (size_t k = 0; r == LITRYN_OK && k < counted->font_count; ++k)
+    {
+        unsigned char a[FACE_KEY], b[FACE_KEY];
+        face_key(&counted->fonts[k], a);
+        face_key(&view.fonts[k], b);
+        r = memcmp(a, b, FACE_KEY) ? LITRYN_ERROR_INVALID_ARGUMENT : LITRYN_OK;
+    }
+    litryn_publishing_destroy(minimum.result);
+    return r;
+}
+
+/* Which faces this source composes with: what it declares, else the host's. Bytes are found by
+ * digest, so two families of one file and a restored Undo reuse one provider. Declared faces do
+ * not depend on occurrence counts, so the graph a complete publication composes with serves
+ * (fonts_graph). */
+static litryn_result fonts_select(litryn_live_session *s, bool complete, litryn_live_report *report)
+{
+    s->faces_kept = false;
+    litryn_publishing_report_destroy(&s->font_graph);
     s->font_graph = (litryn_publishing_report){0};
     litryn_publishing_report graph = {0};
     bool trusted = false;
     litryn_result r = lua_reached_trusted(s, &trusted);
-    r = r == LITRYN_OK
-            ? litryn_preview_graph_composing(s->allocator, s->source, (litryn_source_id){11103},
-                                             document_authored(s), NULL, s->libraries, trusted,
-                                             &graph)
-            : r;
+    r = r == LITRYN_OK ? fonts_graph(s, complete, trusted, &graph) : r;
     litryn_publishing_view view = {0};
     if (r == LITRYN_OK && graph.result)
     {
         r = litryn_publishing_get(graph.result, &view);
+    }
+    if (r == LITRYN_OK && graph.outcome == LITRYN_PUBLISHING_READY && s->font_counted &&
+        s->policy.native->publication_reuse == LITRYN_PUBLICATION_REUSE_VERIFY)
+    {
+        r = fonts_counted_verify(s, trusted, &view);
     }
     if (r == LITRYN_OK && graph.outcome == LITRYN_PUBLISHING_READY)
     {
@@ -2272,7 +3542,9 @@ static litryn_result fonts_select(litryn_live_session *s, litryn_live_report *re
                 bool same = !s->font_sets[i].base && s->font_sets[i].count == view.font_count;
                 for (size_t k = 0; same && k < view.font_count; ++k)
                 {
-                    same = !memcmp(s->font_sets[i].digests + k * 32, view.fonts[k].digest, 32);
+                    unsigned char key[FACE_KEY];
+                    face_key(&view.fonts[k], key);
+                    same = !memcmp(s->font_sets[i].digests + k * FACE_KEY, key, FACE_KEY);
                 }
                 chosen = same ? s->font_sets[i].fonts : NULL;
             }
@@ -2282,9 +3554,10 @@ static litryn_result fonts_select(litryn_live_session *s, litryn_live_report *re
                 const size_t at = s->font_set_count;
                 /* Room for one more set and its digests, before its provider exists. */
                 unsigned char *digests = NULL;
-                r = view.font_count > SIZE_MAX / 32
+                r = view.font_count > SIZE_MAX / FACE_KEY
                         ? LITRYN_ERROR_OVERFLOW
-                        : litryn_allocate(s->allocator, view.font_count * 32, 1, (void **)&digests);
+                        : litryn_allocate(s->allocator, view.font_count * FACE_KEY, 1,
+                                          (void **)&digests);
                 if (r == LITRYN_OK && at == s->font_set_capacity)
                 {
                     const size_t grown = at ? at * 2 : 4;
@@ -2306,15 +3579,22 @@ static litryn_result fonts_select(litryn_live_session *s, litryn_live_report *re
                         s->font_set_capacity = grown;
                     }
                 }
+                litryn_font_opentype_reason reason = LITRYN_FONT_OPENTYPE_USABLE;
                 if (r == LITRYN_OK)
                 {
-                    r = litryn_publication_declared_fonts(s->allocator, ++s->font_identities + 1,
-                                                          &view, s->libraries, &failed, &chosen);
+                    /* A face whose file cannot be used is set in the host's default family's
+                     * (LANGUAGE "Problems and their stand-ins"). */
+                    r = litryn_publication_declared_fonts(
+                        s->allocator, ++s->font_identities + 1, &view, s->libraries,
+                        s->policy.native->fonts, &failed, &reason, &chosen);
                 }
                 if (r == LITRYN_ERROR_INVALID_ARGUMENT && failed < view.font_count)
                 {
                     locate_at(s, report, view.fonts[failed].declaration);
-                    report->publishing_hint = LITRYN_PUBLISHING_HINT_FONT_REFUSED;
+                    report->publishing_hint =
+                        reason == LITRYN_FONT_OPENTYPE_COLOUR ? LITRYN_PUBLISHING_HINT_FONT_COLOUR
+                        : reason == LITRYN_FONT_OPENTYPE_AXIS ? LITRYN_PUBLISHING_HINT_FONT_AXIS
+                                                              : LITRYN_PUBLISHING_HINT_FONT_REFUSED;
                 }
                 if (r == LITRYN_OK)
                 {
@@ -2322,19 +3602,19 @@ static litryn_result fonts_select(litryn_live_session *s, litryn_live_report *re
                         (font_set){.fonts = chosen, .digests = digests, .count = view.font_count};
                     for (size_t k = 0; k < view.font_count; ++k)
                     {
-                        memcpy(digests + k * 32, view.fonts[k].digest, 32);
+                        face_key(&view.fonts[k], digests + k * FACE_KEY);
                     }
                     ++s->font_set_count;
                 }
                 else if (digests)
                 {
-                    litryn_deallocate(s->allocator, digests, view.font_count * 32, 1);
+                    litryn_deallocate(s->allocator, digests, view.font_count * FACE_KEY, 1);
                 }
             }
         }
         if (r == LITRYN_OK && chosen)
         {
-            r = maths_fonts(s, &view, &chosen);
+            r = release_fonts(s, &view, &chosen);
         }
         if (r == LITRYN_OK)
         {
@@ -2347,9 +3627,20 @@ static litryn_result fonts_select(litryn_live_session *s, litryn_live_report *re
     }
     else
     {
-        litryn_publishing_destroy(graph.result);
+        litryn_publishing_report_destroy(&graph);
     }
     return r;
+}
+
+/* The session's shaping cache, made at its first composition. NULL where it could not be made:
+ * each layout then makes its own, and answers are the same. */
+static litryn_typesetting_harfbuzz_cache *session_shaping(litryn_live_session *s)
+{
+    if (!s->shaping)
+    {
+        (void)litryn_typesetting_harfbuzz_cache_create(s->allocator, &s->shaping);
+    }
+    return s->shaping;
 }
 
 static litryn_result session_stores(void *user, const litryn_publishing_view *graph, bool sizing,
@@ -2366,9 +3657,170 @@ static void graph_geometry_diagnostic(litryn_live_report *report)
         "this declaration takes an absolute Length such as 6in or a whole number, in "
         "range: a Ratio or Relative needs a containing measure and em a font size, and "
         "neither exists here";
-    const size_t length = sizeof(message) - 1;
-    memcpy(report->document.diagnostic, message, length);
+    report->document.diagnostic = (const unsigned char *)message;
+    report->document.runtime.diagnostic_length = sizeof(message) - 1;
+}
+
+/* An evaluation's report as the live report's, its diagnostic held by the session past the
+ * publication that found it, whole, until the session prepares again. Without room for it, the
+ * report keeps no diagnostic, and the preparation fails as the allocation does. */
+static litryn_result report_document(litryn_live_session *s, litryn_live_report *report,
+                                     const litryn_document_report *from)
+{
+    report->document = *from;
+    report->document.text = (litryn_held_text){0};
+    report->document.diagnostic = NULL;
+    report->document.runtime.diagnostic_length = 0;
+    s->report_diagnostic.length = 0;
+    const size_t length = from->runtime.diagnostic_length;
+    litryn_result r =
+        length ? litryn_vector_append(&s->report_diagnostic, from->diagnostic, length) : LITRYN_OK;
+    r = r == LITRYN_OK && length ? litryn_vector_append(&s->report_diagnostic, "", 1) : r;
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    report->document.diagnostic = length ? s->report_diagnostic.data : NULL;
     report->document.runtime.diagnostic_length = length;
+    return LITRYN_OK;
+}
+
+/* Records the files `graph` reads, composed from `revision`; on failure none is recorded. */
+/* Adds each call to no command the publication stood in that the semantic index does not list
+ * (one in an artwork's text, which no story's index reaches), as litryn compile names it. */
+static void unindexed_unknown(litryn_live_report *report,
+                              const litryn_native_publication_report *produced,
+                              const litryn_semantic_index *semantics)
+{
+    const size_t met =
+        produced->unknown_count < sizeof(produced->unknown) / sizeof(produced->unknown[0])
+            ? produced->unknown_count
+            : sizeof(produced->unknown) / sizeof(produced->unknown[0]);
+    const size_t room = sizeof(report->semantic_issues) / sizeof(report->semantic_issues[0]);
+    const litryn_semantic_issue *listed = semantics->issues.data;
+    for (size_t i = 0; i < met && report->semantic_issue_count < room; ++i)
+    {
+        const litryn_semantic_issue *issue = &produced->unknown[i];
+        bool indexed = false;
+        for (size_t k = 0; k < semantics->issues.length && !indexed; ++k)
+        {
+            indexed = listed[k].kind == issue->kind &&
+                      listed[k].origin.source_entry == issue->origin.source_entry &&
+                      listed[k].origin.start == issue->origin.start;
+        }
+        if (!indexed)
+        {
+            report->semantic_issues[report->semantic_issue_count++] = *issue;
+        }
+    }
+}
+
+static void composed_reads(litryn_live_session *s, const litryn_publishing *graph,
+                           litryn_u64 revision)
+{
+    litryn_publishing_view view;
+    litryn_result r = litryn_publishing_get(graph, &view);
+    if (r == LITRYN_OK && !s->composed_reads.element_size)
+    {
+        r = litryn_vector_init(&s->composed_reads, s->allocator, sizeof(const char *),
+                               _Alignof(const char *));
+    }
+    if (r == LITRYN_OK)
+    {
+        litryn_vector_clear(&s->composed_reads);
+    }
+    for (size_t i = 0; r == LITRYN_OK && i < view.resource_count; ++i)
+    {
+        const char *path = NULL;
+        r = litryn_held_text_copy(&s->composed_text, view.resources[i].path, &path);
+        r = r == LITRYN_OK ? litryn_vector_append(&s->composed_reads, &path, 1) : r;
+    }
+    s->composed_reads_revision = r == LITRYN_OK ? revision : 0;
+    if (r == LITRYN_OK && view.missing_count)
+    {
+        for (size_t i = 0; r == LITRYN_OK && i < view.missing_count; ++i)
+        {
+            litryn_publishing_dependency held;
+            r = litryn_publishing_dependency_hold(&s->composed_text, view.missing + i, &held);
+            r = r == LITRYN_OK ? litryn_vector_append(&s->composed_missing, &held, 1) : r;
+        }
+        s->composed_missing_revision = r == LITRYN_OK ? revision : 0;
+        s->composed_missing_generation = litryn_library_bank_generation(s->libraries);
+    }
+    if (r == LITRYN_OK && !s->composed_problems.element_size)
+    {
+        r = litryn_vector_init(&s->composed_problems, s->allocator,
+                               sizeof(litryn_publishing_problem),
+                               _Alignof(litryn_publishing_problem));
+    }
+    if (r == LITRYN_OK)
+    {
+        litryn_vector_clear(&s->composed_problems);
+        r = litryn_vector_append(&s->composed_problems, view.problems, view.problem_count);
+        s->composed_graph_problems = view.problem_count;
+    }
+    s->composed_problems_revision = r == LITRYN_OK ? revision : 0;
+}
+
+/* The page each composed problem is marked on (LANGUAGE "Problems and their stand-ins"), as
+ * `graph` orders its pages: a left-out object's declared page, a paragraph's frame's page. A mark
+ * whose page is not there is no mark. */
+static void composed_marks(litryn_live_session *s, const litryn_publishing *graph)
+{
+    litryn_publishing_view view;
+    if (litryn_publishing_get(graph, &view) != LITRYN_OK)
+    {
+        view = (litryn_publishing_view){0};
+    }
+    litryn_publishing_problem *problems = s->composed_problems.data;
+    for (size_t i = 0; i < s->composed_problems.length; ++i)
+    {
+        litryn_publishing_problem *p = &problems[i];
+        size_t page = SIZE_MAX;
+        if (p->marked && p->mark_frame != SIZE_MAX)
+        {
+            page = p->mark_frame < view.frame_count ? view.frames[p->mark_frame].page : SIZE_MAX;
+        }
+        for (size_t k = 0; p->marked && p->mark_frame == SIZE_MAX && k < view.page_count; ++k)
+        {
+            if (view.pages[k].owner == p->mark_owner && view.pages[k].sequence == SIZE_MAX)
+            {
+                page = k;
+                break;
+            }
+        }
+        p->mark_page = page;
+        p->marked = p->marked && page < view.page_count;
+    }
+}
+
+const litryn_semantic_issue *litryn_live_composed_issues(const litryn_live_session *s,
+                                                         size_t *count)
+{
+    const bool current =
+        s && s->composed_issues_revision && s->composed_issues_revision == s->state.revision;
+    *count = current ? s->composed_issue_count : 0;
+    return current ? s->composed_issues : NULL;
+}
+
+size_t litryn_live_composed_problem_count(const litryn_live_session *s)
+{
+    return s && s->composed_problems_revision && s->composed_problems_revision == s->state.revision
+               ? s->composed_problems.length
+               : 0;
+}
+
+size_t litryn_live_graph_problem_count(const litryn_live_session *s)
+{
+    return litryn_live_composed_problem_count(s) ? s->composed_graph_problems : 0;
+}
+
+const litryn_publishing_problem *litryn_live_composed_problem(const litryn_live_session *s,
+                                                              size_t index)
+{
+    return index < litryn_live_composed_problem_count(s)
+               ? (const litryn_publishing_problem *)s->composed_problems.data + index
+               : NULL;
 }
 
 static litryn_result prepare_complete(litryn_live_session *s, litryn_document_request request,
@@ -2401,11 +3853,27 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             return created;
         }
     }
-    const litryn_publication_compile_request q = {
+    /* The edit's end and the caret's ends, whose pages are exact as the viewport's are
+     * (PUBLISHING "Pending pages"). */
+    size_t sources[3];
+    size_t source_count = 0;
+    if (s->local.stated && s->local.edited && s->local.revision == request.revision)
+    {
+        sources[source_count++] = s->local.end;
+    }
+    if (s->post.revision == request.revision &&
+        s->post.source_id.value == request.document.source_id.value)
+    {
+        sources[source_count++] = s->post.start;
+        sources[source_count++] = s->post.start + s->post.length;
+    }
+    litryn_publication_compile_request q = {
         .document = request,
         .syntax = s->syntax,
         .publication = report->publication,
         .fonts = s->fonts,
+        .shaping = session_shaping(s),
+        .hyphenation = s->policy.native->hyphenation,
         .projection = s->policy.projection,
         .storage_bytes = s->policy.storage_bytes,
 #if LITRYN_NATIVE_RASTER
@@ -2416,35 +3884,65 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .stories = s->stories,
         .effects = s->effects,
         .pages = (litryn_publication_reuse)s->policy.native->publication_reuse,
+        .exact_pages = s->policy.native->exact_pages,
+        .exact_sources = source_count ? sources : NULL,
+        .exact_source_count = source_count,
+        .painted_pages = litryn_publication_retention_painted(
+            s->retention,
+            litryn_font_resources_namespace(litryn_font_opentype_resources(s->fonts))),
+        .paragraph_edits_full = s->policy.native->paragraph_edits_full,
         .authored_lineage = s->authored_lineage,
+        .local = s->local.stated && s->local.revision == request.revision
+                     ? s->local
+                     : (litryn_document_local_edit){0},
+        .faces_kept = s->faces_kept,
         .queries_elsewhere = s->policy.native->queries_elsewhere,
+        .inspection_part_regions = s->policy.native->capture_limits
+                                       ? s->policy.native->capture_limits->inspection.part_regions
+                                       : 0,
         .libraries = s->libraries,
-        /* Cache-off stays the independent cold route. */
-        .expected_counts = s->flow_ready && s->policy.native->reuse_plans ? s->flow_counts : NULL,
-        .expected_count = s->flow_ready && s->policy.native->reuse_plans ? s->flow_count : 0,
-        .expected_after =
-            s->flow_ready && s->policy.native->reuse_plans ? s->flow_counts + s->flow_count : NULL,
-        .expected_after_count =
-            s->flow_ready && s->policy.native->reuse_plans ? s->flow_after_count : 0,
-        .expected_marks =
-            s->flow_ready && s->policy.native->reuse_plans ? s->flow_marks.marks : NULL,
-        .expected_mark_count =
-            s->flow_ready && s->policy.native->reuse_plans ? s->flow_marks.count : 0,
-        .expected_grown = s->flow_ready && s->policy.native->reuse_plans ? s->flow_grown : NULL,
-        .expected_grown_count =
-            s->flow_ready && s->policy.native->reuse_plans ? s->flow_grown_count : 0,
-        .minimum = s->font_graph.result && s->policy.native->reuse_plans ? &s->font_graph : NULL};
+        .minimum = s->font_graph.result && s->policy.native->reuse_plans && !s->font_counted
+                       ? &s->font_graph
+                       : NULL,
+        .counted = s->font_graph.result && s->font_counted ? &s->font_graph : NULL};
+    expected_fields(s, &q);
     litryn_publication_compiled compiled = {0};
     litryn_publication_compile_report c = {0};
     litryn_result r = litryn_publication_compile(s->allocator, &q, &compiled, &c);
+    /* Every story it evaluated is of this revision: the next edits are stated from it. */
+    s->local = (litryn_document_local_edit){
+        .stated = true, .since = request.revision, .revision = request.revision};
     report->page_passes = c.page_passes;
-    litryn_publishing_destroy(s->font_graph.result);
+    report->wrap_passes = c.wrap_passes;
+    litryn_publishing_report_destroy(&s->font_graph);
     s->font_graph = (litryn_publishing_report){0};
+    s->composed_missing_revision = 0;
+    s->composed_reads_revision = 0;
+    litryn_held_text_destroy(&s->composed_text);
+    if (!s->composed_missing.element_size)
+    {
+        /* Allocates nothing: it cannot fail for a valid allocator. */
+        (void)litryn_vector_init(&s->composed_missing, s->allocator,
+                                 sizeof(litryn_publishing_dependency),
+                                 _Alignof(litryn_publishing_dependency));
+    }
+    litryn_vector_clear(&s->composed_missing);
+    litryn_publishing_dependency missed;
+    if (c.stage == LITRYN_PUBLICATION_COMPILE_GRAPH && c.graph == LITRYN_PUBLISHING_DEPENDENCY &&
+        c.dependency.asset &&
+        litryn_publishing_dependency_hold(&s->composed_text, &c.dependency, &missed) == LITRYN_OK &&
+        litryn_vector_append(&s->composed_missing, &missed, 1) == LITRYN_OK)
+    {
+        s->composed_missing_revision = request.revision;
+        s->composed_missing_generation =
+            s->libraries ? litryn_library_bank_generation(s->libraries) : 0;
+    }
     if (c.stage == LITRYN_PUBLICATION_COMPILE_GRAPH)
     {
         if (c.graph != LITRYN_PUBLISHING_READY)
         {
             locate_at(s, report, c.origin);
+            locate_own_library(s, report, &c.dependency);
             if (c.graph == LITRYN_PUBLISHING_GEOMETRY)
             {
                 graph_geometry_diagnostic(report);
@@ -2454,6 +3952,29 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         litryn_publication_compile_report_release(&c);
         return r;
     }
+    s->composed_reads_revision = 0;
+    s->composed_problems_revision = 0;
+    s->composed_issues_revision = 0;
+    if (compiled.graph)
+    {
+        composed_reads(s, compiled.graph, request.revision);
+    }
+    /* With what composition stood in: a paragraph set without lanes or a span it cannot take. */
+    if (s->composed_problems_revision == request.revision &&
+        litryn_native_publication_stand_ins(compiled.publication, &s->composed_problems) !=
+            LITRYN_OK)
+    {
+        s->composed_problems_revision = 0;
+    }
+    if (s->composed_problems_revision == request.revision)
+    {
+        composed_marks(s, compiled.graph);
+    }
+    /* Its pictures, taken from the report: this revision's graphs draw them from now on. */
+    litryn_publication_pictures_release(&s->pictures);
+    s->pictures = c.pictures;
+    c.pictures = (litryn_publication_pictures){0};
+    s->pictures_revision = compiled.graph && s->pictures.count ? request.revision : 0;
     if (compiled.graph)
     {
         const litryn_semantic_index *semantics = litryn_publication_semantics(&compiled);
@@ -2496,31 +4017,110 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
                     }
                 }
             }
+            /* Runs not hyphenated for want of patterns, each where it stands: none in the
+             * release, or none to be had until the host retries. */
+            const litryn_text_layout_report *laid = &c.produced.total.layout;
+            for (size_t i = 0; i < laid->unpatterned_origin_count && report->warning_count < 16;
+                 ++i)
+            {
+                if (laid->unpatterned_origins[i].length)
+                {
+                    report->warnings[report->warning_count++] =
+                        (litryn_publishing_warning){.kind = LITRYN_PUBLISHING_WARNING_NO_PATTERNS,
+                                                    .origin = laid->unpatterned_origins[i]};
+                }
+            }
+            for (size_t i = 0; i < laid->unloaded_origin_count && report->warning_count < 16; ++i)
+            {
+                if (laid->unloaded_origins[i].length)
+                {
+                    report->warnings[report->warning_count++] = (litryn_publishing_warning){
+                        .kind = LITRYN_PUBLISHING_WARNING_PATTERNS_UNAVAILABLE,
+                        .origin = laid->unloaded_origins[i]};
+                }
+            }
+            /* Text whose script's word list could not be had, at its script's first run. */
+            for (size_t i = 0; i < laid->undivided_origin_count && report->warning_count < 16; ++i)
+            {
+                if (laid->undivided_origins[i].length)
+                {
+                    report->warnings[report->warning_count++] =
+                        (litryn_publishing_warning){.kind = LITRYN_PUBLISHING_WARNING_UNDIVIDED,
+                                                    .origin = laid->undivided_origins[i]};
+                }
+            }
+            /* Han text set in the default region's face, at each run. */
+            for (size_t i = 0; i < laid->regional_origin_count && report->warning_count < 16; ++i)
+            {
+                if (laid->regional_origins[i].length)
+                {
+                    report->warnings[report->warning_count++] = (litryn_publishing_warning){
+                        .kind = LITRYN_PUBLISHING_WARNING_REGION_DEFAULT,
+                        .origin = laid->regional_origins[i]};
+                }
+            }
+            /* Paragraphs set with lines beyond their tolerance, at each first such line. */
+            for (size_t i = 0; i < laid->tolerance_origin_count && report->warning_count < 16; ++i)
+            {
+                if (laid->tolerance_origins[i].length)
+                {
+                    report->warnings[report->warning_count++] =
+                        (litryn_publishing_warning){.kind = LITRYN_PUBLISHING_WARNING_TOLERANCE,
+                                                    .origin = laid->tolerance_origins[i]};
+                }
+            }
+        }
+        /* Objects in text whose wraps did not settle: the last composition is shown. */
+        if (c.wraps_unsettled && c.unsettled.length && report->warning_count < 16)
+        {
+            report->warnings[report->warning_count++] = (litryn_publishing_warning){
+                .kind = LITRYN_PUBLISHING_WARNING_WRAP_UNSETTLED, .origin = c.unsettled};
         }
         for (size_t i = 0; i < report->semantic_issue_count; ++i)
         {
             report->semantic_issues[i] = issues[i];
         }
+        unindexed_unknown(report, &c.produced, semantics);
+        /* A page number read of a page that has none, found once references settled. */
+        const size_t room = sizeof(report->semantic_issues) / sizeof(report->semantic_issues[0]);
+        for (size_t i = 0;
+             i < c.unlabelled_count && i < sizeof(c.unlabelled) / sizeof(c.unlabelled[0]) &&
+             report->semantic_issue_count < room;
+             ++i)
+        {
+            report->semantic_issues[report->semantic_issue_count++] = c.unlabelled[i];
+        }
+        /* Each issue's label held again in the session, which the graph and publication that
+         * found them do not outlive: until its next composition. */
+        litryn_held_text_destroy(&s->report_names);
+        for (size_t i = 0; r == LITRYN_OK && i < report->semantic_issue_count; ++i)
+        {
+            litryn_semantic_issue *issue = &report->semantic_issues[i];
+            r = litryn_held_text_copy(&s->report_names, issue->label, &issue->label);
+        }
+        /* Listed only when every label is held: a failed copy leaves the rest pointing into
+         * what this composition frees. */
+        memcpy(s->composed_issues, report->semantic_issues, sizeof(s->composed_issues));
+        s->composed_issue_count = r == LITRYN_OK ? report->semantic_issue_count : 0;
+        s->composed_issues_revision = r == LITRYN_OK ? request.revision : 0;
     }
     /* Reset per prepare: a removed \\paginate must not leave an earlier outcome behind. */
     s->flow_outcome = c.continuing ? c.flow.outcome : LITRYN_NATIVE_FLOW_READY;
     s->flow_failed = c.continuing ? c.flow.failed : SIZE_MAX;
-    if (c.continuing)
+    /* Sized also when only the places of an artwork's text in text, or of objects in text with a
+     * wrap, were settled. */
+    if (c.continuing || c.sized)
     {
         const litryn_native_flow_report *flow = &c.flow;
         report->flow_outcome = flow->outcome;
         report->flow_failed = flow->failed;
         report->flow_speculation = (unsigned)c.speculation;
         report->flow_passes = flow->passes;
-        if (flow->outcome == LITRYN_NATIVE_FLOW_SEARCH)
-        {
-            memcpy(report->search_used, flow->search_used, sizeof(report->search_used));
-            report->search_exhausted = flow->search_exhausted;
-        }
         if (flow->evaluation_refused)
         {
             report->phase = LITRYN_LIVE_EVALUATION;
-            report->document = flow->document;
+            const litryn_result held = report_document(s, report, &flow->document);
+            r = held != LITRYN_OK ? held : r; /* Its loss is the preparation's failure. */
         }
         if (flow->layout_refused && flow->layout.has_origin)
         {
@@ -2569,10 +4169,61 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
                 s->flow_grown_capacity = flow->grown_count;
             }
         }
+        if (c.sized && flow->place_count > s->flow_place_capacity)
+        {
+            /* As the counts: failing only loses the next prepare's speculation. */
+            litryn_publishing_text_place *grown = NULL;
+            if (flow->place_count <= SIZE_MAX / sizeof(*grown) &&
+                litryn_allocate(s->allocator, flow->place_count * sizeof(*grown),
+                                _Alignof(litryn_publishing_text_place),
+                                (void **)&grown) == LITRYN_OK)
+            {
+                if (s->flow_places)
+                {
+                    litryn_deallocate(s->allocator, s->flow_places,
+                                      s->flow_place_capacity * sizeof(*grown),
+                                      _Alignof(litryn_publishing_text_place));
+                }
+                s->flow_places = grown;
+                s->flow_place_capacity = flow->place_count;
+            }
+        }
+        if (c.sized && flow->anchor_wrap_count > s->flow_wrap_capacity)
+        {
+            /* As the counts: failing only loses the graph the session builds again. */
+            litryn_publishing_anchor_wrap *grown = NULL;
+            if (flow->anchor_wrap_count <= SIZE_MAX / sizeof(*grown) &&
+                litryn_allocate(s->allocator, flow->anchor_wrap_count * sizeof(*grown),
+                                _Alignof(litryn_publishing_anchor_wrap),
+                                (void **)&grown) == LITRYN_OK)
+            {
+                if (s->flow_wraps)
+                {
+                    litryn_deallocate(s->allocator, s->flow_wraps,
+                                      s->flow_wrap_capacity * sizeof(*grown),
+                                      _Alignof(litryn_publishing_anchor_wrap));
+                }
+                s->flow_wraps = grown;
+                s->flow_wrap_capacity = flow->anchor_wrap_count;
+            }
+        }
         if (c.sized && places <= s->flow_capacity && flow->grown_count <= s->flow_grown_capacity &&
+            flow->place_count <= s->flow_place_capacity &&
+            flow->anchor_wrap_count <= s->flow_wrap_capacity &&
             litryn_native_page_marks_set(&s->flow_marks, s->allocator, flow->marks.marks,
                                          flow->marks.count) == LITRYN_OK)
         {
+            if (flow->place_count)
+            {
+                memcpy(s->flow_places, flow->places, flow->place_count * sizeof(*flow->places));
+            }
+            s->flow_place_count = flow->place_count;
+            if (flow->anchor_wrap_count)
+            {
+                memcpy(s->flow_wraps, flow->anchor_wraps,
+                       flow->anchor_wrap_count * sizeof(*flow->anchor_wraps));
+            }
+            s->flow_wrap_count = flow->anchor_wrap_count;
             if (flow->grown_count)
             {
                 memcpy(s->flow_grown, flow->grown, flow->grown_count * sizeof(int64_t));
@@ -2587,6 +4238,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             s->flow_revision = s->state.revision;
             s->flow_valid = true;
             s->flow_ready = flow->outcome == LITRYN_NATIVE_FLOW_READY;
+            s->flow_calls = c.semantic_calls != 0;
         }
         else if (c.sized)
         {
@@ -2608,13 +4260,12 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     report->stories_evaluated = produced.stories_captured;
     report->stories_retained = produced.stories_retained;
     report->phase = LITRYN_LIVE_EVALUATION;
-    report->document = produced.document;
+    const litryn_result held = report_document(s, report, &produced.document);
+    r = held != LITRYN_OK ? held : r; /* Its loss is the preparation's failure. */
     if (r == LITRYN_OK || produced.document.outcome == LITRYN_DOCUMENT_EVALUATED)
     {
         native_report_copy(s, report, r == LITRYN_OK ? &produced.total : &produced.native);
     }
-    memcpy(report->search_used, produced.search_used, sizeof(report->search_used));
-    report->search_exhausted = produced.search_exhausted;
     litryn_publishing_view graph = {0};
     if (r == LITRYN_OK)
     {
@@ -2634,13 +4285,12 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             p->complete, s->retention,
             (litryn_publication_reuse)s->policy.native->publication_reuse);
         litryn_native_publication_flat_snapshot(p->complete, s->policy.native->flat_snapshot);
+        litryn_native_publication_one_buffer(p->complete, s->policy.native->one_buffer);
         litryn_native_publication_glyph_runs(p->complete, s->policy.native->glyph_runs);
         r = litryn_native_publication_serialize(p->complete, s->policy.native->update_sections,
                                                 s->policy.html_bytes, &s->post, &produced.total,
                                                 s->policy.native->serialization);
         native_report_copy(s, report, &produced.total);
-        memcpy(report->search_used, produced.search_used, sizeof(report->search_used));
-        report->search_exhausted = produced.search_exhausted;
     }
     if (r == LITRYN_OK)
     {
@@ -2683,7 +4333,8 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             }
             for (size_t k = 0; r == LITRYN_OK && k < piece_count; ++k)
             {
-                const litryn_live_piece piece = {pieces[k].at, pieces[k].length, pieces[k].bytes};
+                const litryn_live_piece piece = {pieces[k].at, pieces[k].length, pieces[k].bytes,
+                                                 pieces[k].base64};
                 r = litryn_vector_append(&p->pieces, &piece, 1);
             }
         }
@@ -2726,6 +4377,8 @@ static litryn_result measure_frontend(litryn_live_session *s, const litryn_sourc
         .syntax = syntax,
         .publication = 1,
         .fonts = s->fonts,
+        .shaping = session_shaping(s),
+        .hyphenation = s->policy.native->hyphenation,
         .projection = s->policy.projection,
         .storage_bytes = s->policy.storage_bytes,
 #if LITRYN_NATIVE_RASTER
@@ -2733,6 +4386,7 @@ static litryn_result measure_frontend(litryn_live_session *s, const litryn_sourc
         .resource_count = s->resource_count,
 #endif
         .queries_elsewhere = s->policy.native->queries_elsewhere,
+        .libraries = s->libraries,
     };
     litryn_publication_compiled compiled = {0};
     litryn_publication_compile_report report = {0};
@@ -2808,10 +4462,27 @@ litryn_result litryn_live_measure(litryn_live_session *s, const void *bytes, siz
         r = litryn_authored_lower_full(s->allocator, source, syntax, (litryn_source_id){11103},
                                        &authored);
     }
+    /* In a book the proposal is the session's own file: measured in its book, every other file
+     * read from the bank as the session's own composition reads them (recompose). */
+    litryn_library_book book = {0};
+    litryn_publishing_report composed = {.outcome = LITRYN_PUBLISHING_READY};
     if (r == LITRYN_OK)
     {
-        r = measure_frontend(s, source, syntax, authored, story, out);
+        r = litryn_library_book_compose(s->allocator, source, syntax, (litryn_source_id){11103},
+                                        authored, s->libraries, s->book_main,
+                                        s->book_main ? s->book_own : NULL, &book, &composed);
     }
+    if (r == LITRYN_OK && composed.outcome != LITRYN_PUBLISHING_READY)
+    {
+        r = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (r == LITRYN_OK)
+    {
+        r = measure_frontend(s, source, syntax, book.authored ? book.authored : authored, story,
+                             out);
+    }
+    litryn_library_book_destroy(&book);
+    litryn_publishing_report_destroy(&composed);
     litryn_authored_result_destroy(authored);
     litryn_syntax_tree_destroy(syntax);
     litryn_token_stream_destroy(tokens);
@@ -2830,7 +4501,7 @@ litryn_result litryn_live_measure(litryn_live_session *s, const void *bytes, siz
 static void locate_document_refusal(litryn_live_session *s, litryn_live_report *report)
 {
     const litryn_document_report *d = &report->document;
-    if (d->library[0])
+    if (d->library)
     {
         return;
     }
@@ -2843,11 +4514,14 @@ static void locate_document_refusal(litryn_live_session *s, litryn_live_report *
     {
         locate_at(s, report, d->assembly.setup_origin);
     }
-    else if ((d->outcome == LITRYN_DOCUMENT_CALL ||
-              d->outcome == LITRYN_DOCUMENT_UNKNOWN_COMMAND) &&
-             d->route_count)
+    else if (d->outcome == LITRYN_DOCUMENT_CALL && d->route_count)
     {
         locate_at(s, report, d->route[0].whole);
+    }
+    /* Located, it travels as its problem when it is one. */
+    if (report->native_has_origin && d->hint != LITRYN_PUBLISHING_HINT_NONE)
+    {
+        report->publishing_hint = d->hint;
     }
 }
 
@@ -2860,8 +4534,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
     {
         return r;
     }
-    if (!out || !generation || s->candidate.info.publication ||
-        (story_id && (!*story_id || strlen(story_id) >= LITRYN_PUBLISHING_ID_BYTES)))
+    if (!out || !generation || s->candidate.info.publication || (story_id && !*story_id))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2869,7 +4542,8 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
     {
         return LITRYN_ERROR_LIMIT;
     }
-    litryn_live_report report = {.flow_failed = SIZE_MAX,
+    litryn_live_report report = {.included = "",
+                                 .flow_failed = SIZE_MAX,
                                  .epoch = epoch,
                                  .revision = revision,
                                  .generation = generation,
@@ -2895,7 +4569,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
         report.publishing_hint = s->book_report.hint;
         if (d->include && d->kind == LITRYN_PUBLISHING_DEPENDENCY_INCLUDED && d->line)
         {
-            memcpy(report.included, d->path, sizeof(report.included)); /* Both are paths. */
+            report.included = d->path; /* Held by the session's book report. */
             report.included_line = d->line;
             report.included_column = d->column;
         }
@@ -2903,7 +4577,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
     }
     if (r == LITRYN_OK)
     {
-        r = fonts_select(s, &report);
+        r = fonts_select(s, !story_id, &report);
     }
     litryn_publishing_report graph = {0};
     size_t story = SIZE_MAX;
@@ -2915,6 +4589,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
         if (r == LITRYN_OK && graph.outcome != LITRYN_PUBLISHING_READY)
         {
             locate_at(s, &report, graph.origin);
+            locate_own_library(s, &report, &graph.dependency);
             if (graph.outcome == LITRYN_PUBLISHING_GEOMETRY)
             {
                 graph_geometry_diagnostic(&report);
@@ -2941,7 +4616,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
         }
     }
     litryn_document_request request = s->policy.document;
-    /* Before trust the page renders with each Lua call a needs-trust stand-in (LANGUAGE_12 §9a);
+    /* Before trust the page renders with each Lua call a needs-trust stand-in (LANGUAGE §9);
      * the snapshot is marked so that facts, preflight and proof refuse it (needs_trust). */
     if (r == LITRYN_OK)
     {
@@ -2959,6 +4634,39 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
     request.revision = revision;
     request.source_length = s->state.source_length;
     request.identity = report.attempt;
+    /* A focused story's graph draws what Lua in text made, as the shared route's does
+     * (litryn_document_semantics_pictures): read once more after that Lua has run. */
+    litryn_document_semantics *semantics = NULL;
+    if (r == LITRYN_OK && story_id && !request.untrusted)
+    {
+        r = litryn_document_semantics_collect(s->allocator, &request, &semantics);
+        request.document.pictures = litryn_document_semantics_pictures(semantics);
+    }
+    if (r == LITRYN_OK && request.document.pictures)
+    {
+        litryn_publishing_report drawn = {0};
+        r = graph_drawing(s, (litryn_source_id){11103}, request.document.pictures, &drawn);
+        if (r == LITRYN_OK && drawn.outcome != LITRYN_PUBLISHING_READY)
+        {
+            locate_at(s, &report, drawn.origin);
+            report.publishing_hint = drawn.hint;
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        if (r == LITRYN_OK)
+        {
+            litryn_publishing_report_destroy(&graph);
+            graph = drawn;
+            request.document.publishing = graph.result;
+            /* Kept for this revision: its facts and proofs draw them too (graph_drawing). */
+            r = litryn_publication_pictures_copy(s->allocator, request.document.pictures,
+                                                 &s->pictures);
+            s->pictures_revision = r == LITRYN_OK && s->pictures.count ? revision : 0;
+        }
+        else
+        {
+            litryn_publishing_report_destroy(&drawn);
+        }
+    }
     if (r == LITRYN_OK && !story_id)
     {
 #ifdef LITRYN_TEXT_OPTIMIZER
@@ -2976,8 +4684,8 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
             p = (snapshot){0};
             report.phase = LITRYN_LIVE_READY;
         }
-        litryn_publishing_destroy(graph.result);
-        litryn_publishing_destroy(s->font_graph.result);
+        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_report_destroy(&s->font_graph);
         s->font_graph = (litryn_publishing_report){0};
         drop_snapshot(&p);
         report.status = s->limited ? LITRYN_ERROR_LIMIT : r;
@@ -3012,6 +4720,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
             litryn_native_report native_report = {0};
             litryn_live_native_policy native = *s->policy.native;
             native.fonts = s->fonts;
+            native.shaping = session_shaping(s);
             if (story_id)
             {
                 /* Explicit selected-story request. Source owns the composition policy. */
@@ -3048,7 +4757,7 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
             if (native_report.layout.unavailable_policy)
             {
                 locate_at(s, &report,
-                          report.document.composition.origins[LITRYN_COMPOSITION_OBJECTIVE]);
+                          report.document.composition.origins[LITRYN_COMPOSITION_HYPHENATION]);
             }
             if (r == LITRYN_OK)
             {
@@ -3080,10 +4789,16 @@ static litryn_result prepare_publication(litryn_live_session *s, litryn_u64 epoc
         }
     }
     litryn_document_destroy(document);
-    litryn_publishing_destroy(graph.result);
-    litryn_publishing_destroy(s->font_graph.result);
+    litryn_publishing_report_destroy(&graph);
+    litryn_document_semantics_release(semantics);
+    litryn_publishing_report_destroy(&s->font_graph);
     s->font_graph = (litryn_publishing_report){0};
     report.document.result = NULL;
+    /* Its diagnostic is held by the session, as the complete route's. */
+    litryn_document_report evaluated = report.document;
+    const litryn_result held = report_document(s, &report, &evaluated);
+    litryn_document_report_release(&evaluated);
+    r = held != LITRYN_OK ? held : r; /* Its loss is the preparation's failure. */
     drop_snapshot(&p);
     report.status = s->limited ? LITRYN_ERROR_LIMIT : r;
     *out = report;
@@ -3176,7 +4891,7 @@ litryn_result litryn_live_facts(litryn_live_session *s, litryn_u64 epoch, litryn
                                             s->allocator, cap, &facts)
                 : LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     if (s->limited)
     {
         r = LITRYN_ERROR_LIMIT;
@@ -3197,7 +4912,7 @@ litryn_result litryn_live_facts(litryn_live_session *s, litryn_u64 epoch, litryn
 static litryn_result proof_query(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
                                  litryn_u64 publication, litryn_native_preflight *report,
                                  litryn_vector *output, bool pdf, size_t page, size_t cap,
-                                 litryn_publication_pdfx *pdfx)
+                                 litryn_publication_output *form, bool problems)
 {
     litryn_result r = association(s, epoch, revision);
     if (r != LITRYN_OK)
@@ -3231,11 +4946,11 @@ static litryn_result proof_query(litryn_live_session *s, litryn_u64 epoch, litry
     {
         r = graph.outcome == LITRYN_PUBLISHING_READY
                 ? litryn_publication_proof(scene, s->source, document_authored(s), graph.result,
-                                           s->allocator, pdf, page, cap, pdfx, &checked,
-                                           output ? &bytes : NULL)
+                                           s->allocator, pdf, page, cap, form, false, problems,
+                                           &checked, output ? &bytes : NULL)
                 : LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     if (s->limited)
     {
         r = LITRYN_ERROR_LIMIT;
@@ -3291,7 +5006,7 @@ litryn_result litryn_live_explain(litryn_live_session *s, litryn_u64 epoch, litr
         r = litryn_native_scene_explain(scene, s->source, document_authored(s), graph.result,
                                         s->flow_outcome, s->flow_failed, &staged);
     }
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     if (r != LITRYN_OK)
     {
         litryn_vector_destroy(&staged);
@@ -3304,56 +5019,47 @@ litryn_result litryn_live_explain(litryn_live_session *s, litryn_u64 epoch, litr
 litryn_result litryn_live_preflight(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
                                     litryn_u64 publication, litryn_native_preflight *out)
 {
-    return proof_query(s, epoch, revision, publication, out, NULL, false, SIZE_MAX, 0, NULL);
+    return proof_query(s, epoch, revision, publication, out, NULL, false, SIZE_MAX, 0, NULL, false);
 }
 
-litryn_result litryn_live_proof(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
-                                litryn_u64 publication, bool pdf, size_t page, size_t cap,
-                                litryn_vector *out)
+litryn_result litryn_live_proof_output(litryn_live_session *s, litryn_u64 epoch,
+                                       litryn_u64 revision, litryn_u64 publication, bool pdf,
+                                       size_t page, size_t cap, litryn_live_output *form,
+                                       bool with_problems, litryn_vector *out)
 {
-    if (!out)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_native_preflight report = {0};
-    const litryn_result r =
-        proof_query(s, epoch, revision, publication, &report, out, pdf, page, cap, NULL);
-    litryn_native_preflight_release(&report);
-    return r;
-}
-
-litryn_result litryn_live_proof_pdfx(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
-                                     litryn_u64 publication, int64_t time,
-                                     litryn_publishing_hint *hints, litryn_authored_origin *origins,
-                                     size_t reasons, size_t *count,
-                                     litryn_publishing_warning *warnings, uint32_t *versions,
-                                     size_t warning_room, size_t *warning_count, size_t cap,
-                                     litryn_vector *out)
-{
-    litryn_native_pdfx_problem problems[64];
+    litryn_native_output_problem problems[64];
     litryn_native_pdfx_warning warned[64];
-    if (!out || !count || !warning_count || (reasons && (!hints || !origins)) ||
-        (warning_room && (!warnings || !versions)))
+    if (!out || (form && ((form->reasons && (!form->hints || !form->origins)) ||
+                          (form->warning_room && (!form->warnings || !form->versions)))))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_publication_pdfx pdfx = {
-        .time = time, .problems = problems, .cap = 64, .warnings = warned, .warning_cap = 64};
+    litryn_publication_output output = {.x4 = form && form->x4,
+                                        .time = form ? form->time : 0,
+                                        .licensed = form ? form->licensed : NULL,
+                                        .licensed_count = form ? form->licensed_count : 0,
+                                        .problems = problems,
+                                        .cap = 64,
+                                        .warnings = warned,
+                                        .warning_cap = 64};
     litryn_native_preflight report = {0};
-    const litryn_result r =
-        proof_query(s, epoch, revision, publication, &report, out, true, SIZE_MAX, cap, &pdfx);
+    const litryn_result r = proof_query(s, epoch, revision, publication, &report, out, pdf, page,
+                                        cap, &output, with_problems);
     litryn_native_preflight_release(&report);
-    *count = pdfx.count;
-    *warning_count = pdfx.warning_count;
-    for (size_t i = 0; i < pdfx.count && i < reasons && i < 64; ++i)
+    if (form)
     {
-        hints[i] = problems[i].hint;
-        origins[i] = problems[i].origin;
-    }
-    for (size_t i = 0; i < pdfx.warning_count && i < warning_room && i < 64; ++i)
-    {
-        warnings[i] = warned[i].warning;
-        versions[i] = warned[i].version;
+        form->count = output.count;
+        form->warning_count = output.warning_count;
+        for (size_t i = 0; i < output.count && i < form->reasons && i < 64; ++i)
+        {
+            form->hints[i] = problems[i].hint;
+            form->origins[i] = problems[i].origin;
+        }
+        for (size_t i = 0; i < output.warning_count && i < form->warning_room && i < 64; ++i)
+        {
+            form->warnings[i] = warned[i].warning;
+            form->versions[i] = warned[i].version;
+        }
     }
     return r;
 }
@@ -3386,18 +5092,6 @@ void litryn_live_discard(litryn_live_session *s)
     }
 }
 
-litryn_result litryn_live_compact(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision)
-{
-    litryn_result r = association(s, epoch, revision);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    s->limited = false;
-    r = litryn_source_compact(s->source, revision);
-    return s->limited ? LITRYN_ERROR_LIMIT : r;
-}
-
 typedef struct native_selection
 {
     litryn_evaluated_snapshot view;
@@ -3409,6 +5103,9 @@ typedef struct native_selection
     size_t logical;
     size_t logical_length;
     bool cross_target;
+    /* paragraph_selection's: all of the paragraph's bytes, objects at its ends included. */
+    size_t paragraph_start;
+    size_t paragraph_end;
 } native_selection;
 
 /* Shared read-only proof for literal and formatting intentions. No planner may
@@ -3581,30 +5278,53 @@ static litryn_result native_selection_get(litryn_live_session *s, litryn_live_ed
     size_t logical = anchor.logical < focus.logical ? anchor.logical : focus.logical;
     size_t logical_length = anchor.logical < focus.logical ? focus.logical - anchor.logical
                                                            : anchor.logical - focus.logical;
-    *out = (native_selection){view,      owner,          id.target,
-                              selection, first_target,   last_target,
-                              logical,   logical_length, anchor.target != focus.target};
+    *out = (native_selection){view,
+                              owner,
+                              id.target,
+                              selection,
+                              first_target,
+                              last_target,
+                              logical,
+                              logical_length,
+                              anchor.target != focus.target,
+                              0,
+                              0};
     return LITRYN_OK;
 }
 
+static size_t target_paragraph(const litryn_evaluated_snapshot *view,
+                               const litryn_forward_targets *targets, size_t target);
+
 static size_t selection_paragraph(const native_selection *proof, size_t target)
 {
+    return target_paragraph(&proof->view, &proof->owner->edits, target);
+}
+
+/* The paragraph of a target's text, SIZE_MAX for none. */
+static size_t target_paragraph(const litryn_evaluated_snapshot *view,
+                               const litryn_forward_targets *targets, size_t target)
+{
+    if (target >= targets->targets.length)
+    {
+        return SIZE_MAX;
+    }
     const litryn_forward_target *t =
-        &((const litryn_forward_target *)proof->owner->edits.targets.data)[target];
+        &((const litryn_forward_target *)targets->targets.data)[target];
     if (t->kind == LITRYN_FORWARD_TARGET_BLANKLINE || t->kind == LITRYN_FORWARD_TARGET_EMPTY_STORY)
     {
         return t->paragraph;
     }
-    if (t->kind != LITRYN_FORWARD_TARGET_TEXT || !t->logical_length)
+    if ((t->kind != LITRYN_FORWARD_TARGET_TEXT && t->kind != LITRYN_FORWARD_TARGET_OBJECT) ||
+        !t->logical_length)
     {
         return SIZE_MAX;
     }
-    /* Text targets own one authored Text occurrence. Their paragraph field is
-     * deliberately unused; resolve the nonempty logical interval in the real
+    /* Text targets own one authored Text occurrence, an inline object's its cells. Their
+     * paragraph field is deliberately unused; resolve the nonempty logical interval in the real
      * semantic paragraphs, including persistent empty paragraphs at ties. */
-    for (size_t i = 0; i < proof->view.paragraph_count; ++i)
+    for (size_t i = 0; i < view->paragraph_count; ++i)
     {
-        const litryn_text_paragraph p = proof->view.paragraphs[i];
+        const litryn_text_paragraph p = view->paragraphs[i];
         if (t->logical_start >= p.logical_start &&
             t->logical_start - p.logical_start < p.logical_length &&
             t->logical_length <= p.logical_length - (t->logical_start - p.logical_start))
@@ -3626,8 +5346,8 @@ static unsigned composition_difference(const litryn_composition_spec *a,
         if (a->member != b->member) \
             different |= 1u << (field); \
     } while (0)
-    DIFFERENT(LITRYN_COMPOSITION_OBJECTIVE, objective);
     DIFFERENT(LITRYN_COMPOSITION_ALIGNMENT, justify);
+    DIFFERENT(LITRYN_COMPOSITION_ALIGNMENT, placement);
     DIFFERENT(LITRYN_COMPOSITION_HYPHENATION, hyphenation);
     for (size_t i = 0; i < 3; ++i)
     {
@@ -3636,12 +5356,83 @@ static unsigned composition_difference(const litryn_composition_spec *a,
         DIFFERENT(LITRYN_COMPOSITION_LETTER_SPACING_MIN + i, letter_spacing[i]);
     }
     DIFFERENT(LITRYN_COMPOSITION_PROTRUSION, protrusion);
+    DIFFERENT(LITRYN_COMPOSITION_DIRECTION, direction);
+    DIFFERENT(LITRYN_COMPOSITION_COMPOSER, composer);
+    DIFFERENT(LITRYN_COMPOSITION_PROTRUSION_AMOUNTS, protrusion_amounts);
     for (size_t i = 0; i < sizeof(a->scoring) / sizeof(*a->scoring); ++i)
     {
         DIFFERENT(LITRYN_COMPOSITION_LINE_PENALTY + i, scoring[i]);
     }
 #undef DIFFERENT
     return different;
+}
+
+/* A paragraph scope a script made (doc.block): its composition is typography's, resolved where it
+ * was made over everything outside it. */
+static bool generated_scope(const litryn_typography_context *contexts, size_t at)
+{
+    return at && contexts[at].identity.domain == LITRYN_FLOW_GENERATED &&
+           contexts[at].paragraph_composition.present;
+}
+
+/* The paragraph scopes enclosing `context`'s own, the outermost first (LANGUAGE §6 step 4),
+ * each its style and own options as typography read them; *out is allocated when *count is
+ * nonzero. A scope a script made has its style and its resolved composition (generated_scope) in
+ * place of own options. */
+static litryn_result enclosing_layers(litryn_allocator a, const litryn_typography_context *contexts,
+                                      size_t context_count, size_t context,
+                                      litryn_composition_layer **out, size_t *count)
+{
+    *out = NULL;
+    *count = 0;
+    const size_t own = contexts[context].paragraph_scope;
+    size_t n = 0;
+    for (size_t at = own; at && at < context_count;)
+    {
+        const size_t parent = contexts[at].parent;
+        const size_t next = parent < context_count ? contexts[parent].paragraph_scope : 0;
+        if (next >= at)
+        {
+            if (next)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            break;
+        }
+        n += next != 0;
+        at = next;
+    }
+    if (!n)
+    {
+        return LITRYN_OK;
+    }
+    litryn_composition_layer *layers = NULL;
+    if (n > SIZE_MAX / sizeof(*layers))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    litryn_result r = litryn_allocate(a, n * sizeof(*layers), _Alignof(litryn_composition_layer),
+                                      (void **)&layers);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    size_t i = n;
+    for (size_t at = own; i; at = contexts[contexts[at].parent].paragraph_scope)
+    {
+        if (at == own)
+        {
+            continue;
+        }
+        const bool made = generated_scope(contexts, at);
+        layers[--i] = (litryn_composition_layer){
+            .style = contexts[at].paragraph_style[0] ? contexts[at].paragraph_style : NULL,
+            .local = made ? litryn_authored_handle_null() : contexts[at].local_composition,
+            .generated = made ? &contexts[at].paragraph_composition : NULL};
+    }
+    *out = layers;
+    *count = n;
+    return LITRYN_OK;
 }
 
 static litryn_result paragraph_settings(litryn_live_session *s, litryn_live_edit_target id,
@@ -3695,7 +5486,7 @@ static litryn_result paragraph_settings(litryn_live_session *s, litryn_live_edit
     litryn_live_composition_state state = {.paragraphs = last - first + 1};
     /* A paragraph's settings are its context's: each distinct context resolves once, under its
      * own per-declaration budget, so any selection costs its contexts, not its paragraphs
-     * (ROADMAP D11). */
+     * (DEVELOPMENT "No artificial limits"). */
     bool *seen = NULL;
     if (r == LITRYN_OK && proof.view.context_count)
     {
@@ -3721,19 +5512,37 @@ static litryn_result paragraph_settings(litryn_live_session *s, litryn_live_edit
         const litryn_typography_context *c = &proof.view.contexts[context];
         litryn_flow_budget budget = {.max_visits = 100000, .max_bytes = 1000000};
         litryn_composition_resolution resolved;
-        r = chain && i == first
-                ? litryn_composition_resolve_chain(
-                      s->allocator, s->source, proof.owner->edits.identity.source_id,
-                      document_authored(s), &budget, graph.result, story,
-                      c->paragraph_scope && c->paragraph_style[0] ? c->paragraph_style : NULL,
-                      c->paragraph_scope ? c->local_composition : litryn_authored_handle_null(),
-                      &resolved, &chain->chain)
-                : litryn_composition_resolve_scope(
-                      s->allocator, s->source, proof.owner->edits.identity.source_id,
-                      document_authored(s), &budget, graph.result, story,
-                      c->paragraph_scope && c->paragraph_style[0] ? c->paragraph_style : NULL,
-                      c->paragraph_scope ? c->local_composition : litryn_authored_handle_null(),
-                      &resolved);
+        litryn_composition_layer *layers = NULL;
+        size_t layer_count = 0;
+        r = enclosing_layers(s->allocator, proof.view.contexts, proof.view.context_count, context,
+                             &layers, &layer_count);
+        /* Text in a scope a script made has no own options: the script's composition is. */
+        const litryn_composition_spec *made =
+            c->paragraph_scope < proof.view.context_count &&
+                    generated_scope(proof.view.contexts, c->paragraph_scope)
+                ? &proof.view.contexts[c->paragraph_scope].paragraph_composition
+                : NULL;
+        const char *own_style =
+            c->paragraph_scope && c->paragraph_style[0] ? c->paragraph_style : NULL;
+        const litryn_authored_handle own_local =
+            c->paragraph_scope && !made ? c->local_composition : litryn_authored_handle_null();
+        if (r == LITRYN_OK)
+        {
+            r = chain && i == first
+                    ? litryn_composition_resolve_chain(
+                          s->allocator, s->source, proof.owner->edits.identity.source_id,
+                          document_authored(s), &budget, graph.result, story, layers, layer_count,
+                          own_style, own_local, made, &resolved, &chain->chain)
+                    : litryn_composition_resolve_enclosed(
+                          s->allocator, s->source, proof.owner->edits.identity.source_id,
+                          document_authored(s), &budget, graph.result, story, layers, layer_count,
+                          own_style, own_local, made, &resolved);
+        }
+        if (layers)
+        {
+            litryn_deallocate(s->allocator, layers, layer_count * sizeof(*layers),
+                              _Alignof(litryn_composition_layer));
+        }
         if (r != LITRYN_OK)
         {
             break;
@@ -3745,7 +5554,7 @@ static litryn_result paragraph_settings(litryn_live_session *s, litryn_live_edit
             chain->heading_level = proof.view.paragraphs[i].heading_level;
             if (c->paragraph_scope)
             {
-                memcpy(chain->named, c->paragraph_style, sizeof(chain->named));
+                chain->named = c->paragraph_style;
             }
         }
         size_t style = 0;
@@ -3780,7 +5589,7 @@ static litryn_result paragraph_settings(litryn_live_session *s, litryn_live_edit
     {
         litryn_deallocate(s->allocator, seen, proof.view.context_count, 1);
     }
-    litryn_publishing_destroy(graph.result);
+    litryn_publishing_report_destroy(&graph);
     if (r == LITRYN_OK)
     {
         *out = state;
@@ -3802,8 +5611,201 @@ litryn_result litryn_live_paragraph_suppliers(litryn_live_session *s, litryn_liv
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *out = (litryn_live_paragraph_chain){0};
+    *out = (litryn_live_paragraph_chain){.named = ""};
     return paragraph_settings(s, id, &ignored, out);
+}
+
+/* The scope `*scope` as written: a bare cell's paragraph, which `for: \\cell` styles make a
+ * scope of its own (LANGUAGE §8), stands in its row's. */
+static litryn_result written_scope(litryn_live_session *s, const litryn_evaluated_snapshot *view,
+                                   size_t *scope)
+{
+    if (!*scope || *scope >= view->context_count)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_typography_context *c = &view->contexts[*scope];
+    if (c->identity.domain != LITRYN_FLOW_AUTHORED || !litryn_authored_handle_is_valid(c->owner))
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_node_info node;
+    const litryn_result r = litryn_authored_result_node(document_authored(s), c->owner, &node);
+    if (r == LITRYN_OK && node.kind == LITRYN_AUTHORED_PARAGRAPH && c->parent < view->context_count)
+    {
+        *scope = view->contexts[c->parent].paragraph_scope;
+    }
+    return r;
+}
+
+litryn_result litryn_live_paragraph_scopes(litryn_live_session *s, litryn_live_edit_target id,
+                                           litryn_source_id *source, litryn_vector *out)
+{
+    if (!source || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    native_selection proof;
+    litryn_result r = native_selection_get(s, id, &proof);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    *source = proof.owner->edits.identity.source_id;
+    const size_t index = selection_paragraph(&proof, proof.first_target);
+    if (index != selection_paragraph(&proof, proof.last_target))
+    {
+        return LITRYN_OK;
+    }
+    const litryn_typography_context *contexts = proof.view.contexts;
+    const size_t count = proof.view.context_count;
+    const size_t context =
+        index < proof.view.paragraph_count ? proof.view.paragraphs[index].context : SIZE_MAX;
+    if (context >= count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* Each scope's parent's scope encloses it, nearer the root (enclosing_layers). */
+    size_t next = 0;
+    for (size_t at = contexts[context].paragraph_scope, depth = 0; r == LITRYN_OK && at;
+         at = next, ++depth)
+    {
+        next = at < count && contexts[at].parent < count
+                   ? contexts[contexts[at].parent].paragraph_scope
+                   : SIZE_MAX;
+        if (next && next >= at)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const litryn_typography_context *c = &contexts[at];
+        if (c->identity.domain != LITRYN_FLOW_AUTHORED ||
+            !litryn_authored_handle_is_valid(c->owner))
+        {
+            continue; /* A scope a script made. */
+        }
+        litryn_authored_node_info node;
+        r = litryn_authored_result_node(document_authored(s), c->owner, &node);
+        if (r == LITRYN_OK && node.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+        {
+            continue; /* A bare cell's paragraph, its row's `for: \\cell` styles' scope. */
+        }
+        litryn_authored_construct_info construct;
+        if (r == LITRYN_OK)
+        {
+            r = litryn_authored_result_construct(document_authored(s), c->owner, &construct);
+        }
+        /* The nearest scope is the paragraph's own unless it holds another paragraph; a bare
+         * cell's scope is its row's (format_selection). */
+        bool shared = depth != 0 || construct.core_form == LITRYN_AUTHORED_CORE_ROW;
+        for (size_t i = 0; r == LITRYN_OK && !shared && i < proof.view.paragraph_count; ++i)
+        {
+            const size_t other = proof.view.paragraphs[i].context;
+            shared = i != index && !proof.view.paragraphs[i].list_marker && other < count &&
+                     contexts[other].paragraph_scope == at;
+        }
+        litryn_live_paragraph_scope scope = {
+            .call = c->owner,
+            .style = c->paragraph_style,
+            .own = !shared,
+            .cell = construct.core_form == LITRYN_AUTHORED_CORE_CELL,
+            .after =
+                (unsigned char)(!litryn_publishing_indent_after_element(construct.core_form) ? 0
+                                : c->unindent_next                                           ? 2
+                                                                                             : 1)};
+        if (r == LITRYN_OK)
+        {
+            r = litryn_vector_append(out, &scope, 1);
+        }
+    }
+    return r;
+}
+
+/* The nearest command round the one paragraph `id` selects whose core form `wanted` admits. */
+static litryn_result paragraph_owner(litryn_live_session *s, litryn_live_edit_target id,
+                                     bool (*wanted)(litryn_authored_core_form),
+                                     litryn_source_id *source, litryn_authored_handle *owner)
+{
+    if (!source || !owner)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *owner = litryn_authored_handle_null();
+    native_selection proof;
+    litryn_result r = native_selection_get(s, id, &proof);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    *source = proof.owner->edits.identity.source_id;
+    const size_t index = selection_paragraph(&proof, proof.first_target);
+    if (index != selection_paragraph(&proof, proof.last_target) ||
+        index >= proof.view.paragraph_count)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_typography_context *contexts = proof.view.contexts;
+    const size_t count = proof.view.context_count;
+    /* Each context's parent stands nearer the root; the root is its own parent. */
+    for (size_t at = proof.view.paragraphs[index].context, steps = 0; at < count && steps < count;
+         at = contexts[at].parent, ++steps)
+    {
+        const litryn_typography_context *c = &contexts[at];
+        if (c->identity.domain == LITRYN_FLOW_AUTHORED && litryn_authored_handle_is_valid(c->owner))
+        {
+            /* A context a story, a frame or a page owns is no command's. */
+            litryn_authored_construct_info construct;
+            if (litryn_authored_result_construct(document_authored(s), c->owner, &construct) ==
+                    LITRYN_OK &&
+                wanted(construct.core_form))
+            {
+                *owner = c->owner;
+                return LITRYN_OK;
+            }
+        }
+        if (c->parent == at)
+        {
+            break;
+        }
+    }
+    return r;
+}
+
+static bool core_list(litryn_authored_core_form form)
+{
+    return form == LITRYN_AUTHORED_CORE_LIST;
+}
+
+/* The numbered kinds (LANGUAGE §8) besides lists and pages. */
+static bool core_counted(litryn_authored_core_form form)
+{
+    return form == LITRYN_AUTHORED_CORE_HEADING || form == LITRYN_AUTHORED_CORE_FIGURE ||
+           form == LITRYN_AUTHORED_CORE_TABLE || form == LITRYN_AUTHORED_CORE_NOTE ||
+           form == LITRYN_AUTHORED_CORE_EQUATION;
+}
+
+litryn_result litryn_live_paragraph_list(litryn_live_session *s, litryn_live_edit_target id,
+                                         litryn_source_id *source, litryn_authored_handle *list)
+{
+    return paragraph_owner(s, id, core_list, source, list);
+}
+
+litryn_result litryn_live_paragraph_counted(litryn_live_session *s, litryn_live_edit_target id,
+                                            litryn_source_id *source,
+                                            litryn_authored_handle *counted)
+{
+    return paragraph_owner(s, id, core_counted, source, counted);
+}
+
+static bool core_caption(litryn_authored_core_form form)
+{
+    return form == LITRYN_AUTHORED_CORE_CAPTION;
+}
+
+litryn_result litryn_live_paragraph_caption(litryn_live_session *s, litryn_live_edit_target id,
+                                            litryn_source_id *source,
+                                            litryn_authored_handle *caption)
+{
+    return paragraph_owner(s, id, core_caption, source, caption);
 }
 
 litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_target id,
@@ -3845,7 +5847,7 @@ litryn_result litryn_live_extract(litryn_live_session *s, litryn_live_edit_targe
     {
         return LITRYN_ERROR_OVERFLOW;
     }
-    /* An inline object (LANGUAGE_12 §5) is no text: a selection holding one is not copied (its
+    /* An inline object (LANGUAGE §5) is no text: a selection holding one is not copied (its
      * U+FFFC would paste as a character). Source copies its command. */
     size_t chunk = 0, probes = 0;
     for (size_t i = litryn_text_item_search(&view->records, &chunk, LITRYN_TEXT_ITEM_ENDS_PAST,
@@ -4096,14 +6098,6 @@ litryn_result litryn_live_reveal(litryn_live_session *s, litryn_live_format_sele
     return LITRYN_OK;
 }
 
-litryn_result litryn_live_config_apply(litryn_live_session *s, litryn_u64 revision,
-                                       const litryn_source_edit *edit,
-                                       const litryn_live_edit_target *target,
-                                       litryn_live_update *out)
-{
-    return litryn_live_config_apply_edits(s, revision, edit, 1, target, out);
-}
-
 litryn_result litryn_live_config_apply_edits(litryn_live_session *s, litryn_u64 revision,
                                              const litryn_source_edit *edits, size_t count,
                                              const litryn_live_edit_target *target,
@@ -4253,7 +6247,7 @@ static bool literal_closes(const unsigned char *payload, size_t length, size_t l
     return false;
 }
 
-/* What \\verbatim leaves unshown in a payload (LANGUAGE_12 §12, "Verbatim"; text layout reads the
+/* What \\verbatim leaves unshown in a payload (LANGUAGE §12, "Verbatim"; text layout reads the
  * same rule in text_itemize.c): the `shared` indentation every line holding more than spaces and
  * tabs begins with, the first such line starting at `first`, and from `tail` (else `n`) a last line
  * of only spaces and tabs, the closer's own, with the line ending before it. */
@@ -4339,16 +6333,17 @@ static litryn_result verbatim_edit(litryn_live_session *s, const unsigned char *
     {
         --at;
     }
-    if (!at || all[at - 1] != '[')
-    {
-        return LITRYN_OK;
-    }
-    --at;
-    while (at && all[at - 1] == '=')
+    /* A group's `[=*[` back to its first `[`; a braced body's `{` is its whole opener. */
+    if (at && all[at - 1] == '[')
     {
         --at;
+        while (at && all[at - 1] == '=')
+        {
+            --at;
+        }
     }
-    if (!at || all[at - 1] != '[' || at - 1 < 9 || memcmp(all + at - 10, "\\verbatim", 9) != 0)
+    if (!at || (all[at - 1] != '[' && all[at - 1] != '{') || at - 1 < 9 ||
+        memcmp(all + at - 10, "\\verbatim", 9) != 0)
     {
         return LITRYN_OK;
     }
@@ -4460,9 +6455,13 @@ static litryn_result verbatim_edit(litryn_live_session *s, const unsigned char *
     return LITRYN_OK;
 }
 
-/* Typing in a literal group's payload: the bytes are the text, with no escapes and no structure, so
- * the plan is one replacement. If the new payload would hold the group's closer, its delimiters
- * grow to a level it does not hold, in the same transaction. Unrelated bytes stay exact. */
+/* Typing in a literal payload, a literal group's or a brace-literal body's (FRONTEND "Literal
+ * groups"): the bytes are the text, with no escapes and no structure, so the plan is one
+ * replacement. If the new payload would hold a group's closer, its delimiters grow to a level it
+ * does not hold; if a braced body's braces would no longer balance, its braces become the literal
+ * group of the lowest level the payload does not close, in the same transaction. A key at a
+ * payload's edge that reaches past it is the ordinary planners' to decide. Unrelated bytes stay
+ * exact. */
 static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_target id,
                                   litryn_live_edit_action action, const native_selection *proved,
                                   const char *bytes, size_t length, bool *handled,
@@ -4525,33 +6524,28 @@ static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_targe
     {
         /* verbatim_edit wrote the range and the text. */
     }
+    else if (r == LITRYN_OK && action == LITRYN_LIVE_EDIT_DELETE_BACKWARD && from == body)
+    {
+        *handled = false;
+    }
     else if (r == LITRYN_OK && action == LITRYN_LIVE_EDIT_DELETE_BACKWARD)
     {
-        if (from == body)
+        do
         {
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        else
-        {
-            do
-            {
-                --from;
-            } while (from > body && (all[from] & 0xC0) == 0x80);
-        }
+            --from;
+        } while (from > body && (all[from] & 0xC0) == 0x80);
+    }
+    else if (r == LITRYN_OK && action == LITRYN_LIVE_EDIT_DELETE_FORWARD &&
+             to == body + body_length)
+    {
+        *handled = false;
     }
     else if (r == LITRYN_OK && action == LITRYN_LIVE_EDIT_DELETE_FORWARD)
     {
-        if (to == body + body_length)
+        do
         {
-            r = LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        else
-        {
-            do
-            {
-                ++to;
-            } while (to < body + body_length && (all[to] & 0xC0) == 0x80);
-        }
+            ++to;
+        } while (to < body + body_length && (all[to] & 0xC0) == 0x80);
     }
     else if (r == LITRYN_OK && action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK)
     {
@@ -4589,7 +6583,15 @@ static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_targe
         }
     }
     size_t level = 0;
-    if (r == LITRYN_OK)
+    const bool braced = r == LITRYN_OK && *handled && open && all[open - 1] == '{';
+    if (r == LITRYN_OK && *handled && braced)
+    {
+        if (close >= total || all[close] != '}')
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    else if (r == LITRYN_OK && *handled)
     {
         if (!open || all[open - 1] != '[')
         {
@@ -4611,24 +6613,38 @@ static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_targe
     }
     const size_t new_length = body_length - (to - from) + length;
     unsigned char *payload = NULL;
-    if (r == LITRYN_OK)
+    if (r == LITRYN_OK && *handled)
     {
         r = litryn_allocate(s->allocator, new_length + 1, 1, (void **)&payload);
     }
-    if (r == LITRYN_OK)
+    if (r == LITRYN_OK && *handled)
     {
         memcpy(payload, all + body, from - body);
-        memcpy(payload + (from - body), text, length);
+        if (length) /* A removal may name no bytes. */
+        {
+            memcpy(payload + (from - body), text, length);
+        }
         memcpy(payload + (from - body) + length, all + to, body + body_length - to);
         /* An edge line ending in the payload would be read as the delimiter's own. */
         const bool first_line = new_length && (payload[0] == '\n' || payload[0] == '\r');
         const bool last_line =
             new_length && (payload[new_length - 1] == '\n' || payload[new_length - 1] == '\r');
-        size_t next = level;
-        while (literal_closes(payload, new_length, next))
+        /* A braced body stays braced while its braces balance: none closes before its start. */
+        size_t depth = 0;
+        bool balanced = braced;
+        for (size_t i = 0; balanced && i < new_length; ++i)
+        {
+            depth += payload[i] == '{';
+            balanced = payload[i] != '}' || depth-- != 0;
+        }
+        balanced = balanced && depth == 0;
+        const size_t delimiter = braced ? 1 : level + 2; /* The opener's (and closer's) bytes. */
+        size_t next = braced ? 0 : level;
+        while (!balanced && literal_closes(payload, new_length, next))
         {
             ++next;
         }
+        const bool regrouped = braced ? !balanced : next != level;
         char opener[72];
         char closer[72];
         if (next >= 64)
@@ -4638,48 +6654,94 @@ static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_targe
         else
         {
             size_t opened = 0;
-            opener[opened++] = '[';
-            memset(opener + opened, '=', next);
-            opened += next;
-            opener[opened++] = '[';
-            if (first_line && !open_line)
+            if (braced && balanced)
+            {
+                opener[opened++] = '{';
+            }
+            else
+            {
+                opener[opened++] = '[';
+                memset(opener + opened, '=', next);
+                opened += next;
+                opener[opened++] = '[';
+            }
+            /* A line ending after the opener makes the one before the closer a delimiter too. */
+            const bool open_added = first_line && !open_line;
+            const bool close_added = (open_line || open_added) && last_line && !close_line;
+            if (open_added)
             {
                 opener[opened++] = '\n';
             }
             size_t closed = 0;
-            if (last_line && !close_line)
+            if (close_added)
             {
                 closer[closed++] = '\n';
             }
-            closer[closed++] = ']';
-            memset(closer + closed, '=', next);
-            closed += next;
-            closer[closed++] = ']';
+            if (braced && balanced)
+            {
+                closer[closed++] = '}';
+            }
+            else
+            {
+                closer[closed++] = ']';
+                memset(closer + closed, '=', next);
+                closed += next;
+                closer[closed++] = ']';
+            }
             litryn_source_edit edits[3];
             size_t count = 0;
-            /* `[=*[` ends at `open`, with `level` equals signs before that bracket. */
-            if (next != level || (first_line && !open_line))
+            /* The opener ends at `open`: `{`, or `[=*[` with `level` equals signs. */
+            if (regrouped || open_added)
             {
-                edits[count++] = (litryn_source_edit){.start = open - level - 2,
-                                                      .delete_length = level + 2,
+                edits[count++] = (litryn_source_edit){.start = open - delimiter,
+                                                      .delete_length = delimiter,
                                                       .insert = opener,
                                                       .insert_length = opened};
             }
-            edits[count++] = (litryn_source_edit){.start = from,
-                                                  .delete_length = to - from,
-                                                  .insert = (const char *)text,
-                                                  .insert_length = length};
-            if (next != level || (last_line && !close_line))
+            /* Text typed at the closer goes in the closer's own edit: edits start in order. */
+            const bool at_closer = (regrouped || close_added) && from == close;
+            char *joined_closer = NULL;
+            if (at_closer && length + closed > sizeof closer)
             {
-                edits[count++] = (litryn_source_edit){.start = close,
-                                                      .delete_length = level + 2,
-                                                      .insert = closer,
-                                                      .insert_length = closed};
+                r = litryn_allocate(s->allocator, length + closed, 1, (void **)&joined_closer);
             }
-            r = litryn_live_apply(s, id.epoch, id.revision, edits, count, out);
+            if (r == LITRYN_OK && !at_closer)
+            {
+                edits[count++] = (litryn_source_edit){.start = from,
+                                                      .delete_length = to - from,
+                                                      .insert = (const char *)text,
+                                                      .insert_length = length};
+            }
+            if (r == LITRYN_OK && (regrouped || close_added))
+            {
+                const char *end = closer;
+                if (at_closer)
+                {
+                    char *both = joined_closer ? joined_closer : closer;
+                    memmove(both + length, closer, closed);
+                    if (length)
+                    {
+                        memcpy(both, text, length);
+                    }
+                    end = both;
+                }
+                edits[count++] =
+                    (litryn_source_edit){.start = close,
+                                         .delete_length = delimiter,
+                                         .insert = end,
+                                         .insert_length = closed + (at_closer ? length : 0)};
+            }
+            if (r == LITRYN_OK)
+            {
+                r = litryn_live_apply(s, id.epoch, id.revision, edits, count, out);
+            }
+            if (joined_closer)
+            {
+                litryn_deallocate(s->allocator, joined_closer, length + closed, 1);
+            }
             if (r == LITRYN_OK && out->committed)
             {
-                const size_t moved = (next - level) + (first_line && !open_line ? 1u : 0u);
+                const size_t moved = opened - delimiter;
                 s->post = (litryn_authored_edit_post_selection){
                     .source_id = {11103},
                     .revision = out->revision,
@@ -4711,6 +6773,123 @@ litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *s, 
     return s->refusal;
 }
 
+void litryn_live_keep_style(litryn_live_session *s, bool kept)
+{
+    if (s)
+    {
+        s->keep_style = kept;
+    }
+}
+
+void litryn_live_kept_spelling(const litryn_live_session *s, size_t *open, size_t *close)
+{
+    *open = s ? s->kept_written[0] : 0;
+    *close = s ? s->kept_written[1] : 0;
+}
+
+/* A deletion `edit` of all of the text `selection` with the formatting around it, nothing else
+ * (EDITING "Inside fixed formatting"): its headers [edit start, selection) and closers (selection,
+ * edit end), kept for typing at its caret; a link goes with its target and is not kept. Called
+ * before the deletion is applied, while its bytes stand. */
+static litryn_result kept_style_record(litryn_live_session *s,
+                                       litryn_authored_edit_selection selection,
+                                       const litryn_source_edit *edit)
+{
+    s->kept_revision = 0;
+    const size_t end = edit->start + edit->delete_length;
+    const size_t text_end = selection.start + selection.length;
+    if (edit->insert_length || !selection.length || edit->start >= selection.start ||
+        text_end >= end || selection.start - edit->start < 2)
+    {
+        return LITRYN_OK;
+    }
+    if (!s->kept_style.element_size)
+    {
+        litryn_result r = litryn_vector_init(&s->kept_style, s->allocator, 1, 1);
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+    }
+    const size_t open = selection.start - edit->start, close = end - text_end;
+    litryn_vector_clear(&s->kept_style);
+    litryn_result r = litryn_vector_reserve(&s->kept_style, open + close);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    unsigned char *bytes = s->kept_style.data;
+    r = litryn_source_copy(s->source, s->state.revision, edit->start, open, bytes);
+    r = r == LITRYN_OK
+            ? litryn_source_copy(s->source, s->state.revision, text_end, close, bytes + open)
+            : r;
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    /* Headers each end at their `{` and closers are `}` alone; a \link's does not carry over. */
+    bool kept = bytes[open - 1] == '{';
+    for (size_t i = 0; kept && i < close; ++i)
+    {
+        kept = bytes[open + i] == '}';
+    }
+    static const char link[] = "\\link";
+    for (size_t i = 0; kept && i + sizeof(link) - 1 <= open; ++i)
+    {
+        kept = memcmp(bytes + i, link, sizeof(link) - 1) != 0;
+    }
+    if (kept)
+    {
+        s->kept_style.length = open + close;
+        s->kept_open = open;
+        s->kept_at = edit->start;
+        s->kept_revision = UINT64_MAX; /* Set to the deletion's revision once it commits. */
+    }
+    return LITRYN_OK;
+}
+
+/* Typed text `edit` at the caret a kept style's deletion left, its caret unmoved
+ * (litryn_live_keep_style): rewritten into *buffer (the caller's to free) with the style's headers
+ * before and closers after it, the caret after the text inside them. *buffer stays NULL where the
+ * style does not apply. */
+static litryn_result kept_style_write(litryn_live_session *s, bool keep, litryn_u64 revision,
+                                      litryn_source_edit *edit,
+                                      litryn_authored_edit_post_selection *post,
+                                      unsigned char **buffer, size_t *buffer_size)
+{
+    *buffer = NULL;
+    *buffer_size = 0;
+    if (!keep || !s->kept_revision || s->kept_revision != revision || edit->delete_length ||
+        !edit->insert_length || edit->start != s->kept_at)
+    {
+        return LITRYN_OK;
+    }
+    const size_t open = s->kept_open, close = s->kept_style.length - open;
+    if (edit->insert_length > SIZE_MAX - s->kept_style.length)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    const size_t size = s->kept_style.length + edit->insert_length;
+    litryn_result r = litryn_allocate(s->allocator, size, 1, (void **)buffer);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    const unsigned char *style = s->kept_style.data;
+    memcpy(*buffer, style, open);
+    memcpy(*buffer + open, edit->insert, edit->insert_length);
+    memcpy(*buffer + open + edit->insert_length, style + open, close);
+    *buffer_size = size;
+    post->start = edit->start + open + edit->insert_length;
+    post->length = 0;
+    post->start_affinity = post->end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
+    edit->insert = *buffer;
+    edit->insert_length = size;
+    s->kept_written[0] = open;
+    s->kept_written[1] = close;
+    return LITRYN_OK;
+}
+
 /* The displayed paragraph holding logical `at`: the last whose text reaches it from before
  * (`before`), else the first whose text starts at or holds it. SIZE_MAX for none. */
 static size_t displayed_paragraph(const litryn_evaluated_snapshot *v, size_t at, bool before)
@@ -4732,7 +6911,7 @@ static size_t displayed_paragraph(const litryn_evaluated_snapshot *v, size_t at,
     return found;
 }
 
-/* An edit's Unicode seams as its result shows them (UNICODE_DELETION "Displayed seams"): the kept
+/* An edit's Unicode seams as its result shows them (EDITING "Displayed seams"): the kept
  * text before it from its paragraph's start, the typed text, and the kept text after it, each seam
  * a grapheme boundary. A range's ends lie in the paragraphs of its first and last stops' targets;
  * Backspace at a paragraph's start or Delete at its end joins it to the paragraph before or after.
@@ -4803,21 +6982,276 @@ static litryn_result displayed_seam(const native_selection *proved, litryn_live_
                                                    right_end - right_start, valid, &measured);
 }
 
+/* Whether two texts of the selection's owner, `first` before `second` (local targets), meet as
+ * one paragraph's ordinary text in this file: one paragraph, neither a literal group's payload, and
+ * no table cell's boundary between them. */
+static litryn_result local_texts_meet(litryn_live_session *s, const native_selection *proved,
+                                      size_t first, size_t second, bool *meet)
+{
+    *meet = false;
+    const size_t local[2] = {first, second};
+    const litryn_forward_targets *targets = &proved->owner->edits;
+    const size_t paragraph = target_paragraph(&proved->view, targets, local[0]);
+    if (paragraph == SIZE_MAX || paragraph != target_paragraph(&proved->view, targets, local[1]))
+    {
+        return LITRYN_OK;
+    }
+    /* Ordinary text on both sides, in this file: not a literal group's payload, nor two cells. */
+    const litryn_authored_result *authored = document_authored(s);
+    litryn_authored_origin whole[2];
+    litryn_result r = LITRYN_OK;
+    for (size_t i = 0; i < 2; ++i)
+    {
+        const litryn_forward_target *t =
+            &((const litryn_forward_target *)targets->targets.data)[local[i]];
+        litryn_authored_text_fragment fragment;
+        if (t->kind != LITRYN_FORWARD_TARGET_TEXT)
+        {
+            return LITRYN_OK;
+        }
+        r = litryn_authored_result_text_fragment(authored, t->owner, 0, &fragment);
+        if (r == LITRYN_OK)
+        {
+            r = litryn_edit_node_whole(authored, t->owner, &whole[i]);
+        }
+        if (r != LITRYN_OK || fragment.kind == LITRYN_AUTHORED_TEXT_VERBATIM ||
+            whole[i].source_entry != 0)
+        {
+            return r;
+        }
+    }
+    const size_t from = whole[0].start + whole[0].length;
+    const size_t to = whole[1].start;
+    litryn_authored_handle root;
+    bool crosses = false;
+    r = litryn_authored_result_root_content(authored, &root);
+    if (r == LITRYN_OK && from <= to)
+    {
+        r = litryn_authored_cell_boundary(authored, root, from, to, &crosses);
+    }
+    *meet = r == LITRYN_OK && from <= to && !crosses;
+    return r;
+}
+
+/* local_texts_meet for two stops' targets of the interaction, in one story. */
+static litryn_result texts_meet(litryn_live_session *s, const native_selection *proved,
+                                litryn_inspection_identity identity, size_t first, size_t second,
+                                bool *meet)
+{
+    *meet = false;
+    size_t local[2] = {first, second};
+    size_t story[2] = {0, 0};
+    const litryn_native_scene *scene = snapshot_scene(&s->good);
+    for (size_t i = 0; scene && i < 2; ++i)
+    {
+        litryn_native_scene_ref ref;
+        const litryn_result r = litryn_native_scene_target(scene, identity, local[i], &ref);
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+        local[i] = ref.local;
+        story[i] = ref.story;
+    }
+    return story[0] != story[1] ? LITRYN_OK : local_texts_meet(s, proved, local[0], local[1], meet);
+}
+
+/* The stop of one transparent boundary's other source representative beside `stop` (after `a`
+ * in `a\strong{bc}`, before `b` inside it): where `stop` stands at its text's edge, with nothing
+ * of that text beyond it, and the neighbouring text, in the same paragraph, begins (ends) there.
+ * SIZE_MAX for none. */
+static litryn_result representative(litryn_live_session *s, const native_selection *proved,
+                                    const litryn_native_edit *v,
+                                    litryn_inspection_identity identity, size_t stop, bool next,
+                                    size_t *out)
+{
+    *out = SIZE_MAX;
+    litryn_native_edit_hit hit;
+    litryn_result r = litryn_native_edit_adjacent(v, identity, stop, next, &hit);
+    if (r != LITRYN_OK || hit.outcome != LITRYN_NATIVE_EDIT_NONE)
+    {
+        return r;
+    }
+    litryn_native_edit_stop at;
+    r = litryn_native_edit_stop_get(v, identity, stop, &at);
+    if (r == LITRYN_OK)
+    {
+        r = litryn_native_edit_beside(v, identity, stop, next, &hit);
+    }
+    if (r != LITRYN_OK || hit.outcome != LITRYN_NATIVE_EDIT_CARET)
+    {
+        return r;
+    }
+    bool meet = false;
+    r = texts_meet(s, proved, identity, next ? at.target : hit.stop.target,
+                   next ? hit.stop.target : at.target, &meet);
+    if (r == LITRYN_OK && meet)
+    {
+        *out = hit.stop.id;
+    }
+    return r;
+}
+
+/* One transparent boundary's two source representatives reach the same character (EDITING
+ * "Inside fixed formatting"). Backspace or Delete from a stop at its text's edge,
+ * which a host sends as the action itself (it finds no stop beside it in that text), deletes the
+ * character beside the other representative, as the range from there to its adjacent stop; a
+ * range whose end stands at its text's edge, holding none of that text, ends at the other
+ * representative instead. Texts in different paragraphs share no such boundary. */
+static litryn_result edit_representatives(litryn_live_session *s, litryn_live_edit_target *id,
+                                          litryn_live_edit_action *action, const void **bytes,
+                                          size_t *length, native_selection *proved)
+{
+    const bool deletion =
+        *action == LITRYN_LIVE_EDIT_DELETE_BACKWARD || *action == LITRYN_LIVE_EDIT_DELETE_FORWARD;
+    if (id->anchor == id->focus ? !deletion : !proved->logical_length || deletion)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_native_scene *scene = snapshot_scene(&s->good);
+    const litryn_native_edit *v = proved->owner->interaction.geometry;
+    litryn_native_edit_view g;
+    litryn_result r;
+    if (scene)
+    {
+        litryn_native_scene_view current;
+        r = litryn_native_scene_get(scene, &current);
+        v = current.interaction;
+    }
+    else
+    {
+        r = LITRYN_OK;
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_native_edit_get(v, &g);
+    }
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    litryn_live_edit_target moved = *id;
+    if (id->anchor == id->focus)
+    {
+        const bool forward = *action == LITRYN_LIVE_EDIT_DELETE_FORWARD;
+        size_t other;
+        litryn_native_edit_hit far;
+        r = representative(s, proved, v, g.identity, id->anchor, forward, &other);
+        if (r != LITRYN_OK || other == SIZE_MAX)
+        {
+            return r;
+        }
+        r = litryn_native_edit_adjacent(v, g.identity, other, forward, &far);
+        if (r != LITRYN_OK || far.outcome != LITRYN_NATIVE_EDIT_CARET)
+        {
+            return r;
+        }
+        moved.anchor = other;
+        moved.focus = far.stop.id;
+    }
+    else
+    {
+        litryn_native_edit_stop a;
+        litryn_native_edit_stop f;
+        r = litryn_native_edit_stop_get(v, g.identity, id->anchor, &a);
+        if (r == LITRYN_OK)
+        {
+            r = litryn_native_edit_stop_get(v, g.identity, id->focus, &f);
+        }
+        const bool anchor_first = a.logical < f.logical;
+        size_t ends[2] = {id->anchor, id->focus};
+        for (size_t e = 0; r == LITRYN_OK && e < 2; ++e)
+        {
+            /* The range's earlier end looks forward, its later one back. */
+            size_t other;
+            r = representative(s, proved, v, g.identity, ends[e], (e == 0) == anchor_first, &other);
+            if (r == LITRYN_OK && other != SIZE_MAX)
+            {
+                ends[e] = other;
+            }
+        }
+        if (r != LITRYN_OK || (ends[0] == id->anchor && ends[1] == id->focus))
+        {
+            return r;
+        }
+        moved.anchor = ends[0];
+        moved.focus = ends[1];
+    }
+    litryn_native_edit_stop first;
+    r = litryn_native_edit_stop_get(v, g.identity, moved.anchor, &first);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    moved.target = first.target;
+    native_selection again;
+    r = native_selection_get(s, moved, &again);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    *proved = again;
+    *id = moved;
+    if (deletion)
+    {
+        *action = LITRYN_LIVE_EDIT_REPLACE_RANGE;
+        *bytes = "";
+        *length = 0;
+    }
+    return LITRYN_OK;
+}
+
+/* The forward planners' allowances (forward_targets.h). A plan inspects its paragraph's text, a
+ * single word or run as long as the source allows (DEVELOPMENT "No artificial limits"), so the
+ * planner's byte allowance grows with the source: four times its length, never less than the fixed
+ * allowance that bounds an ordinary paragraph. Measured in a 1 MiB word, an edit needs: typing less
+ * than its length, erasing a letter more than it, Enter more than twice it but less than three
+ * times. The storage holds the allowance twice beside the targets' index (a scoped plan's source
+ * copy and fragments). */
+static litryn_forward_limits forward_limits(const litryn_live_session *s)
+{
+    litryn_forward_limits limits = {10000,  200000,  2000000, 64000000,
+                                    100000, 1000000, 10000,   10000};
+    const size_t length = litryn_source_length(s->source);
+    const size_t bytes = length > SIZE_MAX / 16 ? SIZE_MAX / 4 : length * 4;
+    if (bytes > limits.planner_bytes)
+    {
+        limits.planner_bytes = bytes;
+        limits.storage_bytes = limits.storage_bytes > SIZE_MAX - 2 * bytes
+                                   ? SIZE_MAX
+                                   : limits.storage_bytes + 2 * bytes;
+    }
+    return limits;
+}
+
 litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target id,
                                litryn_live_edit_action action, const void *bytes, size_t length,
                                litryn_live_update *out, litryn_authored_edit_measurement *work)
 {
     if (!s || !out || !work || !s->policy.editable || !s->policy.native || !s->state.derived ||
         (!bytes && length) || action < LITRYN_LIVE_EDIT_REPLACE_RANGE ||
-        action > LITRYN_LIVE_EDIT_DELETE_FORWARD ||
-        (action &&
-         (length || (action != LITRYN_LIVE_EDIT_PARAGRAPH_BREAK && id.anchor != id.focus))))
+        action > LITRYN_LIVE_EDIT_DELETE_FORWARD || (action && length))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     s->refusal = LITRYN_LIVE_EDIT_REFUSAL_NONE;
+    const bool keep = s->keep_style;
+    s->keep_style = false;
     native_selection proved;
     litryn_result r = native_selection_get(s, id, &proved);
+    if (r == LITRYN_OK && id.anchor != id.focus &&
+        (action == LITRYN_LIVE_EDIT_DELETE_BACKWARD || action == LITRYN_LIVE_EDIT_DELETE_FORWARD))
+    {
+        /* Backspace or Delete with the range the host stepped to its adjacent stop: a stop stands
+         * only at a grapheme boundary (a grapheme's pieces are joined cells), so the key deletes
+         * whole graphemes as the range's deletion (EDITING "Unicode boundaries"). */
+        action = LITRYN_LIVE_EDIT_REPLACE_RANGE;
+        bytes = "";
+    }
+    if (r == LITRYN_OK)
+    {
+        r = edit_representatives(s, &id, &action, &bytes, &length, &proved);
+    }
     if (r != LITRYN_OK)
     {
         return r;
@@ -4888,27 +7322,28 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        r = litryn_forward_range_plan(s->allocator, targets, semantic, s->source, s->syntax,
-                                      document_authored(s), first_target, last_target, selection,
-                                      (unsigned)action, s->policy.line_ending, bytes, length,
-                                      (litryn_forward_limits){10000, 200000, 2000000, 64000000,
-                                                              100000, 1000000, 10000, 10000},
-                                      &plan, &disposition, &capability, &measured, &unicode);
+        r = litryn_forward_range_plan(
+            s->allocator, targets, semantic, s->source, s->syntax, document_authored(s),
+            first_target, last_target, selection, (unsigned)action, s->policy.line_ending, bytes,
+            length, forward_limits(s), &plan, &disposition, &capability, &measured, &unicode);
     }
     else
     {
-        r = litryn_forward_target_plan(s->allocator, targets, semantic, s->source, s->syntax,
-                                       document_authored(s), proved.target, selection,
-                                       (unsigned)action, s->policy.line_ending, bytes, length,
-                                       (litryn_forward_limits){10000, 200000, 2000000, 64000000,
-                                                               100000, 1000000, 10000, 10000},
-                                       &plan, &disposition, &capability, &measured);
+        r = litryn_forward_target_plan(
+            s->allocator, targets, semantic, s->source, s->syntax, document_authored(s),
+            proved.target, selection, (unsigned)action, s->policy.line_ending, bytes, length,
+            forward_limits(s), &plan, &disposition, &capability, &measured);
         /* Enter over a selection in one Text that its paragraph's whole projection refuses (a
          * \block's body beside a heading, list, table or nested block) is the range planner's,
          * whose projection is windowed: structure a separator parts from it is an opaque
-         * neighbour (EDITING_PROFILES "Presentation flow profile"). */
-        if (r == LITRYN_OK && action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK && selection.length &&
-            logical_length && disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED)
+         * neighbour (EDITING "Presentation flow"). */
+        /* Spaces typed over all of a Text, which its own planner keeps no Text of only, are the
+         * range planner's too: a wrapper holding all of it keeps the space (`a\strong{ }d`). */
+        if (r == LITRYN_OK && selection.length && logical_length &&
+            disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED &&
+            (action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK ||
+             (action == LITRYN_LIVE_EDIT_REPLACE_RANGE && length &&
+              capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_EMPTY_BLOCK)))
         {
             litryn_authored_text_edit_plan_destroy(plan);
             plan = NULL;
@@ -4916,10 +7351,8 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
             r = litryn_forward_range_plan(s->allocator, targets, semantic, s->source, s->syntax,
                                           document_authored(s), first_target, last_target,
                                           selection, (unsigned)action, s->policy.line_ending, bytes,
-                                          length,
-                                          (litryn_forward_limits){10000, 200000, 2000000, 64000000,
-                                                                  100000, 1000000, 10000, 10000},
-                                          &plan, &disposition, &capability, &measured, &unicode);
+                                          length, forward_limits(s), &plan, &disposition,
+                                          &capability, &measured, &unicode);
         }
     }
     if (r != LITRYN_OK)
@@ -5050,11 +7483,13 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
         }
     }
     /* Enter on an empty story's caret line makes two real paragraphs and moves to the
-     * second, as Enter does on any empty paragraph. The caret line itself is not one. */
+     * second, as Enter does on any empty paragraph. The caret line itself is not one. An empty
+     * item's caret line, whose Enter ends its list, replaces bytes and is planned whole. */
     static const char *const two_paragraphs[] = {"\\blankline{}\n\n\\blankline{}",
                                                  "\\blankline{}\r\n\r\n\\blankline{}",
                                                  "\\blankline{}\r\r\\blankline{}"};
-    if (r == LITRYN_OK && edit_count == 1 && action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK &&
+    if (r == LITRYN_OK && edit_count == 1 && !edits[0].delete_length &&
+        action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK &&
         ((const litryn_forward_target *)targets->targets.data)[proved.target].kind ==
             LITRYN_FORWARD_TARGET_EMPTY_STORY)
     {
@@ -5069,6 +7504,22 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
         post.length = 0;
         post.kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
     }
+    /* Typing at once where a deletion took formatting away writes it again around the text; a
+     * deletion that takes it away keeps it for that (EDITING "Inside fixed formatting"). */
+    unsigned char *styled = NULL;
+    size_t styled_size = 0;
+    const bool typed_kept = r == LITRYN_OK && edit_count == 1 &&
+                            action == LITRYN_LIVE_EDIT_REPLACE_RANGE && length && !selection.length;
+    if (typed_kept)
+    {
+        r = kept_style_write(s, keep, id.revision, edits, &post, &styled, &styled_size);
+    }
+    const bool deleting =
+        r == LITRYN_OK && edit_count == 1 && !length && action != LITRYN_LIVE_EDIT_PARAGRAPH_BREAK;
+    if (deleting)
+    {
+        r = kept_style_record(s, selection, edits);
+    }
     if (r == LITRYN_OK)
     {
         r = litryn_live_apply(s, id.epoch, id.revision, edits, edit_count, out);
@@ -5076,6 +7527,15 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
         {
             s->post = post;
         }
+    }
+    const bool recorded = deleting && s->kept_revision == UINT64_MAX;
+    s->kept_revision = recorded && r == LITRYN_OK && out->committed ? s->state.revision
+                       : recorded                                   ? 0
+                                                                    : s->kept_revision;
+    s->kept_written[0] = s->kept_written[1] = 0;
+    if (styled)
+    {
+        litryn_deallocate(s->allocator, styled, styled_size, 1);
     }
     litryn_deallocate(s->allocator, edits, edit_storage, _Alignof(litryn_source_edit));
     litryn_authored_text_edit_plan_destroy(plan);
@@ -5144,11 +7604,18 @@ static litryn_result format_source_targets(litryn_live_session *s,
     return LITRYN_OK;
 }
 
+/* Whether the selection's mark of `kind` comes, anywhere in [first, last]'s text, from outside
+ * what the planner's profile reads (*external): a named style's, a document's or the host's, a
+ * `strike` or `underline` property's, or a `\\format`'s or `\\block`'s outside the body; or where
+ * a named style takes away a mark a wrapper or property around it sets. *all_on: every selected
+ * character shows the mark, as the evaluated text has it. A prose script is the profile's alone:
+ * never external. */
 static litryn_result format_external_style(const litryn_evaluated_snapshot *view,
                                            const litryn_authored_result *authored,
                                            const litryn_forward_target *targets, size_t first,
                                            size_t last, size_t body_start, size_t body_end,
-                                           litryn_authored_wrapper_kind kind, bool *external)
+                                           litryn_authored_wrapper_kind kind, bool *external,
+                                           bool *all_on)
 {
     const size_t start = targets[first].logical_start;
     const size_t end = targets[last].logical_start + targets[last].logical_length;
@@ -5158,7 +7625,30 @@ static litryn_result format_external_style(const litryn_evaluated_snapshot *view
                                                start, SIZE_MAX, &probes);
     size_t previous = SIZE_MAX;
     *external = false;
+    *all_on = true;
     size_t mapped = 0;
+    if (kind == LITRYN_AUTHORED_WRAPPER_SUPERSCRIPT || kind == LITRYN_AUTHORED_WRAPPER_SUBSCRIPT)
+    {
+        *all_on = false;
+        return LITRYN_OK;
+    }
+    /* The property the mark's provenance is recorded on, the contribution of its own wrapper,
+     * and whether a `\\format`'s or `\\block`'s property in the body is read as the mark too
+     * (font-weight and italic; a `strike` or `underline` property is not). */
+    const litryn_typography_property field =
+        kind == LITRYN_AUTHORED_WRAPPER_STRONG      ? LITRYN_TYPOGRAPHY_FONT_WEIGHT
+        : kind == LITRYN_AUTHORED_WRAPPER_EMPHASIS  ? LITRYN_TYPOGRAPHY_FONT_STYLE
+        : kind == LITRYN_AUTHORED_WRAPPER_UNDERLINE ? LITRYN_TYPOGRAPHY_UNDERLINE_LINE
+                                                    : LITRYN_TYPOGRAPHY_TEXT_DECORATION;
+    const litryn_typography_contribution fixed =
+        kind == LITRYN_AUTHORED_WRAPPER_STRONG      ? LITRYN_TYPOGRAPHY_STRONG_CONTRIBUTION
+        : kind == LITRYN_AUTHORED_WRAPPER_EMPHASIS  ? LITRYN_TYPOGRAPHY_EMPHASIS_CONTRIBUTION
+        : kind == LITRYN_AUTHORED_WRAPPER_UNDERLINE ? LITRYN_TYPOGRAPHY_UNDERLINE_CONTRIBUTION
+                                                    : LITRYN_TYPOGRAPHY_STRIKE_CONTRIBUTION;
+    const bool property_mark =
+        kind == LITRYN_AUTHORED_WRAPPER_STRONG || kind == LITRYN_AUTHORED_WRAPPER_EMPHASIS;
+    const litryn_u32 line = kind == LITRYN_AUTHORED_WRAPPER_UNDERLINE ? LITRYN_TYPOGRAPHY_UNDERLINE
+                                                                      : LITRYN_TYPOGRAPHY_STRIKE;
     for (size_t i = low; i < view->item_count; ++i)
     {
         const litryn_text_item item = litryn_evaluated_item_at(view, &at, i);
@@ -5168,15 +7658,23 @@ static litryn_result format_external_style(const litryn_evaluated_snapshot *view
         }
         for (size_t j = item.first_mapping; j < item.first_mapping + item.mapping_count; ++j)
         {
-            size_t context = litryn_text_mapping_at(&view->records, &mapped, j).context;
+            const litryn_text_mapping mapping = litryn_text_mapping_at(&view->records, &mapped, j);
+            /* Only the selected text's: a scope beside it is a neighbour. */
+            if (!mapping.logical_length || mapping.logical_start >= end ||
+                mapping.logical_start + mapping.logical_length <= start)
+            {
+                continue;
+            }
+            size_t context = mapping.context;
             if (context == previous)
             {
                 continue;
             }
             previous = context;
             /* Each walk is its context chain; a chain longer than the contexts is a cycle. Any
-             * selection may be walked (ROADMAP D11). */
+             * selection may be walked (DEVELOPMENT "No artificial limits"). */
             size_t visits = 0;
+            bool leaf = true, taken = false;
             while (context != SIZE_MAX)
             {
                 if (++visits > view->context_count)
@@ -5188,43 +7686,51 @@ static litryn_result format_external_style(const litryn_evaluated_snapshot *view
                     return LITRYN_ERROR_INVALID_ARGUMENT;
                 }
                 const litryn_typography_context *c = &view->contexts[context];
+                /* Bold from 700 up, as the planner's profile reads a weight (LANGUAGE §6). */
                 const bool on = kind == LITRYN_AUTHORED_WRAPPER_STRONG
-                                    ? c->values.weight == LITRYN_TYPOGRAPHY_BOLD
+                                    ? c->values->weight >= LITRYN_TYPOGRAPHY_BOLD
                                 : kind == LITRYN_AUTHORED_WRAPPER_EMPHASIS
-                                    ? c->values.style == LITRYN_TYPOGRAPHY_ITALIC
-                                    : (c->values.decoration & LITRYN_TYPOGRAPHY_STRIKE) != 0;
-                const litryn_typography_provenance property =
-                    c->properties[kind == LITRYN_AUTHORED_WRAPPER_STRONG
-                                      ? LITRYN_TYPOGRAPHY_FONT_WEIGHT
-                                  : kind == LITRYN_AUTHORED_WRAPPER_EMPHASIS
-                                      ? LITRYN_TYPOGRAPHY_FONT_STYLE
-                                      : LITRYN_TYPOGRAPHY_TEXT_DECORATION];
+                                    ? c->values->style == LITRYN_TYPOGRAPHY_ITALIC
+                                    : (c->values->decoration & line) != 0;
+                const litryn_typography_provenance property = c->properties[field];
+                if (leaf)
+                {
+                    *all_on = *all_on && on;
+                    /* A named style taking the mark away inside a wrapper or property that sets
+                     * it: the profile would read the mark as on. */
+                    taken = !on && property.contribution == LITRYN_TYPOGRAPHY_NAMED_CONTRIBUTION;
+                }
+                else if (on && taken)
+                {
+                    *external = true;
+                }
+                leaf = false;
                 if (on)
                 {
-                    const litryn_typography_contribution fixed =
-                        kind == LITRYN_AUTHORED_WRAPPER_STRONG
-                            ? LITRYN_TYPOGRAPHY_STRONG_CONTRIBUTION
-                        : kind == LITRYN_AUTHORED_WRAPPER_EMPHASIS
-                            ? LITRYN_TYPOGRAPHY_EMPHASIS_CONTRIBUTION
-                            : LITRYN_TYPOGRAPHY_STRIKE_CONTRIBUTION;
-                    if (property.owner.domain != LITRYN_FLOW_AUTHORED ||
-                        property.contribution != fixed)
+                    /* The wrapper's own mark, or a `\\format`'s or `\\block`'s `font-weight` or
+                     * `italic` in the body, which the planner's profile reads as the mark too (ON
+                     * is then a no-op and OFF refuses there); a `strike` or `underline` property,
+                     * a named style's, a document's or the host's is not. */
+                    bool outside =
+                        property.owner.domain != LITRYN_FLOW_AUTHORED ||
+                        (property.contribution != fixed &&
+                         (property.contribution != LITRYN_TYPOGRAPHY_STYLE_CONTRIBUTION ||
+                          !property_mark)) ||
+                        !litryn_authored_handle_is_valid(property.supplier);
+                    if (!outside)
                     {
-                        *external = true;
-                        return LITRYN_OK;
+                        litryn_authored_origin origin;
+                        litryn_result r =
+                            litryn_edit_node_whole(authored, property.supplier, &origin);
+                        if (r != LITRYN_OK)
+                        {
+                            return r;
+                        }
+                        outside = origin.source_entry || origin.start < body_start ||
+                                  origin.start > body_end ||
+                                  origin.length > body_end - origin.start;
                     }
-                    litryn_authored_origin origin;
-                    litryn_result r = litryn_edit_node_whole(authored, property.supplier, &origin);
-                    if (r != LITRYN_OK)
-                    {
-                        return r;
-                    }
-                    if (origin.source_entry || origin.start < body_start ||
-                        origin.start > body_end || origin.length > body_end - origin.start)
-                    {
-                        *external = true;
-                        return LITRYN_OK;
-                    }
+                    *external = *external || outside;
                 }
                 if (c->parent != SIZE_MAX && c->parent >= context)
                 {
@@ -5237,12 +7743,20 @@ static litryn_result format_external_style(const litryn_evaluated_snapshot *view
     return LITRYN_OK;
 }
 
+/* With `checked`, `*out_refused` when the plan's bytes would not parse (planned_source_parses):
+ * nothing commits. `extra`, when it changes anything, is one more edit outside the plan's (a
+ * paragraph's style declaration), committed in the same transaction. */
 static litryn_result apply_source_plan(litryn_live_session *s, litryn_authored_text_edit_plan *plan,
+                                       const litryn_source_edit *extra, bool checked,
+                                       const litryn_live_paragraph_fields *fields,
                                        litryn_live_update *out,
-                                       litryn_authored_edit_post_selection *out_post)
+                                       litryn_authored_edit_post_selection *out_post,
+                                       bool *out_refused)
 {
+    *out_refused = false;
+    const bool more = extra && (extra->delete_length || extra->insert_length);
     const size_t count = litryn_authored_text_edit_plan_edit_count(plan);
-    if (count > s->policy.edits || count > SIZE_MAX / sizeof(litryn_source_edit))
+    if (count + more > s->policy.edits || count > SIZE_MAX / sizeof(litryn_source_edit) - 1)
     {
         return LITRYN_ERROR_LIMIT;
     }
@@ -5251,7 +7765,7 @@ static litryn_result apply_source_plan(litryn_live_session *s, litryn_authored_t
                                          _Alignof(litryn_source_edit));
     if (r == LITRYN_OK)
     {
-        r = litryn_vector_reserve(&edits, count);
+        r = litryn_vector_reserve(&edits, count + more);
     }
     for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
     {
@@ -5267,7 +7781,44 @@ static litryn_result apply_source_plan(litryn_live_session *s, litryn_authored_t
     {
         r = litryn_authored_text_edit_plan_post_selection(plan, &post);
     }
-    if (r == LITRYN_OK)
+    if (r == LITRYN_OK && more)
+    {
+        /* In order among the plan's, overlapping none; a selection after it moves with it. */
+        litryn_source_edit *all = edits.data;
+        size_t at = 0;
+        while (at < edits.length && all[at].start < extra->start)
+        {
+            ++at;
+        }
+        if ((at && all[at - 1].start + all[at - 1].delete_length > extra->start) ||
+            (at < edits.length && extra->start + extra->delete_length > all[at].start))
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        else
+        {
+            r = litryn_vector_append(&edits, extra, 1);
+            all = edits.data;
+            memmove(all + at + 1, all + at, (edits.length - 1 - at) * sizeof(*all));
+            all[at] = *extra;
+            if (r == LITRYN_OK && !at) /* Before the paragraph, and so before its selection. */
+            {
+                post.start = post.start - extra->delete_length + extra->insert_length;
+            }
+        }
+    }
+    bool parses = !checked;
+    if (r == LITRYN_OK && checked)
+    {
+        r = planned_source_parses(s, edits.data, edits.length, &parses);
+        *out_refused = r == LITRYN_OK && !parses;
+    }
+    if (r == LITRYN_OK && parses && fields && fields->admits)
+    {
+        r = fields->admits(fields->context, edits.data, edits.length, &parses);
+        *out_refused = r == LITRYN_OK && !parses;
+    }
+    if (r == LITRYN_OK && parses)
     {
         r = litryn_live_apply(s, s->state.epoch, s->state.revision, edits.data, edits.length, out);
         if (r == LITRYN_OK)
@@ -5306,8 +7857,17 @@ static litryn_result paragraph_selection(native_selection *proof, size_t index)
     size_t right = SIZE_MAX;
     size_t left_position = 0;
     size_t right_position = 0;
+    size_t left_logical = 0;
+    size_t right_logical = 0;
     size_t first = SIZE_MAX;
     size_t last = SIZE_MAX;
+    /* A paragraph starting or ending with an inline object (a field, say) is selected by its
+     * Texts: from its first Text's first stop to its last Text's last (the style or composition
+     * change is the whole paragraph's either way). */
+    size_t first_text = SIZE_MAX;
+    size_t last_text = SIZE_MAX;
+    size_t first_text_position = 0;
+    size_t last_text_position = 0;
     litryn_native_edit_reader cells = {.index = capture->geometry};
     for (size_t i = 0; i < capture->stop_count; ++i)
     {
@@ -5319,9 +7879,9 @@ static litryn_result paragraph_selection(native_selection *proof, size_t index)
         }
         const litryn_native_edit_cell *cell = &value;
         /* Suppressed wrap spaces and source breaks cover bytes but deliberately
-         * have no caret stops. Singleton markers expose just their proved side. */
-        if (cell->suppressed || (cell->kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER &&
-                                 (i % 2 != 0) != cell->singleton_right))
+         * have no caret stops. Singleton markers expose just their proved side, a broken
+         * formula's pieces its start where it starts. */
+        if (!litryn_native_edit_has_stop(cell, i % 2 != 0))
         {
             continue;
         }
@@ -5342,24 +7902,70 @@ static litryn_result paragraph_selection(native_selection *proof, size_t index)
         {
             return status;
         }
-        if (stop.logical == p->logical_start &&
-            (left == SIZE_MAX || source.position < left_position))
+        if (((const litryn_forward_target *)proof->owner->edits.targets.data)[stop.target].kind ==
+            LITRYN_FORWARD_TARGET_TEXT)
+        {
+            if (first_text == SIZE_MAX || source.position < first_text_position)
+            {
+                first_text = stop.target;
+                first_text_position = source.position;
+            }
+            if (last_text == SIZE_MAX || source.position > last_text_position)
+            {
+                last_text = stop.target;
+                last_text_position = source.position;
+            }
+        }
+        /* The paragraph's first and last stops; they must lie at its logical edges (below). */
+        if (left == SIZE_MAX || stop.logical < left_logical ||
+            (stop.logical == left_logical && source.position < left_position))
         {
             left = i;
+            left_logical = stop.logical;
             left_position = source.position;
             first = stop.target;
         }
-        if (stop.logical == p->logical_start + p->logical_length &&
-            (right == SIZE_MAX || source.position > right_position))
+        if (right == SIZE_MAX || stop.logical > right_logical ||
+            (stop.logical == right_logical && source.position > right_position))
         {
             right = i;
+            right_logical = stop.logical;
             right_position = source.position;
             last = stop.target;
         }
     }
-    if (left == SIZE_MAX || right == SIZE_MAX || right_position <= left_position)
+    if (left == SIZE_MAX || right == SIZE_MAX || right_position <= left_position ||
+        right_logical != p->logical_start + p->logical_length ||
+        p->context >= proof->view.context_count)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* Its first stop is at its logical start, or after the label its own scope generates there,
+     * which takes no caret: a caption's or a numbered heading's, mapped to that scope itself.
+     * Other generated text before it (a script's, round forwarded text) leaves the paragraph
+     * unproved. */
+    if (left_logical != p->logical_start)
+    {
+        const size_t scope = proof->view.contexts[p->context].paragraph_scope;
+        size_t cursor = 0;
+        for (size_t j = p->first_mapping; j < p->first_mapping + p->mapping_count; ++j)
+        {
+            const litryn_text_mapping m = litryn_text_mapping_at(&proof->view.records, &cursor, j);
+            if (m.logical_length && m.logical_start < left_logical &&
+                (!scope || m.context != scope))
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+        }
+    }
+    proof->paragraph_start = left_position;
+    proof->paragraph_end = right_position;
+    if (first_text != SIZE_MAX && last_text_position > first_text_position)
+    {
+        left_position = first_text_position;
+        right_position = last_text_position;
+        first = first_text;
+        last = last_text;
     }
     proof->source = (litryn_authored_edit_selection){left_position, right_position - left_position,
                                                      LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
@@ -5372,9 +7978,13 @@ static litryn_result paragraph_selection(native_selection *proof, size_t index)
     return LITRYN_OK;
 }
 
+/* A paragraph's composition change: among its own scope's options, or a new scope round it
+ * holding the one field, `\\block(field:value){…}`, or for a bare table cell's paragraph the
+ * \\cell holding its text, `\\cell(field:value){…}` (`cell`, LANGUAGE §8: a cell that is
+ * exactly one \\cell(…){…} takes options). */
 static litryn_result paragraph_composition_plan(
     litryn_live_session *s, const litryn_authored_format_range *range, litryn_source_id source_id,
-    const litryn_live_composition_change *change, litryn_authored_text_edit_plan **out,
+    const litryn_live_composition_change *change, bool cell, litryn_authored_text_edit_plan **out,
     litryn_authored_edit_disposition *disposition, litryn_authored_edit_capability *capability,
     litryn_authored_edit_measurement *work)
 {
@@ -5410,31 +8020,590 @@ static litryn_result paragraph_composition_plan(
         {
             return r;
         }
-        /* `(field:value)` becomes the block's own flat option (amendment 12):
-         * `\\block(field:value){`. */
-        static const char prefix[] = "\\block";
-        memcpy(bytes, prefix, sizeof(prefix) - 1);
-        memcpy(bytes + sizeof(prefix) - 1, record, length);
-        memcpy(bytes + sizeof(prefix) - 1 + length, "{", 1);
+        /* `(field:value)` becomes the block's own flat option:
+         * `\\block(field:value){`, or the cell's. */
+        const char *prefix = cell ? "\\cell" : "\\block";
+        const size_t prefix_length = strlen(prefix);
+        memcpy(bytes, prefix, prefix_length);
+        memcpy(bytes + prefix_length, record, length);
+        memcpy(bytes + prefix_length + length, "{", 1);
         header.opening = (const unsigned char *)bytes;
-        header.opening_length = sizeof(prefix) - 1 + length + 1;
+        header.opening_length = prefix_length + length + 1;
     }
     return litryn_authored_paragraph_header_range_plan(s->allocator, range, &header, out,
                                                        disposition, capability, work);
 }
 
+/* A bare table cell's paragraph style: the \\cell holding its text, with the style its own
+ * `style:` option, `\\cell(style:name){…}` (LANGUAGE §6, §8). */
+static litryn_result cell_style_plan(litryn_live_session *s,
+                                     const litryn_authored_format_range *range, const char *named,
+                                     litryn_authored_text_edit_plan **out,
+                                     litryn_authored_edit_disposition *disposition,
+                                     litryn_authored_edit_capability *capability,
+                                     litryn_authored_edit_measurement *work)
+{
+    litryn_spelling opening;
+    litryn_spelling_init(&opening, s->allocator);
+    litryn_result r = litryn_spelling_add(&opening, "\\cell(style:");
+    r = r == LITRYN_OK ? litryn_spelling_add(&opening, named) : r;
+    r = r == LITRYN_OK ? litryn_spelling_add(&opening, "){") : r;
+    const litryn_authored_paragraph_header header = {
+        .opening = (const unsigned char *)opening.bytes, .opening_length = opening.length};
+    r = r == LITRYN_OK ? litryn_authored_paragraph_header_range_plan(
+                             s->allocator, range, &header, out, disposition, capability, work)
+                       : r;
+    litryn_spelling_destroy(&opening);
+    return r;
+}
+
+/* A change of a paragraph's own scope's options: one composition field, or its own fields. */
+typedef struct paragraph_header
+{
+    const litryn_live_composition_change *composition;
+    const litryn_live_paragraph_fields *fields;
+} paragraph_header;
+
+bool litryn_live_paragraph_field(const char *name, bool cell)
+{
+    const size_t n = strlen(name);
+    const litryn_property_class kind = litryn_property_class_of((const unsigned char *)name, n);
+    return (kind == LITRYN_PROPERTY_TEXT || kind == LITRYN_PROPERTY_PARAGRAPH ||
+            kind == LITRYN_PROPERTY_COMPOSITION || (kind == LITRYN_PROPERTY_BOX && !cell)) &&
+           litryn_option_class_of((const unsigned char *)name, n) == LITRYN_OPTION_OTHER &&
+           !(cell && !strcmp(name, "span"));
+}
+
+/* The bytes an option's value is written with. */
+static litryn_result written_value(const litryn_live_session *s, litryn_authored_origin value,
+                                   litryn_vector *out, size_t *at)
+{
+    *at = out->length;
+    litryn_result r = litryn_vector_reserve(out, out->length + value.length);
+    if (r == LITRYN_OK)
+    {
+        r = litryn_source_copy(s->source, s->state.revision, value.start, value.length,
+                               (unsigned char *)out->data + out->length);
+    }
+    if (r == LITRYN_OK)
+    {
+        out->length += value.length;
+    }
+    return r;
+}
+
+/* A paragraph's own fields as changes of its scope, each removed, in *removed and, with
+ * `to_style`, as changes of a style, each written as the paragraph writes it, in *styled: with
+ * `by_part`, a composition record by its parts, which merge by name. `options` and `parts` hold
+ * what the changes name, `values` their bytes. */
+static litryn_result own_field_changes(litryn_live_session *s, litryn_source_id id,
+                                       litryn_authored_handle scope, bool cell, bool to_style,
+                                       bool by_part, litryn_vector *options, litryn_vector *parts,
+                                       litryn_vector *values, litryn_vector *removed,
+                                       litryn_vector *styled)
+{
+    litryn_result r = litryn_options_read(s->source, id, document_authored(s), scope, options);
+    const litryn_option_written *own = options->data;
+    /* Every record's parts first: the changes then point into vectors that no longer grow. */
+    for (size_t i = 0; r == LITRYN_OK && by_part && i < options->length; ++i)
+    {
+        litryn_authored_node_info value;
+        r = litryn_authored_result_node(document_authored(s), own[i].value_node, &value);
+        if (r == LITRYN_OK && litryn_live_paragraph_field(own[i].name, cell) &&
+            value.kind == LITRYN_AUTHORED_RECORD &&
+            litryn_property_class_of((const unsigned char *)own[i].name, strlen(own[i].name)) ==
+                LITRYN_PROPERTY_COMPOSITION)
+        {
+            const size_t first = parts->length;
+            r = litryn_options_read(s->source, id, document_authored(s), own[i].value_node, parts);
+            /* Each part remembers its record by the binding it was written in. */
+            litryn_option_written *read = parts->data;
+            for (size_t k = first; r == LITRYN_OK && k < parts->length; ++k)
+            {
+                read[k].binding = own[i].binding;
+            }
+        }
+    }
+    const litryn_option_written *part = parts->data;
+    size_t *at = NULL;
+    const size_t spelled = options->length + parts->length;
+    if (r != LITRYN_OK || !spelled)
+    {
+        return r; /* No option, so no field. */
+    }
+    r = litryn_allocate(s->allocator, spelled * sizeof(*at), _Alignof(size_t), (void **)&at);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    for (size_t i = 0; r == LITRYN_OK && i < options->length; ++i)
+    {
+        r = written_value(s, own[i].value, values, &at[i]);
+    }
+    for (size_t k = 0; r == LITRYN_OK && k < parts->length; ++k)
+    {
+        r = written_value(s, part[k].value, values, &at[options->length + k]);
+    }
+    const unsigned char *bytes = values->data;
+    for (size_t i = 0; r == LITRYN_OK && i < options->length; ++i)
+    {
+        if (!litryn_live_paragraph_field(own[i].name, cell))
+        {
+            continue;
+        }
+        const litryn_option_change gone = {.name = own[i].name};
+        r = litryn_vector_append(removed, &gone, 1);
+        bool split = false;
+        for (size_t k = 0; r == LITRYN_OK && to_style && k < parts->length; ++k)
+        {
+            if (part[k].binding.start != own[i].binding.start)
+            {
+                continue;
+            }
+            split = true;
+            const litryn_option_change change = {
+                own[i].name, part[k].name, bytes + at[options->length + k], part[k].value.length};
+            r = part[k].name[0] ? litryn_vector_append(styled, &change, 1)
+                                : LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        if (r == LITRYN_OK && to_style && !split)
+        {
+            const litryn_option_change change = {own[i].name, NULL, bytes + at[i],
+                                                 own[i].value.length};
+            r = litryn_vector_append(styled, &change, 1);
+        }
+    }
+    litryn_deallocate(s->allocator, at, spelled * sizeof(*at), _Alignof(size_t));
+    return r;
+}
+
+/* A new style's declaration holding the paragraph's own fields as it writes them, based on its
+ * style: `\style(name, base: style, field: value, …)`, placed by litryn_publishing_style_declare
+ * with its bytes in *out. */
+static litryn_result new_style_declaration(litryn_live_session *s, litryn_source_id id,
+                                           const litryn_live_paragraph_fields *f, const char *base,
+                                           const litryn_option_change *fields, size_t count,
+                                           litryn_vector *out, litryn_source_edit *edit)
+{
+    litryn_vector spelled = {0};
+    litryn_result r = litryn_vector_init(&spelled, s->allocator, 1, 1);
+    const char *sep = f->compact ? "," : ", ";
+    const char *colon = f->compact ? ":" : ": ";
+
+    const struct
+    {
+        const void *bytes;
+        size_t length;
+    } head[] = {
+        {"\\style(", 7},         {f->style, strlen(f->style)},       {sep, *base ? strlen(sep) : 0},
+        {"base", *base ? 4 : 0}, {colon, *base ? strlen(colon) : 0}, {base, strlen(base)}};
+
+    for (size_t i = 0; r == LITRYN_OK && i < sizeof(head) / sizeof(*head); ++i)
+    {
+        r = head[i].length ? litryn_vector_append(&spelled, head[i].bytes, head[i].length) : r;
+    }
+    for (size_t i = 0; r == LITRYN_OK && i < count; ++i)
+    {
+        r = litryn_vector_append(&spelled, sep, strlen(sep));
+        if (r == LITRYN_OK)
+        {
+            r = litryn_vector_append(&spelled, fields[i].name, strlen(fields[i].name));
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_vector_append(&spelled, colon, strlen(colon));
+        }
+        if (r == LITRYN_OK)
+        {
+            r = litryn_vector_append(&spelled, fields[i].spelling, fields[i].length);
+        }
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_vector_append(&spelled, ")", 1);
+    }
+    /* Room for the line endings round it, at most two bytes each. */
+    out->length = 0;
+    if (r == LITRYN_OK)
+    {
+        r = spelled.length > SIZE_MAX - 8 ? LITRYN_ERROR_OVERFLOW
+                                          : litryn_vector_reserve(out, spelled.length + 8);
+    }
+    litryn_publishing_report graph = {0};
+    if (r == LITRYN_OK)
+    {
+        r = graph_build(s, id, &graph);
+    }
+    if (r == LITRYN_OK)
+    {
+        r = graph.outcome == LITRYN_PUBLISHING_READY
+                ? litryn_publishing_style_declare(graph.result, s->source, id, s->state.revision,
+                                                  f->style, spelled.data, spelled.length, out->data,
+                                                  spelled.length + 8, edit)
+                : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_publishing_report_destroy(&graph);
+    litryn_vector_destroy(&spelled);
+    return r;
+}
+
+/* The paragraph's style declaration with its own fields written into it, merged by name. */
+static litryn_result style_update(litryn_live_session *s, litryn_source_id id, const char *named,
+                                  const litryn_option_change *fields, size_t count,
+                                  litryn_vector *out, litryn_source_edit *edit)
+{
+    litryn_publishing_report graph = {0};
+    litryn_result r = graph_build(s, id, &graph);
+    litryn_publishing_view view;
+    if (r == LITRYN_OK)
+    {
+        r = graph.outcome == LITRYN_PUBLISHING_READY ? litryn_publishing_get(graph.result, &view)
+                                                     : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_publishing_style *style = NULL;
+    for (size_t i = 0; r == LITRYN_OK && i < view.style_count && !style; ++i)
+    {
+        style = !strcmp(view.styles[i].id, named) ? &view.styles[i] : NULL;
+    }
+    /* A library's style is edited in its library, another file's in that file. */
+    if (r == LITRYN_OK && (!style || style->library || style->whole.source_entry ||
+                           !litryn_authored_handle_is_valid(style->call)))
+    {
+        r = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_options_plan(s->allocator, s->source, id, s->state.revision,
+                                document_authored(s), style->call, NULL, fields, count, out, edit);
+    }
+    litryn_publishing_report_destroy(&graph);
+    return r;
+}
+
+/* Whether the options list `list` is written `a:b,c:d` rather than `a: b, c: d`, from its first
+ * separator; *compact is kept for a list with none (the document's spacing). */
+static litryn_result list_compact(litryn_live_session *s, litryn_authored_origin list,
+                                  bool *compact)
+{
+    litryn_result r = LITRYN_OK;
+    bool decided = false;
+    unsigned char chunk[256];
+    for (size_t at = list.start; r == LITRYN_OK && !decided && at + 1 < list.start + list.length;)
+    {
+        const size_t left = list.start + list.length - at;
+        const size_t take = left < sizeof(chunk) ? left : sizeof(chunk);
+        r = litryn_source_copy(s->source, s->state.revision, at, take, chunk);
+        for (size_t i = 0; r == LITRYN_OK && !decided && i + 1 < take; ++i)
+        {
+            decided = chunk[i] == ':' || chunk[i] == ',';
+            *compact = decided ? chunk[i + 1] != ' ' : *compact;
+        }
+        at += take - 1;
+    }
+    return r;
+}
+
+/* The options list of `scope`, a zero length when it has none. */
+static litryn_result scope_list(litryn_live_session *s, litryn_authored_handle scope,
+                                litryn_authored_origin *list)
+{
+    *list = (litryn_authored_origin){0};
+    litryn_authored_node_info n;
+    litryn_result r = litryn_authored_result_node(document_authored(s), scope, &n);
+    for (size_t i = 0; r == LITRYN_OK && i < n.origin_count && !list->length; ++i)
+    {
+        litryn_authored_origin o;
+        r = litryn_authored_result_origin(document_authored(s), scope, i, &o);
+        *list = r == LITRYN_OK && o.role == LITRYN_AUTHORED_ORIGIN_ARGUMENT_LIST ? o : *list;
+    }
+    return r;
+}
+
+/* A part of a paragraph's box stroke on its own scope (litryn_publishing_scope_box_edit), as
+ * the header's one edit, its bytes in *bytes: *boxed when the scope has an options list to write
+ * it in, else false and nothing planned. */
+static litryn_result box_scope_edits(litryn_live_session *s, litryn_source_id id,
+                                     litryn_authored_handle scope, const char *style,
+                                     const litryn_live_paragraph_fields *f, litryn_vector *bytes,
+                                     litryn_authored_paragraph_header *header, bool *boxed)
+{
+    *boxed = false;
+    if (!litryn_authored_handle_is_valid(scope))
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_origin list;
+    litryn_result r = scope_list(s, scope, &list);
+    if (r != LITRYN_OK || !list.length)
+    {
+        return r;
+    }
+    /* The list's own spacing is followed; a list with no separator takes the document's. */
+    bool compact = f->compact;
+    r = list_compact(s, list, &compact);
+    if (!f->length || f->length > SIZE_MAX / 8 || memchr(f->spelling, 0, f->length))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* The value whole, and the plan's bytes sized to it (DEVELOPMENT "No artificial limits"). */
+    litryn_spelling value, planned;
+    litryn_spelling_init(&value, s->allocator);
+    litryn_spelling_init(&planned, s->allocator);
+    char *room = NULL;
+    const size_t capacity = 4 * f->length + 2048;
+    r = litryn_spelling_append(&value, f->spelling, f->length);
+    r = r == LITRYN_OK ? litryn_spelling_extend(&planned, capacity, &room) : r;
+    litryn_publishing_report graph = {0};
+    r = r == LITRYN_OK ? graph_build(s, id, &graph) : r;
+    if (r == LITRYN_OK && graph.outcome != LITRYN_PUBLISHING_READY)
+    {
+        r = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_publishing_graphic_plan plan = {0};
+    if (r == LITRYN_OK)
+    {
+        r = litryn_publishing_scope_box_edit(graph.result, s->source, id, s->state.revision, scope,
+                                             style && *style ? style : NULL, f->box, value.bytes,
+                                             room, capacity, &plan, compact);
+    }
+    /* The plan's edits, in order, as one: what lies between them kept. */
+    const size_t start = plan.count ? plan.edits[0].start : 0;
+    const size_t end =
+        plan.count ? plan.edits[plan.count - 1].start + plan.edits[plan.count - 1].delete_length
+                   : 0;
+    for (size_t i = 0, at = start; r == LITRYN_OK && i < plan.count; ++i)
+    {
+        const litryn_source_edit *e = &plan.edits[i];
+        const size_t kept = e->start - at;
+        r = e->start < at || kept > SIZE_MAX - bytes->length
+                ? LITRYN_ERROR_INVALID_ARGUMENT
+                : litryn_vector_reserve(bytes, bytes->length + kept);
+        if (r == LITRYN_OK && kept)
+        {
+            r = litryn_source_copy(s->source, s->state.revision, at, kept,
+                                   (unsigned char *)bytes->data + bytes->length);
+            bytes->length += r == LITRYN_OK ? kept : 0;
+        }
+        if (r == LITRYN_OK && e->insert_length)
+        {
+            r = litryn_vector_append(bytes, e->insert, e->insert_length);
+        }
+        at = e->start + e->delete_length;
+    }
+    if (r == LITRYN_OK)
+    {
+        header->edits[0] = (litryn_source_edit){.start = start,
+                                                .delete_length = end - start,
+                                                .insert = bytes->data,
+                                                .insert_length = bytes->length};
+        header->count = plan.count != 0;
+        *boxed = true;
+    }
+    litryn_publishing_report_destroy(&graph);
+    litryn_spelling_destroy(&planned);
+    litryn_spelling_destroy(&value);
+    return r;
+}
+
+/* A paragraph's own fields changed (litryn_live_paragraph_fields): among its own scope's options,
+ * or in a new scope round it, `\block(field:value){…}` (`\cell(…){…}` for a bare cell's); and,
+ * moving them, its style's declaration as `extra`, its bytes in *extra_bytes. */
+static litryn_result paragraph_fields_plan(
+    litryn_live_session *s, const litryn_authored_format_range *range, litryn_source_id source_id,
+    const char *scope_style, const litryn_live_paragraph_fields *f, bool cell,
+    litryn_authored_text_edit_plan **out, litryn_authored_edit_disposition *disposition,
+    litryn_authored_edit_capability *capability, litryn_authored_edit_measurement *work,
+    litryn_vector *extra_bytes, litryn_source_edit *extra)
+{
+    const litryn_authored_handle scope = litryn_authored_paragraph_scope(range);
+    litryn_vector options = {0};
+    litryn_vector parts = {0};
+    litryn_vector values = {0};
+    litryn_vector removed = {0};
+    litryn_vector styled = {0};
+    litryn_vector header_bytes = {0};
+    litryn_result r = litryn_vector_init(&options, s->allocator, sizeof(litryn_option_written),
+                                         _Alignof(litryn_option_written));
+    litryn_vector *bytes[] = {&values, &header_bytes, extra_bytes};
+    for (size_t i = 0; r == LITRYN_OK && i < sizeof(bytes) / sizeof(*bytes); ++i)
+    {
+        r = litryn_vector_init(bytes[i], s->allocator, 1, 1);
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_vector_init(&parts, s->allocator, sizeof(litryn_option_written),
+                               _Alignof(litryn_option_written));
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_vector_init(&removed, s->allocator, sizeof(litryn_option_change),
+                               _Alignof(litryn_option_change));
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_vector_init(&styled, s->allocator, sizeof(litryn_option_change),
+                               _Alignof(litryn_option_change));
+    }
+    const bool scoped = litryn_authored_handle_is_valid(scope);
+    litryn_authored_construct_info construct = {0};
+    if (r == LITRYN_OK && scoped)
+    {
+        r = litryn_authored_result_construct(document_authored(s), scope, &construct);
+    }
+    if (r == LITRYN_OK && scoped && f->action != LITRYN_LIVE_PARAGRAPH_SET &&
+        f->action != LITRYN_LIVE_PARAGRAPH_NO_STYLE)
+    {
+        r = own_field_changes(s, source_id, scope, construct.core_form == LITRYN_AUTHORED_CORE_CELL,
+                              f->action != LITRYN_LIVE_PARAGRAPH_CLEAR,
+                              f->action == LITRYN_LIVE_PARAGRAPH_UPDATE_STYLE, &options, &parts,
+                              &values, &removed, &styled);
+    }
+    /* A part of the box's stroke: the stroke written on the paragraph's scope, or the one its style
+     * writes, changed as a frame's is (box_scope_edits); else, with none written, the new stroke's
+     * spelling, `rust` or `(top: rust)`. */
+    litryn_spelling fresh;
+    litryn_spelling_init(&fresh, s->allocator);
+    litryn_option_change set = {f->name, NULL, f->spelling, f->length};
+    litryn_authored_paragraph_header header = {0};
+    bool boxed = false;
+    if (r == LITRYN_OK && f->action == LITRYN_LIVE_PARAGRAPH_SET && f->box)
+    {
+        r = box_scope_edits(s, source_id, scoped ? scope : litryn_authored_handle_null(),
+                            scope_style, f, &header_bytes, &header, &boxed);
+    }
+    if (r == LITRYN_OK && f->action == LITRYN_LIVE_PARAGRAPH_SET && f->box && !boxed)
+    {
+        static const char *const edges[] = {"top", "right", "bottom", "left"};
+        /* A width needs its line painted; `none` removes nothing written. */
+        const bool edge = f->box >= 4 && f->box < 8;
+        const char *name = edge ? edges[f->box - 4] : "";
+        const size_t named = strlen(name);
+        /* `:` or `: ` as the document writes them: the paragraph has no list of its own. */
+        const size_t gap = f->compact ? 1 : 2;
+        const bool none = f->length == 4 && !memcmp(f->spelling, "none", 4);
+        if ((f->box != 1 && !edge) || none || !f->length)
+        {
+            r = LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        else if (edge)
+        {
+            /* `(top: rust)` */
+            r = litryn_spelling_add(&fresh, "(");
+            r = r == LITRYN_OK ? litryn_spelling_append(&fresh, name, named) : r;
+            r = r == LITRYN_OK ? litryn_spelling_append(&fresh, ": ", gap) : r;
+            r = r == LITRYN_OK ? litryn_spelling_append(&fresh, f->spelling, f->length) : r;
+            r = r == LITRYN_OK ? litryn_spelling_add(&fresh, ")") : r;
+        }
+        else
+        {
+            r = litryn_spelling_append(&fresh, f->spelling, f->length);
+        }
+        set = (litryn_option_change){"stroke", NULL, (const unsigned char *)fresh.bytes,
+                                     r == LITRYN_OK ? fresh.length : 0};
+    }
+    if (r == LITRYN_OK && f->action == LITRYN_LIVE_PARAGRAPH_SET &&
+        !litryn_live_paragraph_field(f->name,
+                                     construct.core_form == LITRYN_AUTHORED_CORE_CELL || cell))
+    {
+        r = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (r == LITRYN_OK && f->action == LITRYN_LIVE_PARAGRAPH_SET && !boxed)
+    {
+        r = litryn_vector_append(&removed, &set, 1);
+    }
+    if (r == LITRYN_OK && f->action == LITRYN_LIVE_PARAGRAPH_UPDATE_STYLE)
+    {
+        r = *scope_style ? style_update(s, source_id, scope_style, styled.data, styled.length,
+                                        extra_bytes, extra)
+                         : LITRYN_ERROR_INVALID_ARGUMENT; /* No style of its own to update. */
+    }
+    else if (r == LITRYN_OK && f->action == LITRYN_LIVE_PARAGRAPH_NEW_STYLE)
+    {
+        r = new_style_declaration(s, source_id, f, scoped ? scope_style : "", styled.data,
+                                  styled.length, extra_bytes, extra);
+    }
+    /* A \block's style is its subject; a heading's, an item's, a caption's or a cell's its own
+     * `style:` option (LANGUAGE §6). Removed, the subject goes (an empty one), and only a scope
+     * that takes a style itself has one to remove. */
+    const bool unstyled = f->action == LITRYN_LIVE_PARAGRAPH_NO_STYLE;
+    const bool restyling = f->action == LITRYN_LIVE_PARAGRAPH_NEW_STYLE || unstyled;
+    const bool subject =
+        restyling && (!scoped || construct.core_form == LITRYN_AUTHORED_CORE_BLOCK) && !cell;
+    const litryn_option_change restyled = {"style", NULL,
+                                           unstyled ? NULL : (const unsigned char *)f->style,
+                                           !unstyled && f->style ? strlen(f->style) : 0};
+    if (r == LITRYN_OK && unstyled && (!scoped || !*scope_style))
+    {
+        r = LITRYN_ERROR_INVALID_ARGUMENT; /* No style of its own to remove. */
+    }
+    if (r == LITRYN_OK && restyling && !subject)
+    {
+        r = litryn_vector_append(&removed, &restyled, 1);
+    }
+    if (r == LITRYN_OK && scoped && !boxed)
+    {
+        litryn_source_edit edit = {0};
+        r = litryn_options_plan(s->allocator, s->source, source_id, s->state.revision,
+                                document_authored(s), scope,
+                                subject ? (unstyled ? "" : f->style) : NULL, removed.data,
+                                removed.length, &header_bytes, &edit);
+        header.edits[0] = edit;
+        header.count = edit.delete_length || edit.insert_length;
+    }
+    /* No scope of its own: one is written round it holding what is set, or nothing is. */
+    if (r == LITRYN_OK && !scoped &&
+        (subject || (f->action != LITRYN_LIVE_PARAGRAPH_UPDATE_STYLE && removed.length &&
+                     ((const litryn_option_change *)removed.data)[removed.length - 1].spelling)))
+    {
+        const litryn_option_change *last =
+            &((const litryn_option_change *)removed.data)[removed.length - 1];
+        const char *prefix = cell ? "\\cell(" : "\\block(";
+
+        const struct
+        {
+            const void *bytes;
+            size_t length;
+        } opening[] = {{prefix, strlen(prefix)},
+                       {f->style, subject ? strlen(f->style) : 0},
+                       {last->name, subject ? 0 : strlen(last->name)},
+                       {":", subject ? 0 : 1},
+                       {last->spelling, subject ? 0 : last->length},
+                       {"){", 2}};
+
+        for (size_t i = 0; r == LITRYN_OK && i < sizeof(opening) / sizeof(*opening); ++i)
+        {
+            r = opening[i].length
+                    ? litryn_vector_append(&header_bytes, opening[i].bytes, opening[i].length)
+                    : r;
+        }
+        header.opening = header_bytes.data;
+        header.opening_length = header_bytes.length;
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_authored_paragraph_header_range_plan(s->allocator, range, &header, out,
+                                                        disposition, capability, work);
+    }
+    litryn_vector *owned[] = {&options, &parts, &values, &removed, &styled, &header_bytes};
+    for (size_t i = 0; i < sizeof(owned) / sizeof(*owned); ++i)
+    {
+        litryn_vector_destroy(owned[i]);
+    }
+    litryn_spelling_destroy(&fresh);
+    return r;
+}
+
 static litryn_result format_selection(litryn_live_session *s, litryn_live_format_selection selected,
                                       litryn_authored_wrapper_kind kind, bool apply,
                                       litryn_authored_edit_wrapper_state state, const char *named,
-                                      bool paragraph,
-                                      const litryn_live_composition_change *composition,
+                                      bool paragraph, const paragraph_header *header,
                                       litryn_live_format_info *out_info,
                                       litryn_live_update *out_update,
                                       litryn_authored_edit_post_selection *out_post)
 {
     if (!s || !out_info || !out_update || !out_post || !s->policy.editable || !s->policy.native ||
-        !s->state.derived || (paragraph && ((!named && !composition) || !selected.visual)) ||
-        kind > LITRYN_AUTHORED_WRAPPER_SUBSCRIPT || kind < LITRYN_AUTHORED_WRAPPER_STRONG ||
+        !s->state.derived || (paragraph && ((!named && !header) || !selected.visual)) ||
+        kind > LITRYN_AUTHORED_WRAPPER_UNDERLINE || kind < LITRYN_AUTHORED_WRAPPER_STRONG ||
         state < LITRYN_AUTHORED_EDIT_WRAPPER_OFF || state > LITRYN_AUTHORED_EDIT_WRAPPER_ON)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -5455,7 +8624,10 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
     litryn_authored_edit_selection retained = selection;
     const litryn_native_presentation *owner = &s->good.native;
     litryn_authored_handle paragraph_style = litryn_authored_handle_null();
-    bool same_style = false; /* A shared scope's own style: planned, then a no-op. */
+    size_t paragraph_start = 0, paragraph_end = 0; /* A selected paragraph's bytes. */
+    bool same_style = false;      /* A shared scope's own style: planned, then a no-op. */
+    bool bare_cell = false;       /* A bare table cell's paragraph: its scope is a new \cell. */
+    const char *scope_style = ""; /* The style its own scope names, "" for none. */
     size_t first = 0;
     size_t last = 0;
     if (selected.visual)
@@ -5492,12 +8664,19 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
             selection = proof.source;
             first = proof.first_target;
             last = proof.last_target;
+            paragraph_start = proof.paragraph_start;
+            paragraph_end = proof.paragraph_end;
             const size_t context = proof.view.paragraphs[index].context;
             if (context >= proof.view.context_count)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            const size_t scope_context = proof.view.contexts[context].paragraph_scope;
+            size_t scope_context = proof.view.contexts[context].paragraph_scope;
+            r = written_scope(s, &proof.view, &scope_context);
+            if (r != LITRYN_OK)
+            {
+                return r;
+            }
             if (scope_context)
             {
                 if (scope_context >= proof.view.context_count ||
@@ -5510,7 +8689,22 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
                  * not this paragraph's own. A named style inserts a new scope round this paragraph
                  * inside that body, as where there is none, and the siblings keep their style; the
                  * scope's own style is a no-op, as an equal reference is. A local composition
-                 * change there refuses. */
+                 * change there refuses. A list item's generated marker, which hangs in its first
+                 * paragraph's indent and places nothing of its own, is no other paragraph. A bare
+                 * cell's paragraph stands in its row's scope (LANGUAGE §8: the row's text
+                 * between `|`s): its own scope is the \cell written round it, so only a paragraph
+                 * of the same cell shares it, and it refuses then. */
+                if (proof.view.contexts[scope_context].table_kind == 2)
+                {
+                    litryn_authored_construct_info construct;
+                    r = litryn_authored_result_construct(
+                        document_authored(s), proof.view.contexts[scope_context].owner, &construct);
+                    if (r != LITRYN_OK)
+                    {
+                        return r;
+                    }
+                    bare_cell = construct.core_form == LITRYN_AUTHORED_CORE_ROW;
+                }
                 bool shared = false;
                 for (size_t i = 0; i < proof.view.paragraph_count && !shared; ++i)
                 {
@@ -5519,8 +8713,17 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
                     {
                         return LITRYN_ERROR_INVALID_ARGUMENT;
                     }
-                    shared =
-                        i != index && proof.view.contexts[other].paragraph_scope == scope_context;
+                    shared = i != index && !proof.view.paragraphs[i].list_marker &&
+                             proof.view.contexts[other].paragraph_scope == scope_context &&
+                             (!bare_cell || proof.view.contexts[other].table_ordinal ==
+                                                proof.view.contexts[context].table_ordinal);
+                }
+                if (bare_cell && shared)
+                {
+                    *out_info = info;
+                    *out_update = update;
+                    *out_post = post;
+                    return LITRYN_OK;
                 }
                 if (shared && !named)
                 {
@@ -5537,6 +8740,7 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
                      * The source planner must prove the entire wrapper lies within
                      * the original native forwarding/story authority below. */
                     paragraph_style = proof.view.contexts[scope_context].owner;
+                    scope_style = proof.view.contexts[scope_context].paragraph_style;
                     if (!litryn_authored_handle_is_valid(paragraph_style))
                     {
                         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -5624,15 +8828,14 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
         r = graph_build(s, targets->identity.source_id, &graph);
         if (r == LITRYN_OK)
         {
-            litryn_authored_handle records[LITRYN_PUBLISHING_STYLE_DEPTH];
-            size_t count;
+            size_t style;
             r = graph.outcome == LITRYN_PUBLISHING_READY
-                    ? litryn_publishing_named_style(
-                          graph.result, s->source, targets->identity.source_id,
-                          document_authored(s), named, records, &count, NULL)
+                    ? litryn_publishing_named_style(graph.result, s->source,
+                                                    targets->identity.source_id,
+                                                    document_authored(s), named, &style, NULL)
                     : LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        litryn_publishing_destroy(graph.result);
+        litryn_publishing_report_destroy(&graph);
         if (r != LITRYN_OK)
         {
             return r;
@@ -5650,43 +8853,102 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
     /* An artwork's use the publication realized as one object of its line is formatted around
      * as an inline group is. */
     const litryn_forward_nearby near = {targets, first};
-    /* Wrappers and named formats are written in a cell's, an item's or a caption's own text;
-     * paragraph styles and composition are not (a cell holds no paragraph box). */
+    /* Wrappers and named formats are written in a cell's, an item's or a caption's own text, a
+     * container looked through to its own Paragraph; a paragraph style or composition change
+     * reaches such an element's paragraph through its own scope (paragraph_scope_range_create),
+     * never by looking through the container that holds it. */
     const litryn_authored_content_scope scope = {.content = authority.content,
                                                  .records = SIZE_MAX,
                                                  .bytes = SIZE_MAX,
-                                                 .containers = !paragraph && !composition,
+                                                 .containers = !paragraph && !header,
                                                  .realized = litryn_forward_realized(&near)};
     litryn_authored_format_range *range = NULL;
     litryn_authored_text_edit_plan *plans[2] = {NULL, NULL};
+    /* A paragraph's style declaration changed with its own fields, in the same transaction. */
+    litryn_source_edit extra = {0};
+    litryn_vector extra_bytes = {0};
     litryn_authored_edit_measurement work = {0};
     litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
     size_t body_start = 0;
     size_t body_end = 0;
+    /* Where a windowed paragraph style or composition change may write: the paragraph's own
+     * bytes, or its own scope's. */
+    bool windowed_paragraph = false;
+    size_t own_start = paragraph_end ? paragraph_start : selection.start;
+    size_t own_end = paragraph_end ? paragraph_end : selection.start + selection.length;
+    bool effective = false; /* The mark from outside the profile on all the selection. */
     r = litryn_edit_content_interior(&request, scope, &body_start, &body_end, &work, &capability);
     if (r == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
     {
-        r = paragraph ? litryn_authored_paragraph_style_range_create(
-                            s->allocator, &request, authority.text[1], scope, paragraph_style,
-                            &range, &capability, &work)
-                      : litryn_authored_content_format_range_create(s->allocator, &request,
-                                                                    authority.text[1], scope,
-                                                                    &range, &capability, &work);
-        if (r == LITRYN_OK && scope.containers &&
+        r = header      ? litryn_authored_paragraph_composition_range_create(
+                              s->allocator, &request, authority.text[1], scope, paragraph_style, &range,
+                              &capability, &work)
+            : paragraph ? litryn_authored_paragraph_style_range_create(
+                              s->allocator, &request, authority.text[1], scope, paragraph_style,
+                              &range, &capability, &work)
+                        : litryn_authored_content_format_range_create(s->allocator, &request,
+                                                                      authority.text[1], scope,
+                                                                      &range, &capability, &work);
+        if (r == LITRYN_OK && (scope.containers || paragraph) &&
             capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE)
         {
             /* A caption's text stands in its figure's Paragraph beside the picture, which a whole
              * projection refuses: a window at the selection reads the caption as the text's scope
              * and leaves the picture out, as a deletion's does (authored_profile.c
-             * read_profile_shape). Taken only after the whole projection refused. */
+             * read_profile_shape). A paragraph holding an inline object (LANGUAGE §5) is
+             * refused likewise, and a window reads the object as one atom of its flow: a
+             * paragraph style or composition change planned so writes only the paragraph's own
+             * bytes or its own scope's (below), never round the table or list a cell's or an
+             * item's paragraph stands in. Taken only after the whole projection refused. */
+            windowed_paragraph = paragraph;
+            if (paragraph && litryn_authored_handle_is_valid(paragraph_style))
+            {
+                litryn_authored_origin own;
+                r = litryn_edit_node_whole(document_authored(s), paragraph_style, &own);
+                if (r == LITRYN_OK &&
+                    (own.source_entry || own.start > own_start || own.length < own_end - own.start))
+                {
+                    r = LITRYN_ERROR_INVALID_ARGUMENT;
+                }
+                own_start = own.start;
+                own_end = own.start + own.length;
+            }
             litryn_authored_content_scope windowed = scope;
             windowed.windowed = true;
             windowed.window_start = selection.start;
-            windowed.window_end = selection.start + selection.length;
+            /* A paragraph's window is a caret at its start: it selects the paragraph as the whole
+             * one would, and a note's mark or a \ref inside it stays beside the window, an atom,
+             * where a window over it would plan in its body. */
+            windowed.window_end = paragraph ? selection.start : selection.start + selection.length;
             litryn_authored_edit_measurement again = {0};
             capability = LITRYN_AUTHORED_EDIT_CAPABLE;
-            r = litryn_authored_content_format_range_create(
-                s->allocator, &request, authority.text[1], windowed, &range, &capability, &again);
+            if (r == LITRYN_OK)
+            {
+                r = header ? litryn_authored_paragraph_composition_range_create(
+                                 s->allocator, &request, authority.text[1], windowed,
+                                 paragraph_style, &range, &capability, &again)
+                    : paragraph
+                        ? litryn_authored_paragraph_style_range_create(
+                              s->allocator, &request, authority.text[1], windowed, paragraph_style,
+                              &range, &capability, &again)
+                        : litryn_authored_content_format_range_create(s->allocator, &request,
+                                                                      authority.text[1], windowed,
+                                                                      &range, &capability, &again);
+            }
+            if (r == LITRYN_OK && paragraph && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
+            {
+                /* As Enter's retry (structure_plan): only a paragraph holding an atom (an inline
+                 * object, a note's mark, a \ref's label) is admitted so; one refused for another
+                 * reason keeps the whole projection's refusal. */
+                bool atoms = false;
+                r = litryn_authored_format_range_atoms(range, &atoms, &again);
+                if (r == LITRYN_OK && !atoms)
+                {
+                    capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE;
+                    litryn_authored_format_range_destroy(range);
+                    range = NULL;
+                }
+            }
             if (r == LITRYN_OK)
             {
                 r = litryn_edit_include_edit_measurement(&work, again);
@@ -5701,17 +8963,25 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
             litryn_authored_format_range_count(range) > 1, LITRYN_EDITOR_RANGE_CERTIFY, NULL, 0,
             &capability, &unicode);
     }
-    if (!named && !composition && r == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
+    if (!named && !header && r == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
     {
         litryn_evaluated_snapshot view;
-        bool external = false;
+        bool external = false, all_on = false;
         r = litryn_evaluated_get(litryn_render_frame_semantics(owner->frame), &view);
         if (r == LITRYN_OK)
         {
             r = format_external_style(&view, document_authored(s), targets->targets.data, first,
-                                      last, body_start, body_end, kind, &external);
+                                      last, body_start, body_end, kind, &external, &all_on);
         }
-        if (external)
+        /* A mark from outside the profile (a named style's, a `strike` property's) on every
+         * selected character: ON is a no-op and OFF refuses, as where a scope's own property sets
+         * it (EDITING "Formatting": ON ensures the effective mark). On part of the selection only,
+         * the profile cannot say which part to wrap: refused. */
+        if (r == LITRYN_OK && external && all_on)
+        {
+            effective = true;
+        }
+        else if (external)
         {
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE;
         }
@@ -5719,29 +8989,59 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
     info.reason = capability;
     litryn_authored_edit_disposition dispositions[2] = {LITRYN_AUTHORED_EDIT_UNSUPPORTED,
                                                         LITRYN_AUTHORED_EDIT_UNSUPPORTED};
+    if (r == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE && effective)
+    {
+        dispositions[1] = LITRYN_AUTHORED_EDIT_NOOP;
+        info.reason = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE;
+    }
     if (r == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
     {
-        for (unsigned i = (named || composition) ? 1 : 0; r == LITRYN_OK && i < 2; ++i)
+        for (unsigned i = (named || header) ? 1 : 0; r == LITRYN_OK && !effective && i < 2; ++i)
         {
-            r = composition
-                    ? paragraph_composition_plan(s, range, targets->identity.source_id, composition,
-                                                 &plans[i], &dispositions[i], &capability, &work)
-                : paragraph ? litryn_authored_paragraph_style_range_plan(
-                                  s->allocator, range, (const unsigned char *)named, strlen(named),
-                                  &plans[i], &dispositions[i], &capability, &work)
-                : named     ? litryn_authored_named_style_range_plan(
-                                  s->allocator, range, (const unsigned char *)named, strlen(named),
-                                  &plans[i], &dispositions[i], &capability, &work)
-                            : litryn_authored_format_range_plan(
-                                  s->allocator, range, kind, (litryn_authored_edit_wrapper_state)i,
-                                  &plans[i], &dispositions[i], &capability, &work);
+            if (header && header->composition)
+            {
+                r = paragraph_composition_plan(s, range, targets->identity.source_id,
+                                               header->composition, bare_cell, &plans[i],
+                                               &dispositions[i], &capability, &work);
+            }
+            else if (header)
+            {
+                r = paragraph_fields_plan(s, range, targets->identity.source_id, scope_style,
+                                          header->fields, bare_cell, &plans[i], &dispositions[i],
+                                          &capability, &work, &extra_bytes, &extra);
+            }
+            else if (paragraph && bare_cell)
+            {
+                r = cell_style_plan(s, range, named, &plans[i], &dispositions[i], &capability,
+                                    &work);
+            }
+            else if (paragraph)
+            {
+                r = litryn_authored_paragraph_style_range_plan(
+                    s->allocator, range, (const unsigned char *)named, strlen(named), &plans[i],
+                    &dispositions[i], &capability, &work);
+            }
+            else if (named)
+            {
+                r = litryn_authored_named_style_range_plan(
+                    s->allocator, range, (const unsigned char *)named, strlen(named), &plans[i],
+                    &dispositions[i], &capability, &work);
+            }
+            else
+            {
+                r = litryn_authored_format_range_plan(
+                    s->allocator, range, kind, (litryn_authored_edit_wrapper_state)i, &plans[i],
+                    &dispositions[i], &capability, &work);
+            }
             if (r == LITRYN_OK && plans[i])
             {
                 size_t start;
                 size_t length;
                 r = litryn_authored_text_edit_plan_footprint(plans[i], &start, &length);
                 if (r == LITRYN_OK &&
-                    (start < body_start || start > body_end || length > body_end - start))
+                    (start < body_start || start > body_end || length > body_end - start ||
+                     (windowed_paragraph &&
+                      (start < own_start || start > own_end || length > own_end - start))))
                 {
                     dispositions[i] = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
                     capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
@@ -5768,18 +9068,27 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
             litryn_authored_edit_post_selection restored;
             if (paragraph)
             {
+                /* The caret or selection kept, within the paragraph's bytes (an object at its
+                 * edge included), at its place relative to the planned selection's start. */
+                const size_t from = paragraph_end ? paragraph_start : selection.start;
+                const size_t to =
+                    paragraph_end ? paragraph_end : selection.start + selection.length;
                 r = litryn_authored_text_edit_plan_post_selection(plans[state], &restored);
                 if (r == LITRYN_OK &&
-                    (retained.start < selection.start ||
-                     retained.start - selection.start > selection.length ||
-                     retained.length > selection.length - (retained.start - selection.start) ||
-                     retained.start - selection.start > SIZE_MAX - restored.start))
+                    (retained.start < from || retained.start > to ||
+                     retained.length > to - retained.start ||
+                     (retained.start >= selection.start &&
+                      retained.start - selection.start > SIZE_MAX - restored.start) ||
+                     (retained.start < selection.start &&
+                      selection.start - retained.start > restored.start)))
                 {
                     r = LITRYN_ERROR_INVALID_ARGUMENT;
                 }
                 if (r == LITRYN_OK)
                 {
-                    restored.start += retained.start - selection.start;
+                    restored.start = retained.start >= selection.start
+                                         ? restored.start + (retained.start - selection.start)
+                                         : restored.start - (selection.start - retained.start);
                     restored.length = retained.length;
                     restored.start_affinity = retained.start_affinity;
                     restored.end_affinity = retained.end_affinity;
@@ -5787,9 +9096,27 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
             }
             if (r == LITRYN_OK)
             {
-                r = apply_source_plan(s, plans[state], &update, &post);
-                if (r == LITRYN_OK && paragraph)
+                bool refused = false;
+                /* A paragraph's new or changed scope is checked to parse; a wrapper or named
+                 * format inside one paragraph is proved by its planner's own boundary checks
+                 * and is not reparsed (a whole front end per click on a large document). */
+                r = apply_source_plan(s, plans[state], &extra, paragraph,
+                                      header ? header->fields : NULL, &update, &post, &refused);
+                if (refused)
                 {
+                    info.reason = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+                }
+                else if (r == LITRYN_OK && paragraph)
+                {
+                    size_t planned = 0;
+                    size_t span = 0;
+                    if ((extra.delete_length || extra.insert_length) &&
+                        litryn_authored_text_edit_plan_footprint(plans[state], &planned, &span) ==
+                            LITRYN_OK &&
+                        extra.start < planned)
+                    {
+                        restored.start = restored.start - extra.delete_length + extra.insert_length;
+                    }
                     post = restored;
                     s->post = restored;
                 }
@@ -5799,6 +9126,7 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
     litryn_authored_format_range_destroy(range);
     litryn_authored_text_edit_plan_destroy(plans[0]);
     litryn_authored_text_edit_plan_destroy(plans[1]);
+    litryn_vector_destroy(&extra_bytes);
     if (r == LITRYN_OK)
     {
         *out_info = info;
@@ -5822,7 +9150,7 @@ litryn_result litryn_live_named_style(litryn_live_session *s, litryn_live_format
                                       litryn_live_update *update,
                                       litryn_authored_edit_post_selection *post)
 {
-    if (!name || !*name || strlen(name) >= LITRYN_PUBLISHING_ID_BYTES)
+    if (!name || !*name)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -5835,7 +9163,7 @@ litryn_result litryn_live_paragraph_style(litryn_live_session *s,
                                           litryn_live_format_info *info, litryn_live_update *update,
                                           litryn_authored_edit_post_selection *post)
 {
-    if (!name || !*name || strlen(name) >= LITRYN_PUBLISHING_ID_BYTES)
+    if (!name || !*name)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -5850,7 +9178,29 @@ litryn_result litryn_live_paragraph_composition(litryn_live_session *s,
                                                 litryn_live_update *update,
                                                 litryn_authored_edit_post_selection *post)
 {
+    const paragraph_header header = {.composition = &change};
     return format_selection(s, selected, LITRYN_AUTHORED_WRAPPER_STRONG, true,
-                            LITRYN_AUTHORED_EDIT_WRAPPER_ON, NULL, true, &change, info, update,
+                            LITRYN_AUTHORED_EDIT_WRAPPER_ON, NULL, true, &header, info, update,
+                            post);
+}
+
+litryn_result litryn_live_paragraph_fields_apply(litryn_live_session *s,
+                                                 litryn_live_format_selection selected,
+                                                 const litryn_live_paragraph_fields *fields,
+                                                 litryn_live_format_info *info,
+                                                 litryn_live_update *update,
+                                                 litryn_authored_edit_post_selection *post)
+{
+    if (!fields || fields->action > LITRYN_LIVE_PARAGRAPH_NO_STYLE ||
+        (fields->action == LITRYN_LIVE_PARAGRAPH_SET &&
+         (!fields->name || !*fields->name || (fields->length && !fields->spelling) ||
+          (fields->spelling && !fields->length))) ||
+        (fields->action == LITRYN_LIVE_PARAGRAPH_NEW_STYLE && (!fields->style || !*fields->style)))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const paragraph_header header = {.fields = fields};
+    return format_selection(s, selected, LITRYN_AUTHORED_WRAPPER_STRONG, true,
+                            LITRYN_AUTHORED_EDIT_WRAPPER_ON, NULL, true, &header, info, update,
                             post);
 }

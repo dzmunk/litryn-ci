@@ -2,8 +2,15 @@ import { snapshotExpression } from './editor_snapshot_expression.mjs';
 // Native caret visibility through viewport changes and retired-frame handoff.
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, check, chooseSplit } from './editor_browser_driver.mjs';
+import {
+    withEditorBrowser,
+    check,
+    openSourcePane,
+    closeSourcePane,
+} from './editor_browser_driver.mjs';
 import { atStoryEnd, caretToStoryEnd, storySource } from './story_fixture.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+import { installExchangeHold } from './editor_exchange_hold.mjs';
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome'] =
     process.argv.slice(2);
 const app = await launchEditor({
@@ -12,7 +19,7 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
-        path.join('tests/fonts/tinos', `Tinos-${face}.ttf`),
+        path.join('dependencies/fonts/tinos', `Tinos-${face}.ttf`),
     ),
 });
 try {
@@ -20,7 +27,7 @@ try {
         await b.viewport(1440, 900);
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-        await chooseSplit(b);
+        await openSourcePane(b);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.clickElement(selector);
@@ -38,31 +45,33 @@ try {
         const current = () =>
             b.wait(() =>
                 b.evaluate(
-                    '!!document.querySelector("#native-frame")?.contentWindow?.litrynPreview?.isActive()',
+                    `!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.isActive()`,
                 ),
             );
         await b.wait(
             () => app.snapshot().projection === source && app.snapshot().preview === 'current',
         );
         await current();
-        await click('button[data-mode=document]');
+        await closeSourcePane(b);
         await b.type('x');
         check(
             app.snapshot().projection === source,
             'Document mode without a native caret never types into hidden source',
         );
-        await click('button[data-mode=source]');
+        await openSourcePane(b);
         await click('.cm-content');
         await caretToStoryEnd(b, source);
-        await click('[data-command=reveal-document]');
+        await click(hook('selection.reveal-document'));
         await b.wait(() =>
             b.evaluate(
-                '!!document.querySelector("#native-frame").contentWindow.litrynPreview?.observe().nativeSelection',
+                `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection`,
             ),
         );
+        // Inside the frame's viewport, to half a pixel: a page wider than the frame scrolls by
+        // fractions of a pixel, and the caret revealed at an edge stands flush with it.
         const visible = () =>
             b.evaluate(
-                `(()=>{const f=document.querySelector('#native-frame'),c=f.contentDocument.querySelector('[data-native-edit=caret]');if(!c)return false;const r=c.getBoundingClientRect();return r.top>=0&&r.bottom<=f.clientHeight&&r.left>=0&&r.right<=f.clientWidth;})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),c=f.contentDocument.querySelector('[data-native-edit=caret]');if(!c)return false;const r=c.getBoundingClientRect();return r.top>=-0.5&&r.bottom<=f.clientHeight+0.5&&r.left>=-0.5&&r.right<=f.clientWidth+0.5;})()`,
             );
         check(
             await visible(),
@@ -70,32 +79,34 @@ try {
         );
         const before = app.snapshot(),
             selection = await b.evaluate(
-                'JSON.stringify(document.querySelector("#native-frame").contentWindow.litrynPreview.observe().nativeSelection)',
+                `JSON.stringify(document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection)`,
             );
-        await click('[data-command=fit]');
-        await b.evaluate('document.querySelector("#zoom").focus()');
+        await click(hook('view.fit-width'));
+        await b.evaluate(`document.querySelector(${jsHook('view.zoom')}).focus()`);
         await b.key('Home');
-        for (let i = 0; i < 6; i++) await b.key('ArrowDown');
-        await b.wait(() => b.evaluate('document.querySelector("#zoom").value==="2"'));
+        for (let i = 0; i < 8; i++) await b.key('ArrowDown');
+        await b.wait(() =>
+            b.evaluate(`document.querySelector(${jsHook('view.zoom')}).value==="2"`),
+        );
         if (!(await visible()))
             console.error(
                 await b.evaluate(
-                    `(()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow;return {rect:f.contentDocument.querySelector('[data-native-edit=caret]').getBoundingClientRect().toJSON(),height:f.clientHeight,width:f.clientWidth,scroll:[w.scrollX,w.scrollY],selection:w.litrynPreview.observe().nativeSelection};})()`,
+                    `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow;return {rect:f.contentDocument.querySelector('[data-native-edit=caret]').getBoundingClientRect().toJSON(),height:f.clientHeight,width:f.clientWidth,scroll:[w.scrollX,w.scrollY],selection:w.litrynPreview.observe().nativeSelection};})()`,
                 ),
             );
         check(await visible(), 'Zoom keeps the native caret inside the viewport');
         await b.key('Enter');
         check(
             await b.evaluate(
-                'document.querySelector("#native-frame").contentDocument.activeElement?.getAttribute("aria-label")==="Committed native text input"',
+                `document.querySelector(${jsHook('preview.frame')}).contentDocument.activeElement?.getAttribute("aria-label")==="Committed native text input"`,
             ),
             'Accepted zoom returns typing focus',
         );
-        await click('[data-command=fit]');
+        await click(hook('view.fit-width'));
         check(await visible(), 'Fit width keeps the native caret inside the viewport');
         check(
             (await b.evaluate(
-                'JSON.stringify(document.querySelector("#native-frame").contentWindow.litrynPreview.observe().nativeSelection)',
+                `JSON.stringify(document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection)`,
             )) === selection,
             'Viewport operations keep exact native selection',
         );
@@ -105,11 +116,11 @@ try {
                 app.snapshot().highWater === before.highWater,
             'Zoom and fit perform zero native session commands',
         );
-        for (const mode of ['document', 'split']) {
-            await click(`button[data-mode=${mode}]`);
+        for (const open of [false, true]) {
+            await (open ? openSourcePane(b) : closeSourcePane(b));
             check(
                 await b.evaluate(
-                    'document.querySelector("#native-frame").contentDocument.activeElement?.getAttribute("aria-label")==="Committed native text input"',
+                    `document.querySelector(${jsHook('preview.frame')}).contentDocument.activeElement?.getAttribute("aria-label")==="Committed native text input"`,
                 ),
                 'View switch restores native typing focus',
             );
@@ -117,12 +128,14 @@ try {
         }
         // Click the current caret, leaving the pointer over the document throughout input.
         const point = await b.evaluate(
-            `(()=>{const f=document.querySelector('#native-frame'),r=f.getBoundingClientRect(),c=f.contentDocument.querySelector('[data-native-edit=caret]').getBoundingClientRect();return{x:r.x+c.left+c.width/2-0.5,y:r.y+c.top+c.height/2};})()`,
+            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),r=f.getBoundingClientRect(),c=f.contentDocument.querySelector('[data-native-edit=caret]').getBoundingClientRect();return{x:r.x+c.left+c.width/2-0.5,y:r.y+c.top+c.height/2};})()`,
         );
         await b.move(point.x, point.y);
         await b.click(point.x, point.y);
+        // Renders arrive late: a render request's, and the one a typed command's exchange carries.
+        await b.evaluate(`(${installExchangeHold.toString()})()`);
         await b.evaluate(
-            `(()=>{window.__caretFrames=[];window.__typingObserved=false;document.querySelector('#native-frame').contentDocument.addEventListener('beforeinput',()=>{window.__typingObserved=true;},{capture:true,once:true});const send=fetch.bind(window);window.fetch=async(...args)=>{if(String(args[0])==='command'&&JSON.parse(args[1].body).kind==='visual')window.__typingObserved=true;const result=await send(...args);if(String(args[0])==='render')await new Promise(r=>setTimeout(r,160));return result;};const sample=()=>{const f=document.querySelector('#native-frame'),p=f?.contentWindow?.litrynPreview;if(p&&window.__typingObserved){const active=p.isActive();window.__caretFrames.push({active,caret:!!f.contentDocument.querySelector('[data-native-edit=caret]'),authorized:!!p.commandSelection(p.publication),page:!!f.contentDocument.querySelector('svg.page'),hostCursor:getComputedStyle(document.querySelector('#document-pane')).cursor,cursor:f.contentWindow.getComputedStyle(f.contentDocument.querySelector('svg.page')).cursor});}requestAnimationFrame(sample);};sample();})()`,
+            `(()=>{window.__caretFrames=[];window.__typingObserved=false;window.__exchangeHold=()=>new Promise(r=>setTimeout(r,160));document.querySelector(${jsHook('preview.frame')}).contentDocument.addEventListener('beforeinput',()=>{window.__typingObserved=true;},{capture:true,once:true});const send=fetch.bind(window);window.fetch=async(...args)=>{if(String(args[0])==='command'&&JSON.parse(args[1].body).kind==='visual')window.__typingObserved=true;const result=await send(...args);if(String(args[0])==='render')await new Promise(r=>setTimeout(r,160));return result;};const sample=()=>{const f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;if(p&&window.__typingObserved){const active=p.isActive();window.__caretFrames.push({active,caret:!!f.contentDocument.querySelector('[data-native-edit=caret]'),authorized:!!p.commandSelection(p.publication),page:!!f.contentDocument.querySelector('svg.page'),hostCursor:getComputedStyle(document.querySelector(${jsHook('preview.pane')})).cursor,cursor:f.contentWindow.getComputedStyle(f.contentDocument.querySelector('svg.page')).cursor});}requestAnimationFrame(sample);};sample();})()`,
         );
         for (const letter of 'XYZ') await b.type(letter);
         try {
@@ -133,7 +146,7 @@ try {
                     sourceTail: app.snapshot().projection.slice(-120),
                     expectedTail: atStoryEnd(source, 'XYZ').slice(-120),
                     ui: await b.evaluate(
-                        '({notice:document.querySelector("#notice").textContent,focus:document.activeElement?.id,observed:document.querySelector("#native-frame").contentWindow.litrynPreview.observe()})',
+                        `({notice:document.querySelector(${jsHook('status.notice')}).textContent,focus:document.activeElement?.id,observed:document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe()})`,
                     ),
                     errors: b.errors,
                 }),
@@ -157,7 +170,7 @@ try {
         await b.move(point.x + 3, point.y);
         await b.wait(() =>
             b.evaluate(
-                'getComputedStyle(document.querySelector("#native-frame").contentDocument.documentElement).cursor!=="none"',
+                `getComputedStyle(document.querySelector(${jsHook('preview.frame')}).contentDocument.documentElement).cursor!=="none"`,
             ),
         );
         check(
@@ -169,16 +182,18 @@ try {
         try {
             await b.wait(() =>
                 b.evaluate(
-                    `document.querySelector('#native-frame').contentWindow.litrynPreview?.isActive()&&document.querySelector('#native-frame').contentWindow.litrynPreview.observe().paragraphs.at(-1)===${JSON.stringify('Alpha beta.XYZ' + wrapped)}`,
+                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.isActive()&&document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().paragraphs.at(-1)===${JSON.stringify('Alpha beta.XYZ' + wrapped)}`,
                 ),
             );
         } catch (error) {
             console.error(
                 JSON.stringify({
                     tail: app.snapshot().projection.slice(-800),
-                    notice: await b.evaluate('document.querySelector("#notice").textContent'),
+                    notice: await b.evaluate(
+                        `document.querySelector(${jsHook('status.notice')}).textContent`,
+                    ),
                     last: await b.evaluate(
-                        'document.querySelector("#native-frame").contentWindow.litrynPreview?.observe().paragraphs.at(-1)',
+                        `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().paragraphs.at(-1)`,
                     ),
                 }),
             );
@@ -186,14 +201,30 @@ try {
         }
         await current();
         check(await visible(), 'Fresh caret stays visible after typing reflows across lines/pages');
+        // Pages the typing left pending complete once the session is quiet (PUBLISHING "Pending
+        // pages"); the caret move is measured after.
+        await b.wait(async () =>
+            b.evaluate(
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview;return !!p&&!p.pendingPages()&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)}&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+            ),
+        );
+        // The page's frame map arrives after it is shown and paints the caret in its frame: the
+        // count below is of the caret move's staging alone.
+        await b.wait(() =>
+            b.evaluate(
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().framesKnown`,
+            ),
+        );
         const beforeArrow = app.snapshot();
         await b.evaluate(
-            `(()=>{const doc=document.querySelector('#native-frame').contentDocument;window.__fragments=0;window.__restoreFragment=()=>{doc.createDocumentFragment=original;};const original=doc.createDocumentFragment;doc.createDocumentFragment=function(){window.__fragments++;return original.call(this);};})()`,
+            `(()=>{const doc=document.querySelector(${jsHook('preview.frame')}).contentDocument;window.__fragments=[];window.__restoreFragment=()=>{doc.createDocumentFragment=original;};const original=doc.createDocumentFragment;doc.createDocumentFragment=function(){window.__fragments.push(String(Error().stack).split('\\n').slice(1,8).join(' < '));return original.call(this);};})()`,
         );
         await b.key('ArrowLeft');
+        // Each page staged, with the code that staged it: what a failure reports.
+        const staged = await b.evaluate('window.__fragments');
         check(
-            (await b.evaluate('window.__fragments')) === 1,
-            'A caret move stages one page, not every document page',
+            staged.length === 1,
+            `A caret move stages one page, not every document page: ${staged.length} staged, by ${JSON.stringify(staged)}`,
         );
         await b.evaluate('window.__restoreFragment()');
         check(
@@ -202,7 +233,7 @@ try {
             'Caret movement performs no native source/session command',
         );
         const isolated = await b.evaluate(`(async()=>{
-  const preview=document.querySelector('#native-frame').contentWindow;
+  const preview=document.querySelector(${jsHook('preview.frame')}).contentWindow;
   const snapshot=(await ${snapshotExpression('preview')});
   const packet=preview.litrynFlatPacket(snapshot.native);
   const selection=preview.litrynPreview.observe().nativeSelection;

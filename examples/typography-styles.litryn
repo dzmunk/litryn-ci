@@ -1,20 +1,16 @@
-\style(basic, align:justify, hyphenate:true)
-\document(style: basic)
+\document(align: justify, hyphenate: true)
 
-\style(Body, font-size:12pt,leading:16pt,space-after:6pt,
-  scoring:(auto-hyphen-penalty:0))
-\style(Headline, font-size:24pt,font-weight:700,
-  leading:28pt,composer:line,align:start,hyphenate:false)
-\style(Caption, base:Body,font-size:10pt,leading:13pt,
-  word-spacing:(min:90%,max:120%))
+\style(Body, font-size: 12pt, leading: 16pt, space-after: 6pt,
+  scoring: (auto-hyphen-penalty: 0))
+\style(Headline, font-size: 24pt, font-weight: 700,
+  leading: 28pt, composer: line, align: start, hyphenate: false)
+\style(Caption, base: Body, font-size: 10pt, leading: 13pt,
+  word-spacing: (min: 90%, max: 120%))
 
-\page(opening,width:6in,height:9in){
-  \frame(body-box,x:0.75in,y:1.75in,width:1in,height:3in)
-  \frame(caption-box,x:0.75in,y:5in,width:4.5in,height:1in)
-  \frame(title-box,x:0.75in,y:0.75in,width:4.5in,height:0.75in)
+\page(opening, width: 6in, height: 9in){
+  \frame(body-box, x: 0.75in, y: 1.75in, width: 1in, height: 3in, text-style: Body){Some hyphenation
+
+Some hyphenation}
+  \frame(caption-box, x: 0.75in, y: 5in, width: 4.5in, height: 1in, text-style: Caption){Each shared style is a source declaration.}
+  \frame(title-box, x: 0.75in, y: 0.75in, width: 4.5in, height: 0.75in, text-style: Headline){Explicit typography}
 }
-\story(title,through:[title-box]){\block(Headline){Explicit typography}}
-\story(article,through:[body-box]){\block(Body){Some hyphenation
-
-Some hyphenation}}
-\story(caption,through:[caption-box]){\block(Caption){Each shared style is a source declaration.}}

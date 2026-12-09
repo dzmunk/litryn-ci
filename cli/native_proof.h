@@ -27,7 +27,8 @@ typedef struct litryn_native_preflight
  * evaluation. Bounded by published lines. */
 typedef enum litryn_native_explanation_kind
 {
-    LITRYN_NATIVE_EXPLAIN_KEEP,         /* reason: 1 keep-with-next, 2 orphans, 3 widows. */
+    LITRYN_NATIVE_EXPLAIN_KEEP, /* reason: 1 keep-with-next, 2 orphans, 3 widows, 4 keep-together.
+                                 */
     LITRYN_NATIVE_EXPLAIN_BREAK_BEFORE, /* reason: 1 column, 2 frame, 3 page, 4 left, 5 right. */
     LITRYN_NATIVE_EXPLAIN_REGION_FULL,  /* The preceding region had no room for this line. */
     LITRYN_NATIVE_EXPLAIN_OVERSET       /* reason: litryn_native_overset_reason. */
@@ -37,8 +38,7 @@ typedef enum litryn_native_overset_reason
 {
     LITRYN_NATIVE_OVERSET_RAN_OUT,     /* The story's regions ended and it has no flow. */
     LITRYN_NATIVE_OVERSET_LINE_TALLER, /* A line fits no region of its flow. */
-    LITRYN_NATIVE_OVERSET_FLOW_LIMIT,  /* The flow reached the most pages a page number counts. */
-    LITRYN_NATIVE_OVERSET_SEARCH       /* Bounded paragraph search was exhausted. */
+    LITRYN_NATIVE_OVERSET_FLOW_LIMIT   /* The flow reached the most pages a page number counts. */
 } litryn_native_overset_reason;
 
 typedef struct litryn_native_explanation

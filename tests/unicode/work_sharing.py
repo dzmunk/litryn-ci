@@ -91,12 +91,21 @@ def verify_symbols(path, expected, forbidden_calls=()):
         )
 
 
-def link(name, objects, target="litryn_editor_action_tests", harness=False, replacement=True):
+# The harness compiles with this target's flags and takes its link line without the target's own
+# harness object (cmake/Tests.cmake; never built itself).
+HARNESS_TARGET = "litryn_unicode_work_sharing"
+# The session's text-edit corpus (cmake/EditorHost.cmake), relinked with the reference stream:
+# built where the editor host is, its link line read from the build.
+SESSION_TARGET = "litryn_session_text_edits_tests"
+
+
+def link(name, objects, harness=False, replacement=True):
+    target = HARNESS_TARGET if harness else SESSION_TARGET
     args = shlex.split(read(build / f"CMakeFiles/{target}.dir/link.txt"))
     args = [a for a in args if not a.startswith("-Wl,--dependency-file=")]
     if harness:
         args.append("-Wl,--wrap=litryn_allocate")
-        args = [a for a in args if not a.endswith("test_editor_action.c.o")]
+        args = [a for a in args if not a.endswith("/work_sharing.c.o")]
     if options.backend_trap:
         trap = build / "tests/unicode/liblitryn_probe_utf8proc.a"
         if not trap.is_file():
@@ -141,7 +150,6 @@ def generate():
     }
     functions["litryn_editor_boundary_query"] = "boundary_query"
     functions["litryn_editor_boundary_validate_range"] = "boundary_validate_range"
-    functions["litryn_editor_boundary_validate_join"] = "boundary_validate_join"
     functions["litryn_editor_boundary_validate_replacement"] = "boundary_validate_replacement"
     # Inspect real object exports, not just spelling in the source. New exports fail closed.
     original_obj = out / "production.o"
@@ -180,14 +188,17 @@ def generate():
         compile_file(path, obj, "src/editor_delete.c", ["-I" + str(repo / "tests/unicode")])
         verify_symbols(obj, set(renames.values()) | counters, functions)
     compile_file(
-        repo / "tests/unicode/work_sharing.c", out / "harness.o", "tests/test_editor_action.c"
+        repo / "tests/unicode/work_sharing.c", out / "harness.o", "tests/unicode/work_sharing.c"
     )
     copies = [out / (label + ".o") for label in ("observed", "reference", "full_pair")]
     link("work-sharing", [out / "harness.o", *copies], harness=True, replacement=False)
     (out / "integrated.c").write_text(reference)
     compile_file(out / "integrated.c", out / "integrated.o", "src/editor_delete.c")
     verify_symbols(out / "integrated.o", set(functions))
-    link("action-reference", [out / "integrated.o"])
+    if (build / f"CMakeFiles/{SESSION_TARGET}.dir/link.txt").is_file():
+        link("session-reference", [out / "integrated.o"])
+    else:
+        print("SKIP: session-reference (this build has no session corpus)", flush=True)
     print("PASS: generated and linked isolated objects in", out, flush=True)
     if options.smoke:
         subprocess.run([str(out / "work-sharing"), "--smoke"], cwd=repo, check=True)

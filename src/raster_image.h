@@ -132,24 +132,12 @@ litryn_raster_view litryn_raster_image_view(const litryn_raster_image *image);
 litryn_result litryn_raster_image_pixels(litryn_raster_image *image, const unsigned char **rgba);
 void litryn_raster_image_pixels_release(litryn_raster_image *image, bool keep);
 
-/* Streams a PNG's, JPEG's or TIFF's pixels a row at a time, top first, each borrowed for the
- * call: a PNG or TIFF unheld decodes through one row (a TIFF one band), never width * height; a
- * JPEG decodes whole and is released. A row's failure stops the stream and is returned. The rows
- * equal the pixels', byte for byte. */
+/* A row of pixels, top first, borrowed for the call; a failure stops the decode delivering it. */
 typedef litryn_result (*litryn_raster_row_fn)(void *user, uint32_t y, const unsigned char *rgba);
+/* Oracle: a PNG's, JPEG's or TIFF's pixels streamed a row at a time, as the preview and the
+ * outline trace decode them: a PNG or TIFF unheld through one row (a TIFF one band), never
+ * width * height; a JPEG whole, then released. The rows equal the whole decode's, byte for byte. */
 litryn_result litryn_raster_image_rows(litryn_raster_image *image, litryn_raster_row_fn row,
                                        void *user);
-
-/* zlib's deflate (the pinned zlib 1.3.2) at fixed settings, for PDF output's image samples
- * (text_svg.h's litryn_text_svg_deflate: these three are its begin, write and end): level 6, a
- * 32 KiB window, memory level 8, the default strategy, so the same bytes always make the same
- * stream. Its state is on the allocator given to begin (OUT_OF_MEMORY when it fails); `context`
- * is not read. What it makes is handed to `sink` in pieces of at most 16 KiB. */
-litryn_result litryn_raster_deflate_begin(void *context, litryn_allocator allocator, void **stream);
-litryn_result
-litryn_raster_deflate_write(void *stream, const unsigned char *bytes, size_t count, bool last,
-                            litryn_result (*sink)(void *, const unsigned char *, size_t),
-                            void *sink_context);
-void litryn_raster_deflate_end(void *stream);
 
 #endif

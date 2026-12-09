@@ -1,4 +1,11 @@
-import { commitChoice } from './editor_browser_driver.mjs';
+import {
+    commitChoice,
+    compositionAt,
+    compositionReady,
+    examplesShown,
+    openComposition,
+    openSourcePane,
+} from './editor_browser_driver.mjs';
 import { headingJourney } from './editor_heading_journey.mjs';
 // The production controllers with a browser-owned C session, no edit server.
 import { recoveryStorageControls } from './editor_recovery_browser_controls.mjs';
@@ -8,13 +15,16 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
+import { writeServedForm } from '../apps/editor/served_form.mjs';
 import { withEditorBrowser } from './editor_browser_driver.mjs';
 import { redactBrowserText } from './editor_browser_diagnostics.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import { atStoryEnd, caretToStoryEnd, storySource } from './story_fixture.mjs';
+import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 const [assets, browser = 'google-chrome'] = process.argv.slice(2);
 const app = await launchBrowserEditor(assets),
-    scratch = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-local-browser-'));
+    scratch = temporaryDirectory('litryn-local-browser-');
 assert.equal((await fetch(new URL('state', app.url))).status, 404);
 try {
     await withEditorBrowser(browser, async (b) => {
@@ -34,9 +44,22 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector('#native-frame'),p=f?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false';})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
                 ),
             );
+        // The browser app answers every navigation by redirecting once, to a page of its own token
+        // (apps/editor/browser/start.mjs): wait for that page's source editor. An evaluation can
+        // land during the redirect and lose its page; only this probe tolerates that.
+        const landed = (from) =>
+            b.wait(async () => {
+                try {
+                    return await b.evaluate(
+                        `location.href!==${JSON.stringify(from)}&&!!document.querySelector(".cm-content")`,
+                    );
+                } catch {
+                    return false;
+                }
+            });
         const projection = async (value) => {
             await b.wait(async () => (await state()).projection === value);
             await ready();
@@ -60,15 +83,7 @@ try {
                 });
             await b.viewport(1440, 1000);
             await b.navigate(app.url);
-            // The first load redirects once to a tokenized page; an evaluation can
-            // land during that navigation. Only the readiness probe tolerates it.
-            await b.wait(async () => {
-                try {
-                    return await b.evaluate('!!document.querySelector(".cm-content")');
-                } catch {
-                    return false;
-                }
-            });
+            await landed(app.url);
             await ready();
             mark('live-startup');
             // The browser-owned engine starts the blank starter's empty story on its canvas with
@@ -77,33 +92,29 @@ try {
             assert(live.trusted);
             assert.equal(live.compositionView, 'Publication');
             assert.equal(
-                await b.evaluate('document.querySelector("#workspace").dataset.mode'),
-                'document',
-            );
-            assert.equal(
-                await b.evaluate('document.querySelector("[data-command=optimize]")'),
-                null,
-            );
-            assert.equal(
-                await b.evaluate('document.querySelector("[data-command=new-legacy]")'),
-                null,
+                await b.evaluate(
+                    `document.querySelector(${jsHook('workspace.main')}).dataset.sourcePane`,
+                ),
+                'closed',
             );
             // The supplied starter is unsaved; accept replacing it only for this step.
             await b.evaluate(
                 '(()=>{window.liveConfirm=window.confirm;window.confirm=()=>true;return true;})()',
             );
-            await click('[data-command=new]');
-            await click('[data-command=new-publication]');
+            await click(hook('file.new'));
+            await click(hook('new.create'));
             await b.wait(async () => (await state()).document !== live.document);
             await b.evaluate(
                 '(()=>{window.confirm=window.liveConfirm;delete window.liveConfirm;return true;})()',
             );
             await ready();
             assert.equal((await state()).source, live.source);
-            await click('[data-mode=split]');
+            await openSourcePane(b);
             assert.equal(
-                await b.evaluate('document.querySelector("#workspace").dataset.mode'),
-                'split',
+                await b.evaluate(
+                    `document.querySelector(${jsHook('workspace.main')}).dataset.sourcePane`,
+                ),
+                'open',
             );
             mark('recovery-storage');
             await recoveryStorageControls(b);
@@ -136,7 +147,7 @@ try {
                 await b.key('F6');
                 if (
                     await b.evaluate(
-                        'document.activeElement?.id==="native-frame"&&!!document.querySelector("#native-frame").contentWindow.litrynPreview.selectionState().nativeSelection',
+                        `document.activeElement?.matches(${jsHook('preview.frame')})&&!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().nativeSelection`,
                     )
                 )
                     break;
@@ -146,21 +157,21 @@ try {
             await ready();
             assert(
                 await b.evaluate(
-                    '!!document.querySelector("#native-frame").contentWindow.litrynPreview.selectionState().nativeSelection',
+                    `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().nativeSelection`,
                 ),
             );
             let typed = await state();
             assert(typed.cursor > 0);
             while ((await state()).cursor > 0) {
                 const before = await state();
-                await click('[data-command=undo]');
+                await click(hook('edit.undo'));
                 await b.wait(async () => (await state()).cursor === before.cursor - 1);
                 await ready();
             }
             assert.equal((await state()).source, starter.source);
             while ((await state()).cursor < typed.cursor) {
                 const before = await state();
-                await click('[data-command=redo]');
+                await click(hook('edit.redo'));
                 await b.wait(async () => (await state()).cursor === before.cursor + 1);
                 await ready();
             }
@@ -171,12 +182,12 @@ try {
             await b.key('Home');
             for (let i = 0; i < 6; i++) await b.key('ArrowRight');
             for (let i = 0; i < 5; i++) await b.key('ArrowRight', ['Shift']);
-            await click('[data-command=bold]');
+            await click(hook('format.strong'));
             await projection(inStory('Hello \\strong{world}.'));
             const formatted = await state();
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await projection(inStory('Hello world.'));
-            await click('[data-command=redo]');
+            await click(hook('edit.redo'));
             await projection(formatted.projection);
             const optimized = await state();
             assert(optimized.usage.optimized, 'The one composition is optimized');
@@ -207,9 +218,9 @@ try {
             await caretToStoryEnd(b, formatted.projection);
             await b.type('Y');
             await projection(atStoryEnd(formatted.projection, 'XY'));
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await projection(atStoryEnd(formatted.projection, 'X'));
-            await click('[data-command=redo]');
+            await click(hook('edit.redo'));
             await projection(atStoryEnd(formatted.projection, 'XY'));
             if (!b.firefox)
                 await b.call('Network.emulateNetworkConditions', {
@@ -230,27 +241,28 @@ try {
             const filename = path.join(scratch, 'Exact.litryn');
             await fs.writeFile(filename, bytes);
             await b.evaluate('window.confirm=()=>true');
-            await b.files('#open-file', [filename]);
+            await b.files(hook('file.open-input'), [filename]);
             await b.wait(async () => !(await state()).trusted);
             assert.equal((await state()).source, bytes.toString('base64'));
-            if (!(await state()).authorized) await click('[data-command=trust]');
+            if (!(await state()).authorized) await click(hook('scripts.trust'));
+            await b.wait(async () => (await state()).authorized);
             await ready();
-            await click('[aria-controls=typography-panel]');
-            await b.wait(() =>
-                b.evaluate('!document.querySelector("#composition-hyphenation").disabled'),
-            );
+            await openComposition(b);
             const beforeSetting = await state();
-            await b.evaluate('document.querySelector("#composition-hyphenation").value="0"');
-            await commitChoice(b, '#composition-hyphenation');
+            await compositionAt(b, `${beforeSetting.document}:${beforeSetting.revision}`);
+            const hyphenation = fieldControl('typography.hyphenation');
+            await compositionReady(b, hyphenation);
+            await b.evaluate(`document.querySelector(${JSON.stringify(hyphenation)}).value="0"`);
+            await commitChoice(b, hyphenation);
             await b.wait(async () => (await state()).revision !== beforeSetting.revision);
             await ready();
             assert.equal((await state()).cursor, beforeSetting.cursor + 1);
             assert((await state()).projection.includes('hyphenate: false'));
-            await click('[aria-controls=typography-panel]');
-            await click('[data-command=undo]');
+            await click(hook('properties.toggle'));
+            await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === bytes.toString('base64'));
             await ready();
-            await click('[data-command=save]');
+            await click(hook('file.save-source'));
             await b.wait(async () => {
                 try {
                     return (await fs.readFile(path.join(b.downloadDir, 'Exact.litryn'))).equals(
@@ -264,18 +276,21 @@ try {
             await b.wait(
                 async () =>
                     (await state()).exported &&
-                    (await b.evaluate('!document.querySelector("[data-command=open]").disabled')),
+                    (await b.evaluate(`!document.querySelector(${jsHook('file.open')}).disabled`)),
             );
-            await b.files('#open-file', [path.join(b.downloadDir, 'Exact.litryn')]);
+            await b.files(hook('file.open-input'), [path.join(b.downloadDir, 'Exact.litryn')]);
             await b.wait(async () => (await state()).document !== beforeSetting.document);
             assert.equal((await state()).source, bytes.toString('base64'));
             assert(!(await state()).trusted);
-            await b.files('#open-file', [path.resolve('examples/editor-authority.litryn')]);
+            await b.files(hook('file.open-input'), [
+                path.resolve('examples/editor-authority.litryn'),
+            ]);
             await b.wait(async () => (await state()).name === 'editor-authority.litryn');
-            if (!(await state()).authorized) await click('[data-command=trust]');
+            if (!(await state()).authorized) await click(hook('scripts.trust'));
+            await b.wait(async () => (await state()).authorized);
             await ready();
             const snapshot = await b.evaluate(
-                `(async()=>{const w=document.querySelector('#native-frame').contentWindow;return ${snapshotExpression('w')};})()`,
+                `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow;return ${snapshotExpression('w')};})()`,
             );
             assert(
                 // Every document is a publication: story text is scoped per story.
@@ -292,10 +307,10 @@ try {
             await b.key('a', ['Control']);
             await b.type(bad);
             // Its Lua is new bytes: untrusted, the call stands as a Needs trust block and nothing
-            // runs (LANGUAGE_12 §9a); granted, the refusal shows.
+            // runs (LANGUAGE §9); granted, the refusal shows.
             await b.wait(async () => (await state()).projection === bad);
             await b.wait(async () => !(await state()).authorized);
-            await click('[data-command=trust]');
+            await click(hook('scripts.trust'));
             await b.wait(async () => {
                 const s = await state();
                 return s.projection === bad && s.preview === 'outdated' && s.documentOutcome !== 0;
@@ -337,14 +352,14 @@ try {
                 await b.evaluate('localOther.close()');
             }
             mark('new-document');
-            await click('[data-command=new]');
-            await click('[data-command=new-publication]');
+            await click(hook('file.new'));
+            await click(hook('new.create'));
             await b.wait(async () => (await state()).document !== beforeRestart.document);
             await ready();
             assert.equal((await state()).source, starter.source);
             mark('local-checkpoint');
-            await click('#local-recovery summary');
-            await click('#recovery-enabled');
+            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.enabled'));
             const recoveryFile = path.join(scratch, 'Recovery.litryn');
             const recoveryBytes = Buffer.from(
                 '\ufeff' +
@@ -355,37 +370,39 @@ try {
                     '-- exact 😀 comment\r\n',
             );
             await fs.writeFile(recoveryFile, recoveryBytes);
-            await b.files('#open-file', [recoveryFile]);
+            await b.files(hook('file.open-input'), [recoveryFile]);
             await b.wait(async () => (await state()).source === recoveryBytes.toString('base64'));
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#recovery-status").textContent.startsWith("Recovery checkpoint")',
+                    `document.querySelector(${jsHook('recovery.status')}).textContent.startsWith("Recovery checkpoint")`,
                 ),
             );
             const beforeCheckpoint = await state();
             assert(!beforeCheckpoint.trusted);
             assert(!beforeCheckpoint.saved);
             assert(!beforeCheckpoint.exported);
-            const recordId = await b.evaluate(
-                'Array.from(document.querySelectorAll("[data-recovery-id]")).find(e=>e.textContent.startsWith("Recovery.litryn")).dataset.recoveryId',
-            );
+            // The status reports the checkpoint before the list, refreshed after it, shows it.
+            const recoveryRow =
+                'Array.from(document.querySelectorAll("[data-recovery-id]")).find(e=>e.textContent.startsWith("Recovery.litryn"))';
+            await b.wait(() => b.evaluate(`!!${recoveryRow}`));
+            const recordId = await b.evaluate(`${recoveryRow}.dataset.recoveryId`);
             // A second tab uses the same origin/store but owns a different record.
             assert(await b.evaluate('!!(window.recoveryOther=window.open(location.href))'));
             try {
                 await b.wait(() =>
                     b.evaluate(
-                        '!!window.recoveryOther?.document.querySelector(".cm-content") && !recoveryOther.document.querySelector("#local-recovery").hidden',
+                        `!!window.recoveryOther?.document.querySelector(".cm-content") && !recoveryOther.document.querySelector(${jsHook('recovery.panel')}).hidden`,
                     ),
                 );
                 await b.evaluate(
-                    '(()=>{const e=recoveryOther.document.querySelector("#recovery-enabled");e.checked=true;e.dispatchEvent(new recoveryOther.Event("change"));})()',
+                    `(()=>{const e=recoveryOther.document.querySelector(${jsHook('recovery.enabled')});e.checked=true;e.dispatchEvent(new recoveryOther.Event("change"));})()`,
                 );
                 await b.wait(() =>
                     b.evaluate(
-                        'recoveryOther.document.querySelector("#recovery-status").textContent.startsWith("Recovery checkpoint")',
+                        `recoveryOther.document.querySelector(${jsHook('recovery.status')}).textContent.startsWith("Recovery checkpoint")`,
                     ),
                 );
-                await click('#recovery-refresh');
+                await click(hook('recovery.refresh'));
                 await b.wait(() =>
                     b.evaluate('document.querySelectorAll("[data-recovery-id]").length===3'),
                 );
@@ -395,10 +412,10 @@ try {
             }
             const oldUrl = await b.evaluate('location.href');
             await b.navigate(oldUrl, { acceptBeforeUnload: true });
-            await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
+            await landed(oldUrl);
             await ready();
             await b.evaluate('window.confirm=()=>true');
-            await click('#local-recovery summary');
+            await click(`${hook('recovery.panel')} summary`);
             await b.wait(() =>
                 b.evaluate(`!!document.querySelector('[data-recovery-id="${recordId}"]')`),
             );
@@ -410,51 +427,57 @@ try {
             assert.equal(restored.steps, 0);
             assert(!restored.saved);
             assert(!restored.exported);
-            await click('#local-recovery summary');
+            await click(`${hook('recovery.panel')} summary`);
             // A document with nothing to execute composes without an authorization grant.
-            if (!(await state()).authorized) await click('[data-command=trust]');
+            if (!(await state()).authorized) await click(hook('scripts.trust'));
+            await b.wait(async () => (await state()).authorized);
             try {
                 await ready();
             } catch (error) {
                 console.error(
                     JSON.stringify({
                         recoveryState: await state(),
-                        notice: await b.evaluate('document.querySelector("#notice").textContent'),
+                        notice: await b.evaluate(
+                            `document.querySelector(${jsHook('status.notice')}).textContent`,
+                        ),
                     }),
                 );
                 throw error;
             }
-            // A reloaded page started on the Live canvas; choose Split to edit source.
-            if ((await b.evaluate('document.querySelector("#workspace").dataset.mode')) !== 'split')
-                await click('[data-mode=split]');
+            // A reloaded page started on the canvas; open the source pane to edit source.
+            await openSourcePane(b);
             await click('.cm-content');
             await caretToStoryEnd(b, recoveryBytes.toString());
             await b.type('Z');
             await b.wait(async () => /Z\r?\n\}/.test((await state()).projection));
             await ready();
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(async () => (await state()).source === recoveryBytes.toString('base64'));
             await ready();
-            // Checkpointing includes exact acknowledged invalid source; it neither
-            // evaluates it nor requires a successful render. Source repair is ordinary Undo.
-            await click('#local-recovery summary');
-            await click('#recovery-enabled');
-            await click('#local-recovery summary');
+            // Checkpointing keeps exact source with a problem in it: a call at the file root,
+            // which stands in left out (LANGUAGE "Problems and their stand-ins"), so the page stays
+            // current with the problem listed. Source repair is ordinary Undo.
+            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.enabled'));
+            await click(`${hook('recovery.panel')} summary`);
             await click('.cm-content');
             await b.key('End', ['Control']);
             await b.type('\\notRegistered{}');
             await b.wait(async () => (await state()).projection.endsWith('\\notRegistered{}'));
-            await b.wait(async () => (await state()).preview === 'outdated');
+            await b.wait(async () => {
+                const now = await state();
+                return now.preview === 'current' && now.problems.some((p) => p.code < 4000);
+            });
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#recovery-status").textContent.startsWith("Recovery checkpoint")',
+                    `document.querySelector(${jsHook('recovery.status')}).textContent.startsWith("Recovery checkpoint")`,
                 ),
             );
-            const invalid = await state();
-            assert(invalid.authorized);
-            assert(!invalid.saved);
-            for (let remaining = invalid.cursor; remaining > 0; ) {
-                await click('[data-command=undo]');
+            const withProblem = await state();
+            assert(withProblem.authorized);
+            assert(!withProblem.saved);
+            for (let remaining = withProblem.cursor; remaining > 0; ) {
+                await click(hook('edit.undo'));
                 await b.wait(async () => (await state()).cursor < remaining);
                 remaining = (await state()).cursor;
             }
@@ -470,9 +493,184 @@ try {
                     notSaved: true,
                 }),
             );
+            mark('library-recovery');
+            // The next complete checkpoint; on a timeout, the status that stood instead.
+            const persisted = async () => {
+                try {
+                    await b.wait(() =>
+                        b.evaluate(
+                            `document.querySelector(${jsHook('recovery.status')}).textContent==='Recovery checkpoint kept in this browser. It is not a saved file.'`,
+                        ),
+                    );
+                } catch (error) {
+                    throw Error(
+                        `${error.message}: recovery status ${JSON.stringify(await b.evaluate(`document.querySelector(${jsHook('recovery.status')}).textContent`))}`,
+                    );
+                }
+            };
+            // A library edited through Dependencies is kept by the checkpoint with the document's
+            // other files, and a restore after a reload returns its edited bytes as the library.
+            const recoveryOn = () =>
+                b.evaluate(`document.querySelector(${jsHook('recovery.enabled')}).checked`);
+            await click(hook('file.examples'));
+            await examplesShown(b);
+            await b.evaluate(
+                `[...document.querySelectorAll(${jsHook('examples.list', ' button')})].find(e=>e.textContent==='House style: report').click()`,
+            );
+            await b.wait(async () => (await state()).name === 'House report.litryn');
+            await ready();
+            const house = await state();
+            if (!(await recoveryOn())) {
+                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.enabled'));
+                await click(`${hook('recovery.panel')} summary`);
+            }
+            const dependency = (label) =>
+                `[...document.querySelectorAll(${jsHook('dependencies.list', ' button')})].find(e=>e.textContent===${JSON.stringify(label)})`;
+            const libraryText = async () => {
+                await click(hook('file.dependencies'));
+                await b.wait(() => b.evaluate(`!!${dependency('Edit')}`));
+                await b.evaluate(`${dependency('Edit')}.click()`);
+                await b.wait(() =>
+                    b.evaluate(
+                        `document.querySelector(${jsHook('dependencies.text')}).value.includes('font-size:')`,
+                    ),
+                );
+                return b.evaluate(`document.querySelector(${jsHook('dependencies.text')}).value`);
+            };
+            assert.match(await libraryText(), /font-size: 11pt/);
+            // The status is cleared first, so the next complete checkpoint is the edited files'.
+            await b.evaluate(`document.querySelector(${jsHook('recovery.status')}).textContent=''`);
+            await b.evaluate(
+                `(()=>{const t=document.querySelector(${jsHook('dependencies.text')});t.value=t.value.replace('font-size: 11pt','font-size: 16pt');document.querySelector(${jsHook('dependencies.editor')}).requestSubmit();})()`,
+            );
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('dependencies.message')}).textContent.startsWith('Applied')`,
+                ),
+            );
+            await click(hook('dependencies.close'));
+            await ready();
+            await persisted();
+            const houseRow =
+                'Array.from(document.querySelectorAll("[data-recovery-id]")).find(e=>e.textContent.startsWith("House report.litryn — checkpoint with files"))';
+            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.refresh'));
+            // The list is drawn again as checkpoints land: the id is read where the row is found.
+            let houseId = '';
+            await b.wait(
+                async () =>
+                    (houseId = await b.evaluate(`${houseRow}?.dataset.recoveryId ?? ''`)) !== '',
+            );
+            const houseUrl = await b.evaluate('location.href');
+            await b.navigate(houseUrl, { acceptBeforeUnload: true });
+            await landed(houseUrl);
+            await ready();
+            await b.evaluate('window.confirm=()=>true');
+            await click(`${hook('recovery.panel')} summary`);
+            await b.wait(() =>
+                b.evaluate(`!!document.querySelector('[data-recovery-id="${houseId}"] button')`),
+            );
+            await click(`[data-recovery-id="${houseId}"] button`);
+            await b.wait(async () => (await state()).source === house.source);
+            await click(`${hook('recovery.panel')} summary`);
+            if (!(await state()).authorized) await click(hook('scripts.trust'));
+            await b.wait(async () => (await state()).authorized);
+            await ready();
+            assert.match(await libraryText(), /font-size: 16pt/);
+            await click(hook('dependencies.cancel'));
+
+            // The library in its own session (EDITOR_APP "Library sessions"): its checkpoint keeps
+            // the library as the document, the report among its files and the book context, so a
+            // restore after a reload is the library session again, Back to document its way back.
+            mark('library-session-recovery');
+            const libraryContext = { main: 'main.litryn', path: 'styles/house.litryn' };
+            const ownSource = async () => Buffer.from((await state()).source, 'base64').toString();
+            await b.wait(() => b.evaluate(`!!${dependency('Open in Source')}`));
+            await b.evaluate(`${dependency('Open in Source')}.click()`);
+            await b.wait(async () => (await state()).book?.path === libraryContext.path);
+            assert.deepEqual((await state()).book, libraryContext);
+            if (!(await state()).authorized) await click(hook('scripts.trust'));
+            await b.wait(async () => (await state()).authorized);
+            await ready();
+            assert.match(await ownSource(), /font-size: 16pt/);
+            // Recovery is off again after the reload above: on, as at the stage's start.
+            if (!(await recoveryOn())) {
+                await click(`${hook('recovery.panel')} summary`);
+                await click(hook('recovery.enabled'));
+                await click(`${hook('recovery.panel')} summary`);
+            }
+            await b.evaluate(`document.querySelector(${jsHook('recovery.status')}).textContent=''`);
+            await b.evaluate(
+                `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;const at=v.state.doc.toString().indexOf('font-size: 16pt');v.dispatch({changes:{from:at+11,to:at+13,insert:'18'},userEvent:'input.type'})})()`,
+            );
+            await b.wait(async () => (await ownSource()).includes('font-size: 18pt'));
+            await ready();
+            await persisted();
+            const libraryRow =
+                'Array.from(document.querySelectorAll("[data-recovery-id]")).find(e=>e.textContent.startsWith("house.litryn — checkpoint with files"))';
+            await click(`${hook('recovery.panel')} summary`);
+            await click(hook('recovery.refresh'));
+            // The list is drawn again as checkpoints land: the id is read where the row is found.
+            let libraryId = '';
+            await b.wait(
+                async () =>
+                    (libraryId = await b.evaluate(`${libraryRow}?.dataset.recoveryId ?? ''`)) !==
+                    '',
+            );
+            const libraryUrl = await b.evaluate('location.href');
+            await b.navigate(libraryUrl, { acceptBeforeUnload: true });
+            await landed(libraryUrl);
+            await ready();
+            await b.evaluate('window.confirm=()=>true');
+            await click(`${hook('recovery.panel')} summary`);
+            await b.wait(() =>
+                b.evaluate(`!!document.querySelector('[data-recovery-id="${libraryId}"] button')`),
+            );
+            await click(`[data-recovery-id="${libraryId}"] button`);
+            await b.wait(async () => (await ownSource()).includes('font-size: 18pt'));
+            await click(`${hook('recovery.panel')} summary`);
+            assert.deepEqual((await state()).book, libraryContext);
+            if (!(await state()).authorized) await click(hook('scripts.trust'));
+            await b.wait(async () => (await state()).authorized);
+            await ready();
+            await click(hook('file.dependencies'));
+            await b.wait(() => b.evaluate(`!!${dependency('Back to document')}`));
+            await b.evaluate(`${dependency('Back to document')}.click()`);
+            await b.wait(async () => (await state()).source === house.source);
+            assert.equal((await state()).book ?? null, null);
+            if (!(await state()).authorized) await click(hook('scripts.trust'));
+            await b.wait(async () => (await state()).authorized);
+            await ready();
+            assert.match(await libraryText(), /font-size: 18pt/);
+            await click(hook('dependencies.cancel'));
+            await click(hook('dependencies.close'));
+            await openSourcePane(b);
             mark('native-heading');
             await headingJourney(b, state, click, ready);
+            // The engine fetches the release's maths face when a document first holds maths (it
+            // is not among the files a start loads): the formula is set, with no problem.
+            mark('maths-face-on-first-use');
+            await replace('Lead \\(a^2 + b^2 = c^2\\) tail.');
+            await ready();
+            assert.deepEqual((await state()).problems, []);
             assert.equal(b.errors.length, 0, JSON.stringify(b.errors));
+            // Once the service worker holds the whole release, the app starts with no server.
+            mark('offline-start');
+            assert(
+                await b.evaluate(`new Promise((resolve) => {
+                    navigator.serviceWorker.addEventListener('message', (event) => {
+                        if (event.data?.kind === 'litryn-filled') resolve(true);
+                    });
+                    navigator.serviceWorker.controller.postMessage({ kind: 'litryn-fill' });
+                })`),
+            );
+            await app.close();
+            // The maths document is unsaved: leave it.
+            await b.navigate(app.url, { acceptBeforeUnload: true });
+            await landed(app.url);
+            await ready();
+            assert.equal((await state()).source, starter.source);
             console.log(
                 JSON.stringify({
                     browser: b.version,
@@ -490,6 +688,8 @@ try {
                     sourceRepair: true,
                     independentTabs: true,
                     serviceWorkerRestartChrome: !b.firefox,
+                    mathsFaceOnFirstUse: true,
+                    offlineStart: true,
                 }),
             );
         } catch (error) {
@@ -515,13 +715,15 @@ try {
     const manifest = JSON.parse(await fs.readFile(path.join(mismatch, 'manifest.json'), 'utf8'));
     manifest.files['litryn_editor_worker.wasm'] = createHash('sha256').update(binary).digest('hex');
     await fs.writeFile(path.join(mismatch, 'manifest.json'), JSON.stringify(manifest));
+    // A coherent release of those files: hashed copies, compressed copies and its service worker.
+    await writeServedForm(mismatch, process.cwd(), manifest);
     const badApp = await launchBrowserEditor(mismatch);
     try {
         await withEditorBrowser(browser, async (b) => {
             await b.navigate(badApp.url);
             await b.wait(() =>
                 b.evaluate(
-                    'document.querySelector("#notice")?.textContent.includes("Browser Wasm asset mismatch")',
+                    `document.querySelector(${jsHook('status.notice')})?.textContent==="This copy of the editor is damaged or incomplete, so it cannot start. Reload the page to fetch it again."`,
                 ),
             );
             assert.equal(await b.evaluate('!!document.querySelector(".cm-content")'), false);

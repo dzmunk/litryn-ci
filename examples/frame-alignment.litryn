@@ -11,12 +11,11 @@
 -- grow: up, keeps its y as its bottom edge and grows up as its text gets longer. The inspector
 -- shows its Height read-only.
 \let(sand: (r: 238, g: 228, b: 205), rust: (r: 180, g: 80, b: 40), sea: (r: 214, g: 230, b: 238))
-\style(basic, font-family: "Tinos", font-size: 10pt, leading: 13pt, space-after: 4pt)
-\style(title, font-size: 20pt, leading: 24pt, align: center)
-\document(style: basic)
+\style(headline, font-size: 20pt, leading: 24pt, align: center)
+\document(font-size: 10pt, leading: 13pt, space-after: 4pt)
 \page(tides, size: a5){
   \frame(card, x: 18mm, y: 18mm, width: 112mm, height: 40mm, inset: 4mm, fill: sea,
-         vertical-align: center){\block(title){Tide Tables}}
+         vertical-align: center, text-style: headline){Tide Tables}
   \frame(notice, x: 18mm, y: 64mm, width: 54mm, height: 66mm, inset: 3mm, fill: sand,
          vertical-align: bottom){The harbour office posts the week's tides on its door every
 Monday. This note stands at the foot of its frame: the room above it is left empty.}
@@ -29,7 +28,7 @@ Low water at the quay.
 
 The lines of this frame spread down to its foot.}
   \frame(guide, x: 18mm, y: 136mm, width: 112mm, height: 56mm, inset: 3mm, columns: 2,
-         gutter: 5mm, stroke: rust, first-baseline: cap-height){Choose the frame tool and click the blue card: the frame
+         gutter: 5mm, stroke: rust, first-baseline: cap-height){Choose Select objects and click the blue card: the frame
 inspector's Vertical align reads Center. Set it to Top and the title rises to the card's top
 inset; Undo brings it back to the middle in one step. The sand notice is aligned to its bottom,
 and the framed times are justified: their lines are spread so the last one ends at the frame's

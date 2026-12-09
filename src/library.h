@@ -31,7 +31,7 @@ typedef struct litryn_library_problem
     const char *message;
 } litryn_library_problem;
 
-/* What a typed text property of a library's style paints with (LANGUAGE_12 §5): a colour's print
+/* What a typed text property of a library's style paints with (LANGUAGE §5): a colour's print
  * value, and its spot ink's name, by which the document using it finds its own ink. */
 typedef struct litryn_library_paint
 {
@@ -39,8 +39,9 @@ typedef struct litryn_library_paint
     char spot[LITRYN_INK_NAME_BYTES];
 } litryn_library_paint;
 
-/* Handle-free facts about one declared style: its values live in the module, so a
- * dependent reads them with no authored handle crossing a source boundary. */
+/* Facts about one declared style: its values live in the module, so a dependent reads them
+ * with no authored handle crossing a source boundary; its box's handles are the module's own,
+ * read only against the module's view. */
 struct litryn_library_style
 {
     /* Each text property as typed[k], in the library's own names: OpenType words and sets
@@ -52,14 +53,20 @@ struct litryn_library_style
      * `both`. */
     litryn_content_property typed[LITRYN_PRESENTATION_PROPERTY_COUNT];
     litryn_library_paint color;
-    /* A `color:` that is a gradient (LANGUAGE_12 §5), `count` stops, in the library's own names
-     * (`typed`'s colour its first stop), each spot stop's ink named as `color`'s is. */
+    /* A `color:` that is a gradient (LANGUAGE §5), `count` stops held in the library's graph's
+     * lists, in its own inks (`typed`'s colour its first stop), each spot stop's ink one of that
+     * graph's spots, whose name finds the document's. */
     litryn_gradient gradient;
-    char gradient_spot[LITRYN_GRADIENT_STOPS][LITRYN_INK_NAME_BYTES];
     litryn_line_value lines[4];
     bool lined[4];
     litryn_library_paint line_paint[4];
     size_t typed_count;
+    /* Its paragraph box (LANGUAGE §6): bit k of `box_set` when box property k (a
+     * litryn_publishing_box_property) is written, `box[k]` its value in the module's authored
+     * result, which only a reader of the module's own view (its source, authored result and graph,
+     * so its own names) reads. The library's graph admitted each when it was built. */
+    unsigned box_set;
+    litryn_authored_handle box[LITRYN_PUBLISHING_BOX_PROPERTIES];
     const litryn_library_module *module;
     litryn_authored_handle composition; /* In the module's authored result; null if absent. */
 };
@@ -73,6 +80,7 @@ typedef struct litryn_library_view
     const litryn_publishing *graph;          /* Library's own declarations; NULL if refused. */
     const litryn_command_manifest *manifest; /* NULL if refused. */
     litryn_authored_handle setup;            /* Null without \lua. */
+    bool artworks; /* It declares an \\artwork: a document using it composes with it. */
     size_t style_count;
     const litryn_library_style *styles; /* Parallel to the graph's styles. */
     unsigned char digest[32];
@@ -92,10 +100,50 @@ litryn_library_view litryn_library_module_view(const litryn_library_module *);
 bool litryn_library_path_valid(const unsigned char *path, size_t length);
 /* The same path rule, ending in `.png`, `.jpg`, `.jpeg`, `.tif`, `.tiff`, `.pdf` or `.svg`. */
 bool litryn_resource_path_valid(const unsigned char *path, size_t length);
-/* The same path rule, ending in `.ttf` or `.otf`. */
+/* The same path rule, ending in `.ttf` or `.otf`, or `.ttc` or `.otc` for a collection. */
 bool litryn_font_path_valid(const unsigned char *path, size_t length);
-/* The same path rule, ending in `.icc` or `.icm`: a CMYK profile (LANGUAGE_12 §5). */
+/* The same path rule, ending in `.icc` or `.icm`: a CMYK profile (LANGUAGE §5). */
 bool litryn_profile_path_valid(const unsigned char *path, size_t length);
+
+/* How many faces a font file holds: one for a single face's file, its count for a collection
+ * (`ttcf`) whose offset table lies within the file, else zero. */
+size_t litryn_font_file_face_count(const unsigned char *bytes, size_t length);
+
+/* Whether face `index`'s table directory lists table `tag` lying within the file. */
+bool litryn_font_file_has_table(const unsigned char *bytes, size_t length, size_t index,
+                                const char tag[4]);
+
+/* Face `index`'s embedding permission (litryn_font_embedding): its OS/2 fsType's. A face this does
+ * not read (no such face, or no table directory within the file) is installable here; composition
+ * refuses it on its own terms. */
+litryn_font_embedding litryn_font_file_embedding(const unsigned char *bytes, size_t length,
+                                                 size_t index);
+
+/* What one face's file says of itself, as a \\font declaring it writes it (LANGUAGE "Fonts"): its
+ * family, the typographic family name (OpenType name ID 16, else 1, Windows Unicode first, else
+ * Macintosh ASCII), `family_length` bytes of UTF-8 that litryn_font_file_family writes from the
+ * name record `name` (within the file's bytes, which must outlive it); `weight` its OS/2
+ * usWeightClass within 100 to 900 and `width` its usWidthClass in thousandths, each zero where it
+ * is 400 or 100% or where a variable axis (`wght`, `wdth`) covers it; italic where OS/2
+ * fsSelection marks it italic or oblique (else head macStyle); and its embedding permission. */
+typedef struct litryn_font_file_face
+{
+    const unsigned char *name;
+    size_t name_length;
+    bool wide; /* UTF-16BE, else ASCII. */
+    size_t family_length;
+    unsigned weight, width;
+    bool italic;
+    litryn_font_embedding embedding;
+} litryn_font_file_face;
+
+/* Face `index` of a font file (zero for a single face's). False, *out unchanged, when the bytes
+ * hold no such face's table directory, or it has no family name. */
+bool litryn_font_file_describe(const unsigned char *bytes, size_t length, size_t index,
+                               litryn_font_file_face *out);
+
+/* A described face's family name: `family_length` bytes of UTF-8 into `family`, then NUL. */
+void litryn_font_file_family(const litryn_font_file_face *face, char *family);
 
 typedef enum litryn_library_use_status
 {
@@ -110,8 +158,9 @@ typedef enum litryn_library_use_status
  * declaration even when the graph refuses the first. Never authority for composition. */
 typedef struct litryn_library_use
 {
-    char library[LITRYN_PUBLISHING_ID_BYTES];
-    char path[LITRYN_PUBLISHING_PATH_BYTES];
+    const char *library;          /* Held in the caller's names, whole; "" for none. */
+    const char *path;             /* Held there too, whole. */
+    litryn_authored_origin whole; /* The \\use, in the bytes read. */
     bool pinned;
     litryn_library_use_status status;
     const litryn_library_module *module; /* In the bank, while it stays unchanged; or NULL. */
@@ -119,7 +168,8 @@ typedef struct litryn_library_use
 
 litryn_result litryn_library_declared_uses(litryn_allocator, const litryn_source *,
                                            litryn_source_id, const litryn_authored_result *,
-                                           const litryn_library_bank *, litryn_vector *out);
+                                           const litryn_library_bank *, litryn_vector *out,
+                                           litryn_held_text *names);
 
 litryn_result litryn_library_bank_create(litryn_allocator, litryn_library_bank **out);
 void litryn_library_bank_destroy(litryn_library_bank *);
@@ -128,7 +178,7 @@ void litryn_library_bank_destroy(litryn_library_bank *);
 litryn_result litryn_library_bank_supply(litryn_library_bank *, const char *path, const void *bytes,
                                          size_t length);
 /* A module for new bytes of a file the bank holds, made without changing the bank (a book's
- * transaction stages each of its files before commitment, LANGUAGE_12 §7): a module of the bank
+ * transaction stages each of its files before commitment, LANGUAGE §7): a module of the bank
  * with the same bytes, retained, or a new one. INVALID_ARGUMENT when the bank holds no file at
  * that path. The caller installs it or releases it. */
 litryn_result litryn_library_bank_stage(const litryn_library_bank *, const char *path,
@@ -144,9 +194,9 @@ void litryn_library_bank_install(litryn_library_bank *, const char *path,
 litryn_result litryn_library_bank_supply_asset(litryn_library_bank *, const char *path,
                                                const void *bytes, size_t length);
 /* The same, for an image file its reader refused (`refusal`, not NONE): held so that the document
- * naming it still opens, every \image naming the file refused with that problem where it stands
- * until other bytes replace it (LIVE_PUBLISHING "Immutable image paint"). NONE is
- * litryn_library_bank_supply_asset. */
+ * naming it still opens, every \image naming the file that problem where it stands, left out
+ * (LANGUAGE "Problems and their stand-ins"), until other bytes replace it (PUBLISHING
+ * "Immutable image paint"). NONE is litryn_library_bank_supply_asset. */
 litryn_result litryn_library_bank_hold_asset(litryn_library_bank *, const char *path,
                                              const void *bytes, size_t length,
                                              litryn_publishing_hint refusal);
@@ -191,23 +241,26 @@ litryn_result litryn_library_bank_at(const litryn_library_bank *, size_t index, 
 /* Bumps whenever a path's bytes change; a session compares it to mark a publication stale. */
 litryn_u64 litryn_library_bank_generation(const litryn_library_bank *);
 
-/* Books (LANGUAGE_12 §7, Includes): `\include("chapters/one.litryn")` at a file's root splices
+/* Books (LANGUAGE §7, Includes): `\include("chapters/one.litryn")` at a file's root splices
  * that project file's page producers, stories and declarations in place, and an included file
  * may \include in turn. An included file is a `.litryn` module of the bank, as a library is;
  * which declaration names a file decides what it may hold. Each file keeps its own Source and
  * SourceId: the composed result's source entry 0 is the session's own file and entry k + 1 is
  * files[k], depth first in reading order, every origin in its own file. */
-#define LITRYN_LIBRARY_INCLUDE_DEPTH 16  /* Files below the main file, at most. */
-#define LITRYN_LIBRARY_INCLUDE_FILES 256 /* Files of one book, the main file among them. */
+#define LITRYN_LIBRARY_INCLUDE_DEPTH 16 /* Files below the main file, at most. */
 
 typedef struct litryn_library_include
 {
-    char path[LITRYN_PUBLISHING_PATH_BYTES];
+    const char *path; /* Held by the book, whole. */
     /* The \include naming it, in its parent's bytes (whole.source_entry is the parent's entry);
      * zero for the book's main file in an included file's session. */
     litryn_authored_origin whole;
     litryn_u32 parent; /* Entry of that file; LITRYN_AUTHORED_SPLICE_ROOT for the main file. */
     const litryn_library_module *module; /* Retained by the book. */
+    /* A library a file of the book `\\use`s that declares artworks (LANGUAGE §7 "Project-local
+     * libraries"): composed for its `\\artwork` declarations alone, after that `\\use` (`whole`),
+     * and no file of the book. */
+    bool used;
 } litryn_library_include;
 
 struct litryn_library_book
@@ -216,6 +269,11 @@ struct litryn_library_book
     litryn_authored_result *authored; /* Composed; NULL when the book has no other file. */
     litryn_library_include *files;
     size_t count;
+    litryn_held_text paths; /* Its files' paths. */
+    /* The session's own file is no file of the book but a library one of its files \use's
+     * (EDITOR_APP "Library sessions"): nothing of it is composed (its entry is detached), and
+     * the session supplies its bytes to the bank at its path for the \use to read. */
+    bool library;
 };
 
 /* Reads the root \include declarations of `authored` (the session's own file lowered alone) and
@@ -223,13 +281,14 @@ struct litryn_library_book
  * `own` NULL the session's file is the main file. Otherwise it is the file at project path `own`
  * within the book whose main file the bank holds at `book`: the walk starts there, reads the
  * main file and its other files from the bank and never edits them, and takes the session's
- * Source wherever `own` is named. A refusal (a malformed \include, an invalid path, a file the
- * bank lacks, a file with syntax problems, a file included twice, a cycle, past the depth or
- * file bound, `own` not in its book) returns OK with the report saying why and an empty book:
- * at an \include of the session's own file; at the one leading to another file (or the start of
- * the session's file) with that file's path, line and column. The book borrows the session's
- * Source and syntax only during the call; it keeps the modules' Sources, which the composed
- * result reads. Operational failure leaves *out empty. */
+ * Source wherever `own` is named; when no file includes `own` but one \use's it (read as
+ * litryn_library_declared_uses reads), the book composes without it (out->library). A refusal (a
+ * malformed \include, an invalid path, a file the bank lacks, a file with syntax problems, a file
+ * included twice, a cycle, past the depth or file bound, `own` not in its book) returns OK with the
+ * report saying why and an empty book: at an \include of the session's own file; at the one leading
+ * to another file (or the start of the session's file) with that file's path, line and column. The
+ * book borrows the session's Source and syntax only during the call; it keeps the modules' Sources,
+ * which the composed result reads. Operational failure leaves *out empty. */
 litryn_result litryn_library_book_compose(litryn_allocator, const litryn_source *,
                                           const litryn_syntax_tree *, litryn_source_id,
                                           const litryn_authored_result *,
@@ -240,10 +299,6 @@ void litryn_library_book_destroy(litryn_library_book *);
 /* The file of the book an origin stands in, or NULL for the session's own file's bytes. */
 const litryn_library_include *litryn_library_book_file(const litryn_library_book *,
                                                        litryn_authored_origin);
-/* The file the session's own file includes that leads to an origin's file (itself, or the one
- * whose files hold it), or NULL for the session's own bytes and for a file it does not lead to. */
-const litryn_library_include *litryn_library_book_top(const litryn_library_book *,
-                                                      litryn_authored_origin);
 /* Where a problem at an origin stands in the session's own file: the origin itself there; else
  * at the \include leading to its file, or at the file's start when none does (the main file's
  * or a sibling's, in an included file's session). */
@@ -253,4 +308,22 @@ litryn_authored_origin litryn_library_book_place(const litryn_library_book *,
  * line. */
 void litryn_library_position(const litryn_library_module *, size_t offset, size_t *line,
                              size_t *column);
+
+/* A visual a Lua command returned (LANGUAGE §9 "Results"): its spelling, one built-in visual
+ * command, read as source under its own Source and authored result, never the document's, for the
+ * graph to read where the call stands. Parsing runs no Lua. `valid` is false when the spelling has
+ * a syntax problem; the fragment is then still owned and destroyed by the caller. */
+typedef struct litryn_library_fragment
+{
+    litryn_allocator allocator;
+    litryn_source *source;
+    struct litryn_token_stream *tokens;
+    litryn_syntax_tree *syntax;
+    litryn_authored_result *authored;
+    bool valid;
+} litryn_library_fragment;
+
+litryn_result litryn_library_fragment_parse(litryn_allocator, const void *bytes, size_t length,
+                                            litryn_source_id, litryn_library_fragment *out);
+void litryn_library_fragment_destroy(litryn_library_fragment *);
 #endif

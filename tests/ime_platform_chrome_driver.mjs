@@ -5,6 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { pause, requireDesktopIme } from './ime_platform_driver.mjs';
+import { browserEnvironment, temporaryDirectory } from './temporary_directory.mjs';
 export async function withChromeIme(run) {
     requireDesktopIme();
     const helper = fileURLToPath(new URL('./ime_platform_keys.py', import.meta.url));
@@ -18,7 +19,7 @@ export async function withChromeIme(run) {
         return r.stdout.trim();
     };
     const info = JSON.parse(python(['info'])),
-        profile = fs.mkdtempSync(path.join(os.tmpdir(), 'litryn-chrome-ime-')),
+        profile = temporaryDirectory('litryn-chrome-ime-'),
         title = `Litryn IME ${path.basename(profile)}`;
     let server, browser, socket;
     const output = (child, stream, pattern) =>
@@ -76,7 +77,7 @@ export async function withChromeIme(run) {
                 `--user-data-dir=${profile}`,
                 'about:blank',
             ],
-            { env, stdio: ['ignore', 'ignore', 'pipe'] },
+            { env: browserEnvironment(env), stdio: ['ignore', 'ignore', 'pipe'] },
         );
         const endpoint = await output(
                 browser,

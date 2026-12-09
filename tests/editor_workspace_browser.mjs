@@ -7,6 +7,7 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { withEditorBrowser } from './editor_browser_driver.mjs';
+import { jsHook } from './editor_hooks.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const shots = process.env.LITRYN_AUTHORING_SCREENSHOTS || '';
 const app =
@@ -18,7 +19,7 @@ const app =
               inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
               ),
           });
 let stage = 'startup';
@@ -28,16 +29,16 @@ try {
             b.wait(async () => {
                 try {
                     return await b.evaluate(
-                        `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.publication===s.artifact?.publication&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false';})()`,
+                        `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
                     );
                 } catch {
                     return false;
                 }
             });
         const layout = () =>
-            b.evaluate(`(()=>{const f=document.querySelector('#native-frame').getBoundingClientRect(),visible=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden';};
-  const essential=['.app-menu>summary','#styles-open','#export-open','#publishing-tools button','[data-mode]'].flatMap(s=>[...document.querySelectorAll(s)]).filter(visible).map(e=>{const r=e.getBoundingClientRect();return{id:e.id||e.textContent.trim().slice(0,20),left:r.left,right:r.right,top:r.top,bottom:r.bottom};});
-  return{canvas:{width:f.width,height:f.height,left:f.left,right:f.right},scroll:document.scrollingElement.scrollWidth,inner:innerWidth,innerHeight,essential,mode:document.querySelector('#workspace').dataset.mode};})()`);
+            b.evaluate(`(()=>{const f=document.querySelector(${jsHook('preview.frame')}).getBoundingClientRect(),visible=e=>{const r=e.getBoundingClientRect();return r.width>0&&r.height>0&&getComputedStyle(e).visibility!=='hidden';};
+  const essential=[${jsHook('menu.file')},${jsHook('menu.edit')},${jsHook('menu.insert')},${jsHook('menu.type')},${jsHook('menu.view')},${jsHook('menu.window')},${jsHook('menu.help')},${jsHook('tool.palette', ' button')},${jsHook('view.source-pane')},${jsHook('view.workspace-write')},${jsHook('view.workspace-design')},${jsHook('view.workspace-review')},${jsHook('view.zoom')},${jsHook('problems.toggle')}].flatMap(s=>[...document.querySelectorAll(s)]).filter(visible).map(e=>{const r=e.getBoundingClientRect();return{id:e.id||e.textContent.trim().slice(0,20),left:r.left,right:r.right,top:r.top,bottom:r.bottom};});
+  return{canvas:{width:f.width,height:f.height,left:f.left,right:f.right},scroll:document.scrollingElement.scrollWidth,inner:innerWidth,innerHeight,essential,sourcePane:document.querySelector(${jsHook('workspace.main')}).dataset.sourcePane};})()`);
         for (const [width, height, minimum] of [
             [1440, 1000, [900, 760]],
             [1280, 800, [760, 640]],
@@ -55,7 +56,7 @@ try {
             console.log(
                 JSON.stringify({ stage, canvas: l.canvas, scroll: l.scroll, inner: l.inner }),
             );
-            assert.equal(l.mode, 'document');
+            assert.equal(l.sourcePane, 'closed');
             assert(
                 l.canvas.width >= minimum[0] && l.canvas.height >= minimum[1],
                 `${stage}: canvas ${l.canvas.width}x${l.canvas.height} below ${minimum}`,
@@ -84,7 +85,7 @@ try {
         stage = 'keyboard-traversal';
         // Start from the first header control so every browser begins at the same place.
         await b.evaluate(
-            '(()=>{document.querySelector(".brand").focus();return document.activeElement.classList.contains("brand");})()',
+            `(()=>{document.querySelector(${jsHook('app.home')}).focus();return document.activeElement.classList.contains("brand");})()`,
         );
         const reached = new Set(),
             unfocused = [];
@@ -98,7 +99,7 @@ try {
             );
             if (atBody && seen) break;
             const f = await b.evaluate(
-                `(()=>{const e=document.activeElement;if(!e||e===document.body)return null;const c=getComputedStyle(e);return{tag:e.tagName,id:e.id,menu:!!e.closest('.app-menu'),tool:!!e.closest('#publishing-tools'),inspector:!!e.closest('#publishing-panel'),pages:!!e.closest('#pages-panel'),frame:e.id==='native-frame',indicator:c.outlineStyle!=='none'&&parseFloat(c.outlineWidth)>0||c.boxShadow!=='none'};})()`,
+                `(()=>{const e=document.activeElement;if(!e||e===document.body)return null;const c=getComputedStyle(e);return{tag:e.tagName,id:e.id,menu:!!e.closest(${jsHook('menu.file')}+','+${jsHook('menu.edit')}+','+${jsHook('menu.view')}),tool:!!e.closest(${jsHook('tool.palette')}),inspector:!!e.closest(${jsHook('properties.panel')}),pages:!!e.closest(${jsHook('pages.panel')}),frame:e.matches(${jsHook('preview.frame')}),indicator:c.outlineStyle!=='none'&&parseFloat(c.outlineWidth)>0||c.boxShadow!=='none'};})()`,
             );
             if (!f) continue;
             seen++;
@@ -117,7 +118,7 @@ try {
             });
             assert.equal(
                 await b.evaluate(
-                    `(()=>{const e=document.querySelector('#preview-progress');const was=e.hidden;e.hidden=false;const a=getComputedStyle(e,'::before').animationName;e.hidden=was;return matchMedia('(prefers-reduced-motion: reduce)').matches&&a;})()`,
+                    `(()=>{const e=document.querySelector(${jsHook('preview.progress')});const was=e.hidden;e.hidden=false;const a=getComputedStyle(e,'::before').animationName;e.hidden=was;return matchMedia('(prefers-reduced-motion: reduce)').matches&&a;})()`,
                 ),
                 'none',
             );

@@ -1,0 +1,37 @@
+# Save, Save As and Download: what was written, where it is not seen.
+
+files.saved Saved.
+files.saved-earlier Saved, but without your latest changes: save again to keep them.
+files.downloaded Downloaded a copy of the source.
+files.downloaded-project Downloaded the project: its source, fonts and resources.
+files.downloaded-earlier Downloaded, but without your latest changes: download again to include them.
+files.bundle-downloaded Recovery bundle downloaded. It is not a saved document.
+files.not-saved The document was not saved.
+files.saving A save is still running: wait for it to finish.
+files.written-for-previous The file was written for the document open before this one.
+files.written-unmarked The file was written, but the document could not be marked saved: save again.
+
+# Open: a source file or a project.
+
+files.open-refused-because Open refused: the file {file}: {problem}.
+files.open-refused-file Open refused: the file {file} is damaged or too large.
+files.open-refused Open refused: the source or one of its files could not be used.
+files.not-a-project This file is not a Litryn project, or it is damaged.
+files.projects-unavailable Projects cannot be opened here: open the project's source file instead.
+files.project-other-build This project cannot be opened with this version of Litryn: Extract Source gives its source.
+files.opened Opened.
+files.opened-other-build Opened. This project's {parts} differ from this version of Litryn, so its pages may be set differently.
+files.carried-face-differs It carries {faces}, which this version of Litryn does not have; its own faces of that family are used.
+files.carried-faces-differ It carries {faces}, which this version of Litryn does not have; its own faces of those families are used.
+files.discard-changes Discard the unsaved changes in this document?
+
+# The document's name.
+
+files.name-empty Enter a name for the document.
+files.renamed Document renamed. Files already saved keep their names.
+
+# Repair image… and Convert to PNG: a copy the browser makes of an image file.
+
+files.picture-too-large This browser cannot hold a picture this large.
+files.copy-unmade This browser could not make the copy, so nothing was saved.
+files.undecodable This browser cannot read this file either, so no copy can be made from it: supply the file again from where it came.

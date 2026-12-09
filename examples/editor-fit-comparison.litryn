@@ -1,5 +1,4 @@
-\style(basic, objective:score-only, align:justify, protrusion:false)
-\document(style:basic)
-\paginate(text,margin:(right:1in,left:1in)){
+\document(align: justify, protrusion: false, hyphenate: false)
+\paginate(text, margin: (right: 1in, left: 1in)){
 hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation
 }

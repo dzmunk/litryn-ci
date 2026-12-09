@@ -31,6 +31,12 @@ typedef struct litryn_authored_update_measurement
     size_t sidecar_entries, owner_queries, eligibility_records;
     size_t evidence_regions, normalized_regions, merged_regions;
     size_t old_children, new_children;
+    /* A splice inside one story's text (body_spliced): root child body_story's body items
+     * [body_first, body_first + body_count) were replaced by body_made items made from the new
+     * bytes, every other node keeping its handle (PUBLISHING "The paragraph-local
+     * edit"). */
+    bool body_spliced;
+    size_t body_story, body_first, body_count, body_made;
     litryn_authored_lower_measurement lowering, full_lowering;
     litryn_authored_reuse_measurement storage;
 } litryn_authored_update_measurement;
