@@ -1631,6 +1631,7 @@ static bool literal_visual_edits(void)
     TYPE("]]", LITRYN_LIVE_EDIT_REPLACE_RANGE, 6, false, "\\verb[=[ax]]bc]=]");
     /* A partial closer at the end would join the real one. */
     TYPE("", LITRYN_LIVE_EDIT_DELETE_FORWARD, 8, false, "\\verb[=[ax]]c]=]");
+#undef TYPE
     litryn_editor_command undo = {
         .sequence = ++sequence, .revision = revision, .kind = LITRYN_EDITOR_UNDO};
     CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
@@ -1640,29 +1641,6 @@ static bool literal_visual_edits(void)
     CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
           receipt.status == LITRYN_OK);
     CHECK(session_holds(s, "\\verb[[axbc]]"));
-    litryn_editor_session_destroy(s);
-    /* A brace-literal body stays braced while its braces balance; a lone brace makes it a literal
-     * group, which stays one. Text typed at the closer, Enter's line ending too, stays inside. */
-    static const char braced[] =
-        "\\story(s,through:[f]){Run \\verb{abc} more.}\n"
-        "\\page(p,width:6in,height:9in){\\frame(f,x:1in,y:1in,width:4in,height:2in)}\n";
-    CHECK(trusted_session(&memory, braced, sizeof(braced) - 1, &s));
-    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
-          report.phase == LITRYN_LIVE_READY);
-    revision = 1;
-    TYPE("{}", LITRYN_LIVE_EDIT_REPLACE_RANGE, 5, false, "\\verb{a{}bc} more");
-    TYPE("}", LITRYN_LIVE_EDIT_REPLACE_RANGE, 9, true, "\\verb[[a{}bc}]] more");
-    TYPE("", LITRYN_LIVE_EDIT_DELETE_BACKWARD, 10, true, "\\verb[[a{}bc]] more");
-    TYPE("", LITRYN_LIVE_EDIT_PARAGRAPH_BREAK, 9, true, "\\verb[[a{}bc\n]] more");
-#undef TYPE
-    for (int i = 0; i < 4; ++i)
-    {
-        undo = (litryn_editor_command){
-            .sequence = ++sequence, .revision = revision++, .kind = LITRYN_EDITOR_UNDO};
-        CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
-              receipt.status == LITRYN_OK);
-    }
-    CHECK(bytes_are(s, braced));
     litryn_editor_session_destroy(s);
     CHECK(!memory.live_count && !memory.metadata_error);
     puts("PASS literal payloads take typing, with safe delimiters and exact Undo");

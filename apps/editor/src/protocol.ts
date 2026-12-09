@@ -56,7 +56,9 @@ export type ProblemMark = {
     frame: number | null;
     box: [number, number, number, number];
 };
-export type Problem = { code: number; from: number; to: number; mark?: ProblemMark };
+// `note`: what follows the problem's text where the source before it decides it, as `litryn
+// compile` says it (for a value its option refuses, what the option takes); absent for none.
+export type Problem = { code: number; from: number; to: number; mark?: ProblemMark; note?: string };
 export type FormatInfo = { state: number; on: boolean; off: boolean; reason: number };
 export type CompositionState = {
     specified: number;
@@ -242,7 +244,9 @@ type ParagraphFieldChange = {
         | 'hyphenate-capitalized'
         | 'hyphenate-zone'
         | 'keep-together'
-        | 'indent-after';
+        | 'indent-after'
+        | 'balance-lines'
+        | 'hyphenate-across';
     inherit: boolean;
     /** A first-line style's name (LANGUAGE §4), a declared style. */
     name?: string;
@@ -568,6 +572,9 @@ export type PublishingState = {
     documentLayers: { name: string; nonPrinting: boolean }[];
     // \document(baseline-grid:, baseline-grid-start:) (LANGUAGE §4): a zero increment is none.
     baselineGrid?: { increment: ExactInches; start: ExactInches };
+    // The size a paginate or page writing none takes (PUBLISHING "Paginate and page order"):
+    // \document's size, else A4.
+    pageSize?: { width: ExactInches; height: ExactInches };
     // \document(paper:) (LANGUAGE §5): the preview's paper colour, 0xRRGGBB, and its name
     // when it is one; absent without one (white).
     paper?: { rgb: number; name: string };

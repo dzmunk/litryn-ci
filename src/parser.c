@@ -454,9 +454,9 @@ static bool inline_body_at(litryn_parser_cursor cursor)
  * whose names a declaration may reuse, drop an empty {} where they are read (`fields`). */
 static bool bodiless_at(litryn_parser_cursor cursor)
 {
-    static const char *const names[] = {"space",    "tab",         "newline",    "blankline",
-                                        "document", "page-number", "page-count", "ref",
-                                        "contents", "endnotes"};
+    static const char *const names[] = {"space", "tab",      "newline",     "blankline",
+                                        "break", "document", "page-number", "page-count",
+                                        "ref",   "contents", "endnotes"};
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
     {
         if (exact_unqualified_command(cursor, names[i], NULL))
