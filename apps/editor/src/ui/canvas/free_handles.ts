@@ -1,56 +1,36 @@
 // The select tool's handles over objects standing free in text (`anchor: free`, EDITOR_APP
 // "Objects in text"): native paint names each one by its story and its index among the story's
-// figures, and a drag of its box moves it (its `x` and `y`). Where its options size it, eight grips
-// size it as InDesign's do (a drawn line's two ends move them), Shift keeping its proportions (a
-// line its direction) and Alt sizing it about its centre; an image or an artwork's use keeps its
-// proportions unasked. A grip dragged past the opposite side turns the box over, drawn there with a
-// positive size; one with nothing left draws a line or a dot, and refuses on release. The canvas
-// sends only the grip and the pointer's exact displacement in sixty-fourths of an inch
-// (free_drag.ts); the session finds the object again in the current publication and writes only
-// the values that change.
+// figures, and a drag of its box moves it (its `x` and `y`), of its corner, where its options
+// size it, resizes it (its width and height, a line's run), by exact sixty-fourths of an inch. The
+// session finds the object again in the current publication and writes only those values. A
+// resize never turns the box over: its far corner stays a sixty-fourth of an inch past its near
+// one, where a level line's zero extent stays zero.
 import { say, shown } from '../../messages/say';
-import {
-    dragWord,
-    draggedBox,
-    draggedRun,
-    freeMode,
-    gripsOf,
-    sentDisplacement,
-    vanishedBox,
-    vanishedRun,
-    type Box,
-    type FreeDrag,
-    type FreeMode,
-    type Grip,
-} from './free_drag';
 import type { Installation } from './installation';
 import { focusStroke, pagePoint, setAttributes } from './svg';
 
-type Drag = FreeDrag & { pointer: number; x: number; y: number };
+type Box = { x: number; y: number; width: number; height: number };
+type Drag = { pointer: number; x: number; y: number; dx: number; dy: number; resize: boolean };
 type Handle = {
     inst: Installation;
     page: SVGSVGElement;
     story: string;
     figure: number;
-    mode: FreeMode;
     layer: SVGGElement;
     box: Box;
-    grips: Map<Element, Grip>;
-    draw(drag?: FreeDrag): void;
+    corner: SVGRectElement | null;
+    draw(dx?: number, dy?: number, resize?: boolean): void;
     drag: Drag | null;
 };
-
-const GRIP = 0.1;
 
 /** A handle over each free object painted on the installation's pages. */
 export function installFreeHandles(inst: Installation) {
     for (const page of inst.pages)
         for (const shape of page.querySelectorAll<SVGGElement>('g[data-object][data-free]')) {
-            const key = shape.getAttribute('data-object') ?? '';
-            const named = /^(.+) ([0-9]+)$/.exec(key);
-            const mode = freeMode(shape.getAttribute('data-free'), inst.context.inText?.get(key));
+            const named = /^(.+) ([0-9]+)$/.exec(shape.getAttribute('data-object') ?? '');
+            const sized = shape.getAttribute('data-free') === 'size';
             const box = paintedBox(page, shape);
-            if (named && box) bind(freeHandle(inst, page, named[1]!, Number(named[2]), box, mode));
+            if (named && box) bind(freeHandle(inst, page, named[1]!, Number(named[2]), box, sized));
         }
 }
 
@@ -77,32 +57,25 @@ function paintedBox(page: SVGSVGElement, shape: SVGGElement): Box | null {
     return { x, y, width: Math.max(...xs) - x, height: Math.max(...ys) - y };
 }
 
-const LABEL: Record<FreeMode, string> = {
-    move: 'Object in text. Drag to move.',
-    size: 'Object in text. Drag to move; drag a grip to size it, with Shift to keep its proportions, with Alt about its centre.',
-    scale: 'Object in text. Drag to move; drag a grip to scale it, with Alt about its centre.',
-    run: 'Line in text. Drag to move; drag an end to move it, with Shift along the line, with Alt both ends.',
-};
-
-// Its box, its grips and, while a drag runs, what the drag draws: the box moved or sized (a line
-// its two ends), or the line or dot left of a box with nothing left.
+// Its box and corner, drawn moved or resized by (dx, dy) sixty-fourths while a drag runs.
 function freeHandle(
     inst: Installation,
     page: SVGSVGElement,
     story: string,
     figure: number,
     box: Box,
-    mode: FreeMode,
+    sized: boolean,
 ): Handle {
     const layer = inst.svg('g'),
         rect = inst.svg('rect'),
-        mark = inst.svg('path');
+        corner = sized ? inst.svg('rect') : null;
     layer.dataset.publishingFree = `${story} ${figure}`;
-    layer.dataset.freeMode = mode;
     setAttributes(layer, {
         role: 'button',
         tabindex: '0',
-        'aria-label': LABEL[mode],
+        'aria-label': sized
+            ? 'Object in text. Drag to move; drag its corner to resize.'
+            : 'Object in text. Drag to move.',
         stroke: '#2254a2',
     });
     layer.style.touchAction = 'none';
@@ -113,95 +86,30 @@ function freeHandle(
     });
     rect.style.cursor = 'move';
     focusStroke(layer, rect);
-    // A line's run, or what is left of a box with no extent: drawn, never pressed.
-    setAttributes(mark, {
-        fill: 'none',
-        'stroke-width': '0.03125',
-        'stroke-linecap': 'square',
-        'pointer-events': 'none',
-    });
-    mark.dataset.freeMark = '';
-    layer.append(rect, mark);
-    const placed = addGrips(inst, layer, `${story} ${figure}`, box, mode);
-    const grips = new Map<Element, Grip>(placed);
-    page.append(layer);
-    inst.add(layer);
-    const draw = drawer(rect, mark, placed, box, mode);
-    draw();
-    return { inst, page, story, figure, mode, layer, box, grips, draw, drag: null };
-}
-
-// What draws the handle: its box and grips as painted, or as a drag `drag` would leave them (a
-// line its two ends), with the line or dot left of a box with nothing left.
-function drawer(
-    rect: SVGRectElement,
-    mark: SVGPathElement,
-    placed: [SVGRectElement, Grip][],
-    box: Box,
-    mode: FreeMode,
-) {
-    const at = (side: number, start: number, extent: number) => start + (extent * side) / 2;
-    return (drag?: FreeDrag) => {
-        if (mode === 'run') {
-            const run = { x1: box.x, y1: box.y, x2: box.x + box.width, y2: box.y + box.height };
-            const r = drag ? draggedRun(run, drag) : run;
-            const x = Math.min(r.x1, r.x2),
-                y = Math.min(r.y1, r.y2);
-            setAttributes(rect, {
-                x,
-                y,
-                width: Math.abs(r.x2 - r.x1),
-                height: Math.abs(r.y2 - r.y1),
-            });
-            if (drag) mark.setAttribute('d', `M${r.x1} ${r.y1}L${r.x2} ${r.y2}`);
-            else mark.removeAttribute('d');
-            for (const [g, grip] of placed)
-                setAttributes(g, {
-                    x: (grip.across === 1 ? r.x1 : r.x2) - GRIP / 2,
-                    y: (grip.down === 1 ? r.y1 : r.y2) - GRIP / 2,
-                });
-            return;
-        }
-        const b = drag ? draggedBox(box, drag, mode) : box;
-        setAttributes(rect, b);
-        if (drag && (drag.grip.across || drag.grip.down) && vanishedBox(b))
-            mark.setAttribute('d', `M${b.x} ${b.y}L${b.x + b.width} ${b.y + b.height}`);
-        else mark.removeAttribute('d');
-        // Grips stand at its corners and the middles of its sides, as drawn the right way round.
-        for (const [g, grip] of placed) {
-            const across = grip.across === 1 ? 0 : grip.across === 2 ? 2 : 1,
-                down = grip.down === 1 ? 0 : grip.down === 2 ? 2 : 1;
-            setAttributes(g, {
-                x: at(across, b.x, b.width) - GRIP / 2,
-                y: at(down, b.y, b.height) - GRIP / 2,
-            });
-        }
-    };
-}
-
-// The grips of a box in `mode`, appended to `layer`: a side too short for three grips takes none
-// at its middle, so its box stays to be pressed.
-function addGrips(inst: Installation, layer: SVGGElement, key: string, box: Box, mode: FreeMode) {
-    const placed: [SVGRectElement, Grip][] = [];
-    const shown = gripsOf(mode).filter(
-        (g) => (g.across || box.width >= 3 * GRIP) && (g.down || box.height >= 3 * GRIP),
-    );
-    for (const grip of shown) {
-        const g = inst.svg('rect');
-        setAttributes(g, {
-            width: String(GRIP),
-            height: String(GRIP),
+    layer.append(rect);
+    if (corner) {
+        setAttributes(corner, {
+            width: '.1',
+            height: '.1',
             fill: '#fff',
             'stroke-width': '.015625',
         });
-        g.dataset.grip = grip.name;
-        // The bottom right corner, as every resizable object's handle names it.
-        if (grip.name === 'se') g.dataset.publishingResize = key;
-        g.style.cursor = grip.cursor;
-        layer.append(g);
-        placed.push([g, grip]);
+        corner.dataset.publishingResize = `${story} ${figure}`;
+        corner.style.cursor = 'nwse-resize';
+        layer.append(corner);
     }
-    return placed;
+    page.append(layer);
+    inst.add(layer);
+    const draw = (dx = 0, dy = 0, resize = false) => {
+        const x = box.x + (resize ? 0 : dx / 64),
+            y = box.y + (resize ? 0 : dy / 64),
+            width = Math.max(box.width + (resize ? dx / 64 : 0), 0),
+            height = Math.max(box.height + (resize ? dy / 64 : 0), 0);
+        setAttributes(rect, { x, y, width, height });
+        if (corner) setAttributes(corner, { x: x + width - 0.05, y: y + height - 0.05 });
+    };
+    draw();
+    return { inst, page, story, figure, layer, box, corner, draw, drag: null };
 }
 
 function bind(h: Handle) {
@@ -235,17 +143,8 @@ function press(h: Handle, event: PointerEvent) {
     }
     try {
         const p = pagePoint(h.page, event);
-        const grip = h.grips.get(event.target as Element) ?? { across: 0, down: 0 };
-        h.drag = {
-            pointer: event.pointerId,
-            x: p.x,
-            y: p.y,
-            dx: 0,
-            dy: 0,
-            grip,
-            centred: event.altKey,
-            proportional: event.shiftKey,
-        };
+        const resize = h.corner !== null && event.target === h.corner;
+        h.drag = { pointer: event.pointerId, x: p.x, y: p.y, dx: 0, dy: 0, resize };
         h.layer.setPointerCapture(event.pointerId);
         h.layer.focus({ preventScroll: true });
     } catch (error) {
@@ -254,53 +153,41 @@ function press(h: Handle, event: PointerEvent) {
     }
 }
 
-// Shift and Alt count as they are held at each step, and at the release.
-function follow(h: Handle, drag: Drag, event: PointerEvent) {
-    const p = pagePoint(h.page, event);
-    drag.dx = Math.round((p.x - drag.x) * 64);
-    drag.dy = Math.round((p.y - drag.y) * 64);
-    drag.centred = event.altKey;
-    drag.proportional = event.shiftKey;
-}
+// The most a resize may take from an extent, in sixty-fourths (zero or less): all of it but a
+// sixty-fourth, none of a zero extent.
+const least = (extent: number) => Math.min(0, 1 - Math.round(extent * 64));
 
 function move(h: Handle, event: PointerEvent) {
     const drag = h.drag;
     if (!drag || drag.pointer !== event.pointerId) return;
     event.preventDefault();
-    follow(h, drag, event);
-    h.draw(drag);
+    const p = pagePoint(h.page, event);
+    drag.dx = Math.round((p.x - drag.x) * 64);
+    drag.dy = Math.round((p.y - drag.y) * 64);
+    if (drag.resize) {
+        drag.dx = Math.max(drag.dx, least(h.box.width));
+        drag.dy = Math.max(drag.dy, least(h.box.height));
+    }
+    h.draw(drag.dx, drag.dy, drag.resize);
 }
 
-// A release puts the box back where the shape stands, and sends the grip and the drag's whole
-// displacement, once: the next publication draws the shape and its box where they move to. One
-// left with no extent is refused here, as the session would.
+// A release puts the box back where the shape stands, and sends the drag's whole displacement,
+// once: the next publication draws the shape and its box where they move to.
 function finish(h: Handle, event: PointerEvent) {
     const drag = h.drag;
     if (!drag || drag.pointer !== event.pointerId) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    follow(h, drag, event);
     h.drag = null;
     h.draw();
     if (h.layer.hasPointerCapture(event.pointerId)) h.layer.releasePointerCapture(event.pointerId);
-    const { dx, dy } = sentDisplacement(drag);
+    const { dx, dy, resize } = drag;
     if (!dx && !dy) return;
-    const { inst, story, figure, mode, box } = h;
-    const run = { x1: box.x, y1: box.y, x2: box.x + box.width, y2: box.y + box.height };
-    const gripped = !!(drag.grip.across || drag.grip.down);
-    const vanished =
-        mode === 'run'
-            ? vanishedRun(draggedRun(run, drag))
-            : vanishedBox(draggedBox(box, drag, mode));
-    if (gripped && vanished) {
-        inst.report(say('canvas.free-no-extent'));
-        return;
-    }
+    const { inst, story, figure } = h;
     if (!inst.kept()) {
         inst.report(say('canvas.select-again'));
         return;
     }
     inst.report('');
-    const grip = dragWord(drag, mode);
-    void inst.ports.change({ kind: 'free-move', story, figure, grip, dx, dy }, inst.context);
+    void inst.ports.change({ kind: 'free-move', story, figure, dx, dy, resize }, inst.context);
 }
