@@ -10,6 +10,7 @@ import type { CompositionField, CompositionState, PublishingChange } from '../pr
 import type { Outcome } from '../state/slices';
 import { say, shown } from '../messages/say';
 import { compositionValue } from '../edits/typography_units';
+import { paragraphAmounts } from '../edits/protrusion_amounts';
 import { LIST_FIELDS, type ListField, listSpelling } from '../edits/list_change';
 import { paragraphReset, paragraphSet } from '../edits/paragraph_change';
 import { styleField } from '../edits/style_change';
@@ -38,6 +39,7 @@ const FIELDS = new Set([
     'glyph-scaling.min',
     'glyph-scaling.max',
     'protrusion',
+    'protrusion-amounts',
     'scoring.line-penalty',
     'scoring.auto-hyphen-penalty',
 ]);
@@ -191,6 +193,10 @@ function setParagraph(context: CommandContext, arg: unknown): Promise<Outcome> |
     if (field.startsWith('counted.')) return countedOption(context, arg, false);
     const list = listField(field);
     if (list) return listOption(context, arg, list, false);
+    if (field === 'protrusion-amounts') {
+        const make = paragraphAmounts(typed);
+        return typeof make === 'string' ? refused(make) : write(context, document, make);
+    }
     if (!FIELDS.has(field)) return ownField(context, arg, false);
     const checked = compositionValue(field, typed);
     if (typeof checked === 'string') return refused(checked);

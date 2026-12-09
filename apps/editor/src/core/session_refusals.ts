@@ -49,6 +49,12 @@ const FIT = {
 
 const EDIT = {
     'cell-boundary': 'refusals.edit-cell-boundary',
+    structure: 'refusals.edit-structure',
+    spacing: 'refusals.edit-spacing',
+    empty: 'refusals.edit-empty',
+    selection: 'refusals.edit-selection',
+    profile: 'refusals.edit-profile',
+    source: 'refusals.edit-source',
 } as const satisfies Record<string, MessageKey>;
 
 const keyOf = <T extends Record<string, MessageKey>>(

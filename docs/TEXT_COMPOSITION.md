@@ -247,7 +247,10 @@ host and assets must agree on its version. Range parts carry min, desired and ma
 ppm and hundredths; the composer is 0 paragraph, 1 line; a field's scope is 0 engine, 1 document, 3
 paragraph style, 4 local, 5 enclosing (a text owner's `text-style:` included), 2 naming none.
 SET_COMPOSITION and STYLE_COMPOSITION IDs 16–17 are the scoring values, IDs 2, 6, 10 and 15
-records; SET_LANGUAGE carries a bounded tag. Operations bind document, lease, sequence, revision and
+records; ID 20, `protrusion-amounts`, has no wire value: STYLE_COMPOSITION carries its entries in
+its text (each a left and a right in thousandths, 0xffff for a side left out, then its characters'
+length and bytes) and PARAGRAPH_FIELDS part 8 a paragraph's, which the session spells natively, and
+its reading reports where the list is written (origin 20). SET_LANGUAGE carries a bounded tag. Operations bind document, lease, sequence, revision and
 configuration and commit as [EDITOR_APP](EDITOR_APP.md#ownership-and-commit-boundary) states,
 replacing only proved literal footprints. Controls defer during preedit; numbers commit on Apply or
 Enter.
@@ -481,7 +484,7 @@ so output never depends on timing; a loader refusal fails that composition.
 `litryn_hyphenation_liang_registry_retry` forgets UNAVAILABLE answers and advances the generation (up
 to UINT32_MAX), which keys discovery, so only paragraphs that lacked a pack recompose. Word lists
 come the same way (`litryn_hyphenation_liang_words`): the loader is asked for `<tag>.hyph` or
-`<stem>.words`. The hosts' loader (`cli/native_policy.c`) accepts a lower-case name with one dot, at
+`<stem>.words`. The hosts' loader (`app/native_policy.c`) accepts a lower-case name with one dot, at
 most 80 bytes, from the release directory (`litryn compile --hyphenation DIR`, the worker's argument,
 by default the build's packs); the browser (`apps/editor/browser/engine.mjs`) fetches the manifest's
 content-named file through the service worker, checks its SHA-256, and before composing fetches the
@@ -730,12 +733,49 @@ beside it after its first hang nothing toward it: they start at its edge, which 
 would cross (`line_in_paragraph` in the fitting and protrusion requests; the index's fitting
 certificate is withheld there, so those lines are fitted one by one).
 
+**The face's own margin data.** A face that carries the OpenType `lfbd` (left bounds) and `rtbd`
+(right bounds) features sets its own amounts, as microtype's font-specific settings do. The provider
+reads each face's two features once, the first time composition asks
+(`litryn_typesetting_face_margins_fn`, `litryn_font_opentype_face_margins`), summing what each
+feature's single adjustments move a glyph by into a sorted per-glyph list of hangs in design units,
+held in the provider's allocator with the face; a glyph a feature moves inward is listed with no
+hang. Composition only looks the edge glyph up: no layout table is read at a line's edge. An edge
+whose outermost glyph (a cluster's first glyph in visual order at the left, its last at the right)
+the face lists for that side hangs by the face's amount as a share of the cluster's design advance,
+floor(natural × hang / design), in any script; a side the face does not list, or a face without the
+features, takes microtype's table above, under its Latin and Common rule. `lfbd` and `rtbd` are the
+visual left and right in either direction: in a right-to-left line `rtbd` hangs its start and `lfbd`
+its end. Any hang keeps 2% of its cluster (what the narrowest glyph scaling leaves), and a line's only
+cluster hangs at most its advance in all, its right edge taking what its left leaves. Each glyph
+geometry line records which amounts set each edge (`left_source`, `right_source`:
+`LITRYN_MARGIN_PROTRUSION_FONT`, `_DEFAULT` or none), and layout facts add the two to a line whose
+face's data set one, so facts of faces without the features are unchanged
+(`litryn.protrusion_font_margins` sets the fixture `tests/fonts/margin-bounds`, made by its
+`make_font.py`). No property chooses the face's data: `protrusion: true` uses it where the face has it.
+
+**A table of its own.** `protrusion-amounts` (LANGUAGE "Justification") sets an edge's hang for the
+characters it lists before the face's data and microtype's: an edge cluster that displays one
+scalar the table holds for that side hangs floor(natural × amount / 1000), in any script and in
+either direction, its source `LITRYN_MARGIN_PROTRUSION_AMOUNTS`; a side the table leaves out falls
+to the face and then to microtype as above, and the 2% and only-cluster caps hold. The document
+reads each written list once into a table sorted by scalar (a later entry overriding an earlier one
+side by side) and interns it by a digest of its contents, in the typography store for a document's
+and a style's and in the document result for a paragraph's own (`litryn_protrusion_tables`). A
+composition spec carries only the digest; plan keys and shaping signatures write the table's
+contents, so an equal table takes stored plans and a changed one composes again
+(`litryn.protrusion_font_margins`, `plan_reuse_amounts`). Properties › Composition, Edit Style and
+document Composition show a list written as entries as rows of characters and left and right
+percentages; a list written otherwise is shown for Source to edit.
+
 Eligibility needs a cluster of one scalar the table holds, proved nonjoining Latin or Common, a
 supplied face, physical order after bidi and suppression, positive advance and no backtracking;
 glyph IDs never identify a character. A soft justified line of measure W fits to T = W + P_l + P_r for scoring
 and replay alike, with origin −P_l; a ragged line aligns only its start (LTR −P_l, RTL W − L + P_r).
-Not implemented: a line set to the end (`align: end`) hangs nothing at its aligned end, where
-microtype hangs its punctuation and letters there.
+A line placed at its end or centre hangs at its aligned edges, as microtype's margin kerns place it
+in LuaLaTeX's `flushright` and `center`: with S = W − L + P_l + P_r, an end-aligned line stands at
+S − P_l left to right (its end hanging P_r past the measure) and at −P_l right to left, and a
+centred line at floor(S / 2) − P_l, its optical width centred; each fits to W plus the allowances
+of the edges it hangs at (P_r, P_l or both), and one with S below zero stays at its start.
 On paper the body's edge is added to the origin once. With W = 100, P_l = 2 and P_r = 3
 (`optical_origins` in `test_glyph_geometry.c`):
 

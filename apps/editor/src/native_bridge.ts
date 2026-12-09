@@ -20,6 +20,8 @@ export type NativePreview = {
         count: number,
     ) => { target: string[]; action: number; consumed: number } | null;
     positionInput: (token: string) => boolean;
+    /** Moves the caret by a caret key carried while an edit landed; false with no caret. */
+    moveCaret?: (token: string, move: { key: string; shift: boolean; unit: boolean }) => boolean;
     inspectionSelection: (token: string) => string[] | null;
     revealSelection: (token: string, target: string, anchor: string, focus: string) => boolean;
     /** Find's matches as [anchor, focus] stops, painted under the selection; [] clears them. */
@@ -138,9 +140,9 @@ declare global {
          * is asked for meanwhile (core/session_queue.ts), so a check can see them. */
         litrynCompletionHeld?: boolean;
         /** The last page in the preview's viewport plus one, 0 before a page is shown
-         * (cli/evaluated_preview.js). */
+         * (app/evaluated_preview.js). */
         litrynViewportEnd?: () => number;
-        /** The page's caret layer (cli/native_caret.js). */
+        /** The page's caret layer (app/native_caret.js). */
         litrynCaret?: {
             typed(kind: TypedKind): void;
             /** Typing rested: the caret blinks again from its shown phase. */

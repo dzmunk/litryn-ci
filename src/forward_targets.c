@@ -449,11 +449,11 @@ static bool holds(litryn_authored_origin outer, litryn_authored_origin inner)
            inner.start - outer.start + inner.length <= outer.length;
 }
 
-/* A transparent scope whose body holds paragraphs of its text owner's flow: a \block (an inline
- * body holds no blank line, LANGUAGE §12). */
+/* A transparent scope whose body holds paragraphs of its text owner's flow: a \block or a \quote
+ * (an inline body holds no blank line, LANGUAGE §12). */
 static bool flow_scope_name(const char *name, size_t length)
 {
-    return length == 5 && !memcmp(name, "block", 5);
+    return length == 5 && (!memcmp(name, "block", 5) || !memcmp(name, "quote", 5));
 }
 
 /* The Content that owns `marker` among `content` and the bodies of \block calls standing in its
@@ -1951,15 +1951,14 @@ object_delete(litryn_allocator a, litryn_authored_text_edit_request r,
     return s;
 }
 
-static litryn_result
-target_plan(litryn_allocator a, const litryn_forward_targets *t, const litryn_evaluated_view *view,
-            const litryn_source *source, const litryn_syntax_tree *syntax,
-            const litryn_authored_result *authored, size_t id,
-            litryn_authored_edit_selection selection, unsigned action,
-            litryn_authored_edit_line_ending ending, const void *bytes, size_t length,
-            litryn_forward_limits limits, litryn_authored_text_edit_plan **plan,
-            litryn_authored_edit_disposition *disposition,
-            litryn_authored_edit_capability *capability, litryn_authored_edit_measurement *work);
+static litryn_result target_plan(
+    litryn_allocator a, const litryn_forward_targets *t, const litryn_evaluated_view *view,
+    const litryn_source *source, const litryn_syntax_tree *syntax,
+    const litryn_authored_result *authored, size_t id, litryn_authored_edit_selection selection,
+    unsigned action, litryn_authored_edit_line_ending ending, const void *bytes, size_t length,
+    litryn_forward_limits limits, litryn_authored_text_edit_plan **plan,
+    litryn_authored_edit_disposition *disposition, litryn_authored_edit_capability *capability,
+    litryn_authored_edit_measurement *work, bool block_scope);
 
 litryn_result litryn_forward_comments_kept(const litryn_source *source,
                                            const litryn_syntax_tree *syntax,
@@ -1994,21 +1993,33 @@ litryn_result litryn_forward_target_plan(
 {
     litryn_result s =
         target_plan(a, t, view, source, syntax, authored, id, selection, action, ending, bytes,
-                    length, limits, plan, disposition, capability, work);
+                    length, limits, plan, disposition, capability, work, false);
+    /* Backspace or Delete on an empty paragraph's marker in a \\block's body that the story's
+     * Content refuses (its neighbour another marker, or none): planned in the block's body, as
+     * typing there is. */
+    if (s == LITRYN_OK && *disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED &&
+        (action == 2 || action == 3) && id < t->targets.length &&
+        ((const litryn_forward_target *)t->targets.data)[id].kind ==
+            LITRYN_FORWARD_TARGET_BLANKLINE)
+    {
+        litryn_authored_text_edit_plan_destroy(*plan);
+        *plan = NULL;
+        s = target_plan(a, t, view, source, syntax, authored, id, selection, action, ending, bytes,
+                        length, limits, plan, disposition, capability, work, true);
+    }
     return s == LITRYN_OK
                ? litryn_forward_comments_kept(source, syntax, plan, disposition, capability)
                : s;
 }
 
-static litryn_result
-target_plan(litryn_allocator a, const litryn_forward_targets *t, const litryn_evaluated_view *view,
-            const litryn_source *source, const litryn_syntax_tree *syntax,
-            const litryn_authored_result *authored, size_t id,
-            litryn_authored_edit_selection selection, unsigned action,
-            litryn_authored_edit_line_ending ending, const void *bytes, size_t length,
-            litryn_forward_limits limits, litryn_authored_text_edit_plan **plan,
-            litryn_authored_edit_disposition *disposition,
-            litryn_authored_edit_capability *capability, litryn_authored_edit_measurement *work)
+static litryn_result target_plan(
+    litryn_allocator a, const litryn_forward_targets *t, const litryn_evaluated_view *view,
+    const litryn_source *source, const litryn_syntax_tree *syntax,
+    const litryn_authored_result *authored, size_t id, litryn_authored_edit_selection selection,
+    unsigned action, litryn_authored_edit_line_ending ending, const void *bytes, size_t length,
+    litryn_forward_limits limits, litryn_authored_text_edit_plan **plan,
+    litryn_authored_edit_disposition *disposition, litryn_authored_edit_capability *capability,
+    litryn_authored_edit_measurement *work, bool block_scope)
 {
     if (!t || t->view != view || !plan || !disposition || !capability || id >= t->targets.length ||
         action > 3 || (action && (length || (action != 1 && selection.length))))
@@ -2041,7 +2052,7 @@ target_plan(litryn_allocator a, const litryn_forward_targets *t, const litryn_ev
     {
         content = target.scope; /* A collected endnote's body, planned on its own. */
     }
-    else if (target.kind == LITRYN_FORWARD_TARGET_BLANKLINE && action <= 1)
+    else if (target.kind == LITRYN_FORWARD_TARGET_BLANKLINE && (action <= 1 || block_scope))
     {
         /* Typing is planned in the Content its target was proved in: the \block's body that holds
          * it. Backspace and Delete stay in the story's Content, whose join planner reaches into
@@ -2078,7 +2089,8 @@ target_plan(litryn_allocator a, const litryn_forward_targets *t, const litryn_ev
             selection.length = 0;
             selection.start_affinity = selection.end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
             return target_plan(a, t, view, source, syntax, authored, id, selection, action, ending,
-                               bytes, length, limits, plan, disposition, capability, work);
+                               bytes, length, limits, plan, disposition, capability, work,
+                               block_scope);
         }
         if (cover == LITRYN_EDIT_COMMENTS_SPACE)
         {
@@ -2292,6 +2304,36 @@ target_plan(litryn_allocator a, const litryn_forward_targets *t, const litryn_ev
         {
             litryn_authored_text_edit_plan_destroy(prepared);
             return s;
+        }
+        if (outcome == LITRYN_AUTHORED_EDIT_UNSUPPORTED && (action == 2 || action == 3) &&
+            target.kind == LITRYN_FORWARD_TARGET_TEXT && !target.scoped)
+        {
+            /* Backspace or Delete across a \\block's or \\quote's edge. */
+            bool applies = false;
+            litryn_authored_text_edit_plan *joined = NULL;
+            litryn_authored_edit_disposition joined_outcome;
+            litryn_authored_edit_capability joined_admitted;
+            litryn_authored_edit_measurement joined_measured;
+            s = litryn_authored_block_join_plan(
+                a, &r,
+                (litryn_authored_content_scope){.content = scope,
+                                                .records = limits.planner_records,
+                                                .bytes = limits.planner_bytes},
+                ending, action == 3, &applies, &joined, &joined_outcome, &joined_admitted,
+                &joined_measured);
+            if (s != LITRYN_OK)
+            {
+                litryn_authored_text_edit_plan_destroy(prepared);
+                return s;
+            }
+            if (applies)
+            {
+                litryn_authored_text_edit_plan_destroy(prepared);
+                prepared = joined;
+                outcome = joined_outcome;
+                admitted = joined_admitted;
+                measured = joined_measured;
+            }
         }
         *plan = prepared;
         *disposition = outcome;
