@@ -682,7 +682,7 @@ PDF/UA or another certification; no validator has run.
 | A picture with `alt: ""` | `/Artifact`; a caption stays text |
 | An anchored `\group` or `\image` on its own lines or in a margin | With non-empty `alt`, a `Figure` with `/Alt` and `/BBox` in reading order; else `/Artifact` |
 | One in its line (or an artwork use, a Lua visual, a margin note written in it) | With `alt`, a `Figure` among its paragraph's text (inside its `Link`), `/BBox` where it paints (none in a turned cell); else marked content of the `P`, reading as U+FFFC |
-| `\link`, `\ref` | `Link` with `MCR`s and an `OBJR` per annotation |
+| `\link`, `\ref` | `Link` with its marked content and an `OBJR` per annotation |
 | A run in another `language:` | `Span` with `/Lang` (inside its `Link`); a note's mark splits it |
 | `\footnote` | `Note` where its mark stands: the mark `Lbl`, then its paragraphs; the set number `/Artifact << /Type /Pagination >>` |
 | `\endnote`, `\endnotes` | An `LI` of the collecting `L`, number `Lbl`, paragraphs `LBody` |
@@ -694,7 +694,8 @@ PDF/UA or another certification; no validator has run.
 The tree is reading order, then source order; a paragraph across pages is one element. The text is
 the marked content, a sequence per run of link state and per maths object, in the page's
 stream; a figure in a transparency group is marked in that form (its `/StructParents`, the `MCR`'s
-`/Stm`). `/StructParents` per page and form, `/StructParent` per annotation, one `/ParentTree`;
+`/Stm`). An element's `/Pg` is the page of its first content in a page's stream, whose content its
+`/K` holds as bare MCIDs; content on another page or in a form is an `MCR` naming its own. `/StructParents` per page and form, `/StructParent` per annotation, one `/ParentTree`;
 nothing unplaced, clipped empty or transparent is in the tree. The table is the whole profile: no
 inline formatting elements, note `/ID` or `Reference`, `/Headers`, `/Summary`, element `/Title` or
 other `/ActualText`. A page tree `\image` takes no alt text; a missing `alt:` leaves a `Figure`
@@ -749,6 +750,41 @@ option; an image's `\image` once a file; a placed page's once a version a page).
 ([EDITOR_APP](EDITOR_APP.md)) lists each with **Show in source**.
 
 
+### PDF file structure
+
+A PDF's objects that are not streams (the catalog, pages, fonts' dictionaries and descriptors,
+annotations, the structure tree's elements, outlines, Info) are written into object streams (ISO
+32000-1 7.5.7), 128 to a stream in the order written, each stream where the last of its objects
+would have stood and Flate-compressed as every generated stream is ([PDF output
+size](#pdf-output-size)). Streams stay in place, the X-4 metadata among them. The object streams
+take the numbers after every object the plan numbers, then one cross-reference stream (7.5.8) after
+the last object indexes them all: `/W [1 w 2]` with `w` the fewest bytes holding the largest offset
+or object stream number, row 0 the free list's head (0, 0, 65535), an object in place by its offset
+at generation 0, a packed one by its object stream and index there. Its rows are compressed through
+PNG's Up predictor (`/DecodeParms << /Columns c /Predictor 12 >>`) and its dictionary is the
+trailer: `/Size`, `/Root`, `/Info` where there is one, and for X-4 `/ID`. `startxref` names it.
+There is no classic cross-reference table and no linearization; an incremental update is never
+written. Uncompressed output (`--pdf-uncompressed`) keeps the same structure with the object streams
+and rows unfiltered.
+
+The writer gathers at most one object stream's values at a time, so the structure adds a bounded
+buffer to the writer's storage however long the document. The 128 is measured: over the bundled
+examples set in Tinos and two long documents
+([EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md#pdf-file-size)), 64 a stream writes 0.6% more than 128
+and 256 only 0.2% less, while a reader inflates a whole object stream to reach one of its objects.
+Equal inputs write equal bytes; X-4's document identifier digests every byte before the metadata,
+object streams included.
+
+The tests' readers (`tests/pdf_streams.h`, `tests/pdf_streams.mjs`, `native_proof.py`) put each
+object stream's objects back in place before they read, and `pdf_streams_structure` reads the
+structure itself by none of the writer's code: every row, each object stream's membership,
+generation 0, with negative controls (`litryn.native_scene` `composed_object_streams`, also every
+allocation failing in turn). Core's PDF reader (`src/pdf.h`) and Poppler (`pdftotext`, `pdfinfo`)
+read the output; no qpdf or veraPDF check has run. `litryn.pdf_writer_fuzz` replays every bundled
+example under every write mode and bound (`tests/test_pdf_writer_fuzz.c`); in a Clang sanitizer tree
+with libFuzzer the same harness is the fuzz target `litryn_pdf_writer_fuzzer`, the writer's code
+instrumented for coverage.
+
 ### PDF output size
 
 Every generated stream goes through core's deflate (`src/deflate.c`, RFC 1951 in RFC 1950's
@@ -769,10 +805,11 @@ only the oracle `litryn_zlib_deflate_oracle` links zlib's deflate.
 Numbers take their shortest form for the [nine-decimal](#svg-output) value (`-.25`), never another
 value (`litryn_text_svg_pdf_number`; oracle `pdf_decimal_format`). `--pdf-uncompressed`
 (`litryn_text_svg_limits.uncompressed`) writes streams as they are and samples as stored blocks.
-Tests read through an inflater (`tests/pdf_streams.h`, `tests/pdf_streams.mjs`, `native_proof.py`)
-and hold default output to uncompressed object by object (`pdf_streams_same`). Oracles: round trips
-through core's and zlib's inflaters, the pinned corpus (`litryn.deflate`, `litryn.deflate_zlib`,
-`litryn.pdf_inflate`) and `litryn.deflate_fuzz`.
+Tests read through an inflater (`tests/pdf_streams.h`, `tests/pdf_streams.mjs`, `native_proof.py`),
+object streams expanded ([PDF file structure](#pdf-file-structure)), and hold default output to
+uncompressed object by object (`pdf_streams_same`). Oracles: round trips through core's and zlib's
+inflaters, the pinned corpus (`litryn.deflate`, `litryn.deflate_zlib`, `litryn.pdf_inflate`) and
+`litryn.deflate_fuzz`.
 
 ## SVG
 
