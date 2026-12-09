@@ -1,0 +1,248 @@
+// Independent byte oracle for native frame transport, including packet-sized data.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import vm from 'node:vm';
+import { temporaryDirectory } from './temporary_directory.mjs';
+const source = await fs.readFile('cli/evaluated_preview.js', 'utf8');
+const begin = source.indexOf('    const unhex = (s) => {');
+const end = source.indexOf('    const decoder', begin);
+assert(begin >= 0 && end > begin);
+const decode = vm.runInNewContext(`${source.slice(begin, end)};unhex`, {
+    Uint8Array,
+});
+for (const length of [0, 1, 256, 65536, 16777216]) {
+    const expected = Buffer.alloc(length);
+    for (let i = 0; i < length; i++) expected[i] = i % 256;
+    assert.deepEqual(Buffer.from(decode(expected.toString('hex'))), expected);
+}
+for (const bad of [null, 4, '0', 'gg', '0G', 'aF', ' 0', '0\n', 'é0'])
+    assert.throws(() => decode(bad), /Invalid byte data/);
+console.log(
+    'PASS native hex transport: exact 0/1/256/64KiB/16MiB bytes; invalid refusal, no size ceiling',
+);
+
+// Independent scoped-metadata expectations. These offsets describe only the
+// read-only transcript; native target ranges and the packet are never rebased.
+const snapshotWindow = {};
+vm.runInNewContext(await fs.readFile('cli/native_snapshot.js', 'utf8'), { window: snapshotWindow });
+const normalize = snapshotWindow.litrynSnapshot;
+const plain = { version: 2 };
+assert.equal(normalize(plain), plain);
+const story = (id, text) => ({
+    id,
+    text,
+    evaluation: '17',
+    overset: false,
+    targets: 1,
+    paragraphs: [[0, 1, 0, 1, 0, 1]],
+    items: [[0, 1, 0, 0]],
+    contexts: [{ suppliers: [[0, 0, 0, 0]] }],
+    components: [
+        [0, null, 0, 2, 0],
+        [1, 0, 0, 2, 1],
+    ],
+    calls: [{ route: [{ name: '61' }] }, { route: [{ name: '62' }] }],
+    mappings: [
+        {
+            start: 0,
+            length: 1,
+            component: 1,
+            context: 0,
+            referenceCall: 1,
+            occurrence: 1,
+            source: ['0', '1'],
+        },
+    ],
+});
+const scoped = {
+    version: 3,
+    source: '7b7d',
+    native: {
+        packet: 'unchanged',
+        edits: [
+            [0, 1, 0, '626f6479'],
+            [0, 1, 2, '626f6479'],
+        ],
+    },
+    stories: [story('61', '41'), story('62', '42')],
+};
+const original = JSON.stringify(scoped),
+    flat = normalize(scoped);
+const local = (value) => JSON.parse(JSON.stringify(value));
+assert.equal(JSON.stringify(scoped), original, 'Immutable transport input');
+assert.equal(flat.native, scoped.native, 'Native packet and target logical offsets untouched');
+assert.equal(flat.source, scoped.source);
+assert.equal(flat.text, '4142');
+assert.deepEqual(local(flat.paragraphs), [
+    [0, 1, 0, 1, 0, 1],
+    [1, 1, 1, 1, 1, 1],
+]);
+assert.deepEqual(local(flat.items), [
+    [0, 1, 0, 0],
+    [1, 1, 1, 0],
+]);
+assert.deepEqual(local(flat.components), [
+    [0, null, 0, 2, 0],
+    [1, 0, 0, 2, 1],
+    [2, null, 2, 4, 0],
+    [3, 2, 2, 4, 1],
+]);
+assert.deepEqual(local(flat.contexts[1].suppliers), [[0, 0, 0, 1]]);
+assert.deepEqual(local(flat.mappings[1]), {
+    start: 1,
+    length: 1,
+    component: 3,
+    context: 1,
+    referenceCall: 3,
+    occurrence: 1,
+    source: ['0', '1'],
+    story: 1,
+    localStart: 0,
+});
+assert.equal(flat.calls[3].story, 1);
+assert.deepEqual(local(flat.stories[1]), {
+    id: '62',
+    evaluation: '17',
+    overset: false,
+    firstParagraph: 1,
+    paragraphCount: 1,
+    firstComponent: 2,
+    componentCount: 2,
+    firstTarget: 1,
+    targetCount: 1,
+    transcriptBase: 1,
+});
+for (const mutate of [
+    (d) => (d.version = 4),
+    (d) => (d.stories = []),
+    (d) => (d.stories = Array(129).fill(d.stories[0])),
+    (d) => (d.stories[1].id = '61'),
+    (d) => (d.stories[1].id = 'xz'),
+    (d) => (d.stories[1].text = '4'),
+    (d) => (d.stories[1].evaluation = '18446744073709551616'),
+    (d) => (d.stories[1].evaluation = '0'),
+    (d) => (d.stories[1].targets = 2),
+    (d) => (d.stories[1].targets = 0),
+    (d) => (d.native.edits[1][2] = 0),
+    (d) => (d.native.edits[1][0] = 1),
+    (d) => (d.stories[1].paragraphs[0][0] = 1),
+    (d) => (d.stories[1].paragraphs[0][4] = 1),
+    (d) => (d.stories[1].items[0][2] = 1),
+    (d) => (d.stories[1].mappings[0].component = 2),
+    (d) => (d.stories[1].mappings[0].context = 1),
+    (d) => (d.stories[1].mappings[0].referenceCall = 2),
+    (d) => (d.stories[1].components[1][1] = 1),
+    (d) => (d.stories[1].components[1][3] = 3),
+    (d) => (d.stories[1].contexts[0].suppliers[0][3] = 1),
+    (d) => d.stories[1].paragraphs.push([...d.stories[1].paragraphs[0]]),
+]) {
+    const bad = JSON.parse(original);
+    mutate(bad);
+    const before = JSON.stringify(bad);
+    assert.throws(() => normalize(bad), /Invalid publication snapshot/);
+    assert.equal(JSON.stringify(bad), before);
+}
+console.log(
+    'PASS scoped publication transcript: independent offsets, untouched packet/targets, malformed scopes and aggregate bounds',
+);
+
+const supplied = process.argv.find((a) => a.startsWith('--scene-html='))?.slice(13);
+if (supplied || process.argv[2]) {
+    let filename = supplied,
+        temporary;
+    if (!filename) {
+        const path = await import('node:path'),
+            os = await import('node:os'),
+            { execFileSync } = await import('node:child_process');
+        temporary = temporaryDirectory('litryn-scene-snapshot-');
+        filename = path.join(temporary, 'scene.html');
+        const producer = path.join(
+            path.dirname(path.resolve(process.argv[2])),
+            'litryn_native_paint_tests',
+        );
+        execFileSync(producer, ['--scene-html', filename], { stdio: 'inherit' });
+    }
+    const html = await fs.readFile(filename, 'utf8');
+    const paintOwner = {};
+    vm.runInNewContext(await fs.readFile('cli/native_presentation_reuse.js', 'utf8'), {
+        window: paintOwner,
+    });
+    const { body } = paintOwner.litrynPublicationBody(html);
+    const article = body.indexOf('<article id="document"'),
+        content = body.indexOf('>', article) + 1;
+    assert(article >= 0 && content > article);
+    const parts = paintOwner.litrynPaintParts(
+        body.slice(content, body.indexOf('</article>', content)),
+    );
+    const outlines = paintOwner.litrynPaintResources(parts.definitions);
+    const visuals = parts.pages.map((p) => paintOwner.litrynVisualPaint(p, outlines));
+    assert.equal(
+        parts.pages.reduce((n, p) => n + (p.paint.match(/data-graphic=/g) || []).length, 0),
+        4,
+    );
+    assert(visuals.every((p) => p.draws.length > 0 && p.runs.length > 0));
+    console.log(
+        'PASS actual native mixed graphics/text preparation with exact resources and unchanged inspection authority',
+    );
+    const serialized = JSON.parse(
+        html.match(/<script type="application\/json" id="snapshot">([\s\S]*?)<\/script>/)[1],
+    );
+    const observed = normalize(serialized);
+    assert.equal(observed.version, 3);
+    // Snapshot 5's lists of units: each ends with null, no unit is empty, every entry is whole.
+    assert.equal(serialized.version, 5);
+    for (const mutate of [
+        (d) => d.native.edits.pop(),
+        (d) => d.native.edits.splice(0, 0, []),
+        (d) => (d.native.edits[0][0] = [0]),
+        (d) => d.stories[0].bindings.pop(),
+        (d) => d.stories[0].bindings.splice(0, 0, []),
+        (d) => (d.stories[0].bindings[0][0] = ['0', 0, 0]),
+        (d) => d.stories[0].bindings[0].push([0, 0, 0, 0]),
+    ]) {
+        const bad = structuredClone(serialized);
+        mutate(bad);
+        assert.throws(() => normalize(bad), /Invalid publication snapshot/);
+    }
+    assert.equal(observed.stories.length, 4);
+    assert.deepEqual(
+        Array.from(observed.stories, (s) => Buffer.from(s.id, 'hex').toString()),
+        ['a', 'b', 'c', 'd'],
+    );
+    assert.equal(observed.stories[3].overset, true);
+    assert.equal(
+        Buffer.from(observed.text, 'hex').toString(),
+        'A\nBD forwarded C read onlyread onlyUnplaced C sourceSecond paragraph.',
+    );
+    const { packetOracle } = await import('./native_packet_oracle.mjs');
+    const packet = packetOracle(serialized.native);
+    assert.equal(packet[3], 16, 'Actual current native packet version');
+    // Independent v12 field offsets, never generated from the producer schema.
+    assert.equal(Number(packet.readBigUInt64LE(88)), observed.components.length);
+    assert.equal(Number(packet.readBigUInt64LE(112)), observed.native.edits.length);
+    assert.equal(BigInt(observed.publication), packet.readBigUInt64LE(16));
+    assert.equal(BigInt(observed.evaluation), packet.readBigUInt64LE(32));
+    const componentsAt =
+        136 +
+        Number(packet.readBigUInt64LE(64)) * 64 +
+        (packet.readBigUInt64LE(128) ? Number(packet.readBigUInt64LE(72)) * 56 : 0);
+    for (let i = 0; i < observed.components.length; i++) {
+        const parent = packet.readBigUInt64LE(componentsAt + i * 16),
+            end = packet.readBigUInt64LE(componentsAt + i * 16 + 8);
+        assert.equal(
+            parent,
+            observed.components[i][1] === null
+                ? 18446744073709551615n
+                : BigInt(observed.components[i][1]),
+        );
+        assert.equal(end, BigInt(observed.components[i][3]));
+    }
+    assert(
+        observed.stories.filter((s) => s.componentCount > 0).length >= 2,
+        'Actual independent semantic owners with components',
+    );
+    console.log(
+        `PASS real native four-story snapshot: ${observed.components.length} components, ${observed.native.edits.length} targets, ${packet.length} packet bytes; ${filename}`,
+    );
+    if (temporary) await fs.rm(temporary, { recursive: true });
+}

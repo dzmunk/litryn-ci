@@ -1,0 +1,133 @@
+-- Page settings said once: \document gives every page producer its paper, margins and
+-- decorations, and each producer says only what differs. The notes keep the document's band on
+-- their first page but number their other pages with a folio of their own. The paper is cream
+-- in the preview (output leaves paper unprinted), and a slug below the back page's bleed holds
+-- the printer's job line.
+\let(cream: (r: 250, g: 244, b: 230))
+\document(size: a5, margin: (top: 20mm, bottom: 25mm), paper: cream, slug: (bottom: 12mm),
+  decorations: (first: [band], rest: [folio]))
+
+\artwork(band){
+  \rectangle(width: 148mm, height: 12mm, fill: (r: 214, g: 226, b: 236))
+}
+
+\artwork(folio){
+  \frame(number, x: 15mm, y: 192mm, width: 118mm, height: 8mm){Page \page-number}
+}
+
+\artwork(notes-folio){
+  \frame(number, x: 15mm, y: 192mm, width: 118mm, height: 8mm){Notes, page \page-number}
+}
+
+\paginate(essay){
+A page setting said once is a page setting kept. The document names the paper, the margins and the decorations, and every page producer takes them unless it says otherwise.
+
+This essay says nothing about its pages. It is set on A5 with the document's margins, its first page carries the band and every other page the folio, because that is what the document gives.
+
+The notes that follow say only what differs: a wider left margin, two columns and a folio of their own. Their first page still takes the document's band, since a nearer record of decorations changes only the keys it names.
+
+Nothing here is copied. Change the document's paper or margins in Source and every page producer follows, except where one names its own.
+
+A paragraph more, so that the essay runs onto a second page and the folio shows the page number under the text area.
+
+And a last one, long enough to fill the rest of the measure on that second page and close the essay with an ordinary full stop.
+
+A page setting said once is a page setting kept. The document names the paper, the margins and the decorations, and every page producer takes them unless it says otherwise.
+
+This essay says nothing about its pages. It is set on A5 with the document's margins, its first page carries the band and every other page the folio, because that is what the document gives.
+
+The notes that follow say only what differs: a wider left margin, two columns and a folio of their own. Their first page still takes the document's band, since a nearer record of decorations changes only the keys it names.
+
+Nothing here is copied. Change the document's paper or margins in Source and every page producer follows, except where one names its own.
+
+A paragraph more, so that the essay runs onto a second page and the folio shows the page number under the text area.
+
+And a last one, long enough to fill the rest of the measure on that second page and close the essay with an ordinary full stop.
+}
+
+\paginate(notes, margin: (left: 30mm), columns: 2, gutter: 5mm,
+  decorations: (rest: [notes-folio])){
+Notes keep their own folio on the pages after their first, and the document's band on the first.
+
+Two columns, a gutter of five millimetres, and a left margin of thirty millimetres: the rest of each page comes from the document, its top and bottom margins included.
+
+Each note is an ordinary paragraph, set in the narrower measure of its column.
+
+Notes keep their own folio on the pages after their first, and the document's band on the first.
+
+Two columns, a gutter of five millimetres, and a left margin of thirty millimetres: the rest of each page comes from the document, its top and bottom margins included.
+
+Each note is an ordinary paragraph, set in the narrower measure of its column.
+
+Notes keep their own folio on the pages after their first, and the document's band on the first.
+
+Two columns, a gutter of five millimetres, and a left margin of thirty millimetres: the rest of each page comes from the document, its top and bottom margins included.
+
+Each note is an ordinary paragraph, set in the narrower measure of its column.
+
+Notes keep their own folio on the pages after their first, and the document's band on the first.
+
+Two columns, a gutter of five millimetres, and a left margin of thirty millimetres: the rest of each page comes from the document, its top and bottom margins included.
+
+Each note is an ordinary paragraph, set in the narrower measure of its column.
+
+Notes keep their own folio on the pages after their first, and the document's band on the first.
+
+Two columns, a gutter of five millimetres, and a left margin of thirty millimetres: the rest of each page comes from the document, its top and bottom margins included.
+
+Each note is an ordinary paragraph, set in the narrower measure of its column.
+
+Notes keep their own folio on the pages after their first, and the document's band on the first.
+
+Two columns, a gutter of five millimetres, and a left margin of thirty millimetres: the rest of each page comes from the document, its top and bottom margins included.
+
+Each note is an ordinary paragraph, set in the narrower measure of its column.
+
+Notes keep their own folio on the pages after their first, and the document's band on the first.
+
+Two columns, a gutter of five millimetres, and a left margin of thirty millimetres: the rest of each page comes from the document, its top and bottom margins included.
+
+Each note is an ordinary paragraph, set in the narrower measure of its column.
+
+Notes keep their own folio on the pages after their first, and the document's band on the first.
+
+Two columns, a gutter of five millimetres, and a left margin of thirty millimetres: the rest of each page comes from the document, its top and bottom margins included.
+
+Each note is an ordinary paragraph, set in the narrower measure of its column.
+
+Notes keep their own folio on the pages after their first, and the document's band on the first.
+
+Two columns, a gutter of five millimetres, and a left margin of thirty millimetres: the rest of each page comes from the document, its top and bottom margins included.
+
+Each note is an ordinary paragraph, set in the narrower measure of its column.
+
+Notes keep their own folio on the pages after their first, and the document's band on the first.
+
+Two columns, a gutter of five millimetres, and a left margin of thirty millimetres: the rest of each page comes from the document, its top and bottom margins included.
+
+Each note is an ordinary paragraph, set in the narrower measure of its column.
+
+Notes keep their own folio on the pages after their first, and the document's band on the first.
+
+Two columns, a gutter of five millimetres, and a left margin of thirty millimetres: the rest of each page comes from the document, its top and bottom margins included.
+
+Each note is an ordinary paragraph, set in the narrower measure of its column.
+
+Notes keep their own folio on the pages after their first, and the document's band on the first.
+
+Two columns, a gutter of five millimetres, and a left margin of thirty millimetres: the rest of each page comes from the document, its top and bottom margins included.
+
+Each note is an ordinary paragraph, set in the narrower measure of its column.
+}
+
+\page(back, bleed: (top: 3mm, right: 5mm, bottom: 3mm, left: 3mm)){
+  \rectangle(area: bleed, fill: (r: 236, g: 240, b: 232))
+  \group(area: bleed, clip: bounds){
+    \ellipse(x: 90mm, y: 150mm, width: 120mm, height: 120mm, fill: (r: 214, g: 226, b: 236))
+  }
+  \frame(colophon, area: margins){Set on A5, with the document's margins and folio. The fill
+  reaches the bleed, five millimetres on the right, and this text fills the margins: both are
+  boxes of the page, written area: bleed and area: margins, so they follow the paper. The disc
+  is a group the size of the bleed that clips it there.}
+  \frame(job, x: 10mm, y: 215mm, width: 128mm, height: 6mm){Job 12, page-settings, slug}
+}

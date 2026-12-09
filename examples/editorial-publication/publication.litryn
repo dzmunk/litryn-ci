@@ -1,0 +1,119 @@
+-- An editorial publication: a fixed cover, two texts that each grow on pages of their own, a
+-- sidebar page written inside the feature's text, and a fixed back page. Its styles come from a shared
+-- library. There is no Lua anywhere in it. Reading order is explicit, so the numbering below
+-- follows it and not the order these declarations happen to be written in.
+\use(press, file: "styles/press.litryn")
+
+\document(font-size: 10.5pt, reading-order: [cover-line, feature, sidebar, dispatch, colophon])
+
+\style(heading-1, for: \heading(level: 1), base: press.section-title)
+\style(heading-2, for: \heading(level: 2), base: press.subsection-title)
+\style(caption, for: \caption, base: press.note)
+\style(contents, for: \contents, base: press.contents-line)
+
+-- Page order is declaration order: cover, the feature's pages, the dispatch's pages, back.
+\page(cover, width: 6in, height: 9in){
+  \group(width: 6in, height: 4.5in, fit: cover, clip: bounds){
+    \image("images/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7")
+  }
+  \line(x: 0.75in, y: 4.75in, to: (x: 4.5in, y: 0in), stroke: (r: 40, g: 72, b: 92))
+  \frame(cover-frame, x: 0.75in, y: 5in, width: 4.5in, height: 3.25in)
+}
+
+-- The feature's pages keep a wide outer margin. Every page is decorated with the wash and the
+-- folio, which paint before the page's own content: the text, or on the sidebar page its art.
+\artwork(feature-wash){
+  \rectangle(width: 6in, height: 0.6in, fill: (r: 228, g: 236, b: 240))
+}
+\paginate(feature, decorations: [feature-wash, running], width: 6in,
+    height: 9in, margin: (top: 1in, right: 2.25in, bottom: 1in, left: 0.75in), text-style: press.body){
+\heading(feature-head, numbering: arabic){The river in a dry year}
+
+A river in a dry year shows what it usually hides. The shingle bars come up first, then the old mooring posts, and last of all the footings of a landing stage that nobody now living can remember in use. People walk out to look at them on Sunday afternoons, and stand about on ground that was under six feet of water at the spring tides.
+
+The surveyors came in the second week. They worked down from the weir with a level and a long staff, wading where they could and borrowing a punt where they could not, and they marked each stopping place on a copy of the old estate map. The map was drawn for a landowner who cared about boundaries and not about depth, so its contours had to be added by hand.
+
+\figure(fig-channel){
+\group(width: 3in, height: 1.875in, fit: contain, alt: "A contour map of the river with three stopping places"){\image("images/river.png")}
+\caption{The surveyed channel, with the three stopping places marked.}
+}
+
+\page(sidebar-page){
+  \rectangle(x: 3.9in, y: 1in, width: 1.85in, height: 3.6in, fill: (r: 244, g: 240, b: 228))
+  \group(x: 4in, y: 1.1in, width: 1.65in, height: 1.05in, clip: bounds){
+    \image("images/river.png", x: -0.645in, y: -0.42in, width: 3.36in)
+  }
+  \frame(sidebar-frame, x: 4in, y: 2.25in, width: 1.65in, height: 2.25in)
+}
+
+\heading(feature-bars, level: 2, numbering: arabic){The bars}
+
+The bars are not where the map says they should be. The largest has moved a good hundred yards downstream since the estate survey, and has taken the deep water with it, so that the old ferry crossing now fords at low tide and the newer one has to run in a dogleg. None of this was surprising to the ferrymen, who have been steering round it for years without writing any of it down.
+
+What did surprise them was the speed. Measured against the footings of the landing stage, which at least have not moved, the upstream edge of the bar has travelled eleven yards since the spring. The surveyors checked it twice. One of them spent an evening with the parish records looking for a comparable year and found two, each about a generation apart, and each followed by a winter of bad flooding.
+
+\heading(feature-reach, level: 2, numbering: arabic){The lower reach}
+
+Below the second stopping place the channel narrows and cuts hard against the east bank. Here the dry year has exposed a run of timber piles, black and sound after however long under the mud. Nobody agrees what they were for. The harbour clerk thinks a fish weir, the schoolmaster a causeway, and the man who keeps the boatyard says they were put there to spoil his Sunday, since people keep walking across his slip to look at them.
+
+\ref(fig-gauge) in the dispatch shows the same low water from the other end of the reach, where the working quay has its own arrangements to make. The surveyors will publish their finished sheet in the spring. Until then the map in this number is the best account of the river anyone has, and it is already, by a few yards in places, out of date.
+
+\heading(feature-next, level: 2, numbering: arabic){What comes next}
+
+The drainage board meets in the new year, and the survey will be the first item. Its members will have to decide whether the channel is to be helped or left alone, a question they have managed to avoid for the better part of a century by the simple means of not knowing where the channel was. That defence is no longer available to them. Whatever they decide, the bars will go on moving, and the people on the Sunday walks will go on standing on them, for as long as the water stays down.
+}
+
+\paginate(dispatch, decorations: [running], width: 6in, height: 9in,
+    margin: (top: 1in, right: 0.75in, bottom: 1in, left: 0.75in),
+    columns: 2, gutter: 0.25in, text-style: press.dispatch-body){
+\heading(dispatch-head, numbering: arabic){Dispatch from the lower reach}
+
+Three weeks of low water have changed the working day on the lower reach. The ferry keeps to its timetable by loading from the outer steps, and the coal barge has moved its unloading to the night tide. Nobody on the quay calls this a crisis. They call it a dry autumn, and they check the gauge board more often than they did.
+
+The gauge itself is a painted plank bolted to the old bridge pier. Its numbers were last repainted before the war, and the lowest of them has been out of the water since the first week of the month. The harbour clerk has taken to reading the depth off a notched pole, and writes the result into the ledger with a small question mark beside it.
+
+-- The caption is written first, so it stands above the picture.
+\figure(fig-gauge){
+\caption{Paint samples from the gauge board, darkest at the old low-water mark.}
+\group(width: 2in, height: 0.75in, fit: contain, alt: "Colour bands sampled from the gauge board"){
+  \image("images/gradient.png", sha256: "27f45f710ae1d156a4710b694c25f2774f8475b8817d9d690afe2716a81ab019")
+}
+}
+
+\heading(dispatch-quay, level: 2, numbering: arabic){On the quay}
+
+The fish market opens an hour later now, because the boats come in an hour later. The stallholders have adjusted without complaint and without any announcement, in the way that things are adjusted here. The cafe moved its first coffee back to match, and its owner reports no change in takings. The boats, she says, were always going to arrive when the water let them.
+
+Further up, at the mill stream, the sluice has stood open since the start of the month to keep the leat from going stagnant. The miller has no grain to grind in any case until the road reopens, so he has been repainting the wheel, which he describes as a job that has been waiting for a dry autumn for eleven years.
+
+\heading(dispatch-weather, level: 2, numbering: arabic){What the weather may do}
+
+The forecast offers rain by the end of next week, as it has offered for the past three. If it comes the reach will be back to its ordinary level within days, and the outer steps will go back to being where the ferrymen leave their lunch. Compare the channel in \ref(fig-channel) with the bands in \ref(fig-gauge): the river has been lower than this, and within the memory of people still working it.
+}
+
+\page(back, width: 6in, height: 9in){
+  \rectangle(x: 0in, y: 6.75in, width: 6in, height: 2.25in, fill: (r: 228, g: 236, b: 240))
+  \frame(colophon-frame, x: 0.75in, y: 7in, width: 4.5in, height: 1.5in)
+}
+
+\artwork(running){
+  \frame(folio, x: 0.75in, y: 8.4in, width: 4.5in, height: 0.3in, text-style: press.fine){The Estuary Review, page \page-number}
+}
+
+\story(colophon, through: [colophon-frame], text-style: press.note){
+\strong{The Estuary Review} is set in one page tree: the cover and this page are fixed, and the pages between them derive from the two stories that fill them.
+
+Nothing about those generated pages is saved. Save the source and it compiles with no editor at all.
+}
+
+\story(sidebar, through: [sidebar-frame], text-style: press.note){
+\strong{Reading the map.} The contour lines run closer together below the second stopping place, which is where the channel cuts hardest. See section \ref(feature-head).
+}
+
+\story(cover-line, through: [cover-frame], text-style: press.note){
+\block(press.masthead){The Estuary Review}
+
+\block(press.deck){Autumn number: what the low water showed}
+
+\contents(depth: 1)
+}
