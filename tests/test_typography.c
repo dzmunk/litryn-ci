@@ -6,7 +6,6 @@
 #include "syntax_evidence.h"
 #include "test.h"
 #include "typography.h"
-#include "typography_basis.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -118,10 +117,8 @@ static bool fragment_context(const litryn_typography_result *result, size_t inde
     return true;
 }
 
-/* OpenType properties (LANGUAGE §6) resolve to features asked on and off; each owns its own
+/* OpenType properties (LANGUAGE_12 §6) resolve to features asked on and off; each owns its own
  * features, so a nested setting replaces only those and inherits the rest. */
-static bool value_at(fixture *f, litryn_authored_handle node, const char *source, const char *text);
-
 static bool opentype_properties(void)
 {
 #define BIT(name) (UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_##name)
@@ -139,17 +136,8 @@ static bool opentype_properties(void)
         {"\\format(discretionary-ligatures: true, swash: true){x}", BIT(DLIG) | BIT(SWSH), 0},
         {"\\format(stylistic-sets: [1, 20]){x}", BIT(SS01) | (BIT(SS01) << 19), 0},
         /* Nested: the inner caps replace the outer's; the outer figures stay. */
-        {"\\format(caps: small, figures: lining){\\format(caps: default){x}}", BIT(LNUM), 0},
-        /* `all` sets letters as capitals, owned by caps: it replaces small capitals. */
-        {"\\format(caps: all){x}", BIT(CAPITALS), 0},
-        {"\\format(caps: all){\\format(caps: small){x}}", BIT(SMCP), 0},
-        {"\\format(caps: small){\\format(caps: all){x}}", BIT(CAPITALS), 0},
+        {"\\format(caps: small, figures: lining){\\format(caps: normal){x}}", BIT(LNUM), 0},
         {"\\format(ligatures: false){\\format(ligatures: true){x}}", 0, 0},
-        /* `optical`: the outlines' spacing with the face's kerning off; kerning owns both. */
-        {"\\format(kerning: optical){x}", BIT(OPTICAL), BIT(KERN)},
-        {"\\format(kerning: optical){\\format(kerning: metrics){x}}", 0, 0},
-        {"\\format(kerning: none){\\format(kerning: optical){x}}", BIT(OPTICAL), BIT(KERN)},
-        {"\\format(kerning: optical){\\format(kerning: none){x}}", 0, BIT(KERN)},
     };
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
@@ -164,25 +152,27 @@ static bool opentype_properties(void)
         }
         litryn_typography_context context;
         CHECK(fragment_context(result.result, 0, &context));
-        if (context.values->features_on != cases[i].on ||
-            context.values->features_off != cases[i].off)
+        if (context.values.features_on != cases[i].on ||
+            context.values.features_off != cases[i].off)
         {
             fprintf(stderr, "%s: on %llx off %llx\n", cases[i].source,
-                    (unsigned long long)context.values->features_on,
-                    (unsigned long long)context.values->features_off);
+                    (unsigned long long)context.values.features_on,
+                    (unsigned long long)context.values.features_off);
         }
-        CHECK(context.values->features_on == cases[i].on &&
-              context.values->features_off == cases[i].off);
+        CHECK(context.values.features_on == cases[i].on &&
+              context.values.features_off == cases[i].off);
         litryn_typography_destroy(result.result);
         destroy(&f);
     }
 #undef BIT
-    /* Values a property does not take: refused at the value. */
+    /* Values a property does not take, and those not yet available: refused at the value. */
     static const char *const refused[] = {
-        "\\format(caps: loud){x}",           "\\format(kerning: closest){x}",
-        "\\format(italic: flip){x}",         "\\format(figures: true){x}",
-        "\\format(kerning: optically){x}",   "\\format(ligatures: small){x}",
-        "\\format(stylistic-sets: [21]){x}", "\\format(stylistic-sets: [0]){x}",
+        "\\format(caps: all){x}",
+        "\\format(kerning: optical){x}",
+        "\\format(figures: true){x}",
+        "\\format(ligatures: small){x}",
+        "\\format(stylistic-sets: [21]){x}",
+        "\\format(stylistic-sets: [0]){x}",
         "\\format(fractions: \"yes\"){x}",
     };
     for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
@@ -192,16 +182,11 @@ static bool opentype_properties(void)
         litryn_typography_request request = request_for(&f);
         litryn_typography_resolution result;
         CHECK(litryn_typography_resolve(litryn_allocator_system(), &request, &result) == LITRYN_OK);
-        const litryn_typography_outcome expected = LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE;
-        if (result.outcome != expected)
+        if (result.outcome != LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE)
         {
             fprintf(stderr, "%s: outcome %d\n", refused[i], (int)result.outcome);
         }
-        CHECK(result.outcome == expected && !result.result);
-        if (i == 1)
-        {
-            CHECK(value_at(&f, result.subject, refused[i], "closest"));
-        }
+        CHECK(result.outcome == LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE && !result.result);
         destroy(&f);
     }
     puts("PASS OpenType properties: features on and off, owned per property, refused values");
@@ -227,105 +212,7 @@ static bool value_at(fixture *f, litryn_authored_handle node, const char *source
     return false;
 }
 
-/* `features` (LANGUAGE §6): the other OpenType tags, a canonical list (`+`/`-` and the tag,
- * sorted, each once) in the result's pool; a nearer `features` replaces the inherited list whole,
- * `[]` is none, and the properties' bits are untouched. Refusals are located at the entry, a
- * duplicate at the list, the value's kind at the value. */
-static bool features_property(void)
-{
-    static const struct
-    {
-        const char *source;
-        const char *list;
-        litryn_u64 on;
-    } cases[] = {
-        {"\\format(features: [\"zero\"]){x}", "+zero", 0},
-        {"\\format(features: [\"zero\", \"-calt\", \"case\"]){x}", "-calt+case+zero", 0},
-        {"\\format(features: [\"zero\"]){\\format(features: [\"-zero\"]){x}}", "-zero", 0},
-        {"\\format(features: [\"zero\"]){\\format(features: []){x}}", "", 0},
-        {"\\format(features: []){x}", "", 0},
-        /* Owned bits and the list are independent. */
-        {"\\format(caps: small, features: [\"cv01\"]){\\format(features: [\"salt\"]){x}}", "+salt",
-         UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_SMCP},
-        /* A tag is any four printable characters but a space; case matters. */
-        {"\\format(features: [\"SALT\", \"salt\", \"a~b!\"]){x}", "+SALT+a~b!+salt", 0},
-    };
-
-    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
-    {
-        fixture f;
-        CHECK(create(&f, cases[i].source, 0));
-        litryn_typography_resolution result;
-        if (!resolved(&f, &result))
-        {
-            fprintf(stderr, "fixture: %s\n", cases[i].source);
-            return false;
-        }
-        litryn_typography_context context;
-        CHECK(fragment_context(result.result, 0, &context));
-        const char *bytes = "";
-        if (context.values->features.length)
-        {
-            CHECK(litryn_typography_get_text(result.result, context.values->features, &bytes) ==
-                  LITRYN_OK);
-        }
-        const size_t length = strlen(cases[i].list);
-        if (context.values->features.length != length || memcmp(bytes, cases[i].list, length))
-        {
-            fprintf(stderr, "%s: %.*s\n", cases[i].source, (int)context.values->features.length,
-                    bytes);
-        }
-        CHECK(context.values->features.length == length && !memcmp(bytes, cases[i].list, length));
-        CHECK(!length ||
-              litryn_presentation_features_canonical((const unsigned char *)bytes, length));
-        CHECK(length || context.values->features.offset == 0);
-        CHECK(context.values->features_on == cases[i].on && !context.values->features_off);
-        litryn_typography_destroy(result.result);
-        destroy(&f);
-    }
-
-    static const struct
-    {
-        const char *source;
-        litryn_typography_outcome outcome;
-        const char *at;
-    } refused[] = {
-        {"\\format(features: [\"liga\"]){x}", LITRYN_TYPOGRAPHY_OWNED_FEATURE, "\"liga\""},
-        {"\\format(features: [\"zero\", \"-kern\"]){x}", LITRYN_TYPOGRAPHY_OWNED_FEATURE,
-         "\"-kern\""},
-        {"\\format(features: [\"ss20\"]){x}", LITRYN_TYPOGRAPHY_OWNED_FEATURE, "\"ss20\""},
-        {"\\format(features: [\"sups\"]){x}", LITRYN_TYPOGRAPHY_OWNED_FEATURE, "\"sups\""},
-        {"\\format(features: [\"zer\"]){x}", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, "\"zer\""},
-        {"\\format(features: [\"zero0\"]){x}", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         "\"zero0\""},
-        {"\\format(features: [\"ze o\"]){x}", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, "\"ze o\""},
-        {"\\format(features: [\"-zer\"]){x}", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, "\"-zer\""},
-        {"\\format(features: [\"zero\", \"-zero\"]){x}", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         "[\"zero\", \"-zero\"]"},
-        {"\\format(features: [zero]){x}", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, "zero"},
-        {"\\format(features: \"zero\"){x}", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, "\"zero\""},
-    };
-
-    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
-    {
-        fixture f;
-        CHECK(create(&f, refused[i].source, 0));
-        litryn_typography_request request = request_for(&f);
-        litryn_typography_resolution result;
-        CHECK(litryn_typography_resolve(litryn_allocator_system(), &request, &result) == LITRYN_OK);
-        if (result.outcome != refused[i].outcome)
-        {
-            fprintf(stderr, "%s: outcome %d\n", refused[i].source, (int)result.outcome);
-        }
-        CHECK(result.outcome == refused[i].outcome && !result.result);
-        CHECK(value_at(&f, result.subject, refused[i].source, refused[i].at));
-        destroy(&f);
-    }
-    puts("PASS features: canonical lists, replaced whole, owned tags and bad entries refused");
-    return true;
-}
-
-/* `tracking` (LANGUAGE §6) is an exact em coefficient of the text's own size, inherited and
+/* `tracking` (LANGUAGE_12 §6) is an exact em coefficient of the text's own size, inherited and
  * replaced like any text property; zero is none; any other length, a number or a value out of
  * -0.1em to 1em is refused at the value. */
 static bool tracking_property(void)
@@ -359,7 +246,7 @@ static bool tracking_property(void)
         }
         litryn_typography_context context;
         CHECK(fragment_context(result.result, 0, &context));
-        const litryn_quantity_rational t = context.values->tracking;
+        const litryn_quantity_rational t = context.values.tracking;
         if (t.numerator != cases[i].numerator || t.denominator != cases[i].denominator ||
             t.negative != cases[i].negative)
         {
@@ -407,209 +294,6 @@ static bool tracking_property(void)
     return true;
 }
 
-/* The character transforms (LANGUAGE §6): a baseline shift kept as written (its em part
- * unresolved), the scales and the slant exact, inherited and replaced like any text property; a
- * 100% scale and a zero shift or slant are none, all zero; a slant also has its exact tangent. Any
- * other kind or a value outside its range is refused at the value. */
-/* A weight from 1 to 1000 and a width in thousandths, the regular ones zero (LANGUAGE §6). */
-static bool weight_and_width(void)
-{
-    static const struct
-    {
-        const char *source;
-        unsigned weight, width;
-    } cases[] = {
-        {"\\format(font-weight: 530){x}", 530, 0},
-        {"\\format(font-weight: 700){\\format(font-weight: 400){x}}", 0, 0},
-        {"\\format(font-weight: 1){x}", 1, 0},
-        {"\\format(font-weight: 1000, font-width: 87.5%){x}", 1000, 875},
-        {"\\format(font-width: 75%){\\format(font-width: 100%){x}}", 0, 0},
-        {"\\format(font-width: 1%){x}", 0, 10},
-        {"\\strong{\\format(font-width: 1000%){x}}", 700, 10000},
-    };
-
-    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
-    {
-        fixture f;
-        CHECK(create(&f, cases[i].source, 0));
-        litryn_typography_resolution result;
-        CHECK(resolved(&f, &result));
-        litryn_typography_context context;
-        CHECK(fragment_context(result.result, 0, &context));
-        if (context.values->weight != cases[i].weight || context.values->width != cases[i].width)
-        {
-            fprintf(stderr, "%s: weight %u width %u\n", cases[i].source,
-                    (unsigned)context.values->weight, (unsigned)context.values->width);
-            return false;
-        }
-        litryn_typography_destroy(result.result);
-        destroy(&f);
-    }
-
-    static const struct
-    {
-        const char *source;
-        litryn_typography_outcome outcome;
-        litryn_typography_property property;
-    } refused[] = {
-        {"\\format(font-weight: 0){x}", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         LITRYN_TYPOGRAPHY_FONT_WEIGHT},
-        {"\\format(font-weight: 1001){x}", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         LITRYN_TYPOGRAPHY_FONT_WEIGHT},
-        {"\\format(font-weight: 450.5){x}", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         LITRYN_TYPOGRAPHY_FONT_WEIGHT},
-        {"\\format(font-width: 87.55%){x}", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         LITRYN_TYPOGRAPHY_FONT_WIDTH},
-        {"\\format(font-width: 0.5%){x}", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         LITRYN_TYPOGRAPHY_FONT_WIDTH},
-        {"\\format(font-width: 2pt){x}", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR,
-         LITRYN_TYPOGRAPHY_FONT_WIDTH},
-    };
-
-    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
-    {
-        fixture f;
-        CHECK(create(&f, refused[i].source, 0));
-        litryn_typography_resolution result;
-        litryn_typography_request request = request_for(&f);
-        CHECK(litryn_typography_resolve(litryn_allocator_system(), &request, &result) == LITRYN_OK);
-        if (result.outcome != refused[i].outcome || result.property != refused[i].property)
-        {
-            fprintf(stderr, "%s: outcome %d property %d\n", refused[i].source, (int)result.outcome,
-                    (int)result.property);
-            return false;
-        }
-        CHECK(!result.result);
-        destroy(&f);
-    }
-    puts("PASS font-weight 1 to 1000 and font-width in thousandths, regular ones zero");
-    return true;
-}
-
-static bool transform_properties(void)
-{
-    static const struct
-    {
-        const char *source;
-        /* baseline-shift absolute (inches) and em, horizontal, vertical, slant. */
-        litryn_u64 values[5][2];
-        bool negative[5];
-    } cases[] = {
-        {"\\format(baseline-shift: 9pt){x}", {{1, 8}, {0, 0}, {0, 0}, {0, 0}, {0, 0}}, {0}},
-        {"\\format(baseline-shift: -0.25em){x}",
-         {{0, 0}, {1, 4}, {0, 0}, {0, 0}, {0, 0}},
-         {false, true}},
-        {"\\format(baseline-shift: 1000pt){x}", {{125, 9}, {0, 0}, {0, 0}, {0, 0}, {0, 0}}, {0}},
-        {"\\format(baseline-shift: 9pt + 0.5em){x}", {{1, 8}, {1, 2}, {0, 0}, {0, 0}, {0, 0}}, {0}},
-        {"\\format(horizontal-scale: 80%){x}", {{0, 0}, {0, 0}, {4, 5}, {0, 0}, {0, 0}}, {0}},
-        {"\\format(horizontal-scale: 1%){x}", {{0, 0}, {0, 0}, {1, 100}, {0, 0}, {0, 0}}, {0}},
-        {"\\format(horizontal-scale: 1000%){x}", {{0, 0}, {0, 0}, {10, 1}, {0, 0}, {0, 0}}, {0}},
-        {"\\format(horizontal-scale: 80%){\\format(horizontal-scale: 100%){x}}",
-         {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}},
-         {0}},
-        {"\\format(vertical-scale: 150%){\\format(slant: 12deg){x}}",
-         {{0, 0}, {0, 0}, {0, 0}, {3, 2}, {12, 1}},
-         {0}},
-        {"\\format(slant: -85deg){x}", {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {85, 1}}, {[4] = true}},
-        {"\\format(slant: 12deg){\\format(slant: 0deg){x}}",
-         {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}},
-         {0}},
-        {"x", {{0, 0}, {0, 0}, {0, 0}, {0, 0}, {0, 0}}, {0}},
-    };
-
-    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
-    {
-        fixture f;
-        CHECK(create(&f, cases[i].source, 0));
-        litryn_typography_resolution result;
-        if (!resolved(&f, &result))
-        {
-            fprintf(stderr, "fixture: %s\n", cases[i].source);
-            return false;
-        }
-        litryn_typography_context context;
-        CHECK(fragment_context(result.result, 0, &context));
-        const litryn_typography_values *v = context.values;
-        const litryn_quantity_rational got[5] = {v->baseline_shift.absolute, v->baseline_shift.em,
-                                                 v->horizontal_scale, v->vertical_scale, v->slant};
-        for (size_t k = 0; k < 5; ++k)
-        {
-            if (got[k].numerator != cases[i].values[k][0] ||
-                got[k].denominator != cases[i].values[k][1] ||
-                got[k].negative != cases[i].negative[k])
-            {
-                fprintf(stderr, "%s: part %zu %llu/%llu%s\n", cases[i].source, k,
-                        (unsigned long long)got[k].numerator,
-                        (unsigned long long)got[k].denominator, got[k].negative ? " negative" : "");
-                return false;
-            }
-        }
-        /* tan(12deg) is 0.21255656167..., 912923481 in Q31.32; tan(-85deg) -11.4300523...,
-         * -49091700832. */
-        const int64_t tangent = v->slant_tangent;
-        CHECK(!v->slant.numerator ? tangent == 0
-              : v->slant.numerator == 12
-                  ? tangent > INT64_C(912923000) && tangent < INT64_C(912924000)
-                  : tangent < -INT64_C(49091000000) && tangent > -INT64_C(49092000000));
-        litryn_typography_destroy(result.result);
-        destroy(&f);
-    }
-
-    static const struct
-    {
-        const char *source, *value;
-        litryn_typography_outcome outcome;
-        litryn_typography_property property;
-    } refused[] = {
-        {"\\format(baseline-shift: 50%){x}", "50%", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR,
-         LITRYN_TYPOGRAPHY_BASELINE_SHIFT},
-        {"\\format(baseline-shift: 2){x}", "2", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR,
-         LITRYN_TYPOGRAPHY_BASELINE_SHIFT},
-        {"\\format(baseline-shift: 1001pt){x}", "1001pt", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         LITRYN_TYPOGRAPHY_BASELINE_SHIFT},
-        {"\\format(baseline-shift: -101em){x}", "-101em", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         LITRYN_TYPOGRAPHY_BASELINE_SHIFT},
-        {"\\format(horizontal-scale: 1pt){x}", "1pt", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR,
-         LITRYN_TYPOGRAPHY_HORIZONTAL_SCALE},
-        {"\\format(horizontal-scale: 0%){x}", "0%", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         LITRYN_TYPOGRAPHY_HORIZONTAL_SCALE},
-        {"\\format(horizontal-scale: 0.5%){x}", "0.5%", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         LITRYN_TYPOGRAPHY_HORIZONTAL_SCALE},
-        {"\\format(vertical-scale: 1001%){x}", "1001%", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         LITRYN_TYPOGRAPHY_VERTICAL_SCALE},
-        {"\\format(vertical-scale: -50%){x}", "-50%", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         LITRYN_TYPOGRAPHY_VERTICAL_SCALE},
-        {"\\format(vertical-scale: true){x}", "true", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR,
-         LITRYN_TYPOGRAPHY_VERTICAL_SCALE},
-        {"\\format(slant: 12){x}", "12", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR,
-         LITRYN_TYPOGRAPHY_SLANT},
-        {"\\format(slant: 86deg){x}", "86deg", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         LITRYN_TYPOGRAPHY_SLANT},
-        {"\\format(slant: -90deg){x}", "-90deg", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
-         LITRYN_TYPOGRAPHY_SLANT},
-    };
-
-    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
-    {
-        fixture f;
-        CHECK(create(&f, refused[i].source, 0));
-        litryn_typography_request request = request_for(&f);
-        litryn_typography_resolution result;
-        CHECK(litryn_typography_resolve(litryn_allocator_system(), &request, &result) == LITRYN_OK);
-        if (result.outcome != refused[i].outcome)
-        {
-            fprintf(stderr, "%s: outcome %d\n", refused[i].source, (int)result.outcome);
-        }
-        CHECK(result.outcome == refused[i].outcome && !result.result);
-        CHECK(result.property == refused[i].property);
-        CHECK(value_at(&f, result.subject, refused[i].source, refused[i].value));
-        destroy(&f);
-    }
-    puts("PASS character transforms: exact, inherited, replaced, none when neutral, refused at the "
-         "value by kind and range");
-    return true;
-}
-
 static bool marks_and_inheritance(void)
 {
     const struct
@@ -624,22 +308,12 @@ static bool marks_and_inheritance(void)
         {"\\strike{a}", "4"},
         {"\\strong{\\emph{a}}", "3"},
         {"\\strong{\\strong{a}}", "1"},
-        /* \\emph's default style is `italic: toggle`: upright inside italic, so nested it flips
-         * back. */
-        {"\\emph{a\\emph{b}c}", "202"},
-        {"\\format(italic: true){a\\emph{b}}", "20"},
+        {"\\emph{\\emph{a}}", "2"},
         {"\\strike{\\strike{a}}", "4"},
-        /* Underline (8) and Strike are two lines; `underline: false` clears its own alone. */
-        {"\\underline{a}", "8"},
-        {"\\strike{a\\underline{b}}c", "4c0"},
-        {"\\underline{a\\format(underline: false){b}\\format(strike: true){c}}", "80c"},
         {"a\\strong{b\\emph{c}d}e\\strike{f}g", "0131040"},
         {"\\strong{a\\format(font-weight: 400){b}c}d", "1010"},
         {"\\emph{a\\format(italic: false){b}c}d", "2020"},
         {"\\format(font-weight: 700, italic: true){a}", "3"},
-        /* `italic: toggle` (LANGUAGE §6): italic over upright text, upright inside italic. */
-        {"\\format(italic: true){a\\format(italic: toggle){b}c}", "202"},
-        {"\\format(italic: toggle){a\\format(italic: toggle){b}}", "20"},
         {"\\document\n\\strong{a}b ", "10"},
     };
 
@@ -660,35 +334,22 @@ static bool marks_and_inheritance(void)
             {
                 litryn_typography_context context;
                 CHECK(fragment_context(result.result, j, &context));
-                const char digit = cases[i].marks[j];
-                const unsigned mark =
-                    (unsigned)(digit <= '9' ? digit - '0' : digit - 'a' + 10); /* Hexadecimal. */
-                CHECK((context.values->weight == LITRYN_TYPOGRAPHY_BOLD) == ((mark & 1u) != 0));
-                CHECK((context.values->style == LITRYN_TYPOGRAPHY_ITALIC) == ((mark & 2u) != 0));
-                CHECK(context.values->decoration ==
-                      (((mark & 4u) ? LITRYN_TYPOGRAPHY_STRIKE : 0u) |
-                       ((mark & 8u) ? LITRYN_TYPOGRAPHY_UNDERLINE : 0u)));
-                if (mark & 8u)
-                {
-                    /* \\underline's own contribution, its whole the origin, as \\strike's is. */
-                    const litryn_typography_provenance line =
-                        context.properties[LITRYN_TYPOGRAPHY_UNDERLINE_LINE];
-                    CHECK(line.contribution == LITRYN_TYPOGRAPHY_UNDERLINE_CONTRIBUTION &&
-                          line.has_origin);
-                }
-                CHECK(text_equal(result.result, context.values->font_family, "Requested Serif"));
-                CHECK(text_equal(result.result, context.values->language, "en-us"));
-                CHECK(context.values->font_size.absolute.numerator == 5 &&
-                      context.values->font_size.absolute.denominator == 36 &&
-                      context.values->font_size.em.numerator == 0);
+                const unsigned mark = (unsigned)(cases[i].marks[j] - '0');
+                CHECK((context.values.weight == LITRYN_TYPOGRAPHY_BOLD) == ((mark & 1u) != 0));
+                CHECK((context.values.style == LITRYN_TYPOGRAPHY_ITALIC) == ((mark & 2u) != 0));
+                CHECK(context.values.decoration == ((mark & 4u) ? LITRYN_TYPOGRAPHY_STRIKE : 0u));
+                CHECK(text_equal(result.result, context.values.font_family, "Requested Serif"));
+                CHECK(text_equal(result.result, context.values.language, "en-us"));
+                CHECK(context.values.font_size.absolute.numerator == 5 &&
+                      context.values.font_size.absolute.denominator == 36 &&
+                      context.values.font_size.em.numerator == 0);
                 CHECK(context.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].route ==
                       LITRYN_TYPOGRAPHY_INHERITED);
                 CHECK(context.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].rank ==
                           LITRYN_TYPOGRAPHY_ENGINE_DEFAULT &&
                       context.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].baseline_origin == 42 &&
                       !context.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].has_origin);
-                if (context.values->weight == LITRYN_TYPOGRAPHY_BOLD &&
-                    !strstr(cases[i].source, "font-weight: 700"))
+                if (context.values.weight == LITRYN_TYPOGRAPHY_BOLD && i != 12)
                 {
                     litryn_authored_node_info supplier;
                     CHECK(litryn_authored_result_node(
@@ -749,12 +410,12 @@ static bool properties_and_provenance(void)
             CHECK(litryn_typography_fragment_count(result.result) == 1);
             litryn_typography_context context;
             CHECK(fragment_context(result.result, 0, &context));
-            CHECK(context.values->font_size.absolute.numerator == cases[i].numerator &&
-                  context.values->font_size.absolute.denominator == cases[i].denominator &&
-                  !context.values->font_size.absolute.negative &&
-                  context.values->font_size.em.numerator == 0);
-            CHECK(text_equal(result.result, context.values->font_family, cases[i].family));
-            CHECK(text_equal(result.result, context.values->language, cases[i].language));
+            CHECK(context.values.font_size.absolute.numerator == cases[i].numerator &&
+                  context.values.font_size.absolute.denominator == cases[i].denominator &&
+                  !context.values.font_size.absolute.negative &&
+                  context.values.font_size.em.numerator == 0);
+            CHECK(text_equal(result.result, context.values.font_family, cases[i].family));
+            CHECK(text_equal(result.result, context.values.language, cases[i].language));
             litryn_typography_destroy(result.result);
             destroy(&f);
         }
@@ -773,8 +434,8 @@ static bool properties_and_provenance(void)
     const litryn_typography_provenance pb = b.properties[LITRYN_TYPOGRAPHY_FONT_SIZE];
     CHECK(pa.rank == LITRYN_TYPOGRAPHY_LOCAL_OVERRIDE && pb.rank == pa.rank && pa.has_origin &&
           pb.has_origin && pa.origin.start != pb.origin.start);
-    CHECK(a.values->font_size.absolute.numerator == b.values->font_size.absolute.numerator &&
-          a.values->font_size.absolute.denominator == b.values->font_size.absolute.denominator);
+    CHECK(a.values.font_size.absolute.numerator == b.values.font_size.absolute.numerator &&
+          a.values.font_size.absolute.denominator == b.values.font_size.absolute.denominator);
     char spelling[8] = {0};
     CHECK(pa.origin.length == 4 && pb.origin.length == 3);
     CHECK(litryn_authored_result_copy_origin(f.authored, &pb.origin, source_id, f.source,
@@ -786,19 +447,16 @@ static bool properties_and_provenance(void)
           d.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].baseline_origin == 42);
     litryn_typography_context inherited;
     litryn_typography_context local;
-    /* An inherited property is its parent's: up the parents to where it is set, its basis that
-     * context's parent. */
-    CHECK(pb.route == LITRYN_TYPOGRAPHY_INHERITED &&
-          litryn_typography_get_context(result.result, b.parent, &inherited) == LITRYN_OK);
-    size_t id = b.parent;
+    CHECK(litryn_typography_get_context(result.result, pb.inherited_context, &inherited) ==
+          LITRYN_OK);
+    size_t id = pb.inherited_context;
     do
     {
         CHECK(litryn_typography_get_context(result.result, id, &local) == LITRYN_OK);
-        id = local.parent;
+        id = local.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].inherited_context;
     } while (local.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].route == LITRYN_TYPOGRAPHY_INHERITED);
     CHECK(local.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].route == LITRYN_TYPOGRAPHY_LOCAL &&
-          local.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].parent_basis &&
-          local.parent != LITRYN_TYPOGRAPHY_NONE);
+          local.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].basis_context != LITRYN_TYPOGRAPHY_NONE);
     litryn_typography_destroy(result.result);
     destroy(&f);
     return true;
@@ -939,12 +597,12 @@ static bool decoded_storage_failure_case(const char *source)
               result.outcome == LITRYN_TYPOGRAPHY_RESOLVED);
         litryn_typography_context context;
         CHECK(fragment_context(result.result, 0, &context));
-        CHECK(text_equal(result.result, context.values->font_family,
+        CHECK(text_equal(result.result, context.values.font_family,
                          "A deliberately long requested family name with unicode 😀"));
-        CHECK(text_equal(result.result, context.values->language, "da-latn-dk"));
-        CHECK(context.values->font_size.absolute.numerator == 11 &&
-              context.values->font_size.absolute.denominator == 72 &&
-              context.values->style == LITRYN_TYPOGRAPHY_ITALIC);
+        CHECK(text_equal(result.result, context.values.language, "da-latn-dk"));
+        CHECK(context.values.font_size.absolute.numerator == 11 &&
+              context.values.font_size.absolute.denominator == 72 &&
+              context.values.style == LITRYN_TYPOGRAPHY_ITALIC);
         litryn_typography_destroy(result.result);
         CHECK(state.live_count == 0 && !state.metadata_error);
     }
@@ -957,9 +615,9 @@ static bool decoded_storage_failure_case(const char *source)
     f.syntax = NULL;
     litryn_typography_context retained;
     CHECK(fragment_context(result.result, 0, &retained));
-    CHECK(text_equal(result.result, retained.values->font_family,
+    CHECK(text_equal(result.result, retained.values.font_family,
                      "A deliberately long requested family name with unicode 😀"));
-    CHECK(text_equal(result.result, retained.values->language, "da-latn-dk"));
+    CHECK(text_equal(result.result, retained.values.language, "da-latn-dk"));
     litryn_typography_destroy(result.result);
     destroy(&f);
     return true;
@@ -1020,10 +678,10 @@ static bool lifetime_failures_and_work(void)
             CHECK(litryn_typography_fragment_count(output.result) == 1);
             litryn_typography_context context;
             CHECK(fragment_context(output.result, 0, &context));
-            CHECK(context.values->font_size.absolute.numerator == 1 &&
-                  context.values->font_size.absolute.denominator == 6 &&
-                  context.values->weight == LITRYN_TYPOGRAPHY_BOLD);
-            CHECK(text_equal(output.result, context.values->language, "da"));
+            CHECK(context.values.font_size.absolute.numerator == 1 &&
+                  context.values.font_size.absolute.denominator == 6 &&
+                  context.values.weight == LITRYN_TYPOGRAPHY_BOLD);
+            CHECK(text_equal(output.result, context.values.language, "da"));
             const size_t attempts = state.attempts;
             if (u == 0 && backend == 0)
             {
@@ -1088,9 +746,9 @@ static bool lifetime_failures_and_work(void)
           selected.work.fragments == 1);
     litryn_typography_context selected_context;
     CHECK(fragment_context(selected.result, 0, &selected_context));
-    CHECK(text_equal(selected.result, selected_context.values->font_family, "Owned Name") &&
-          selected_context.values->font_size.absolute.numerator == 1 &&
-          selected_context.values->font_size.absolute.denominator == 6);
+    CHECK(text_equal(selected.result, selected_context.values.font_family, "Owned Name") &&
+          selected_context.values.font_size.absolute.numerator == 1 &&
+          selected_context.values.font_size.absolute.denominator == 6);
     litryn_typography_destroy(selected.result);
     request = request_for(&f);
     request.source_id.value++;
@@ -1128,10 +786,10 @@ static bool lifetime_failures_and_work(void)
     f.tokens = NULL;
     litryn_typography_context context;
     CHECK(fragment_context(saved, 0, &context));
-    CHECK(text_equal(saved, context.values->font_family, "Owned Name") &&
-          text_equal(saved, context.values->language, "de"));
-    CHECK(context.values->font_size.absolute.numerator == 1 &&
-          context.values->font_size.absolute.denominator == 6);
+    CHECK(text_equal(saved, context.values.font_family, "Owned Name") &&
+          text_equal(saved, context.values.language, "de"));
+    CHECK(context.values.font_size.absolute.numerator == 1 &&
+          context.values.font_size.absolute.denominator == 6);
     litryn_authored_node_info owner;
     CHECK(litryn_authored_result_node(f.authored, context.owner, &owner) == LITRYN_OK &&
           owner.kind == LITRYN_AUTHORED_TEXT);
@@ -1170,7 +828,7 @@ static bool baseline_validation_and_projection(void)
                 request.baseline.font_family_length = 0;
                 break;
             case 6:
-                request.baseline.weight = (litryn_typography_weight)1001;
+                request.baseline.weight = (litryn_typography_weight)2;
                 break;
             case 7:
                 request.baseline.decoration = 8;
@@ -1207,17 +865,17 @@ static bool baseline_validation_and_projection(void)
     litryn_typography_context inherited;
     CHECK(fragment_context(result.result, 0, &local) &&
           fragment_context(result.result, 1, &inherited));
-    CHECK(local.values->font_size.absolute.numerator ==
-              inherited.values->font_size.absolute.numerator &&
-          local.values->font_size.absolute.denominator ==
-              inherited.values->font_size.absolute.denominator);
+    CHECK(local.values.font_size.absolute.numerator ==
+              inherited.values.font_size.absolute.numerator &&
+          local.values.font_size.absolute.denominator ==
+              inherited.values.font_size.absolute.denominator);
     CHECK(local.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].has_origin &&
           !inherited.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].has_origin);
     CHECK(local.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].rank == LITRYN_TYPOGRAPHY_LOCAL_OVERRIDE &&
           inherited.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].rank ==
               LITRYN_TYPOGRAPHY_ENGINE_DEFAULT);
-    CHECK(text_equal(result.result, local.values->font_family, "Base") &&
-          text_equal(result.result, local.values->language, "da"));
+    CHECK(text_equal(result.result, local.values.font_family, "Base") &&
+          text_equal(result.result, local.values.language, "da"));
     litryn_typography_destroy(result.result);
     destroy(&f);
     CHECK(create(&f, "é\\.\\space{}  b\nc\\newline{}d", 2));
@@ -1261,7 +919,7 @@ static bool baseline_validation_and_projection(void)
     CHECK(create(&f, deep, 0));
     CHECK(resolved(&f, &result));
     CHECK(fragment_context(result.result, 0, &local) &&
-          local.values->weight == LITRYN_TYPOGRAPHY_BOLD && result.work.candidates == 20);
+          local.values.weight == LITRYN_TYPOGRAPHY_BOLD && result.work.candidates == 20);
     litryn_typography_destroy(result.result);
     destroy(&f);
     return true;
@@ -1284,9 +942,9 @@ static bool empty_configuration_baseline(void)
             {
                 litryn_typography_context context;
                 CHECK(fragment_context(result.result, j, &context));
-                CHECK(text_equal(result.result, context.values->font_family, "Requested Serif") &&
-                      context.values->font_size.absolute.numerator == 5 &&
-                      context.values->font_size.absolute.denominator == 36);
+                CHECK(text_equal(result.result, context.values.font_family, "Requested Serif") &&
+                      context.values.font_size.absolute.numerator == 5 &&
+                      context.values.font_size.absolute.denominator == 36);
             }
             litryn_typography_destroy(result.result);
             destroy(&f);
@@ -1310,9 +968,8 @@ static bool local_style_work(void)
                 size_t used = 0;
                 for (size_t level = 0; level < depths[d]; ++level)
                 {
-                    /* Paragraphs in a style scope: a \\block's body (a \\format's is inline). */
-                    memcpy(text + used, "\\block(", 7);
-                    used += 7;
+                    memcpy(text + used, "\\format(", 8);
+                    used += 8;
                     if (level == 0)
                     {
                         memcpy(text + used, "\n-- [", 5);
@@ -1348,7 +1005,7 @@ static bool local_style_work(void)
                 {
                     litryn_typography_context context;
                     CHECK(fragment_context(result.result, k, &context));
-                    CHECK(context.values->weight == LITRYN_TYPOGRAPHY_BOLD);
+                    CHECK(context.values.weight == LITRYN_TYPOGRAPHY_BOLD);
                 }
                 if (g == 0)
                     reference = result.work;
@@ -1369,7 +1026,7 @@ static bool local_style_work(void)
 
 static bool local_style_paragraphs(void)
 {
-    const char source[] = "Before.\n\n\\block(font-size: 1.5em){\nOuter.\n\n"
+    const char source[] = "Before.\n\n\\format(font-size: 1.5em){\nOuter.\n\n"
                           "\\format(font-size: 0.5em){Inner.}\n\nOuter again.\n}\n\nOutside.";
     for (unsigned mode = 0; mode < 3; ++mode)
     {
@@ -1392,8 +1049,8 @@ static bool local_style_paragraphs(void)
                 continue;
             litryn_typography_context context;
             CHECK(fragment_context(result.result, i, &context));
-            CHECK(texts < 5 && context.values->font_size.absolute.numerator == 1 &&
-                  context.values->font_size.absolute.denominator == denominators[texts++]);
+            CHECK(texts < 5 && context.values.font_size.absolute.numerator == 1 &&
+                  context.values.font_size.absolute.denominator == denominators[texts++]);
         }
         CHECK(texts == 5);
         litryn_typography_destroy(result.result);
@@ -1406,8 +1063,8 @@ static bool local_style_paragraphs(void)
               result.outcome == LITRYN_TYPOGRAPHY_RESOLVED && result.work.ancestry_edges == 1);
         litryn_typography_context context;
         CHECK(fragment_context(result.result, 0, &context));
-        CHECK(context.values->font_size.absolute.numerator == 1 &&
-              context.values->font_size.absolute.denominator == 4);
+        CHECK(context.values.font_size.absolute.numerator == 1 &&
+              context.values.font_size.absolute.denominator == 4);
         litryn_typography_destroy(result.result);
         destroy(&f);
     }
@@ -1436,7 +1093,8 @@ static bool size_is(litryn_quantity_length size, litryn_u64 numerator, litryn_u6
     return true;
 }
 
-static bool document_supplier(fixture *f, litryn_typography_provenance p)
+static bool document_supplier(fixture *f, const litryn_typography_result *result,
+                              litryn_typography_provenance p)
 {
     CHECK(p.rank == LITRYN_TYPOGRAPHY_DOCUMENT_DEFAULT &&
           p.contribution == LITRYN_TYPOGRAPHY_DOCUMENT_CONTRIBUTION && p.has_origin &&
@@ -1480,6 +1138,11 @@ static bool document_supplier(fixture *f, litryn_typography_provenance p)
     CHECK(litryn_authored_result_entry(f->authored, p.supplier, 0, &value) == LITRYN_OK &&
           litryn_authored_handle_equal(value.target, p.value));
     CHECK(p.origin.length != 0 && p.origin.source_entry == 0);
+    if (p.route == LITRYN_TYPOGRAPHY_INHERITED)
+    {
+        litryn_typography_context parent;
+        CHECK(litryn_typography_get_context(result, p.inherited_context, &parent) == LITRYN_OK);
+    }
     return true;
 }
 
@@ -1544,25 +1207,24 @@ static bool document_defaults(void)
                         CHECK(litryn_typography_get_context(result.result, 1, &root_context) ==
                               LITRYN_OK);
                         CHECK(root_context.parent == 0 &&
-                              size_is(baseline_context.values->font_size, scale * 5u, 36));
+                              size_is(baseline_context.values.font_size, scale * 5u, 36));
                         for (size_t i = 0; i < litryn_typography_fragment_count(result.result); ++i)
                         {
                             litryn_typography_context context;
                             CHECK(fragment_context(result.result, i, &context));
-                            CHECK(size_is(context.values->font_size, scale, 6));
-                            CHECK(
-                                text_equal(result.result, context.values->font_family, "Noto é") &&
-                                text_equal(result.result, context.values->language, "en-gb"));
-                            CHECK(context.values->weight == LITRYN_TYPOGRAPHY_BOLD &&
-                                  context.values->style == LITRYN_TYPOGRAPHY_ITALIC &&
-                                  context.values->decoration == LITRYN_TYPOGRAPHY_STRIKE);
+                            CHECK(size_is(context.values.font_size, scale, 6));
+                            CHECK(text_equal(result.result, context.values.font_family, "Noto é") &&
+                                  text_equal(result.result, context.values.language, "en-gb"));
+                            CHECK(context.values.weight == LITRYN_TYPOGRAPHY_BOLD &&
+                                  context.values.style == LITRYN_TYPOGRAPHY_ITALIC &&
+                                  context.values.decoration == LITRYN_TYPOGRAPHY_STRIKE);
                             for (size_t p = 0; p < LITRYN_TYPOGRAPHY_TEXT_DECORATION; ++p)
                             {
-                                CHECK(document_supplier(&f, context.properties[p]));
+                                CHECK(document_supplier(&f, result.result, context.properties[p]));
                                 CHECK(root_context.properties[p].route == LITRYN_TYPOGRAPHY_LOCAL);
                             }
-                            CHECK(test_context_basis(result.result, &context,
-                                                     LITRYN_TYPOGRAPHY_FONT_SIZE) == 0);
+                            CHECK(context.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].basis_context ==
+                                  0);
                             CHECK(context.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].origin.start ==
                                       (size_t)(strstr(source, "1.2em") - source) &&
                                   context.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].origin.length ==
@@ -1608,7 +1270,7 @@ static bool document_defaults(void)
         for (size_t p = 0; p < LITRYN_TYPOGRAPHY_PROPERTY_COUNT; ++p)
         {
             if (p == (size_t)fields[i].property)
-                CHECK(document_supplier(&f, context.properties[p]));
+                CHECK(document_supplier(&f, result.result, context.properties[p]));
             else
                 CHECK(context.properties[p].baseline_origin == 42 &&
                       !context.properties[p].has_origin);
@@ -1642,15 +1304,14 @@ static bool document_inheritance(void)
         {
             litryn_typography_context context;
             CHECK(fragment_context(result.result, i, &context));
-            CHECK(size_is(context.values->font_size, scale, denominators[i]));
-            CHECK((context.values->weight == LITRYN_TYPOGRAPHY_BOLD) == bold[i] &&
-                  (context.values->style == LITRYN_TYPOGRAPHY_ITALIC) == bold[i]);
+            CHECK(size_is(context.values.font_size, scale, denominators[i]));
+            CHECK((context.values.weight == LITRYN_TYPOGRAPHY_BOLD) == bold[i] &&
+                  (context.values.style == LITRYN_TYPOGRAPHY_ITALIC) == bold[i]);
+            const litryn_typography_provenance p = context.properties[LITRYN_TYPOGRAPHY_FONT_SIZE];
             litryn_typography_context basis;
-            CHECK(litryn_typography_get_context(
-                      result.result,
-                      test_context_basis(result.result, &context, LITRYN_TYPOGRAPHY_FONT_SIZE),
-                      &basis) == LITRYN_OK);
-            CHECK(size_is(basis.values->font_size, i == 0 || i == 4 ? scale * 5u : scale,
+            CHECK(litryn_typography_get_context(result.result, p.basis_context, &basis) ==
+                  LITRYN_OK);
+            CHECK(size_is(basis.values.font_size, i == 0 || i == 4 ? scale * 5u : scale,
                           i == 0 || i == 4 ? 36u
                           : i == 2         ? 4u
                                            : 6u));
@@ -1678,10 +1339,7 @@ static bool document_refusals(void)
          LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE},
         {"\\document(paper-grain: ())", LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE},
         {"\\document(theme: t)", LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE},
-        /* The document's own properties are its style's (LANGUAGE §6), held to its rules. */
-        {"\\document(font-size: 12pt, font-size: 10pt)",
-         LITRYN_TYPOGRAPHY_INVALID_AUTHORED_STRUCTURE}, /* A call's repeated option. */
-        {"\\document(fill: black)", LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE},
+        {"\\document(font-size: 12pt)", LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE},
         {"\\document(12pt)", LITRYN_TYPOGRAPHY_INVALID_AUTHORED_STRUCTURE},
         {"\\document(style: )", LITRYN_TYPOGRAPHY_INVALID_AUTHORED_STRUCTURE},
         {"\\document(style: (", LITRYN_TYPOGRAPHY_INVALID_AUTHORED_STRUCTURE},
@@ -1790,9 +1448,10 @@ static bool document_work_and_failures(void)
                       result.outcome == LITRYN_TYPOGRAPHY_RESOLVED);
                 litryn_typography_context context;
                 CHECK(fragment_context(result.result, 0, &context));
-                CHECK(size_is(context.values->font_size, 11, 48)); /* (6pt + 5pt) * 1.5 */
-                CHECK(text_equal(result.result, context.values->language, "en-gb"));
-                CHECK(document_supplier(&f, context.properties[LITRYN_TYPOGRAPHY_LANGUAGE]));
+                CHECK(size_is(context.values.font_size, 11, 48)); /* (6pt + 5pt) * 1.5 */
+                CHECK(text_equal(result.result, context.values.language, "en-gb"));
+                CHECK(document_supplier(&f, result.result,
+                                        context.properties[LITRYN_TYPOGRAPHY_LANGUAGE]));
                 const size_t attempts = state.attempts;
                 if (mode == 0 && position == 0 && u == 0)
                 {
@@ -1948,15 +1607,16 @@ static bool document_updates(void)
                 litryn_typography_context x;
                 litryn_typography_context y;
                 CHECK(fragment_context(a.result, j, &x) && fragment_context(b.result, j, &y));
-                CHECK(size_is(x.values->font_size, cases[i].n, cases[i].d) &&
-                      size_is(y.values->font_size, cases[i].n, cases[i].d));
+                CHECK(size_is(x.values.font_size, cases[i].n, cases[i].d) &&
+                      size_is(y.values.font_size, cases[i].n, cases[i].d));
                 const litryn_typography_provenance xp = x.properties[LITRYN_TYPOGRAPHY_FONT_SIZE];
                 const litryn_typography_provenance yp = y.properties[LITRYN_TYPOGRAPHY_FONT_SIZE];
                 CHECK(xp.rank == yp.rank && xp.contribution == yp.contribution &&
                       xp.route == yp.route && xp.origin.start == yp.origin.start &&
                       xp.origin.length == yp.origin.length);
                 if (xp.has_origin)
-                    CHECK(document_supplier(&f, xp) && document_supplier(&fresh, yp));
+                    CHECK(document_supplier(&f, a.result, xp) &&
+                          document_supplier(&fresh, b.result, yp));
             }
             CHECK(litryn_source_compact(f.source, litryn_source_revision(f.source)) == LITRYN_OK);
             litryn_typography_resolution compacted;
@@ -1998,12 +1658,11 @@ static bool document_property_work(void)
         CHECK(result.outcome ==
               (n == 0 ? LITRYN_TYPOGRAPHY_RESOLVED : LITRYN_TYPOGRAPHY_AMBIGUOUS_CONTRIBUTION));
         CHECK(result.work.property_bindings == counts[n] && result.work.candidates == counts[n] &&
-              result.work.name_queries == 2 * counts[n] + (n == 0 ? 3 : 2) &&
+              result.work.name_queries == 2 * counts[n] + (n == 0 ? 2 : 1) &&
               result.work.configuration_queries == 1);
-        /* The `\\document` call's `style` binding, the style's name and subject, then each binding
-         * read for its class and its value; a refused document never reaches the root walk, which
-         * reads the `\\style` name once. */
-        CHECK(result.work.source_bytes == (n == 0 ? 15 : 10) + counts[n] * 18);
+        /* The style's name and subject, then each binding read for its class and its value; a
+         * refused document never reaches the root walk, which reads the `\\style` name once. */
+        CHECK(result.work.source_bytes == (n == 0 ? 10 : 5) + counts[n] * 18);
         printf("document property work fields=%zu candidates=%zu names=%zu source_bytes=%zu\n",
                counts[n], result.work.candidates, result.work.name_queries,
                result.work.source_bytes);
@@ -2025,10 +1684,9 @@ static bool document_property_work(void)
         CHECK(litryn_typography_resolve(litryn_allocator_system(), &request, &result) ==
                   LITRYN_OK &&
               result.outcome == LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE);
-        /* An unknown name is refused as it is read, before any binding is collected: the
-         * `\\document` call's `style` and the style's name are all that are read before it. */
-        CHECK(result.work.name_queries == 3 && result.work.property_bindings == 0 &&
-              result.work.source_bytes == (counts[n] < 16 ? 10 + counts[n] : 10));
+        /* An unknown name is refused as it is read, before any binding is collected. */
+        CHECK(result.work.name_queries == 2 && result.work.property_bindings == 0 &&
+              result.work.source_bytes == (counts[n] < 16 ? 5 + counts[n] : 5));
         destroy(&f);
     }
     return true;
@@ -2040,8 +1698,7 @@ int main(void)
                    document_defaults() && document_inheritance() && document_refusals() &&
                    local_style_work() && local_style_paragraphs() &&
                    empty_configuration_baseline() && decoded_storage_failures() &&
-                   marks_and_inheritance() && opentype_properties() && features_property() &&
-                   tracking_property() && transform_properties() && weight_and_width() &&
+                   marks_and_inheritance() && opentype_properties() && tracking_property() &&
                    properties_and_provenance() && refusals() && lifetime_failures_and_work() &&
                    baseline_validation_and_projection()
                ? 0

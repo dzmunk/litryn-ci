@@ -1,9 +1,0 @@
-Hyphenation patterns for Polish (pl), version 3.0a, Wednesday, May 17th, 1995.
-Copyright (C) 1987-1995 Hanna Kołodziejska, Bogusław Jackowski, Marek Ryćko
-Authors: Hanna Kołodziejska, Bogusław Jackowski, Marek Ryćko.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-pl.tex is the original source, and upstream/hyph-pl.pat.txt and upstream/hyph-pl.hyp.txt its plain patterns and exceptions, copied unchanged.
-Litryn's packs/pl.hyph is generated from hyph-pl.pat.txt and hyph-pl.hyp.txt by tools/compile_hyphenation.py.
-
-Licence: MIT, chosen among those the file offers (MIT, its own terms); see LICENSE.

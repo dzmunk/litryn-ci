@@ -51,7 +51,7 @@ uint32_t litryn_icc_version(const litryn_icc_parts *parts);
 
 /* Whether PDF/X-4 output writes a profile of this version: major 2, or major 4 with minor 0 to 4.
  * ISO 15930-7 is read as citing ICC.1:2004-10 (4.2); 4.3 (ICC.1:2010) and 4.4 (ICC.1:2022) are
- * written with a warning, as the maintainer decided (OUTPUT "PDF/X-4"); later versions
+ * written with a warning, as the maintainer decided (LIVE_PUBLISHING "PDF/X-4"); later versions
  * (5, iccMAX) are refused. */
 bool litryn_icc_version_pdfx(uint32_t version);
 /* Whether such a profile is newer than the 4.2 PDF/X-4 is read as citing: 4.3 or 4.4. */

@@ -10,11 +10,6 @@
 #define BEND 64u /* A turned cell's bend: axes, place and anchor, eight i64. */
 #define BENT_FLAG 1024u
 #define CONTINUATION_FLAG 2048u
-#define CONTINUED_FLAG 4096u
-#define OPENING_FLAG 8192u
-#define JOINED_BEFORE_FLAG 16384u
-#define JOINED_AFTER_FLAG 32768u
-#define UNITS_SHIFT 16u /* litryn_native_edit_cell.units, four bits. */
 #define REGION 104u
 #define TRY(x) \
     do \
@@ -183,7 +178,7 @@ static litryn_result packet_emit(litryn_inspection_descriptors d, readers *rd,
                                  litryn_native_packet_visitor visit, void *user)
 {
     unsigned char p[HEADER] = {0};
-    memcpy(p, "LNI\020LE\0\0", 8);
+    memcpy(p, "LNI\017LE\0\0", 8);
     const litryn_u64 h[] = {n,
                             d.identity.frame,
                             d.identity.resources,
@@ -298,10 +293,7 @@ static litryn_result packet_emit(litryn_inspection_descriptors d, readers *rd,
                 (((litryn_u64)c->kind >> 2) << 9) | (c->singleton_right ? 16u : 0u) |
                 ((litryn_u64)c->logical_before_word << 5) |
                 ((litryn_u64)c->logical_after_word << 7) | (c->bent ? BENT_FLAG : 0u) |
-                (c->continuation ? CONTINUATION_FLAG : 0u) | (c->continued ? CONTINUED_FLAG : 0u) |
-                (c->opening ? OPENING_FLAG : 0u) | (c->joined_before ? JOINED_BEFORE_FLAG : 0u) |
-                (c->joined_after ? JOINED_AFTER_FLAG : 0u) |
-                ((litryn_u64)(c->units & 15u) << UNITS_SHIFT),
+                (c->continuation ? CONTINUATION_FLAG : 0u),
             c->navigation_group};
         for (size_t j = 0; j < 12; ++j)
         {
@@ -309,7 +301,7 @@ static litryn_result packet_emit(litryn_inspection_descriptors d, readers *rd,
         }
         TRY(visit(user, p, CELL));
     }
-    /* Then each turned cell's bend, in cell order. */
+    /* Then each turned cell's bend, in cell order (STATUS "Text on a path"). */
     for (size_t i = 0; i < e.count; ++i)
     {
         litryn_native_edit_cell cell;
@@ -539,17 +531,12 @@ static litryn_result unpack_cells(const unsigned char *p, size_t cell_count,
         k->top = signed_value(get(at + 56));
         k->right = signed_value(get(at + 64));
         k->bottom = signed_value(get(at + 72));
-        if (get(at + 80) >> (UNITS_SHIFT + 4u))
+        if (get(at + 80) > 4095)
         {
             s = LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        k->joined_before = (get(at + 80) & JOINED_BEFORE_FLAG) != 0;
-        k->joined_after = (get(at + 80) & JOINED_AFTER_FLAG) != 0;
-        k->units = (unsigned char)((get(at + 80) >> UNITS_SHIFT) & 15u);
         k->bent = (get(at + 80) & BENT_FLAG) != 0;
         k->continuation = (get(at + 80) & CONTINUATION_FLAG) != 0;
-        k->continued = (get(at + 80) & CONTINUED_FLAG) != 0;
-        k->opening = (get(at + 80) & OPENING_FLAG) != 0;
         k->logical_before_word = (litryn_native_word_edge)((get(at + 80) >> 5) & 3u);
         k->logical_after_word = (litryn_native_word_edge)((get(at + 80) >> 7) & 3u);
         k->kind = (litryn_native_edit_cell_kind)(((get(at + 80) >> 2) & 3u) |
@@ -668,7 +655,6 @@ static litryn_result associate(const litryn_inspection_region *r, size_t region_
             continue;
         }
         bool associated = false;
-        size_t own = SIZE_MAX; /* The cell's first region. */
         for (size_t j = region_cursor;
              j < region_count && r[j].line == k->line && r[j].cluster == k->cluster; ++j)
         {
@@ -691,14 +677,6 @@ static litryn_result associate(const litryn_inspection_region *r, size_t region_
                 associated = true;
                 continue;
             }
-            /* A grapheme across texts shaped as one cluster: each piece's regions are its own
-             * text's, beside the other pieces' (litryn_native_edit_cell.joined_before). */
-            if ((k->joined_before || k->joined_after) &&
-                region->edit_state == LITRYN_INSPECTION_EDIT_TARGET &&
-                region->edit_target != k->target)
-            {
-                continue;
-            }
             if (region->edit_state != LITRYN_INSPECTION_EDIT_TARGET ||
                 region->edit_target != k->target || region->page != k->page ||
                 region->line != k->line || region->layout_generated)
@@ -706,9 +684,8 @@ static litryn_result associate(const litryn_inspection_region *r, size_t region_
                 s = LITRYN_ERROR_INVALID_ARGUMENT;
                 break;
             }
-            own = own == SIZE_MAX ? j : own;
             /* A turned cell's first region is an outline: its cell turned (litryn_turn_bounds). */
-            if (k->bent && j != own)
+            if (k->bent && j != region_cursor)
             {
                 continue; /* Its glyphs' turned outlines. */
             }
@@ -765,7 +742,7 @@ litryn_result litryn_native_inspection_decode(litryn_allocator a, const void *by
         return LITRYN_ERROR_LIMIT;
     }
     const unsigned char *p = bytes;
-    if (memcmp(p, "LNI\020LE\0\0", 8) || get(p + 8) != n)
+    if (memcmp(p, "LNI\017LE\0\0", 8) || get(p + 8) != n)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -929,7 +906,7 @@ litryn_result litryn_native_inspection_decode(litryn_allocator a, const void *by
     return s;
 }
 
-/* Packet v18 (OUTPUT, publication packet). All integers are little-endian.
+/* Packet v16 (NATIVE_INSPECTION, publication packet: line units). All integers are little-endian.
  * After the 152-byte head (the v12 header fields at 8..136, the flat length at 136 and the run
  * count at 144):
  *   bindings: per page u64 bytes of its head unit, u64 bytes of its line units and u64 run count,
@@ -1017,11 +994,7 @@ static litryn_u64 cell_flags(const litryn_native_edit_cell *c)
     return (c->rtl ? 1u : 0u) | (c->suppressed ? 2u : 0u) | (((litryn_u64)c->kind & 3u) << 2) |
            (((litryn_u64)c->kind >> 2) << 9) | (c->singleton_right ? 16u : 0u) |
            ((litryn_u64)c->logical_before_word << 5) | ((litryn_u64)c->logical_after_word << 7) |
-           (c->bent ? BENT_FLAG : 0u) | (c->continuation ? CONTINUATION_FLAG : 0u) |
-           (c->continued ? CONTINUED_FLAG : 0u) | (c->opening ? OPENING_FLAG : 0u) |
-           (c->joined_before ? JOINED_BEFORE_FLAG : 0u) |
-           (c->joined_after ? JOINED_AFTER_FLAG : 0u) |
-           ((litryn_u64)(c->units & 15u) << UNITS_SHIFT);
+           (c->bent ? BENT_FLAG : 0u) | (c->continuation ? CONTINUATION_FLAG : 0u);
 }
 
 typedef struct page_cursor
@@ -1808,7 +1781,7 @@ litryn_result litryn_native_inspection_segments(litryn_allocator a,
     {
         unsigned char *p = bytes.data;
         memset(p, 0, SEGMENT_HEAD);
-        memcpy(p, "LNI\022LE\0\0", 8);
+        memcpy(p, "LNI\021LE\0\0", 8);
         const litryn_u64 h[] = {total,
                                 d.identity.frame,
                                 d.identity.resources,
@@ -1876,7 +1849,7 @@ litryn_result litryn_native_inspection_segments(litryn_allocator a,
 
 bool litryn_native_inspection_is_segmented(const void *bytes, size_t n)
 {
-    return bytes && n >= 8 && !memcmp(bytes, "LNI\022LE\0\0", 8);
+    return bytes && n >= 8 && !memcmp(bytes, "LNI\021LE\0\0", 8);
 }
 
 static litryn_result rebind(litryn_u64 base, litryn_u32 relative, litryn_u64 *out)
@@ -2100,7 +2073,7 @@ typedef struct segmented_head
 static litryn_result segmented_head_read(const unsigned char *p, size_t n, size_t cap,
                                          segmented_head *h)
 {
-    if (n < SEGMENT_HEAD || memcmp(p, "LNI\022LE\0\0", 8))
+    if (n < SEGMENT_HEAD || memcmp(p, "LNI\021LE\0\0", 8))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2283,7 +2256,7 @@ static litryn_result flatten_all(litryn_allocator a, const unsigned char *p, siz
     if (s == LITRYN_OK)
     {
         unsigned char *f = out.data;
-        memcpy(f, "LNI\020LE\0\0", 8);
+        memcpy(f, "LNI\017LE\0\0", 8);
         put(f + 8, h->flat);
         memcpy(f + 16, p + 16, HEADER - 16);
         flat_writer w = flat_layout(f, d, h->cells);

@@ -1,9 +1,0 @@
-# Properties › Page: a paginate's page box and a page's numbering.
-
-pages.choose-paper Choose a named paper.
-pages.columns Use a whole number of columns, 1 or more.
-pages.paginate-refused This paginate cannot take that value here.
-pages.numbering-format A page's numbering format is its text and then {n} (or {n:i}, {n:I}, {n:a}, {n:A}, {n:*}), with {{ or }} for a brace, and Start at is a whole number from 1.
-
-# The Page menu: what it does not do on the page.
-

@@ -23,27 +23,19 @@ typedef struct assembly_frame
     size_t next, cursor, end;
     litryn_u32 entry; /* The file its gaps are in: a composed root holds several files' children. */
     bool entered, gaps, style, call, heading, leaf, endnotes;
-    /* A \\row (`row`) and its body (`trivia`): the rest of a line after the row's opening brace
-     * or a `|` is trivia (LANGUAGE §8, FRONTEND "Table cells"), so its body's gaps are read and
-     * checked but make no space and open no paragraph (one would stand at the first cell). */
-    bool row, trivia;
     /* The text's outermost Content (its wrapping \\block's body, else its own), after whose
      * children the text's footnotes are entered, once each. */
     bool footer;
 } assembly_frame;
 
-/* A note met at its mark, entered again after its text (a footnote) or under the \\endnotes that
- * collects it, with the mark's reference fields (a note reached through a forward keeps the
- * forward's), never the text's own. A generated note (doc.footnote, doc.endnote) is its call's
- * native node, `value` and `call` its event's, and `mark` its mark's occurrence. */
+/* A footnote met at its mark, entered again after its text with the mark's reference fields (a
+ * note reached through a forward keeps the forward's), never the text's own. */
 typedef struct assembly_note
 {
     litryn_authored_handle node;
-    bool has_reference, generated;
+    bool has_reference;
     size_t reference_call;
     litryn_content_reference reference;
-    litryn_content_handle native;
-    size_t value, call, mark;
 } assembly_note;
 
 typedef struct assembly_call
@@ -62,8 +54,7 @@ struct litryn_content_assembly
     const litryn_publishing_page *pages;
     size_t page_count, flow;
     litryn_vector stack, events, calls, bindings, slots;
-    /* This text's endnotes (assembly_note) as their marks are met; the first `collected` are
-     * collected. */
+    /* This text's endnotes as their marks are met; the first `collected` are collected. */
     litryn_vector notes;
     size_t collected;
     /* Its footnotes (assembly_note), in the order their marks are met, entered after its text
@@ -76,11 +67,11 @@ struct litryn_content_assembly
     bool storage_limit, allocation_failed;
 };
 
-/* A command's name as the graph spells it, its segments joined by `.`, whole in `name` (empty);
- * false when it has none, the graph is absent or there is no memory to spell it. */
+/* A command's name as the graph spells it, its segments joined by `.`; false when it has none
+ * or the graph is absent. */
 static bool command_name(const litryn_content_assembly *a,
-                         const litryn_authored_construct_info *call, litryn_spelling *name,
-                         litryn_publishing_view *graph)
+                         const litryn_authored_construct_info *call,
+                         char name[LITRYN_PUBLISHING_ID_BYTES], litryn_publishing_view *graph)
 {
     const litryn_content_document_context *d = &a->request.document;
     size_t segments = 0;
@@ -92,113 +83,69 @@ static bool command_name(const litryn_content_assembly *a,
         return false;
     }
     /* `\\edition`, a library's `\\house.edition` and a record's field `\\card.title`. */
+    size_t used = 0;
     for (size_t k = 0; k < segments; ++k)
     {
         litryn_authored_origin spelled;
-        char *at = NULL;
         if (litryn_authored_result_name_segment(d->authored, call->name, k, &spelled) !=
                 LITRYN_OK ||
-            (k && litryn_spelling_add(name, ".") != LITRYN_OK) ||
-            litryn_spelling_extend(name, spelled.length, &at) != LITRYN_OK ||
-            litryn_authored_result_copy_origin(d->authored, &spelled, d->source_id, d->source,
-                                               at) != LITRYN_OK)
+            used + (k != 0) + spelled.length >= LITRYN_PUBLISHING_ID_BYTES)
         {
             return false;
         }
+        if (k)
+        {
+            name[used++] = '.';
+        }
+        if (litryn_authored_result_copy_origin(d->authored, &spelled, d->source_id, d->source,
+                                               name + used) != LITRYN_OK)
+        {
+            return false;
+        }
+        used += spelled.length;
     }
-    /* In a library's artwork, `\\edition` is the library's (LANGUAGE §7). */
-    litryn_authored_origin at;
-    return segments > 1 ||
-           (litryn_authored_result_name_segment(d->authored, call->name, 0, &at) == LITRYN_OK &&
-            litryn_publishing_library_name(d->publishing, at, name) == LITRYN_OK);
+    name[used] = 0;
+    return true;
 }
 
 static bool shared_value_named(const litryn_content_assembly *a, litryn_authored_handle node,
                                const litryn_authored_construct_info *call)
 {
     litryn_publishing_view graph;
-    litryn_spelling name;
-    litryn_spelling_init(&name, a->allocator);
+    char name[LITRYN_PUBLISHING_ID_BYTES] = {0};
     (void)node;
-    bool found = false;
-    if (command_name(a, call, &name, &graph))
+    if (!command_name(a, call, name, &graph))
     {
-        for (size_t i = 0; i < graph.value_count + graph.field_count && !found; ++i)
+        return false;
+    }
+    for (size_t i = 0; i < graph.value_count + graph.field_count; ++i)
+    {
+        const litryn_publishing_value *v =
+            i < graph.value_count ? &graph.values[i] : &graph.fields[i - graph.value_count];
+        if (!strcmp(v->id, name))
         {
-            const litryn_publishing_value *v =
-                i < graph.value_count ? &graph.values[i] : &graph.fields[i - graph.value_count];
-            found = !strcmp(v->id, name.bytes);
+            return true;
         }
     }
-    litryn_spelling_destroy(&name);
-    return found;
+    return false;
 }
 
 static bool artwork_named(const litryn_content_assembly *a,
                           const litryn_authored_construct_info *call)
 {
     litryn_publishing_view graph;
-    litryn_spelling name;
-    litryn_spelling_init(&name, a->allocator);
-    bool found = false;
-    if (command_name(a, call, &name, &graph))
-    {
-        for (size_t i = 0; i < graph.owner_count && !found; ++i)
-        {
-            found = graph.owners[i].kind == LITRYN_PUBLISHING_OWNER_ARTWORK &&
-                    !strcmp(graph.owners[i].id, name.bytes);
-        }
-    }
-    litryn_spelling_destroy(&name);
-    return found;
-}
-
-/* Whether a call is a visual command's that the graph draws as an unnamed artwork holding its
- * visual (LANGUAGE §5, §8, §9): a picture in text, never a call evaluated here. Found by its
- * spelling's key (litryn_publishing_drawn_key), as typography places it. */
-static bool drawn_call(const litryn_content_assembly *a, litryn_authored_handle node,
-                       const litryn_authored_construct_info *call)
-{
-    const litryn_content_document_context *d = &a->request.document;
-    litryn_publishing_view graph;
-    if (call->core_form != LITRYN_AUTHORED_CORE_NONE || !call->has_name || !d->publishing ||
-        litryn_publishing_get(d->publishing, &graph) != LITRYN_OK)
+    char name[LITRYN_PUBLISHING_ID_BYTES] = {0};
+    if (!command_name(a, call, name, &graph))
     {
         return false;
     }
-    bool any = false;
-    for (size_t i = 0; i < graph.owner_count && !any; ++i)
+    for (size_t i = 0; i < graph.owner_count; ++i)
     {
-        any = graph.owners[i].called;
-    }
-    litryn_authored_node_info info;
-    if (!any || litryn_authored_result_node(d->authored, node, &info) != LITRYN_OK)
-    {
-        return false;
-    }
-    for (size_t i = 0; i < info.origin_count; ++i)
-    {
-        litryn_authored_origin o;
-        if (litryn_authored_result_origin(d->authored, node, i, &o) != LITRYN_OK)
+        if (graph.owners[i].kind == LITRYN_PUBLISHING_OWNER_ARTWORK &&
+            !strcmp(graph.owners[i].id, name))
         {
-            return false;
+            return true;
         }
-        if (o.role != LITRYN_AUTHORED_ORIGIN_WHOLE)
-        {
-            continue;
-        }
-        litryn_spelling key;
-        litryn_spelling_init(&key, a->allocator);
-        bool drawn = litryn_publishing_drawn_key(a->allocator, d->authored, &o, d->source_id,
-                                                 d->source, &key) == LITRYN_OK;
-        bool found = false;
-        for (size_t k = 0; drawn && k < graph.owner_count && !found; ++k)
-        {
-            found =
-                graph.owners[k].called && litryn_publishing_artwork_is(&graph.owners[k], key.bytes);
-        }
-        litryn_spelling_destroy(&key);
-        return found;
     }
     return false;
 }
@@ -424,10 +371,7 @@ static litryn_result gap(litryn_content_assembly *a, const assembly_frame *f, si
                                                 .start = start,
                                                 .length = c.position - start,
                                                 .role = LITRYN_AUTHORED_ORIGIN_TEXT_FRAGMENT};
-            if (!f->trivia)
-            {
-                TRY(emit(a, e));
-            }
+            TRY(emit(a, e));
         }
         a->report.work.gap_bytes += c.position - start;
     }
@@ -437,48 +381,6 @@ static litryn_result gap(litryn_content_assembly *a, const assembly_frame *f, si
 static size_t slot_for(litryn_u32 key, size_t count)
 {
     return (size_t)(key * UINT32_C(2654435761)) & (count - 1);
-}
-
-/* Whether a call is the `\\body` of this text, an artwork frame's (litryn_publishing_text_body). */
-static bool text_body(const litryn_content_assembly *a, litryn_authored_handle node,
-                      litryn_authored_handle *shown)
-{
-    const litryn_content_document_context *d = &a->request.document;
-    bool is = false;
-    return d->publishing &&
-           litryn_publishing_text_body(d->publishing, d->source, d->source_id, d->authored,
-                                       d->story, node, &is, shown) == LITRYN_OK &&
-           is;
-}
-
-/* Whether a call is a string input's name in this text, an artwork frame's
- * (litryn_publishing_text_input). */
-static bool text_input(const litryn_content_assembly *a, litryn_authored_handle node)
-{
-    const litryn_content_document_context *d = &a->request.document;
-    bool is = false;
-    const char *shown = NULL;
-    return d->publishing &&
-           litryn_publishing_text_input(d->publishing, d->source, d->source_id, d->authored,
-                                        d->story, node, &is, &shown) == LITRYN_OK &&
-           is;
-}
-
-/* A paragraph or a body whose problem lies in its text, located by its issue: it reads as written,
- * its text as lowering kept it. */
-static bool container(litryn_authored_kind kind)
-{
-    return kind == LITRYN_AUTHORED_CONTENT || kind == LITRYN_AUTHORED_PARAGRAPH ||
-           kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR;
-}
-
-bool litryn_content_assembly_problem(const litryn_content_document_context *document,
-                                     litryn_authored_handle node, litryn_authored_node_info info)
-{
-    return info.kind == LITRYN_AUTHORED_INVALID_CONTENT || info.kind == LITRYN_AUTHORED_MISSING ||
-           ((info.flags & LITRYN_AUTHORED_NODE_HAS_ISSUES) != 0 && !container(info.kind)) ||
-           (document->stand_in && node.index < document->stand_in_count &&
-            (document->stand_in[node.index] & LITRYN_CONTENT_STAND_IN_CALL));
 }
 
 static litryn_result call_index(litryn_content_assembly *a, litryn_authored_handle node,
@@ -564,30 +466,10 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
         ++a->report.work.authored;
         TRY(litryn_authored_result_node(authored, f->event.node, &f->info));
         const litryn_authored_kind kind = f->info.kind;
-        if (litryn_content_assembly_problem(&a->request.document, f->event.node, f->info))
-        {
-            /* A problem in text (LANGUAGE "Problems and their stand-ins"): asked for as a call,
-             * which evaluation answers with its stand-in; nothing inside it is read as text. */
-            TRY(call_index(a, f->event.node, f->event.call, &f->event.call));
-            assembly_call *record = &((assembly_call *)a->calls.data)[f->event.call];
-            if (record->value.value == NULL)
-            {
-                a->report.call = f->event.call;
-                a->report.parent = f->event.parent;
-                return refuse(a, LITRYN_ASSEMBLY_NEEDS_CALL, f->event.node);
-            }
-            if (record->complete)
-            {
-                ++a->report.work.reused_calls;
-            }
-            record->active = true;
-            f->call = f->event.invocation = true;
-        }
-        else if (kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+        if (kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
         {
             litryn_authored_construct_info call;
             TRY(litryn_authored_result_construct(authored, f->event.node, &call));
-            litryn_authored_handle shown = litryn_authored_handle_null();
             if (call.core_form == LITRYN_AUTHORED_CORE_STYLE ||
                 call.core_form == LITRYN_AUTHORED_CORE_BLOCK ||
                 call.core_form == LITRYN_AUTHORED_CORE_HEADING ||
@@ -604,7 +486,6 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
             {
                 f->style = true;
                 f->heading = call.core_form == LITRYN_AUTHORED_CORE_HEADING;
-                f->row = call.core_form == LITRYN_AUTHORED_CORE_ROW;
                 f->body = litryn_authored_handle_null();
                 for (size_t i = 0; i < f->info.entry_count; ++i)
                 {
@@ -672,18 +553,25 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
                 TRY(litryn_semantic_note_footnote(a->request.document.source,
                                                   a->request.document.source_id, authored,
                                                   f->event.node, &footnote));
-                const assembly_note met = {.node = f->event.node,
-                                           .has_reference = f->event.has_reference,
-                                           .reference_call = f->event.reference_call,
-                                           .reference = f->event.reference};
-                TRY(litryn_vector_append(footnote ? &a->footnotes : &a->notes, &met, 1));
+                if (footnote)
+                {
+                    const assembly_note met = {.node = f->event.node,
+                                               .has_reference = f->event.has_reference,
+                                               .reference_call = f->event.reference_call,
+                                               .reference = f->event.reference};
+                    TRY(litryn_vector_append(&a->footnotes, &met, 1));
+                }
+                else
+                {
+                    TRY(litryn_vector_append(&a->notes, &f->event.node, 1));
+                }
                 f->style = true;
                 f->leaf = true;
                 f->body = litryn_authored_handle_null();
             }
             else if (call.core_form == LITRYN_AUTHORED_CORE_ENDNOTES)
             {
-                /* Each endnote met since the last \\endnotes, in order (LANGUAGE §8). */
+                /* Each endnote met since the last \\endnotes, in order (LANGUAGE_12 §8). */
                 if (!call.complete || !call.has_name || f->info.child_count)
                 {
                     return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
@@ -694,18 +582,10 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
                 a->collected = f->end;
                 f->body = litryn_authored_handle_null();
             }
-            else if (call.core_form == LITRYN_AUTHORED_CORE_NONE && text_input(a, f->event.node))
-            {
-                /* A string input's name in an artwork frame's text (LANGUAGE §3): a generated
-                 * leaf whose text typography resolves, the string its use gives. */
-                f->style = true;
-                f->leaf = true;
-                f->body = litryn_authored_handle_null();
-            }
             else if (call.core_form == LITRYN_AUTHORED_CORE_NONE &&
                      shared_value_named(a, f->event.node, &call))
             {
-                /* A \\let value written as a command (LANGUAGE §12, "Names in use"): a
+                /* A \\let value written as a command (LANGUAGE_12 §12, "Names in use"): a
                  * generated leaf whose text typography resolves, a string or a number. */
                 if (!call.complete || !call.has_name || f->info.child_count)
                 {
@@ -717,22 +597,9 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
             }
             else if (call.core_form == LITRYN_AUTHORED_CORE_NONE && artwork_named(a, &call))
             {
-                /* A use of an \\artwork in text (LANGUAGE §5): a picture, never a call;
+                /* A use of an \\artwork in text (LANGUAGE_12 §5): a picture, never a call;
                  * typography places it (a figure's picture) or refuses it where it stands. */
                 if (!call.complete || !call.has_name || f->info.child_count)
-                {
-                    return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
-                }
-                f->style = true;
-                f->leaf = true;
-                f->body = litryn_authored_handle_null();
-            }
-            else if (drawn_call(a, f->event.node, &call))
-            {
-                /* A visual command's call in text or as a figure's picture (LANGUAGE §9): the
-                 * graph draws its visual; typography places it as an artwork's use. Its arguments,
-                 * a body among them, are its Lua's, never text. */
-                if (!call.complete)
                 {
                     return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
                 }
@@ -746,12 +613,10 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
                      call.core_form == LITRYN_AUTHORED_CORE_CONTENTS ||
                      call.core_form == LITRYN_AUTHORED_CORE_FIGURE_VISUAL ||
                      call.core_form == LITRYN_AUTHORED_CORE_ANCHORED ||
-                     call.core_form == LITRYN_AUTHORED_CORE_EQUATION ||
-                     call.core_form == LITRYN_AUTHORED_CORE_BREAK)
+                     call.core_form == LITRYN_AUTHORED_CORE_EQUATION)
             {
                 /* Generated leaf: typography resolves its text; no call, no Content. A figure's
-                 * picture is a leaf too: its figure reads it, and its body is never text; a
-                 * \\break holds none, typography reads its kind. */
+                 * picture is a leaf too: its figure reads it, and its body is never text. */
                 if (!call.complete || !call.has_name || f->info.child_count)
                 {
                     return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
@@ -759,15 +624,6 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
                 f->style = true;
                 f->leaf = true;
                 f->body = litryn_authored_handle_null();
-            }
-            else if (call.core_form == LITRYN_AUTHORED_CORE_NONE &&
-                     text_body(a, f->event.node, &shown))
-            {
-                /* `\\body` in an artwork frame's text (LANGUAGE §3): a scope that changes
-                 * nothing, whose body is the use's; nothing for a use without one. */
-                f->style = true;
-                f->leaf = !litryn_authored_handle_is_valid(shown);
-                f->body = shown;
             }
             else if (call.core_form == LITRYN_AUTHORED_CORE_NONE)
             {
@@ -807,21 +663,19 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
         else if (kind != LITRYN_AUTHORED_CONTENT && kind != LITRYN_AUTHORED_PARAGRAPH &&
                  kind != LITRYN_AUTHORED_TEXT && kind != LITRYN_AUTHORED_PARAGRAPH_SEPARATOR &&
                  kind != LITRYN_AUTHORED_STRONG && kind != LITRYN_AUTHORED_EMPHASIS &&
-                 kind != LITRYN_AUTHORED_STRIKE && kind != LITRYN_AUTHORED_UNDERLINE &&
-                 kind != LITRYN_AUTHORED_SUPERSCRIPT && kind != LITRYN_AUTHORED_SUBSCRIPT)
+                 kind != LITRYN_AUTHORED_STRIKE && kind != LITRYN_AUTHORED_SUPERSCRIPT &&
+                 kind != LITRYN_AUTHORED_SUBSCRIPT)
         {
             return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
         }
-        if (!f->call && !f->style && !litryn_command_outer_valid(f->info, true) && !container(kind))
+        if (!f->call && !f->style && !litryn_command_outer_valid(f->info, true))
         {
             return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, f->event.node);
         }
-        /* A problem asked for as a call is its stand-in alone: none of its text is read. */
-        f->gaps =
-            !f->call && (kind == LITRYN_AUTHORED_CONTENT || kind == LITRYN_AUTHORED_PARAGRAPH ||
-                         kind == LITRYN_AUTHORED_STRONG || kind == LITRYN_AUTHORED_EMPHASIS ||
-                         kind == LITRYN_AUTHORED_STRIKE || kind == LITRYN_AUTHORED_UNDERLINE ||
-                         kind == LITRYN_AUTHORED_SUPERSCRIPT || kind == LITRYN_AUTHORED_SUBSCRIPT);
+        f->gaps = kind == LITRYN_AUTHORED_CONTENT || kind == LITRYN_AUTHORED_PARAGRAPH ||
+                  kind == LITRYN_AUTHORED_STRONG || kind == LITRYN_AUTHORED_EMPHASIS ||
+                  kind == LITRYN_AUTHORED_STRIKE || kind == LITRYN_AUTHORED_SUPERSCRIPT ||
+                  kind == LITRYN_AUTHORED_SUBSCRIPT;
         if (f->gaps)
         {
             litryn_authored_origin extent = {0};
@@ -843,54 +697,11 @@ static litryn_result enter(litryn_content_assembly *a, assembly_frame *f)
         ++a->report.work.native;
         const assembly_call *call = &((const assembly_call *)a->calls.data)[f->event.value];
         TRY(litryn_content_inspect(call->value.value, f->event.native, &f->native));
-        if (!f->event.collected &&
-            (f->native.kind == LITRYN_CONTENT_FOOTNOTE || f->native.kind == LITRYN_CONTENT_ENDNOTE))
-        {
-            /* doc.footnote and doc.endnote, as \\footnote and \\endnote: here its mark, a leaf;
-             * its body is entered again after its text or under an \\endnotes. */
-            const assembly_note met = {.generated = true,
-                                       .native = f->event.native,
-                                       .value = f->event.value,
-                                       .call = f->event.call,
-                                       .mark = a->report.work.occurrences,
-                                       .has_reference = f->event.has_reference,
-                                       .reference_call = f->event.reference_call,
-                                       .reference = f->event.reference};
-            TRY(litryn_vector_append(
-                f->native.kind == LITRYN_CONTENT_FOOTNOTE ? &a->footnotes : &a->notes, &met, 1));
-            f->leaf = true;
-        }
-        else if (f->native.kind == LITRYN_CONTENT_ENDNOTES)
-        {
-            /* doc.endnotes, as \\endnotes: each endnote met since the last one, in order. */
-            f->endnotes = true;
-            f->cursor = a->collected;
-            f->end = a->notes.length;
-            a->collected = f->end;
-        }
     }
     f->event.occurrence = a->report.work.occurrences++;
     TRY(emit(a, f->event));
     f->entered = true;
     return LITRYN_OK;
-}
-
-/* A met note's second ENTER: its body, authored or generated, with its mark's reference fields. */
-static void note_event(const assembly_note *met, litryn_assembly_event *event)
-{
-    event->collected = true;
-    event->authored = !met->generated;
-    event->node = met->generated ? litryn_authored_handle_null() : met->node;
-    if (met->generated)
-    {
-        event->native = met->native;
-        event->value = met->value;
-        event->call = met->call;
-        event->mark = met->mark;
-    }
-    event->has_reference = met->has_reference;
-    event->reference_call = met->reference_call;
-    event->reference = met->reference;
 }
 
 static bool same_reference(litryn_content_reference x, litryn_content_reference y)
@@ -942,18 +753,16 @@ static litryn_result walk(litryn_content_assembly *a)
         {
             TRY(enter(a, f));
         }
-        const size_t count = f->leaf                                     ? 0
-                             : f->endnotes                               ? f->end - f->cursor
-                             : f->call || f->style                       ? 1
-                             : f->event.authored                         ? f->info.child_count
-                             : f->native.kind == LITRYN_CONTENT_AUTHORED ? 1
-                             /* Generated maths holds its notation, and a figure's picture its
-                              * spelling, no text of the flow. */
-                             : f->native.kind == LITRYN_CONTENT_MATH ||
-                                     f->native.kind == LITRYN_CONTENT_EQUATION ||
-                                     f->native.kind == LITRYN_CONTENT_VISUAL
-                                 ? 0
-                                 : f->native.child_count;
+        const size_t count =
+            f->leaf                                     ? 0
+            : f->endnotes                               ? f->end - f->cursor
+            : f->call || f->style                       ? 1
+            : f->event.authored                         ? f->info.child_count
+            : f->native.kind == LITRYN_CONTENT_AUTHORED ? 1
+            /* Generated maths holds its notation, no text of the flow. */
+            : f->native.kind == LITRYN_CONTENT_MATH || f->native.kind == LITRYN_CONTENT_EQUATION
+                ? 0
+                : f->native.child_count;
         if (f->next == count)
         {
             if (f->gaps)
@@ -980,13 +789,18 @@ static litryn_result walk(litryn_content_assembly *a)
                 }
                 const assembly_note met =
                     ((const assembly_note *)a->footnotes.data)[a->footnoted++];
-                assembly_frame note = {.event = {.kind = LITRYN_ASSEMBLY_ENTER,
-                                                 .parent = f->event.occurrence,
-                                                 .edge = f->next,
-                                                 .depth = f->event.depth + 1,
-                                                 .value = f->event.value,
-                                                 .call = f->event.call}};
-                note_event(&met, &note.event);
+                const assembly_frame note = {.event = {.kind = LITRYN_ASSEMBLY_ENTER,
+                                                       .authored = true,
+                                                       .collected = true,
+                                                       .node = met.node,
+                                                       .parent = f->event.occurrence,
+                                                       .edge = f->next,
+                                                       .depth = f->event.depth + 1,
+                                                       .value = f->event.value,
+                                                       .call = f->event.call,
+                                                       .has_reference = met.has_reference,
+                                                       .reference_call = met.reference_call,
+                                                       .reference = met.reference}};
                 TRY(litryn_vector_append(&a->stack, &note, 1));
                 continue;
             }
@@ -1019,17 +833,7 @@ static litryn_result walk(litryn_content_assembly *a)
                                          .has_reference = f->event.has_reference,
                                          .reference_call = f->event.reference_call,
                                          .reference = f->event.reference}};
-        if (f->endnotes)
-        {
-            /* Its endnote, entered again under it: never under its mark's paragraph, and with
-             * the \\endnotes' reference fields, where its body is. */
-            const litryn_assembly_event here = next.event;
-            note_event(&((const assembly_note *)a->notes.data)[f->cursor + f->next], &next.event);
-            next.event.has_reference = here.has_reference;
-            next.event.reference_call = here.reference_call;
-            next.event.reference = here.reference;
-        }
-        else if (f->call)
+        if (f->call)
         {
             const assembly_call *c = &((const assembly_call *)a->calls.data)[f->event.call];
             next.event.value = f->event.call;
@@ -1038,10 +842,16 @@ static litryn_result walk(litryn_content_assembly *a)
         else if (f->event.authored)
         {
             next.event.authored = true;
-            if (f->style)
+            if (f->endnotes)
+            {
+                /* Its endnote, entered again under it: never under its mark's paragraph. */
+                next.event.node =
+                    ((const litryn_authored_handle *)a->notes.data)[f->cursor + f->next];
+                next.event.collected = true;
+            }
+            else if (f->style)
             {
                 next.event.node = f->body;
-                next.trivia = f->row;
             }
             else
             {
@@ -1083,7 +893,7 @@ static litryn_result walk(litryn_content_assembly *a)
                 continue;
             }
             /* A page written inside a paginate's text is placed among its pages, not in its text
-             * (LANGUAGE §4 rule 3). */
+             * (LANGUAGE_12 §4 rule 3). */
             bool page = false;
             TRY(written_page(a, next.event.node, &page));
             if (page)
@@ -1150,7 +960,8 @@ static litryn_result initialize(litryn_content_assembly *a)
     TRY(litryn_vector_init(&a->bindings, bounded, sizeof(litryn_content_binding),
                            _Alignof(litryn_content_binding)));
     TRY(litryn_vector_init(&a->slots, bounded, sizeof(size_t), _Alignof(size_t)));
-    TRY(litryn_vector_init(&a->notes, bounded, sizeof(assembly_note), _Alignof(assembly_note)));
+    TRY(litryn_vector_init(&a->notes, bounded, sizeof(litryn_authored_handle),
+                           _Alignof(litryn_authored_handle)));
     TRY(litryn_vector_init(&a->footnotes, bounded, sizeof(assembly_note), _Alignof(assembly_note)));
     const litryn_authored_result *authored = a->request.document.authored;
     TRY(litryn_authored_result_root_content(authored, &a->root));
@@ -1171,10 +982,7 @@ static litryn_result initialize(litryn_content_assembly *a)
                                              &configuration));
     if (configuration.declaration_count != 0)
     {
-        /* One whose arguments' problems the graph left out reads as written without them, and
-         * the first configures when later ones were left out (LANGUAGE "Problems and their
-         * stand-ins"). */
-        if (!configuration.structurally_valid && !a->request.document.publishing)
+        if (!configuration.structurally_valid)
         {
             return refuse(a, LITRYN_ASSEMBLY_UNSUPPORTED, litryn_authored_result_root(authored));
         }

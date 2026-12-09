@@ -1,26 +1,25 @@
 -- A plain report: one paginated text. Replace this text and keep typing; pages are
 -- added as the text grows. Delete this comment whenever you like.
-\document(font-size: 11pt)
+\style(basic,font-size:11pt)
+\document(style:basic)
 
-\style(heading-1, for: \heading(level: 1), font-size: 20pt, leading: 24pt, space-after: 8pt,
-  composer: line)
-\style(heading-2, for: \heading(level: 2), font-size: 14pt, space-before: 10pt, leading: 18pt,
-  space-after: 4pt, composer: line)
+\style(heading-1, for: \heading(level: 1),font-size:20pt,font-weight:700,leading:24pt,space-after:8pt,keep-with-next:true,composer:line)
+\style(heading-2, for: \heading(level: 2),font-size:14pt,font-weight:700,space-before:10pt,leading:18pt,space-after:4pt,keep-with-next:true,composer:line)
 
 \paginate(report){
-\heading{Report title}
+\heading(level:1){Report title}
 
 State what this report concludes in a sentence or two, so a reader who stops here has the answer.
 
-\heading(level: 2){Background}
+\heading(level:2){Background}
 
 Describe what prompted the work and what was already known. A blank line starts a new paragraph.
 
-\heading(level: 2){Findings}
+\heading(level:2){Findings}
 
 Set out what you found, with the figures that bear on it. \emph{Emphasis} and \strong{strong} are ordinary commands.
 
-\heading(level: 2){Recommendation}
+\heading(level:2){Recommendation}
 
 Say what should happen next, and who should do it.
 }

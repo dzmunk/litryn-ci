@@ -1,15 +1,24 @@
-/* Marker expansion uses the real planner, incremental pipeline and cold oracle: the profile
- * projects every root child of the incremental result as of a cold lowering. */
+/* Marker expansion uses the real planner, incremental pipeline and cold oracle. */
 static bool blankline_view_oracle(const fixture *f)
 {
     litryn_authored_result *full = NULL;
-    size_t blocks;
+    litryn_editor_view *a = NULL;
+    litryn_editor_view *b = NULL;
     CHECK(litryn_authored_lower_full(litryn_allocator_system(), f->source, f->syntax,
                                      (litryn_source_id){SOURCE_ID}, &full) == LITRYN_OK);
-    const bool equal = test_profile_roots_equal(f->source, f->syntax, f->authored, f->syntax, full,
-                                                (litryn_source_id){SOURCE_ID}, &blocks);
+    litryn_editor_view_request request = {f->source,
+                                          f->syntax,
+                                          f->authored,
+                                          {SOURCE_ID},
+                                          litryn_source_revision(f->source),
+                                          litryn_source_length(f->source)};
+    CHECK(litryn_editor_view_create(litryn_allocator_system(), &request, &a) == LITRYN_OK);
+    request.result = full;
+    CHECK(litryn_editor_view_create(litryn_allocator_system(), &request, &b) == LITRYN_OK);
+    CHECK(editor_views_equal(a, b, f->authored, full, f->source, (litryn_source_id){SOURCE_ID}));
+    litryn_editor_view_destroy(a);
+    litryn_editor_view_destroy(b);
     litryn_authored_result_destroy(full);
-    CHECK(equal);
     return true;
 }
 
@@ -99,9 +108,8 @@ static bool blankline_plans(void)
             &f, LITRYN_AUTHORED_EDIT_BLANKLINE, marker, refusals[i].start, 0,
             LITRYN_AUTHORED_EDIT_BEFORE_NEXT, LITRYN_AUTHORED_EDIT_BEFORE_NEXT, " ", 1);
         CHECK(expect_unsupported(&request,
-                                 /* Empty parentheses make the first marker a syntax problem, its
-                                  * Content recovery content. */
-                                 i == 0 ? LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY
+                                 /* Empty options make the first marker invalid source. */
+                                 i == 0 ? LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE
                                         : LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY));
         CHECK(litryn_source_revision(f.source) == 1 &&
               source_is(f.source, refusals[i].source, strlen(refusals[i].source)));
@@ -182,31 +190,37 @@ static bool blankline_syntax(void)
             }
             CHECK(body_retained);
         }
-        /* The blocks an editor reads: each root child's, one for a child the profile does not
-         * take (a diagnosed marker). The caret stands only before a lone marker: the session's
-         * stop row for `\\blankline{}` (session_stop_rows.h). */
-        size_t blocks;
-        CHECK(test_profile_roots_equal(f.source, f.syntax, f.authored, f.syntax, f.authored,
-                                       (litryn_source_id){SOURCE_ID}, &blocks));
-        CHECK(blocks == cases[i].blocks);
-        litryn_authored_profile_projection *first = NULL;
-        size_t children;
-        CHECK(test_profile_root_child(f.source, f.syntax, f.authored, (litryn_source_id){SOURCE_ID},
-                                      0, &children, &first));
-        CHECK(first || (!cases[i].blocks && !cases[i].diagnosed && i));
-        if (i == 0 && first)
+        litryn_editor_view *view = NULL;
+        const litryn_editor_view_request request = {f.source,    f.syntax, f.authored,
+                                                    {SOURCE_ID}, 1,        strlen(cases[i].source)};
+        CHECK(litryn_editor_view_create(litryn_allocator_system(), &request, &view) == LITRYN_OK);
+        CHECK(litryn_editor_view_block_count(view) == cases[i].blocks);
+        if (i == 0)
         {
-            litryn_authored_profile_block block;
-            CHECK(litryn_authored_profile_projection_block_count(first) == 1 &&
-                  litryn_authored_profile_projection_block(first, 0, &block) == LITRYN_OK &&
-                  block.has_empty_insertion);
+            for (size_t position = 0; position <= 12; ++position)
+            {
+                litryn_editor_caret_location_disposition disposition;
+                litryn_editor_caret_location_reason reason;
+                litryn_editor_visual_target target = {.index = SIZE_MAX};
+                CHECK(litryn_editor_caret_locate_source(
+                          litryn_allocator_system(), view, f.source, (litryn_source_id){SOURCE_ID},
+                          1, 12,
+                          (litryn_authored_edit_caret){
+                              {SOURCE_ID}, 1, position, LITRYN_AUTHORED_EDIT_BEFORE_NEXT},
+                          &disposition, &reason, &target, NULL) == LITRYN_OK);
+                if (position == 0)
+                    CHECK(target.kind == LITRYN_EDITOR_VISUAL_EMPTY_BLOCK && target.index == 0);
+                else
+                    CHECK(target.index == SIZE_MAX);
+            }
         }
-        if (cases[i].diagnosed && first)
+        if (cases[i].diagnosed)
         {
-            CHECK(litryn_authored_profile_projection_disposition(first) !=
-                  LITRYN_AUTHORED_PROFILE_VALID);
+            litryn_editor_view_block block;
+            CHECK(litryn_editor_view_block_at(view, 0, &block) == LITRYN_OK);
+            CHECK(block.kind == LITRYN_EDITOR_VIEW_BLOCK_UNSUPPORTED && !block.has_empty_insertion);
         }
-        litryn_authored_profile_projection_destroy(first);
+        litryn_editor_view_destroy(view);
         destroy_fixture(&f);
     }
     return true;
@@ -230,14 +244,13 @@ static bool blankline_failures(void)
     CHECK(expect_unsupported(&wrong, LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION));
     wrong = request;
     wrong.replacement_length = 0;
-    /* Nothing to type at a marker: the structure planner refuses the empty selection. */
-    CHECK(expect_unsupported(&wrong, LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION));
+    CHECK(expect_unsupported(&wrong, LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET));
     failing_allocator baseline = {0};
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
     litryn_authored_edit_capability capability;
-    CHECK(test_text_plan_create(failing_allocator_make(&baseline), &request, &plan, &disposition,
-                                &capability, NULL) == LITRYN_OK &&
+    CHECK(litryn_authored_text_edit_plan_create(failing_allocator_make(&baseline), &request, &plan,
+                                                &disposition, &capability, NULL) == LITRYN_OK &&
           disposition == LITRYN_AUTHORED_EDIT_PREPARED);
     const size_t attempts = baseline.attempts;
     litryn_authored_text_edit_plan_destroy(plan);
@@ -248,15 +261,16 @@ static bool blankline_failures(void)
         plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
         disposition = LITRYN_AUTHORED_EDIT_NOOP;
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
-        CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
-                                    &capability, NULL) == LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(litryn_authored_text_edit_plan_create(failing_allocator_make(&state), &request, &plan,
+                                                    &disposition, &capability,
+                                                    NULL) == LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
               disposition == LITRYN_AUTHORED_EDIT_NOOP &&
               capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY && allocator_balanced(&state) &&
               litryn_source_revision(f.source) == 2);
         state.fail_on_attempt = 0;
-        CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
-                                    &capability, NULL) == LITRYN_OK);
+        CHECK(litryn_authored_text_edit_plan_create(failing_allocator_make(&state), &request, &plan,
+                                                    &disposition, &capability, NULL) == LITRYN_OK);
         litryn_authored_text_edit_plan_destroy(plan);
         CHECK(allocator_balanced(&state));
     }

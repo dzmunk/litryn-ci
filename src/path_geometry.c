@@ -53,7 +53,7 @@ static litryn_result kappa_of(litryn_layout_unit radius, litryn_layout_unit *out
     return litryn_layout_scale_ratio(radius, KAPPA, UINT64_C(1) << 32, out);
 }
 
-/* A rounded corner's handle (LANGUAGE §5): a quarter circle's 4/3 tan(pi / 8) = 4 (sqrt(2) - 1)
+/* A rounded corner's handle (LANGUAGE_12 §5): a quarter circle's 4/3 tan(pi / 8) = 4 (sqrt(2) - 1)
  * / 3 in Q0.62, so the radius times it is rounded once, to the nearest unit (ties to even). */
 #define CORNER_KAPPA UINT64_C(2546963858985337603)
 

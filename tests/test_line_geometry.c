@@ -875,7 +875,7 @@ static bool harfbuzz_metrics(void)
     CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &s.shaped) == LITRYN_OK &&
           s.shaped.result);
     CHECK(litryn_typesetting_get(s.shaped.result, &s.tv) == LITRYN_OK);
-    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL, &s.breaks) ==
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &s.breaks) ==
           LITRYN_OK);
     CHECK(litryn_linebreak_get(s.breaks.result, &s.bv) == LITRYN_OK);
     litryn_line_compose_request cq = {.linebreak = s.breaks.result,
@@ -953,7 +953,7 @@ static bool mixed_sizes(void)
     CHECK(litryn_typesetting_shape(litryn_allocator_system(), &tq, &s.shaped) == LITRYN_OK &&
           s.shaped.result);
     CHECK(litryn_typesetting_get(s.shaped.result, &s.tv) == LITRYN_OK);
-    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL, &s.breaks) ==
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &s.breaks) ==
           LITRYN_OK);
     CHECK(litryn_linebreak_get(s.breaks.result, &s.bv) == LITRYN_OK);
     litryn_line_compose_report c;
@@ -1064,5 +1064,5 @@ int main(void)
     }
 #endif
     printf("line geometry fingerprint=%016llx\n", (unsigned long long)suite);
-    return suite == UINT64_C(0x3e03d9890a1f6398) ? 0 : 1;
+    return suite == UINT64_C(0x3e92455677af9530) ? 0 : 1;
 }

@@ -3,8 +3,7 @@
 #include "native_inspection.h"
 
 /* Read-only native caret geometry. No source positions, font tokens or authority.
- * Text stops 2*cell and 2*cell+1 are its visual left/right edges (litryn_native_edit_has_stop
- * says which a cell has). A persistent
+ * Text stops 2*cell and 2*cell+1 are its visual left/right edges. A persistent
  * empty Paragraph has only stop 2*cell, at the origin native layout gave its line; its cell's
  * right is the column/body right, all of whose box takes clicks; its other slot is invalid. */
 typedef struct litryn_native_edit litryn_native_edit;
@@ -14,8 +13,7 @@ typedef enum litryn_native_edit_cell_kind
     LITRYN_NATIVE_EDIT_TEXT_CLUSTER,
     LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH,
     LITRYN_NATIVE_EDIT_VACANT_GAP,
-    /* Authored hard-break coverage only (a line feed, or a line or paragraph separator the text
-     * holds); no geometry or interaction authority. */
+    /* Authored hard-break coverage only; no geometry or interaction authority. */
     LITRYN_NATIVE_EDIT_SOURCE_BREAK,
     /* A composed empty hard line within a Text target; only its even stop exists. */
     LITRYN_NATIVE_EDIT_HARDLINE
@@ -29,18 +27,7 @@ typedef enum litryn_native_word_edge
     LITRYN_NATIVE_WORD_BOTH
 } litryn_native_word_edge;
 
-/* A text cell's sentence and paragraph edges (litryn_native_edit_cell.units): a sentence boundary
- * (UAX29, over its paragraph's text) at its logical start or end, and whether it starts or ends its
- * paragraph's text. Selection by sentence and paragraph reads them (litryn_native_edit_unit). */
-enum
-{
-    LITRYN_NATIVE_SENTENCE_BEFORE = 1,
-    LITRYN_NATIVE_SENTENCE_AFTER = 2,
-    LITRYN_NATIVE_PARAGRAPH_BEFORE = 4,
-    LITRYN_NATIVE_PARAGRAPH_AFTER = 8
-};
-
-/* How a turned cell stands (litryn_glyph_turn): its unturned point
+/* How a turned cell stands (STATUS "Text on a path", litryn_glyph_turn): its unturned point
  * (x, y) stands on the page at place + axes(x - anchor x, y - anchor y) (litryn_turn_point). A
  * turned cell keeps its unturned geometry, so ranges, adjacency and movement read it as an upright
  * cell's; points, caret ends and highlights go through its bend. */
@@ -58,7 +45,6 @@ typedef struct litryn_native_edit_cell
     litryn_u32 page, line, length;
     litryn_native_edit_cell_kind kind;
     litryn_native_word_edge logical_before_word, logical_after_word;
-    unsigned char units;  /* LITRYN_NATIVE_SENTENCE_* and LITRYN_NATIVE_PARAGRAPH_* bits. */
     bool rtl, suppressed; /* Suppressed source interval bridges ranges, has no stops/paint. */
     bool singleton_right; /* GAP only; never an RTL flag. */
     bool bent; /* A turned text cell: its bend is the descriptors' (or its chunk's) entry. */
@@ -66,43 +52,10 @@ typedef struct litryn_native_edit_cell
      * continues on, standing for the whole object (start and length its own cell's, on the line
      * where it ends, after it in target order): a range holding the object paints it and a point
      * on it lands before or after the object as on that cell (nowhere when that cell is not held);
-     * it takes no part in a range's cover or the logical order and has no word edges. Its one
-     * stop is the formula's start, on the continuation of the line it starts on (`opening`, its
-     * left edge); its own cell is then one-sided (`continued`): only its end stop, so a caret
-     * before the formula stands where the formula starts, never at the start of the line it
-     * ends on. */
+     * it has no stops of its own, takes no part in a range's cover or the logical order, and has
+     * no word edges. */
     bool continuation;
-    bool continued; /* Not a continuation: its start stop is its opening continuation's. */
-    bool opening;   /* A continuation: it holds its formula's start stop. */
-    /* A grapheme shaped as several clusters (a base's second mark shaped apart, a mark after a
-     * space) or lying in two texts or more (a combining mark opening a span after its base,
-     * EDITING "Unicode boundaries") is one caret unit: a cell per cluster and text, side by side in
-     * the cells' order on one line, each piece's start where the one before ends. No stop stands
-     * inside it: the piece before a junction has no logical-end stop (`joined_after`), the piece
-     * after it no logical-start stop (`joined_before`), and neither has a word edge there. A
-     * cluster across texts gives each text a cell, sharing the cluster, each with its part of the
-     * cluster's box (litryn_text_piece_box). */
-    bool joined_before, joined_after;
 } litryn_native_edit_cell;
-
-/* Whether a cell has its left (`right` false) or right stop. */
-static inline bool litryn_native_edit_has_stop(const litryn_native_edit_cell *c, bool right)
-{
-    if (c->suppressed)
-    {
-        return false;
-    }
-    if (c->continuation)
-    {
-        return c->opening && right == c->rtl;
-    }
-    if (c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER)
-    {
-        const bool end = right != c->rtl; /* Its logical end. */
-        return end ? !c->joined_after : !c->continued && !c->joined_before;
-    }
-    return right == c->singleton_right;
-}
 
 typedef struct litryn_native_edit_descriptors
 {
@@ -131,14 +84,12 @@ typedef struct litryn_native_edit_view
     const litryn_line_box *line_boxes; /* Exactly lines entries when framed. */
     size_t segment_count;
     size_t bent; /* Its turned cells (litryn_native_edit_cell.bent). */
-    /* Its blank-paragraph and hard-line cells, and its vacant gaps, counted as it is built. */
-    size_t blanks, gaps;
 } litryn_native_edit_view;
 
-/* A run of consecutive cells on one page, relative to that page (PUBLISHING
- * "Proportionate updates"): immutable once built, freed with its last reference. Target, line,
- * cluster, start and navigation group are relative to the segment's bases, in 32 bits, a
- * representation width the chunk refuses past. */
+/* A run of consecutive cells on one page, relative to that page (LIVE_PUBLISHING, native records
+ * by page): immutable once built, freed with its last reference. Target, line, cluster, start and
+ * navigation group are relative to the segment's bases, in 32 bits, a representation width the
+ * chunk refuses past. */
 typedef struct litryn_native_edit_chunk litryn_native_edit_chunk;
 
 typedef struct litryn_native_edit_chunk_cell
@@ -146,10 +97,9 @@ typedef struct litryn_native_edit_chunk_cell
     litryn_i64 left, top, right, bottom;
     litryn_u32 target, line, cluster, start, length,
         navigation_group; /* cluster UINT32_MAX: none. */
-    /* flags: rtl 1, suppressed 2, singleton_right 4, bent 8, continuation 16, continued 32,
-     * opening 64, joined_before 128, joined_after 256, then the cell's units from 512 up. */
-    litryn_u16 flags;
-    unsigned char kind, logical_before_word, logical_after_word;
+    /* flags: rtl 1, suppressed 2, singleton_right 4, bent 8, continuation 16. */
+    unsigned char kind, flags;
+    unsigned char logical_before_word, logical_after_word;
 } litryn_native_edit_chunk_cell;
 
 /* Where one chunk stands in an index: its page, the number of its first cell and its bases. */
@@ -189,12 +139,7 @@ litryn_native_edit_segment_cell(const litryn_native_edit_segment *s, size_t i)
         .suppressed = (c->flags & 2u) != 0,
         .singleton_right = (c->flags & 4u) != 0,
         .bent = (c->flags & 8u) != 0,
-        .continuation = (c->flags & 16u) != 0,
-        .continued = (c->flags & 32u) != 0,
-        .opening = (c->flags & 64u) != 0,
-        .joined_before = (c->flags & 128u) != 0,
-        .joined_after = (c->flags & 256u) != 0,
-        .units = (unsigned char)((c->flags >> 9) & 15u)};
+        .continuation = (c->flags & 16u) != 0};
 }
 
 typedef struct litryn_native_edit_limits
@@ -364,9 +309,11 @@ litryn_result litryn_native_edit_stop_ends(const litryn_native_edit *, litryn_in
 litryn_result litryn_native_edit_cell_corners(const litryn_native_edit *, size_t cell,
                                               litryn_i64 out[8]);
 /* Caller must first obtain TARGET from component inspection's complete region union.
- * target is that checked result. This query never infers authority from proximity. Among one
- * graph frame's lines, at a point in its local coordinates (another frame's cells neither answer
- * it nor make it ambiguous), or among all of them (SIZE_MAX). */
+ * target is that checked result. This query never infers authority from proximity. */
+litryn_result litryn_native_edit_point(const litryn_native_edit *, litryn_inspection_identity,
+                                       size_t target, size_t page, litryn_i64, litryn_i64,
+                                       litryn_native_edit_hit *);
+/* The same query among one graph frame's lines, at a point in its local coordinates. */
 litryn_result litryn_native_edit_frame_point(const litryn_native_edit *, litryn_inspection_identity,
                                              size_t target, size_t frame, size_t page, litryn_i64 x,
                                              litryn_i64 y, litryn_native_edit_hit *);
@@ -406,25 +353,15 @@ litryn_result litryn_native_edit_move(const litryn_native_edit *, litryn_inspect
  * already there). No allocation. */
 litryn_result litryn_native_edit_line_edge(const litryn_native_edit *, litryn_inspection_identity,
                                            size_t stop, bool end, litryn_native_edit_hit *);
-/* Test hook: the navigation index's bytes and records. */
 size_t litryn_native_edit_navigation_storage(const litryn_native_edit *);
 size_t litryn_native_edit_navigation_records(const litryn_native_edit *);
 
 /* The stop a deletion from STOP spans to: past the next cluster of its text, or the one before,
- * stepping over suppressed cells (a source break), and past a grapheme's every piece
- * (litryn_native_edit_cell.joined_before), into the text holding its far end. From a text
- * cluster's stop, and backward from
+ * stepping over suppressed cells (a source break). From a text cluster's stop, and backward from
  * an empty line's hard-line stop (never answering that stop itself); NONE elsewhere and at the
  * text's edge, where the planner decides. */
 litryn_result litryn_native_edit_adjacent(const litryn_native_edit *, litryn_inspection_identity,
                                           size_t stop, bool next, litryn_native_edit_hit *);
-
-/* The other representative of STOP's logical position: the stop there in the next target (or the
- * previous one) when that target's first (last) text cluster starts (ends) at it, as one
- * transparent boundary of two Text owners shows (EDITING "Inside fixed
- * formatting"). NONE otherwise. Whether the two targets share a paragraph is the caller's. */
-litryn_result litryn_native_edit_beside(const litryn_native_edit *, litryn_inspection_identity,
-                                        size_t stop, bool next, litryn_native_edit_hit *);
 
 typedef enum litryn_native_edit_word_direction
 {
@@ -438,39 +375,6 @@ typedef enum litryn_native_edit_word_direction
 litryn_result litryn_native_edit_word_move(const litryn_native_edit *, litryn_inspection_identity,
                                            size_t, litryn_native_edit_word_direction,
                                            litryn_native_edit_hit *);
-
-typedef enum litryn_native_edit_unit
-{
-    LITRYN_NATIVE_EDIT_UNIT_WORD,
-    LITRYN_NATIVE_EDIT_UNIT_SENTENCE,
-    LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH
-} litryn_native_edit_unit;
-
-/* The word, sentence or paragraph holding the text cell of STOP, as its logical start and end
- * stops (selection by double, Ctrl and triple click): a word is its target's run between word
- * edges (litryn_native_edit_cell.logical_before_word), so a word broken across lines or at a
- * discretionary hyphen is one, and a run of spaces between two words is one; a sentence or a
- * paragraph runs between its edges (units), across the targets of its paragraph (a `\strong` run
- * inside it). Both hits are CARET, or both NONE: at a stop of no text cell, or when an edge is not
- * held (its text was not classified). Generated text has no cells, so it is never part of one.
- * O(unit length + log n) visits, zero allocation. */
-litryn_result litryn_native_edit_unit_range(const litryn_native_edit *, litryn_inspection_identity,
-                                            size_t stop, litryn_native_edit_unit,
-                                            litryn_native_edit_hit *start,
-                                            litryn_native_edit_hit *end);
-/* Word's Ctrl+Down and Ctrl+Up by unit (selection extension included): forward, the start of the
- * unit after the one holding STOP's text; backward, the start of the unit holding it, or of the
- * one before when STOP is at that start already. NONE past the first or last unit held, or at a
- * stop of no text. O(unit lengths + log n) visits, zero allocation. */
-litryn_result litryn_native_edit_unit_step(const litryn_native_edit *, litryn_inspection_identity,
-                                           size_t stop, litryn_native_edit_unit, bool forward,
-                                           litryn_native_edit_hit *);
-/* The logical start (`end` false) or end stop of TARGET's text: its first or last text cell in
- * the logical order; NONE when it holds none (Ctrl+A takes a story's text from its first target
- * holding text to its last). O(cells of the target) visits. */
-litryn_result litryn_native_edit_target_edge(const litryn_native_edit *, litryn_inspection_identity,
-                                             size_t target, bool end, litryn_native_edit_hit *);
-/* Test hook: the word index's bytes and records. */
 size_t litryn_native_edit_word_storage(const litryn_native_edit *);
 size_t litryn_native_edit_word_records(const litryn_native_edit *);
 #endif

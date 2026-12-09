@@ -1,8 +1,0 @@
-.kit-scrub-number {
-    cursor: ew-resize;
-    user-select: none;
-    touch-action: none;
-}
-.kit-scrub-number:hover {
-    color: var(--c-fg);
-}

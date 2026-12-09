@@ -1,8 +1,8 @@
 #include "authored_reuse.h"
+#include "editor_view.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "test.h"
-#include "test_profile_check.h"
 #include "text_itemize.h"
 
 #include <stdint.h>
@@ -113,64 +113,46 @@ static bool logical(const litryn_text_itemization_view *v, const char *expected)
     return true;
 }
 
-/* The itemized text is the displayed text of every block of the profile's projection of each of
- * the root body's children in order (a \\block's paragraphs among them), read independently of
- * itemization; the itemized paragraphs are the blocks showing text. */
 static bool oracle(fixture *f, const litryn_text_itemization_view *v)
 {
-    litryn_authored_handle body;
-    litryn_authored_origin body_origin;
-    litryn_authored_node_info info;
-    CHECK(litryn_authored_profile_root_content(f->authored, &body, &body_origin) == LITRYN_OK);
-    CHECK(litryn_authored_result_node(f->authored, body, &info) == LITRYN_OK);
-    size_t used = 0, shown = 0;
-    for (size_t c = 0; c < info.child_count; ++c)
+    const litryn_editor_view_request request = {.source = f->source,
+                                                .syntax = f->syntax,
+                                                .result = f->authored,
+                                                .source_id = source_id,
+                                                .expected_revision =
+                                                    litryn_source_revision(f->source),
+                                                .expected_length = litryn_source_length(f->source)};
+    litryn_editor_view *view;
+    CHECK(litryn_editor_view_create(litryn_allocator_system(), &request, &view) == LITRYN_OK);
+    /* The view shows a root \\style declaration as its own block; itemization reads it as the
+     * document's style and lays out only the text. */
+    size_t styles = 0;
     {
-        litryn_authored_handle child;
-        CHECK(litryn_authored_result_child(f->authored, body, c, &child) == LITRYN_OK);
-        const litryn_authored_profile_request request = {
-            .source = f->source,
-            .syntax = f->syntax,
-            .result = f->authored,
-            .source_id = source_id,
-            .expected_revision = litryn_source_revision(f->source),
-            .expected_length = litryn_source_length(f->source),
-            .root = child};
-        litryn_authored_profile_projection *projection = NULL;
-        CHECK(litryn_authored_profile_project_content(litryn_allocator_system(),
-                                                      litryn_authored_handle_null(), &request,
-                                                      &projection) == LITRYN_OK);
-        for (size_t b = 0; b < litryn_authored_profile_projection_block_count(projection); ++b)
+        char text[4096] = {0};
+        const size_t length = litryn_source_length(f->source);
+        CHECK(litryn_source_copy(f->source, litryn_source_revision(f->source), 0,
+                                 length < sizeof(text) - 1 ? length : sizeof(text) - 1,
+                                 text) == LITRYN_OK);
+        for (const char *at = strstr(text, "\\style("); at; at = strstr(at + 1, "\\style("))
         {
-            litryn_authored_profile_block block;
-            CHECK(litryn_authored_profile_projection_block(projection, b, &block) == LITRYN_OK);
-            const size_t before = used;
-            for (size_t e = 0; e < block.event_count; ++e)
-            {
-                litryn_authored_profile_event event;
-                litryn_authored_text_fragment fragment;
-                CHECK(litryn_authored_profile_projection_event(projection, block.first_event + e,
-                                                               &event) == LITRYN_OK);
-                if (event.kind != LITRYN_AUTHORED_PROFILE_TEXT_FRAGMENT)
-                {
-                    continue;
-                }
-                CHECK(litryn_authored_profile_projection_fragment(projection, block.first_event + e,
-                                                                  &fragment) == LITRYN_OK);
-                unsigned char bytes[1024];
-                size_t length = 0;
-                CHECK(test_profile_fragment_text(f->source, &event, &fragment, bytes, sizeof(bytes),
-                                                 &length));
-                CHECK(used <= v->utf8_length && length <= v->utf8_length - used);
-                CHECK(length == 0 || memcmp(v->utf8 + used, bytes, length) == 0);
-                used += length;
-            }
-            shown += used != before;
+            ++styles;
         }
-        litryn_authored_profile_projection_destroy(projection);
     }
-    CHECK(shown == v->paragraph_count);
+    CHECK(litryn_editor_view_block_count(view) == v->paragraph_count + styles);
+    size_t used = 0;
+    for (size_t i = 0; i < litryn_editor_view_run_count(view); ++i)
+    {
+        unsigned char bytes[1024];
+        size_t length;
+        CHECK(litryn_editor_view_copy_run_text(view, i, f->source, source_id,
+                                               request.expected_revision, request.expected_length,
+                                               bytes, sizeof(bytes), &length, NULL) == LITRYN_OK);
+        CHECK(used <= v->utf8_length && length <= v->utf8_length - used);
+        CHECK(length == 0 || memcmp(v->utf8 + used, bytes, length) == 0);
+        used += length;
+    }
     CHECK(used == v->utf8_length);
+    litryn_editor_view_destroy(view);
     return true;
 }
 
@@ -305,23 +287,6 @@ static bool cases(void)
         const char *source, *text, *kinds;
         bool oracle;
     } table[] = {{"abc", "abc", "T", true},
-                 /* The former editor view's display rows (paragraph edges, whitespace, explicit
-                    and generated spaces), as the itemizer shows them. */
-                 {"Hello\\strong{   }", "Hello", "TS", true},
-                 {"\\emph{ \\strong{ Hello } }", "Hello", "STS", true},
-                 {"\xc2\xa0test\xc2\xa0", "\xc2\xa0test\xc2\xa0", "T", true},
-                 {"Hello\n\\space{}\nworld", "Hello   world", "TOEOT", true},
-                 {"Hello\\space{}\n    world", "Hello  world", "TEOT", true},
-                 {"Hello\n\xc2\xa0world", "Hello \xc2\xa0world", "TOT", true},
-                 {"a  \\!  b", "a ! b", "TOTOT", true},
-                 {"a \\space{} b", "a   b", "TOEOT", true},
-                 {"a  \\space{}  b", "a   b", "TOEOT", true},
-                 {"\\strong{\\emph{\\strong{a\t \tb}}}", "a b", "TOT", true},
-                 {"aa \\space{}zz", "aa  zz", "TOET", true},
-                 {"aa X\\space{}zz", "aa X zz", "TOTET", true},
-                 {"a\\space\n(word)", "a  (word)", "TEOT", true},
-                 {"aword\\space{}b", "aword b", "TET", true},
-                 {"a\\space(\n-- [keep]\n thin)word", "a\xe2\x80\x89word", "TTT", true},
                  {"some\n-- [note]\nthing", "some thing", "TOT", true},
                  {"\\strong{some--[[note]]thing}", "some--[[note]]thing", "T", true},
                  {"some\n -- [note]\n thing", "some thing", "TOT", true},
@@ -369,10 +334,8 @@ static bool cases(void)
                  {"f\\format{i}", "fi", "TT", true},
                  {"a\\format{}b", "ab", "TT", true},
                  {"a\\format{--b}", "a--b", "TT", true},
-                 {"Before.\n\n\\block{First.\n\nSecond.}\n\nAfter.", "Before.First.Second.After.",
+                 {"Before.\n\n\\format{First.\n\nSecond.}\n\nAfter.", "Before.First.Second.After.",
                   "TTSTT", true},
-                 {"\\format[[a\n\nb]]", "a b", "TOT", false},
-                 {"\\strong[[a\r\n\r\nb]]", "a b", "TOT", false},
                  {"a \\format{ b} c", "a b c", "TOTOT", true},
                  {"a\\format{b } c", "ab c", "TTOT", true},
                  {" \\format{ a } ", "a", "STS", false},
@@ -524,9 +487,6 @@ static bool invalid_utf8(void)
                                       {0xf4, 0x90, 0x80, 0x80},
                                       {'x', 'x', 'x', 0xc2},
                                       {0x80, 'x', 'x', 'x'}};
-    /* The malformed bytes each is refused at: from the byte its sequence starts at, through the
-     * byte that breaks it when that byte belongs to it, to the end for one cut short. */
-    const size_t at[][2] = {{0, 1}, {0, 3}, {0, 4}, {3, 1}, {0, 1}};
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
     {
         litryn_source *invalid;
@@ -536,8 +496,6 @@ static bool invalid_utf8(void)
         CHECK(litryn_text_itemize(test_allocator_make(&state), invalid, source_id, typography,
                                   &report) == LITRYN_OK);
         CHECK(report.outcome == LITRYN_TEXT_ITEMIZE_INVALID_UTF8 && report.result == NULL);
-        CHECK(report.has_malformed && report.malformed.start == at[i][0] &&
-              report.malformed.length == at[i][1]);
         CHECK(state.live_count == 0 && !state.metadata_error);
         litryn_source_destroy(invalid);
     }
@@ -556,15 +514,14 @@ static bool presentation_flow(void)
         size_t paragraphs, first_length;
     } cases[] = {
         {"Before\n\\%s{important words}\nafter.", "Before important words after.", 1, 29},
-        {"\\%s{First paragraph.}\n\n\\%s{Second paragraph.}", "First paragraph.Second paragraph.",
-         2, 16},
-        {"Before \\%s{A.}\n\n\\%s{B.} after.", "Before A.B. after.", 2, 9},
+        {"\\%s{First paragraph.\n\nSecond paragraph.}", "First paragraph.Second paragraph.", 2, 16},
+        {"Before \\%s{A.\n\nB.} after.", "Before A.B. after.", 2, 9},
         {"a \\%s{ b} c", "a b c", 1, 5},
         {"a\\%s{}b", "ab", 1, 2},
         {"a \\%s{} b", "a b", 1, 3},
         {"a\\%s{\n-- [note]\n}b", "a b", 1, 3},
         {"a\\%s{\n}b", "a b", 1, 3},
-        {"a\\%s{}\n\n\\%s{}b", "ab", 2, 1},
+        {"a\\%s{\n\n}b", "ab", 2, 1},
         {"a\\%s{\n-- note\n}b", "a b", 1, 3},
         {"a\\%s{-- b}", "a-- b", 1, 5},
         {"a\\%s{ b}", "a b", 1, 3},
@@ -572,11 +529,10 @@ static bool presentation_flow(void)
         {"\\%s{A}\\emph{B}", "AB", 1, 2},
         {"\\%s{A}\n\\emph{B}", "A B", 1, 3},
         {"\\%s{A}\n\n\\emph{B}", "AB", 2, 1},
-        {"\\%s{One \\format(italic: true){two.}}\n\n\\%s{\\format(italic: true){Three.} Four.} "
-         "Outside.",
+        {"\\%s{One \\format(italic: true){two.\n\nThree.} Four.} Outside.",
          "One two.Three. Four. Outside.", 2, 8},
-        {"a\\%s{}\n\n\\%s{b}\n\n\\%s{}c", "abc", 3, 1},
-        {"\\%s{ }\n\n\\%s{ }", "", 0, 0},
+        {"a\\%s{\n\nb\n\n}c", "abc", 3, 1},
+        {"\\%s{ \n\n }", "", 0, 0},
         {"e\\%s{́}", "é", 1, 3},
         {"א\\%s{ב} c", "אב c", 1, 6},
         {"a\\%s{b\\newline{}c}d", "ab\ncd", 1, 5},
@@ -588,25 +544,13 @@ static bool presentation_flow(void)
         for (unsigned ending = 0; ending < 3; ++ending)
             for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
             {
-                /* Each `%s` names the wrapper: a paragraph break closes it and opens it again
-                 * (LANGUAGE §12: an inline body holds no blank line). */
                 char pattern[256];
                 char source[512];
-                int length = 0;
-                for (const char *at = cases[c].pattern, *hole; *at; at = hole + 2)
-                {
-                    hole = strstr(at, "%s");
-                    CHECK(hole != NULL || length > 0);
-                    if (!hole)
-                    {
-                        length +=
-                            snprintf(pattern + length, sizeof(pattern) - (size_t)length, "%s", at);
-                        break;
-                    }
-                    length += snprintf(pattern + length, sizeof(pattern) - (size_t)length, "%.*s%s",
-                                       (int)(hole - at), at, names[name]);
-                    CHECK((size_t)length < sizeof(pattern));
-                }
+                const char *hole = strstr(cases[c].pattern, "%s");
+                CHECK(hole != NULL);
+                const int length =
+                    snprintf(pattern, sizeof(pattern), "%.*s%s%s", (int)(hole - cases[c].pattern),
+                             cases[c].pattern, names[name], hole + 2);
                 CHECK(length > 0 && (size_t)length < sizeof(pattern));
                 size_t used = 0;
                 for (size_t b = 0; b < (size_t)length; ++b)
@@ -647,9 +591,9 @@ static bool presentation_flow(void)
                         CHECK(litryn_typography_get_context(typography, item->context, &context) ==
                               LITRYN_OK);
                         const bool inside = item->logical_start >= 7 && item->logical_start < 11;
-                        CHECK((context.values->weight == LITRYN_TYPOGRAPHY_BOLD) ==
+                        CHECK((context.values.weight == LITRYN_TYPOGRAPHY_BOLD) ==
                               (inside && (name == 0 || name == 2)));
-                        CHECK((context.values->style == LITRYN_TYPOGRAPHY_ITALIC) ==
+                        CHECK((context.values.style == LITRYN_TYPOGRAPHY_ITALIC) ==
                               (inside && name == 1));
                     }
                 }
@@ -665,7 +609,7 @@ static bool presentation_flow(void)
 
 static bool block_style_paragraphs(void)
 {
-    const char source[] = "Before.\n\n\\block{First.\n\nSecond.}\n\nAfter.";
+    const char source[] = "Before.\n\n\\format{First.\n\nSecond.}\n\nAfter.";
     const size_t starts[] = {0, 7, 13, 20};
     const size_t lengths[] = {7, 6, 7, 6};
     for (unsigned mode = 0; mode < 3; ++mode)
@@ -725,7 +669,7 @@ static bool suppliers(void)
         litryn_typography_context context;
         CHECK(litryn_typography_get_context(typography, litryn_text_item_get(&v, 1).context,
                                             &context) == LITRYN_OK);
-        CHECK(context.values->weight ==
+        CHECK(context.values.weight ==
               (k % 2 == 0 ? LITRYN_TYPOGRAPHY_NORMAL_WEIGHT : LITRYN_TYPOGRAPHY_BOLD));
         litryn_text_itemization_destroy(report.result);
         litryn_typography_destroy(typography);
@@ -799,9 +743,9 @@ static bool lifetime_failures(void)
 static bool work(void)
 {
     const char *targets[] = {
-        "a \\strong{ b\\space{}c} \\newline{}d", "\\block{a \\strong{b}\n\n\\strong{b} z}",
-        ("\\block(font-weight: "
-         "700){a b\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb z}")};
+        "a \\strong{ b\\space{}c} \\newline{}d", "a \\strong{b\n\nb} z",
+        ("a \\format(font-weight: "
+         "700){b\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb} z")};
     const char *logical_text[] = {"a b c\nd", "a bb z", "a bbbbbbbbbbbbbbbb z"};
     const size_t paragraphs[] = {1, 2, 16};
     for (size_t shape = 0; shape < 3; ++shape)
@@ -991,10 +935,9 @@ static bool depth_and_partial(void)
     litryn_text_itemization_destroy(report.result);
     litryn_typography_destroy(typography);
     destroy(&f);
-    const char *partial[] = {
-        "left\\strong{middle}right", "left\\strong{middle}\n\n\\strong{next}right",
-        "left\\emph{middle}\n\n\\emph{next}right", "left\\format{middle}\n\n\\format{next}right",
-        "left\\format(font-weight: 700){middle}\n\n\\format(font-weight: 700){next}right"};
+    const char *partial[] = {"left\\strong{middle}right", "left\\strong{middle\n\nnext}right",
+                             "left\\emph{middle\n\nnext}right", "left\\format{middle\n\nnext}right",
+                             "left\\format(font-weight: 700){middle\n\nnext}right"};
     for (size_t i = 0; i < sizeof(partial) / sizeof(partial[0]); ++i)
     {
         CHECK(create(&f, partial[i], (unsigned)(i % 3)));
@@ -1017,11 +960,10 @@ static bool depth_and_partial(void)
 
 static bool document_defaults(void)
 {
-    const char *sources[] = {
-        "\\style(basic, font-size: 11pt)\n\\document(style: basic)\n\n"
-        "Before \\strong{A.}\n\n\\strong{B.} after.",
-        "Before \\strong{A.}\n\n\\strong{B.} after.\n\n\\style(basic, font-size: "
-        "11pt)\n\\document(style: basic)"};
+    const char *sources[] = {"\\style(basic, font-size: 11pt)\n\\document(style: basic)\n\nBefore "
+                             "\\strong{A.\n\nB.} after.",
+                             "Before \\strong{A.\n\nB.} after.\n\n\\style(basic, font-size: "
+                             "11pt)\n\\document(style: basic)"};
     for (unsigned mode = 0; mode < 3; ++mode)
         for (size_t position = 0; position < 2; ++position)
         {
@@ -1046,14 +988,14 @@ static bool document_defaults(void)
                       m.origin.start >= declaration_start + declaration_length);
                 litryn_typography_context c;
                 CHECK(litryn_typography_get_context(typography, m.context, &c) == LITRYN_OK);
-                CHECK(c.values->font_size.absolute.numerator == 11 &&
-                      c.values->font_size.absolute.denominator == 72);
+                CHECK(c.values.font_size.absolute.numerator == 11 &&
+                      c.values.font_size.absolute.denominator == 72);
                 CHECK(c.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].rank ==
                       LITRYN_TYPOGRAPHY_DOCUMENT_DEFAULT);
                 if (m.logical_length != 0)
                 {
                     const bool strong = m.logical_start >= 7 && m.logical_start < 11;
-                    CHECK((c.values->weight == LITRYN_TYPOGRAPHY_BOLD) == strong);
+                    CHECK((c.values.weight == LITRYN_TYPOGRAPHY_BOLD) == strong);
                 }
             }
             litryn_text_itemization_destroy(report.result);
@@ -1069,8 +1011,7 @@ static bool document_defaults(void)
                       LITRYN_OK &&
                   selected.outcome == LITRYN_TYPOGRAPHY_RESOLVED);
             CHECK(itemize(&f, selected.result, &report, &v));
-            /* The first paragraph alone, as Enter splits its wrapper. */
-            CHECK(v.paragraph_count == 1 && logical(&v, "Before A.") && coverage(&v));
+            CHECK(v.paragraph_count == 2 && logical(&v, "Before A.B. after.") && coverage(&v));
             litryn_text_itemization_destroy(report.result);
             litryn_typography_destroy(selected.result);
             request.path_length = 2;

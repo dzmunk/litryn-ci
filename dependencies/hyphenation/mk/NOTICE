@@ -1,9 +1,0 @@
-Hyphenation patterns for Macedonian (mk), version 0.1.
-Copyright (C) 2006 Vasil Taneski
-Authors: Vasil Taneski, Stojan Trajanovski.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-mk.tex is the original source, and upstream/hyph-mk.pat.txt its plain patterns, copied unchanged.
-Litryn's packs/mk.hyph is generated from hyph-mk.pat.txt by tools/compile_hyphenation.py.
-
-Licence: GPL-2.0-or-later; see LICENSE.

@@ -1,21 +1,12 @@
 'use strict';
-// Glyph paint on canvas (OUTPUT, Glyph runs). Each `<g data-glyphs>` run of the editor's
-// page paint becomes a layer in a foreignObject at the same place under the same parent, so
+// Glyph paint on canvas (TEXT_DISPLAY, Glyph runs). Each `<g data-glyphs>` run of the editor's
+// page paint becomes one canvas in a foreignObject at the same place under the same parent, so
 // scope transforms, clips, masks and opacity apply exactly as before and paint order is
-// unchanged; the page's other paint stays SVG. A layer is drawn only near the viewport and
-// released far from it, at the scale it is shown, so it is sharp at every zoom: one canvas while
-// that is small, and at a zoom where it is not, square tiles of it, only those near the viewport
-// drawn and the others released, so its memory is bounded by the viewport's size whatever the
-// zoom. When a run changes, only the band its changed glyphs covered or now cover is cleared and
-// drawn again. This is paint only: the reader, never these pixels, answers hit tests and edit
-// targets.
+// unchanged; the page's other paint stays SVG. A canvas is drawn only near the viewport and
+// released far from it. When a run changes, only the band its changed glyphs covered or now
+// cover is cleared and drawn again. This is paint only: the reader, never these pixels, answers
+// hit tests and edit targets.
 const litrynGlyphCss = 96;
-// A layer up to this many device pixels is one canvas; a larger one is drawn in tiles.
-const litrynGlyphWhole = 8 * 1024 * 1024;
-// A tile's side, device pixels.
-const litrynGlyphTileSide = 512;
-// Tiles are drawn within this share of the viewport's size around it, and kept within twice it.
-const litrynGlyphNear = 0.25;
 const litrynGlyphOutlines = new Map();
 // Outline d -> Path2D and the bounds of its points, which contain the outline: a curve lies
 // within the hull of its control points.
@@ -137,9 +128,35 @@ let litrynGlyphObserver = null;
 const litrynGlyphVisible = new WeakSet();
 const litrynGlyphPixels = (layer) =>
     litrynGlyphCss * litrynGlyphZoom * (window.devicePixelRatio || 1) * layer.scale;
-// Draw the glyphs whose ink meets `band` (page inches; null: all) into `context`, whose device
-// pixel (0, 0) is page point (ox, oy), at `scale` device pixels an inch.
-const litrynGlyphDraw = (layer, context, ox, oy, scale, band) => {
+// Draw the glyphs whose ink meets `band` (page inches; null: the whole layer) after clearing it.
+const litrynGlyphPaint = (layer, band) => {
+    const scale = litrynGlyphPixels(layer),
+        [bx, by, bw, bh] = layer.box;
+    const canvas = layer.canvas,
+        context = canvas.getContext('2d');
+    if (!band) {
+        const width = Math.max(1, Math.ceil(bw * scale)),
+            height = Math.max(1, Math.ceil(bh * scale));
+        if (canvas.width !== width || canvas.height !== height) {
+            canvas.width = width;
+            canvas.height = height;
+        }
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.clearRect(0, 0, width, height);
+    } else {
+        // Whole device pixels, one wider on each side: antialiasing reaches past the ink.
+        const x0 = Math.floor((band[0] - bx) * scale) - 1,
+            y0 = Math.floor((band[1] - by) * scale) - 1,
+            x1 = Math.ceil((band[2] - bx) * scale) + 1,
+            y1 = Math.ceil((band[3] - by) * scale) + 1;
+        context.setTransform(1, 0, 0, 1, 0, 0);
+        context.save();
+        context.beginPath();
+        context.rect(x0, y0, x1 - x0, y1 - y0);
+        context.clip();
+        context.clearRect(x0, y0, x1 - x0, y1 - y0);
+        band = [bx + x0 / scale, by + y0 / scale, bx + x1 / scale, by + y1 / scale];
+    }
     const hidden = layer.hidden;
     for (let i = 0; i < layer.paints.length; i++) {
         const g = layer.paints[i];
@@ -155,16 +172,16 @@ const litrynGlyphDraw = (layer, context, ox, oy, scale, band) => {
             scale * m[1],
             scale * m[2],
             scale * m[3],
-            scale * (m[4] - ox),
-            scale * (m[5] - oy),
+            scale * (m[4] - bx),
+            scale * (m[5] - by),
         );
         let path = null;
         if (g.gradient) {
-            // Gradient text (OUTPUT, Gradient text): its outline in page space filled with
+            // Gradient text (TEXT_DISPLAY, Gradient text): its outline in page space filled with
             // its frame's span of the gradient, whose geometry is page inches.
             path = new Path2D();
             path.addPath(g.outline.path, new DOMMatrix(m));
-            context.setTransform(scale, 0, 0, scale, -scale * ox, -scale * oy);
+            context.setTransform(scale, 0, 0, scale, -scale * bx, -scale * by);
             const q = g.gradient.geometry,
                 shade = g.gradient.radial
                     ? context.createRadialGradient(q[0], q[1], 0, q[0], q[1], q[2])
@@ -178,12 +195,12 @@ const litrynGlyphDraw = (layer, context, ox, oy, scale, band) => {
         }
         if (g.stroke) {
             // Over the fill, its outline in page space: the pen is page inches whatever the
-            // glyph's own scale or turn (OUTPUT, Text strokes).
+            // glyph's own scale or turn (TEXT_DISPLAY, Text strokes).
             if (!path) {
                 path = new Path2D();
                 path.addPath(g.outline.path, new DOMMatrix(m));
             }
-            context.setTransform(scale, 0, 0, scale, -scale * ox, -scale * oy);
+            context.setTransform(scale, 0, 0, scale, -scale * bx, -scale * by);
             context.strokeStyle = g.stroke.color;
             context.lineWidth = g.stroke.width;
             context.lineJoin = g.stroke.join;
@@ -191,193 +208,14 @@ const litrynGlyphDraw = (layer, context, ox, oy, scale, band) => {
             context.stroke(path);
         }
     }
-};
-// Clear and draw again the part of `canvas` (whose pixel (0, 0) is page point (ox, oy)) that
-// `band` meets, in whole device pixels one wider on each side (antialiasing reaches past the
-// ink); all of it when band is null.
-const litrynGlyphRedraw = (layer, canvas, ox, oy, scale, band) => {
-    const context = canvas.getContext('2d');
-    context.setTransform(1, 0, 0, 1, 0, 0);
-    if (!band) {
-        context.clearRect(0, 0, canvas.width, canvas.height);
-        litrynGlyphDraw(layer, context, ox, oy, scale, null);
-        return;
-    }
-    const x0 = Math.max(0, Math.floor((band[0] - ox) * scale) - 1),
-        y0 = Math.max(0, Math.floor((band[1] - oy) * scale) - 1),
-        x1 = Math.min(canvas.width, Math.ceil((band[2] - ox) * scale) + 1),
-        y1 = Math.min(canvas.height, Math.ceil((band[3] - oy) * scale) + 1);
-    if (x1 <= x0 || y1 <= y0) return;
-    context.save();
-    context.beginPath();
-    context.rect(x0, y0, x1 - x0, y1 - y0);
-    context.clip();
-    context.clearRect(x0, y0, x1 - x0, y1 - y0);
-    litrynGlyphDraw(layer, context, ox, oy, scale, [
-        ox + x0 / scale,
-        oy + y0 / scale,
-        ox + x1 / scale,
-        oy + y1 / scale,
-    ]);
-    context.restore();
-};
-// The tiles of a layer near the viewport at `margin` (a share of its size): [i0, j0, i1, j1),
-// empty when the layer is not shown. The viewport is taken into the layer's own CSS pixels
-// through its foreignObject's screen matrix, which holds any scope's turn.
-const litrynGlyphNearTiles = (layer, scale, margin) => {
-    const m = layer.object.getScreenCTM && layer.object.getScreenCTM();
-    const none = [0, 0, 0, 0];
-    if (!m) return none;
-    let inverse;
-    try {
-        inverse = m.inverse();
-    } catch {
-        return none;
-    }
-    const w = window.innerWidth,
-        h = window.innerHeight,
-        mx = w * margin,
-        my = h * margin;
-    let x0 = Infinity,
-        y0 = Infinity,
-        x1 = -Infinity,
-        y1 = -Infinity;
-    for (const [cx, cy] of [
-        [-mx, -my],
-        [w + mx, -my],
-        [-mx, h + my],
-        [w + mx, h + my],
-    ]) {
-        const x = inverse.a * cx + inverse.c * cy + inverse.e,
-            y = inverse.b * cx + inverse.d * cy + inverse.f;
-        if (x < x0) x0 = x;
-        if (x > x1) x1 = x;
-        if (y < y0) y0 = y;
-        if (y > y1) y1 = y;
-    }
-    // CSS pixels of the layer to its device pixels at the scale it is drawn.
-    const k = scale / litrynGlyphCss,
-        side = litrynGlyphTileSide,
-        columns = Math.ceil(Math.ceil(layer.box[2] * scale) / side),
-        rows = Math.ceil(Math.ceil(layer.box[3] * scale) / side);
-    const i0 = Math.max(0, Math.floor((x0 * k) / side)),
-        j0 = Math.max(0, Math.floor((y0 * k) / side)),
-        i1 = Math.min(columns, Math.ceil((x1 * k) / side)),
-        j1 = Math.min(rows, Math.ceil((y1 * k) / side));
-    return i1 > i0 && j1 > j0 ? [i0, j0, i1, j1] : none;
-};
-const litrynGlyphDropTile = (layer, key) => {
-    const tile = layer.tiles.get(key);
-    tile.width = tile.height = 0;
-    tile.remove();
-    layer.tiles.delete(key);
-};
-// A tiled layer's tiles follow the viewport: those within the near margin are drawn, those past
-// twice it released. Each is placed in the layer's CSS pixels at its device pixels' place.
-const litrynGlyphFollow = (layer) => {
-    const scale = layer.drawn,
-        side = litrynGlyphTileSide,
-        [bx, by, bw, bh] = layer.box;
-    const keep = litrynGlyphNearTiles(layer, scale, 2 * litrynGlyphNear);
-    for (const [key, tile] of layer.tiles) {
-        const i = tile.litrynColumn,
-            j = tile.litrynRow;
-        if (i < keep[0] || i >= keep[2] || j < keep[1] || j >= keep[3])
-            litrynGlyphDropTile(layer, key);
-    }
-    const want = litrynGlyphNearTiles(layer, scale, litrynGlyphNear);
-    const width = Math.ceil(bw * scale),
-        height = Math.ceil(bh * scale);
-    for (let j = want[1]; j < want[3]; j++)
-        for (let i = want[0]; i < want[2]; i++) {
-            const key = i + ',' + j;
-            if (layer.tiles.has(key)) continue;
-            const tile = document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas');
-            tile.litrynColumn = i;
-            tile.litrynRow = j;
-            tile.width = Math.min(side, width - i * side);
-            tile.height = Math.min(side, height - j * side);
-            const css = litrynGlyphCss / scale;
-            tile.style.cssText =
-                'position:absolute;display:block;left:' +
-                i * side * css +
-                'px;top:' +
-                j * side * css +
-                'px;width:' +
-                tile.width * css +
-                'px;height:' +
-                tile.height * css +
-                'px';
-            layer.host.append(tile);
-            layer.tiles.set(key, tile);
-            litrynGlyphRedraw(layer, tile, bx + (i * side) / scale, by + (j * side) / scale, scale);
-        }
-};
-// Draw the glyphs whose ink meets `band` (page inches; null: the whole layer, again from
-// nothing) at the scale the layer is shown.
-const litrynGlyphPaint = (layer, band) => {
-    const scale = litrynGlyphPixels(layer),
-        [bx, by, bw, bh] = layer.box;
-    const canvas = layer.canvas;
-    if (!band) {
-        const width = Math.max(1, Math.ceil(bw * scale)),
-            height = Math.max(1, Math.ceil(bh * scale));
-        for (const key of [...layer.tiles.keys()]) litrynGlyphDropTile(layer, key);
-        layer.drawn = scale;
-        if (width * height > litrynGlyphWhole) {
-            canvas.width = canvas.height = 0;
-            canvas.hidden = true;
-            layer.tiled = true;
-            litrynGlyphFollow(layer);
-            return;
-        }
-        layer.tiled = false;
-        canvas.hidden = false;
-        if (canvas.width !== width || canvas.height !== height) {
-            canvas.width = width;
-            canvas.height = height;
-        }
-        litrynGlyphRedraw(layer, canvas, bx, by, scale, null);
-        return;
-    }
-    if (!layer.tiled) {
-        litrynGlyphRedraw(layer, canvas, bx, by, scale, band);
-        return;
-    }
-    const side = litrynGlyphTileSide;
-    for (const tile of layer.tiles.values()) {
-        const ox = bx + (tile.litrynColumn * side) / scale,
-            oy = by + (tile.litrynRow * side) / scale;
-        if (
-            band[2] >= ox &&
-            band[0] <= ox + tile.width / scale &&
-            band[3] >= oy &&
-            band[1] <= oy + tile.height / scale
-        )
-            litrynGlyphRedraw(layer, tile, ox, oy, scale, band);
-    }
+    if (band) context.restore();
+    layer.drawn = scale;
 };
 const litrynGlyphRelease = (layer) => {
     if (!layer.drawn) return;
     layer.canvas.width = layer.canvas.height = 0;
-    for (const key of [...layer.tiles.keys()]) litrynGlyphDropTile(layer, key);
     layer.drawn = 0;
-    layer.tiled = false;
 };
-// A tiled layer's tiles follow the viewport as it scrolls or resizes, once a frame.
-let litrynGlyphFollowing = 0;
-const litrynGlyphScrolled = () => {
-    if (litrynGlyphFollowing) return;
-    litrynGlyphFollowing = requestAnimationFrame(() => {
-        litrynGlyphFollowing = 0;
-        for (const layer of litrynGlyphLayers)
-            if (layer.drawn && layer.tiled) litrynGlyphFollow(layer);
-    });
-};
-window.addEventListener('scroll', litrynGlyphScrolled, { capture: true, passive: true });
-window.addEventListener('resize', litrynGlyphScrolled);
-// The editor scaled the pages without a scroll (a pinch): the tiles near the viewport change.
-window.addEventListener('litryn-view', litrynGlyphScrolled);
 const litrynGlyphSection = (layer) => layer.object.closest('section[data-page]');
 const litrynGlyphObserve = (layer) => {
     if (!('IntersectionObserver' in window)) return litrynGlyphPaint(layer, null);
@@ -418,8 +256,8 @@ const litrynGlyphPlace = (layer, ink) => {
     );
     object.setAttribute('width', String(width * litrynGlyphCss));
     object.setAttribute('height', String(height * litrynGlyphCss));
-    layer.host.style.width = layer.canvas.style.width = width * litrynGlyphCss + 'px';
-    layer.host.style.height = layer.canvas.style.height = height * litrynGlyphCss + 'px';
+    layer.canvas.style.width = width * litrynGlyphCss + 'px';
+    layer.canvas.style.height = height * litrynGlyphCss + 'px';
 };
 const litrynGlyphBounds = (paints) => paints.reduce((box, g) => litrynGlyphUnion(box, g.ink), null);
 // Replace each `g[data-glyphs]` placeholder under `svg` with a layer for its run, in order.
@@ -435,23 +273,16 @@ window.litrynGlyphCanvas = (svg, runs, outlineOf) => {
         const object = document.createElementNS('http://www.w3.org/2000/svg', 'foreignObject');
         object.setAttribute('data-glyphs', '');
         object.setAttribute('pointer-events', 'none');
-        // The layer's canvas, or its tiles, placed within a host of the layer's size.
-        const host = document.createElementNS('http://www.w3.org/1999/xhtml', 'div');
-        host.style.position = 'relative';
         const canvas = document.createElementNS('http://www.w3.org/1999/xhtml', 'canvas');
         canvas.style.display = 'block';
         canvas.width = canvas.height = 0;
-        host.append(canvas);
-        object.append(host);
+        object.append(canvas);
         placeholder.replaceWith(object);
         const paints = litrynGlyphPaints(runs[k], outlineOf);
         const { scale, transformed } = litrynGlyphScope(object);
         const layer = {
             object,
-            host,
             canvas,
-            tiles: new Map(),
-            tiled: false,
             paints,
             first,
             scale,
@@ -475,7 +306,7 @@ const litrynGlyphSame = (a, b) => {
     const x = a.fields,
         y = b.fields;
     for (let i = 1; i < 15; i++) if (i !== 11 && i !== 12 && x[i] !== y[i]) return false;
-    // A turned glyph paints its axes too: a skew's and a rainbow's
+    // A turned glyph paints its axes too (STATUS "Text on a path"): a skew's and a rainbow's
     // glyphs stand at the same origins; a stroked glyph its stroke.
     return (
         (a.record?.turn ?? '0,0,0,0') === (b.record?.turn ?? '0,0,0,0') &&
@@ -539,17 +370,6 @@ window.litrynGlyphRetire = (layers) => {
         litrynGlyphLayers.delete(layer);
     }
 };
-// Every layer shown over a rectangle (client coordinates, as the caret's) is drawn as it stands:
-// the glyphs of the line there are on the page. A layer far from the viewport is drawn only when
-// it comes near, and one drawn is redrawn with its changed runs in the task that installs them.
-window.litrynGlyphDrawnAt = (layers, at) =>
-    (layers || []).every((layer) => {
-        if (layer.drawn > 0) return true;
-        const box = layer.object.getBoundingClientRect();
-        return (
-            box.bottom < at.top || box.top > at.bottom || box.right < at.left || box.left > at.right
-        );
-    });
 // A section's glyphs are near the viewport: the page that replaces it draws at once.
 window.litrynGlyphShown = (section) => !!section && litrynGlyphVisible.has(section);
 // Zoom or device pixels changed: drawn layers draw again at the scale they are shown.

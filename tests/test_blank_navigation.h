@@ -247,11 +247,10 @@ static int blank_navigation(const char *packet_path, const char *moves_path)
                                                     .page_boxes = d.page_boxes};
         litryn_native_inspection *owner = NULL;
         litryn_vector packet = {0};
-        CHECK(
-            litryn_native_inspection_create(
-                test_allocator_make(&a), &inspection,
-                (litryn_inspection_limits){1000, 1000000, 10, 100000, 1000, 1000, false, false, 0},
-                &owner) == LITRYN_OK);
+        CHECK(litryn_native_inspection_create(
+                  test_allocator_make(&a), &inspection,
+                  (litryn_inspection_limits){1000, 1000000, 10, 100000, 1000, 1000, false, false},
+                  &owner) == LITRYN_OK);
         CHECK(litryn_native_inspection_encode(test_allocator_make(&a), owner, v, 1000000,
                                               &packet) == LITRYN_OK);
         FILE *file = fopen(packet_path, "wb");

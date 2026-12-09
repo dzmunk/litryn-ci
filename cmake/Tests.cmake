@@ -12,21 +12,10 @@ if(LITRYN_BUILD_TESTS)
         # The placed-PDF reader's inflater against the zlib this provider pins.
         add_executable(litryn_pdf_inflate_tests tests/test_pdf_inflate.c tests/test_allocator.c)
         target_include_directories(litryn_pdf_inflate_tests PRIVATE src)
-        target_link_libraries(litryn_pdf_inflate_tests PRIVATE litryn::core litryn_zlib_deflate_oracle)
+        target_link_libraries(litryn_pdf_inflate_tests PRIVATE litryn::core litryn_zlib_dependency)
         litryn_configure_target(litryn_pdf_inflate_tests)
         add_test(NAME litryn.pdf_inflate COMMAND litryn_pdf_inflate_tests)
         set_tests_properties(litryn.pdf_inflate PROPERTIES LABELS "raster;provider;publishing" TIMEOUT 120)
-        # The in-tree compressor's streams inflated by this zlib too, a fuzz lane of random
-        # inputs and splits, and `bench FILE...` timing it against zlib's level 6.
-        add_executable(litryn_deflate_zlib_tests tests/test_deflate.c tests/test_allocator.c)
-        target_include_directories(litryn_deflate_zlib_tests PRIVATE src)
-        target_compile_definitions(litryn_deflate_zlib_tests PRIVATE LITRYN_TEST_ZLIB=1)
-        target_link_libraries(litryn_deflate_zlib_tests PRIVATE litryn::core litryn_zlib_deflate_oracle)
-        litryn_configure_target(litryn_deflate_zlib_tests)
-        add_test(NAME litryn.deflate_zlib COMMAND litryn_deflate_zlib_tests)
-        set_tests_properties(litryn.deflate_zlib PROPERTIES LABELS "raster;provider;publishing" TIMEOUT 300)
-        add_test(NAME litryn.deflate_fuzz COMMAND litryn_deflate_zlib_tests fuzz)
-        set_tests_properties(litryn.deflate_fuzz PROPERTIES LABELS "fuzz;raster;publishing" TIMEOUT 900)
     endif()
     add_executable(litryn_lua_boundary_tests tests/test_lua_boundary.c tests/test_syntax_check.c)
     target_include_directories(litryn_lua_boundary_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -69,31 +58,21 @@ if(LITRYN_BUILD_TESTS)
         add_executable(litryn_document_evaluate_tests tests/test_document_evaluate.c tests/test_allocator.c)
         target_include_directories(litryn_document_evaluate_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(litryn_document_evaluate_tests PRIVATE litryn::luajit)
-        # Line-break opportunities in evaluated text: a note's mark beside \nobreak.
-        if(LITRYN_BUILD_LINEBREAK)
-            target_link_libraries(litryn_document_evaluate_tests PRIVATE litryn::linebreak)
-            target_compile_definitions(litryn_document_evaluate_tests PRIVATE LITRYN_TEST_LINEBREAK=1)
-        endif()
         litryn_configure_target(litryn_document_evaluate_tests)
         add_test(NAME litryn.document_evaluate COMMAND litryn_document_evaluate_tests)
         set_tests_properties(litryn.document_evaluate PROPERTIES LABELS "luajit;runtime;witness" TIMEOUT 60)
         add_test(NAME litryn.document_error_retry COMMAND litryn_document_evaluate_tests --error-retry)
         set_tests_properties(litryn.document_error_retry PROPERTIES LABELS "luajit;runtime;witness" TIMEOUT 60)
-        # The hosts' evaluation policy (cli/preview_policy.c), whose baseline the default proof reads.
-        add_executable(litryn_value_matrix_tests tests/test_value_matrix.c tests/test_allocator.c
-                       cli/preview_policy.c)
-        target_include_directories(litryn_value_matrix_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
-                                   "${CMAKE_CURRENT_SOURCE_DIR}/cli")
+        add_executable(litryn_value_matrix_tests tests/test_value_matrix.c tests/test_allocator.c)
+        target_include_directories(litryn_value_matrix_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(litryn_value_matrix_tests PRIVATE litryn::luajit)
         litryn_configure_target(litryn_value_matrix_tests)
         if(EMSCRIPTEN)
-            # The documents it compares with have to be readable where the test runs.
+            # The contract it compares with has to be readable where the test runs.
             target_link_options(litryn_value_matrix_tests PRIVATE
-                "--embed-file=${CMAKE_CURRENT_SOURCE_DIR}/docs/VALUE_MATRIX.md@${CMAKE_CURRENT_SOURCE_DIR}/docs/VALUE_MATRIX.md"
-                "--embed-file=${CMAKE_CURRENT_SOURCE_DIR}/docs/LANGUAGE.md@${CMAKE_CURRENT_SOURCE_DIR}/docs/LANGUAGE.md")
+                "--embed-file=${CMAKE_CURRENT_SOURCE_DIR}/docs/VALUE_MATRIX.md@${CMAKE_CURRENT_SOURCE_DIR}/docs/VALUE_MATRIX.md")
         endif()
-        add_test(NAME litryn.value_matrix COMMAND litryn_value_matrix_tests "${CMAKE_CURRENT_SOURCE_DIR}/docs/VALUE_MATRIX.md"
-            "${CMAKE_CURRENT_SOURCE_DIR}/docs/LANGUAGE.md")
+        add_test(NAME litryn.value_matrix COMMAND litryn_value_matrix_tests "${CMAKE_CURRENT_SOURCE_DIR}/docs/VALUE_MATRIX.md")
         set_tests_properties(litryn.value_matrix PROPERTIES LABELS "luajit;runtime;witness" TIMEOUT 120)
         add_executable(litryn_commands_tests tests/test_commands.c tests/test_allocator.c)
         target_include_directories(litryn_commands_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -203,13 +182,6 @@ if(LITRYN_BUILD_TESTS)
         "static const pdf_fixture pdf_fixtures[] = {\n${litryn_pdf_table}};\n#endif\n")
     file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/pdf-fixtures/pdf_fixtures.h"
         CONTENT "${litryn_pdf_header}" @ONLY)
-    # The in-tree compressor (deflate.h) against core's inflater, on every platform.
-    add_executable(litryn_deflate_tests tests/test_deflate.c tests/test_allocator.c)
-    target_include_directories(litryn_deflate_tests PRIVATE src)
-    target_link_libraries(litryn_deflate_tests PRIVATE litryn::core)
-    litryn_configure_target(litryn_deflate_tests)
-    add_test(NAME litryn.deflate COMMAND litryn_deflate_tests)
-    set_tests_properties(litryn.deflate PROPERTIES LABELS "core;publishing" TIMEOUT 300)
     add_executable(litryn_pdf_tests tests/test_pdf.c tests/test_allocator.c)
     target_include_directories(litryn_pdf_tests PRIVATE src
         "${CMAKE_CURRENT_BINARY_DIR}/pdf-fixtures")
@@ -218,7 +190,7 @@ if(LITRYN_BUILD_TESTS)
     add_test(NAME litryn.pdf COMMAND litryn_pdf_tests)
     set_tests_properties(litryn.pdf PROPERTIES LABELS "core;publishing" TIMEOUT 300)
     # The placed-SVG fixtures (tests/svg/README.md), embedded the same way.
-    set(litryn_svg_fixtures shapes gradients clip aspect inkscape figma text positioned text-path)
+    set(litryn_svg_fixtures shapes gradients clip aspect inkscape figma)
     set(litryn_svg_header "#ifndef LITRYN_SVG_FIXTURES_H\n#define LITRYN_SVG_FIXTURES_H\n")
     string(APPEND litryn_svg_header "#include <stddef.h>\n")
     string(APPEND litryn_svg_header "typedef struct svg_fixture\n{\n    const char *name;\n")
@@ -290,11 +262,6 @@ if(LITRYN_BUILD_TESTS)
     add_executable(litryn_effect_raster_tests tests/test_effect_raster.c tests/test_allocator.c)
     target_include_directories(litryn_effect_raster_tests PRIVATE src)
     target_link_libraries(litryn_effect_raster_tests PRIVATE litryn::core m)
-    if(TARGET litryn_zlib_dependency)
-        # Its PNGs' streams inflated by the pinned zlib too, beside core's inflater.
-        target_compile_definitions(litryn_effect_raster_tests PRIVATE LITRYN_TEST_ZLIB=1)
-        target_link_libraries(litryn_effect_raster_tests PRIVATE litryn_zlib_dependency)
-    endif()
     litryn_configure_target(litryn_effect_raster_tests)
     add_test(NAME litryn.effect_raster COMMAND litryn_effect_raster_tests)
     set_tests_properties(litryn.effect_raster PROPERTIES LABELS "core;publishing" TIMEOUT 300)
@@ -312,14 +279,11 @@ if(LITRYN_BUILD_TESTS)
     litryn_configure_target(litryn_unicode_word_tests)
     if(EMSCRIPTEN)
         target_link_options(litryn_unicode_word_tests PRIVATE "-sENVIRONMENT=node" "-sEXIT_RUNTIME=1"
-            "--embed-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/unicode/data/WordBreakTest.txt@/WordBreakTest.txt"
-            "--embed-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/unicode/data/SentenceBreakTest.txt@/SentenceBreakTest.txt")
-        add_test(NAME litryn.unicode_word COMMAND litryn_unicode_word_tests "/WordBreakTest.txt"
-            "/SentenceBreakTest.txt")
+            "--embed-file=${CMAKE_CURRENT_SOURCE_DIR}/tests/unicode/data/WordBreakTest.txt@/WordBreakTest.txt")
+        add_test(NAME litryn.unicode_word COMMAND litryn_unicode_word_tests "/WordBreakTest.txt")
     else()
         add_test(NAME litryn.unicode_word COMMAND litryn_unicode_word_tests
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/unicode/data/WordBreakTest.txt"
-            "${CMAKE_CURRENT_SOURCE_DIR}/tests/unicode/data/SentenceBreakTest.txt")
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/unicode/data/WordBreakTest.txt")
     endif()
     set_tests_properties(litryn.unicode_word PROPERTIES LABELS "core;unicode")
 
@@ -336,16 +300,6 @@ if(LITRYN_BUILD_TESTS)
         set_tests_properties(litryn.typesetting PROPERTIES LABELS "typesetting;unicode;witness")
         if(LITRYN_BUILD_LUAJIT)
             set_property(TEST litryn.typesetting APPEND PROPERTY LABELS "runtime")
-        endif()
-        add_executable(litryn_optical_kerning_tests tests/test_optical_kerning.c tests/test_allocator.c)
-        target_include_directories(litryn_optical_kerning_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        target_link_libraries(litryn_optical_kerning_tests PRIVATE litryn::typesetting)
-        litryn_configure_target(litryn_optical_kerning_tests)
-        add_test(NAME litryn.optical_kerning COMMAND litryn_optical_kerning_tests)
-        set_tests_properties(litryn.optical_kerning PROPERTIES LABELS "typesetting")
-        if(EMSCRIPTEN)
-            target_link_options(litryn_optical_kerning_tests PRIVATE "-sENVIRONMENT=node" "-sEXIT_RUNTIME=1"
-                "-sALLOW_MEMORY_GROWTH=1" "-sSTACK_SIZE=2097152")
         endif()
         add_executable(litryn_bidi_conformance tests/unicode/bidi_conformance.c)
         target_include_directories(litryn_bidi_conformance PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/tests")
@@ -371,11 +325,8 @@ if(LITRYN_BUILD_TESTS)
         endif()
     endif()
     if(LITRYN_BUILD_LINEBREAK)
-        # The release's word lists, compiled in (cmake/HyphenationPacks.cmake).
-        add_executable(litryn_linebreak_tests tests/test_linebreak.c tests/test_allocator.c
-            "${litryn_test_packs_words}")
-        target_include_directories(litryn_linebreak_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src"
-            "${CMAKE_CURRENT_BINARY_DIR}/generated/words")
+        add_executable(litryn_linebreak_tests tests/test_linebreak.c tests/test_allocator.c)
+        target_include_directories(litryn_linebreak_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
         target_link_libraries(litryn_linebreak_tests PRIVATE litryn::linebreak)
         litryn_configure_target(litryn_linebreak_tests)
         add_test(NAME litryn.linebreak COMMAND litryn_linebreak_tests)
@@ -539,7 +490,6 @@ if(LITRYN_BUILD_TESTS)
         if(LITRYN_BUILD_HYPHENATION_LIANG)
             target_link_libraries(litryn_paragraph_optimizer_tests PRIVATE litryn::hyphenation_liang)
             target_compile_definitions(litryn_paragraph_optimizer_tests PRIVATE LITRYN_TEST_LIANG=1)
-            litryn_test_hyphenation_packs(litryn_paragraph_optimizer_tests)
         endif()
         if(LITRYN_BUILD_LINE_GEOMETRY)
             target_compile_definitions(litryn_paragraph_optimizer_tests PRIVATE LITRYN_TEST_LINE_GEOMETRY)
@@ -597,42 +547,12 @@ if(LITRYN_BUILD_TESTS)
         set_tests_properties(litryn.paragraph_optimizer_fitting PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
         add_test(NAME litryn.paragraph_optimizer_quality COMMAND litryn_paragraph_optimizer_tests --quality)
         set_tests_properties(litryn.paragraph_optimizer_quality PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
-        # The corpus and oracle modes in shards, so each fits a sanitized Debug run; each check
-        # proves its shards take every unit once.
-        set(LITRYN_CAPACITY_SHARDS 10)
-        foreach(shard RANGE 1 ${LITRYN_CAPACITY_SHARDS})
-            add_test(NAME litryn.paragraph_optimizer_capacity.${shard}
-                COMMAND litryn_paragraph_optimizer_tests --capacity ${shard}/${LITRYN_CAPACITY_SHARDS})
-            set_tests_properties(litryn.paragraph_optimizer_capacity.${shard} PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
-        endforeach()
-        add_test(NAME litryn.paragraph_optimizer_capacity.shards
-            COMMAND litryn_paragraph_optimizer_tests --capacity-shards ${LITRYN_CAPACITY_SHARDS})
-        set_tests_properties(litryn.paragraph_optimizer_capacity.shards PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
-        add_test(NAME litryn.paragraph_optimizer_exchange COMMAND litryn_paragraph_optimizer_tests --capacity-exchange)
-        set_tests_properties(litryn.paragraph_optimizer_exchange PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
-        set(LITRYN_RETIREMENT_ORACLE_SHARDS 7)
-        foreach(shard RANGE 1 ${LITRYN_RETIREMENT_ORACLE_SHARDS})
-            add_test(NAME litryn.paragraph_optimizer_retirement_oracle.${shard}
-                COMMAND litryn_paragraph_optimizer_tests --retirement-oracle ${shard}/${LITRYN_RETIREMENT_ORACLE_SHARDS})
-            set_tests_properties(litryn.paragraph_optimizer_retirement_oracle.${shard} PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
-        endforeach()
-        add_test(NAME litryn.paragraph_optimizer_retirement_oracle.shards
-            COMMAND litryn_paragraph_optimizer_tests --retirement-oracle-shards ${LITRYN_RETIREMENT_ORACLE_SHARDS})
-        set_tests_properties(litryn.paragraph_optimizer_retirement_oracle.shards PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
-        add_test(NAME litryn.paragraph_optimizer_desired_sides COMMAND litryn_paragraph_optimizer_tests --capacity-desired)
-        set_tests_properties(litryn.paragraph_optimizer_desired_sides PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
-        # The default suite in shards, each holding at most one variant of the first-line search
-        # (a sanitized Debug tree took the whole suite in about 300 s); the check proves the
-        # shards take every unit once.
-        set(LITRYN_SUITE_SHARDS 6)
-        foreach(shard RANGE 1 ${LITRYN_SUITE_SHARDS})
-            add_test(NAME litryn.paragraph_optimizer.${shard}
-                COMMAND litryn_paragraph_optimizer_tests --suite ${shard}/${LITRYN_SUITE_SHARDS})
-            set_tests_properties(litryn.paragraph_optimizer.${shard} PROPERTIES LABELS "paragraph_optimizer;witness")
-        endforeach()
-        add_test(NAME litryn.paragraph_optimizer.shards
-            COMMAND litryn_paragraph_optimizer_tests --suite-shards ${LITRYN_SUITE_SHARDS})
-        set_tests_properties(litryn.paragraph_optimizer.shards PROPERTIES LABELS "paragraph_optimizer;witness")
+        add_test(NAME litryn.paragraph_optimizer_capacity COMMAND litryn_paragraph_optimizer_tests --capacity)
+        set_tests_properties(litryn.paragraph_optimizer_capacity PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
+        add_test(NAME litryn.paragraph_optimizer_budgets COMMAND litryn_paragraph_optimizer_tests --budgets)
+        set_tests_properties(litryn.paragraph_optimizer_budgets PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
+        add_test(NAME litryn.paragraph_optimizer COMMAND litryn_paragraph_optimizer_tests)
+        set_tests_properties(litryn.paragraph_optimizer PROPERTIES LABELS "paragraph_optimizer;witness")
         add_test(NAME litryn.paragraph_optimizer_fast COMMAND litryn_paragraph_optimizer_tests --fast)
         set_tests_properties(litryn.paragraph_optimizer_fast PROPERTIES LABELS "paragraph_optimizer;paragraph_optimizer_fast;witness")
         if(LITRYN_BUILD_BENCHMARKS)
@@ -642,7 +562,6 @@ if(LITRYN_BUILD_TESTS)
             if(LITRYN_BUILD_HYPHENATION_LIANG)
                 target_link_libraries(litryn_paragraph_optimizer_bench PRIVATE litryn::hyphenation_liang)
                 target_compile_definitions(litryn_paragraph_optimizer_bench PRIVATE LITRYN_TEST_LIANG=1)
-                litryn_test_hyphenation_packs(litryn_paragraph_optimizer_bench)
             endif()
             target_compile_definitions(litryn_paragraph_optimizer_bench PRIVATE LITRYN_OPTIMIZER_BENCH=1)
             litryn_configure_target(litryn_paragraph_optimizer_bench)
@@ -666,7 +585,6 @@ if(LITRYN_BUILD_TESTS)
             target_compile_definitions(litryn_hyphenation_liang_tests PRIVATE LITRYN_TEST_OPTIMIZER)
             target_link_libraries(litryn_hyphenation_liang_tests PRIVATE litryn::paragraph_optimizer)
         endif()
-        litryn_test_hyphenation_packs(litryn_hyphenation_liang_tests ALL)
         litryn_configure_target(litryn_hyphenation_liang_tests)
         add_test(NAME litryn.hyphenation_liang COMMAND litryn_hyphenation_liang_tests)
         set_tests_properties(litryn.hyphenation_liang PROPERTIES LABELS "hyphenation_liang;witness")
@@ -723,13 +641,8 @@ if(LITRYN_BUILD_TESTS)
         litryn_configure_target(litryn_typesetting_harfbuzz_trace_tests)
         add_test(NAME litryn.typesetting_harfbuzz_trace COMMAND litryn_typesetting_harfbuzz_trace_tests)
         set_tests_properties(litryn.typesetting_harfbuzz_trace PROPERTIES LABELS "typesetting;harfbuzz")
-        add_executable(litryn_typesetting_harfbuzz_tests tests/test_typesetting_harfbuzz.c tests/test_allocator.c)
+        add_executable(litryn_typesetting_harfbuzz_tests tests/test_typesetting_harfbuzz.c)
         target_include_directories(litryn_typesetting_harfbuzz_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-        # `kerning: optical` on a real face against the slow reference (tests/optical_kerning_oracle.h).
-        # (A host file: not under Emscripten, whose test has no file system.)
-        if(NOT EMSCRIPTEN)
-            target_compile_definitions(litryn_typesetting_harfbuzz_tests PRIVATE LITRYN_TEST_FONT_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
-        endif()
         target_link_libraries(litryn_typesetting_harfbuzz_tests PRIVATE litryn::typesetting_harfbuzz litryn_harfbuzz_dependency)
         litryn_configure_target(litryn_typesetting_harfbuzz_tests)
         if(LITRYN_BUILD_TRACKING)
@@ -802,46 +715,8 @@ if(LITRYN_BUILD_TESTS)
             target_include_directories(litryn_paragraph_optimizer_harfbuzz_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
             target_link_libraries(litryn_paragraph_optimizer_harfbuzz_tests PRIVATE litryn::paragraph_optimizer litryn_harfbuzz_test_adapter)
             litryn_configure_target(litryn_paragraph_optimizer_harfbuzz_tests)
-            target_compile_definitions(litryn_paragraph_optimizer_harfbuzz_tests PRIVATE LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
-            foreach(shard RANGE 1 ${LITRYN_SUITE_SHARDS})
-                add_test(NAME litryn.paragraph_optimizer_harfbuzz.${shard}
-                    COMMAND litryn_paragraph_optimizer_harfbuzz_tests --suite ${shard}/${LITRYN_SUITE_SHARDS})
-                set_tests_properties(litryn.paragraph_optimizer_harfbuzz.${shard} PROPERTIES LABELS "paragraph_optimizer;harfbuzz")
-            endforeach()
-            add_test(NAME litryn.paragraph_optimizer_harfbuzz.shards
-                COMMAND litryn_paragraph_optimizer_harfbuzz_tests --suite-shards ${LITRYN_SUITE_SHARDS})
-            set_tests_properties(litryn.paragraph_optimizer_harfbuzz.shards PROPERTIES LABELS "paragraph_optimizer;harfbuzz")
-            # The whole-line cases in shards that run in parallel (a sanitized Debug tree takes the
-            # whole list in about 90 minutes); the check proves the shards take every unit once.
-            set(LITRYN_WHOLE_LINE_SHARDS 19)
-            foreach(shard RANGE 1 ${LITRYN_WHOLE_LINE_SHARDS})
-                add_test(NAME litryn.paragraph_optimizer_whole_lines.${shard}
-                    COMMAND litryn_paragraph_optimizer_harfbuzz_tests --whole-lines ${shard}/${LITRYN_WHOLE_LINE_SHARDS})
-                set_tests_properties(litryn.paragraph_optimizer_whole_lines.${shard} PROPERTIES LABELS "paragraph_optimizer;harfbuzz;witness")
-            endforeach()
-            add_test(NAME litryn.paragraph_optimizer_whole_lines.shards
-                COMMAND litryn_paragraph_optimizer_harfbuzz_tests --whole-line-shards ${LITRYN_WHOLE_LINE_SHARDS})
-            set_tests_properties(litryn.paragraph_optimizer_whole_lines.shards PROPERTIES LABELS "paragraph_optimizer;harfbuzz;witness")
-            # The paragraph set downstream (glyph scaling, letter spacing, protrusion, geometry):
-            # every glyph alike whatever its reshaped patches' reach.
-            if(LITRYN_BUILD_FONT_EXPANSION AND LITRYN_BUILD_MARGIN_PROTRUSION AND LITRYN_BUILD_LINE_GEOMETRY AND
-               LITRYN_BUILD_BLOCK_LAYOUT AND LITRYN_BUILD_PAGINATION AND LITRYN_BUILD_GLYPH_GEOMETRY)
-                target_compile_definitions(litryn_paragraph_optimizer_harfbuzz_tests PRIVATE LITRYN_TEST_EXPANSION
-                    LITRYN_TEST_MARGIN_PROTRUSION=1 LITRYN_TEST_LINE_GEOMETRY LITRYN_TEST_BLOCK_LAYOUT
-                    LITRYN_TEST_PAGINATION LITRYN_TEST_GLYPH_GEOMETRY)
-                target_link_libraries(litryn_paragraph_optimizer_harfbuzz_tests PRIVATE litryn::font_expansion
-                    litryn::margin_protrusion litryn::line_geometry litryn::block_layout litryn::pagination
-                    litryn::glyph_geometry)
-                # One shard per face or text (the sized runs' the longest).
-                foreach(shard RANGE 1 5)
-                    add_test(NAME litryn.paragraph_optimizer_patch_extents.${shard}
-                        COMMAND litryn_paragraph_optimizer_harfbuzz_tests --patch-extents ${shard}/5)
-                    set_tests_properties(litryn.paragraph_optimizer_patch_extents.${shard} PROPERTIES LABELS "paragraph_optimizer;harfbuzz;witness")
-                endforeach()
-                add_test(NAME litryn.paragraph_optimizer_patch_extents.shards
-                    COMMAND litryn_paragraph_optimizer_harfbuzz_tests --patch-extent-shards 5)
-                set_tests_properties(litryn.paragraph_optimizer_patch_extents.shards PROPERTIES LABELS "paragraph_optimizer;harfbuzz;witness")
-            endif()
+            add_test(NAME litryn.paragraph_optimizer_harfbuzz COMMAND litryn_paragraph_optimizer_harfbuzz_tests)
+            set_tests_properties(litryn.paragraph_optimizer_harfbuzz PROPERTIES LABELS "paragraph_optimizer;harfbuzz")
         endif()
         if(LITRYN_BUILD_LINE_COMPOSE)
             add_executable(litryn_line_compose_harfbuzz_tests tests/test_line_compose.c tests/test_allocator.c tests/harfbuzz_trace.c)
@@ -930,12 +805,6 @@ if(LITRYN_BUILD_TESTS)
     litryn_configure_target(litryn_document_config_tests)
     add_test(NAME litryn.document_config COMMAND litryn_document_config_tests)
     set_tests_properties(litryn.document_config PROPERTIES LABELS "authored;runtime;text_display;witness")
-    add_executable(litryn_table_edit_tests tests/test_table_edit.c tests/test_allocator.c)
-    target_include_directories(litryn_table_edit_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_link_libraries(litryn_table_edit_tests PRIVATE litryn::core)
-    litryn_configure_target(litryn_table_edit_tests)
-    add_test(NAME litryn.table_edit COMMAND litryn_table_edit_tests)
-    set_tests_properties(litryn.table_edit PROPERTIES LABELS "authored;runtime")
     add_executable(litryn_typography_tests tests/test_typography.c tests/test_allocator.c)
     target_include_directories(litryn_typography_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(litryn_typography_tests PRIVATE litryn::core)
@@ -957,15 +826,7 @@ if(LITRYN_BUILD_TESTS)
     add_executable(litryn_library_tests tests/test_library.c tests/test_allocator.c)
     target_include_directories(litryn_library_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(litryn_library_tests PRIVATE litryn::core)
-    target_compile_definitions(litryn_library_tests PRIVATE LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
     litryn_configure_target(litryn_library_tests)
-    if(EMSCRIPTEN)
-        # The real face it describes has to be readable where the test runs.
-        set(litryn_tinos_bold_italic "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/fonts/tinos/Tinos-BoldItalic.ttf")
-        target_link_options(litryn_library_tests PRIVATE
-            "--embed-file=${litryn_tinos_bold_italic}@${litryn_tinos_bold_italic}")
-        set_property(TARGET litryn_library_tests APPEND PROPERTY LINK_DEPENDS "${litryn_tinos_bold_italic}")
-    endif()
     add_test(NAME litryn.library COMMAND litryn_library_tests)
     set_tests_properties(litryn.library PROPERTIES LABELS "authored;runtime;witness" TIMEOUT 60)
     add_executable(litryn_forward_edit_tests tests/test_forward_edit.c tests/test_allocator.c)
@@ -1005,27 +866,6 @@ if(LITRYN_BUILD_TESTS)
     litryn_configure_target(litryn_content_realize_tests)
     add_test(NAME litryn.content_realize COMMAND litryn_content_realize_tests)
     set_tests_properties(litryn.content_realize PROPERTIES LABELS "authored;runtime;witness" TIMEOUT 60)
-
-    add_executable(litryn_tab_table_tests tests/test_tab_table.c tests/test_allocator.c)
-    target_include_directories(litryn_tab_table_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_link_libraries(litryn_tab_table_tests PRIVATE litryn::core)
-    litryn_configure_target(litryn_tab_table_tests)
-    add_test(NAME litryn.tab_table COMMAND litryn_tab_table_tests)
-    set_tests_properties(litryn.tab_table PROPERTIES LABELS "authored;witness" TIMEOUT 60)
-
-    add_executable(litryn_stop_table_tests tests/test_stop_table.c tests/test_allocator.c)
-    target_include_directories(litryn_stop_table_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_link_libraries(litryn_stop_table_tests PRIVATE litryn::core)
-    litryn_configure_target(litryn_stop_table_tests)
-    add_test(NAME litryn.stop_table COMMAND litryn_stop_table_tests)
-    set_tests_properties(litryn.stop_table PROPERTIES LABELS "authored;witness" TIMEOUT 60)
-
-    add_executable(litryn_held_text_tests tests/test_held_text.c tests/test_allocator.c)
-    target_include_directories(litryn_held_text_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-    target_link_libraries(litryn_held_text_tests PRIVATE litryn::core)
-    litryn_configure_target(litryn_held_text_tests)
-    add_test(NAME litryn.held_text COMMAND litryn_held_text_tests)
-    set_tests_properties(litryn.held_text PROPERTIES LABELS "authored;witness" TIMEOUT 60)
 
     add_executable(litryn_math_tests tests/test_math.c tests/test_allocator.c)
     target_include_directories(litryn_math_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
@@ -1085,6 +925,7 @@ if(LITRYN_BUILD_TESTS)
     target_link_libraries(litryn_editing_tests PRIVATE litryn::core)
     litryn_configure_target(litryn_editing_tests)
     add_test(NAME litryn.editing COMMAND litryn_editing_tests)
+    add_test(NAME litryn.deletion_witness COMMAND litryn_editing_tests --deletion-witness)
     add_test(NAME litryn.editing_negative_control COMMAND litryn_editing_tests --negative-control)
     set_tests_properties(litryn.editing_negative_control PROPERTIES WILL_FAIL TRUE)
     add_executable(litryn_authored_profile_tests
@@ -1100,16 +941,55 @@ if(LITRYN_BUILD_TESTS)
     add_test(NAME litryn.authored_profile_origin_negative_control
              COMMAND litryn_authored_profile_tests --supplier-origin-negative-control)
     set_tests_properties(litryn.authored_profile_origin_negative_control PROPERTIES WILL_FAIL TRUE)
-    # The deletion stream's work-sharing harness (tests/unicode/work_sharing.py) compiles with this
-    # target's flags and links with its link line; the target itself is never built.
-    if(LITRYN_BUILD_UNICODE_PROBE AND TARGET litryn_editing)
-        add_executable(litryn_unicode_work_sharing EXCLUDE_FROM_ALL tests/unicode/work_sharing.c)
-        target_include_directories(litryn_unicode_work_sharing PRIVATE
-            "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/tests/unicode"
-            "${CMAKE_CURRENT_SOURCE_DIR}/dependencies/utf8proc")
-        target_link_libraries(litryn_unicode_work_sharing PRIVATE litryn::editing)
-        litryn_configure_target(litryn_unicode_work_sharing)
-    endif()
+    add_executable(litryn_editor_view_tests tests/test_editor_view.c tests/test_allocator.c tests/test_syntax_check.c)
+    target_include_directories(litryn_editor_view_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(litryn_editor_view_tests PRIVATE litryn::core)
+    litryn_configure_target(litryn_editor_view_tests)
+    add_test(NAME litryn.editor_view COMMAND litryn_editor_view_tests)
+    add_executable(litryn_editor_view_persistent_tests
+        tests/test_editor_view_persistent.c tests/test_allocator.c tests/test_syntax_check.c)
+    target_include_directories(litryn_editor_view_persistent_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(litryn_editor_view_persistent_tests PRIVATE litryn::editing)
+    litryn_configure_target(litryn_editor_view_persistent_tests)
+    add_test(NAME litryn.editor_view_persistent COMMAND litryn_editor_view_persistent_tests)
+    add_test(NAME litryn.deletion_publication_witness
+        COMMAND litryn_editor_view_persistent_tests --deletion-publication-witness)
+    add_test(NAME litryn.deletion_publication_negative_control
+        COMMAND litryn_editor_view_persistent_tests --deletion-publication-negative-control)
+    set_tests_properties(litryn.deletion_publication_negative_control PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME litryn.editor_view_persistent_negative_control
+             COMMAND litryn_editor_view_persistent_tests --negative-control)
+    set_tests_properties(litryn.editor_view_persistent_negative_control PROPERTIES WILL_FAIL TRUE)
+
+    add_test(NAME litryn.editor_view_negative_control
+             COMMAND litryn_editor_view_tests --negative-control)
+    set_tests_properties(litryn.editor_view_negative_control PROPERTIES WILL_FAIL TRUE)
+    add_executable(litryn_editor_query_tests tests/test_editor_queries.c tests/test_allocator.c)
+    target_include_directories(litryn_editor_query_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(litryn_editor_query_tests PRIVATE litryn::core)
+    litryn_configure_target(litryn_editor_query_tests)
+    add_test(NAME litryn.editor_queries COMMAND litryn_editor_query_tests)
+    add_test(NAME litryn.editor_queries_negative_control COMMAND litryn_editor_query_tests --negative-control)
+    set_tests_properties(litryn.editor_queries_negative_control PROPERTIES WILL_FAIL TRUE)
+    add_executable(litryn_editor_caret_tests tests/test_editor_caret.c tests/test_allocator.c)
+    target_include_directories(litryn_editor_caret_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(litryn_editor_caret_tests PRIVATE litryn::core)
+    litryn_configure_target(litryn_editor_caret_tests)
+    add_test(NAME litryn.editor_caret COMMAND litryn_editor_caret_tests)
+    add_test(NAME litryn.editor_caret_negative_control
+             COMMAND litryn_editor_caret_tests --negative-control)
+    set_tests_properties(litryn.editor_caret_negative_control PROPERTIES WILL_FAIL TRUE)
+    add_executable(litryn_editor_action_tests
+        tests/test_editor_action.c tests/test_allocator.c tests/test_syntax_check.c)
+    target_include_directories(litryn_editor_action_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
+    target_link_libraries(litryn_editor_action_tests PRIVATE litryn::editing)
+    litryn_configure_target(litryn_editor_action_tests)
+    add_test(NAME litryn.editor_action COMMAND litryn_editor_action_tests)
+    add_test(NAME litryn.deletion_negative_control COMMAND litryn_editor_action_tests --deletion-negative-control)
+    set_tests_properties(litryn.deletion_negative_control PROPERTIES WILL_FAIL TRUE)
+    add_test(NAME litryn.editor_action_negative_control
+             COMMAND litryn_editor_action_tests --negative-control)
+    set_tests_properties(litryn.editor_action_negative_control PROPERTIES WILL_FAIL TRUE)
     if(LITRYN_BUILD_CLI)
         add_test(NAME litryn.cli COMMAND litryn --version)
         set_tests_properties(litryn.cli PROPERTIES
@@ -1123,18 +1003,31 @@ if(LITRYN_BUILD_TESTS)
         APPEND PROPERTY LABELS parser)
     set_property(TEST
         litryn.base litryn.incremental litryn.lowering litryn.authored_reuse litryn.authored_update
-        litryn.authored_update_negative_control litryn.editing
+        litryn.authored_update_negative_control litryn.editing litryn.deletion_witness
         litryn.editing_negative_control litryn.authored_profile
         litryn.authored_profile_mark_negative_control
         litryn.authored_profile_origin_negative_control
         APPEND PROPERTY LABELS authored)
     set_property(TEST
         litryn.authored_profile litryn.authored_profile_mark_negative_control
-        litryn.authored_profile_origin_negative_control
+        litryn.authored_profile_origin_negative_control litryn.editor_view
+        litryn.editor_view_negative_control litryn.editor_view_persistent
+        litryn.editor_view_persistent_negative_control litryn.deletion_publication_witness
+        litryn.deletion_publication_negative_control litryn.editor_queries
+        litryn.editor_queries_negative_control litryn.editor_caret
+        litryn.editor_caret_negative_control litryn.editor_action
+        litryn.editor_action_negative_control litryn.deletion_negative_control
         APPEND PROPERTY LABELS editor)
     set_property(TEST
         litryn.neutral_negative_control litryn.authored_update_negative_control
         litryn.editing_negative_control litryn.authored_profile_mark_negative_control
         litryn.authored_profile_origin_negative_control
+        litryn.editor_view_persistent_negative_control
+        litryn.deletion_publication_negative_control litryn.editor_view_negative_control
+        litryn.editor_queries_negative_control litryn.editor_caret_negative_control
+        litryn.deletion_negative_control litryn.editor_action_negative_control
         APPEND PROPERTY LABELS negative)
+    set_property(TEST
+        litryn.deletion_witness litryn.deletion_publication_witness
+        APPEND PROPERTY LABELS witness)
 endif()

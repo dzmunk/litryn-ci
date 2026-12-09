@@ -4,7 +4,6 @@ if(NOT EMSCRIPTEN)
     message(FATAL_ERROR "The inspection bridge requires Emscripten")
 endif()
 set(root "${CMAKE_CURRENT_LIST_DIR}/../..")
-include("${root}/cmake/InspectionAbi.cmake")
 add_executable(litryn_inspection
     "${root}/cli/inspection_wasm.c"
     "${root}/src/native_edit.c" "${root}/src/native_inspection.c" "${root}/src/native_inspection_packet.c"
@@ -19,5 +18,5 @@ target_link_options(litryn_inspection PRIVATE --no-entry
     "-sSTACK_SIZE=1048576" "-sABORTING_MALLOC=0"
     "-sEXPORTED_FUNCTIONS=_malloc,_free" "-sEXPORTED_RUNTIME_METHODS=HEAPU8")
 add_custom_command(TARGET litryn_inspection POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" "-DROOT=${CMAKE_CURRENT_BINARY_DIR}" "-DABI=${litryn_inspection_abi}"
+    COMMAND "${CMAKE_COMMAND}" "-DROOT=${CMAKE_CURRENT_BINARY_DIR}"
         -P "${CMAKE_CURRENT_LIST_DIR}/assets.cmake" VERBATIM)

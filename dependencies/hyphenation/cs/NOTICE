@@ -1,9 +1,0 @@
-Hyphenation patterns for Czech (cs), version v3, 1995.
-Copyright (C) 1995 Pavel Ševeček
-Authors: Pavel Ševeček.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-cs.tex is the original source, and upstream/hyph-cs.pat.txt and upstream/hyph-cs.hyp.txt its plain patterns and exceptions, copied unchanged.
-Litryn's packs/cs.hyph is generated from hyph-cs.pat.txt and hyph-cs.hyp.txt by tools/compile_hyphenation.py.
-
-Licence: GPL-2.0-or-later; see LICENSE.
