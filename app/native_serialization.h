@@ -3,7 +3,6 @@
 #include "litryn/result.h"
 #include "native_timing.h"
 #include <stdbool.h>
-#include <time.h>
 
 /* Private, request-local host observation. NULL disables even the clock reads.
  * Each interval is entered at most once. Masks distinguish skipped/unavailable
@@ -16,8 +15,7 @@ typedef struct litryn_serialization_profile
     unsigned svg_entered, svg_valid, svg_stage;
     clock_t svg_begin;
     clock_t begin;
-    clock_t (*read_clock)(
-        void); /* NULL: litryn_platform_process_clock; tests may supply a failed one. */
+    clock_t (*read_clock)(void); /* NULL uses clock(); tests may supply a failed clock. */
     litryn_u64 revision, publication, source_id;
     size_t source_bytes, packet_bytes, svg_bytes, output_bytes;
     bool sections, invoked;
@@ -29,7 +27,7 @@ static inline void litryn_serialization_begin(litryn_serialization_profile *p, u
     if (p && stage < 6)
     {
         p->entered |= 1u << stage;
-        p->begin = p->read_clock ? p->read_clock() : litryn_platform_process_clock();
+        p->begin = p->read_clock ? p->read_clock() : clock();
     }
 }
 
@@ -37,7 +35,7 @@ static inline void litryn_serialization_end(litryn_serialization_profile *p, uns
 {
     if (p && stage < 6)
     {
-        const clock_t end = p->read_clock ? p->read_clock() : litryn_platform_process_clock();
+        const clock_t end = p->read_clock ? p->read_clock() : clock();
         if (p->begin != (clock_t)-1 && end != (clock_t)-1 && end >= p->begin)
         {
             const long double us =
@@ -58,7 +56,7 @@ static inline void litryn_serialization_svg(litryn_serialization_profile *p, uns
     {
         return;
     }
-    const clock_t now = p->read_clock ? p->read_clock() : litryn_platform_process_clock();
+    const clock_t now = p->read_clock ? p->read_clock() : clock();
     if (p->svg_entered && p->svg_stage < 4 && p->svg_begin != (clock_t)-1 && now != (clock_t)-1 &&
         now >= p->svg_begin)
     {

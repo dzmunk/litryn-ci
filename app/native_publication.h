@@ -124,6 +124,11 @@ typedef struct litryn_native_publication_request
      * wraps (none) is kept beside its settled one; `wraps_provisional` for that first pass, whose
      * results are those kept beside. */
     bool wraps_settling, wraps_provisional;
+    /* Composing at counts that are of use only exact (litryn_native_publication_flow_exact): a
+     * story whose lines, once placed, show its flows' counts are not the ones it takes stops before
+     * geometry, and the publication fails, its report's native.layout.placement_stopped set and
+     * `story` that story (litryn_native_publication_flow_estimate_stopped). */
+    bool counts_exact;
 } litryn_native_publication_request;
 
 typedef struct litryn_native_publication_report
@@ -311,6 +316,12 @@ bool litryn_native_publication_flow_exact(const litryn_native_publication *,
  * counts are only a guess: a composition at them is accepted by the check above alone. */
 bool litryn_native_publication_flow_estimate(const litryn_native_publication *,
                                              const litryn_publishing_view *, unsigned *counts);
+/* The same after a composition with counts_exact that stopped at `story`, from its stopped layout
+ * (report.native.layout): that story's flows as above, every other flow at the counts it was
+ * composed at. */
+bool litryn_native_publication_flow_estimate_stopped(const litryn_publishing_view *, size_t story,
+                                                     const litryn_text_layout_report *,
+                                                     unsigned *counts);
 
 /* The status of an evaluation report on every publication route: OK when evaluated,
  * LIMIT for an exhausted allowance, otherwise INVALID_ARGUMENT for a semantic refusal. */

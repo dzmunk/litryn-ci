@@ -7,7 +7,6 @@
 #include "native_policy.h"
 #include "native_presentation.h"
 #include "native_timing.h"
-#include "platform.h"
 #include "publication_compile.h"
 #include "resource_digest.h"
 
@@ -18,6 +17,7 @@
 #include <string.h>
 #if defined(__GLIBC__) && !defined(__EMSCRIPTEN__)
 #include <malloc.h>
+#include <poll.h>
 #define WORKER_HEAP_REUSE 1
 #endif
 
@@ -743,9 +743,8 @@ static litryn_result fonts(litryn_allocator allocator, char **argv,
     size_t failed;
 #ifndef __EMSCRIPTEN__
     /* The maths face is read on first use (load_math_font), but a native host names a file. */
-    litryn_platform_status face;
-    if (argv[6] && argv[6][0] &&
-        (!litryn_platform_status_of(argv[6], &face) || face.kind != LITRYN_PLATFORM_REGULAR))
+    struct stat face;
+    if (argv[6] && argv[6][0] && (stat(argv[6], &face) || !S_ISREG(face.st_mode)))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2628,8 +2627,9 @@ static void load_math_font(void *user)
     }
 #endif
     litryn_vector bytes = {0};
+    struct stat ignored;
     litryn_result r =
-        litryn_platform_read_file(w->allocator, w->math_font_path, SIZE_MAX, &bytes, NULL);
+        litryn_native_read_file(w->allocator, w->math_font_path, SIZE_MAX, &bytes, &ignored);
     if (r == LITRYN_OK)
     {
         r = bytes.length ? litryn_vector_shrink_exact(&bytes) : LITRYN_ERROR_INVALID_ARGUMENT;
@@ -2959,14 +2959,6 @@ EMSCRIPTEN_KEEPALIVE int litryn_worker_online(void)
 
 int main(int argc, char **argv)
 {
-    /* Frames are bytes, and paths UTF-8, on every system. */
-    litryn_platform_binary_streams();
-    argv = litryn_platform_arguments(argc, argv);
-    if (!argv)
-    {
-        fputs("litryn_editor_worker: cannot read the arguments\n", stderr);
-        return 2;
-    }
     /* Positional arguments only; evaluation trust is each document's (a session's `trust`). */
     bool usage = argc < 6 || argc > 10;
     for (int i = 1; i < argc && !usage; ++i)
@@ -3002,7 +2994,7 @@ int main(int argc, char **argv)
      * trimming after one second still did so after any pause longer than that, the time a host
      * takes to apply a large response included (350,000 faults, 1.4 GB, on such an edit at 550
      * pages; reflowing edits 2.4 to 2.8 s against 2.3 to 2.5 s). Input is unbuffered, so whether
-     * a request is waiting is exactly what the platform says.
+     * a request is waiting is exactly what poll says.
      */
     mallopt(M_MMAP_MAX, 0);
     mallopt(M_TRIM_THRESHOLD, INT_MAX);
@@ -3011,7 +3003,8 @@ int main(int argc, char **argv)
     for (;;)
     {
 #ifdef WORKER_HEAP_REUSE
-        if (litryn_platform_input_waiting(10000) == 0)
+        struct pollfd input = {.fd = fileno(stdin), .events = POLLIN};
+        if (poll(&input, 1, 10000) == 0)
         {
             malloc_trim(0);
         }
