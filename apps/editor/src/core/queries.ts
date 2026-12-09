@@ -5,6 +5,7 @@
 import type { CompositionState, PublishingState, Snapshot } from '../protocol';
 import type { CompositionReading, ModelKey, ModelState } from '../state/slices';
 import { say, shown } from '../messages/say';
+import { withAmounts } from './amounts_reading';
 import type { Writer } from '../state/store';
 import { type ParagraphPage, paragraphReader } from './paragraph_reading';
 import type { SessionService } from './session';
@@ -80,7 +81,10 @@ function compositionReader(deps: QueriesDeps) {
         let reading: CompositionReading;
         try {
             const result = await deps.session.queryComposition(document, revision);
-            const state = result.status || !result.composition ? null : result.composition;
+            const state =
+                result.status || !result.composition
+                    ? null
+                    : withAmounts(result.composition, deps.session.current, revision);
             const refused = !state || state.outcome ? say('composition.unread') : '';
             reading = { document, revision, state, refused };
         } catch (error) {

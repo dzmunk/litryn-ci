@@ -2279,7 +2279,7 @@ static bool note_span_evidence(void)
                     "notes-spans", ".pdf", extra, &pdf));
     CHECK(count(&pdf, "/S /Note ") == 2 && count(&pdf, "/S /Span ") == 3);
     CHECK(count(&pdf, "/S /Span /P ") == 3 && count(&pdf, "/Lang (de) ") == 2 &&
-          count(&pdf, "/Lang (en-us) /K") == 1);
+          count(&pdf, "/Lang (en-us) /Pg ") == 1);
     const unsigned char *page;
     size_t page_length;
     CHECK(pdf_page_stream(&pdf, 0, &page, &page_length) && balanced(page, page_length));
@@ -4779,6 +4779,104 @@ static bool margin_notes_in_lines(void)
     return true;
 }
 
+/* A free object (`anchor: free`, LANGUAGE "Anchored objects") stands its top left at the left
+ * edge of its anchor line's column and that line's top, moved by its `x` and `y`, and moves no
+ * text: on lines of its own and first in its paragraph it stands by the paragraph's first line,
+ * written after text by the line holding it, in a second column by that column's edge; a wrap,
+ * written, moves the text round where it stands. */
+static bool free_objects(void)
+{
+#define FREE_PAGE "\\paginate(t,width:5in,height:4in,margin:0.75in){"
+#define FREE_TEXT "One\\newline{}Two\\newline{}Three more.}\n"
+#define FREE_OBJECT(place) \
+    "\\group(width:0.5in,height:0.25in,fit:stretch,anchor:free" place "){\\image(\"resources/" \
+    "gradient.png\")}"
+    bytes plain = {0}, own = {0}, first = {0}, second = {0}, moved = {0};
+    CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_TEXT, "free-none", ".svg", "--format svg",
+                    &plain));
+    CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_OBJECT("") "\n\n" FREE_TEXT, "free-own",
+                    ".svg", "--format svg", &own));
+    CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_OBJECT("") FREE_TEXT, "free-first", ".svg",
+                    "--format svg", &first));
+    CHECK(output_of(
+        FREE_PAGE "Words before.\n\nOne\\newline{}" FREE_OBJECT("") "Two\\newline{}Three more.}\n",
+        "free-second", ".svg", "--format svg", &second));
+    CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_OBJECT(",x:1.5in,y:-0.125in") FREE_TEXT,
+                    "free-moved", ".svg", "--format svg", &moved));
+    double x0, y0, x1, y1, x2, y2, xm, ym;
+    CHECK(image_at(&own, own.data, &x0, &y0) && image_at(&first, first.data, &x1, &y1) &&
+          image_at(&second, second.data, &x2, &y2) && image_at(&moved, moved.data, &xm, &ym));
+    /* At the column's left edge, by the line "One", below the line before it. */
+    CHECK(x0 > 0.75 - 0.000001 && x0 < 0.75 + 0.000001 && y0 > 0.75 + 0.1);
+    CHECK(x1 > x0 - 0.000001 && x1 < x0 + 0.000001 && y1 > y0 - 0.000001 && y1 < y0 + 0.000001);
+    CHECK(xm > x0 + 1.5 - 0.000001 && xm < x0 + 1.5 + 0.000001 && ym > y0 - 0.125 - 0.000001 &&
+          ym < y0 - 0.125 + 0.000001);
+    /* No text moves: every glyph where it stands without one (an object in its line adds its
+     * cell's glyph). */
+    CHECK(same_glyph_places(&plain, &own, 0) && same_glyph_places(&plain, &first, 0) &&
+          same_glyph_places(&plain, &moved, 0) && same_glyph_places(&plain, &second, 1));
+    /* Written after text, by the line holding it: one line pitch below the first line's. */
+    double baselines[8];
+    size_t lines = 0;
+    for (const unsigned char *g = plain.data; lines < 8;)
+    {
+        double y;
+        if (!glyph_baseline(&plain, g, &y))
+        {
+            break;
+        }
+        if (!lines || y > baselines[lines - 1] + 0.000001)
+        {
+            baselines[lines++] = y;
+        }
+        g = find_in(g, plain.length - (size_t)(g - plain.data), "transform=\"matrix(") + 1;
+    }
+    CHECK(lines == 4);
+    const double pitch = baselines[2] - baselines[1];
+    CHECK(x2 > x0 - 0.000001 && x2 < x0 + 0.000001 && y2 > y0 + pitch - 0.000001 &&
+          y2 < y0 + pitch + 0.000001);
+    bytes_free(&own);
+    bytes_free(&first);
+    bytes_free(&second);
+    bytes_free(&moved);
+    /* In a second column, from that column's left edge: 0.75in + 1.5in + 0.5in. */
+    {
+        bytes columns = {0};
+        CHECK(output_of("\\paginate(t,width:5in,height:4in,margin:0.75in,columns:2,gutter:0.5in){"
+                        "Words before.\\break(column)" FREE_OBJECT("") "Two more.}\n",
+                        "free-column", ".svg", "--format svg", &columns));
+        double x, y;
+        CHECK(image_at(&columns, columns.data, &x, &y) && x > 2.75 - 0.000001 &&
+              x < 2.75 + 0.000001 && y > 0.75 - 0.000001 && y < 0.75 + 0.000001);
+        bytes_free(&columns);
+    }
+    /* With a wrap, the text goes round it where it stands; without, it stands in front. */
+    {
+        bytes wrapped = {0};
+        CHECK(output_of(FREE_PAGE "Words before.\n\n" FREE_OBJECT(",wrap:bounds") FREE_TEXT,
+                        "free-wrap", ".svg", "--format svg", &wrapped));
+        CHECK(!same_glyph_places(&plain, &wrapped, 0));
+        bytes_free(&wrapped);
+    }
+    /* Written last in its text, by its own line: an empty text's column top. */
+    {
+        bytes alone = {0};
+        CHECK(output_of(FREE_PAGE FREE_OBJECT(",x:0.25in,y:0.5in") "}\n", "free-alone", ".svg",
+                        "--format svg", &alone));
+        double x, y;
+        CHECK(image_at(&alone, alone.data, &x, &y) && x > 1 - 0.000001 && x < 1 + 0.000001 &&
+              y > 1.25 - 0.000001 && y < 1.25 + 0.000001);
+        bytes_free(&alone);
+    }
+    bytes_free(&plain);
+#undef FREE_OBJECT
+#undef FREE_TEXT
+#undef FREE_PAGE
+    puts("PASS a free object stands from its anchor line's column edge and top, moved by x and y, "
+         "moving no text but by its wrap");
+    return true;
+}
+
 /* How many glyphs `svg` paints. */
 static size_t glyphs_painted(const bytes *svg)
 {
@@ -5036,7 +5134,7 @@ static bool element_links(void)
     char path[1024];
     snprintf(path, sizeof(path), "%s/element-links.pdf", work);
     bytes pdf = {0};
-    CHECK(read_file(path, &pdf));
+    CHECK(read_pdf(path, &pdf));
 
     /* Each destination's page object and what follows it: the cover's page is the box's, and
      * main's (the second page) and back's (the third) follow it, three objects apart. */
@@ -5087,7 +5185,7 @@ static bool element_links(void)
         "\\ref(pond), \\home.}\n";
     CHECK(compile_as(more, "element-links-more", ".pdf", "--evaluate") == 0);
     snprintf(path, sizeof(path), "%s/element-links-more.pdf", work);
-    CHECK(read_file(path, &pdf));
+    CHECK(read_pdf(path, &pdf));
     size_t covers = 0;
     for (const unsigned char *at = pdf.data;
          (at = find_in(at, pdf.length - (size_t)(at - pdf.data), "/GoTo /D /cover")); ++at)

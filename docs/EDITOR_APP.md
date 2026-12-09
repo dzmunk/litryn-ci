@@ -88,10 +88,17 @@ source coordinates. Undo and Redo return the affected interval as a reveal fallb
 
 ## Protocol
 
-[`protocol/editor_app.json`](../protocol/editor_app.json) owns the wire version, operation IDs,
-word positions, record sizes, limits, composition field order and format flags;
-`tools/editor_protocol.py --check` checks the committed C and Node constants. Payload layouts are
-the worker's decoder's (`cli/editor_worker.c`) and the host's encoder's
+[`protocol/editor_app.json`](../protocol/editor_app.json) owns the operation IDs, word positions,
+record sizes, limits, composition field order and format flags, and through them the wire version:
+the first 32 bits of the SHA-256 of the file's canonical JSON (sorted keys, no spaces), which
+`tools/editor_protocol.py` writes into the generated C and Node constants and its `--check`
+verifies. Nobody numbers a version by hand, so branches changing the wire in parallel each get
+their own and a merge of both gets a third. A change to a payload's layout that the file does not
+otherwise show runs `tools/editor_protocol.py --new-payload-layouts`, which gives the file's
+`payloadLayouts` token a fresh random value; a merge conflict on that token or on the generated
+constants is resolved by running it again. Every request and response carries the version in its
+first word, and the worker, the host's reader and the asset manifest each refuse any other. Payload layouts are
+the worker's decoder's (`app/editor_worker.c`) and the host's encoder's
 (`apps/editor/host/session.mjs`); `apps/editor/host/protocol.mjs` decodes bodies,
 `apps/editor/src/protocol.ts` validates browser types and authority fields, and
 `tests/editor_wire.mjs` holds independent literal-offset fixtures.
@@ -158,7 +165,7 @@ section returned.
 | --- | --- |
 | `files_generation` | Changes whenever project files change. |
 | `flow_outcome` | 0 ready; 1 unplaceable (a line fits no text area of a paginate's pages); 2 limit (more pages than a 32-bit page number counts); with `flow_failed` (UINT64_MAX when ready), `flow_passes`, `flow_unplaced`. A refused evaluation reports INVALID_ARGUMENT or LIMIT with the outcome. |
-| `edit_refusal` | 1 `cell-boundary`: a range, or Backspace or Delete at a cell's edge, crossing a table cell's edge; the selection words hold the source range Source then selects. |
+| `edit_refusal` | Why a visual edit refused, every refusal of a current target named (EDITING "Planners and admission"): 1 `cell-boundary`, a range, or Backspace or Delete at a cell's edge, crossing a table cell's edge; 2 `structure`, 3 `spacing`, 4 `empty`, 5 `selection`, 6 `profile`, 7 `source`, the planner's refusal. The selection words hold the source range Source then selects (a caret's byte for a caret). |
 | `tree_refusal` | A page tree or image reason, in `litryn_publishing_tree_refusal` order, named as `apps/editor/host/protocol.mjs` names it. |
 | `refused_file` | One more than the index of the file an Open with files refused. |
 | `refusal_problem` | The problem a change was refused with (such as 3325, 3326, 3260 and 3196 below), or a file's when read (`litryn_live_file_problem`: 3064, 3092, 3093, 3215 to 3223, 3028, 3250). |
@@ -224,7 +231,7 @@ or Lua change; the session then composes the whole book with its own bytes in pl
 whenever an included file is supplied, and edits as below
 ([books](LANGUAGE.md#books-included-files)). Locations in another file stand at its `\include` (with
 `sourceFile`); mappings of included text carry no range. A command runs only when `book_admits`
-(`cli/editor_session.c`) lists its kind (every source-changing kind but paragraph fields, table join
+(`app/editor_session.c`) lists its kind (every source-changing kind but paragraph fields, table join
 and use place, each audited to plan only this file's bytes) and its target is this file's; anything
 else is tree refusal 24 (`included`). A rename reaching other files is one commit and Undo step
 (`litryn_live_apply_book`), whose Undo or Redo refuses once one of those files was supplied anew.
@@ -322,10 +329,11 @@ What each writes is [PUBLISHING](PUBLISHING.md#source-authoring-assistance)'s; r
 | 49 `page_create`; 37 `page_order` | A `\page` with a reference page's settings; pages moved by a complete permutation of the current page IDs as exact-byte units. |
 | 55 `flow_set` | One `\paginate` page-geometry field everywhere it occurs: a length, columns (1 or more), `column-balance`, an edge of its own `bleed:` (one an inside or outside entry decides refuses), or `size:` replacing a written `width:` and `height:` (a comment inside them is 3326). |
 | 38 `owner_decorations`; 90 `decoration_field` | A page's or paginate's `decorations:` (any number of artworks; a list by page or an unknown artwork refuses); a running head or `\page-count` at the end of a decoration artwork's frame text. |
-| 40 `graphic_edit`; 85 `graphic_paint`; 88 `graphic_line` | A rectangle, ellipse or line created or its spans updated by `#N` (never a path); a colour or gradient as the whole `fill:` or a line's paint; a `stroke:` part, `overprint:`, a CMYK paint from percentages, `wrap:` (`outline` only under no clip or mask), `wrap-gap:` or `wrap-side:` ([drawn shapes](PUBLISHING.md#drawn-shapes)). |
+| 40 `graphic_edit`; 85 `graphic_paint`; 88 `graphic_line` | A rectangle, ellipse or line created (on a paginate's page, free in its text: [drawing there](#drawing-on-a-paginates-page)) or its spans updated by `#N` (never a path); a colour or gradient as the whole `fill:` or a line's paint; a `stroke:` part, `overprint:`, a CMYK paint from percentages, `wrap:` (`outline` only under no clip or mask), `wrap-gap:` or `wrap-side:` ([drawn shapes](PUBLISHING.md#drawn-shapes)). |
 | 89 `box_edit` | A frame's or rectangle's [paint and shape options](PUBLISHING.md#a-frames-own-paint) or a style's [paragraph box](PUBLISHING.md#the-paragraph-box); the default removes an option; a value from the object style is written as the object's own, the style unchanged; a paint naming no paint is 3325. |
 | 41 `image_edit` | An image's `x`, `y` and one size from PNG, JPEG, TIFF, PDF (first page) or SVG bytes, digest, profile, dimensions and geometry verified before commitment; it names the document's file for those bytes or a new `images/` file named by the digest's first 16 hexadecimal digits; no filename or URL is resolved. [Crop, fit and fit once](PUBLISHING.md#images-file-natural-size-fitting-and-cropping) refuse as `unknown`, `derived`, `not-shared`, `relationship`, `depth`, `comment`, `geometry`, `empty`, `no-fit` or `coordinates` (a crop under a fitted group). |
 | 92 `use_input`; 114 `use_place` | The value a use gives one input ([PUBLISHING](PUBLISHING.md#reusable-compositions)); a use at the end of a page's body, refused on a generated, blank or another file's page (route `command`, `use-place`). A value of another kind is `value-invalid`; a use placed without a required input refuses with its problem (3196). |
+| 115 `free_move` | A drawn shape standing free in text ([drawing on a paginate's page](#drawing-on-a-paginates-page)) moved or resized: its story's id, its index among that story's figures, move or resize and the displacement across and down in sixty-fourths of an inch (route `command`, `free-move`); one structural edit and Undo step. Another figure, a written name or a vanishing size refuses. |
 | 77 `page_tree` | One checked action on subjects named by ID or `#N`: move, group, ungroup, rename, translate, delete, front, back (sibling-scoped), set (one `\group` option), materialize, copy, mask, page-copy, detach, page-delete. Renaming an id-less node is `derived`, a written group's name `name-invalid`; a transform, clip, mask or opacity off a group is `not-group`; moving a node an arrangement places is `coordinates`; a mask over a leaf writing `layer:` is `layered`; a copy needing what only its source says is `not-copyable`, a detach under a later decoration `decoration-order`; deleting a generated or blank page is `derived`, one of a spread's two `spread`, another file's `included`. |
 
 The frame inspector's Shape, Path side, Path align and Path effect write `shape:`, `along:` and the
@@ -410,14 +418,21 @@ The page has one input field for its window's life, owning the keyboard while th
 keeps focus across every edit and in-place adoption and is never disabled (a phone's keyboard
 closes, and an Android composition ends, when its field loses focus or is disabled). What is typed
 while an edit lands it hands in order to the continuation through the frame bridge, or between
-publications to the window's adapter; the continuation keeps its order, limit, recovery and replay.
+publications to the window's adapter, as it does a key pressed while a page being replaced shows
+no caret; the continuation keeps its order, limit, recovery and replay. Caret keys are carried with
+the text and deletions around them: an arrow (by word or paragraph with Ctrl, Option on a Mac),
+Home and End, each extending the selection with Shift, move the caret each edit's page places as
+the page's own key would, and text, Backspace or Delete after a range they made replaces or deletes
+it. A key the page refuses is said, even while its page is being replaced; one pressed on a current
+page that shows no caret asks for one.
 Leaving the field ends the continuation, its input kept for recovery. Only a frame replaced whole
 takes its field with it, the new field taking the keyboard in the same task. While the person has
 moved the keyboard to another control (the document name, a field, a menu or a dialog), the page
 shows no caret and a publication adopted meanwhile leaves the keyboard where it is. A key handed
 over before the page its last edit brought placed its caret begins a new continuation there.
 `tests/editor_keyboard_owner_browser.mjs` proves it with replies held 500 ms in Chrome, with touch
-and mobile emulation, and in Firefox.
+and mobile emulation, and in Firefox; `tests/editor_carried_keys_browser.mjs` presses caret keys
+between typing and a deletion, in both browsers.
 
 ### The field's text
 
@@ -453,7 +468,7 @@ cells, notes and shaped frames (`tests/editor_selection_units_browser.mjs`).
 
 ### Touch selection
 
-A finger follows Android's text fields (`cli/native_touch.js`): lifted within 10 px before 500 ms it
+A finger follows Android's text fields (`app/native_touch.js`): lifted within 10 px before 500 ms it
 places the caret; held still 500 ms it selects the word; moving first it scrolls, two pinch. The
 selection is the page's own (`user-select: none`, no callout); a range has a handle at each end,
 dragged to the nearest stop and scrolling within 32 px of the window's edge (`touch-action: none`).
@@ -462,7 +477,7 @@ The page's own menu offers Cut and Copy; paste is the keyboard's
 
 ### The caret
 
-The page's caret is its own layer (`cli/native_caret.js`) on the engine's caret line, snapped to
+The page's caret is its own layer (`app/native_caret.js`) on the engine's caret line, snapped to
 device pixels, about one CSS pixel wide and never under one device pixel, as tall as its run's
 ascent and descent. It blinks with a 530 ms phase and soft fade (a step under reduced motion; View ›
 Steady Caret stops it), glides 60 ms along its line while typing or deletion moves it (View ›
@@ -555,6 +570,28 @@ How writing commands ([LANGUAGE §8](LANGUAGE.md#8-writing-details)) behave unde
   takes typing, deletion and Enter beside it, the mark kept whole; the mark itself takes no edit.
 - Generated structure's only source is its call, where Reveal goes; Rename id does not apply to it.
 - Edit Style's Italic offers **Toggle**, which writes `italic: toggle`.
+
+### Drawing on a paginate's page
+
+A drag with Rectangle, Ellipse or Line on a page a paginate generates writes the shape into the
+paginate's text as a [free object](LANGUAGE.md#anchored-objects), one Undo step: before the first
+character of the line of that text under the drag's start, or of the line nearest it on the page
+(by height, then across), with `anchor: free`, its size as drawn and its `x` and `y` the drag's
+start from that line's column's left edge and top, on the drawing grid of 1/64 inch. It then moves
+with that line. A line whose start the source does not spell (a list marker, a generated number,
+another file's text) or that stands in a turned cell is passed over. On a page holding no line of
+the text it goes at the text's start, inside the braces of an empty one. Frame and Image refuse on
+such a page, naming Page › Add Page.
+
+With Select, each drawn rectangle, ellipse or line standing free in text takes a box over its
+paint, on any page (a repeated row's copies of one take none): a drag moves it, its `x` and `y` displaced exactly by the drag on the 1/64-inch
+grid, and a drag of its corner resizes it, its width and height (a line's `to:`), one Undo step
+each; nothing else in its command changes. Native paint names it by its story and its index among
+that story's figures (`data-free`), and the session finds it again in the current publication: two
+shapes spelled alike, or written one after another where no text stands between them, are each the
+one asked for. An `x` or `y` written as a name or a share of the
+line refuses, as does a size that would vanish. Like every object in text it has no row in Layers or
+Properties; its other options are edited in Source.
 
 ## History and scheduling
 
@@ -905,7 +942,9 @@ caret, for the page to show that revision (`page`). A text command writing sourc
 through `apps/editor/src/commands/text_place.ts`: Source's selection when Source has the keyboard,
 else the exact range the worker maps the page's selection to (generated text has none). A block goes
 on the caret's empty line, else after its paragraph; a list, quote or heading takes the caret's
-paragraph. Document commands refuse while a composition or the page's input is unfinished.
+paragraph: its own text, inside the bodies around it, so a story's first and last paragraphs
+(`\paginate(text){First.` … `Last.}`) convert as the others do, and an empty paragraph
+(`\blankline{}`) becomes one with text to type over. Document commands refuse while a composition or the page's input is unfinished.
 
 Insert Heading, Insert Contents (and the lists of tables and figures) and Insert Endnotes write
 their command on a line of its own.

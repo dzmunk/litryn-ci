@@ -1440,11 +1440,232 @@ static bool exceptions(void)
     return true;
 }
 
+/* Resolves `text`'s document composition: a refusal at `at` (its first `at_length` bytes) that
+ * says `words` where given, or the list `table` it interns, sorted by scalar. */
+static bool amounts_case(const char *text, litryn_document_config_outcome expected, const char *at,
+                         size_t at_length, const char *words, const litryn_protrusion_amount *table,
+                         size_t count)
+{
+    fixture f = {0};
+    litryn_allocator a = litryn_allocator_system();
+    litryn_source_id id = {91};
+    CHECK(litryn_source_create(a, text, strlen(text), &f.source) == LITRYN_OK);
+    CHECK(litryn_token_stream_create(a, &f.tokens) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(a, &f.syntax) == LITRYN_OK);
+    CHECK(litryn_token_stream_lex(f.tokens, f.source, 1) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_parse(f.syntax, f.source, f.tokens, 1) == LITRYN_OK);
+    CHECK(litryn_authored_lower_full(a, f.source, f.syntax, id, &f.authored) == LITRYN_OK);
+    litryn_composition_resolution r;
+    CHECK(litryn_composition_resolve(a, f.source, id, f.authored, NULL, &r) == LITRYN_OK);
+    unsigned char said[256];
+    const size_t told = litryn_composition_explain(&r, said, sizeof(said));
+    if (r.outcome != expected ||
+        (at && (r.origin.start != (size_t)(at - text) || r.origin.length != at_length)) ||
+        (words && (told != strlen(words) || memcmp(said, words, told))))
+    {
+        fprintf(stderr, "outcome %d at %zu+%zu, %.*s: %s\n", r.outcome, r.origin.start,
+                r.origin.length, (int)told, (const char *)said, text);
+        return false;
+    }
+    litryn_protrusion_tables tables;
+    litryn_protrusion_tables_init(&tables, a);
+    CHECK(litryn_composition_amounts_intern(a, &r, NULL, &tables) == LITRYN_OK);
+    if (expected == LITRYN_DOCUMENT_CONFIG_RESOLVED && count)
+    {
+        const litryn_protrusion_amount *found = NULL;
+        size_t found_count = 0;
+        CHECK(r.spec.protrusion_amounts == litryn_protrusion_digest(table, count));
+        CHECK(litryn_protrusion_find(&tables, r.spec.protrusion_amounts, &found, &found_count) &&
+              found_count == count && !memcmp(found, table, count * sizeof(*table)));
+    }
+    else if (expected == LITRYN_DOCUMENT_CONFIG_RESOLVED)
+    {
+        CHECK(!r.spec.protrusion_amounts && !tables.lists.length);
+    }
+    litryn_protrusion_tables_destroy(&tables);
+    /* Every allocation's failure is reported and leaves nothing behind. */
+    test_allocator_state memory = {0};
+    litryn_composition_resolution check;
+    CHECK(litryn_composition_resolve(test_allocator_make(&memory), f.source, id, f.authored, NULL,
+                                     &check) == LITRYN_OK);
+    const size_t sites = memory.attempts;
+    for (size_t i = 1; i <= sites; ++i)
+    {
+        memory.fail_on_attempt = memory.attempts + i;
+        CHECK(litryn_composition_resolve(test_allocator_make(&memory), f.source, id, f.authored,
+                                         NULL, &check) == LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    destroy(&f);
+    return true;
+}
+
+/* `protrusion-amounts` (LANGUAGE "Justification"): a list of entries, each giving the characters
+ * of its `characters` String their left and right hangs, in tenths of a percent from 0% to 100%;
+ * a later entry overrides an earlier one side by side. A list along the style chain replaces the
+ * one it inherits whole, `[]` being none. Each wrong value is a problem located at itself. */
+static bool protrusion_amounts(void)
+{
+    const unsigned short unset = LITRYN_PROTRUSION_UNSET;
+    const litryn_protrusion_amount two[] = {
+        {0x2c, unset, 700}, {0x2e, 100, 1000}, {0x201c, 500, 0}};
+    CHECK(amounts_case("\\style(basic,protrusion:true,protrusion-amounts:[(characters:\".,\","
+                       "right:70%),(characters:\"\xe2\x80\x9c\",left:50%,right:0%),"
+                       "(characters:\".\",left:10%,right:100%)])\n\\document(style:basic)\nText",
+                       LITRYN_DOCUMENT_CONFIG_RESOLVED, NULL, 0, NULL, two, 3));
+    const litryn_protrusion_amount tenth[] = {{0x41, 1, unset}};
+    CHECK(amounts_case("\\style(basic,protrusion-amounts:[(characters:\"A\",left:0.1%)])\n"
+                       "\\document(style:basic)\nText",
+                       LITRYN_DOCUMENT_CONFIG_RESOLVED, NULL, 0, NULL, tenth, 1));
+    /* A derived style's list replaces its base's whole; `[]` writes none. */
+    const litryn_protrusion_amount derived[] = {{0x2c, 200, unset}};
+    CHECK(amounts_case("\\style(base,protrusion-amounts:[(characters:\".\",right:50%)])\n"
+                       "\\style(basic,base:base,protrusion-amounts:[(characters:\",\",left:20%)])\n"
+                       "\\document(style:basic)\nText",
+                       LITRYN_DOCUMENT_CONFIG_RESOLVED, NULL, 0, NULL, derived, 1));
+    const litryn_protrusion_amount inherited[] = {{0x2e, unset, 500}};
+    CHECK(amounts_case("\\style(base,protrusion-amounts:[(characters:\".\",right:50%)])\n"
+                       "\\style(basic,base:base,align:justify)\n\\document(style:basic)\nText",
+                       LITRYN_DOCUMENT_CONFIG_RESOLVED, NULL, 0, NULL, inherited, 1));
+    CHECK(amounts_case(
+        "\\style(base,protrusion-amounts:[(characters:\".\",right:50%)])\n"
+        "\\style(basic,base:base,protrusion-amounts:[])\n\\document(style:basic)\nText",
+        LITRYN_DOCUMENT_CONFIG_RESOLVED, NULL, 0, NULL, NULL, 0));
+
+    static const struct
+    {
+        const char *value, *at;
+        litryn_document_config_outcome outcome;
+        const char *words;
+    } bad[] = {
+        /* Finer than a tenth of a percent, or past 0% to 100%, is refused, never rounded. */
+        {"[(characters:\".\",right:100.05%)]", "100.05%", LITRYN_DOCUMENT_CONFIG_BOUNDS,
+         "composition `protrusion-amounts.right` expects a Ratio from 0% to 100% of the edge "
+         "cluster's unexpanded advance, to 0.1%: what it hangs at a line's right edge; an entry "
+         "sets left, right or both"},
+        {"[(characters:\".\",right:50.05%)]", "50.05%", LITRYN_DOCUMENT_CONFIG_BOUNDS, NULL},
+        {"[(characters:\".\",left:101%)]", "101%", LITRYN_DOCUMENT_CONFIG_BOUNDS, NULL},
+        {"[(characters:\".\",left:-1%)]", "-1%", LITRYN_DOCUMENT_CONFIG_BOUNDS, NULL},
+        {"[(characters:\".\",left:1pt)]", "1pt", LITRYN_DOCUMENT_CONFIG_TYPE, NULL},
+        {"[(characters:\".\",left:0.5)]", "0.5", LITRYN_DOCUMENT_CONFIG_TYPE, NULL},
+        {"[(characters:\".\",left:true)]", "true", LITRYN_DOCUMENT_CONFIG_TYPE, NULL},
+        {"[(characters:\"\",right:10%)]", "\"\"", LITRYN_DOCUMENT_CONFIG_BOUNDS,
+         "composition `protrusion-amounts.characters` expects a nonempty String: each character "
+         "of it takes its entry's left and right; required"},
+        {"[(characters:3,left:1%)]", "3", LITRYN_DOCUMENT_CONFIG_TYPE, NULL},
+        {"[(characters:\".\")]", "(characters:\".\")", LITRYN_DOCUMENT_CONFIG_MISSING,
+         "composition `protrusion-amounts` entry sets neither left nor right; write one or both"},
+        {"[(right:10%)]", "(right:10%)", LITRYN_DOCUMENT_CONFIG_MISSING, NULL},
+        {"[(characters:\".\",top:1%)]", "top:1%", LITRYN_DOCUMENT_CONFIG_UNSUPPORTED,
+         "composition `protrusion-amounts` entry has no field `top`; it accepts characters, left, "
+         "right"},
+        {"[(characters:\".\",left:1%,left:2%)]", "left:2%", LITRYN_DOCUMENT_CONFIG_CONFLICT, NULL},
+        {"[1]", "1", LITRYN_DOCUMENT_CONFIG_TYPE,
+         "composition `protrusion-amounts` expects a list of entries, each with characters and "
+         "left, right or both"},
+        {"(characters:\".\",left:1%)", "(characters:\".\",left:1%)", LITRYN_DOCUMENT_CONFIG_TYPE,
+         NULL},
+        {"true", "true", LITRYN_DOCUMENT_CONFIG_TYPE, NULL},
+    };
+
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i)
+    {
+        char text[512];
+        snprintf(text, sizeof(text),
+                 "\\style(basic,protrusion-amounts:%s)\n\\document(style:basic)\nText",
+                 bad[i].value);
+        /* Located within the value, not at an earlier byte that spells the same. */
+        const char *where = strstr(strstr(text, bad[i].value), bad[i].at);
+        CHECK(where != NULL &&
+              amounts_case(text, bad[i].outcome, where, strlen(bad[i].at), bad[i].words, NULL, 0));
+    }
+    puts("PASS protrusion-amounts lists, their style-chain replacement and located refusals");
+    return true;
+}
+
+/* An entry as the editor sends it: left, right, the characters' length, then the bytes padded to
+ * eight; the bytes written. */
+static size_t spelled_entry(unsigned char *out, litryn_u64 left, litryn_u64 right,
+                            const char *characters, size_t count)
+{
+    const litryn_u64 words[3] = {left, right, count};
+    for (size_t w = 0; w < 3; ++w)
+    {
+        for (size_t i = 0; i < 8; ++i)
+        {
+            out[w * 8 + i] = (unsigned char)(words[w] >> (56 - 8 * i));
+        }
+    }
+    const size_t padded = (count + 7) / 8 * 8;
+    memset(out + 24, 0, padded);
+    memcpy(out + 24, characters, count);
+    return 24 + padded;
+}
+
+/* `protrusion-amounts` spelled from the editor's entries: each side written as its exact shortest
+ * percentage, `"` and `\` escaped, appended to what the vector holds; none spells nothing; a side
+ * past 1000 or neither set, no characters, a length past the entries, padding cut short, malformed
+ * UTF-8 or a control character refuses and leaves the vector as it was. */
+static bool amounts_spelling(void)
+{
+    test_allocator_state memory = {0};
+    litryn_vector out;
+    CHECK(litryn_vector_init(&out, test_allocator_make(&memory), 1, 1) == LITRYN_OK);
+    CHECK(litryn_vector_append(&out, "x", 1) == LITRYN_OK);
+    unsigned char entries[256];
+    size_t length = spelled_entry(entries, LITRYN_PROTRUSION_UNSET, 700, ".,", 2);
+    length += spelled_entry(entries + length, 505, 0, "\xe2\x80\x9c\"\\", 5);
+    length += spelled_entry(entries + length, 1000, LITRYN_PROTRUSION_UNSET, "12345678", 8);
+    CHECK(litryn_protrusion_amounts_spell(entries, length, &out) == LITRYN_OK);
+    static const char expected[] =
+        "x[(characters: \".,\", right: 70%), (characters: \"\xe2\x80\x9c\\\"\\\\\", left: 50.5%, "
+        "right: 0%), (characters: \"12345678\", left: 100%)]";
+    CHECK(out.length == sizeof(expected) - 1 && !memcmp(out.data, expected, out.length));
+    out.length = 1;
+    CHECK(litryn_protrusion_amounts_spell(NULL, 0, &out) == LITRYN_OK && out.length == 1);
+
+    static const struct
+    {
+        litryn_u64 left, right;
+        const char *characters;
+        size_t count;
+    } refused[] = {{1001, LITRYN_PROTRUSION_UNSET, ".", 1},
+                   {LITRYN_PROTRUSION_UNSET, LITRYN_PROTRUSION_UNSET, ".", 1},
+                   {0, 0, "", 0},
+                   {0, 0, "\xff", 1},
+                   {0, 0, "\xe2\x80", 2},
+                   {0, 0, "a\x7f", 2},
+                   {0, 0, "a\nb", 3}};
+
+    for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
+    {
+        /* After a good entry, so a refusal takes back what that one appended too. */
+        size_t n = spelled_entry(entries, 0, 0, ".", 1);
+        n += spelled_entry(entries + n, refused[i].left, refused[i].right, refused[i].characters,
+                           refused[i].count);
+        CHECK(litryn_protrusion_amounts_spell(entries, n, &out) != LITRYN_OK && out.length == 1);
+    }
+    /* A length past the entries, padding cut short, and entries not whole words. */
+    length = spelled_entry(entries, 0, 0, "abc", 3);
+    entries[23] = 40;
+    CHECK(litryn_protrusion_amounts_spell(entries, length, &out) != LITRYN_OK && out.length == 1);
+    entries[23] = 3;
+    CHECK(litryn_protrusion_amounts_spell(entries, 24 + 3, &out) != LITRYN_OK && out.length == 1);
+    CHECK(litryn_protrusion_amounts_spell(entries, 24, &out) != LITRYN_OK && out.length == 1);
+    CHECK(litryn_protrusion_amounts_spell(entries, length, &out) == LITRYN_OK);
+    litryn_vector_destroy(&out);
+    CHECK(!memory.live_count);
+    puts("PASS protrusion-amounts spelled from the editor's entries, exact and escaped, and "
+         "refused whole");
+    return true;
+}
+
 int main(void)
 {
     return composition() && justification_ranges() && scoring_values() && named_composition() &&
                    long_style_chain() && composition_declaration_changes() &&
-                   composition_scopes() && composer_levels() && own_options() && exceptions()
+                   composition_scopes() && composer_levels() && own_options() && exceptions() &&
+                   protrusion_amounts() && amounts_spelling()
                ? 0
                : 1;
 }

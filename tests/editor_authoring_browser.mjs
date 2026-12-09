@@ -13,6 +13,7 @@ import {
     openSourcePane,
     closeSourcePane,
     applyStyle,
+    pdfCheck,
 } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
@@ -509,16 +510,10 @@ try {
             await click(hook('export.pdf-proof'));
             // The name seen is the one read: Firefox may replace the file it created while it
             // writes the download.
+            const whole = pdfCheck(b.downloadDir);
             let pdf;
-            await b.wait(
-                async () =>
-                    (pdf = (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.pdf'))),
-            );
-            await downloaded(path.join(b.downloadDir, pdf));
-            assert.equal(
-                (await fs.readFile(path.join(b.downloadDir, pdf))).subarray(0, 8).toString(),
-                '%PDF-1.7',
-            );
+            await b.wait(async () => !!(pdf = await whole()));
+            assert.equal(pdf.bytes.subarray(0, 8).toString(), '%PDF-1.7');
             await click(hook('export.close'));
             assert.deepEqual(b.errors, []);
             console.log(

@@ -874,6 +874,14 @@ static litryn_result svg_open(writer *w, const litryn_text_svg_graphic *g)
         TRY(integer(w, scope->figure - 1));
         TRY(literal(w, "\""));
     }
+    if (scope->free)
+    {
+        TRY(literal(w, " data-free=\""));
+        TRY(literal(w, scope->figure_story_id));
+        TRY(literal(w, " "));
+        TRY(integer(w, scope->free - 1));
+        TRY(literal(w, "\""));
+    }
     if (!litryn_affine_is_identity(&scope->matrix))
     {
         const int64_t m[] = {scope->matrix.a, scope->matrix.b, scope->matrix.c,
@@ -1825,7 +1833,7 @@ static bool rule_skips(const litryn_text_rule *r)
 }
 
 /* The parts of rule i an underline or overline keeps where it skips ink (rule_skips), as an SVG
- * decoration's are cut (cli/native_scene.c svg_band_keep): across each glyph of its line from the
+ * decoration's are cut (app/native_scene.c svg_band_keep): across each glyph of its line from the
  * least to the greatest u where the glyph's own outline meets the rule's band, widened by the
  * band's thickness on either side. Into `spans` (pairs of layout units, ascending and apart, within
  * the rule) the parts kept; *cut false, and `spans` empty, where no glyph meets the band. The
@@ -2674,6 +2682,7 @@ static litryn_result page_key_rest(const litryn_text_display_view *v,
         KEY(2, g->op, g->source, g->before_line - page->first_line, g->line, (litryn_u64)g->left,
             (litryn_u64)g->top, (litryn_u64)g->right, (litryn_u64)g->bottom, (litryn_u64)g->stroke,
             g->rgb[0], g->rgb[1], g->rgb[2], g->scope.figure_story, g->scope.figure);
+        KEY(g->scope.free);
         TRY(key_ink(key, &g->ink));
         KEY(g->overprint, g->frame);
         const litryn_text_svg_image *im = &g->image;

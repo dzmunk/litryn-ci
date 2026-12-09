@@ -1111,13 +1111,44 @@ export function downloadCheck(dir, before, suffix, bytes) {
     };
 }
 
-// Every accepted edit composes the one final layout. Wait for that publication to
-// be installed and idle; never issue a user intention to obtain it.
-export async function awaitPublication(browser, app) {
-    await browser.wait(() => app.snapshot().preview === 'current');
+/** A check for a whole PDF download whose name ends in `suffix`: its path and bytes once one ends
+ * in `%%EOF` with no partial file beside it, else null. A name the browser renames meanwhile
+ * (Firefox writes under a temporary one) is not yet the download. */
+export function pdfCheck(dir, suffix = '.pdf') {
+    return async () => {
+        const names = await fs.readdir(dir);
+        if (names.some((n) => n.endsWith('.part') || n.endsWith('.crdownload'))) return null;
+        for (const name of names.filter((n) => n.endsWith(suffix))) {
+            const at = path.join(dir, name);
+            const bytes = await fs
+                .readFile(at)
+                .catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
+            if (bytes?.subarray(-32).toString().trimEnd().endsWith('%%EOF')) return { at, bytes };
+        }
+        return null;
+    };
+}
+
+// The page of the session's current publication: the session's state current, the page shown
+// and active with that state's revision and publication, the pane idle. A page that is merely
+// active may be the one an edit is replacing, with no caret: a key pressed there is not the
+// page's. Journeys wait for their page through this (tests/journeys.mjs check).
+export async function awaitPublication(browser) {
+    await browser.wait(() =>
+        browser
+            .evaluate(
+                `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&!!p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
+            )
+            .catch(() => false),
+    );
+}
+
+// The first page shown and idle, before a document is opened: the start page, whose state a
+// browser-owned route answers only once its engine is up.
+export async function awaitShownPage(browser) {
     await browser.wait(() =>
         browser.evaluate(
-            `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)}&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+            `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return !!p?.isActive()&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
         ),
     );
 }
