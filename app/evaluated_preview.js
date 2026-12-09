@@ -1934,33 +1934,6 @@ const litrynBuildPreview = async (
             pages: geometry.pageCount,
         }),
         writing: () => (active && associated() ? data.native.writing || null : null),
-        // Caret stops by their logical place, for action replays and the editor's model check
-        // (VALIDATION "Editor model check"): how many there are; a stop's place (its target,
-        // logical position and side, page and line) with its caret line in this window's client
-        // coordinates; the stop at a place. Reading them moves nothing and grants nothing.
-        stops: Object.freeze({
-            count: () => (active ? geometry.stopCount() : 0),
-            place: (id) => {
-                if (!active) return null;
-                const s = geometry.stop(id);
-                let caret = null;
-                try {
-                    caret = geometry.stopLine(id);
-                } catch {
-                    // A page not placed now (scrolled away) has no caret line until it is.
-                }
-                return {
-                    target: s.target,
-                    offset: Number(s.logical),
-                    after: s.after,
-                    page: s.page,
-                    line: s.line,
-                    pending: geometry.pagePending(s.page),
-                    caret,
-                };
-            },
-            at: (target, offset, after) => geometry.stopAt(target, offset, !!after),
-        }),
         observe: () => ({
             planReuse: data.planReuse,
             active,

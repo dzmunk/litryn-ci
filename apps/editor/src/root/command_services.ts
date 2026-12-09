@@ -21,7 +21,6 @@ export function commandServices(
         readonly hosts: Hosts;
         caretOnNewDocument(): void;
         showFormats(formats: Formats): void;
-        reportProblem(): Promise<string | null>;
     },
 ): CommandServices {
     const ui = () => owners.ui;
@@ -56,6 +55,5 @@ export function commandServices(
         openDependencies: () => owners.dependencies.openDependencies(),
         openFile: () => root.hosts.openFile.click(),
         showFormats: (formats) => root.showFormats(formats),
-        reportProblem: () => root.reportProblem(),
     };
 }

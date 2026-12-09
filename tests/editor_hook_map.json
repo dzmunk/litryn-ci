@@ -279,7 +279,6 @@
         "group.width": {"fate": "kept", "place": "Properties › Transform (reference point grid = origin)", "backing": "E"},
         "group.x": {"fate": "kept", "place": "Properties › Transform (reference point grid = origin)", "backing": "E"},
         "group.y": {"fate": "kept", "place": "Properties › Transform (reference point grid = origin)", "backing": "E"},
-        "help.report-problem": {"fate": "kept", "place": "Help › Report a Problem…", "backing": "E"},
         "identity.apply": {"fate": "retired", "place": "live field commits on Enter/blur, one Undo step each (no Apply)", "backing": "E"},
         "identity.author": {"fate": "kept", "place": "Properties › Document (nothing selected): Title/Author/Subject/Keywords", "backing": "E"},
         "identity.cmyk-profile": {"fate": "kept", "place": "Properties › Paper and output › CMYK; status bar output intent", "backing": "E"},

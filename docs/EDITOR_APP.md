@@ -820,30 +820,6 @@ offering only raw download or Discard; filenames are text, never markup. A lost 
 recovery is one JSON download: the acknowledged source as base64 and, as separate uncommitted
 fields, the draft, unsent batches and visual payloads.
 
-### Problem reports
-
-The editor keeps the person's recent actions on the page (`core/action_log.ts`) in the action
-format of [the model check](VALIDATION.md#editor-model-check) (`tests/editor_actions.mjs`): keys
-the page acts on itself (caret keys, Enter, Backspace, Delete, Escape, Ctrl+A, C and X), text
-typed, text pasted or composed, presses at caret stops (a double or triple click one action with
-its count, Shift with its modifier), drags between two stops and every command run through the
-registry (from a menu, a button or a key), with its menu item or key chord. Each names its target
-logically, a stop by its native target, logical position and side, never by pixels. Recording is
-a push onto an array; nothing is read from the engine while typing. The log is a ring of two spans
-of at most 500 actions, each beginning at an idle moment (nothing waiting to be acknowledged, no
-composition, no continuation) with the acknowledged source and revision it starts from; a span
-that outgrows four times that without an idle moment ends the log, which begins again at the next
-one, and another document begins it afresh. Commands run with an argument from a panel are
-recorded by id alone and do not replay.
-
-**Help › Report a Problem…** saves one action file as a download (`litryn-problem-DATE.json`):
-the source at its first span's start, the spans' actions, the source and revision now, the build,
-the route and the window's size. Its writer (`core/action_report.ts`) loads when first chosen.
-`tests/editor_action_sequences_browser.mjs --replay FILE` replays a report with every model-check
-check, scrolling each stop into view before pressing it as a person would, and fails unless it ends
-at the saved source; `tests/editor_problem_report_browser.mjs` records actions, saves a report and
-replays it to the saved source exactly.
-
 ## Browser app structure
 
 The browser app under `apps/editor/src` has this structure; the worker, wire, host and browser
@@ -1066,7 +1042,7 @@ browser-engine route the app loads while the engine starts. A part a first view 
 when first opened (the Examples and New lists, the gallery, Edit Style, Dependencies, Properties'
 sections for an unseen scope, Layers and the Outline's tree until their tabs show (Layers too at the
 Object menu's first verb, its part inert until then), Local recovery's panel until its status bar
-item first opens it, Help › Report a Problem's writer, and a problem's quick fixes, with the name tables they read, fetched once a
+item first opens it, and a problem's quick fixes, with the name tables they read, fetched once a
 source first has a problem: until then its Problems row offers none; a value's note comes with its
 problem from the worker); its styles come with `style.css`, and the build refuses a chunk whose
 stylesheet `style.css` lacks. No form submits the page (its policy is `form-action 'none'`):
