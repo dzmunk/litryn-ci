@@ -1629,7 +1629,8 @@ static bool composed_page_keys(litryn_font_opentype *fonts)
 static litryn_result line_paint(const litryn_native_scene *scene, litryn_allocator a,
                                 const litryn_text_svg_line_text *copies, bool verify,
                                 litryn_vector *out, litryn_vector *keys, size_t *texts,
-                                size_t *line_keys, size_t lines, size_t *copied)
+                                size_t *line_keys, litryn_text_svg_line_head *heads, size_t lines,
+                                size_t *copied)
 {
     size_t spans[2], key_ends[1];
     for (size_t l = 0; l < 2 * lines; ++l)
@@ -1647,7 +1648,8 @@ static litryn_result line_paint(const litryn_native_scene *scene, litryn_allocat
                                      .copies = copies,
                                      .verify_copies = verify,
                                      .line_texts = texts,
-                                     .line_keys = line_keys};
+                                     .line_keys = line_keys,
+                                     .line_heads = heads};
     litryn_text_svg_limits limits = svg_limits();
     limits.glyph_runs = true;
     litryn_text_svg_work work;
@@ -1684,8 +1686,9 @@ static bool composed_line_copies(litryn_font_opentype *fonts)
     const size_t lines = view.line_count;
     const litryn_allocator system = litryn_allocator_system();
     size_t texts[128], line_keys[128], copied = 0;
+    static litryn_text_svg_line_head heads[64];
     litryn_vector cold, cold_keys;
-    CHECK(line_paint(scene, system, NULL, false, &cold, &cold_keys, texts, line_keys, lines,
+    CHECK(line_paint(scene, system, NULL, false, &cold, &cold_keys, texts, line_keys, heads, lines,
                      &copied) == LITRYN_OK &&
           !copied);
     CHECK(scene_occurrences(&cold, "<g data-lines=\"") == 1);
@@ -1693,20 +1696,30 @@ static bool composed_line_copies(litryn_font_opentype *fonts)
     for (size_t l = 0; l < lines; ++l)
     {
         CHECK(texts[2 * l] != SIZE_MAX && line_keys[2 * l] != SIZE_MAX);
-        copies[l] = (litryn_text_svg_line_text){
-            (const unsigned char *)cold.data + texts[2 * l],
-            (const unsigned char *)cold_keys.data + line_keys[2 * l],
-            texts[2 * l + 1] - texts[2 * l], line_keys[2 * l + 1] - line_keys[2 * l]};
+        copies[l] =
+            (litryn_text_svg_line_text){(const unsigned char *)cold.data + texts[2 * l],
+                                        (const unsigned char *)cold_keys.data + line_keys[2 * l],
+                                        texts[2 * l + 1] - texts[2 * l],
+                                        line_keys[2 * l + 1] - line_keys[2 * l],
+                                        {0}};
+        CHECK(heads[l].draws > 0 && !heads[l].shaded);
     }
     /* Both frames' first lines are line 0 of their runs, so the run restarts its bases. */
     CHECK(scene_occurrences(&cold, ";0,") >= 1);
-    for (int verify = 0; verify < 2; ++verify)
+    /* A copy with its head (where it last stood) reads only its first draw, to the same bytes. */
+    for (int verify = 0; verify < 4; ++verify)
     {
         litryn_vector out, keys;
         size_t t[128], k[128];
-        CHECK(line_paint(scene, system, copies, verify, &out, &keys, t, k, lines, &copied) ==
+        static litryn_text_svg_line_head h[64];
+        for (size_t l = 0; l < lines; ++l)
+        {
+            copies[l].head = verify >= 2 ? heads[l] : (litryn_text_svg_line_head){0};
+        }
+        CHECK(line_paint(scene, system, copies, verify % 2, &out, &keys, t, k, h, lines, &copied) ==
               LITRYN_OK);
-        CHECK(copied == (verify ? 0 : lines));
+        CHECK(!memcmp(h, heads, lines * sizeof(*h)));
+        CHECK(copied == (verify % 2 ? 0 : lines));
         CHECK(out.length == cold.length && !memcmp(out.data, cold.data, cold.length));
         CHECK(keys.length == cold_keys.length &&
               !memcmp(keys.data, cold_keys.data, cold_keys.length));
@@ -1715,12 +1728,17 @@ static bool composed_line_copies(litryn_font_opentype *fonts)
         litryn_vector_destroy(&out);
         litryn_vector_destroy(&keys);
     }
-    /* Another line's text, or its key alone, refuses under verify. */
-    for (int part = 0; part < 2; ++part)
+    /* Another line's text, or its key alone, or a head that is not its own, refuses under
+     * verify. */
+    for (int part = 0; part < 3; ++part)
     {
         litryn_text_svg_line_text wrong[64];
         memcpy(wrong, copies, lines * sizeof(*copies));
-        if (part)
+        if (part == 2)
+        {
+            wrong[1].head.x += 1;
+        }
+        else if (part)
         {
             wrong[1].key = copies[0].key;
             wrong[1].key_length = copies[0].key_length;
@@ -1732,7 +1750,7 @@ static bool composed_line_copies(litryn_font_opentype *fonts)
         }
         litryn_vector out, keys;
         size_t t[128], k[128];
-        CHECK(line_paint(scene, system, wrong, true, &out, &keys, t, k, lines, &copied) ==
+        CHECK(line_paint(scene, system, wrong, true, &out, &keys, t, k, NULL, lines, &copied) ==
               LITRYN_ERROR_INVALID_ARGUMENT);
     }
     /* Every allocation failure refuses and leaves nothing behind. */
@@ -1743,7 +1761,7 @@ static bool composed_line_copies(litryn_font_opentype *fonts)
         litryn_vector out, keys;
         size_t t[128], k[128];
         const litryn_result r = line_paint(scene, test_allocator_make(&memory), copies, false, &out,
-                                           &keys, t, k, lines, &copied);
+                                           &keys, t, k, NULL, lines, &copied);
         if (r == LITRYN_OK)
         {
             CHECK(out.length == cold.length && !memcmp(out.data, cold.data, cold.length));

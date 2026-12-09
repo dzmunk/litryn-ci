@@ -905,8 +905,11 @@ A panel keeps its last reading until the next arrives, then changes in place onl
 values changed: nothing rebuilt, emptied, collapsed or scrolled. Properties for text reads the
 caret's paragraph at once when the caret moves to another paragraph or the edit was not typed, else
 once typing rests (`apps/editor/src/core/paragraph_reading.ts`). During a continuation the shell is
-rebuilt once its page is painted, the character and caret first (`status_schedule.ts`); otherwise
-once per task. `tests/editor_typing_calm_browser.mjs` requires Properties for text never to empty,
+rebuilt once its page is painted, the character and caret first (`status_schedule.ts`), and at
+most 250 ms after it was asked for when that page's transfer is slower; otherwise once per task.
+What source commitment decides, the history and with it Undo and Redo, and the work in flight, is
+copied into the store at the acknowledgment itself (`store_mirror.ts` `commit`), never waiting for
+a page's installation. `tests/editor_typing_calm_browser.mjs` requires Properties for text never to empty,
 disable or rebuild a field or show "Reading…" while typing.
 
 ### The typed command and event flow
