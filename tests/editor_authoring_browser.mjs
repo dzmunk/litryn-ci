@@ -98,13 +98,27 @@ try {
         // Firefox creates the target before writing it; wait for a complete, stable file.
         const downloaded = async (file) => {
             let last = -1;
-            await b.wait(async () => {
-                const names = await fs.readdir(b.downloadDir);
-                const size = (await fs.stat(file).catch(() => null))?.size ?? 0;
-                const done = size > 0 && size === last && !names.some((n) => n.endsWith('.part'));
-                last = size;
-                return done;
-            });
+            await b
+                .wait(async () => {
+                    const names = await fs.readdir(b.downloadDir);
+                    const size = (await fs.stat(file).catch(() => null))?.size ?? 0;
+                    const done =
+                        size > 0 && size === last && !names.some((n) => n.endsWith('.part'));
+                    last = size;
+                    return done;
+                })
+                .catch(async (error) => {
+                    const names = await fs.readdir(b.downloadDir);
+                    const sizes = await Promise.all(
+                        names.map(async (n) => {
+                            const at = path.join(b.downloadDir, n);
+                            return `${n}:${(await fs.stat(at).catch(() => null))?.size ?? 'gone'}`;
+                        }),
+                    );
+                    throw Error(`${path.basename(file)} never finished: ${sizes.join(' ')}`, {
+                        cause: error,
+                    });
+                });
         };
         const drag = async (page, a, z) => {
             await queriesQuiet(b);
