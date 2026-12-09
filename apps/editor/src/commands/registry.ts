@@ -28,8 +28,6 @@ export interface CommandContext {
     sourcePane(open: boolean): void;
     /** Sets the canvas zoom: a scale, the width of the pane, or the whole page once. */
     zoom(value: ZoomChoice): void;
-    /** Scrolls the canvas to the page before (-1) or after (1) the one it shows. */
-    stepPage(by: -1 | 1): void;
     workspace: Writer<WorkspaceState>;
     state(): EditorState;
     events: Events;

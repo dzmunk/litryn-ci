@@ -217,9 +217,6 @@ typedef struct litryn_typography_shape
     const char *object_resource;
     unsigned char object_digest[32];
     bool object_artwork; /* object_resource names an \\artwork. */
-    /* The picture is a shape drawn directly (LANGUAGE §5), its own options sizing it, not a
-     * \\group holding one, which draws its artwork as it is. */
-    bool object_drawn;
     /* An image picture's group: its fit (a litryn_publishing_image_fit), content-align position
      * (0 to 8, 4 the centre) and `clip: bounds`. */
     unsigned char object_fit, object_align;

@@ -208,15 +208,6 @@ typedef enum litryn_text_svg_op
     LITRYN_TEXT_SVG_MASK_CLOSE
 } litryn_text_svg_op;
 
-/* How Select takes a free object in text (litryn_text_svg_scope.free): not at all, by its place
- * alone (an artwork's use, a call, a path), or by its place and its size. */
-enum
-{
-    LITRYN_TEXT_SVG_FREE_NONE,
-    LITRYN_TEXT_SVG_FREE_MOVE,
-    LITRYN_TEXT_SVG_FREE_SIZE
-};
-
 /* One group's composition: its own local map and effects, in processing order. A clip with no
  * segments clips everything. `mask` is the 1-based ordinal of a mask defined earlier on this page,
  * zero for none. Geometry is borrowed from the producer's immutable table, which must outlive
@@ -247,12 +238,11 @@ typedef struct litryn_text_svg_scope
      * graph that named it) and index, and one past that index in `figure`. */
     char figure_story_id[64];
     size_t figure_story, figure;
-    /* An object written in that story's text (LANGUAGE "Anchored objects"): one past its index
-     * among the story's figures, of every kind, zero for any other scope and for a repeated
-     * row's copy. SVG names it with the story's id, by which the editor selects it (EDITOR_APP
-     * "Objects in text"); `free` says Select moves it (`anchor: free`), LITRYN_TEXT_SVG_FREE_*. */
-    size_t object;
-    unsigned char free;
+    /* A drawn shape standing free in that story's text (`anchor: free`, LANGUAGE "Anchored
+     * objects"): one past its index among the story's figures, of every kind, zero for any other
+     * scope and for a repeated row's copy. SVG names it with the story's id, by which the
+     * editor's Select tool moves and resizes it (EDITOR_APP "Drawing on a paginate's page"). */
+    size_t free;
 } litryn_text_svg_scope;
 
 /* A filled shape's gradient (LANGUAGE §5), spanning its bounding box: count zero for none, else
@@ -724,7 +714,7 @@ litryn_result litryn_text_svg_rule_segments(litryn_text_svg_outlines *, const li
  * pairs) whose v lies in [low, high], widened into *least and *most: its ends, where it crosses
  * either bound, and its turns in u, each where v is inside. A decoration skipping ink cuts across
  * each glyph from the least to the greatest u where its outline meets the line's band: a placed
- * SVG's (cli/native_scene.c) and a text line's (litryn_text_rule) alike. */
+ * SVG's (app/native_scene.c) and a text line's (litryn_text_rule) alike. */
 void litryn_text_svg_band_reach(const double (*p)[2], size_t degree, double low, double high,
                                 double *least, double *most);
 #endif

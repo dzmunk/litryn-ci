@@ -1,5 +1,5 @@
 // The names in scope from which a close one is offered for a name that names nothing, as
-// `litryn compile` suggests it (src/close_name.h, cli/scope_names.c): the built-in commands and
+// `litryn compile` suggests it (src/close_name.h, app/scope_names.c): the built-in commands and
 // those the document and its libraries declare, a built-in command's options and the built-in
 // colours (scope_names.ts, generated), a declared command's inputs, the styles and shared values
 // the document declares; the search for the closest; and the commands that take an option written

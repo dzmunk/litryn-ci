@@ -120,9 +120,9 @@ export function createPropertiesFrame(
             .flatMap((entry) => sectionsIn(entry.component.root));
     // Each visible section opens as it was last left for this kind of subject.
     const restore = () => {
-        const toggled = ui.store.get().workspace.toggled;
+        const collapsed = ui.store.get().workspace.collapsed;
         for (const section of visible())
-            section.expanded = toggled.includes(sectionKey(shown.kind, section)) !== section.opens;
+            section.expanded = !collapsed.includes(sectionKey(shown.kind, section));
     };
     const apply = () => {
         const find = head.find.value.trim();
@@ -151,7 +151,6 @@ export function createPropertiesFrame(
         runCommand(ui, 'properties.section', {
             key: sectionKey(shown.kind, section),
             open: section.expanded,
-            opens: section.opens,
         });
     });
     const unwatch = ui.store.watch(frameHeader, showHeader, sameHeader);

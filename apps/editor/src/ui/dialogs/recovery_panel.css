@@ -7,6 +7,10 @@
     background: var(--c-panel);
     font-size: var(--fs-sm);
 }
+.recovery-panel > summary {
+    cursor: pointer;
+    padding: var(--s-2);
+}
 .recovery-panel__record {
     display: flex;
     align-items: center;

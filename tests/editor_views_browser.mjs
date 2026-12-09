@@ -110,10 +110,12 @@ try {
             b.evaluate(
                 `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&e.getClientRects().length>0;})()`,
             );
-        // Window › Pages shows the left panel on Pages, and hides it once it shows Pages.
-        if (!(await shown(hook('pages.list')))) await click(hook('pages.toggle'));
-        await shoot('pages');
-        await click(hook('pages.toggle'));
+        const panel = async (name, open, close) => {
+            if (!(await shown(close))) await click(open);
+            await shoot(name);
+            if (await shown(close)) await click(close);
+        };
+        await panel('pages', hook('pages.toggle'), hook('pages.close'));
         // Properties has no close button: Window › Properties shows and hides it.
         if (!(await shown(hook('properties.panel')))) await click(hook('properties.toggle'));
         await shoot('properties');

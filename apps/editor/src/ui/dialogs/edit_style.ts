@@ -1,5 +1,5 @@
 // The Edit Style dialog (the workspace design's Edit Style…): one named style's own options by
-// section, in STYLE_SECTIONS' order (Character to Baseline grid), each with a
+// section, Character, Paragraph, Keeps and breaks, Composition and Paragraph box, each with a
 // mark saying where its value comes from. A field commits on Enter or leaving it (a choice when
 // chosen), one Undo step each, and every paragraph and story naming the style follows; Reset in
 // the mark's menu removes the style's own value, so its base style's applies again. A field whose
@@ -281,7 +281,7 @@ export function createEditStyle(ui: UiContext): EditStyle {
         );
         for (const section of elements)
             section.hidden =
-                section.dataset.testKey === 'Paragraph rules and box' && style === DOCUMENT_STYLE;
+                section.dataset.testKey === 'Paragraph box' && style === DOCUMENT_STYLE;
         for (const b of bound) showBound(b, facts, style);
     };
     const unwatch = [
