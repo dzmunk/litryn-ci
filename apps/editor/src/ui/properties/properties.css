@@ -40,6 +40,24 @@
     grid-template-columns: minmax(0, 1fr);
     row-gap: var(--s-1);
 }
+/* Protrusion amounts: a row of a list's characters, its left and right hangs and its remove
+   button, the rows above Add. */
+.properties__amounts-body {
+    display: grid;
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: var(--s-1);
+}
+.properties__amounts {
+    display: grid;
+    gap: var(--s-1);
+}
+.properties__amount {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: var(--s-1);
+    align-items: center;
+}
 .properties__note {
     margin: 0;
     color: var(--c-fg-3);

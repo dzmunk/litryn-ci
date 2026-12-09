@@ -21,6 +21,7 @@ import {
 import { type Commit, committer, type Marked, refusal, showValue } from './field_commit';
 import type { ReleaseLanguage } from '../../edits/languages';
 import { languageList } from './language_list';
+import { amountsField } from './protrusion_amounts';
 
 type Field = KitField<HTMLInputElement | HTMLSelectElement> & { value?: string };
 type Bound = { name: CompositionField; field: Field };
@@ -174,11 +175,9 @@ function createFields(
 /** The hyphen penalty's slider: a low penalty spaces better, a high one hyphenates less (100 is
  * justified text's default, 5 ragged text's; TEXT_COMPOSITION "Scoring"). */
 export const HYPHEN_PENALTY_ENDS = { max: 1000, low: 'Better spacing', high: 'Fewer hyphens' };
-/** The line penalty's slider: a low penalty spaces better, a high one sets fewer lines (10 is the
- * default). */
-export const LINE_PENALTY_ENDS = { max: 1000, low: 'Better spacing', high: 'Fewer lines' };
 
-/** The word, letter and glyph ranges, the optical edges and the line-breaking penalties. */
+/** The word, letter and glyph ranges, the optical edges with their protrusion amounts and the
+ * line-breaking penalties. */
 function createRanges(fields: ReturnType<typeof createFields>) {
     const { add, choice } = fields;
     const parts = (range: string) =>
@@ -194,6 +193,10 @@ function createRanges(fields: ReturnType<typeof createFields>) {
         test: 'typography.protrusion',
         choices: OFF_ON('On'),
     });
+    // Its own hangs for the characters it lists, before the face's and microtype's.
+    const amounts = add('protrusion-amounts', (onCommit) =>
+        amountsField({ label: 'Protrusion amounts', test: 'typography.amounts', onCommit }),
+    );
     const linePenalty = add('scoring.line-penalty', (onCommit) =>
         numberField({ label: 'Line penalty', step: 10, test: 'typography.line-penalty', onCommit }),
     );
@@ -212,6 +215,7 @@ function createRanges(fields: ReturnType<typeof createFields>) {
             rangeRow('Letter spacing', parts('Letter spacing')),
             glyph,
             protrusion.element,
+            amounts.element,
             linePenalty.element,
             hyphenPenalty.element,
         ],
