@@ -537,6 +537,8 @@ try {
         r.problems.map((p) => [p.code, bad.slice(p.from, p.to)]),
         [[3035, '201%']],
     );
+    // With what the option takes, as `litryn compile` says it.
+    assert.match(r.problems[0].note, /^`max` in `word-spacing` takes /);
     assert.equal(r.source, retained);
     const steps = r.steps;
     r = await worker.request(6, 3, 0, 7);

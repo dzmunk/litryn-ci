@@ -1,6 +1,6 @@
 // The drawing tools (Frame, Image, Rectangle, Ellipse, Line): a drag on a page proposes the new
-// object's box on the 1/64-inch grid, and the session creates it. A generated page holds only its
-// paginate's text and decorations, so it takes no drawing.
+// object's box on the 1/64-inch grid, and the session creates it. A paginate's generated page holds
+// only its text and decorations (LANGUAGE §4): a press there says so and where to draw instead.
 import { say, shown } from '../../messages/say';
 import type { Installation } from './installation';
 import { pagePoint, setAttributes } from './svg';
@@ -12,32 +12,52 @@ type Drawing = {
     reset(): void;
 };
 
-/** Covers every authored page with a drawing surface. */
+/** Covers every page with a drawing surface; a generated page's refuses, saying why. */
 export function installDrawTool(inst: Installation) {
     for (const [page, svg] of inst.pages.entries()) {
-        if (inst.context.graph.pages[page]?.flow != null) continue;
         const layer = inst.svg('g'),
-            surface = inst.svg('rect'),
-            ghost = inst.svg('rect');
+            surface = inst.svg('rect');
         layer.dataset.publishingDraw = inst.context.tool;
         setAttributes(surface, {
             width: svg.viewBox.baseVal.width,
             height: svg.viewBox.baseVal.height,
             fill: 'transparent',
         });
-        surface.style.cursor = 'crosshair';
         surface.style.touchAction = 'none';
+        layer.append(surface);
+        svg.append(layer);
+        inst.add(layer);
+        if (inst.context.graph.pages[page]?.flow != null) {
+            refuseDrawing(inst, page, surface);
+            continue;
+        }
+        surface.style.cursor = 'crosshair';
+        const ghost = inst.svg('rect');
         setAttributes(ghost, {
             fill: '#315cc722',
             stroke: '#315cc7',
             'stroke-width': '.02',
             'pointer-events': 'none',
         });
-        layer.append(surface, ghost);
-        svg.append(layer);
-        inst.add(layer);
+        layer.append(ghost);
         bindDrawing(inst, { page, svg, surface, ghost });
     }
+}
+
+/** A generated page takes no drawn object: a press names the page and where to draw instead. */
+function refuseDrawing(inst: Installation, page: number, surface: SVGRectElement) {
+    surface.style.cursor = 'not-allowed';
+    surface.dataset.publishingDrawRefused = '';
+    surface.addEventListener(
+        'pointerdown',
+        (event) => {
+            if (event.button !== 0) return;
+            event.preventDefault();
+            event.stopImmediatePropagation();
+            inst.report(say('canvas.draw-on-generated-page', { page: page + 1 }));
+        },
+        { capture: true, signal: inst.signal },
+    );
 }
 
 // The pointer on the page, in sixty-fourths of an inch, kept within the page.
@@ -82,7 +102,8 @@ function press(inst: Installation, s: Surface, drawing: Drawing, event: PointerE
     if (!event.isTrusted || event.button !== 0) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    if (!inst.current()) {
+    // A read in flight refuses no press: the drawing goes on, and what it places waits the read.
+    if (!inst.kept()) {
         inst.report(say('editor.still-updating'));
         return;
     }
@@ -100,9 +121,9 @@ function move(inst: Installation, s: Surface, drawing: Drawing, event: PointerEv
     if (!start || start.pointer !== event.pointerId) return;
     event.preventDefault();
     event.stopImmediatePropagation();
-    // A short query the press began (focus left the text) leaves no context for a moment: the
-    // drag goes on, and only a real change of publication cancels it, as when it finishes.
-    if (inst.ports.context() && !inst.current()) {
+    // A read (the press's own, when focus left the text) leaves no context for a moment: the
+    // drag goes on, and only a real change of publication or source cancels it, as when it ends.
+    if (!inst.kept()) {
         drawing.reset();
         inst.report(say('editor.changed-meanwhile'));
         return;
@@ -141,14 +162,12 @@ function finish(inst: Installation, s: Surface, drawing: Drawing, event: Pointer
         inst.report(say('canvas.draw-too-small'));
         return;
     }
-    void place(inst, s.page, proposed);
+    place(inst, s.page, proposed);
 }
 
-// The press itself can start a short query (focus left the text). A finished gesture waits for
-// it, and is only cancelled by real change.
-async function place(inst: Installation, page: number, proposed: number[]) {
-    for (let wait = 0; wait < 100 && !inst.ports.context(); wait++)
-        await new Promise((done) => setTimeout(done, 20));
-    if (inst.current()) inst.ports.create?.(page, proposed, inst.context);
+// A finished gesture is placed unless its publication or source changed; a read still in flight
+// (the press's own, when focus left the text) is waited out by the change it makes.
+function place(inst: Installation, page: number, proposed: number[]) {
+    if (inst.kept()) inst.ports.create?.(page, proposed, inst.context);
     else inst.report(say('editor.changed-meanwhile'));
 }

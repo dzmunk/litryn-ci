@@ -66,18 +66,26 @@ class CanvasOverlay {
         return !!this.gestures.drag || !!this.gestures.crop || !!this.gestures.waiting;
     }
 
+    /** Whether a gesture on `context` may go on: a read (the press's own, a reading of the
+     * selection's typography) leaves no context for a moment but changes neither its publication
+     * nor its source. */
+    private kept(context: CanvasContext) {
+        const now = this.ports.context();
+        return now ? same(now, context) : !!this.ports.held && this.ports.held() === context.key;
+    }
+
     // Keep inert handles through publication refresh. Event handlers recheck the context;
     // retained outlines never authorize an object edit. A tool change is not a refresh:
-    // unchanged pages keep their SVG nodes, so stale handles must be removed explicitly. The
-    // press itself can start a short query (focus left the text), which must not cancel a
-    // gesture that has not moved.
+    // unchanged pages keep their SVG nodes, so stale handles must be removed explicitly. A read
+    // never ends a gesture: a press, drag or crop on the publication and source it holds goes
+    // on, and one that has not moved goes on through any refresh, to be taken by what follows.
     private retire(keepPaint: boolean, mode?: Pick<CanvasContext, 'tool' | 'guidesOnly'>) {
         const { installed } = this;
         const drag = this.gestures.drag;
         if (
             keepPaint &&
             installed &&
-            (!drag || (!drag.dx && !drag.dy)) &&
+            (!drag || (!drag.dx && !drag.dy) || this.kept(installed)) &&
             (!mode || (mode.tool === installed.tool && mode.guidesOnly === installed.guidesOnly))
         )
             return;
@@ -127,6 +135,7 @@ class CanvasOverlay {
             ports: this.ports,
             report: (message) => this.ports.report(message, context),
             current: () => same(this.ports.context(), context),
+            kept: () => this.kept(context),
             add: (layer) => this.layers.push(layer),
         };
         if (context.gridLines)
