@@ -930,16 +930,18 @@ static litryn_result enter(builder *b, frame *f)
         }
         const unsigned place = f->shape.object_place;
         bool in_line = false;
-        if (place & (LITRYN_TEXT_OBJECT_OUTSIDE | LITRYN_TEXT_OBJECT_INSIDE))
+        if (place &
+            (LITRYN_TEXT_OBJECT_OUTSIDE | LITRYN_TEXT_OBJECT_INSIDE | LITRYN_TEXT_OBJECT_FREE))
         {
             TRY(litryn_text_flow_holds_text(&b->flow, &in_line));
         }
         if (in_line)
         {
-            /* A margin note written after text of its paragraph (LANGUAGE §5) stands in that
-             * line, its cell and box empty, so it moves no text; it paints in the margin beside
-             * the line holding it. One starting its paragraph is placed beside the line after it,
-             * as one on lines of its own is (below). */
+            /* A margin note or a free object written after text of its paragraph (LANGUAGE §5)
+             * stands in that line, its cell and box empty, so it moves no text; it paints in the
+             * margin beside the line holding it, or a free object at that line's column's left
+             * edge and top. One starting its paragraph is placed beside the line after it, as one
+             * on lines of its own is (below). */
             const litryn_typography_fragment fragment = {
                 .owner = f->authored ? occurrence.owner : generated_owner(occurrence),
                 .text = f->authored ? f->node : litryn_authored_handle_null(),
@@ -953,8 +955,9 @@ static litryn_result enter(builder *b, frame *f)
                 .clip = f->shape.object_clip,
                 .nudged = f->shape.object_nudged,
                 .nudge = {f->shape.object_nudge[0], f->shape.object_nudge[1]},
-                .margin = place & LITRYN_TEXT_OBJECT_OUTSIDE ? LITRYN_TEXT_EDGE_OUTSIDE
-                                                             : LITRYN_TEXT_EDGE_INSIDE,
+                .margin = place & LITRYN_TEXT_OBJECT_OUTSIDE  ? LITRYN_TEXT_EDGE_OUTSIDE
+                          : place & LITRYN_TEXT_OBJECT_INSIDE ? LITRYN_TEXT_EDGE_INSIDE
+                                                              : LITRYN_TEXT_EDGE_FREE,
                 .margin_origin = whole_origin,
                 .wrap = f->shape.object_wrap};
             object.resource = f->shape.object_resource;
@@ -1148,15 +1151,17 @@ static litryn_result mark_edges(builder *b)
         const bool wrapped = ps[i].object_wrap.kind != LITRYN_PUBLISHING_WRAP_NONE &&
                              (place & (LITRYN_TEXT_OBJECT_TOP | LITRYN_TEXT_OBJECT_BOTTOM));
         if (!ps[i].object || wrapped ||
-            !(place & (LITRYN_TEXT_OBJECT_TOP | LITRYN_TEXT_OBJECT_BOTTOM |
-                       LITRYN_TEXT_OBJECT_OUTSIDE | LITRYN_TEXT_OBJECT_INSIDE)))
+            !(place &
+              (LITRYN_TEXT_OBJECT_TOP | LITRYN_TEXT_OBJECT_BOTTOM | LITRYN_TEXT_OBJECT_OUTSIDE |
+               LITRYN_TEXT_OBJECT_INSIDE | LITRYN_TEXT_OBJECT_FREE)))
         {
             continue;
         }
         const unsigned char edge = place & LITRYN_TEXT_OBJECT_TOP       ? LITRYN_TEXT_EDGE_TOP
                                    : place & LITRYN_TEXT_OBJECT_BOTTOM  ? LITRYN_TEXT_EDGE_BOTTOM
                                    : place & LITRYN_TEXT_OBJECT_OUTSIDE ? LITRYN_TEXT_EDGE_OUTSIDE
-                                                                        : LITRYN_TEXT_EDGE_INSIDE;
+                                   : place & LITRYN_TEXT_OBJECT_INSIDE  ? LITRYN_TEXT_EDGE_INSIDE
+                                                                        : LITRYN_TEXT_EDGE_FREE;
         const size_t context = ps[i].context;
         ps[i].edge = edge;
         for (size_t j = i;

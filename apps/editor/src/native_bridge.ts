@@ -20,6 +20,8 @@ export type NativePreview = {
         count: number,
     ) => { target: string[]; action: number; consumed: number } | null;
     positionInput: (token: string) => boolean;
+    /** Moves the caret by a caret key carried while an edit landed; false with no caret. */
+    moveCaret?: (token: string, move: { key: string; shift: boolean; unit: boolean }) => boolean;
     inspectionSelection: (token: string) => string[] | null;
     revealSelection: (token: string, target: string, anchor: string, focus: string) => boolean;
     /** Find's matches as [anchor, focus] stops, painted under the selection; [] clears them. */

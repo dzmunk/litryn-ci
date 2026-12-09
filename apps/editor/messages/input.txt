@@ -3,6 +3,8 @@
 input.compose-again This character was not taken: compose it again in the text.
 input.retype The document is still updating, so that was not typed: type it again.
 input.paste-again The document is still updating, so that was not pasted: paste it again.
+input.place-caret Click in the text to place the caret: that key had no caret to act at.
+input.move-again Too many keys were pressed while the document updated: move the caret again.
 input.text-kept Some of what you typed could not be placed. It is kept: download it from Problems → Download recovery bundle.
 
 # Copy and Cut on the page.

@@ -506,6 +506,43 @@ static bool repeated_text_and_transforms(void)
     return true;
 }
 
+/* The problem standing in a story is listed wherever the story's result is retained, at its
+ * place in the source as it now stands: a later edit elsewhere, and a completion of the same
+ * revision, neither of which evaluates its story again, keep it in Problems. */
+static bool retained_problem_listed(session *t, const char *place, const char *at)
+{
+    const size_t start = offset_of(t->s, place);
+    size_t listed = 0;
+    for (size_t i = 0; i < t->report.semantic_issue_count; ++i)
+    {
+        const litryn_semantic_issue *issue = &t->report.semantic_issues[i];
+        listed += litryn_semantic_issue_code(issue) == 3170 && issue->origin.start == start;
+    }
+    if (listed != 1)
+        fprintf(stderr, "%s: %zu listed of %zu\n", at, listed, t->report.semantic_issue_count);
+    CHECK(listed == 1);
+    return true;
+}
+
+static bool retained_problems(void)
+{
+    static const char text[] = "\\paginate(b){Beta words.}\n"
+                               "\\paginate(a){Alpha \\heading(level:1,style:nope){words}.}\n";
+    session t;
+    CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
+    CHECK(retained_problem_listed(&t, "nope", "opened"));
+    size_t at = offset_of(t.s, "Beta");
+    CHECK(session_edit(&t, at, at, "Busy "));
+    WORK(1, 1);
+    CHECK(retained_problem_listed(&t, "nope", "retained, moved"));
+    CHECK(litryn_editor_session_prepare(t.s, &t.report) == LITRYN_OK &&
+          t.report.phase == LITRYN_LIVE_READY);
+    CHECK(retained_problem_listed(&t, "nope", "prepared again"));
+    session_close(&t);
+    puts("PASS a retained story's problem stays listed where its source now stands");
+    return true;
+}
+
 static const char shared_values[] =
     "\\let(gap:0.75in)\n"
     "\\let(quiet:1in)\n"
@@ -5671,29 +5708,29 @@ int main(int argc, char **argv)
     else
         result =
             unrelated_growth() && dependencies_invalidate() && repeated_text_and_transforms() &&
-                    retained_blank_keeps_marker() && shared_values_invalidate() &&
-                    value_functions_invalidate() && lua_arguments_read_values() &&
-                    resources_invalidate() && cache_off() && retained_story_edits() &&
-                    sections_refer_to_retained_units() && pending_pages_keep_their_paint() &&
-                    pending_pages_copy_no_line() && pending_pages_keep_their_pictures() &&
-                    exact_pages_follow_the_edit() && taken_pages_stay_exact() &&
-                    a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&
-                    allocation_failures() && elsewhere_pages() && splice_allocation_failures() &&
-                    several_stories_pages() && paragraph_boxes_invalidate() &&
-                    box_width_follows_direction() && scripts_follow_edits() && long_page_labels() &&
-                    running_heads_follow_edits() && artwork_paint_inputs_follow_edits() &&
-                    use_inputs_follow_the_inspector() && uses_placed_from_the_page() &&
-                    lua_valued_options_follow_edits() && lua_text_stroke_follows_edits() &&
-                    named_lists_follow_edits() && running_heads_by_owner() && reference_shows() &&
-                    page_references_settle() && page_references_across_stories() &&
-                    region_tops_follow_edits() && paginate_opening_tops() &&
-                    balanced_columns_follow_edits() && balanced_columns_mixed() &&
-                    split_lanes_follow_edits() && many_columns() && span_bands_follow_edits() &&
-                    span_chapters_follow_edits() && breaks_end_keeps() &&
-                    break_atoms_follow_edits() && balanced_lines_follow_edits() &&
-                    orphans_and_widows_default() && widows_end_a_column_early() &&
-                    hyphens_across_follow_edits() && endnotes_follow_edits() &&
-                    grid_follows_edits() && tabs_follow_direction() &&
+                    retained_problems() && retained_blank_keeps_marker() &&
+                    shared_values_invalidate() && value_functions_invalidate() &&
+                    lua_arguments_read_values() && resources_invalidate() && cache_off() &&
+                    retained_story_edits() && sections_refer_to_retained_units() &&
+                    pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&
+                    pending_pages_keep_their_pictures() && exact_pages_follow_the_edit() &&
+                    taken_pages_stay_exact() && a_paragraph_over_two_pages_leaves_none_pending() &&
+                    stops_refused_by_cause() && allocation_failures() && elsewhere_pages() &&
+                    splice_allocation_failures() && several_stories_pages() &&
+                    paragraph_boxes_invalidate() && box_width_follows_direction() &&
+                    scripts_follow_edits() && long_page_labels() && running_heads_follow_edits() &&
+                    artwork_paint_inputs_follow_edits() && use_inputs_follow_the_inspector() &&
+                    uses_placed_from_the_page() && lua_valued_options_follow_edits() &&
+                    lua_text_stroke_follows_edits() && named_lists_follow_edits() &&
+                    running_heads_by_owner() && reference_shows() && page_references_settle() &&
+                    page_references_across_stories() && region_tops_follow_edits() &&
+                    paginate_opening_tops() && balanced_columns_follow_edits() &&
+                    balanced_columns_mixed() && split_lanes_follow_edits() && many_columns() &&
+                    span_bands_follow_edits() && span_chapters_follow_edits() &&
+                    breaks_end_keeps() && break_atoms_follow_edits() &&
+                    balanced_lines_follow_edits() && orphans_and_widows_default() &&
+                    widows_end_a_column_early() && hyphens_across_follow_edits() &&
+                    endnotes_follow_edits() && grid_follows_edits() && tabs_follow_direction() &&
                     repeated_rows_follow_edits() && repeated_rows_never_fit() &&
                     footnotes_follow_edits() && footnoted_pages_follow_edits() &&
                     drop_caps_follow_direction() && anchored_wraps() &&

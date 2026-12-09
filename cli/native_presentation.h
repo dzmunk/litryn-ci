@@ -224,8 +224,9 @@ typedef struct litryn_native_figure
      * with its line's glyphs (place + axes(p - anchor)); all zero upright. */
     litryn_layout_unit axes[4], place[2], anchor[2];
     /* A margin note (`anchor: outside | inside`): its box's top left, paper-local, in the page
-     * margin beside its anchor line. */
-    bool margin;
+     * margin beside its anchor line; a free object's (`anchor: free`, `free`) at its anchor
+     * line. */
+    bool margin, free;
     litryn_layout_unit margin_x, margin_y;
     /* Its `x` and `y` (LANGUAGE §5): painted this far right and down from the place above,
      * which layout gave it without them; zero when unwritten. */

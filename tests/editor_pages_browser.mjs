@@ -108,19 +108,26 @@ try {
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector('[data-publishing-object="${id}"] rect');g.scrollIntoView({block:'center'});const r=g.getBoundingClientRect(),fr=f.getBoundingClientRect();return{x:fr.x+r.x+r.width/2,y:fr.y+r.y+r.height/2};})()`,
             );
         };
-        // Narrow windows collapse Pages into an overlay opened from Window › Pages.
+        // Narrow windows collapse Pages into an overlay opened from View → Pages.
         const pagesShown = () =>
             b.evaluate(
                 `getComputedStyle(document.querySelector(${jsHook('pages.panel')})).display!=='none'`,
             );
         const showPages = async () => {
             if (await pagesShown()) return false;
+            await click(hook('menu.view'));
             await click(hook('pages.toggle'));
             await b.wait(pagesShown);
+            if (
+                await b.evaluate(
+                    `document.querySelector(${jsHook('menu.view')}).getAttribute('aria-expanded')==='true'`,
+                )
+            )
+                await click(hook('menu.view'));
             return true;
         };
         const hidePages = async (opened) => {
-            if (opened) await click(hook('pages.toggle'));
+            if (opened) await click(hook('pages.close'));
         };
         const choose = async (selector, value) => {
             await b.reveal(selector);
@@ -221,7 +228,7 @@ try {
                 batch < 60 && grown.generated.length === initial.generated.length;
                 batch++
             ) {
-                // A short paragraph per batch: Enter beside the typed space absorbs it.
+                // A short paragraph per batch, the typed space ending it where it is written.
                 await b.type('and one more quiet street to notice on the long way home ');
                 await b.key('Enter');
                 await b.type('Another walk ');
@@ -386,17 +393,17 @@ try {
             const extended = await pages(),
                 occurrence = extended.generated.length;
             assert(occurrence > initial.generated.length);
-            await click(hook('tool.rectangle'));
+            await click(hook('tool.frame'));
             await b.wait(() =>
                 b.evaluate(
-                    `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-draw="rectangle"]')`,
+                    `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-draw="frame"]')`,
                 ),
             );
             assert(
                 await b.evaluate(
                     `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;return [...d.querySelectorAll('svg.page')].every((page,i)=>!!page.querySelector('[data-publishing-draw]')&&!!page.querySelector('[data-publishing-draw-refused]')===!!document.querySelectorAll(${jsHook('pages.list', ' li')})[i]?.querySelector('button[data-generated=true]'));})()`,
                 ),
-                'a draw surface on each page, refusing on each generated page',
+                'a draw surface on each page, refusing a frame on each generated page',
             );
             await b.key('Escape');
             await click(hook('tool.select'));

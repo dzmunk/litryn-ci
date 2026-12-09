@@ -226,8 +226,12 @@ node tests/journeys.mjs runs --lane acceptance --browser firefox   # NAME BROWSE
 LITRYN_EDITOR_ASSETS=... node tests/journeys.mjs argv editor_editorial_browser firefox native --worker W
 ```
 
-`modules` runs `node tests/journeys.mjs check`: it fails when an entry is malformed or when a
-`tests/*_browser.mjs` or `tests/*_journey.mjs` that no test imports as a module is not listed.
+`modules` runs `node tests/journeys.mjs check`: it fails when an entry is malformed, when a
+`tests/*_browser.mjs` or `tests/*_journey.mjs` that no test imports as a module is not listed, or
+when a test reads a page's activity without naming the session's publication. A page that is
+merely active may be the one an edit is replacing, with no caret, so a journey waits for its page
+with the driver's `awaitPublication`; a read that is no such wait says so in a comment beginning
+`// Not a wait for the current page:` just before it.
 Full acceptance prints each measurement and manual journey as UNRUN with its reason.
 
 ### Browser-owned engine
