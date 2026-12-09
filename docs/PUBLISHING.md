@@ -1443,7 +1443,7 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   never names the publication, so a
   kept page keeps its tag. The producer charges the omitted shell and base64 to the caller's aggregate
   allowance, with no allowance per section; failure leaves output unchanged.
-- **Page table** (`cli/evaluated_html.c`): a big-endian u64 page count and base generation,
+- **Page table** (`app/evaluated_html.c`): a big-endian u64 page count and base generation,
   then per page a big-endian u64 state word and the 32-byte digest of the page's mark unit (zero: no
   marks). Bit 0 is *exact* (set) or *pending* (clear); bit 1 says the page's generated read-only
   fields (a folio's page count) are pending while its story text is exact; any other bit, or bit 1

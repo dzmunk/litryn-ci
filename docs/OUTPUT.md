@@ -36,7 +36,7 @@ JavaScript.
 
 ### Ownership and preparation
 
-`cli/native_presentation` projects semantics and lays out the **same completed document result** in
+`app/native_presentation` projects semantics and lays out the **same completed document result** in
 one operation, checking both producers against one still-live materialized input (equal text or
 caller IDs do not suffice) and a source excerpt against the evaluation source's exact object,
 revision and length; detached queries never consult these checks. It then owns a render frame
@@ -128,7 +128,7 @@ staging allocations count as storage.
 `wasm/inspection` compiles the same query and packet sources into an isolated module with no
 source-editing, runtime, shaping or font-loader export, filesystem or dynamic execution.
 `litryn_inspection_abi_version` returns the reader's interface version, `LITRYN_INSPECTION_ABI` in
-`cli/inspection_abi.h`, its one source: the reader's assets record it as `abi` in
+`app/inspection_abi.h`, its one source: the reader's assets record it as `abi` in
 `litryn_inspection.json`, and the editor's build and server and the page's geometry adapter (built
 with it) refuse a reader with another at load, never as a silent query refusal
 (`tests/native_inspection_wasm.mjs` holds the reader and its assets to the header). Memory grows to
@@ -208,7 +208,7 @@ moved; every other line is flattened and checked as the flat decoder does. A pag
 moved apart is changed; any refusal loads the complete packet. The result equals the complete decode
 field for field (`changed_page_checks`, `tests/editor_publication_reuse.mjs`). The frame finds the base
 line each line's unit came from by its key, first in step with the last line found and then within
-64 lines of it (`litrynReusedLines`, `cli/native_geometry.js`): lines an edit inserted or removed
+64 lines of it (`litrynReusedLines`, `app/native_geometry.js`): lines an edit inserted or removed
 move the rest alike, so a typed character's load indexes nothing, and only past 64 lines not found
 so is every base line indexed by key. `#reader-verify=1` on
 a fresh launch URL imports each changed load completely as another generation and refuses any
@@ -414,7 +414,7 @@ and standalone HTML keep one `<use>` a glyph.
 relative to its frame's run), `data-glyphs` per line its glyphs' records relative to the header: the
 tuple's fields and the colour (zero black, else COLOR_SET | 0xRRGGBB), a field equal to the previous
 glyph's left empty and trailing empties dropped; then, where present, a turn, a stroke and a
-gradient. `src/text_svg.c` (`glyph_run`) writes and `cli/native_presentation_reuse.js` reads the
+gradient. `src/text_svg.c` (`glyph_run`) writes and `app/native_presentation_reuse.js` reads the
 separators and field order.
 
 - **Turned:** the inline axis (a, b) and, where the block axis (c, d) is not (-b, a) (skew, ribbon),
@@ -454,7 +454,7 @@ that form, and a rule ends a glyph run, so a changed rule repaints its page.
 
 [Skipping ink](TEXT_COMPOSITION.md#underlines-and-overlines-skip-ink) is one function shared by SVG,
 PDF and the effect raster (`rule_keep` in `src/text_svg.c`), glyph outlines with SVG decorations'
-intercepts (`litryn_text_svg_band_reach`, shared with `cli/native_scene_drawing.c`); each part is its own
+intercepts (`litryn_text_svg_band_reach`, shared with `app/native_scene_drawing.c`); each part is its own
 element and `re`, and the raster's outline (`litryn_text_svg_rule_outline`) holds a box a part. A
 rule is whole under `LITRYN_TEXT_RULE_WHOLE`, written for `skip: false`
 (`LITRYN_TYPOGRAPHY_LINE_WHOLE`) and the scripts that keep it whole.
@@ -871,9 +871,9 @@ view has a nonzero, nonreused publication token; copied authored handles are met
 edit targets.
 
 Projection bounds bytes, records, visits, depth and storage (old and new overlapping); failures
-preserve previous snapshots and outputs; policies are explicit in `cli/preview_policy.c`. A failed
+preserve previous snapshots and outputs; policies are explicit in `app/preview_policy.c`. A failed
 render cannot roll back a committed transaction; there is no logical-HTML or browser-shaped
-fallback. `cli/evaluated_html.c` serializes the snapshot with native SVG and its packet, full HTML
+fallback. `app/evaluated_html.c` serializes the snapshot with native SVG and its packet, full HTML
 and sections through one serializer, full output an independent reconstruction control; fixed
 scripts build text with DOM Text operations, and only matching native assets supply the engine. This
 HTML is the editor's publication form; final output is `litryn compile` (PDF, SVG, facts).

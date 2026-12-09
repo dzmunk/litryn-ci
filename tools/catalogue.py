@@ -19,7 +19,7 @@ names in scope from which `litryn compile` and the editor suggest a close one fo
 nothing (src/close_name.h): every built-in command, from src/command_names.h, and each built-in
 command's options, from src/value_matrix.c's rows (CONTEXT_COMMANDS) and the options their notes
 name beside them (`y` the same, with `height`, on an ellipse too: NOTED), into
-cli/command_options.h and apps/editor/src/edits/scope_names.ts. It fails on a row it cannot place:
+app/command_options.h and apps/editor/src/edits/scope_names.ts. It fails on a row it cannot place:
 a context no command takes, a note naming what NOTED does not list, or a row its reading brace by
 brace and an independent reading line by line do not agree on.
 
@@ -58,7 +58,7 @@ MATH_NAME = re.compile(r"\b(?:SYM|LOW|UP|LARGE|NAMED|FORM|ACCENT|SPACE)\(\"([A-Z
 COMMAND_NAMES = ROOT / "src/command_names.h"
 VALUE_MATRIX = ROOT / "src/value_matrix.c"
 COLOR_VALUE = ROOT / "src/color_value.c"
-OPTIONS_C = ROOT / "cli/command_options.h"
+OPTIONS_C = ROOT / "app/command_options.h"
 SCOPE_TS = ROOT / "apps/editor/src/edits/scope_names.ts"
 STARTERS = ROOT / "examples/starters"
 STARTERS_C = ROOT / "cli/starter_catalogue.h"
@@ -151,7 +151,7 @@ PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9-]*)\}")
 # declared.
 BANDS = (
     (0, 999, 0, "include/litryn/syntax.h", "litryn_syntax_diagnostic_code", "LITRYN_SYNTAX_DIAG_"),
-    (1000, 1999, 1000, "cli/live_session.h", "litryn_live_phase", "LITRYN_LIVE_"),
+    (1000, 1999, 1000, "app/live_session.h", "litryn_live_phase", "LITRYN_LIVE_"),
     (2000, 2999, 2000, "src/semantic_index.h", "litryn_semantic_issue_kind", "LITRYN_SEMANTIC_"),
     (3000, 3999, 3000, "src/publishing.h", "litryn_publishing_hint", "LITRYN_PUBLISHING_HINT_"),
     (

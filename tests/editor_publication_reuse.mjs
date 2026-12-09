@@ -26,9 +26,9 @@ const nameBytes = (name) => {
     return b;
 };
 const snapshotWindow = {};
-vm.runInNewContext(fs.readFileSync('cli/native_snapshot.js', 'utf8'), { window: snapshotWindow });
+vm.runInNewContext(fs.readFileSync('app/native_snapshot.js', 'utf8'), { window: snapshotWindow });
 const paintWindow = {};
-vm.runInNewContext(fs.readFileSync('cli/native_presentation_reuse.js', 'utf8'), {
+vm.runInNewContext(fs.readFileSync('app/native_presentation_reuse.js', 'utf8'), {
     window: paintWindow,
 });
 // The page reader's partition from the body's units (litrynPaintUnits) equals its partition of
@@ -206,10 +206,10 @@ function pointerAnswers(module, generation) {
     }
     return answers;
 }
-// The frame's own matching of lines to the base's (cli/native_geometry.js).
+// The frame's own matching of lines to the base's (app/native_geometry.js).
 const geometry = {};
 {
-    const source = fs.readFileSync('cli/native_geometry.js', 'utf8');
+    const source = fs.readFileSync('app/native_geometry.js', 'utf8');
     vm.runInNewContext(source.slice(0, source.indexOf('// Geometry adapter')), {
         window: geometry,
     });

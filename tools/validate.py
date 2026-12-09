@@ -651,11 +651,11 @@ FORMAT_GENERATED = {
     "tests/hyphenation_liang_cases.h",
     "tests/line_dictionary_cases.h",
     "src/hyphenation_liang_languages.h",
-    "cli/font_catalogue_faces.h",
+    "app/font_catalogue_faces.h",
     "apps/editor/host/protocol_constants.mjs",
     "src/problem_text.c",
     "src/problem_text.h",
-    "cli/command_options.h",
+    "app/command_options.h",
     "cli/starter_catalogue.h",
 }
 
@@ -796,6 +796,7 @@ def module_check() -> None:
             raise SystemExit(f"modified LuaJIT upstream source: {name}")
     for path in [
         *(ROOT / "src").glob("*.[ch]"),
+        *(ROOT / "app").glob("*.[ch]"),
         *(ROOT / "cli").glob("*.[ch]"),
         *(ROOT / "include/litryn").glob("*.h"),
     ]:
@@ -811,6 +812,7 @@ def module_check() -> None:
         [
             *(ROOT / "include/litryn").glob("*.h"),
             *(ROOT / "src").glob("*.h"),
+            *(ROOT / "app").glob("*.h"),
             *(ROOT / "cli").glob("*.h"),
         ]
     )
@@ -823,6 +825,7 @@ def module_check() -> None:
                 path.parent / name,
                 ROOT / "include" / name,
                 ROOT / "src" / name,
+                ROOT / "app" / name,
                 ROOT / "cli" / name,
             ]
             for candidate in candidates:
@@ -864,8 +867,8 @@ def module_check() -> None:
     for name in (
         "src/source_projection.c",
         "src/source_history.c",
-        "cli/editor_session.c",
-        "cli/editor_response.c",
+        "app/editor_session.c",
+        "app/editor_response.c",
     ):
         body = (ROOT / name).read_text()
         if re.search(r'#include\s*[<"](?:sys/|unistd|windows|pthread|fcntl)', body) or re.search(
@@ -873,7 +876,7 @@ def module_check() -> None:
         ):
             raise SystemExit(f"OS/process I/O in private application service: {name}")
     response_includes = re.findall(
-        r'#include\s*[<"]([^">]+)', (ROOT / "cli/editor_response.c").read_text()
+        r'#include\s*[<"]([^">]+)', (ROOT / "app/editor_response.c").read_text()
     )
     # Fixed ID records use only C byte copying; no new engine or host dependency.
     if set(response_includes) != {"editor_response.h", "editor_protocol.h", "string.h"}:
@@ -910,11 +913,15 @@ def module_check() -> None:
                 "line_compose.h",
                 "lineflow_internal.h",
             }
-            or p.parent == ROOT / "cli"
+            or p.parent in {ROOT / "app", ROOT / "cli"}
             for p in transitive
         ):
             raise SystemExit(f"core translation unit depends on editing/host interfaces: {name}")
-    for path in [*(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         if (ROOT / "src/authored_plan_build.h") in dependencies(path) and path.name not in {
             "authored_edit_text.c",
             "authored_edit_paragraph.c",
@@ -925,7 +932,12 @@ def module_check() -> None:
         }:
             raise SystemExit(f"plan construction facts exposed outside planners: {path}")
     access = ROOT / "src/authored_table_access.h"
-    for path in [*reachable, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *reachable,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if access in transitive and path.name not in {"authored.c", "authored_table.c"}:
@@ -1168,7 +1180,12 @@ def module_check() -> None:
         ROOT / "include/litryn/vector.h",
     }:
         raise SystemExit("HarfBuzz adapter acquired unrelated dependencies")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if {typesetting, adapter} & transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1319,7 +1336,12 @@ def module_check() -> None:
         ROOT / "src/resource_digest.h",
     }:
         raise SystemExit("word lists acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if linebreak in transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1410,7 +1432,12 @@ def module_check() -> None:
         raise SystemExit("lineflow implementation acquired unrelated authority")
     if dependencies(ROOT / "src/layout_unit.c") != {layout_unit, ROOT / "src/integer_ratio.h"}:
         raise SystemExit("layout measurement acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if {lineflow, layout_unit} & transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1495,7 +1522,12 @@ def module_check() -> None:
         ROOT / "src/typesetting_shape.c"
     ) != {shape}:
         raise SystemExit("shared shape validation acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if reconstruct in transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1558,7 +1590,12 @@ def module_check() -> None:
         ROOT / "src/line_discretionary.c"
     ) != {ROOT / "src/line_discretionary_internal.h", shape, ROOT / "src/utf8.h"}:
         raise SystemExit("discretionary shaping acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if discretionary in transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1636,7 +1673,12 @@ def module_check() -> None:
         ROOT / "src/tab_stop.h",
     }:
         raise SystemExit("lineflow engine acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if compose in transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1709,7 +1751,12 @@ def module_check() -> None:
         raise SystemExit("justification acquired unrelated authority")
     if dependencies(ROOT / "src/integer_ratio.c") != {ratio}:
         raise SystemExit("integer ratio helper acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if justification in transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1950,7 +1997,12 @@ def module_check() -> None:
         ROOT / "include/litryn/vector.h",
     }:
         raise SystemExit("hyphenation acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if hyphenation in transitive and path.name not in {
@@ -1994,7 +2046,12 @@ def module_check() -> None:
         raise SystemExit("hyphenation must link only downward to linebreak")
     print("PASS: hyphenation -> linebreak, no layout/Unicode/provider implementation dependency")
     liang = ROOT / "src/hyphenation_liang.h"
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         if liang in dependencies(path) and path.name not in {
             "hyphenation_liang.c",
             "text_layout.c",
@@ -2519,7 +2576,12 @@ def module_check() -> None:
             raise SystemExit(
                 f"unexpected candidate-engine dependency in {name}: {actual ^ allowed}"
             )
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         for header, owners in helper_owners.items():
             if ROOT / "src" / header in direct and path.name not in owners:
@@ -2651,9 +2713,53 @@ def module_check() -> None:
     reuse_module_check(dependencies, reachable)
     print(f"PASS: {len(paths)} header dependency graphs and core/editing/host boundaries")
     editor_architecture_check()
+    file_size_check()
     journey_list_check()
     current_state_check()
     run([sys.executable, "tools/dead_code.py"])
+
+
+# The longest a C, JavaScript or TypeScript file may be (DEVELOPMENT "File sizes"): a test file
+# under tests/ the second, any other source the first.
+FILE_SIZE_CEILINGS = (6000, 10000)
+FILE_SIZE_BASELINE = ROOT / "tools/file-size-baseline.json"
+
+
+def file_size_check() -> None:
+    """No source grows past its ceiling. A file already past it is listed in the baseline with the
+    lines it may reach until it is split; the entry only falls, and goes once the file is back under
+    the ceiling, so a split file never grows back."""
+    baseline = json.loads(FILE_SIZE_BASELINE.read_text())["files"]
+    names = subprocess.run(
+        ["git", "ls-files", "-z", "*.c", "*.h", "*.js", "*.mjs", "*.ts"],
+        cwd=ROOT,
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE,
+    ).stdout.split("\0")
+    problems = []
+    measured = 0
+    for name in sorted(n for n in names if n and not n.startswith("dependencies/")):
+        if name in FORMAT_GENERATED:
+            continue
+        measured += 1
+        ceiling = FILE_SIZE_CEILINGS[name.startswith("tests/")]
+        lines = (ROOT / name).read_bytes().count(b"\n")
+        allowed = baseline.get(name)
+        if allowed is None:
+            if lines > ceiling:
+                problems.append(f"{name}: {lines} lines, over the {ceiling}-line ceiling; split it")
+        elif lines <= ceiling:
+            problems.append(f"{name}: {lines} lines, under the ceiling; remove its baseline entry")
+        elif lines > allowed:
+            problems.append(f"{name}: {lines} lines, past its baseline's {allowed}; split it")
+        elif allowed - lines > 2000:
+            problems.append(f"{name}: {lines} lines; lower its baseline from {allowed}")
+    for name in sorted(set(baseline) - {n for n in names if n}):
+        problems.append(f"{name}: in the size baseline but not in the tree; remove its entry")
+    if problems:
+        raise SystemExit("file sizes (tools/file-size-baseline.json):\n  " + "\n  ".join(problems))
+    print(f"PASS: {measured} C, JavaScript and TypeScript files within their line ceilings")
 
 
 def dead_check(build_root: Path, jobs: int) -> None:
@@ -2748,6 +2854,7 @@ def edit_module_check(dependencies, reachable) -> None:
     for path in [
         *reachable,
         *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
         *(ROOT / "cli").glob("*.c"),
         *(ROOT / "tests").rglob("*.c"),
     ]:
@@ -2777,6 +2884,7 @@ def edit_module_check(dependencies, reachable) -> None:
     sources = [
         *reachable,
         *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
         *(ROOT / "cli").glob("*.c"),
         *(ROOT / "tests").rglob("*.c"),
         *(ROOT / "tests").rglob("*.h"),
@@ -2852,6 +2960,7 @@ def reuse_module_check(dependencies, reachable) -> None:
     for path in [
         *reachable,
         *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
         *(ROOT / "cli").glob("*.c"),
         *(ROOT / "tests").rglob("*.c"),
     ]:
@@ -2894,6 +3003,7 @@ def header_check(compiler: str, build_root: Path, private: bool = False) -> None
     headers = sorted((ROOT / "include" / "litryn").glob("*.h"))
     if private:
         headers += sorted((ROOT / "src").glob("*.h"))
+        headers += sorted((ROOT / "app").glob("*.h"))
         headers += sorted((ROOT / "cli").glob("*.h"))
     if not headers:
         raise SystemExit("no headers found")
@@ -2921,6 +3031,8 @@ def header_check(compiler: str, build_root: Path, private: bool = False) -> None
                     str(ROOT / "include"),
                     "-I",
                     str(ROOT / "src"),
+                    "-I",
+                    str(ROOT / "app"),
                     "-I",
                     str(ROOT / "cli"),
                     "-fsyntax-only",

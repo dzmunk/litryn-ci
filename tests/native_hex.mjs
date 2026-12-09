@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import vm from 'node:vm';
 import { temporaryDirectory } from './temporary_directory.mjs';
-const source = await fs.readFile('cli/evaluated_preview.js', 'utf8');
+const source = await fs.readFile('app/evaluated_preview.js', 'utf8');
 const begin = source.indexOf('    const unhex = (s) => {');
 const end = source.indexOf('    const decoder', begin);
 assert(begin >= 0 && end > begin);
@@ -24,7 +24,7 @@ console.log(
 // Independent scoped-metadata expectations. These offsets describe only the
 // read-only transcript; native target ranges and the packet are never rebased.
 const snapshotWindow = {};
-vm.runInNewContext(await fs.readFile('cli/native_snapshot.js', 'utf8'), { window: snapshotWindow });
+vm.runInNewContext(await fs.readFile('app/native_snapshot.js', 'utf8'), { window: snapshotWindow });
 const normalize = snapshotWindow.litrynSnapshot;
 const plain = { version: 2 };
 assert.equal(normalize(plain), plain);
@@ -164,7 +164,7 @@ if (supplied || process.argv[2]) {
     }
     const html = await fs.readFile(filename, 'utf8');
     const paintOwner = {};
-    vm.runInNewContext(await fs.readFile('cli/native_presentation_reuse.js', 'utf8'), {
+    vm.runInNewContext(await fs.readFile('app/native_presentation_reuse.js', 'utf8'), {
         window: paintOwner,
     });
     const { body } = paintOwner.litrynPublicationBody(html);

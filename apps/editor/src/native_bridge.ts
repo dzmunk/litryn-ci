@@ -138,9 +138,9 @@ declare global {
          * is asked for meanwhile (core/session_queue.ts), so a check can see them. */
         litrynCompletionHeld?: boolean;
         /** The last page in the preview's viewport plus one, 0 before a page is shown
-         * (cli/evaluated_preview.js). */
+         * (app/evaluated_preview.js). */
         litrynViewportEnd?: () => number;
-        /** The page's caret layer (cli/native_caret.js). */
+        /** The page's caret layer (app/native_caret.js). */
         litrynCaret?: {
             typed(kind: TypedKind): void;
             /** Typing rested: the caret blinks again from its shown phase. */
