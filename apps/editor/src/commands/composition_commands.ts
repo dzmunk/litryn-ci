@@ -6,8 +6,6 @@
 import type { CompositionState } from '../protocol';
 import type { Outcome } from '../state/slices';
 import { COMPOSITION_SHORTCUTS, compositionValue, isRangePart } from '../edits/typography_units';
-import { amountsValue } from '../edits/protrusion_amounts';
-import { DOCUMENT_STYLE } from '../edits/styles';
 import { admit } from './document_commands';
 import { refused } from './property_commands';
 import { say, shown } from '../messages/say';
@@ -48,36 +46,8 @@ function caret(context: CommandContext) {
     return selection?.visual ? { target: selection.target } : {};
 }
 
-/** The document's `protrusion-amounts` list as its field commits it: its entries spelled natively
- * among \document's own options, or none written as `[]`. */
-async function documentAmounts(context: CommandContext, typed: string, document: string) {
-    const entries = amountsValue(typed);
-    if (typeof entries === 'string') return refused(entries);
-    try {
-        const blocked = await settled(context, document);
-        if (blocked) return refused(blocked);
-        const live = context.services.session.current;
-        if (!live) return refused(say('editor.no-document'));
-        await context.services.session.changePublishing(
-            {
-                kind: 'style-composition',
-                style: DOCUMENT_STYLE,
-                field: 'protrusion-amounts',
-                inherit: false,
-                value: entries.length ? entries : 0,
-            },
-            live.document,
-            live.revision,
-        );
-        return { kind: 'ok' } as const;
-    } catch (error) {
-        return refused(shown(error));
-    }
-}
-
 async function setComposition(context: CommandContext, arg: unknown): Promise<Outcome> {
     const { field, value: typed, document } = arg as CompositionSetting;
-    if (field === 'protrusion-amounts') return documentAmounts(context, typed, document);
     const checked = compositionValue(field, typed);
     if (typeof checked === 'string') return refused(checked);
     try {

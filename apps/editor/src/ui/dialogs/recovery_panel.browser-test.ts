@@ -21,10 +21,16 @@ test('the recovery panel lists each kept copy and acts on the one chosen', async
         download: (copy) => acted.push(`download ${copy.id}`),
         discard: async (copy) => void acted.push(`discard ${copy.id}`),
     });
-    root.append(panel.root);
+    root.append(panel.item, panel.root);
     await settle();
     const hook = (name: string) => panel.root.querySelector<HTMLElement>(`[data-test="${name}"]`)!;
     assert.equal(panel.root.dataset.test, 'recovery.panel', 'hook');
+    assert.equal(panel.item.dataset.test, 'recovery.item', 'item hook');
+    assert.equal(panel.item.textContent, 'Recovery off', 'the item says recovery is off');
+    assert.ok(panel.root.hidden, 'the panel waits for the item');
+    panel.item.click();
+    assert.ok(!panel.root.hidden, 'the item opens the panel');
+    assert.equal(panel.item.getAttribute('aria-expanded'), 'true', 'and says so');
     const rows = hook('recovery.records').querySelectorAll<HTMLElement>('[data-recovery-id]');
     assert.equal(rows.length, 2, 'one row per kept copy');
     assert.ok(rows[0].textContent!.startsWith('Kept.litryn — checkpoint'), 'the label first');
@@ -47,4 +53,13 @@ test('the recovery panel lists each kept copy and acts on the one chosen', async
         'Recovery checkpoint persisted locally.',
         'state',
     );
+    enabled = true;
+    panel.report('Recovery checkpoint kept in this browser. It is not a saved file.');
+    assert.ok(
+        /^Recovery copy \d/.test(panel.item.textContent ?? ''),
+        `the item names the last copy's time: ${panel.item.textContent}`,
+    );
+    assert.equal(panel.item.title, hook('recovery.status').textContent, 'its tip is the state');
+    panel.item.click();
+    assert.ok(panel.root.hidden, 'the item closes the panel');
 });

@@ -1,15 +1,16 @@
-// The fields Properties for text writes on the caret's paragraph (LANGUAGE §6): Paragraph's
-// alignment and direction, and Composition's hyphenation, word, letter and glyph ranges, optical
-// margins with their protrusion amounts and line-breaking penalties. Each has a provenance mark saying where its value comes
-// from; its menu's Reset removes what this paragraph writes.
+// The composition fields Properties for text writes on the caret's paragraph (LANGUAGE §6):
+// Paragraph's alignment and direction, Hyphenation's penalty ("Better spacing ↔ Fewer hyphens")
+// and Justification's word, letter and glyph ranges, optical margins and line penalty ("Better
+// spacing ↔ Fewer lines"). Each has a provenance mark saying where its value comes from; its
+// menu's Reset removes what this paragraph writes.
 import { type KitField, type KitTextField } from '../kit/field';
-import { numberField } from '../kit/number_field';
 import { type KitProvenance, provenance } from '../kit/provenance';
 import { selectField } from '../kit/select_field';
 import { sliderNumber } from '../kit/slider_number';
 import {
     ALIGNMENTS,
     HYPHEN_PENALTY_ENDS,
+    LINE_PENALTY_ENDS,
     OFF_ON,
     PARTS,
     part,
@@ -17,7 +18,6 @@ import {
 } from './composition_properties';
 import type { Marked } from './field_commit';
 import type { ParagraphField } from './paragraph_facts';
-import { amountsField } from './protrusion_amounts';
 
 type Field = KitField<HTMLInputElement | HTMLSelectElement> & { value?: string };
 export interface Bound {
@@ -91,36 +91,30 @@ export function paragraphFields(actions: FieldActions, bound: Bound[]) {
     return [align.element, direction.element];
 }
 
-/** Composition: hyphenation, the ranges, optical margins and the penalties. */
-/** Optical margin alignment, and its own hangs for the characters it lists, before the face's and
- * microtype's. */
-function opticalEdges(add: ReturnType<typeof binder>) {
-    const protrusion = add('protrusion', 'Optical margin alignment', (onChange) =>
-        selectField({
-            label: 'Optical margin alignment',
-            test: 'paragraph.toggle',
-            choices: OFF_ON('On'),
-            onChange,
-        }),
+/** A penalty as a slider between what its ends mean. */
+function penalty(
+    add: ReturnType<typeof binder>,
+    name: ParagraphField,
+    label: string,
+    ends: { max: number; low: string; high: string },
+) {
+    const field = add(name, label, (onCommit) =>
+        sliderNumber({ label, step: 10, test: 'paragraph.value', ...ends, onCommit }),
     );
-    protrusion.element.dataset.testKey = 'protrusion';
-    const amounts = add('protrusion-amounts', 'Protrusion amounts', (onCommit) =>
-        amountsField({ label: 'Protrusion amounts', test: 'paragraph.amounts', onCommit }),
-    );
-    amounts.element.dataset.testKey = 'protrusion-amounts';
-    return [protrusion.element, amounts.element];
+    field.element.dataset.testKey = name;
+    return field.element;
 }
 
-export function compositionFields(actions: FieldActions, bound: Bound[]) {
+/** Hyphenation's composition field: the hyphen penalty. Hyphenation itself is the section's
+ * Enabled switch. */
+export function hyphenationFields(actions: FieldActions, bound: Bound[]) {
     const add = binder(actions, bound);
-    const hyphenate = add('hyphenate', 'Hyphenation', (onChange) =>
-        selectField({
-            label: 'Hyphenation',
-            test: 'paragraph.hyphenation',
-            choices: OFF_ON('Auto'),
-            onChange,
-        }),
-    );
+    return [penalty(add, 'scoring.auto-hyphen-penalty', 'Hyphen penalty', HYPHEN_PENALTY_ENDS)];
+}
+
+/** Justification: the ranges, optical margins and the line penalty. */
+export function justificationFields(actions: FieldActions, bound: Bound[]) {
+    const add = binder(actions, bound);
     const rows = ['Word spacing', 'Letter spacing', 'Glyph scaling'].map((range) =>
         rangeRow(
             range,
@@ -135,28 +129,20 @@ export function compositionFields(actions: FieldActions, bound: Bound[]) {
             }),
         ),
     );
-    const penalty = (name: ParagraphField, label: string, slider = false) => {
-        const field = add(name, label, (onCommit) =>
-            slider
-                ? sliderNumber({
-                      label,
-                      step: 10,
-                      test: 'paragraph.value',
-                      ...HYPHEN_PENALTY_ENDS,
-                      onCommit,
-                  })
-                : numberField({ label, step: 10, test: 'paragraph.value', onCommit }),
-        );
-        field.element.dataset.testKey = name;
-        return field.element;
+    const protrusion = add('protrusion', 'Optical margin alignment', (onChange) =>
+        selectField({
+            label: 'Optical margin alignment',
+            test: 'paragraph.toggle',
+            choices: OFF_ON('On'),
+            onChange,
+        }),
+    );
+    protrusion.element.dataset.testKey = 'protrusion';
+    return {
+        top: [...rows, protrusion.element],
+        // At the foot of the section, below its rarer fields.
+        foot: [penalty(add, 'scoring.line-penalty', 'Line penalty', LINE_PENALTY_ENDS)],
     };
-    return [
-        hyphenate.element,
-        ...rows,
-        ...opticalEdges(add),
-        penalty('scoring.line-penalty', 'Line penalty'),
-        penalty('scoring.auto-hyphen-penalty', 'Hyphen penalty', true),
-    ];
 }
 
 /** Shows a field's value, mixed state and provenance; a field being edited keeps its text. */

@@ -4,13 +4,6 @@ set(CMAKE_EXPORT_COMPILE_COMMANDS ON CACHE BOOL "Generate compile_commands.json"
 include(cmake/Profiles.cmake)
 project(litryn VERSION 0.1.0 LANGUAGES C)
 
-# Every compiler rounds each floating-point operation on its own: a multiply and an add are never
-# fused, so a document typesets to the same bytes with GCC and Clang, on x86-64, aarch64 and Wasm
-# (DEVELOPMENT "Build profiles"). Clang fuses within an expression by default and GCC across them in
-# its GNU modes, which on a target with fused multiply-add changed raster effects' pixels.
-add_compile_options("$<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-ffp-contract=off>"
-                    "$<$<COMPILE_LANG_AND_ID:CXX,GNU,Clang,AppleClang>:-ffp-contract=off>")
-
 # The browser engine is one Wasm module: link-time optimization across the engine and its
 # providers made a Field Notes render about 6% faster (median of back-to-back replays) and 9% at
 # best, for slower links.
@@ -21,49 +14,6 @@ if(EMSCRIPTEN AND LITRYN_WASM_LTO AND CMAKE_BUILD_TYPE STREQUAL "Release")
 endif()
 
 include(cmake/Options.cmake)
-
-# A native Clang Release build of the programs alone (no tests or benchmarks) links with ThinLTO:
-# the CLI's cold compile and the native worker's typing took 4 to 6 % less CPU on x86-64 and
-# aarch64 (EDITOR_PERFORMANCE "Native builds"). Every test and benchmark program would link the
-# whole engine with ThinLTO too, a tenfold longer build, so a build with them links as before.
-# GCC's link-time optimization made the same programs slower, so GCC builds without it. ThinLTO
-# needs Clang for the vendored HarfBuzz's C++ too (CXX=clang++) and an archiver that reads LLVM
-# bitcode (llvm-ar; on macOS Apple Clang's own ar and libtool); a build without either links as
-# before and says so. Configure names the outcome.
-option(LITRYN_NATIVE_LTO "ThinLTO for native Clang Release builds without tests or benchmarks" ON)
-if(LITRYN_NATIVE_LTO AND NOT EMSCRIPTEN AND CMAKE_BUILD_TYPE STREQUAL "Release" AND
-   CMAKE_C_COMPILER_ID MATCHES "^(Apple)?Clang$" AND NOT LITRYN_BUILD_TESTS AND
-   NOT LITRYN_BUILD_BENCHMARKS)
-    set(litryn_lto_languages C)
-    if(LITRYN_BUILD_HARFBUZZ_ADAPTER AND LITRYN_HARFBUZZ_PROVIDER STREQUAL "vendored")
-        enable_language(CXX)
-        list(APPEND litryn_lto_languages CXX)
-    endif()
-    if("CXX" IN_LIST litryn_lto_languages AND NOT CMAKE_CXX_COMPILER_ID MATCHES "^(Apple)?Clang$")
-        message(STATUS "LITRYN_NATIVE_LTO: no ThinLTO, since C++ is not compiled by Clang")
-    else()
-        include(CheckIPOSupported)
-        check_ipo_supported(RESULT litryn_lto LANGUAGES ${litryn_lto_languages})
-        if(litryn_lto)
-            set(CMAKE_INTERPROCEDURAL_OPTIMIZATION ON)
-            # The link keeps each module's optimized code in the build tree, so after a change to
-            # one file it optimizes again only the modules that change reaches.
-            set(litryn_lto_cache "${CMAKE_BINARY_DIR}/thinlto-cache")
-            if(CMAKE_C_COMPILER_LINKER_ID STREQUAL "AppleClang")
-                add_link_options("LINKER:-cache_path_lto,${litryn_lto_cache}")
-            elseif(CMAKE_C_COMPILER_LINKER_ID STREQUAL "LLD")
-                add_link_options("LINKER:--thinlto-cache-dir=${litryn_lto_cache}")
-            elseif(CMAKE_C_COMPILER_LINKER_ID MATCHES "^GNU(gold)?$")
-                add_link_options("LINKER:-plugin-opt,cache-dir=${litryn_lto_cache}")
-            endif()
-            message(STATUS "LITRYN_NATIVE_LTO: ThinLTO, linked by ${CMAKE_C_COMPILER_LINKER_ID}")
-        else()
-            message(STATUS "LITRYN_NATIVE_LTO: no ThinLTO, since this toolchain cannot link it "
-                           "(no llvm-ar?)")
-        endif()
-    endif()
-endif()
-
 include(cmake/Warnings.cmake)
 include(cmake/HyphenationPacks.cmake)
 include(cmake/Providers.cmake)

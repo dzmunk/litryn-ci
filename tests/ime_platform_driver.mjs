@@ -190,8 +190,10 @@ export async function withFirefoxIme(run, { desktopIme = true, cpuQuota } = {}) 
                     message.method === 'log.entryAdded' &&
                     message.params.level === 'error' &&
                     errors.length < 100
-                )
+                ) {
                     errors.push(message);
+                    console.log('BROWSER-ERROR', message.params.text.slice(0, 100), JSON.stringify((globalThis.__ring ?? []).slice(-10)));
+                }
                 return;
             }
             pending.delete(message.id);
@@ -205,6 +207,7 @@ export async function withFirefoxIme(run, { desktopIme = true, cpuQuota } = {}) 
             } else p.resolve(message.result);
         });
         const call = (method, params = {}, deadline = 15000) =>
+            ((globalThis.__ring ??= []).push([method, JSON.stringify(params).slice(0, 400)]), 0) ||
             new Promise((resolve, reject) => {
                 const id = ++serial,
                     record = { id, method, started: performance.now() };

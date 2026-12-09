@@ -17,6 +17,10 @@ edits.crop-empty Keep some of the picture inside the crop.
 edits.code-select Select text to mark it as code, or whole lines to make a listing.
 edits.listing-lines Select whole lines to make a listing, or text within one line to mark it as code.
 edits.heading-plain Select one line of plain text to make it a heading.
+edits.heading-caret Put the caret in a heading to promote or demote it.
+edits.heading-level This heading's level is not a number from 1 to 6: change it in Source.
+edits.heading-top A level 1 heading is the highest: it cannot be promoted.
+edits.heading-bottom A level 6 heading is the lowest: it cannot be demoted.
 edits.list-plain Select whole lines of plain text to make a list.
 edits.quote-plain Select whole lines of plain text to make a quotation.
 edits.link-plain Select plain text within one line to link it.
@@ -73,8 +77,6 @@ edits.points Enter a length in points, to four decimals, such as 1.5pt.
 edits.language-tag Enter a language tag, such as de or en-GB.
 edits.percentage Enter a percentage from {range}, to {decimals} decimal places.
 edits.percentage-whole Enter a whole percentage from {range}.
-edits.protrusion-amounts Give each row its characters and a left or right hang: a percentage from 0 to 100, to one decimal place.
-edits.amounts-in-source Written in Source as {value}: edit it there.
 edits.paragraph-style-only This is set in the paragraph's style: choose Edit Style.
 edits.start-number Start at a whole number from 1, or leave the field empty to continue the count.
 edits.style-name A mark style is a declared style's name: a letter, then letters, digits and hyphens.
