@@ -22,7 +22,9 @@
 // `runs` prints one line per run, `NAME BROWSER ROUTE LANE SECONDS` (BROWSER `-` for a run with
 // no browser), or with --json each run with its arguments. `argv` prints one run's arguments, one
 // per line, and refuses a run the list does not hold. `check` requires every tests/*_browser.mjs
-// and tests/*_journey.mjs to be listed once, unless another test imports it as a module.
+// and tests/*_journey.mjs to be listed once, unless another test imports it as a module, and
+// every read of a page's activity to name the session's publication (awaitPublication) or say
+// it is no wait for the current page.
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -141,6 +143,30 @@ export function journeyArgv(run, paths) {
     );
 }
 
+/** Every read of a page's activity outside the driver names the session's publication too, or
+ * says it is no wait for the current page: a page that is merely active may be the one an edit is
+ * replacing, with no caret (tests/editor_browser_driver.mjs `awaitPublication`). */
+function checkPageWaits() {
+    const weak = [];
+    for (const file of fs.readdirSync(tests).filter((f) => f.endsWith('.mjs'))) {
+        if (file === 'editor_browser_driver.mjs' || file === 'journeys.mjs') continue;
+        const lines = fs.readFileSync(path.join(tests, file), 'utf8').split('\n');
+        lines.forEach((line, i) => {
+            if (
+                line.includes('isActive()') &&
+                !line.includes('identity.publication') &&
+                !lines.slice(Math.max(0, i - 20), i).some((l) => l.includes(NOT_A_WAIT))
+            )
+                weak.push(`${file}:${i + 1}`);
+        });
+    }
+    if (weak.length)
+        throw Error(
+            `tests: a page's activity read with no publication (wait with awaitPublication): ${weak.join(', ')}`,
+        );
+}
+const NOT_A_WAIT = '// Not a wait for the current page:';
+
 /** Every journey file listed once, or imported by another test as a module. */
 function checkJourneys() {
     const listed = new Set(loadJourneys().map((e) => e.name));
@@ -182,7 +208,10 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
     const [command, ...rest] = process.argv.slice(2);
     const o = options(rest);
     if (command === 'check') {
-        console.log(`PASS: ${checkJourneys()} journeys listed; every journey file is listed`);
+        checkPageWaits();
+        console.log(
+            `PASS: ${checkJourneys()} journeys listed; every journey file is listed; every page wait names its publication`,
+        );
     } else if (command === 'runs') {
         const runs = journeyRuns(o);
         if (o.json)

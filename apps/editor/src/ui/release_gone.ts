@@ -3,8 +3,7 @@
 // keeps its document and its release; what needed the file degrades with its usual problem, and one
 // message from the catalogue offers Save and Reload. Nothing reloads by itself: Reload is the
 // person's, and leaving with unsaved work still asks first.
-import { button } from './kit/button';
-import { notice } from './kit/notice';
+import { button, notice } from './kit';
 
 interface ReleaseGoneDeps {
     /** The catalogue's message (4068). */

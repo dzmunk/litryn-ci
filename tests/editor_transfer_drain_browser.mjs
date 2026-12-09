@@ -42,6 +42,7 @@ try {
             b.evaluate(
                 '(async()=>{const r=await fetch("state");if(!r.ok)throw Error(await r.text());return r.json()})()',
             );
+        // Not a wait for the current page: what the page shows, observed.
         const view = () =>
             b.evaluate(
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview,caret=f?.contentDocument?.querySelector('[data-native-edit=caret]');return {active:p?.isActive()===true,identity:p?.identity,selection:!!p?.selectionState().nativeSelection,caret:!!caret&&caret.getBoundingClientRect().height>0,notice:document.querySelector(${jsHook('status.notice')}).textContent,staging:f?.contentWindow?.litrynPreviewInstallation?.observe().staging,installations:(window.litrynInstallationObservations||[]).map(i=>({revision:i.revision,outcome:i.outcome,entered:i.entered,transferred:i.transferred,committed:i.committed,finished:i.finished,drained:i.drained})),transfer:{held:window.__transfer?.held,delayed:window.__transfer?.delayed,maxInflight:window.__transfer?.maxInflight}};})()`,

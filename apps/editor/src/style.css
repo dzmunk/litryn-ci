@@ -371,26 +371,32 @@ dialog::backdrop {
     font-size: var(--fs-lg);
 }
 #pages-panel {
-    width: 212px;
-    flex: 0 0 212px;
+    width: 160px;
+    flex: 0 0 160px;
     padding: var(--s-4);
     overflow: auto;
     border-right: var(--line-width) solid var(--c-line);
     background: var(--c-bar);
     font-size: var(--fs-sm);
-    position: relative;
 }
-#pages-close {
-    position: absolute;
-    top: var(--s-4);
-    right: var(--s-4);
-    height: var(--h-tab);
+#pages-panel header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
 }
-.left-panel__tabs .kit-tabs__list {
-    margin-right: var(--h-tab);
+#layers {
+    border-top: var(--line-width) solid var(--c-line-strong);
+    margin-top: var(--s-4);
+    padding: var(--s-3) var(--s-4);
+    font-size: var(--fs-sm);
 }
-.left-panel__tabs .kit-tabs__tab {
-    padding: 0 var(--s-2);
+#layers h3 {
+    font-size: var(--fs-sm);
+    margin: 0 0 var(--s-2);
+}
+.layers-note {
+    margin: 0 0 var(--s-2);
+    opacity: 0.8;
 }
 #layers-list {
     list-style: none;
@@ -414,14 +420,10 @@ dialog::backdrop {
     font-weight: var(--w-strong);
     outline: 1px solid currentColor;
 }
-/* Each tab's row of icons; Delete stands apart at its end. */
-.left-panel__icons {
+#layers-actions {
     display: flex;
+    flex-wrap: wrap;
     gap: var(--s-1);
-    margin: var(--s-3) 0;
-}
-.left-panel__icons [data-icon='trash-2'] {
-    margin-left: auto;
 }
 #layers form {
     margin-top: var(--s-2);
@@ -671,6 +673,7 @@ dialog header h2 {
     margin: 0;
 }
 body[data-workspace='write'] #publishing-tools,
+body[data-workspace='write'] #pages-panel,
 body[data-workspace='write'] #publishing-panel section[data-context='page'],
 body[data-workspace='write'] #publishing-panel section[data-context='frame'],
 body[data-workspace='write'] #publishing-panel section[data-context='image'],
@@ -684,6 +687,11 @@ body[data-workspace='write'] #publishing-panel section[data-context='graphic'] {
 }
 #capacity-status:empty {
     display: none;
+}
+#outline-panel summary {
+    cursor: pointer;
+    font-weight: var(--w-strong);
+    margin-top: var(--s-4);
 }
 #outline-list {
     padding: 0;
