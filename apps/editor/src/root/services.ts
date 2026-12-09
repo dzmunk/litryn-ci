@@ -9,6 +9,7 @@ import { createFilesService, type FilesService } from '../core/files';
 import { createProblemMarks, type ProblemMarks } from '../core/problem_marks';
 import { createPublicationService, type PublicationService } from '../core/publication';
 import { createQueriesService, type QueriesService } from '../core/queries';
+import type { ChosenInText } from '../core/text_objects_reading';
 import type { RecoveryService } from '../core/recovery';
 import { createSessionService, type SessionService } from '../core/session';
 import { createSourceService, type SourceService, type SourceViews } from '../core/source';
@@ -58,6 +59,8 @@ interface ServiceRoot {
     showSourceCaret(): void;
     /** Whether Source's text is the subject: the person's caret or range there. */
     sourceSubject(): boolean;
+    /** The object in text chosen, kept that of each reading of the objects. */
+    readonly inText: ChosenInText;
 }
 
 function createSource(root: ServiceRoot, parts: Parts) {
@@ -276,6 +279,7 @@ export function createServices(root: ServiceRoot, parts: Parts) {
         session: parts.session,
         page: pageSelection(root, parts),
         model: root.model,
+        chosen: root.inText,
     });
     parts.marks = createMarks(root, parts);
 }

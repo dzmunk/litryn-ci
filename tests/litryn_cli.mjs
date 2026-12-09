@@ -6,6 +6,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { spawn, spawnSync } from 'node:child_process';
 import { temporaryDirectory } from './temporary_directory.mjs';
+import { pdfText } from './pdf_streams.mjs';
 
 const litryn = path.resolve(process.argv[2]);
 const directory = temporaryDirectory('litryn-cli-');
@@ -33,7 +34,7 @@ const exists = (at) =>
     const result = run(['compile', 'off-page.litryn', '-o', 'off-page.pdf']);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, '', 'a shape past its bleed gives no warning');
-    const pdf = (await fs.readFile(path.join(directory, 'off-page.pdf'))).toString('latin1');
+    const pdf = pdfText(await fs.readFile(path.join(directory, 'off-page.pdf')));
     assert.match(pdf, /\/MediaBox \[-8\.50393701 -8\.50393701 296\.50393701 296\.50393701 \]/);
     assert.match(pdf, /\/TrimBox \[0 0 288 288 \]/);
 }
@@ -419,7 +420,12 @@ const exists = (at) =>
         await fs.readFile(path.join(directory, path.dirname(deep), 'images/river.png')),
         await fs.readFile(path.join(starters, 'images/river.png')),
     );
-    const past = `started/${Array.from({ length: 20 }, () => 'p'.repeat(250)).join('/')}/x.litryn`;
+    // Windows takes a whole path longer than a command line can carry: there, a name past the
+    // 255 characters its file systems take.
+    const past =
+        process.platform === 'win32'
+            ? `started/${'p'.repeat(300)}/x.litryn`
+            : `started/${Array.from({ length: 20 }, () => 'p'.repeat(250)).join('/')}/x.litryn`;
     result = run(['new', past]);
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /cannot write/);

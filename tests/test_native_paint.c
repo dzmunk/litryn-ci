@@ -150,9 +150,9 @@ static bool svg_metadata(const litryn_vector *html, const litryn_text_display_vi
 
 static litryn_text_svg_limits svg_limits(void)
 {
-    return (litryn_text_svg_limits){10000,    1000000, 16000000, 4000000, 4, 48000000,
-                                    10000000, 0,       false,    NULL,    0, false,
-                                    0,        NULL,    0,        false};
+    return (litryn_text_svg_limits){10000,    1000000, 16000000, 4000000, 4,    48000000,
+                                    10000000, 0,       false,    NULL,    0,    false,
+                                    0,        NULL,    0,        false,   false};
 }
 
 static litryn_text_layout_request layout_input(const litryn_text_itemization *items,

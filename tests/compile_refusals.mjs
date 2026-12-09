@@ -1022,7 +1022,7 @@ try {
             pdf,
         );
         assert.equal(hard.status, 0, `star hard shadow: ${hard.stderr}`);
-        const bytes = (await fs.readFile(pdf)).toString('latin1');
+        const bytes = pdfText(await fs.readFile(pdf));
         assert.equal(
             bytes.split('/S /Alpha /G').length - 1,
             1,
@@ -1874,7 +1874,8 @@ try {
         assert.equal(refused.status, 3, refused.stderr);
         assert.match(
             refused.stderr,
-            /book\/chapters\/two\.litryn:2:11: .*another element already has this id/,
+            // The input's directory as the system writes it, then the include's path as given.
+            /book[\\/]chapters\/two\.litryn:2:11: .*another element already has this id/,
         );
         assert.equal(JSON.parse(refused.stdout).diagnostics[0].file, 'chapters/two.litryn');
         await fs.writeFile(path.join(book, 'chapters', 'two.litryn'), '\\document(size: a5)\n');

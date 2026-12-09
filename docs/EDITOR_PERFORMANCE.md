@@ -282,8 +282,19 @@ optimization leaves every bundled example's PDF byte-identical:
   (8.3 s when each paginate built a graph to count its pages too, with lengths summed through a
   128-bit bit division).
 - Sizing tries the last ready occurrence counts first ([PUBLISHING](PUBLISHING.md#continuation));
-  `report.flow_speculation` (none, exact, rejected or estimated) records which happened, and
-  `flow_counts_tried_first` in `tests/test_editor_session_publication.c` proves each case.
+  `report.flow_speculation` (none, exact, rejected or estimated) records which happened,
+  `report.flow_speculation_stops` the compositions stopped at placement, and
+  `flow_counts_tried_first` in `tests/test_editor_session_publication.c` proves each case. An Enter
+  that moves the last line onto a new page (numbered-prose-1545, 103 to 104 pages) spends 19 ms of
+  CPU on the stopped composition instead of 36 ms on a whole one.
+- A paragraph inserted writes only its own snapshot typography context units; the others are
+  referred to as written ([PUBLISHING](PUBLISHING.md)). An Enter in numbered prose spends 18.5,
+  46 and 108 ms of CPU serializing at 100, 200 and 400 pages, against 29.5, 69 and 154 ms
+  writing every context.
+- A page's SVG paints its lines' records where their displays keep them: the publication's view
+  of each page is pieces of the stories' own page records, their numbers moved, rather than a copy
+  of every record (`src/text_svg_publication.c`); a PDF, which keeps the text, and the editor's
+  cold oracle (`litryn_text_svg_limits.copy_records`) copy them.
 
 `tests/editor_typing_feel_browser.mjs` holds key-to-caret over bursts of keys to
 `apps/editor/typing-budget.json` ([EDITOR_APP](EDITOR_APP.md#the-caret)).
@@ -297,6 +308,16 @@ own assets fetched before the first publication is shown, the same on both route
 the page 117,497, scripts 816,172 (`app.js` and the chunks it imports), stylesheet 46,967 and the
 two preloaded faces 93,556, 1,074,192 in all. Times in ms from the navigation, one run per lane on
 the second machine, 4 December 2026:
+
+The native route's stylesheet budget, 52,224 bytes, carries the workspace rebuild's new controls
+while the controls they replace are still served: each surface rebuilt on the kit deletes the
+styles of the one it replaces, and when the rebuild ends the budget returns to 49,152 bytes or
+lower (the stylesheet measured 50,808 bytes with the kit's colour well, icon group and section
+switch).
+
+The first load's scripts are two requests, `app.js` and the first view's one chunk, which the
+budget holds on both routes; on 9 December 2026 they were 923,713 bytes on the native route in
+Firefox, with Layers and the Outline's tree loading when their tabs first show.
 
 | Lane | First paint | First editable | Repeat paint | Repeat editable |
 | --- | --- | --- | --- | --- |
@@ -644,6 +665,31 @@ resident size:
 | --- | --- | --- |
 | 200 uses of one artwork, 20 distinct sets of a length, a colour and an angle (10 pages) | 101 ms | 21.0 MB |
 | 2,000 uses of the same 20 sets (100 pages) | 0.53 s | 103 MB |
+
+## PDF file size
+
+A PDF's objects that are not streams go into object streams indexed by a cross-reference stream
+([OUTPUT](OUTPUT.md#pdf-file-structure)), and a structure element names its first page once and
+holds that page's content as bare MCIDs ([OUTPUT](OUTPUT.md#tagged-pdf-profile)). On the aarch64
+VM, editor profile, GCC 15 Release, against the classic cross-reference table (commit `fd68dc7da`):
+the bytes `litryn compile` writes, and the CPU time of the writer alone (`litryn_native_scene_pdf`
+of a scene composed once, the median of five writes), eight rounds alternating the two builds:
+
+| Document | PDF bytes | Write CPU |
+| --- | --- | --- |
+| `numbered-prose-1545` (103 pages) | 530,338 to 157,281 (−70.3 %) | 189.8 to 192.8 ms (+1.6 %, +1.1 to +2.1) |
+| 1,200 paragraphs (160 pages) | 806,950 to 260,503 (−67.7 %) | 281.0 to 285.4 ms (+1.5 %, +0.7 to +1.8) |
+| The 99 bundled examples that write | 2,828,835 to 2,031,821 (−28.2 %; each −1 % to −73 %) | 255 ms summed over the 91 set in Tinos, +4.2 % (+3.9 to +4.4) |
+
+Every PDF is smaller and reads the same: `pdftotext` and Poppler's structure tree (`pdfinfo
+-struct-text`) give identical output for all 101 documents. The write's extra time is deflating the
+object streams' text, about 8 µs for every kilobyte the file loses on a long document (up to 25 on a
+short one), so it grows with the saving; the whole compile's CPU stays within its noise (−0.2 % to
++0.1 %, three rounds of the CLI on every document, measured with the object streams alone). Packing
+64 objects to a stream instead of 128 writes 0.6 % more over these documents and 256 only 0.2 %
+less. A compressor fills its distance codes by range rather than walking 32,768 distances, which
+halves a blank page's write (72 to 38 µs on the laptop) and keeps the small documents' added cost
+proportional to their structure.
 
 ## Measured limits
 

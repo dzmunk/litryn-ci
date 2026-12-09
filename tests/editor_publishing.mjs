@@ -18,6 +18,11 @@ const load = async (file) => {
 };
 globalThis.window = { addEventListener() {}, setTimeout };
 globalThis.location = { href: 'http://localhost/editor/' };
+// No part shows here, so the parts loaded on first show (Layers, the Outline's tree) never load.
+globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+};
 const deferred = () => {
     let resolve, reject;
     const promise = new Promise((r, j) => {
@@ -441,6 +446,8 @@ class Element extends EventTarget {
             if (!this.value) this.value = child.value;
         }
     }
+    // The Outline's tree stands before its note.
+    before() {}
     setAttribute(name, value) {
         this.attributes.set(name, String(value));
     }

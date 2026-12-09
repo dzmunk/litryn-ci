@@ -494,16 +494,27 @@ static bool composed_gradient_stroke(litryn_font_opentype *fonts)
     CHECK(scene_occurrences(&pdf, "/Pattern CS /p SCN\n") == 3 &&
           scene_occurrences(&pdf, "/PatternType 2 /Shading << /ShadingType 2 ") == 3 &&
           scene_occurrences(&pdf, " Do\nQ\nEMC\n") >= 3 && scene_occurrences(&pdf, " sh\n") == 4);
-    /* Resources name each fill's shading first; the forms follow, in record order: the line,
-     * the outline, the grouped line. Each stroke's geometry is its oracle's. */
+    /* The resources name each fill's shading in record order; the forms' patterns are in
+     * record order too: the line, the outline, the grouped line. Each stroke's geometry is its
+     * oracle's. */
     char shading[4][256], pattern[3][256];
+    const unsigned char *shadings =
+        pdf_streams_find(pdf.data, (const unsigned char *)pdf.data + pdf.length, "/Shading << /sh");
+    CHECK(shadings);
+    const litryn_vector resources = {.data = (void *)shadings,
+                                     .length = pdf.length -
+                                               (size_t)(shadings - (const unsigned char *)pdf.data),
+                                     .element_size = 1};
     for (size_t k = 0; k < 4; ++k)
     {
-        CHECK(scene_text_after(&pdf, "/Coords [", k, "]", shading[k], sizeof(shading[k])));
+        CHECK(scene_text_after(&resources, "/Coords [", k, "]", shading[k], sizeof(shading[k])));
     }
     for (size_t k = 0; k < 3; ++k)
     {
-        CHECK(scene_text_after(&pdf, "/Coords [", 4 + k, "]", pattern[k], sizeof(pattern[k])));
+        CHECK(scene_text_after(&pdf,
+                               "/PatternType 2 /Shading << /ShadingType 2 /ColorSpace "
+                               "/DeviceRGB /Coords [",
+                               k, "]", pattern[k], sizeof(pattern[k])));
     }
     CHECK(!strcmp(pattern[0], shading[0]) && !strcmp(pattern[1], shading[1]) &&
           !strcmp(pattern[2], shading[3]) && !strcmp(shading[2], shading[3]));
@@ -1618,7 +1629,8 @@ static bool composed_page_keys(litryn_font_opentype *fonts)
 static litryn_result line_paint(const litryn_native_scene *scene, litryn_allocator a,
                                 const litryn_text_svg_line_text *copies, bool verify,
                                 litryn_vector *out, litryn_vector *keys, size_t *texts,
-                                size_t *line_keys, size_t lines, size_t *copied)
+                                size_t *line_keys, litryn_text_svg_line_head *heads, size_t lines,
+                                size_t *copied)
 {
     size_t spans[2], key_ends[1];
     for (size_t l = 0; l < 2 * lines; ++l)
@@ -1636,7 +1648,8 @@ static litryn_result line_paint(const litryn_native_scene *scene, litryn_allocat
                                      .copies = copies,
                                      .verify_copies = verify,
                                      .line_texts = texts,
-                                     .line_keys = line_keys};
+                                     .line_keys = line_keys,
+                                     .line_heads = heads};
     litryn_text_svg_limits limits = svg_limits();
     limits.glyph_runs = true;
     litryn_text_svg_work work;
@@ -1673,8 +1686,9 @@ static bool composed_line_copies(litryn_font_opentype *fonts)
     const size_t lines = view.line_count;
     const litryn_allocator system = litryn_allocator_system();
     size_t texts[128], line_keys[128], copied = 0;
+    static litryn_text_svg_line_head heads[64];
     litryn_vector cold, cold_keys;
-    CHECK(line_paint(scene, system, NULL, false, &cold, &cold_keys, texts, line_keys, lines,
+    CHECK(line_paint(scene, system, NULL, false, &cold, &cold_keys, texts, line_keys, heads, lines,
                      &copied) == LITRYN_OK &&
           !copied);
     CHECK(scene_occurrences(&cold, "<g data-lines=\"") == 1);
@@ -1682,20 +1696,30 @@ static bool composed_line_copies(litryn_font_opentype *fonts)
     for (size_t l = 0; l < lines; ++l)
     {
         CHECK(texts[2 * l] != SIZE_MAX && line_keys[2 * l] != SIZE_MAX);
-        copies[l] = (litryn_text_svg_line_text){
-            (const unsigned char *)cold.data + texts[2 * l],
-            (const unsigned char *)cold_keys.data + line_keys[2 * l],
-            texts[2 * l + 1] - texts[2 * l], line_keys[2 * l + 1] - line_keys[2 * l]};
+        copies[l] =
+            (litryn_text_svg_line_text){(const unsigned char *)cold.data + texts[2 * l],
+                                        (const unsigned char *)cold_keys.data + line_keys[2 * l],
+                                        texts[2 * l + 1] - texts[2 * l],
+                                        line_keys[2 * l + 1] - line_keys[2 * l],
+                                        {0}};
+        CHECK(heads[l].draws > 0 && !heads[l].shaded);
     }
     /* Both frames' first lines are line 0 of their runs, so the run restarts its bases. */
     CHECK(scene_occurrences(&cold, ";0,") >= 1);
-    for (int verify = 0; verify < 2; ++verify)
+    /* A copy with its head (where it last stood) reads only its first draw, to the same bytes. */
+    for (int verify = 0; verify < 4; ++verify)
     {
         litryn_vector out, keys;
         size_t t[128], k[128];
-        CHECK(line_paint(scene, system, copies, verify, &out, &keys, t, k, lines, &copied) ==
+        static litryn_text_svg_line_head h[64];
+        for (size_t l = 0; l < lines; ++l)
+        {
+            copies[l].head = verify >= 2 ? heads[l] : (litryn_text_svg_line_head){0};
+        }
+        CHECK(line_paint(scene, system, copies, verify % 2, &out, &keys, t, k, h, lines, &copied) ==
               LITRYN_OK);
-        CHECK(copied == (verify ? 0 : lines));
+        CHECK(!memcmp(h, heads, lines * sizeof(*h)));
+        CHECK(copied == (verify % 2 ? 0 : lines));
         CHECK(out.length == cold.length && !memcmp(out.data, cold.data, cold.length));
         CHECK(keys.length == cold_keys.length &&
               !memcmp(keys.data, cold_keys.data, cold_keys.length));
@@ -1704,12 +1728,17 @@ static bool composed_line_copies(litryn_font_opentype *fonts)
         litryn_vector_destroy(&out);
         litryn_vector_destroy(&keys);
     }
-    /* Another line's text, or its key alone, refuses under verify. */
-    for (int part = 0; part < 2; ++part)
+    /* Another line's text, or its key alone, or a head that is not its own, refuses under
+     * verify. */
+    for (int part = 0; part < 3; ++part)
     {
         litryn_text_svg_line_text wrong[64];
         memcpy(wrong, copies, lines * sizeof(*copies));
-        if (part)
+        if (part == 2)
+        {
+            wrong[1].head.x += 1;
+        }
+        else if (part)
         {
             wrong[1].key = copies[0].key;
             wrong[1].key_length = copies[0].key_length;
@@ -1721,7 +1750,7 @@ static bool composed_line_copies(litryn_font_opentype *fonts)
         }
         litryn_vector out, keys;
         size_t t[128], k[128];
-        CHECK(line_paint(scene, system, wrong, true, &out, &keys, t, k, lines, &copied) ==
+        CHECK(line_paint(scene, system, wrong, true, &out, &keys, t, k, NULL, lines, &copied) ==
               LITRYN_ERROR_INVALID_ARGUMENT);
     }
     /* Every allocation failure refuses and leaves nothing behind. */
@@ -1732,7 +1761,7 @@ static bool composed_line_copies(litryn_font_opentype *fonts)
         litryn_vector out, keys;
         size_t t[128], k[128];
         const litryn_result r = line_paint(scene, test_allocator_make(&memory), copies, false, &out,
-                                           &keys, t, k, lines, &copied);
+                                           &keys, t, k, NULL, lines, &copied);
         if (r == LITRYN_OK)
         {
             CHECK(out.length == cold.length && !memcmp(out.data, cold.data, cold.length));
@@ -1885,10 +1914,15 @@ static bool composed_tagged_failures(litryn_font_opentype *fonts)
     litryn_vector pdf;
     litryn_text_svg_work work;
     CHECK(litryn_native_scene_pdf(scene, counting, svg_limits(), &pdf, &work) == LITRYN_OK);
-    CHECK(scene_occurrences(&pdf, "/S /Link") >= 3 && scene_occurrences(&pdf, "/S /Figure") == 1);
+    litryn_vector objects;
+    CHECK(pdf_streams_expand(pdf.data, pdf.length, &objects));
+    CHECK(scene_occurrences(&objects, "/S /Link") >= 3 &&
+          scene_occurrences(&objects, "/S /Figure") == 1);
     /* A bookmark, a footnote's Note and a Span are in it too. */
-    CHECK(scene_occurrences(&pdf, "/Type /Outlines ") == 1 &&
-          scene_occurrences(&pdf, "/S /Note ") == 1 && scene_occurrences(&pdf, "/S /Span ") == 1);
+    CHECK(scene_occurrences(&objects, "/Type /Outlines ") == 1 &&
+          scene_occurrences(&objects, "/S /Note ") == 1 &&
+          scene_occurrences(&objects, "/S /Span ") == 1);
+    litryn_vector_destroy(&objects);
     CHECK(counted.peak <= work.peak_bytes);
     litryn_text_svg_limits exact = svg_limits();
     exact.storage_bytes = work.peak_bytes - 1;
@@ -1930,7 +1964,10 @@ static bool composed_form_budget(litryn_font_opentype *fonts)
     litryn_vector pdf;
     litryn_text_svg_work work;
     CHECK(litryn_native_scene_pdf(scene, counting, svg_limits(), &pdf, &work) == LITRYN_OK);
-    CHECK(scene_occurrences(&pdf, "/S /Transparency") == 20);
+    litryn_vector objects;
+    CHECK(pdf_streams_expand(pdf.data, pdf.length, &objects));
+    CHECK(scene_occurrences(&objects, "/S /Transparency") == 20);
+    litryn_vector_destroy(&objects);
     if (counted.peak > work.peak_bytes)
     {
         fprintf(stderr, "held %zu bytes, reported %zu\n", counted.peak, work.peak_bytes);
@@ -1950,6 +1987,216 @@ static bool composed_form_budget(litryn_font_opentype *fonts)
     litryn_vector_destroy(&pdf);
     composed_destroy(&c);
     puts("PASS a PDF's transparency forms count against its storage budget");
+    return true;
+}
+
+/* A PDF holds pages: a scene with none, plain or X-4, is refused, never written as anything
+ * else. */
+static bool composed_pdf_needs_pages(litryn_font_opentype *fonts)
+{
+    composed c = {0};
+    CHECK(composed_create(&c, COMPOSED_HEAD, fonts, litryn_allocator_system()));
+    const litryn_native_scene *scene = litryn_native_publication_scene(c.publication);
+    test_allocator_state memory = {0};
+    litryn_vector kept = {.length = 937};
+    litryn_text_svg_work work = {.glyphs = 937};
+    CHECK(litryn_native_scene_pdf(scene, test_allocator_make(&memory), svg_limits(), &kept,
+                                  &work) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_native_scene_pdf_x4(scene, test_allocator_make(&memory), 0, svg_limits(), &kept,
+                                     &work) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(kept.length == 937 && !kept.data && work.glyphs == 937 && !memory.live_count);
+    composed_destroy(&c);
+    puts("PASS a scene with no pages is no PDF");
+    return true;
+}
+
+/* A storage bound below the writer's peak refuses as a limit, the smallest included: the
+ * scene's scratch tables (a story's display, links and destinations, each sized to at least one
+ * entry) are held within the bound before anything is written. Every bound to 4 KiB is tried, and
+ * past it every 509th. */
+static bool composed_storage_sweep(litryn_font_opentype *fonts)
+{
+    static const char source[] = COMPOSED_HEAD "\\paginate(t,width:3in,height:2in){Plain words.}\n";
+    composed c = {0};
+    CHECK(composed_create(&c, source, fonts, litryn_allocator_system()));
+    const litryn_native_scene *scene = litryn_native_publication_scene(c.publication);
+    litryn_vector pdf;
+    litryn_text_svg_work work;
+    CHECK(litryn_native_scene_pdf(scene, litryn_allocator_system(), svg_limits(), &pdf, &work) ==
+          LITRYN_OK);
+    for (size_t storage = 1; storage < work.peak_bytes; storage += storage < 4096 ? 1 : 509)
+    {
+        litryn_text_svg_limits tight = svg_limits();
+        tight.storage_bytes = storage;
+        litryn_vector sentinel = pdf;
+        CHECK(litryn_native_scene_pdf(scene, litryn_allocator_system(), tight, &sentinel, &work) ==
+                  LITRYN_ERROR_LIMIT &&
+              sentinel.data == pdf.data);
+    }
+    litryn_vector_destroy(&pdf);
+    composed_destroy(&c);
+    puts("PASS every storage bound below a PDF's peak refuses as a limit");
+    return true;
+}
+
+/* A structure element names the page of its first content as /Pg, and that page's content by bare
+ * MCIDs; its content on a later page is a marked-content reference naming that page (ISO 32000-1
+ * 14.7.4.2). A paragraph across a page break holds both. */
+static bool composed_marked_pages(litryn_font_opentype *fonts)
+{
+    static const char source[] =
+        COMPOSED_HEAD "\\story(s,through:[a,b]){One paragraph long enough that it runs across "
+                      "the break between its first page and the next one, word after word.}\n"
+                      "\\page(p,width:3in,height:2in){\\frame(a,x:0.5in,y:0.5in,width:2in,"
+                      "height:0.4in)}\n"
+                      "\\page(q,width:3in,height:2in){\\frame(b,x:0.5in,y:0.5in,width:2in,"
+                      "height:1in)}\n";
+    composed c = {0};
+    CHECK(composed_create(&c, source, fonts, litryn_allocator_system()));
+    const litryn_native_scene *scene = litryn_native_publication_scene(c.publication);
+    litryn_vector pdf;
+    litryn_text_svg_work work;
+    CHECK(scene_pdf(scene, litryn_allocator_system(), svg_limits(), &pdf, &work) == LITRYN_OK);
+    const unsigned char *data = pdf.data, *end = data + pdf.length;
+    const unsigned char *element = pdf_streams_find(data, end, "<< /Type /StructElem /S /P ");
+    CHECK(element);
+    const unsigned char *close = pdf_streams_find(element, end, "\nendobj\n");
+    const unsigned char *pg = pdf_streams_find(element, close, "/Pg ");
+    const unsigned char *kids = pdf_streams_find(element, close, "/K [ 0 1 ");
+    const unsigned char *later = pdf_streams_find(element, close, "<< /Type /MCR /Pg ");
+    CHECK(close && pg && kids && later && pg < kids && kids < later);
+    CHECK(strtoul((const char *)pg + 4, NULL, 10) != strtoul((const char *)later + 18, NULL, 10));
+    CHECK(scene_occurrences(&pdf, "/Type /MCR ") < scene_occurrences(&pdf, "/MCID "));
+    litryn_vector_destroy(&pdf);
+    composed_destroy(&c);
+    puts("PASS a structure element names its first page once and that page's content by MCID");
+    return true;
+}
+
+/* The bytes of row `row` of an uncompressed PDF's cross-reference stream (OUTPUT "PDF file
+ * structure"), and the row's width; NULL when there is none. */
+static unsigned char *xref_row(litryn_vector *pdf, size_t row, size_t *columns)
+{
+    const unsigned char *data = pdf->data, *end = data + pdf->length;
+    const unsigned char *self = NULL;
+    for (const unsigned char *at = data; (at = pdf_streams_find(at, end, "startxref\n")); ++at)
+    {
+        self = data + strtoul((const char *)at + 10, NULL, 10);
+    }
+    const unsigned char *w = self ? pdf_streams_find(self, end, "/W [1 ") : NULL;
+    const unsigned char *rows = self ? pdf_streams_find(self, end, ">>\nstream\n") : NULL;
+    if (!w || !rows)
+    {
+        return NULL;
+    }
+    *columns = 3 + strtoul((const char *)w + 6, NULL, 10);
+    return (unsigned char *)rows + 10 + row * *columns;
+}
+
+/* The PDF file structure (OUTPUT "PDF file structure"): a document of some hundred objects that
+ * are not streams packs them 128 to an object stream, the last one partly full, and indexes every
+ * object in one cross-reference stream, compressed or not, by an independent reader
+ * (pdf_streams_structure). An offset, a generation or a member's index changed is refused there.
+ * Every allocation failing in turn, compressed and not, and output and storage short of what the
+ * file takes, refuse with nothing changed. */
+static bool composed_object_streams(litryn_font_opentype *fonts)
+{
+    litryn_vector source;
+    CHECK(litryn_vector_init(&source, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+    static const char head[] = COMPOSED_HEAD "\\paginate(t,width:4in,height:4in,margin:0.5in){\n";
+    CHECK(litryn_vector_append(&source, head, sizeof(head) - 1) == LITRYN_OK);
+    for (size_t n = 1; n <= 120; ++n)
+    {
+        char section[160];
+        const int length = snprintf(
+            section, sizeof(section),
+            "\\heading{Section %zu}\n\nParagraph %zu, with \\emph{a word} and more.\n\n", n, n);
+        CHECK(length > 0 && litryn_vector_append(&source, section, (size_t)length) == LITRYN_OK);
+    }
+    CHECK(litryn_vector_append(&source, "}\n", 3) == LITRYN_OK);
+    composed c = {0};
+    CHECK(composed_create(&c, source.data, fonts, litryn_allocator_system()));
+    litryn_vector_destroy(&source);
+    const litryn_native_scene *scene = litryn_native_publication_scene(c.publication);
+    for (unsigned plain = 0; plain < 2; ++plain)
+    {
+        litryn_text_svg_limits limits = svg_limits();
+        limits.uncompressed = plain;
+        test_allocator_state memory = {0};
+        litryn_vector pdf;
+        litryn_text_svg_work work;
+        CHECK(litryn_native_scene_pdf(scene, test_allocator_make(&memory), limits, &pdf, &work) ==
+              LITRYN_OK);
+        const size_t sites = memory.attempts, live = memory.live_count;
+        pdf_streams_file file;
+        CHECK(pdf_streams_structure(pdf.data, pdf.length, &file));
+        CHECK(file.packed > 2 * 128 && file.packed % 128 &&
+              file.streams == (file.packed + 127) / 128 &&
+              file.in_place + file.packed + 1 == file.size);
+        if (plain)
+        {
+            /* Row 1 is the catalog's, in an object stream; the last row the cross-reference
+             * stream's own, in place. */
+            size_t columns = 0;
+            unsigned char *row = xref_row(&pdf, file.size - 1, &columns);
+            unsigned char *catalog = xref_row(&pdf, 1, &columns);
+            CHECK(row && catalog && row[0] == 1 && catalog[0] == 2);
+            const unsigned char *changes[3] = {row + columns - 3, row + columns - 1,
+                                               catalog + columns - 1};
+            for (size_t k = 0; k < 3; ++k)
+            {
+                unsigned char *byte = (unsigned char *)changes[k];
+                *byte ^= 1;
+                pdf_streams_file broken;
+                CHECK(!pdf_streams_structure(pdf.data, pdf.length, &broken));
+                *byte ^= 1;
+            }
+            CHECK(pdf_streams_structure(pdf.data, pdf.length, &file));
+        }
+        for (size_t i = 1; i <= sites; ++i)
+        {
+            memory.fail_on_attempt = memory.attempts + i;
+            litryn_vector sentinel = pdf;
+            litryn_text_svg_work observed = {.glyphs = 937};
+            CHECK(litryn_native_scene_pdf(scene, test_allocator_make(&memory), limits, &sentinel,
+                                          &observed) == LITRYN_ERROR_OUT_OF_MEMORY);
+            CHECK(sentinel.data == pdf.data && observed.glyphs == 937 &&
+                  memory.live_count == live && !memory.metadata_error);
+            memory.fail_on_attempt = 0;
+        }
+        /* Output cut halfway, at the cross-reference stream, inside it and at its last byte. */
+        const unsigned char *marker = NULL;
+        for (const unsigned char *at = pdf.data;
+             (at = pdf_streams_find(at, (unsigned char *)pdf.data + pdf.length, "startxref\n"));
+             ++at)
+        {
+            marker = at;
+        }
+        CHECK(marker);
+        const size_t xref = strtoul((const char *)marker + 10, NULL, 10);
+        const size_t cuts[] = {pdf.length / 2, xref, xref + 40, pdf.length - 1};
+        for (size_t k = 0; k < sizeof(cuts) / sizeof(*cuts); ++k)
+        {
+            litryn_text_svg_limits tight = limits;
+            tight.output_bytes = cuts[k];
+            litryn_vector sentinel = pdf;
+            litryn_text_svg_work observed = {.glyphs = 937};
+            CHECK(litryn_native_scene_pdf(scene, test_allocator_make(&memory), tight, &sentinel,
+                                          &observed) == LITRYN_ERROR_LIMIT);
+            CHECK(sentinel.data == pdf.data && observed.glyphs == 937 && memory.live_count == live);
+        }
+        litryn_text_svg_limits tight = limits;
+        tight.storage_bytes = work.peak_bytes - 1;
+        litryn_vector sentinel = pdf;
+        CHECK(litryn_native_scene_pdf(scene, test_allocator_make(&memory), tight, &sentinel,
+                                      &work) == LITRYN_ERROR_LIMIT);
+        CHECK(sentinel.data == pdf.data && memory.live_count == live);
+        litryn_vector_destroy(&pdf);
+        CHECK(!memory.live_count);
+    }
+    composed_destroy(&c);
+    puts("PASS a PDF's objects that are not streams are packed 128 to an object stream and "
+         "indexed by one cross-reference stream, compressed or not, every allocation failing");
     return true;
 }
 

@@ -10,10 +10,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/wait.h>
 #include <time.h>
 
 #include "pdf_streams.h"
+#include "platform.h"
 #include "test_pdf_samples.h"
 
 #define CHECK(x) \
@@ -68,8 +68,7 @@ static bool write_text(const char *path, const char *text)
 
 static int run(const char *command)
 {
-    const int status = system(command);
-    return status != -1 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+    return litryn_platform_shell(command);
 }
 
 /* Compile `source` to work/name.ext under a configuration; returns the exit status. */
@@ -94,11 +93,14 @@ static int compile_as(const char *source, const char *name, const char *ext, con
     return run(command);
 }
 
-/* A PDF written at `path`, its compressed streams inflated (pdf_streams.h). */
+/* A PDF the writer wrote at `path`, its file structure read whole (pdf_streams_structure), with
+ * its object streams' objects in their places and its compressed streams inflated. */
 static bool read_pdf(const char *path, bytes *out)
 {
     bytes packed = {0};
     CHECK(read_file(path, &packed));
+    pdf_streams_file file;
+    CHECK(pdf_streams_structure(packed.data, packed.length, &file));
     litryn_vector expanded;
     const bool made = pdf_streams_expand(packed.data, packed.length, &expanded);
     bytes_free(&packed);
@@ -962,7 +964,7 @@ static bool searchable_evidence(void)
           count(&pdf, "/FontFile2 ") == 3 && !count(&pdf, "/Type3"));
     CHECK(count(&pdf, "/Type /XObject /Subtype /Form"));
     bytes_free(&pdf);
-    if (system("pdftotext -v > /dev/null 2>&1") != 0)
+    if (run("pdftotext -v > /dev/null 2>&1") != 0)
     {
         puts("SKIP searchable text: pdftotext is not available");
         return true;
@@ -970,7 +972,7 @@ static bool searchable_evidence(void)
     char command[2048];
     snprintf(command, sizeof(command), "pdftotext -layout %s/searchable.pdf %s/searchable.txt",
              work, work);
-    CHECK(system(command) == 0);
+    CHECK(run(command) == 0);
     char path[1024];
     snprintf(path, sizeof(path), "%s/searchable.txt", work);
     bytes text = {0};
@@ -3566,6 +3568,7 @@ static const struct
     CASE(edges_where_blocks_stand),
     CASE(margin_notes_in_lines),
     CASE(free_objects),
+    CASE(free_objects_named),
     CASE(kern_across_notes),
     CASE(element_ids_shared),
     CASE(style_property_warnings),
@@ -3668,9 +3671,9 @@ int main(int argc, char **argv)
         }
         /* Each case's wall time, its compiles included, to balance the shards by. */
         struct timespec start, end;
-        clock_gettime(CLOCK_MONOTONIC, &start);
+        (void)timespec_get(&start, TIME_UTC);
         const bool passed = cases[i].run();
-        clock_gettime(CLOCK_MONOTONIC, &end);
+        (void)timespec_get(&end, TIME_UTC);
         printf("%s %s: %.2f s\n", passed ? "case" : "FAIL", cases[i].name,
                (double)(end.tv_sec - start.tv_sec) + (double)(end.tv_nsec - start.tv_nsec) / 1e9);
         if (!passed)
