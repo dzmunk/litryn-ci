@@ -76,7 +76,8 @@ export function sliderNumber(options: SliderOptions): KitNumberField {
         },
     });
     field.element.classList.add('kit-slider-number');
-    field.control.classList.add('kit-slider-number__number');
+    // The number's box keeps its width; the slider takes the rest of the row.
+    field.control.parentElement!.classList.add('kit-slider-number__number');
     const ends = make('div', 'kit-slider-number__ends');
     ends.append(make('span', '', options.low), make('span', '', options.high));
     ends.setAttribute('aria-hidden', 'true');

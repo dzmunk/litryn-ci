@@ -3,6 +3,14 @@
 // error and loading.
 import './field.css';
 import { type Hooked, flag, hooked, make, uid } from './dom';
+import { prependIcon } from './icons';
+import { tooltip } from './tooltip';
+
+/** Whether the person is typing in `control`: a focused text entry, whose value a read must not
+ * replace. A choice or a switch shows the value read even while it has the focus. */
+export const typingIn = (control: Element) =>
+    control === document.activeElement &&
+    control.matches('input:not([type=checkbox], [type=radio], [type=hidden]), textarea');
 
 type FieldState = {
     setDisabled(disabled: boolean): void;
@@ -31,7 +39,10 @@ function setError(control: HTMLElement, element: HTMLElement, message: HTMLEleme
     };
 }
 
-export function fieldShell<C extends HTMLInputElement | HTMLSelectElement>(
+/** A field's control: an input, a select, a button or a group with a control's `disabled`. */
+type Control = HTMLElement & { disabled: boolean };
+
+export function fieldShell<C extends Control>(
     label: string,
     control: C,
     test: string | undefined,
@@ -63,7 +74,7 @@ export function fieldShell<C extends HTMLInputElement | HTMLSelectElement>(
             if (control instanceof HTMLInputElement) {
                 if (mixed) control.value = '';
                 control.placeholder = mixed ? 'Mixed' : placeholder;
-            } else if (mixed) control.selectedIndex = -1;
+            } else if (mixed && control instanceof HTMLSelectElement) control.selectedIndex = -1;
         },
         setError: setError(control, element, message),
         setLoading(loading) {
@@ -71,6 +82,18 @@ export function fieldShell<C extends HTMLInputElement | HTMLSelectElement>(
             control.disabled = loading;
         },
     };
+}
+
+/** Shows a field compact: an icon, or a letter (`W`, `T`), before its control in place of its
+ * label, which stays its accessible name and becomes its tooltip (two such fields share a panel's
+ * row). */
+export function compactField(field: KitField<HTMLElement>, lead: { icon: string } | string) {
+    field.element.classList.add('kit-field--compact');
+    const shown = make('span', 'kit-field__lead', typeof lead === 'string' ? lead : undefined);
+    shown.setAttribute('aria-hidden', 'true');
+    if (typeof lead !== 'string') prependIcon(shown, lead.icon);
+    field.row.prepend(shown);
+    tooltip(field.element, field.label.textContent ?? '');
 }
 
 /** A field whose value a model sets: setting it replaces what was last committed. */
@@ -105,7 +128,9 @@ export function textField(
             input.value = committed;
         }
     });
+    // Configurable: a field built on this one (paint_field.ts) shows a set value too.
     return Object.defineProperty(field, 'value', {
+        configurable: true,
         get: () => committed,
         set: (value: string) => {
             committed = input.value = value;

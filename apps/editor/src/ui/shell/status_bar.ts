@@ -1,7 +1,7 @@
 // The status bar: the problems light and count, the page between Previous and Next Page, the
-// caret's place in the source (while the Source pane is open), then the engine when it needs
-// attention, Local recovery where the browser owns the page, Fit Page, the zoom and the save
-// state. Each item is a button only where it does something. The encoding, the line ending and
+// caret's place in the source (while the Source pane is open), the tool's hint, then the engine
+// when it needs attention, Local recovery where the browser owns the page, Fit Page and the zoom.
+// The save state stands beside the document's name in the menu bar. Each item is a button only where it does something. The encoding, the line ending and
 // the document's kind are in File › Document Info…. Texts the legacy owners still write while
 // they type or render (page, caret position, a flow or capacity warning, progress) are spans they
 // reach by id until the store holds them; everything else renders from the store.
@@ -33,12 +33,32 @@ const item = (options: Hooked, className = 'status-bar__item') =>
 
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 function problemsText({ errors, warnings }: EditorState['session']['problems']) {
-    return `Problems${errors ? ` (${errors})` : ''}${warnings ? ` · ${plural(warnings, 'warning')}` : ''}`;
+    if (!errors && !warnings) return 'No problems';
+    return [errors && plural(errors, 'problem'), warnings && plural(warnings, 'warning')]
+        .filter(Boolean)
+        .join(' · ');
 }
-function saveText(s: EditorState['session']) {
-    if (s.pending) return 'Unsaved changes';
-    if (s.saved) return 'Saved';
-    return s.exported ? 'Exported copy · no linked file' : 'Unsaved changes';
+
+// What the tool in force does with the pointer and keys, as its gestures implement them; the
+// words between ** are the keys and gestures, set bold.
+const HINTS: Record<string, string> = {
+    text: '**Click** to place the caret. **Drag** to select. **Double-click** selects a word, **Ctrl+click** a sentence.',
+    select: '**Drag** to move. **Arrows** nudge, **Shift** by an eighth of an inch, **Alt** resizes. **Double-click** a frame to type in it.',
+    crop: '**Drag** inside to move the picture, an **edge** to crop, a **corner** to scale. **Escape** cancels.',
+};
+const DRAW_HINT = '**Drag** on a page to draw.';
+
+/** The tool's hint, shown for the tool in force. */
+function toolHint(ui: UiContext) {
+    const hint = item({ test: 'status.hint' }, 'status-bar__item status-bar__hint');
+    const show = (tool: string) =>
+        hint.replaceChildren(
+            ...(HINTS[tool] ?? DRAW_HINT)
+                .split('**')
+                .map((part, k) => (k % 2 ? make('b', '', part) : document.createTextNode(part))),
+        );
+    show('text');
+    return { hint, stop: ui.events.on('tool-shown', show) };
 }
 /** The engine's state is shown only when it asks for attention; its text stays for readers. */
 const ordinary = (s: EditorState['session']) =>
@@ -102,13 +122,13 @@ function pageStepper(ui: UiContext, page: HTMLElement) {
     const previous = button({
         ...quiet,
         label: 'Previous Page',
-        icon: 'chevron-left',
+        icon: 'chevLeft',
         test: 'status.previous-page',
     });
     const next = button({
         ...quiet,
         label: 'Next Page',
-        icon: 'chevron-right',
+        icon: 'chevRight',
         test: 'status.next-page',
     });
     for (const [control, id] of [
@@ -122,11 +142,19 @@ function pageStepper(ui: UiContext, page: HTMLElement) {
     return root;
 }
 
+/** The pages' state, for readers: the stale banner over the canvas shows it when it matters. */
+const pagesState = () =>
+    written({
+        id: 'preview-state',
+        test: 'preview.state',
+        className: 'status-bar__item status-bar__unseen',
+    });
+
 /** Fit Page beside the zoom; the keyboard stays where it was. */
 function fitPageButton(ui: UiContext) {
     const fit = button({
         label: 'Fit page',
-        icon: 'scan',
+        icon: 'fit',
         iconOnly: true,
         variant: 'quiet',
         test: 'view.fit-page',
@@ -163,12 +191,13 @@ export function createStatusBar(ui: UiContext): StatusBarComponent {
     const fill = make('span', 'status-bar__fill');
     const live = engine(ui);
     const zoom = createZoom(ui);
-    const saved = item({ test: 'status.save-state' });
-    saved.setAttribute('role', 'status');
     const fitPage = fitPageButton(ui);
-    root.append(problems, pageStepper(ui, page), position, composition, capacity, notice, fill);
+    const pages = pagesState();
+    const tool = toolHint(ui);
+    root.append(problems, pageStepper(ui, page), position, composition, capacity, tool.hint);
+    root.append(notice, fill, pages);
     const recovery = make('span', 'status-bar__recovery');
-    root.append(live.root, recovery, fitPage, zoom.root, saved);
+    root.append(live.root, recovery, fitPage, zoom.root);
     const text = (element: HTMLElement, value: string) => {
         if (element.textContent !== value) element.textContent = value;
     };
@@ -179,7 +208,6 @@ export function createStatusBar(ui: UiContext): StatusBarComponent {
             (s) => {
                 text(label, problemsText(s.problems));
                 light.dataset.level = level(s.problems);
-                text(saved, s.document ? saveText(s) : 'Connecting…');
                 text(live.state, sessionText(s));
                 live.state.hidden = ordinary(s);
                 live.actions.hidden = s.connection !== 'unavailable';
@@ -190,6 +218,7 @@ export function createStatusBar(ui: UiContext): StatusBarComponent {
             (open) => (position.hidden = !open),
         ),
         zoom.destroy,
+        tool.stop,
     ];
     return { root, recovery, destroy: () => unwatch.forEach((stop) => stop()) };
 }

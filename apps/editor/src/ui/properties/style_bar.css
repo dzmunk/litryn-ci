@@ -2,14 +2,20 @@
 .style-bar {
     display: flex;
     align-items: center;
-    gap: var(--s-1);
+    gap: var(--s-2);
 }
-.style-bar > :first-child {
+.style-bar__field {
     flex: 1 1 auto;
     min-width: 0;
+    grid-template-columns: auto minmax(0, 1fr);
 }
 .style-bar__count {
     flex: 0 0 auto;
+    min-height: 0;
+    padding: var(--line-width) var(--s-2);
+    border-radius: var(--r-1);
+    background: var(--c-accent-weak);
+    color: var(--c-accent-text);
     font-size: var(--fs-xs);
-    color: var(--c-accent);
+    font-weight: var(--w-strong);
 }

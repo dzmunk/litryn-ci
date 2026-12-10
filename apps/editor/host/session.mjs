@@ -857,10 +857,11 @@ const paragraphChange = (body) => {
 // a cell, its style, and the paragraph fields it writes, each value as written or null and the
 // byte where it starts; the options the list round it writes itself, null when it is in none;
 // and the numbered element round it, its kind, label and the counter options it and its kind's
-// `for:` style write, null when it is in none.
+// `for:` style write, null when it is in none; and what the paragraph resolves to, each value
+// spelled as Properties shows it by its option's name, null for several paragraphs.
 const COUNTED_ELEMENTS = ['heading', 'figure', 'table', 'footnote', 'endnote', 'equation'];
 const paragraphScopes = (json) => {
-    const { scopes, list, counted } = JSON.parse(json);
+    const { scopes, list, counted, effective } = JSON.parse(json);
     const text = (v) => typeof v === 'string';
     const pairs = (fields) =>
         Array.isArray(fields) &&
@@ -891,10 +892,16 @@ const paragraphScopes = (json) => {
                 typeof scope.cell === 'boolean' &&
                 text(scope.style) &&
                 pairs(scope.fields),
+        ) ||
+        !(
+            effective === null ||
+            (typeof effective === 'object' &&
+                !Array.isArray(effective) &&
+                Object.values(effective).every(text))
         )
     )
         throw Error('Invalid paragraph scopes');
-    return { scopes, list, counted };
+    return { scopes, list, counted, effective };
 };
 
 const refuse = (status, message) => {

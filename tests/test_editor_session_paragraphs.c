@@ -1562,6 +1562,20 @@ static bool box_stroke_editing(const litryn_live_policy *policy, test_allocator_
     return true;
 }
 
+/* Whether `json` holds `text`. */
+static bool holds(const litryn_vector *json, const char *text)
+{
+    const size_t n = strlen(text);
+    for (size_t i = 0; n <= json->length && i <= json->length - n; ++i)
+    {
+        if (!memcmp((const char *)json->data + i, text, n))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 /* The options of the list round an item's paragraph (LANGUAGE §6 "Lists", §8), written on the
  * `\list` as given and read back as written: a numbering and a marker gap set, one removed, one
  * Undo step each; a value the graph refuses and a paragraph in no list change nothing. */
@@ -1626,12 +1640,20 @@ static bool list_options_editing(const litryn_live_policy *policy, test_allocato
             "{\"scopes\":[{\"own\":true,\"cell\":false,\"after\":null,\"style\":\"\","
             "\"fields\":[]}],\"list\":[[\"kind\",\"numbered\",139],"
             "[\"numbering\",\"roman\",158],[\"marker-gap\",\"4pt\",175]],"
-            "\"counted\":null}";
-        if (json.length != sizeof(read) - 1 || memcmp(json.data, read, json.length))
+            "\"counted\":null,";
+        /* What the item resolves to: its style's family and size, the regular weight, and no
+         * leading where nothing writes one (it follows the face). */
+        static const char effective[] =
+            "\"effective\":{\"font-family\":\"Tinos\",\"weight\":\"400\",";
+        const bool matched = json.length > sizeof(read) - 1 &&
+                             !memcmp(json.data, read, sizeof(read) - 1) &&
+                             holds(&json, effective) && holds(&json, "\"font-size\":\"12pt\"") &&
+                             !holds(&json, "\"leading\"");
+        if (!matched)
         {
             fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);
         }
-        CHECK(json.length == sizeof(read) - 1 && !memcmp(json.data, read, json.length));
+        CHECK(matched);
         litryn_vector_destroy(&json);
     }
     /* A gap the graph refuses changes nothing; the paragraph before the list stands in none. */
@@ -1699,14 +1721,13 @@ static bool counted_options_editing(const litryn_live_policy *policy, test_alloc
         CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
         static const char read[] =
             "\"counted\":{\"element\":\"heading\",\"level\":1,\"kind\":\"\",\"number\":\"I\","
-            "\"own\":[],\"style\":[[\"numbering\",\"upper-roman\",88]],\"caption\":null}}";
-        const size_t tail = sizeof(read) - 1;
-        if (json.length < tail || memcmp((const char *)json.data + json.length - tail, read, tail))
+            "\"own\":[],\"style\":[[\"numbering\",\"upper-roman\",88]],\"caption\":null},"
+            "\"effective\":{";
+        if (!holds(&json, read))
         {
             fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);
         }
-        CHECK(json.length >= tail &&
-              !memcmp((const char *)json.data + json.length - tail, read, tail));
+        CHECK(holds(&json, read));
         litryn_vector_destroy(&json);
     }
     litryn_editor_command start = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
@@ -1810,20 +1831,6 @@ static bool counted_label_style_editing(const litryn_live_policy *policy,
     litryn_editor_session_destroy(session);
     CHECK(!memory->live_count);
     return true;
-}
-
-/* Whether `json` holds `text`. */
-static bool holds(const litryn_vector *json, const char *text)
-{
-    const size_t n = strlen(text);
-    for (size_t i = 0; n <= json->length && i <= json->length - n; ++i)
-    {
-        if (!memcmp((const char *)json->data + i, text, n))
-        {
-            return true;
-        }
-    }
-    return false;
 }
 
 /* The first stop whose paragraph's fields hold `read`, which the first paragraph's do not. */
@@ -2088,7 +2095,11 @@ static bool paragraph_fields_editing(void)
             static const char read[] =
                 "{\"scopes\":[{\"own\":true,\"cell\":false,\"after\":true,\"style\":"
                 "\"Body\",\"fields\":[[\"keep-together\",\"true\",186],"
-                "[\"inset\",\"4pt\",197]]}],\"list\":null,\"counted\":null}";
+                "[\"inset\",\"4pt\",197]]}],\"list\":null,\"counted\":null,"
+                "\"effective\":{\"font-family\":\"Tinos\",\"weight\":\"400\",\"tracking\":\"0em\","
+                "\"font-size\":\"12pt\",\"baseline-shift\":\"0pt\",\"space-before\":\"0pt\","
+                "\"space-after\":\"6pt\",\"start-indent\":\"0pt\",\"first-indent\":\"0pt\","
+                "\"end-indent\":\"0pt\"}}";
             if (json.length != sizeof(read) - 1 || memcmp(json.data, read, json.length))
             {
                 fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);
