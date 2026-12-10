@@ -1,0 +1,78 @@
+/* The few element rules every part of the app shares, on the tokens. */
+:root {
+    font-family: var(--font-ui);
+    font-size: var(--fs-sm);
+    color: var(--c-fg);
+    background: var(--c-bar);
+}
+* {
+    box-sizing: border-box;
+}
+body {
+    margin: 0;
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
+}
+button,
+select,
+input,
+textarea {
+    font: inherit;
+    color: inherit;
+}
+button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: var(--s-2);
+    min-height: var(--h-control);
+    padding: 0 var(--s-3);
+    border: var(--line-width) solid transparent;
+    border-radius: var(--r-1);
+    background: transparent;
+    cursor: pointer;
+    white-space: nowrap;
+}
+button:hover:not(:disabled) {
+    background: var(--c-hover);
+}
+button:disabled {
+    cursor: default;
+}
+button[data-unavailable] {
+    opacity: 0.45;
+}
+button:focus-visible,
+select:focus-visible,
+[tabindex]:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-ring-offset);
+}
+button[aria-pressed='true'] {
+    color: var(--c-accent-text);
+    background: var(--c-accent-weak);
+}
+button[aria-pressed='mixed'] {
+    color: var(--c-accent-text);
+    background: var(--c-accent-faint);
+}
+svg.icon {
+    width: var(--icon);
+    height: var(--icon);
+    flex: none;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.5;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+}
+svg.icon--glyph {
+    stroke-width: 1.4;
+}
+input,
+select,
+textarea {
+    font-variant-numeric: tabular-nums;
+}

@@ -1,0 +1,100 @@
+/* Properties' sections: a refusal line under the field that failed, and a row of a label, a
+   value read from source and its action. */
+.properties__refusal {
+    margin: 0 0 var(--s-2);
+    color: var(--c-danger);
+    font-size: var(--fs-xs);
+}
+.properties__row {
+    display: flex;
+    align-items: center;
+    gap: var(--s-2);
+    min-height: var(--h-control);
+}
+.properties__label {
+    flex: 0 0 auto;
+    color: var(--c-fg-2);
+}
+.properties__value {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+/* A range's parts side by side under the range's label; a short note in the section. */
+.properties__range {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: var(--s-2);
+    align-items: end;
+}
+.properties__range > .properties__label {
+    grid-column: 1 / -1;
+}
+/* A part's label stands above its field, so three parts share a narrow panel's width. */
+.properties__range > * {
+    min-width: 0;
+}
+.properties__range > .properties__part {
+    grid-template-columns: minmax(0, 1fr);
+    row-gap: var(--s-1);
+}
+/* Protrusion amounts: a row of a list's characters, its left and right hangs and its remove
+   button, the rows above Add. */
+.properties__amounts-body {
+    display: grid;
+    flex: 1 1 auto;
+    min-width: 0;
+    gap: var(--s-1);
+}
+.properties__amounts {
+    display: grid;
+    gap: var(--s-1);
+}
+.properties__amount {
+    display: grid;
+    grid-template-columns: minmax(0, 2fr) minmax(0, 1fr) minmax(0, 1fr) auto;
+    gap: var(--s-1);
+    align-items: center;
+}
+.properties__note {
+    margin: 0;
+    color: var(--c-fg-3);
+    font-size: var(--fs-xs);
+}
+.properties__layers {
+    display: grid;
+    gap: var(--s-2);
+}
+/* Two compact fields on one row, each led by its icon. */
+.properties__pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--s-3);
+}
+/* A group's name above its paired fields (Margins, Bleed). */
+.properties__group {
+    margin: var(--s-2) 0 0;
+    color: var(--c-fg-3);
+    font-size: var(--fs-xs);
+}
+/* Why here? at Justification's foot, a link at its end; its answer below it. */
+.properties__why {
+    display: grid;
+    justify-items: end;
+    gap: var(--s-2);
+}
+.properties__why > button {
+    border: 0;
+    background: none;
+    padding: 0;
+    color: var(--c-accent-text);
+    font-size: var(--fs-xs);
+    cursor: pointer;
+}
+.properties__why > div {
+    justify-self: stretch;
+    color: var(--c-fg-2);
+    font-size: var(--fs-xs);
+}

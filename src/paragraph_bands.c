@@ -8,7 +8,7 @@ typedef litryn_optimizer_builder builder;
             return status_; \
     } while (0)
 
-/* Spans (`span`, LANGUAGE_12 §4; litryn_paragraph_flow.span_columns). Regions are bands made as
+/* Spans (`span`, LANGUAGE §4; litryn_paragraph_flow.span_columns). Regions are bands made as
  * composition proceeds: the list holds the bands closed so far, then the default continuation for
  * the span class of the band holding the cursor, a pure function of (frame, top, class): that
  * band's regions from its top, then each later frame's at its full height. A paragraph of another
@@ -128,7 +128,7 @@ litryn_result litryn_optimizer_bands_begin(builder *b)
     }
     for (size_t i = 0; i < f->span_count; ++i)
     {
-        if (f->span_columns[i] > 16 || (f->span_columns[i] > 1 && f->span_measures[i] <= 0) ||
+        if ((f->span_columns[i] > 1 && f->span_measures[i] <= 0) ||
             (f->span_columns[i] > 1 && i < f->split_count && f->split_lanes[i]))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;

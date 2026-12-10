@@ -1,5 +1,6 @@
 /* The ordered page tree: the one source of paint order, checked as canonical ordered drawing
  * facts rather than export bytes, and the checked actions that edit it. */
+#include "graph_problems.h"
 #include "library.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
@@ -8,10 +9,15 @@
 #include <stdlib.h>
 #include <string.h>
 
+/* A graphic's rare parts, read through its view (litryn_publishing_graphic_parts). */
+#define GRAPHIC_PARTS(view, g) litryn_publishing_graphic_parts(&(view), (g))
+/* Stop `k` of gradient `g`, read in the view's lists. */
+#define STOP(view, g, k) (stops_of(&(view), (g))[k])
+
 #define ID ((litryn_source_id){91})
 #define PAGE "\\page(p,width:8in,height:9in)"
 #define PAGE_WITH(options) "\\page(p,width:8in,height:9in," options ")"
-/* A drawn shape has no id (LANGUAGE_12 §3): these rectangles carry a label in a comment, which
+/* A drawn shape has no id (LANGUAGE §3): these rectangles carry a label in a comment, which
  * the helpers below read to name them in paint order and to find their `#N`. */
 #define RECT(label) \
     "\\rectangle(-- [" label "]\nx:1in,y:1in,width:1in,height:1in,fill:(r:1,g:2,b:3))"
@@ -29,9 +35,23 @@ typedef struct doc
     const litryn_publishing_occurrences *counts; /* Optional resolved counts for each build. */
 } doc;
 
+/* A gradient's stops, read in the graph's lists: a zeroed row, and a failed check, when its handle
+ * names no list of its count. */
+static const litryn_gradient_stop *stops_of(const litryn_publishing_view *view,
+                                            const litryn_gradient *g)
+{
+    static const litryn_gradient_stop none[16];
+    const litryn_gradient_stop *stops = NULL;
+    size_t count = 0;
+    const bool found =
+        litryn_stop_table_gradient(view->stops, g->stops, &stops, &count) && count == g->count;
+    CHECK(found);
+    return found && count ? stops : none;
+}
+
 static void doc_close(doc *d)
 {
-    litryn_publishing_destroy(d->report.result);
+    litryn_publishing_report_destroy(&d->report);
     litryn_authored_result_destroy(d->authored);
     litryn_syntax_tree_destroy(d->syntax);
     litryn_token_stream_destroy(d->tokens);
@@ -42,7 +62,7 @@ static void doc_close(doc *d)
 static bool doc_build(doc *d)
 {
     litryn_allocator a = litryn_allocator_system();
-    litryn_publishing_destroy(d->report.result);
+    litryn_publishing_report_destroy(&d->report);
     litryn_authored_result_destroy(d->authored);
     d->report = (litryn_publishing_report){0};
     d->authored = NULL;
@@ -50,10 +70,11 @@ static bool doc_build(doc *d)
     CHECK(litryn_token_stream_lex(d->tokens, d->source, d->revision) == LITRYN_OK);
     CHECK(litryn_syntax_tree_parse(d->syntax, d->source, d->tokens, d->revision) == LITRYN_OK);
     CHECK(litryn_authored_lower_full(a, d->source, d->syntax, ID, &d->authored) == LITRYN_OK);
-    CHECK((d->counts
-               ? litryn_publishing_build_resolved(a, d->source, ID, d->authored, d->counts,
-                                                  &d->report)
-               : litryn_publishing_build(a, d->source, ID, d->authored, &d->report)) == LITRYN_OK);
+    CHECK((d->counts ? litryn_publishing_build_libraries(a, d->source, ID, d->authored, d->counts,
+                                                         NULL, &d->report)
+                     : litryn_publishing_build_libraries(a, d->source, ID, d->authored, NULL, NULL,
+                                                         &d->report)) == LITRYN_OK);
+    graph_first_problem(&d->report);
     if (d->report.result)
     {
         CHECK(litryn_publishing_get(d->report.result, &d->view) == LITRYN_OK);
@@ -101,13 +122,19 @@ static bool doc_is(const doc *d, const char *expected)
     return same;
 }
 
+/* The room these tests give a key: a rectangle's label or `#N`. */
+enum
+{
+    KEY = 64
+};
+
 /* A labelled rectangle's label, the comment `-- [label]` opening its option list; empty for none.
  */
-static void graphic_label(const doc *d, size_t graphic, char out[LITRYN_PUBLISHING_ID_BYTES])
+static void graphic_label(const doc *d, size_t graphic, char out[KEY])
 {
     out[0] = 0;
     const litryn_authored_origin w = d->view.graphics[graphic].whole;
-    char text[LITRYN_PUBLISHING_ID_BYTES + 8] = {0};
+    char text[KEY + 8] = {0};
     const size_t n = w.length < sizeof(text) - 1 ? w.length : sizeof(text) - 1;
     if (litryn_source_copy(d->source, d->revision, w.start, n, text) != LITRYN_OK ||
         strncmp(text, "(-- [", 5))
@@ -123,15 +150,15 @@ static void graphic_label(const doc *d, size_t graphic, char out[LITRYN_PUBLISHI
 }
 
 /* A key in a request: an id, or a rectangle's label, which becomes its `#N`. */
-static void label_key(const doc *d, char key[LITRYN_PUBLISHING_ID_BYTES])
+static void label_key(const doc *d, char key[KEY])
 {
     for (size_t i = 0; key[0] && key[0] != '#' && i < d->view.graphic_count; ++i)
     {
-        char label[LITRYN_PUBLISHING_ID_BYTES];
+        char label[KEY];
         graphic_label(d, i, label);
         if (!strcmp(label, key))
         {
-            snprintf(key, LITRYN_PUBLISHING_ID_BYTES, "#%zu", d->view.graphics[i].node);
+            snprintf(key, KEY, "#%zu", d->view.graphics[i].node);
             return;
         }
     }
@@ -148,7 +175,7 @@ static bool drawn(const doc *d, size_t page, const char *expected)
     {
         const litryn_publishing_layer *l = d->view.layers + i;
         const char *name = NULL;
-        char used_name[LITRYN_PUBLISHING_ID_BYTES + 2];
+        char used_name[KEY + 2];
         if (l->page != page)
         {
             continue;
@@ -214,11 +241,11 @@ static bool same_coordinates(const doc *a, const doc *b)
     for (size_t i = 0; i < a->view.graphic_count; ++i)
     {
         size_t found = SIZE_MAX;
-        char mine[LITRYN_PUBLISHING_ID_BYTES];
+        char mine[KEY];
         graphic_label(a, i, mine);
         for (size_t k = 0; k < b->view.graphic_count; ++k)
         {
-            char theirs[LITRYN_PUBLISHING_ID_BYTES];
+            char theirs[KEY];
             graphic_label(b, k, theirs);
             if (!strcmp(mine, theirs))
             {
@@ -249,46 +276,53 @@ typedef struct action
     litryn_quantity_length dx, dy;
 } action;
 
+/* A request's names, as these tests write them; the request points into it. */
+typedef struct names
+{
+    char ids[8][KEY], target[KEY], before[KEY], name[KEY];
+    const char *list[8];
+} names;
+
 /* Every key of a request that is a rectangle's label, as its `#N`. */
-static void labelled(const doc *d, litryn_publishing_tree_request *q,
-                     litryn_publishing_object_id *ids)
+static void labelled(const doc *d, litryn_publishing_tree_request *q, names *n)
 {
     for (size_t i = 0; i < q->count; ++i)
     {
-        label_key(d, ids[i].bytes);
+        label_key(d, n->ids[i]);
     }
-    label_key(d, q->target);
-    label_key(d, q->before);
+    label_key(d, n->target);
+    label_key(d, n->before);
 }
 
-static litryn_publishing_tree_request request_of(const action *a, litryn_publishing_object_id *ids)
+static litryn_publishing_tree_request request_of(const action *a, names *n)
 {
-    litryn_publishing_tree_request q = {.action = a->kind, .ids = ids, .dx = a->dx, .dy = a->dy};
+    *n = (names){0};
+    for (size_t i = 0; i < 8; ++i)
+    {
+        n->list[i] = n->ids[i];
+    }
+    litryn_publishing_tree_request q = {.action = a->kind,
+                                        .ids = n->list,
+                                        .target = n->target,
+                                        .before = n->before,
+                                        .name = n->name,
+                                        .dx = a->dx,
+                                        .dy = a->dy};
     q.dx.absolute.denominator = q.dx.absolute.denominator ? q.dx.absolute.denominator : 1;
     q.dx.em.denominator = 1;
     q.dy.absolute.denominator = q.dy.absolute.denominator ? q.dy.absolute.denominator : 1;
     q.dy.em.denominator = 1;
     for (; q.count < 8 && a->ids[q.count]; ++q.count)
     {
-        memset(ids[q.count].bytes, 0, sizeof(ids[q.count].bytes));
-        memcpy(ids[q.count].bytes, a->ids[q.count], strlen(a->ids[q.count]));
+        snprintf(n->ids[q.count], KEY, "%s", a->ids[q.count]);
     }
-    if (a->target)
-    {
-        memcpy(q.target, a->target, strlen(a->target));
-    }
-    if (a->before)
-    {
-        memcpy(q.before, a->before, strlen(a->before));
-    }
-    if (a->name)
-    {
-        memcpy(q.name, a->name, strlen(a->name));
-    }
+    snprintf(n->target, KEY, "%s", a->target ? a->target : "");
+    snprintf(n->before, KEY, "%s", a->before ? a->before : "");
+    snprintf(n->name, KEY, "%s", a->name ? a->name : "");
     return q;
 }
 
-/* The k-th group of the graph in source order as `#N`: a group has no id (LANGUAGE_12 §3), so it
+/* The k-th group of the graph in source order as `#N`: a group has no id (LANGUAGE §3), so it
  * is node N of its revision. Recomputed after each rebuild; NULL past the last group. */
 static const char *group_key(const doc *d, size_t k)
 {
@@ -309,9 +343,9 @@ static const char *group_key(const doc *d, size_t k)
 /* Apply one action and rebuild: one transaction, as the session commits it. */
 static bool accepted(doc *d, action a)
 {
-    litryn_publishing_object_id ids[8];
-    litryn_publishing_tree_request q = request_of(&a, ids);
-    labelled(d, &q, ids);
+    names ids;
+    litryn_publishing_tree_request q = request_of(&a, &ids);
+    labelled(d, &q, &ids);
     litryn_publishing_arrange_plan plan = {0};
     litryn_publishing_tree_refusal refusal = LITRYN_PUBLISHING_TREE_STALE;
     const litryn_result r =
@@ -335,9 +369,9 @@ static bool accepted(doc *d, action a)
 /* A refusal changes nothing: no plan, no bytes, and the stated reason. */
 static bool refused(doc *d, action a, litryn_publishing_tree_refusal expected)
 {
-    litryn_publishing_object_id ids[8];
-    litryn_publishing_tree_request q = request_of(&a, ids);
-    labelled(d, &q, ids);
+    names ids;
+    litryn_publishing_tree_request q = request_of(&a, &ids);
+    labelled(d, &q, &ids);
     litryn_publishing_arrange_plan plan = {0};
     litryn_publishing_tree_refusal refusal = LITRYN_PUBLISHING_TREE_ACCEPTED;
     char *before = doc_text(d);
@@ -368,6 +402,94 @@ static bool outcome_is(const char *text, litryn_publishing_outcome outcome,
         return false;
     }
     doc_close(&d);
+    return true;
+}
+
+/* LANGUAGE §12 "Names": a bare name is the word of the option it stands in when that option takes
+ * it, else a declared name; so a `\let` or an artwork input named like a word of an option that
+ * reads a value of its kind is an error at its name, and any other name, a style's among them, is
+ * free. Each case's offending name is spelled `@` in the source, its offset the origin.
+ */
+static bool word_names(void)
+{
+    static const struct
+    {
+        const char *source;
+        bool refused;
+    } cases[] = {
+        {"\\let(@black:(r:1,g:2,b:3))\n", true},
+        {"\\let(@paper:(r:1,g:2,b:3))\n", true},
+        {"\\let(@white:\\linear-gradient([(r:1,g:2,b:3),(r:3,g:2,b:1)]))\n", true},
+        {"\\let(@all:2)\n", true},
+        {"\\let(ink:5mm,@text:30mm)\n", true},
+        {"\\let(@bounds:\\ellipse(width:1in,height:1in))\n", true},
+        {"\\artwork(tag,inputs:(@black:(r:1,g:2,b:3))){\\rectangle(x:0in,y:0in,width:1in,"
+         "height:1in,fill:black)}\n",
+         true},
+        {"\\artwork(tag,inputs:(@butt:\\choice([round,square]))){\\line(x:0in,y:0in,to:(x:1in,"
+         "y:0in),stroke:(paint:black,width:1pt,cap:butt))}\n",
+         true},
+        /* A name of another kind than the option reads is free, and the option reads its word. */
+        {"\\let(black:5mm,center:5mm,round:2mm,length:2mm,all:2mm,text:(r:1,g:2,b:3))\n"
+         "\\style(s,fill:black,align:center,span:all,box-width:text)\n"
+         "\\page(p,width:4in,height:4in){\\rectangle(x:0in,y:0in,width:round,height:black,"
+         "fill:black,stroke:(paint:text,cap:round))}\n\\paginate(body,columns:2){\\block(s){x}}\n",
+         false},
+        {"\\style(title,font-size:9pt)\n\\style(small,font-size:9pt)\n\\style(left,italic:true)\n"
+         "\\paginate(body){\\heading(intro){x}\\block(title){y \\ref(intro,show:title)}"
+         "\\format(small){z}\\format(left){w}}\n",
+         false},
+        {"\\artwork(tag,inputs:(round:2mm,label:\"x\",center:\\choice([info,warn]))){\\rectangle("
+         "x:0in,y:0in,width:round,height:1in,fill:black)}\n",
+         false},
+        /* Other names are read wherever their value is taken, a paint's beside its words. */
+        {"\\let(ink:(r:1,g:2,b:3),gap:5mm)\n\\page(p,width:4in,height:4in){\\rectangle(x:0in,"
+         "y:0in,width:gap,height:1in,fill:ink,stroke:(paint:ink,cap:round))}\n",
+         false},
+        /* A choice of names is of values, a choice of words of words. */
+        {"\\let(narrow:2mm,wide:4mm)\n\\artwork(tag,inputs:(size:\\choice([narrow,wide]))){"
+         "\\rectangle(x:0in,y:0in,width:size,height:1in,fill:black)}\n\\page(p,width:4in,"
+         "height:4in){\\tag(size:wide)}\n",
+         false},
+        {"\\artwork(tag,inputs:(ends:\\choice([butt,round]))){\\line(x:0in,y:0in,to:(x:1in,"
+         "y:0in),stroke:(paint:black,width:1pt,cap:ends))}\n\\page(p,width:4in,height:4in){"
+         "\\tag(ends:round)}\n",
+         false},
+        /* An element's id, an artwork's and a library's name are no declared value. */
+        {"\\paginate(body){\\heading(center){x}}\n", false},
+        {"\\artwork(bar){\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:black)}\n", false},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        char source[1024];
+        const char *at = strchr(cases[i].source, '@');
+        const size_t offset = at ? (size_t)(at - cases[i].source) : 0;
+        CHECK(strlen(cases[i].source) < sizeof(source));
+        if (at)
+        {
+            memcpy(source, cases[i].source, offset);
+            strcpy(source + offset, at + 1);
+        }
+        else
+        {
+            strcpy(source, cases[i].source);
+        }
+        doc d;
+        CHECK(doc_open(&d, source));
+        const bool refused = d.report.outcome == LITRYN_PUBLISHING_UNSUPPORTED &&
+                             d.report.hint == LITRYN_PUBLISHING_HINT_WORD_NAME;
+        if (refused != cases[i].refused || (refused && d.report.origin.start != offset) ||
+            (!refused && d.report.outcome != LITRYN_PUBLISHING_READY))
+        {
+            fprintf(stderr, "case %zu: outcome %d hint %d at %zu\n", i, (int)d.report.outcome,
+                    (int)d.report.hint, d.report.origin.start);
+            return false;
+        }
+        doc_close(&d);
+    }
+    puts("PASS a declared name is refused only where an option reading its kind takes it as a "
+         "word, which that option then reads");
     return true;
 }
 
@@ -421,8 +543,8 @@ static bool object_placement_diagnoses(void)
     CHECK(outcome_is("\\artwork(a){" RECT("g") "}\n"
                                                "\\paginate(s,decorations:(left:[a])){x}",
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_DECORATION_KEY));
-    CHECK(outcome_is("\\paginate(s,decorations:[missing]){x}", LITRYN_PUBLISHING_REFERENCE,
-                     LITRYN_PUBLISHING_HINT_NONE));
+    CHECK(outcome_is("\\paginate(s,decorations:[missing]){x}", LITRYN_PUBLISHING_UNSUPPORTED,
+                     LITRYN_PUBLISHING_HINT_ARTWORK_UNKNOWN));
     /* A frame on a page written in a paginate's text belongs to a story's through: list. */
     CHECK(outcome_is("\\paginate(s){x\n"
                      "\n"
@@ -433,7 +555,7 @@ static bool object_placement_diagnoses(void)
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_FRAME_OWNER));
     /* A group has no id: `id:` is an unknown option, whatever it names. */
     CHECK(outcome_is(PAGE "{" RECT("g") "\\group(id:g){}}", LITRYN_PUBLISHING_UNSUPPORTED,
-                     LITRYN_PUBLISHING_HINT_UNKNOWN_FIELD));
+                     LITRYN_PUBLISHING_HINT_UNKNOWN_OPTION));
     /* Depth is bounded, with its own reason. */
     char deep[2048] = PAGE "{";
     for (int i = 0; i < LITRYN_PUBLISHING_GROUP_DEPTH + 1; ++i)
@@ -497,7 +619,7 @@ static bool generated_page_paints_decorations_then_text(void)
 }
 
 /* \document's page settings are every producer's defaults: a paginate or page takes what it does
- * not say, a margin record merges by edge, and decorations merge by key (LANGUAGE_12 §4 rule 6,
+ * not say, a margin record merges by edge, and decorations merge by key (LANGUAGE §4 rule 6,
  * §7). An inherited `first:` does not apply to a designed page. */
 static bool document_defaults(void)
 {
@@ -541,14 +663,17 @@ static bool document_defaults(void)
     CHECK(doc_build(&d));
     CHECK(drawn(&d, 1, "[a] @u/1") && drawn(&d, 2, "[c] @u/2"));
     doc_close(&d);
-    /* Without a document paper, a designed page names its own. */
-    CHECK(outcome_is("\\page(p)\n", LITRYN_PUBLISHING_STRUCTURE, LITRYN_PUBLISHING_HINT_NONE));
+    /* Without a document paper, a designed page writing none is A4, 210 by 297 mm. */
+    CHECK(doc_open(&d, "\\page(p)\n") && d.report.outcome == LITRYN_PUBLISHING_READY &&
+          d.view.page_count == 1 && d.view.pages[0].width.absolute.numerator == 1050 &&
+          d.view.pages[0].width.absolute.denominator == 127);
+    doc_close(&d);
     puts("PASS document defaults: paper, margins by edge, columns and decorations by key");
     return true;
 }
 
 /* `area:` sizes and places a frame or rectangle to a box of its page: the trim, the trim and its
- * bleed, or the trim less its margins (LANGUAGE_12 §5). In a decoration's artwork each page it is
+ * bleed, or the trim less its margins (LANGUAGE §5). In a decoration's artwork each page it is
  * on gives the box; an artwork used by name takes none. Its geometry is the page's, so nothing
  * moves it. */
 static bool area_boxes(void)
@@ -567,7 +692,7 @@ static bool area_boxes(void)
     const litryn_publishing_graphic *bg = NULL, *pg = NULL;
     for (size_t i = 0; i < d.view.graphic_count; ++i)
     {
-        char label[LITRYN_PUBLISHING_ID_BYTES];
+        char label[KEY];
         graphic_label(&d, i, label);
         bg = !strcmp(label, "bg") ? &d.view.graphics[i] : bg;
         pg = !strcmp(label, "pg") ? &d.view.graphics[i] : pg;
@@ -588,7 +713,7 @@ static bool area_boxes(void)
     {
         const litryn_publishing_placement_override *o = &d.view.placement_overrides[i];
         const litryn_publishing_node *leaf = &d.view.nodes[o->target];
-        char label[LITRYN_PUBLISHING_ID_BYTES] = {0};
+        char label[KEY] = {0};
         if (leaf->kind == LITRYN_PUBLISHING_NODE_GRAPHIC)
         {
             graphic_label(&d, leaf->object, label);
@@ -616,7 +741,7 @@ static bool area_boxes(void)
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_AREA));
     /* A line has no box: `area:` is no option of it. An ellipse takes one as a rectangle does. */
     CHECK(outcome_is(PAGE "{\\line(x:0in,y:0in,to:(x:1in,y:1in),area:page)}",
-                     LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_UNKNOWN_FIELD));
+                     LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_UNKNOWN_OPTION));
     CHECK(outcome_is(PAGE "{\\ellipse(area:page,x:0in,fill:(r:1,g:2,b:3))}",
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_AREA));
     CHECK(outcome_is("\\artwork(a){\\rectangle(area:page,fill:(r:1,g:2,b:3))}\n"
@@ -626,7 +751,7 @@ static bool area_boxes(void)
     return true;
 }
 
-/* Document layers (LANGUAGE_12 §7): declared bottom first, a top-level child of a page or artwork
+/* Document layers (LANGUAGE §7): declared bottom first, a top-level child of a page or artwork
  * names its layer, the children follow the declared order, and paint goes layer by layer: a
  * decoration in its artwork's layer, a paginate's text in its own or the default. */
 #define LAYERS "\\document(layers:[background,text,notes],default-layer:text)\n"
@@ -722,7 +847,76 @@ static bool document_layers(void)
     return true;
 }
 
-/* With a binding pages have sides (LANGUAGE_12 §7): page 1 on `first-page`, right by default;
+/* Forty document layers, as many as a document declares: names found whatever their order, a
+ * decoration's parts on layers far apart, a paginate's text between them, non-printing layers
+ * flagged, and a name declared twice refused at its second place. */
+static bool many_document_layers(void)
+{
+    char declared[512] = "\\document(layers:[";
+    size_t used = strlen(declared);
+    for (unsigned k = 0; k < 40; ++k)
+    {
+        used +=
+            (size_t)snprintf(declared + used, sizeof(declared) - used, "%sL%u", k ? "," : "", k);
+    }
+    CHECK(used < sizeof(declared) - 64);
+    static char text[4096];
+    CHECK(snprintf(text, sizeof(text),
+                   "%s],default-layer:L20,non-printing:[L39,L25])\n"
+                   "\\artwork(mix){\\group(layer:L1){" RECT("w") "}\\group(layer:L25){" RECT("m") "}\\group(layer:L38){" RECT(
+                       "s") "}}\n"
+                            "\\paginate(t,layer:L30,decorations:[mix]){x}\n" PAGE
+                            "{\\group(layer:L2){" RECT("a") "}\\group(layer:L17){" RECT(
+                                "c") "}" RECT("b") "\\group(layer:L39){" RECT("d") "}}\n",
+                   declared) < (int)sizeof(text));
+    doc d;
+    CHECK(doc_open(&d, text));
+    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.document_layer_count == 40 &&
+          !strcmp(d.view.document_layers[d.view.default_layer], "L20"));
+    CHECK(drawn(&d, 0, "[mix/L1] [mix/L25] @t/1 [mix/L38]"));
+    CHECK(drawn(&d, 1, "a c b d"));
+    for (size_t k = 0; k < 40; ++k)
+    {
+        CHECK(d.view.non_printing_layers[k] == (k == 25 || k == 39));
+    }
+    /* The decoration's layers, lowest first, as the view lists them. */
+    const litryn_publishing_placement *mix = NULL;
+    for (size_t i = 0; i < d.view.placement_count; ++i)
+    {
+        mix = !strcmp(d.view.placements[i].artwork_id, "mix") ? d.view.placements + i : mix;
+    }
+    CHECK(mix && mix->layer_count == 3 && mix->first_layer + 3 <= d.view.placement_layer_count &&
+          d.view.placement_layers[mix->first_layer] == 1 &&
+          d.view.placement_layers[mix->first_layer + 1] == 25 &&
+          d.view.placement_layers[mix->first_layer + 2] == 38);
+    size_t flagged = 0;
+    for (size_t i = 0; i < d.view.layer_count; ++i)
+    {
+        const litryn_publishing_layer *row = d.view.layers + i;
+        const bool expected = row->kind == LITRYN_PUBLISHING_LAYER_INSTANCE ? row->part == 25
+                              : row->kind == LITRYN_PUBLISHING_LAYER_GRAPHIC && row->page == 1
+                                  ? d.view.nodes[d.view.graphics[row->object].node].layer == 39
+                                  : row->non_printing;
+        CHECK(row->non_printing == expected);
+        flagged += row->non_printing;
+    }
+    CHECK(flagged >= 2);
+    doc_close(&d);
+    /* L33 written again, then L7: the first written again is the problem. */
+    char twice[600];
+    CHECK(snprintf(twice, sizeof(twice), "%s,L33,L7],default-layer:L1)\n" PAGE "{}\n", declared) <
+          (int)sizeof(twice));
+    CHECK(doc_open(&d, twice));
+    CHECK(d.report.outcome == LITRYN_PUBLISHING_UNSUPPORTED &&
+          d.report.hint == LITRYN_PUBLISHING_HINT_LAYERS &&
+          d.report.origin.start == (size_t)(strstr(twice, ",L33,L7]") - twice) + 1 &&
+          d.report.origin.length == 3);
+    doc_close(&d);
+    puts("PASS many document layers: forty declared, found by name, painted in order, flagged");
+    return true;
+}
+
+/* With a binding pages have sides (LANGUAGE §7): page 1 on `first-page`, right by default;
  * `inside` and `outside` margins land on the spine and outer edges of each side; `left:` and
  * `right:` decorations choose by side, below `first`. Without a binding there are no sides. */
 static bool binding_sides(void)
@@ -753,7 +947,7 @@ static bool binding_sides(void)
           frames[1].lengths[LITRYN_PUBLISHING_X].absolute.denominator == 2);
     CHECK(frames[0].lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator ==
               frames[1].lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator &&
-          frames[0].lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator == 9);
+          frames[0].lengths[LITRYN_PUBLISHING_WIDTH].absolute.numerator == 1719);
     doc_close(&d);
     /* first-page: left starts on a left page. */
     CHECK(doc_open(&d, "\\document(binding:left,first-page:left)\n\\paginate(t){x}\n"));
@@ -767,12 +961,12 @@ static bool binding_sides(void)
     CHECK(outcome_is("\\document(binding:left)\n\\paginate(t,margin:(inside:1in,left:1in)){x}\n",
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_INSETS));
     CHECK(outcome_is("\\document(binding:upward)\n", LITRYN_PUBLISHING_UNSUPPORTED,
-                     LITRYN_PUBLISHING_HINT_NONE));
+                     LITRYN_PUBLISHING_HINT_VALUE_KIND));
     puts("PASS binding: sides from page order, inside and outside margins, decorations by side");
     return true;
 }
 
-/* What breaks make of pages (LANGUAGE_12 §4 rules 3 and 7, §7): an occurrence composition found a
+/* What breaks make of pages (LANGUAGE §4 rules 3 and 7, §7): an occurrence composition found a
  * `break-before` page break to open takes `first:` decorations; a blank one a side break inserted
  * carries nothing; a root spread starts on a left page, after one blank page when it would not,
  * which is never written on. Side breaks need a binding. */
@@ -805,9 +999,10 @@ static bool break_pages(void)
     const litryn_publishing_occurrences wrong = {
         .counts = counts, .count = 1, .marks = unordered, .mark_count = 2};
     litryn_publishing_report unbuilt = {0};
-    CHECK(litryn_publishing_build_resolved(litryn_allocator_system(), d.source, ID, d.authored,
-                                           &wrong, &unbuilt) == LITRYN_ERROR_INVALID_ARGUMENT);
-    litryn_publishing_destroy(unbuilt.result);
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), d.source, ID, d.authored,
+                                            &wrong, NULL,
+                                            &unbuilt) == LITRYN_ERROR_INVALID_ARGUMENT);
+    litryn_publishing_report_destroy(&unbuilt);
     doc_close(&d);
     /* A root spread after a left page starts on the next left page: one blank page, `@blank1`,
      * on its first page's paper, with nothing on it and a warning at the spread. */
@@ -824,8 +1019,8 @@ static bool break_pages(void)
           d.view.pages[2].width.absolute.numerator == 3 &&
           d.view.pages[3].side == LITRYN_PUBLISHING_SIDE_LEFT && !strcmp(d.view.pages[3].id, "l"));
     CHECK(drawn(&d, 2, "") && drawn(&d, 3, "gl"));
-    CHECK(d.view.warning_count == 1 &&
-          d.view.warnings[0].kind == LITRYN_PUBLISHING_WARNING_SPREAD_BLANK);
+    /* A blank page the sides rule inserts is the document's own rule: it warns of nothing. */
+    CHECK(d.view.warning_count == 0);
     doc_close(&d);
     /* A spread that already starts on a left page, and one with no binding, need none. */
     CHECK(doc_open(
@@ -837,7 +1032,7 @@ static bool break_pages(void)
         &d, "\\spread{\n\\page(l,width:3in,height:5in)\n\\page(r,width:3in,height:5in)\n}\n"));
     CHECK(d.view.page_count == 2 && !d.view.pages[0].opening);
     doc_close(&d);
-    /* `area:` where the side decides the box (LANGUAGE_12 §7): a decoration takes a row for the
+    /* `area:` where the side decides the box (LANGUAGE §7): a decoration takes a row for the
      * right pages and one for the left; a designed left page's leaf its own side's; a group,
      * with one transform, refuses. */
     CHECK(doc_open(&d, "\\document(binding:left,margin:(top:1in,bottom:1in,inside:1in,"
@@ -894,10 +1089,10 @@ static bool break_pages(void)
     return true;
 }
 
-/* A spread (LANGUAGE_12 §7): two or more pages in a row, a column or free; each is a page of its
+/* A spread (LANGUAGE §7): two or more pages in a row, a column or free; each is a page of its
  * own, and the spread's other children paint over every page, in spread coordinates. They are the
  * spread's: no Layers action takes them from a page. */
-/* Colour values (LANGUAGE_12 §5): `\let` colours, built-ins, grey and tints, read by graphics;
+/* Colour values (LANGUAGE §5): `\let` colours, built-ins, grey and tints, read by graphics;
  * a colour where a number belongs, an unknown name and a part out of range are located. */
 static bool color_values(void)
 {
@@ -951,37 +1146,59 @@ static bool color_values(void)
     {
         CHECK(outcome_is(refused[i].source, refused[i].outcome, refused[i].hint));
     }
-    /* A built-in colour keeps its name. */
-    CHECK(doc_open(&d, "\\let(black:(r:1,g:2,b:3))\n"));
-    CHECK(d.report.outcome == LITRYN_PUBLISHING_DUPLICATE);
-    doc_close(&d);
-    /* Gradients (LANGUAGE_12 §5): named, or written in place; they fill rectangles and shapes. */
+    /* Gradients (LANGUAGE §5): named, or written in place; they fill rectangles and shapes. */
     CHECK(doc_open(&d, "\\let(sea:\\linear-gradient([black,(r:255,g:255,b:255)],angle:90deg))\n"
                        "\\page(p,width:4in,height:4in){\n"
                        "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:sea)\n"
                        "\\rectangle(x:0in,y:0in,width:1in,height:1in,"
-                       "fill:\\radial-gradient([(at:20%,color:black),(at:100%,color:white)]))\n"
+                       "fill:\\radial-gradient([(at:20%,paint:black),(at:100%,paint:white)]))\n"
                        "}\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.graphic_count == 2);
-    const litryn_gradient *sea = &d.view.graphics[0].gradient;
+    const litryn_gradient *sea = &GRAPHIC_PARTS(d.view, &d.view.graphics[0]).gradients->fill;
     CHECK(sea->count == 2 && !sea->radial && sea->angle.numerator == 90 &&
-          sea->rgb[1] == 0xffffffu && sea->at[1].numerator == sea->at[1].denominator);
-    const litryn_gradient *round = &d.view.graphics[1].gradient;
+          STOP(d.view, sea, 1).rgb == 0xffffffu &&
+          STOP(d.view, sea, 1).at.numerator == STOP(d.view, sea, 1).at.denominator);
+    const litryn_gradient *round = &GRAPHIC_PARTS(d.view, &d.view.graphics[1]).gradients->fill;
     CHECK(round->radial && round->count == 2 &&
-          round->at[0].numerator * 5 == round->at[0].denominator);
+          STOP(d.view, round, 0).at.numerator * 5 == STOP(d.view, round, 0).at.denominator);
     CHECK(d.view.values[0].gradient.count == 2);
     doc_close(&d);
-    /* A whole stroke takes one too: a line's, as its paint, and a shape's (LANGUAGE_12 §5). */
+    /* A whole stroke takes one too: a line's, as its paint, and a shape's (LANGUAGE §5). */
     CHECK(doc_open(&d, "\\let(sea:\\linear-gradient([black,white]))\n"
                        "\\page(p,width:4in,height:4in){\n"
                        "\\line(x:0in,y:0in,to:(x:1in,y:1in),stroke:(paint:sea,width:2pt))\n"
                        "\\ellipse(x:0in,y:0in,width:1in,height:1in,stroke:sea)\n"
                        "}\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.graphic_count == 2 &&
-          d.view.graphics[0].gradient.count == 2 && !d.view.graphics[0].stroke_gradient.count &&
-          d.view.graphics[1].stroke_gradient.count == 2 && !d.view.graphics[1].gradient.count &&
+          GRAPHIC_PARTS(d.view, &d.view.graphics[0]).gradients->fill.count == 2 &&
+          !GRAPHIC_PARTS(d.view, &d.view.graphics[0]).gradients->stroke.count &&
+          GRAPHIC_PARTS(d.view, &d.view.graphics[1]).gradients->stroke.count == 2 &&
+          !GRAPHIC_PARTS(d.view, &d.view.graphics[1]).gradients->fill.count &&
           d.view.graphics[1].paints == LITRYN_PUBLISHING_STROKED);
     doc_close(&d);
+    /* Any number of stops from two (LANGUAGE §5): twelve, each read, and a shape naming the list
+     * and one writing it again share one list. */
+#define BAND \
+    "(r:255,g:0,b:0),(r:235,g:20,b:10),(r:215,g:40,b:20),(r:195,g:60,b:30),(r:175,g:80,b:40)," \
+    "(r:155,g:100,b:50),(r:135,g:120,b:60),(r:115,g:140,b:70),(r:95,g:160,b:80)," \
+    "(r:75,g:180,b:90),(r:55,g:200,b:100),(r:35,g:220,b:110)"
+    CHECK(doc_open(&d, "\\let(band:\\linear-gradient([" BAND "]))\n"
+                       "\\page(p,width:4in,height:4in){\\rectangle(x:0in,y:0in,width:1in,"
+                       "height:1in,fill:band)\\ellipse(x:1in,y:0in,width:1in,height:1in,"
+                       "fill:\\linear-gradient([" BAND "]))}\n"));
+    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.graphic_count == 2);
+    {
+        const litryn_gradient *named = &GRAPHIC_PARTS(d.view, &d.view.graphics[0]).gradients->fill;
+        const litryn_gradient *written =
+            &GRAPHIC_PARTS(d.view, &d.view.graphics[1]).gradients->fill;
+        CHECK(named->count == 12 && written->count == 12 && named->stops == written->stops &&
+              STOP(d.view, named, 0).rgb == 0xff0000u && STOP(d.view, named, 11).rgb == 0x23dc6eu &&
+              STOP(d.view, named, 11).at.numerator == 11 &&
+              STOP(d.view, named, 11).at.denominator == 11 &&
+              STOP(d.view, named, 6).at.numerator == 6);
+    }
+    doc_close(&d);
+#undef BAND
     /* A box's corner and edge records may be named with \\let, read as if written in place. */
     CHECK(doc_open(&d, "\\let(tab:(top-left:2pt,bottom-right:3pt),rules:(top:black,"
                        "bottom:(paint:white,width:2pt)))\n"
@@ -990,13 +1207,15 @@ static bool color_values(void)
                        "\\rectangle(x:0in,y:0in,width:1in,height:1in,stroke:rules)\n"
                        "}\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.graphic_count == 2);
-    const litryn_publishing_corner *tab = &d.view.graphics[0].corner;
+    const litryn_publishing_corner *tab =
+        &GRAPHIC_PARTS(d.view, &d.view.graphics[0]).corner->corner;
     CHECK(tab->form == 2 &&
           tab->radius[0].absolute.numerator * 72 == 2 * tab->radius[0].absolute.denominator &&
           !tab->radius[1].absolute.numerator && !tab->radius[3].absolute.numerator &&
           tab->radius[2].absolute.numerator * 24 == tab->radius[2].absolute.denominator);
     const litryn_publishing_graphic *ruled = &d.view.graphics[1];
-    CHECK(ruled->edges && ruled->stroke_named && ruled->edges <= d.view.box_edge_count &&
+    CHECK(ruled->edges && GRAPHIC_PARTS(d.view, ruled).line->named &&
+          ruled->edges <= d.view.box_edge_count &&
           d.view.box_edges[ruled->edges - 1].written == 5u &&
           d.view.box_edges[ruled->edges - 1].edge[2].line.rgb == 0xffffffu);
     doc_close(&d);
@@ -1007,15 +1226,29 @@ static bool color_values(void)
     CHECK(outcome_is("\\let(rules:(top:black,width:2pt))\n\\page(p,width:4in,height:4in){"
                      "\\rectangle(x:0in,y:0in,width:1in,height:1in,stroke:rules)}\n",
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_EDGE));
+    /* A box's edge and a named line take a gradient as any line does (LANGUAGE §5), the named
+     * line's paint kept with it and an edge's in its line. */
+    CHECK(doc_open(&d,
+                   "\\let(fine-rule:(paint:\\linear-gradient([black,white]),width:1pt))\n"
+                   "\\page(p,width:4in,height:4in){\\rectangle(x:0in,y:0in,width:1in,"
+                   "height:1in,stroke:(top:\\linear-gradient([white,black]),left:fine-rule))}\n"));
+    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.value_count == 1 &&
+          d.view.values[0].kind == LITRYN_PUBLISHING_VALUE_LINE &&
+          d.view.values[0].line.gradient.count == 2 &&
+          STOP(d.view, &d.view.values[0].line.gradient, 0).rgb == 0 && d.view.graphic_count == 1);
+    const litryn_publishing_graphic *edged = &d.view.graphics[0];
+    CHECK(edged->edges && edged->edges <= d.view.box_edge_count);
+    const litryn_publishing_stroke_edges *row = &d.view.box_edges[edged->edges - 1];
+    CHECK(row->written == 9u && row->edge[0].line.gradient.count == 2 &&
+          STOP(d.view, &row->edge[0].line.gradient, 0).rgb == 0xffffffu &&
+          row->edge[0].line.rgb == 0xffffffu && row->edge[3].line.gradient.count == 2 &&
+          STOP(d.view, &row->edge[3].line.gradient, 1).rgb == 0xffffffu);
+    doc_close(&d);
     static const char *const unshaded[] = {
-        /* A box's edge and a named line (each one colour), one stop, a mixed list, a position
-         * going back, an angle past a turn. */
-        ("\\page(p,width:4in,height:4in){\\rectangle(x:0in,y:0in,width:1in,height:1in,"
-         "stroke:(top:\\linear-gradient([black,white])))}\n"),
-        "\\let(hair:(paint:\\linear-gradient([black,white]),width:1pt))\n",
+        /* One stop, a mixed list, a position going back, an angle past a turn. */
         "\\let(g:\\linear-gradient([black]))\n",
-        "\\let(g:\\linear-gradient([black,(at:50%,color:white)]))\n",
-        "\\let(g:\\linear-gradient([(at:60%,color:black),(at:50%,color:white)]))\n",
+        "\\let(g:\\linear-gradient([black,(at:50%,paint:white)]))\n",
+        "\\let(g:\\linear-gradient([(at:60%,paint:black),(at:50%,paint:white)]))\n",
         "\\let(g:\\linear-gradient([black,white],angle:400deg))\n",
         "\\let(g:\\radial-gradient([black,white],angle:30deg))\n",
     };
@@ -1030,7 +1263,7 @@ static bool color_values(void)
     return true;
 }
 
-/* Print colour (LANGUAGE_12 §5): CMYK, grey, Lab and spot records, the built-ins as inks, tints in
+/* Print colour (LANGUAGE §5): CMYK, grey, Lab and spot records, the built-ins as inks, tints in
  * each space (a tint of a spot stays that ink), the document's spot inks, gradients in one space,
  * `overprint:` and the CMYK profile; misuse is located. Previews are the documented conversion. */
 static bool ink_is(const litryn_ink *ink, unsigned space, unsigned flags, litryn_u32 spot,
@@ -1091,13 +1324,13 @@ static bool print_colours(void)
     CHECK(ink_is(&v[8].ink, LITRYN_INK_CMYK, LITRYN_INK_BLACK, 0, 0, 0, 0, 10000) && !v[8].rgb);
     CHECK(ink_is(&v[9].ink, LITRYN_INK_CMYK, 0, 0, 0, 0, 0, 10000));
     char text[64];
-    CHECK(litryn_publishing_value_text(&v[0], text, sizeof(text)) > 0 &&
+    CHECK(litryn_publishing_value_text(d.view.stops, &v[0], text, sizeof(text)) > 0 &&
           !strcmp(text, "(c: 80%, m: 10%, y: 0%, k: 20%) #29b8cc"));
-    CHECK(litryn_publishing_value_text(&v[1], text, sizeof(text)) > 0 &&
+    CHECK(litryn_publishing_value_text(d.view.stops, &v[1], text, sizeof(text)) > 0 &&
           !strcmp(text, "(c: 12.34%, m: 0%, y: 0%, k: 0%) #e0ffff"));
-    CHECK(litryn_publishing_value_text(&v[2], text, sizeof(text)) > 0 &&
+    CHECK(litryn_publishing_value_text(d.view.stops, &v[2], text, sizeof(text)) > 0 &&
           !strcmp(text, "(l: 60, a: 30, b: -40) #a97fd8"));
-    CHECK(litryn_publishing_value_text(&v[4], text, sizeof(text)) > 0 &&
+    CHECK(litryn_publishing_value_text(d.view.stops, &v[4], text, sizeof(text)) > 0 &&
           !strcmp(text, "(spot: \"Harbour Blue\") 40% #93c9f5"));
     const litryn_publishing_graphic *g = d.view.graphics;
     CHECK(ink_is(&g[0].ink, LITRYN_INK_CMYK, 0, 0, 8000, 1000, 0, 2000) &&
@@ -1109,24 +1342,29 @@ static bool print_colours(void)
     CHECK(ink_is(&g[3].ink, LITRYN_INK_CMYK, LITRYN_INK_BLACK, 0, 0, 0, 0, 10000));
     CHECK(g[4].overprint == LITRYN_PUBLISHING_STROKED && g[4].ink.space == LITRYN_INK_CMYK);
     /* Gradients: one space each, the built-ins taking the others'. */
-    const litryn_gradient *cmyk = &g[5].gradient;
-    CHECK(ink_is(&cmyk->ink[0], LITRYN_INK_CMYK, 0, 0, 8000, 1000, 0, 2000) &&
-          ink_is(&cmyk->ink[1], LITRYN_INK_CMYK, 0, 0, 0, 0, 0, 0));
-    const litryn_gradient *rgb = &g[6].gradient;
+    const litryn_gradient *cmyk = &GRAPHIC_PARTS(d.view, &g[5]).gradients->fill;
+    CHECK(ink_is(&STOP(d.view, cmyk, 0).ink, LITRYN_INK_CMYK, 0, 0, 8000, 1000, 0, 2000) &&
+          ink_is(&STOP(d.view, cmyk, 1).ink, LITRYN_INK_CMYK, 0, 0, 0, 0, 0, 0));
+    const litryn_gradient *rgb = &GRAPHIC_PARTS(d.view, &g[6]).gradients->fill;
     for (size_t k = 0; k < 4; ++k)
     {
-        CHECK(ink_is(&rgb->ink[k], LITRYN_INK_RGB, 0, 0, 0, 0, 0, 0));
+        CHECK(ink_is(&STOP(d.view, rgb, k).ink, LITRYN_INK_RGB, 0, 0, 0, 0, 0, 0));
     }
-    CHECK(rgb->rgb[1] == 0x808080u && !rgb->rgb[2] && rgb->rgb[3] == 0x808080u);
-    const litryn_gradient *spot = &g[7].gradient;
-    CHECK(ink_is(&spot->ink[0], LITRYN_INK_SPOT, 0, 0, 10000, 0, 0, 0) &&
-          ink_is(&spot->ink[1], LITRYN_INK_SPOT, 0, 0, 4000, 0, 0, 0) &&
-          ink_is(&spot->ink[2], LITRYN_INK_SPOT, 0, 0, 0, 0, 0, 0));
-    CHECK(ink_is(&g[8].gradient.ink[1], LITRYN_INK_LAB, 0, 0, 0, 12800, 12800, 0));
-    CHECK(ink_is(&g[9].gradient.ink[0], LITRYN_INK_GRAY, 0, 0, 4000, 0, 0, 0) &&
-          ink_is(&g[9].gradient.ink[1], LITRYN_INK_GRAY, 0, 0, 1000, 0, 0, 0));
+    CHECK(STOP(d.view, rgb, 1).rgb == 0x808080u && !STOP(d.view, rgb, 2).rgb &&
+          STOP(d.view, rgb, 3).rgb == 0x808080u);
+    const litryn_gradient *spot = &GRAPHIC_PARTS(d.view, &g[7]).gradients->fill;
+    CHECK(ink_is(&STOP(d.view, spot, 0).ink, LITRYN_INK_SPOT, 0, 0, 10000, 0, 0, 0) &&
+          ink_is(&STOP(d.view, spot, 1).ink, LITRYN_INK_SPOT, 0, 0, 4000, 0, 0, 0) &&
+          ink_is(&STOP(d.view, spot, 2).ink, LITRYN_INK_SPOT, 0, 0, 0, 0, 0, 0));
+    CHECK(ink_is(&STOP(d.view, &GRAPHIC_PARTS(d.view, &g[8]).gradients->fill, 1).ink,
+                 LITRYN_INK_LAB, 0, 0, 0, 12800, 12800, 0));
+    CHECK(ink_is(&STOP(d.view, &GRAPHIC_PARTS(d.view, &g[9]).gradients->fill, 0).ink,
+                 LITRYN_INK_GRAY, 0, 0, 4000, 0, 0, 0) &&
+          ink_is(&STOP(d.view, &GRAPHIC_PARTS(d.view, &g[9]).gradients->fill, 1).ink,
+                 LITRYN_INK_GRAY, 0, 0, 1000, 0, 0, 0));
     /* Grey beside CMYK is black ink. */
-    CHECK(ink_is(&g[10].gradient.ink[0], LITRYN_INK_CMYK, 0, 0, 0, 0, 0, 4000));
+    CHECK(ink_is(&STOP(d.view, &GRAPHIC_PARTS(d.view, &g[10]).gradients->fill, 0).ink,
+                 LITRYN_INK_CMYK, 0, 0, 0, 0, 0, 4000));
     doc_close(&d);
 
     /* A derived value is computed exactly and rounded once. A tint of grey is a share of black:
@@ -1194,13 +1432,33 @@ static bool print_colours(void)
     {
         CHECK(outcome_is(refused[i].source, LITRYN_PUBLISHING_UNSUPPORTED, refused[i].hint));
     }
+    /* A spot ink's name runs to PDF's 127 bytes for a name, and no further. */
+    {
+        char longest[512];
+        char name[129];
+        memset(name, 'n', 127);
+        name[127] = 0;
+        snprintf(longest, sizeof(longest),
+                 "\\let(s:(spot:\"%s\",fallback:(c:1%%,m:0%%,y:0%%,k:0%%)))\n"
+                 "\\page(p,width:4in,height:4in){" BOX "fill:s)}\n",
+                 name);
+        CHECK(doc_open(&d, longest));
+        CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.spot_count == 1 &&
+              !strcmp(d.view.spots[0].name, name) && !strcmp(d.view.values[0].spot_name, name));
+        doc_close(&d);
+        name[127] = 'n';
+        name[128] = 0;
+        snprintf(longest, sizeof(longest),
+                 "\\let(s:(spot:\"%s\",fallback:(c:1%%,m:0%%,y:0%%,k:0%%)))\n", name);
+        CHECK(outcome_is(longest, LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_COLOR));
+    }
     /* The profile is a project file located as a font is: missing, not a CMYK ICC profile, or
      * one whose header says so. */
     litryn_library_bank *bank = NULL;
     CHECK(litryn_library_bank_create(litryn_allocator_system(), &bank) == LITRYN_OK);
     CHECK(doc_open(&d, "\\document(cmyk-profile:\"press.icc\")\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_DEPENDENCY &&
-          d.report.hint == LITRYN_PUBLISHING_HINT_PROFILE_MISSING &&
+          d.report.hint == LITRYN_PUBLISHING_HINT_FILE_MISSING &&
           d.report.dependency.kind == LITRYN_PUBLISHING_DEPENDENCY_MISSING &&
           d.report.dependency.asset && !strcmp(d.report.dependency.path, "press.icc"));
     unsigned char profile[132] = {0, 0, 0, 132};
@@ -1227,8 +1485,14 @@ static bool print_colours(void)
                                                 NULL, bank, &built) == LITRYN_OK);
         if (i < 2)
         {
-            CHECK(built.outcome == LITRYN_PUBLISHING_UNSUPPORTED &&
-                  built.hint == LITRYN_PUBLISHING_HINT_PROFILE_FORM && !built.result);
+            /* A file that is no CMYK profile stands in: the option naming it is left out, as if
+             * not written, and listed at its value. */
+            litryn_publishing_view view;
+            CHECK(built.outcome == LITRYN_PUBLISHING_READY &&
+                  litryn_publishing_get(built.result, &view) == LITRYN_OK &&
+                  !view.cmyk_profile[0] && view.problem_count == 1 &&
+                  view.problems[0].hint == LITRYN_PUBLISHING_HINT_PROFILE_FORM &&
+                  view.problems[0].origin.start == strlen("\\document(cmyk-profile:"));
         }
         else
         {
@@ -1240,7 +1504,7 @@ static bool print_colours(void)
             CHECK(litryn_library_bank_asset(bank, "press.icc", &asset) &&
                   !memcmp(asset.digest, view.cmyk_profile_digest, 32));
         }
-        litryn_publishing_destroy(built.result);
+        litryn_publishing_report_destroy(&built);
         doc_close(&e);
     }
     doc_close(&d);
@@ -1263,20 +1527,21 @@ static bool print_colours(void)
 
 #undef BOX
 
-/* Page numbers (LANGUAGE_12 §7): every page counts in page order; numbering is the page's, its
- * paginate's or the document's, start: sets the count, and each page has its label. */
+/* Page numbers (LANGUAGE §7): every page counts in page order; numbering is the page's, its
+ * paginate's or the document's, start: sets the count, and each page has its label, a format's
+ * `{{` and `}}` a brace. */
 static bool page_numbers(void)
 {
     doc d;
     CHECK(doc_open(&d, "\\document(width:4in,height:4in,numbering:upper-roman)\n"
                        "\\page(cover,numbering:none)\n"
                        "\\paginate(front,numbering:roman){Preface.}\n"
-                       "\\paginate(body,start:1,numbering:\"A-{n}\"){Body.\n\n"
+                       "\\paginate(body,start:1,numbering:\"{{A}}-{n}\"){Body.\n\n"
                        "\\page(plate,numbering:\"{n:*}\")\n\nMore.}\n"
                        "\\page(index)\n"
                        "\\page(late,start:27,numbering:alpha)\n"));
     CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.page_count == 6);
-    static const char *const labels[] = {"", "ii", "A-1", "\xe2\x80\xa0", "III", "aa"};
+    static const char *const labels[] = {"", "ii", "{A}-1", "\xe2\x80\xa0", "III", "aa"};
     static const unsigned numbers[] = {1, 2, 1, 2, 3, 27};
     for (size_t i = 0; i < 6; ++i)
     {
@@ -1286,22 +1551,31 @@ static bool page_numbers(void)
         }
         CHECK(!strcmp(d.view.pages[i].label, labels[i]) && d.view.pages[i].number == numbers[i]);
     }
-    CHECK(d.view.pages[2].label_prefix == 2);
+    CHECK(d.view.pages[2].label_prefix == 4); /* `{{` and `}}` are one brace each. */
     doc_close(&d);
-    /* Misuse is located: no style, text after the number, start 0, numbering twice. */
-    static const char *const refused[] = {
-        "\\page(p,width:4in,height:4in,numbering:greek)\n",
-        "\\page(p,width:4in,height:4in,numbering:\"{n} of\")\n",
-        "\\page(p,width:4in,height:4in,numbering:\"{1}.{n}\")\n",
-        "\\page(p,width:4in,height:4in,numbering:\"{n:x}\")\n",
-        "\\page(p,width:4in,height:4in,start:0)\n",
-        "\\page(p,width:4in,height:4in,start:1.5)\n",
-        "\\paginate(t,width:4in,height:4in,numbering:3){A}\n",
+
+    /* Misuse is located: no style, start 0, numbering twice; a format's own fault (text after
+     * the number, a placeholder a page does not take) is a page format's problem. */
+    static const struct
+    {
+        const char *text;
+        litryn_publishing_hint hint;
+    } refused[] = {
+        {"\\page(p,width:4in,height:4in,numbering:greek)\n", LITRYN_PUBLISHING_HINT_NUMBERING},
+        {"\\page(p,width:4in,height:4in,numbering:\"{n} of\")\n",
+         LITRYN_PUBLISHING_HINT_PAGE_FORMAT},
+        {"\\page(p,width:4in,height:4in,numbering:\"{1}.{n}\")\n",
+         LITRYN_PUBLISHING_HINT_PAGE_FORMAT},
+        {"\\page(p,width:4in,height:4in,numbering:\"{n:x}\")\n",
+         LITRYN_PUBLISHING_HINT_PAGE_FORMAT},
+        {"\\page(p,width:4in,height:4in,start:0)\n", LITRYN_PUBLISHING_HINT_NUMBERING},
+        {"\\page(p,width:4in,height:4in,start:1.5)\n", LITRYN_PUBLISHING_HINT_NUMBERING},
+        {"\\paginate(t,width:4in,height:4in,numbering:3){A}\n", LITRYN_PUBLISHING_HINT_NUMBERING},
     };
+
     for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
     {
-        CHECK(outcome_is(refused[i], LITRYN_PUBLISHING_UNSUPPORTED,
-                         LITRYN_PUBLISHING_HINT_NUMBERING));
+        CHECK(outcome_is(refused[i].text, LITRYN_PUBLISHING_UNSUPPORTED, refused[i].hint));
     }
     puts("PASS page numbers: labels by producer, start, formats, located refusals");
     return true;
@@ -1334,7 +1608,7 @@ static bool inches(litryn_quantity_length l, litryn_u64 numerator, litryn_u64 de
             (l.absolute.denominator == denominator && l.absolute.negative == negative));
 }
 
-/* A spread written in a paginate's text (LANGUAGE_12 §4 rule 3) is placed after the page its
+/* A spread written in a paginate's text (LANGUAGE §4 rule 3) is placed after the page its
  * position falls on, its pages inheriting the paginate's paper; with a binding it follows once a
  * left page is next, the text filling the page before it, and when the text ends first one blank
  * page stands before it. */
@@ -1387,17 +1661,15 @@ static bool spread_in_text(void)
                       (p->id[0] == 'l') == (p->side == LITRYN_PUBLISHING_SIDE_LEFT));
             }
         }
-        /* The blank page before it at the text's end warns at the spread. */
-        CHECK(d.view.warning_count == (cases[i].count == 2) &&
-              (!d.view.warning_count ||
-               d.view.warnings[0].kind == LITRYN_PUBLISHING_WARNING_SPREAD_BLANK));
+        /* The blank page before it at the text's end, as a side break's, warns of nothing. */
+        CHECK(d.view.warning_count == 0);
         doc_close(&d);
     }
     puts("PASS spread in text: after its page, on a left page with a binding, inheriting paper");
     return true;
 }
 
-/* Optional ids (LANGUAGE_12 §3): a paginate and a page written without an id are `@paginateN` and
+/* Optional ids (LANGUAGE §3): a paginate and a page written without an id are `@paginateN` and
  * `@pageN`, numbered in source order among the id-less ones of their kind, in a spread and in a
  * paginate's text too; a named one keeps its name, and generated pages are named after their
  * paginate's id. An id-less paginate's text is `@@paginateN`, never a frame's own text `@` + id. */
@@ -1479,7 +1751,7 @@ static bool spreads(void)
           inches(d.view.pages[1].spread_at[1], 1, 1, false) && !d.view.pages[0].spine &&
           !d.view.pages[1].spine);
     doc_close(&d);
-    /* Bleed exists only on a spread's outer edges (LANGUAGE_12 §7, §12): `area: bleed` stops at
+    /* Bleed exists only on a spread's outer edges (LANGUAGE §7, §12): `area: bleed` stops at
      * the spine. In a row the pages meet left and right, in a column top and bottom, free where
      * they touch. */
     CHECK(doc_open(&d,
@@ -1565,8 +1837,8 @@ static bool rename_updates_references_or_refuses(void)
     CHECK(text && strstr(text, "through:[a,tail]") && !strstr(text, "b2"));
     free(text);
     CHECK(drawn(&d, 1, "[back] [q] @@b/1/q/n @b/1") && drawn(&d, 2, "pin pin2"));
-    /* A name an artwork's leaf holds is taken; a reserved word is no name; a drawn shape has no
-     * name to change (LANGUAGE_12 §3). */
+    /* A name an artwork's leaf holds is taken; `none` is no name; a drawn shape has no
+     * name to change (LANGUAGE §3). */
     CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_RENAME, .ids = {"a"}, .name = "n"},
                   LITRYN_PUBLISHING_TREE_NAME_TAKEN));
     CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_RENAME, .ids = {"a"}, .name = "none"},
@@ -1662,7 +1934,7 @@ static bool invalid_grouping_refuses_atomically(void)
                   LITRYN_PUBLISHING_TREE_DUPLICATE));
     CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_GROUP, .ids = {"a", "zz"}},
                   LITRYN_PUBLISHING_TREE_UNKNOWN));
-    /* A group has no id (LANGUAGE_12 §3): no name is a new group's. */
+    /* A group has no id (LANGUAGE §3): no name is a new group's. */
     CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_GROUP, .ids = {"a"}, .name = "b"},
                   LITRYN_PUBLISHING_TREE_NAME_INVALID));
     CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_GROUP, .ids = {"a"}, .name = "fresh"},
@@ -1673,9 +1945,9 @@ static bool invalid_grouping_refuses_atomically(void)
     const litryn_source_edit edit = {
         .start = 0, .delete_length = 0, .insert = " ", .insert_length = 1};
     CHECK(litryn_source_apply(d.source, d.revision, &edit, 1) == LITRYN_OK);
-    litryn_publishing_object_id ids[8];
+    names ids;
     const action stale = {.kind = LITRYN_PUBLISHING_TREE_DELETE, .ids = {"a"}};
-    litryn_publishing_tree_request q = request_of(&stale, ids);
+    litryn_publishing_tree_request q = request_of(&stale, &ids);
     litryn_publishing_arrange_plan plan = {0};
     litryn_publishing_tree_refusal refusal = LITRYN_PUBLISHING_TREE_ACCEPTED;
     CHECK(litryn_publishing_tree_action(litryn_allocator_system(), d.report.result, d.source, ID,
@@ -1850,7 +2122,7 @@ static bool copy_keeps_every_option(void)
     CHECK(doc_open(&d, PAGE
                    "{\n"
                    "  \\rectangle(x:1in,y:1in,width:1in,height:1in,corner:4pt,\n"
-                   "    stroke:(paint:black,width:2pt,align:inside)) -- kept\n"
+                   "    stroke:(paint:black,width:2pt,position:inside)) -- kept\n"
                    "  \\group(rotation:90deg){\\ellipse(x:2in,y:2in,width:1in,height:1in)}\n"
                    "  \\frame(f,x:1in,y:1in,width:1in,height:1in){F}\n"
                    "  \\group(arrange:row){\\rectangle(width:1in,height:1in)}\n"
@@ -1883,19 +2155,19 @@ static bool copy_keeps_every_option(void)
     CHECK(source_reads(&d, PAGE
                        "{\n"
                        "  \\rectangle(x:1in,y:1in,width:1in,height:1in,corner:4pt,\n"
-                       "    stroke:(paint:black,width:2pt,align:inside))\n"
-                       "  \\rectangle(x:1.25in,y:1.25in,width:1in,height:1in,corner:4pt,\n"
-                       "    stroke:(paint:black,width:2pt,align:inside)) -- kept\n"
+                       "    stroke:(paint:black,width:2pt,position:inside))\n"
+                       "  \\rectangle(x:90pt,y:90pt,width:1in,height:1in,corner:4pt,\n"
+                       "    stroke:(paint:black,width:2pt,position:inside)) -- kept\n"
                        "  \\group(rotation:90deg){\\ellipse(x:2in,y:2in,width:1in,height:1in)\n"
-                       "\\ellipse(x:2.25in,y:2in,width:1in,height:1in)}\n"
+                       "\\ellipse(x:162pt,y:2in,width:1in,height:1in)}\n"
                        "  \\frame(f,x:1in,y:1in,width:1in,height:1in){F}\n"
                        "  \\group(arrange:row){\\rectangle(width:1in,height:1in)}\n"
                        "  \\path(x:3in,y:3in,stroke:black){\\move(x:0in,y:0in) \\to(x:1in,y:0in)}\n"
-                       "  \\path(x:3in,y:3.25in,stroke:black){\\move(x:0in,y:0in) "
+                       "  \\path(x:3in,y:234pt,stroke:black){\\move(x:0in,y:0in) "
                        "\\to(x:1in,y:0in)}\n"
                        "  \\union(fill:black){\\rectangle(width:1in,height:1in) "
                        "\\ellipse(x:0.5in,width:1in,height:1in)}\n"
-                       "  \\union(x: 0.25in, y: 0in, fill:black){\\rectangle(width:1in,height:1in) "
+                       "  \\union(x: 18pt, y: 0pt, fill:black){\\rectangle(width:1in,height:1in) "
                        "\\ellipse(x:0.5in,width:1in,height:1in)}\n"
                        "}\n"));
     doc_close(&d);
@@ -1904,7 +2176,7 @@ static bool copy_keeps_every_option(void)
     return true;
 }
 
-/* x and y default to 0 (LANGUAGE_12_TASK amendment 17): a frame, a shape and an artwork use that
+/* x and y default to 0 (LANGUAGE §12): a frame, a shape and an artwork use that
  * state neither stand at their parent's origin, and a move writes the axes that move, together,
  * where their options start (a list of their own for a use with none), an axis stated where it
  * stands, an unmoved one left unstated, never into a comment; a shape takes them first. */
@@ -1946,12 +2218,12 @@ static bool translate_writes_unstated_positions(void)
         (action){.kind = LITRYN_PUBLISHING_TREE_TRANSLATE, .ids = {key}, .dx = zero, .dy = half}));
     CHECK(doc_is(&d, "\\artwork(m){\\rectangle(width:1in,height:1in)}\n"
                      "\\story(s,through:[t,u]){x}\n" PAGE "{\n"
-                     "  \\frame(t,x: 0.5in, y: 0.5in, width:2in,height:2in)\n"
-                     "  \\frame(u,x: 0.5in, width:1in,height:1in -- its note\n)\n"
+                     "  \\frame(t,x: 36pt, y: 36pt, width:2in,height:2in)\n"
+                     "  \\frame(u,x: 36pt, width:1in,height:1in -- its note\n)\n"
                      "  \\rectangle(-- [a]\nwidth:1in,height:1in,fill:(r:1,g:2,b:3))\n"
-                     "  \\rectangle(x: 0.5in, -- [b]\ny:1in,width:1in,height:1in,"
+                     "  \\rectangle(x: 36pt, -- [b]\ny:1in,width:1in,height:1in,"
                      "fill:(r:1,g:2,b:3))\n"
-                     "  \\m(y: 0.5in)\n"
+                     "  \\m(y: 36pt)\n"
                      "}\n"));
     doc_close(&d);
     return true;
@@ -2042,7 +2314,7 @@ static bool new_objects_enter_the_body_last(void)
     doc d;
     CHECK(doc_open(&d, "\\story(s,through:[]){x}\n" PAGE "\n"));
     litryn_publishing_graphic g = {.kind = LITRYN_PUBLISHING_RECTANGLE};
-    memcpy(g.page_id, "p", 2);
+    g.page_id = "p";
     for (int i = 0; i < 5; ++i)
     {
         g.lengths[i] = (litryn_quantity_length){.absolute = {i < 4, 1, false}, .em = {0, 1, false}};
@@ -2064,19 +2336,48 @@ static bool new_objects_enter_the_body_last(void)
     CHECK(doc_build(&d));
     CHECK(drawn_at(&d, 0, "1 2"));
     doc_close(&d);
+    /* Into a body closing at an indentation of any width, here 700 spaces: the new record takes
+     * it and two spaces more on each of its lines. */
+    {
+        char text[2048];
+        char indent[701];
+        memset(indent, ' ', 700);
+        indent[700] = 0;
+        CHECK(snprintf(text, sizeof(text),
+                       "\\story(s,through:[]){x}\n" PAGE "{\n%s" RECT("0") "\n%s}\n", indent,
+                       indent) < (int)sizeof(text));
+        CHECK(doc_open(&d, text));
+        g.lengths[0].absolute.numerator = 1;
+        char *wide = malloc(65536);
+        CHECK(wide);
+        CHECK(litryn_publishing_graphic_edit(d.report.result, d.source, ID, d.revision,
+                                             LITRYN_PUBLISHING_GRAPHIC_CREATE, &g, wide, 65536,
+                                             &plan, false) == LITRYN_OK);
+        CHECK(litryn_source_apply(d.source, d.revision, plan.edits, plan.count) == LITRYN_OK);
+        free(wide);
+        CHECK(doc_build(&d));
+        CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
+        char *after = doc_text(&d);
+        char line[1600];
+        snprintf(line, sizeof(line), "\n%s  \\rectangle(\n%s    x:", indent, indent);
+        CHECK(after && strstr(after, line));
+        free(after);
+        doc_close(&d);
+    }
     /* A generated page takes none: not the paginate's text, not its decorations. */
     CHECK(doc_open(&d, "\\artwork(band){" RECT("shared") "}\n"
                                                          "\\paginate(f,decorations:[band]){x}\n"));
-    memcpy(g.page_id, "@f/1", 5);
+    g.page_id = "@f/1";
     CHECK(litryn_publishing_graphic_edit(d.report.result, d.source, ID, d.revision,
                                          LITRYN_PUBLISHING_GRAPHIC_CREATE, &g, bytes, sizeof(bytes),
                                          &plan, true) == LITRYN_ERROR_INVALID_ARGUMENT);
     /* Moving an object between pages moves its declaration, with its changes. */
     doc_close(&d);
     CHECK(doc_open(&d, PAGE "{" RECT("x") "\n" RECT("y") "}\n\\page(o,width:8in,height:9in)\n"));
-    memcpy(g.id, "x", 2);
-    label_key(&d, g.id);
-    memcpy(g.page_id, "o", 2);
+    char key[KEY] = "x";
+    label_key(&d, key);
+    g.id = key;
+    g.page_id = "o";
     g.lengths[0].absolute.numerator = 1;
     g.rgb[0] = 9;
     CHECK(litryn_publishing_graphic_edit(d.report.result, d.source, ID, d.revision,
@@ -2091,7 +2392,7 @@ static bool new_objects_enter_the_body_last(void)
     return true;
 }
 
-/* Detach a decoration copy (LANGUAGE_12 §7): the copy paints where the decoration did, its ids
+/* Detach a decoration copy (LANGUAGE §7): the copy paints where the decoration did, its ids
  * made unique, and the page's list keeps the others as written. */
 static bool detach_paints_where_the_decoration_did(void)
 {
@@ -2181,7 +2482,7 @@ static bool detach_paints_where_the_decoration_did(void)
     return true;
 }
 
-/* A master page applied (LANGUAGE_12 §4, the GUI's): the master's content copied after the
+/* A master page applied (LANGUAGE §4, the GUI's): the master's content copied after the
  * target's own, ids made unique, a story's frame continuing the story, and the master's own
  * decorations the target's. */
 static bool master_page_copies_into_a_page(void)
@@ -2223,7 +2524,95 @@ static bool master_page_copies_into_a_page(void)
     return true;
 }
 
-/* The mask tool (LANGUAGE_12 §9): a group takes the mask, a leaf its group's when that group holds
+/* Delete Page: a designed page's whole declaration with all it holds, one plan; a frame on it
+ * leaves its story's `through:` list, the story's text running on through its other frames. A
+ * paginate's page is its text's; one of a spread's only two pages is refused. */
+static bool deleting_a_page_takes_what_it_holds(void)
+{
+#define FRAME(id) "\\frame(" id ",x:1in,y:1in,width:1in,height:1in)"
+#define ONE "\\page(one,width:4in,height:4in){\n  " FRAME("a") "\n}\n"
+    doc d;
+    CHECK(doc_open(&d,
+                   "\\story(s,through:[a,b,c]){Kept text}\n" ONE
+                   "\\page(two,width:4in,height:4in){\n  " FRAME("b") "\n  \\group{\n    " FRAME(
+                       "c") "\n  }\n}\n"
+                            "\\page(three,width:4in,height:4in)\n"
+                            "\\paginate(f,width:4in,height:4in){Flow}\n"));
+    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.page_count == 4);
+    CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "zz"},
+                  LITRYN_PUBLISHING_TREE_UNKNOWN));
+    CHECK(d.view.pages[3].sequence != SIZE_MAX);
+    char generated[KEY];
+    CHECK(strlen(d.view.pages[3].id) < sizeof(generated));
+    memcpy(generated, d.view.pages[3].id, strlen(d.view.pages[3].id) + 1);
+    CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = generated},
+                  LITRYN_PUBLISHING_TREE_DERIVED));
+    CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "two"}));
+    CHECK(doc_is(&d,
+                 "\\story(s,through:[a]){Kept text}\n" ONE "\\page(three,width:4in,height:4in)\n"
+                 "\\paginate(f,width:4in,height:4in){Flow}\n"));
+    /* A page with no body; then the last frame's page: the story stays, unplaced. */
+    CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "three"}));
+    CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "one"}));
+    CHECK(doc_is(&d, "\\story(s,through:[]){Kept text}\n"
+                     "\\paginate(f,width:4in,height:4in){Flow}\n"));
+    CHECK(d.view.page_count == 1 && d.view.stories[0].first_frame == SIZE_MAX);
+    doc_close(&d);
+    /* A page written in a paginate's text goes from the text. */
+    CHECK(doc_open(&d, "\\paginate(f,width:4in,height:4in){Before\n\n"
+                       "\\page(inset,width:4in,height:4in)\n\nAfter}\n"));
+    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
+    CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "inset"}));
+    CHECK(doc_is(&d, "\\paginate(f,width:4in,height:4in){Before\n\nAfter}\n"));
+    doc_close(&d);
+    /* A spread keeps two pages or more. */
+    CHECK(doc_open(&d, "\\spread{\n\\page(l,width:4in,height:4in)\n\\page(m,width:4in,height:4in)\n"
+                       "\\page(r,width:4in,height:4in)\n}\n"));
+    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.page_count == 3);
+    CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "m"}));
+    CHECK(doc_is(&d,
+                 "\\spread{\n\\page(l,width:4in,height:4in)\n\\page(r,width:4in,height:4in)\n}\n"));
+    CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "r"},
+                  LITRYN_PUBLISHING_TREE_SPREAD));
+    doc_close(&d);
+#undef ONE
+#undef FRAME
+    return true;
+}
+
+/* A shape written in text is edited in its text: identically spelled ones share one artwork, so
+ * its row's `#N` names no one site and every tree action through it refuses as unknown. */
+static bool shapes_in_text_are_edited_in_text(void)
+{
+    doc d;
+    CHECK(doc_open(&d, "\\paginate(t){A \\rectangle(width:1in,height:1in,fill:black) and "
+                       "\\rectangle(width:1in,height:1in,fill:black) B.}\n"));
+    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY);
+    char key[24] = {0};
+    for (size_t i = 0; i < d.view.node_count; ++i)
+    {
+        if (d.view.nodes[i].kind == LITRYN_PUBLISHING_NODE_GRAPHIC)
+        {
+            snprintf(key, sizeof(key), "#%zu", i);
+        }
+    }
+    CHECK(key[0]);
+    static const litryn_publishing_tree_action_kind kinds[] = {
+        LITRYN_PUBLISHING_TREE_DELETE, LITRYN_PUBLISHING_TREE_TRANSLATE,
+        LITRYN_PUBLISHING_TREE_GROUP, LITRYN_PUBLISHING_TREE_FRONT};
+    for (size_t k = 0; k < sizeof(kinds) / sizeof(*kinds); ++k)
+    {
+        CHECK(refused(&d,
+                      (action){.kind = kinds[k],
+                               .ids = {key},
+                               .dx = {.absolute = {.numerator = 1, .denominator = 1}}},
+                      LITRYN_PUBLISHING_TREE_UNKNOWN));
+    }
+    doc_close(&d);
+    return true;
+}
+
+/* The mask tool (LANGUAGE §10): a group takes the mask, a leaf its group's when that group holds
  * it alone, else a new group around it; clear takes it away again. */
 static bool mask_tool_masks_through_a_group(void)
 {
@@ -2247,9 +2636,9 @@ static bool mask_tool_masks_through_a_group(void)
                                                                         "d") "}\n}\n"));
     CHECK(drawn(&d, 0, "a b c d"));
     action clear = {.kind = LITRYN_PUBLISHING_TREE_MASK, .ids = {"a"}};
-    litryn_publishing_object_id ids[8];
-    litryn_publishing_tree_request q = request_of(&clear, ids);
-    labelled(&d, &q, ids);
+    names ids;
+    litryn_publishing_tree_request q = request_of(&clear, &ids);
+    labelled(&d, &q, &ids);
     q.clear = true;
     litryn_publishing_arrange_plan plan = {0};
     litryn_publishing_tree_refusal refusal = LITRYN_PUBLISHING_TREE_STALE;
@@ -2278,7 +2667,7 @@ static bool mask_tool_masks_through_a_group(void)
 static bool tree_size_has_no_ceiling(void)
 {
     /* 1,500 rows on one page: past the former 1,024-node tree ceiling, admitted and editable
-     * (ROADMAP D11). */
+     * (DEVELOPMENT "No artificial limits"). */
     size_t capacity = 1500 * 110 + 64;
     char *text = malloc(capacity);
     CHECK(text);
@@ -2333,18 +2722,20 @@ static bool tree_size_has_no_ceiling(void)
 int main(void)
 {
     const bool pass =
-        sibling_order_is_paint_order() && groups_are_contiguous_and_empty_ones_paint_nothing() &&
-        object_placement_diagnoses() && generated_page_paints_decorations_then_text() &&
+        sibling_order_is_paint_order() && word_names() &&
+        groups_are_contiguous_and_empty_ones_paint_nothing() && object_placement_diagnoses() &&
+        generated_page_paints_decorations_then_text() &&
         renames_and_reading_order_do_not_restack() && document_defaults() && area_boxes() &&
-        document_layers() && binding_sides() && break_pages() && spread_in_text() &&
-        optional_ids() && spreads() && page_numbers() && color_values() && print_colours() &&
-        rename_updates_references_or_refuses() && group_and_ungroup_preserve_order_and_bytes() &&
-        moves_keep_wrapped_declarations_exact() && invalid_grouping_refuses_atomically() &&
-        reparent_and_arrange_have_stated_positions() && translate_moves_each_object_once() &&
-        copy_keeps_every_option() && translate_writes_unstated_positions() &&
-        delete_repairs_links_and_keeps_text() && membership_is_not_page_order() &&
-        new_objects_enter_the_body_last() && detach_paints_where_the_decoration_did() &&
-        master_page_copies_into_a_page() && mask_tool_masks_through_a_group() &&
-        tree_size_has_no_ceiling();
+        document_layers() && many_document_layers() && binding_sides() && break_pages() &&
+        spread_in_text() && optional_ids() && spreads() && page_numbers() && color_values() &&
+        print_colours() && rename_updates_references_or_refuses() &&
+        group_and_ungroup_preserve_order_and_bytes() && moves_keep_wrapped_declarations_exact() &&
+        invalid_grouping_refuses_atomically() && reparent_and_arrange_have_stated_positions() &&
+        translate_moves_each_object_once() && copy_keeps_every_option() &&
+        translate_writes_unstated_positions() && delete_repairs_links_and_keeps_text() &&
+        membership_is_not_page_order() && new_objects_enter_the_body_last() &&
+        detach_paints_where_the_decoration_did() && master_page_copies_into_a_page() &&
+        deleting_a_page_takes_what_it_holds() && mask_tool_masks_through_a_group() &&
+        shapes_in_text_are_edited_in_text() && tree_size_has_no_ceiling();
     return pass ? 0 : 1;
 }

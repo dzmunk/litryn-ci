@@ -6,134 +6,129 @@
 -- `notes` layer does not print: its mark shows in the editor and is left out of every export. The
 -- last pages are a paginate in the same model: a decoration, one page's addition, and a masked
 -- figure in the text.
-\style(basic,font-size:11pt)
-\document(style:basic,layers:[art,notes],default-layer:art,non-printing:[notes])
+\document(font-size: 11pt, layers: [art, notes], default-layer: art, non-printing: [notes])
 
-\story(caption-crop,through:[crop-note]){A crop is placement plus a clip. The image keeps all its pixels.}
-\story(caption-clipped,through:[clipped-note]){A clipped frame keeps its line breaks: this text composes in its rectangle, whatever shows through the circle.}
-\story(caption-scale,through:[scaled-note]){Scaling a group paints these same lines larger. Nothing recomposes.}
-
-\let(lens:\ellipse(width:2in,height:2in))
-\let(notch:\subtract{
-  \rectangle(width:2in,height:2in)
-  \ellipse(x:1in,y:1in,width:2in,height:2in)
+\let(lens: \ellipse(width: 2in, height: 2in))
+\let(notch: \subtract{
+  \rectangle(width: 2in, height: 2in)
+  \ellipse(x: 1in, y: 1in, width: 2in, height: 2in)
 })
-\let(joined:\union{
+\let(joined: \union{
   \notch
-  \rectangle(x:1.5in,y:1.5in,width:1in,height:1in)
+  \rectangle(x: 1.5in, y: 1.5in, width: 1in, height: 1in)
 })
 
 \artwork(fade){
-  \group(width:3in,height:2in,fit:stretch){
-    \image("resources/fade.png",sha256:"049efaf9767e0b24a259fbb311bcadfd6b807e2bf1575a8224854e133915a786",x:0in,y:0in,height:2in)
+  \group(width: 3in, height: 2in, fit: stretch){
+    \image("resources/fade.png", sha256: "049efaf9767e0b24a259fbb311bcadfd6b807e2bf1575a8224854e133915a786", height: 2in)
   }
 }
 
 \artwork(masked-mark){
-  \group(mask:fade){
-    \rectangle(x:0in,y:0in,width:3in,height:1.5in,fill:(r:20,g:120,b:80))
+  \group(mask: fade){
+    \rectangle(width: 3in, height: 1.5in, fill: (r: 20, g: 120, b: 80))
   }
 }
 
-\page(crops,width:6in,height:9in){
-  \frame(crop-note,x:0.5in,y:0.25in,width:5in,height:0.5in)
+\page(crops, width: 6in, height: 9in){
+  \frame(crop-note, x: 0.5in, y: 0.25in, width: 5in, height: 0.5in){A crop is placement plus a clip. The image keeps all its pixels.}
   -- A rectangular crop: the whole image is placed in a group whose box, clip: bounds, chooses
   -- what shows.
-  \group(x:1in,y:1in,width:2in,height:1.5in,clip:bounds){
-    \image("resources/river.png",sha256:"29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7",x:-0.5in,y:-0.25in,width:4in)
+  \group(x: 1in, y: 1in, width: 2in, height: 1.5in, clip: bounds){
+    \image("resources/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7", x: -0.5in, y: -0.25in, width: 4in)
   }
   -- Contain and cover in one box: each group fits its image and clips to its box. An image and a
   -- group have no id: the editor names each by its place in the tree.
-  \group(x:0.5in,y:3in,width:2.25in,height:2.25in,fit:contain,clip:bounds){
-    \image("resources/river.png",x:0in,y:0in)
+  \group(x: 0.5in, y: 3in, width: 2.25in, height: 2.25in, fit: contain, clip: bounds){
+    \image("resources/river.png")
   }
-  \group(x:3.25in,y:3in,width:2.25in,height:2.25in,fit:cover,clip:bounds){
-    \image("resources/river.png",x:0in,y:0in)
+  \group(x: 3.25in, y: 3in, width: 2.25in, height: 2.25in, fit: cover, clip: bounds){
+    \image("resources/river.png")
   }
   -- A circular clip uses the same mechanism as a rectangular one.
-  \group(x:0.5in,y:5.75in,clip:lens){
-    \image("resources/river.png",x:-0.5in,y:0in,width:3.2in)
+  \group(x: 0.5in, y: 5.75in, clip: lens){
+    \image("resources/river.png", x: -0.5in, y: 0in, width: 3.2in)
   }
   -- A group's box: the picture covers it from the left, and clip: bounds crops it to the box.
-  \group(x:3.25in,y:5.75in,width:2.25in,height:1.5in,fit:cover,content-align:left,clip:bounds){
-    \image("resources/river.png",x:0in,y:0in,width:3.2in)
+  \group(x: 3.25in, y: 5.75in, width: 2.25in, height: 1.5in, fit: cover, content-align: left, clip: bounds){
+    \image("resources/river.png", width: 3.2in)
   }
-  \rectangle(x:5in,y:8.5in,width:0.5in,height:0.25in,fill:(r:200,g:40,b:40),layer:notes)
+  \rectangle(x: 5in, y: 8.5in, width: 0.5in, height: 0.25in, fill: (r: 200, g: 40, b: 40), layer: notes)
 }
 
-\page(groups,width:6in,height:9in){
+\page(groups, width: 6in, height: 9in){
   -- Two overlapping shapes under true group opacity: neither shows through the other.
-  \group(opacity:50%){
-    \rectangle(x:0.5in,y:0.5in,width:1.5in,height:1.5in,fill:(r:30,g:90,b:160))
-    \rectangle(x:1.25in,y:1.25in,width:1.5in,height:1.5in,fill:(r:200,g:90,b:40))
+  \group(opacity: 50%){
+    \rectangle(x: 0.5in, y: 0.5in, width: 1.5in, height: 1.5in, fill: (r: 30, g: 90, b: 160))
+    \rectangle(x: 1.25in, y: 1.25in, width: 1.5in, height: 1.5in, fill: (r: 200, g: 90, b: 40))
   }
   -- Nested transforms and a clip around text. The text composes in its own frame.
-  \group(x:3.25in,y:0.5in,rotation:-8deg){
-    \rectangle(x:0in,y:0in,width:2.25in,height:1.5in,fill:(r:228,g:236,b:244))
-    \group(scale:75%,origin:(x:0in,y:0in),clip:\rectangle(width:3in,height:1.5in)){
-      \frame(scaled-note,x:0.2in,y:0.2in,width:2.6in,height:1.2in)
+  \group(x: 3.25in, y: 0.5in, rotation: -8deg){
+    \rectangle(width: 2.25in, height: 1.5in, fill: (r: 228, g: 236, b: 244))
+    \group(scale: 75%, origin: (x: 0in, y: 0in), clip: \rectangle(width: 3in, height: 1.5in)){
+      \frame(scaled-note, x: 0.2in, y: 0.2in, width: 2.6in, height: 1.2in){Scaling a group paints these same lines larger. Nothing recomposes.}
     }
   }
-  \group(x:0.5in,y:3.25in,clip:lens){
-    \frame(clipped-note,x:0in,y:0in,width:2in,height:2in)
+  \group(x: 0.5in, y: 3.25in, clip: lens){
+    \frame(clipped-note, width: 2in, height: 2in){A clipped frame keeps its line breaks: this text composes in its rectangle, whatever shows through the circle.}
   }
   -- An alpha mask: the artwork's alpha decides what shows, and its colors do not matter.
-  \group(x:3in,y:3.25in,mask:fade){
-    \rectangle(x:0in,y:0in,width:3in,height:2in,fill:(r:20,g:120,b:80))
+  \group(x: 3in, y: 3.25in, mask: fade){
+    \rectangle(width: 3in, height: 2in, fill: (r: 20, g: 120, b: 80))
   }
   -- Boolean geometry: the result paints, and clips, and its operands stay editable above.
-  \joined(x:0.5in,y:5.75in,fill:(r:90,g:60,b:120))
+  \joined(x: 0.5in, y: 5.75in, fill: (r: 90, g: 60, b: 120))
   -- A skew leans the group's verticals right, as italic does: x's angle, the horizontal shear.
-  \group(x:0.75in,y:8.25in,skew:15deg){
-    \rectangle(x:0in,y:0in,width:1.5in,height:0.4in,fill:(r:200,g:90,b:40))
+  \group(x: 0.75in, y: 8.25in, skew: 15deg){
+    \rectangle(width: 1.5in, height: 0.4in, fill: (r: 200, g: 90, b: 40))
   }
-  \group(x:3.25in,y:5.75in,width:2.25in,height:2.25in,fit:cover,clip:notch){
-    \image("resources/river.png",x:0in,y:0in)
+  \group(x: 3.25in, y: 5.75in, width: 2.25in, height: 2.25in, fit: cover, clip: notch){
+    \image("resources/river.png")
   }
 }
 
-\page(adjusted,width:6in,height:9in){
+\page(adjusted, width: 6in, height: 9in){
   -- A brighter, higher-contrast copy is a new image: river-brighter.png holds the adjusted
   -- samples, and river.png stays the same bytes.
-  \image("resources/river.png",x:0.5in,y:0.5in,width:2.4in)
-  \image("resources/river-brighter.png",x:3.1in,y:0.5in,width:2.4in)
+  \image("resources/river.png", x: 0.5in, y: 0.5in, width: 2.4in)
+  \image("resources/river-brighter.png", x: 3.1in, y: 0.5in, width: 2.4in)
 }
 
 -- One paginate, with its page geometry in plain sight. The band is a decoration of every page; the
 -- second page adds a stamp of its own.
 \artwork(band){
-  \rectangle(x:0in,y:0in,width:6in,height:0.6in,fill:(r:228,g:236,b:244))
+  \rectangle(width: 6in, height: 0.6in, fill: (r: 228, g: 236, b: 244))
 }
-\paginate(essay,width:6in,height:9in,margin:1in,decorations:[band]){
+\paginate(essay, width: 6in, height: 9in, margin: 1in, decorations: [band]){
 The band above this text is one artwork, a decoration of every page of this flow. Edit it and every page follows.
 
 \figure(fig-mark){
-\group(width:3in,height:1.5in,alt:"A green wash fading in from the left"){\masked-mark}
+\group(width: 3in, height: 1.5in, alt: "A green wash fading in from the left"){\masked-mark}
 \caption{The same mask inside a figure. Its caption and its alternative text stay.}
 }
 }
 
--- Arranged: a group places its children one after another (LANGUAGE_12 §5). A row, a column or
+-- Arranged: a group places its children one after another (LANGUAGE §5). A row, a column or
 -- a grid of so many columns (or rows), gap: apart, each child in its cell by content-align; the
 -- children say no x or y, and any they say is ignored. Arranging comes before fitting.
-\page(arranged,width:6in,height:9in){
-  \group(x:0.5in,y:0.5in,arrange:row,gap:4mm){
-    \rectangle(width:1in,height:0.5in,fill:(r:180,g:80,b:40))
-    \ellipse(width:0.75in,height:0.75in,fill:(r:46,g:110,b:80))
-    \rectangle(width:0.5in,height:1in,fill:(r:32,g:40,b:52))
+\page(arranged, width: 6in, height: 9in){
+  \group(x: 0.5in, y: 0.5in, arrange: row, gap: 4mm){
+    \rectangle(width: 1in, height: 0.5in, fill: (r: 180, g: 80, b: 40))
+    \ellipse(width: 0.75in, height: 0.75in, fill: (r: 46, g: 110, b: 80))
+    \rectangle(width: 0.5in, height: 1in, fill: (r: 32, g: 40, b: 52))
   }
-  \group(x:0.5in,y:2in,arrange:grid,columns:3,gap:2mm,content-align:top-left){
-    \rectangle(width:1.2in,height:0.8in,fill:(r:222,g:203,b:164))
-    \rectangle(width:0.8in,height:0.8in,fill:(r:180,g:80,b:40))
-    \rectangle(width:1.2in,height:0.5in,fill:(r:46,g:110,b:80))
-    \rectangle(width:0.8in,height:1.2in,fill:(r:32,g:40,b:52))
-    \ellipse(width:0.8in,height:0.8in,fill:(r:222,g:203,b:164))
+  \group(x: 0.5in, y: 2in, arrange: grid, columns: 3, gap: 2mm, content-align: top-left){
+    \rectangle(width: 1.2in, height: 0.8in, fill: (r: 222, g: 203, b: 164))
+    \rectangle(width: 0.8in, height: 0.8in, fill: (r: 180, g: 80, b: 40))
+    \rectangle(width: 1.2in, height: 0.5in, fill: (r: 46, g: 110, b: 80))
+    \rectangle(width: 0.8in, height: 1.2in, fill: (r: 32, g: 40, b: 52))
+    \ellipse(width: 0.8in, height: 0.8in, fill: (r: 222, g: 203, b: 164))
   }
-  \group(x:0.5in,y:5in,clip:outline){
-    \ellipse(x:0in,y:0in,width:2in,height:2in,fill:(r:222,g:203,b:164),stroke:(paint:(r:32,g:40,b:52),width:8pt))
-    \rectangle(x:1.5in,y:0.5in,width:2.5in,height:1in,corner:0.25in,fill:(r:46,g:110,b:80),stroke:(paint:(r:32,g:40,b:52),width:8pt))
-    \line(x:0in,y:0.4in,to:(x:4in,y:0in),stroke:(paint:(r:180,g:80,b:40),width:3pt))
-    \line(x:0in,y:1in,to:(x:4in,y:0in),stroke:(paint:(r:180,g:80,b:40),width:3pt))
-    \line(x:0in,y:1.6in,to:(x:4in,y:0in),stroke:(paint:(r:180,g:80,b:40),width:3pt))
+  \group(x: 0.5in, y: 5in, clip: outline){
+    \ellipse(width: 2in, height: 2in, fill: (r: 222, g: 203, b: 164), stroke: (paint: (r: 32, g: 40, b: 52), width: 8pt))
+    \rectangle(x: 1.5in, y: 0.5in, width: 2.5in, height: 1in, corner: 0.25in, fill: (r: 46, g: 110, b: 80), stroke: (paint: (r: 32, g: 40, b: 52), width: 8pt))
+    \line(x: 0in, y: 0.4in, to: (x: 4in, y: 0in), stroke: (paint: (r: 180, g: 80, b: 40), width: 3pt))
+    \line(x: 0in, y: 1in, to: (x: 4in, y: 0in), stroke: (paint: (r: 180, g: 80, b: 40), width: 3pt))
+    \line(x: 0in, y: 1.6in, to: (x: 4in, y: 0in), stroke: (paint: (r: 180, g: 80, b: 40), width: 3pt))
   }
 }

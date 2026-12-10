@@ -11,33 +11,61 @@
 -- capitals and tracking as \format does, and doc.color names the document's CMYK river colour.
 -- doc.math sets the last finding's mean depth as inline maths \(...\) would, and doc.equation
 -- the formula under the table as \equation does, numbered (1) among the document's equations.
-\style(basic,font-size:11pt)
-\document(style:basic)
+-- doc.footnote marks each source line with its survey sheet, numbered among the document's notes
+-- and set at the foot of the page as \footnote is, and doc.quote, doc.page_count and
+-- doc.page_number close the summary as \quote, \page-count and \page-number would.
+\document(font-size: 11pt)
 
-\style(caption, for: \caption,italic:true,space-after:8pt)
-\style(link, for: \link,underline:true)
-\style(finding,space-after:6pt,composer:line)
+\style(caption, for: \caption, italic: true, space-after: 8pt)
+\style(link, for: \link, underline: true)
+\style(finding, space-after: 6pt, composer: line)
 \let(river: (c: 75%, m: 35%, y: 0%, k: 10%))
-\style(summary-head,font-weight:700,stroke:(bottom:(paint:(r:60,g:110,b:160),width:0.5pt)))
+\style(summary-head, font-weight: 700, stroke: (bottom: (paint: (r: 60, g: 110, b: 160), width: 0.5pt)))
+-- Every cell of the summary is set in river, a doc.cell and a bare value of a row alike.
+\style(for: \cell, color: river)
 
-\artwork(chart){
-\rectangle(x:0in,y:0in,width:2in,height:0.5in,fill:(r:60,g:110,b:160))
+-- The chart in each figure is drawn by Lua too: \bars returns a visual, one bar a finding, as tall
+-- as its notes are many, built with doc.rectangle and doc.group. It is drawn exactly as the same
+-- rectangles written here would be. Each figure is doc.figure, its picture a doc.group holding
+-- doc.place{'chart'}, a use of this artwork, as \figure{\group(...){\chart} \caption{...}} is.
+-- The chart's string input tally is shown in its frame: each figure's use gives it its finding's
+-- count as literal text, tally = doc.text(count), as \chart(tally: "2 notes") would (a plain
+-- Lua string would name a \let string).
+-- The overview after the table calls \bars as its figure's picture itself, written in the text.
+-- Each source line opens with a gauge \section's Lua draws in that text, a doc.rectangle as wide
+-- as the finding's notes are many: it stands in its line as \rectangle(...) written there does.
+\artwork(chart, inputs: (tally: string)){
+  \bars \frame(width: 100pt, height: 12pt){\block(font-size: 7pt, leading: 8pt){\tally}}
+}
+
+\command(bars, returns: visual){
+  local drawn = {}
+  for i, key in ipairs(order) do
+      local n = #findings[key].notes
+      drawn[i] = doc.rectangle{x = (i - 1) * 50 * pt, y = (3 - n) * 12 * pt, width = 43 * pt,
+                               height = n * 12 * pt, fill = 'river'}
+  end
+  return doc.group{body = drawn}
 }
 
 \command(section, inputs: (key: \choice([reach, bars, quay])), takes: inline, returns: blocks){
   local found = findings[key]
-  local tail = {doc.format{caps = 'small', tracking = 0.05 * em, body = doc.strong{'Source'}},
+  local count = #found.notes == 1 and '1 note' or #found.notes .. ' notes'
+  local tail = {doc.rectangle{width = #found.notes * 4 * pt, height = 7 * pt, fill = 'river'},
+                doc.space('thin'),
+                doc.format{caps = 'small', tracking = 0.05 * em, body = doc.strong{'Source'}},
                 doc.space('thin'), doc.color{color = 'river', body = doc.verb(key)}, doc.strong{': '},
-                doc.link({to = found.source, body = doc.underline{doc.nobreak{'the survey'}}})}
+                doc.link({to = found.source, body = doc.underline{doc.nobreak{'the survey'}}}),
+                doc.footnote('Survey sheet ' .. found.sheet .. '.')}
   if found.depth then
-      tail[6] = doc.text('. Mean depth ')
-      tail[7] = doc.math('\\bar{d} = ' .. found.depth)
+      tail[9] = doc.text('. Mean depth ')
+      tail[10] = doc.math('\\bar{d} = ' .. found.depth)
   end
   if found.next then
-      tail[6] = doc.text('. Next: ')
-      tail[7] = doc.ref({to = 'sec-' .. found.next, show = 'title'})
-      tail[8] = doc.text(', section ')
-      tail[9] = doc.ref({to = 'sec-' .. found.next})
+      tail[9] = doc.text('. Next: ')
+      tail[10] = doc.ref({to = 'sec-' .. found.next, show = 'title'})
+      tail[11] = doc.text(', section ')
+      tail[12] = doc.ref({to = 'sec-' .. found.next})
   end
   return doc.content({
       doc.heading({level = 2, numbering = 'arabic', id = 'sec-' .. key,
@@ -45,9 +73,11 @@
       doc.block({style = 'finding', body = doc.forward(body)}),
       notes(found),
       doc.block({style = 'finding', body = doc.content(tail)}),
-      doc.figure({artwork = 'chart', width = 2 * inch, height = doc.decimal('0.5', 'in'),
-                alt = found.title, id = 'fig-' .. key,
-                caption = doc.caption({body = doc.text(found.title)})}),
+      doc.figure({id = 'fig-' .. key,
+                  body = {doc.group({width = 2 * inch, height = doc.decimal('0.5', 'in'),
+                                     alt = found.title,
+                                     body = doc.place({'chart', tally = doc.text(count)})}),
+                          doc.caption({body = doc.text(found.title)})}}),
   })
 }
 
@@ -65,6 +95,8 @@
                  header_rows = 1, header_style = 'summary-head', body = rows}),
       doc.equation{'\\bar{d} = \\frac{1}{n}\\sum_{i=1}^{n} d_i', id = 'mean-depth',
                    numbering = 'arabic'},
+      doc.quote{'The whole report runs to ', doc.page_count(), ' pages; this line is on page ',
+                doc.page_number(), '.'},
   }
 }
 
@@ -72,11 +104,11 @@
 -- The report's data. A real document would hold more of it; nothing here reads a file or a clock.
 findings = {
     reach = {title = 'The lower reach', notes = {'Channel holds', 'Banks stable'},
-             source = 'https://example.org/survey/reach', next = 'bars'},
+             source = 'https://example.org/survey/reach', sheet = 'R-12', next = 'bars'},
     bars = {title = 'The bars', notes = {'Two new shoals'},
-            source = 'https://example.org/survey/bars', next = 'quay'},
+            source = 'https://example.org/survey/bars', sheet = 'B-4', next = 'quay'},
     quay = {title = 'On the quay', notes = {'Repairs finished', 'Lights replaced', 'Crane removed'},
-            source = 'https://example.org/survey/quay', depth = '2.4'},
+            source = 'https://example.org/survey/quay', sheet = 'Q-7', depth = '2.4'},
 }
 order = {'reach', 'bars', 'quay'}
 
@@ -91,19 +123,21 @@ end
 }
 
 \paginate(report){
-\contents(depth:2)
+\contents(depth: 2)
 
-\heading(survey,level:1,numbering: arabic){The river survey}
+\heading(survey, numbering: arabic){The river survey}
 Three findings follow. The first is section \ref(sec-reach), with \ref(fig-reach) beside it, and the data behind \link(sec-quay){the last one} is new this year; \ref(summary) lists all three, and \ref(mean-depth) gives their mean depth.
 
-\section(key:reach){The comment under each generated heading is authored here and edits like any other text.}
+\section(key: reach){The comment under each generated heading is authored here and edits like any other text.}
 
-\section(key:bars){Generated numbers, lists and captions take no caret, and nothing renames their labels.}
+\section(key: bars){Generated numbers, lists and captions take no caret, and nothing renames their labels.}
 
-\section(key:quay){Reorder these calls in Source and every number, reference and outline line follows.}
+\section(key: quay){Reorder these calls in Source and every number, reference and outline line follows.}
 
 \summary
 
-\heading(after,level:1,numbering: arabic){After the survey}
+\figure(overview){\bars\caption{All three findings, one bar each}}
+
+\heading(after, numbering: arabic){After the survey}
 Numbers keep counting across what was generated: this heading is written by hand.
 }

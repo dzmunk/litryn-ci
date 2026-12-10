@@ -1,0 +1,196 @@
+// The source projection service: the CodeMirror view of the acknowledged source, which the
+// session drives with the worker's changes (`SessionSource`) and the commands edit as the person's
+// own input (`CommandSource`). Its edits and compositions become the session's source intentions.
+import { openSearchPanel } from '@codemirror/search';
+import type { ChangeSet, ChangeSpec } from '@codemirror/state';
+import { EditorView } from '@codemirror/view';
+import type { Problem, SourceChange } from '../protocol';
+import type { SessionSource } from './session';
+import { installComposition } from './source_composition';
+import { problemName } from './problem_names';
+import { problemUpdate } from './source_problems';
+import { type Projection, type SourceDeps, remote } from './source_projection';
+import { makeState, position } from './source_state';
+
+export type { SourceDeps, SourceViews } from './source_projection';
+
+export interface SourceService extends SessionSource {
+    /** The view, from the first connection. */
+    readonly view: EditorView;
+    /** The source a download keeps: the text before a composition in progress. */
+    draft(): string;
+    /** An edit made as the person's own input, one Undo step; the caret goes to `caret` when
+     * given. */
+    edit(changes: ChangeSpec, caret: number | undefined, userEvent: string): void;
+    /** Selects the range and scrolls it into view. */
+    show(from: number, to: number): void;
+    /** Opens the find bar, with replacing when asked. */
+    find(replace: boolean): void;
+}
+
+const encoder = new TextEncoder();
+
+function changes(set: ChangeSet) {
+    const items: SourceChange[] = [];
+    let bytes = 0;
+    set.iterChanges((from, to, _a, _b, insert) => {
+        const text = insert.toString();
+        bytes += encoder.encode(text).length;
+        items.push({ from, to, text });
+    });
+    return { items, bytes };
+}
+
+/** The view's text replaced whole by the worker's, the selection kept within it. */
+function replace(view: EditorView, text: string) {
+    const { anchor, head } = view.state.selection.main;
+    view.dispatch({
+        changes: { from: 0, to: view.state.doc.length, insert: text },
+        annotations: remote.of(true),
+        selection: { anchor: Math.min(anchor, text.length), head: Math.min(head, text.length) },
+    });
+}
+
+/** Whether `element`'s window lost the keyboard (to another window, a dialog of the system) and
+ * has not had the person's press or key since: a focus its return gives back is no caret the
+ * person placed. */
+function windowAway(element: HTMLElement) {
+    const win = element.ownerDocument.defaultView;
+    let away = false;
+    win?.addEventListener('blur', () => (away = true));
+    for (const type of ['pointerdown', 'keydown'])
+        win?.addEventListener(type, () => (away = false), true);
+    return () => away;
+}
+
+/** Draws problems as the source's marks. Each is titled `Problem N` until the problems' texts
+ * arrive, then drawn again with them, unless an edit has cleared the marks or others have replaced
+ * them meanwhile. */
+function problemMarker(view: () => EditorView) {
+    let marked: Problem[] = [];
+    const mark = (problems: Problem[]): void => {
+        marked = problems;
+        view().dispatch({ effects: problemUpdate.of(problems), annotations: remote.of(true) });
+        const doc = view().state.doc;
+        if (problems.length)
+            problemName(
+                problems[0]!,
+                () => marked === problems && view().state.doc === doc && mark(problems),
+            );
+    };
+    return mark;
+}
+
+/** What the session drives: the worker's changes, never the person's. The problem marks of a
+ * source acknowledged while the person types are drawn once typing rests, so none flickers by the
+ * caret meanwhile. */
+function sessionSide(p: Projection, view: () => EditorView) {
+    let held: Problem[] | null = null;
+    // The editor's own focus (Show in Source, a command's) is no caret the person placed.
+    let focusing = false;
+    const mark = problemMarker(view);
+    p.deps.rest.onRest(() => {
+        if (held && p.view) mark(held);
+        held = null;
+    });
+    return {
+        create(text: string) {
+            p.view = new EditorView({ state: makeState(p, text), parent: p.deps.host });
+            // Focus in the editor gives Source the keyboard even when the window itself has no
+            // focus (CodeMirror then reports no focus change), and its caret is where commands
+            // act; the person's focusing it makes its caret the subject.
+            const content = p.view.contentDOM,
+                away = windowAway(content);
+            content.addEventListener('focusin', () => {
+                p.deps.focused();
+                if (!focusing && !away()) queueMicrotask(() => p.deps.caretMoved());
+            });
+            installComposition(p);
+        },
+        text: () => view().state.doc.toString(),
+        changes,
+        applyRemote: (set: ChangeSet) =>
+            view().dispatch({ changes: set, annotations: remote.of(true) }),
+        reset(text: string) {
+            p.dispose();
+            view().setState(makeState(p, text));
+            installComposition(p);
+        },
+        replace: (text: string) => replace(view(), text),
+        selection: () => view().state.selection.main,
+        select: (from: number, to: number) =>
+            view().dispatch({
+                selection: { anchor: from, head: to },
+                annotations: remote.of(true),
+            }),
+        showProblems(problems: Problem[]) {
+            held = p.deps.rest.typing ? problems : null;
+            if (!held) mark(problems);
+        },
+        reveal: (from: number) =>
+            view().dispatch({ effects: EditorView.scrollIntoView(from, { y: 'nearest' }) }),
+        focus() {
+            focusing = true;
+            try {
+                view().focus();
+            } finally {
+                focusing = false;
+            }
+        },
+        dispose: () => p.dispose(),
+        position: () => position(p),
+    };
+}
+
+/** What the commands do: edits as the person's own input. */
+function commandSide(p: Projection, view: () => EditorView) {
+    return {
+        draft: () =>
+            p.composing && p.start ? p.start.doc.toString() : view().state.doc.toString(),
+        edit(set: ChangeSpec, caret: number | undefined, userEvent: string) {
+            view().dispatch(
+                caret === undefined
+                    ? { changes: set, userEvent }
+                    : { changes: set, selection: { anchor: caret }, userEvent },
+            );
+        },
+        show(from: number, to: number) {
+            view().dispatch({
+                selection: { anchor: from, head: to },
+                effects: EditorView.scrollIntoView(from, { y: 'nearest' }),
+            });
+        },
+        find(replacing: boolean) {
+            openSearchPanel(view());
+            if (replacing) p.deps.views.openReplace(view());
+        },
+    };
+}
+
+export function createSourceService(deps: SourceDeps): SourceService {
+    // The build enables CodeMirror's EditContext manager when explicitly requested (the audited
+    // patch of apps/editor/codemirror-context.mjs); Firefox stays on its contenteditable adapter.
+    (EditorView as typeof EditorView & { EDIT_CONTEXT: boolean }).EDIT_CONTEXT = true;
+    const p: Projection = {
+        deps,
+        view: null,
+        composing: false,
+        draft: null,
+        start: null,
+        dispose: () => {},
+    };
+    const view = () => p.view!;
+    return {
+        ...sessionSide(p, view),
+        ...commandSide(p, view),
+        get ready() {
+            return !!p.view;
+        },
+        get composing() {
+            return p.composing;
+        },
+        get view() {
+            return view();
+        },
+    };
+}

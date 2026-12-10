@@ -1,5 +1,4 @@
-\style(basic, font-family: "Tinos", font-size: 12pt, language: "en-GB")
-\document(style: basic)
+\document(font-family: "Tinos", font-size: 12pt, language: "en-GB", hyphenate: false)
 
 \command(important, inputs: (prefix: "Important: "), takes: blocks){
   return doc.strong({

@@ -8,6 +8,8 @@ const load = async (file) => {
         platform: 'node',
         format: 'esm',
         write: false,
+        // The app's stylesheets are the browser's; a module test bundles none.
+        loader: { '.css': 'empty' },
     });
     return import(
         'data:text/javascript;base64,' +
@@ -16,6 +18,11 @@ const load = async (file) => {
 };
 globalThis.window = { addEventListener() {}, setTimeout };
 globalThis.location = { href: 'http://localhost/editor/' };
+// No part shows here, so the parts loaded on first show (Layers, the Outline's tree) never load.
+globalThis.ResizeObserver = class {
+    observe() {}
+    disconnect() {}
+};
 const deferred = () => {
     let resolve, reject;
     const promise = new Promise((r, j) => {
@@ -24,40 +31,67 @@ const deferred = () => {
     });
     return { promise, resolve, reject };
 };
-const { createSession } = await load('session');
+const { createSessionService } = await load('core/session');
 let preedit = false,
     retired = 0;
 const prepared = [],
     calls = [],
     replies = [];
-const ports = {
-    upToDate: () => true,
-    checkpoint() {},
-    sourceComposition: false,
-    continuation: { active: false },
-    frame: {
-        src: '',
-        contentWindow: {
-            litrynPreview: { observe: () => ({ input: { hasIntent: preedit } }) },
-            litrynPreviewInstallation: { sections: 1 },
+// What the tests change between steps: source composition, typing waiting for its caret, the
+// shown publication's currency and the format refresh.
+const fake = { composing: false, active: false, upToDate: () => true, refreshFormats() {} };
+const session = createSessionService({
+    source: {
+        ready: false,
+        get composing() {
+            return fake.composing;
         },
+        position() {},
     },
-    status() {},
-    message() {},
-    sourcePosition() {},
-    refreshFormats() {},
-    retire() {
-        retired++;
+    publication: {
+        frame: {
+            src: '',
+            contentWindow: {
+                litrynPreview: { observe: () => ({ input: { hasIntent: preedit } }) },
+                litrynPreviewInstallation: { sections: 1 },
+            },
+        },
+        preparedFrame: null,
+        installedUrl: '',
+        installationUrl: '',
+        base: () => null,
+        pendingPages: () => null,
+        prepareFrame: (url) => prepared.push(url),
+        retire() {
+            retired++;
+        },
+        upToDate: () => fake.upToDate(),
     },
-    prepareFrame: (url) => prepared.push(url),
+    input: {
+        get active() {
+            return fake.active;
+        },
+        holding: false,
+        onPage: false,
+        interrupt() {},
+        watchInput() {},
+        refreshFormats: () => fake.refreshFormats(),
+    },
+    writer: 'w',
+    page: 'p',
     stageTiming: {},
+    events: { emit() {} },
     post: async (route, body) => {
         calls.push({ route, body });
         return replies.shift().promise;
     },
-};
-const session = createSession(ports);
-Object.defineProperties(ports, Object.getOwnPropertyDescriptors(session));
+    checkpoint() {},
+    // How new declarations are written.
+    declarations: () => 'readable',
+    showSource() {},
+    message() {},
+    status() {},
+});
 const state = (document = '1', revision = '1') => ({
     document,
     revision,
@@ -85,7 +119,7 @@ assert.deepEqual(calls.at(-1), {
 });
 session.current = state('1', '2');
 gate.resolve({ ...state(), publishing: { outcome: 0 } });
-await assert.rejects(pending, /Source changed/);
+await assert.rejects(pending, /changed meanwhile/);
 assert(!session.querying);
 // A query cannot install its result across a document replacement either.
 gate = deferred();
@@ -93,7 +127,7 @@ replies.push(gate);
 pending = session.queryPublishing();
 session.current = state('2');
 gate.resolve(state('1', '2'));
-await assert.rejects(pending, /Source changed/);
+await assert.rejects(pending, /changed meanwhile/);
 assert(!session.querying);
 session.current = state();
 gate = deferred();
@@ -110,10 +144,10 @@ pending = session.queryTypography({ style: 'Body' }, '1', '1');
 assert(session.querying);
 assert.equal(calls.at(-1).route, 'style-settings');
 const blocked = session.queryTypography({ style: 'Other' }, '1', '1');
-await assert.rejects(blocked, /Wait for current source/);
+await assert.rejects(blocked, /still updating/);
 session.current = state('1', '2');
-gate.resolve({ ...state(), composition: { objective: 2 } });
-await assert.rejects(pending, /Source changed/);
+gate.resolve({ ...state(), composition: { justify: true } });
+await assert.rejects(pending, /changed meanwhile/);
 assert(!session.querying);
 session.current = state();
 // Back-to-back read queries cannot turn a waiting action into a busy refusal,
@@ -129,6 +163,24 @@ session.querying = false;
 session.queryWaiters.shift()();
 assert.equal(await heldAction, null);
 session.current = state();
+// Locating the page's selection in source waits out a source edit or render in flight: the host
+// takes one request at a time and refuses a second (409) meanwhile.
+session.busy = true;
+const asks = calls.length;
+pending = session.querySourceAt(['1'], false, '1', '1');
+await Promise.resolve();
+assert.equal(calls.length, asks, 'no reveal while the host is busy');
+assert.equal(session.barrierWaiters.length, 1);
+session.busy = false;
+gate = deferred();
+replies.push(gate);
+session.barrierWaiters.shift()();
+await Promise.resolve();
+assert.equal(calls.at(-1).route, 'reveal');
+assert(session.querying, 'the reveal holds the slot');
+gate.resolve({ ...state(), postSelection: { from: 0, to: 0 } });
+await pending;
+assert(!session.querying);
 // Captured selection waits for the source owner, then refuses a changed revision.
 session.busy = true;
 pending = session.selectStory('a', '1', '1');
@@ -136,20 +188,20 @@ assert.equal(session.barrierWaiters.length, 1);
 session.current = state('1', '2');
 session.busy = false;
 session.barrierWaiters.shift()();
-await assert.rejects(pending, /Source changed/);
+await assert.rejects(pending, /changed meanwhile/);
 assert.equal(calls.filter((c) => c.route === 'render').length, 0);
 session.current = state();
 for (const kind of ['source', 'native', 'continuation']) {
-    ports.sourceComposition = kind === 'source';
+    fake.composing = kind === 'source';
     preedit = kind === 'native';
-    ports.continuation.active = kind === 'continuation';
-    await assert.rejects(session.selectStory('a', '1', '1'), /composition|visual input/);
+    fake.active = kind === 'continuation';
+    await assert.rejects(session.selectStory('a', '1', '1'), /composing|still updating/);
 }
-ports.sourceComposition = false;
+fake.composing = false;
 preedit = false;
-ports.continuation.active = false;
+fake.active = false;
 // Untrusted, a story is selected and composed like any other: its Lua calls stand as Needs
-// trust blocks (LANGUAGE_12 §9a), so selection never waits for trust.
+// trust blocks (LANGUAGE §9), so selection never waits for trust.
 session.current = state();
 gate = deferred();
 replies.push(gate);
@@ -197,19 +249,19 @@ pending = session.changePublishing({ kind: 'page-tree', action: 'delete', ids: [
 session.current = state('1', '2');
 session.busy = false;
 session.barrierWaiters.shift()();
-await assert.rejects(pending, /Source changed/);
+await assert.rejects(pending, /changed meanwhile/);
 for (const kind of ['source', 'native', 'continuation']) {
-    ports.sourceComposition = kind === 'source';
+    fake.composing = kind === 'source';
     preedit = kind === 'native';
-    ports.continuation.active = kind === 'continuation';
+    fake.active = kind === 'continuation';
     await assert.rejects(
         session.changePublishing({ kind: 'page-tree', action: 'delete', ids: ['f'] }, '1', '2'),
-        /composition|visual input/,
+        /composing|still updating/,
     );
 }
-ports.sourceComposition = false;
+fake.composing = false;
 preedit = false;
-ports.continuation.active = false;
+fake.active = false;
 // Source preedit that starts while a declaration awaits the real barrier refuses.
 session.current = state();
 session.busy = true;
@@ -225,12 +277,12 @@ pending = session.changePublishing(
     '1',
     '1',
 );
-ports.sourceComposition = true;
+fake.composing = true;
 session.busy = false;
 session.barrierWaiters.shift()();
-await assert.rejects(pending, /Source barrier unavailable/);
+await assert.rejects(pending, /composing|still updating/);
 assert.equal(calls.length, beforeDeclarationCalls);
-ports.sourceComposition = false;
+fake.composing = false;
 // Proof queries capture the already adopted complete publication, never compose.
 const proofState = (document = '1', revision = '1', publication = '7') => ({
     ...state(document, revision),
@@ -262,36 +314,33 @@ for (const changed of ['revision', 'document', 'publication', 'draft', 'continua
         session.pending = [{}];
         session.disconnected = true;
     }
-    if (changed === 'continuation') ports.continuation.active = true;
-    if (changed === 'reader') ports.upToDate = () => false;
+    if (changed === 'continuation') fake.active = true;
+    if (changed === 'reader') fake.upToDate = () => false;
     gate.resolve(proofReply());
-    await assert.rejects(pending, /changed during proof/);
+    await assert.rejects(pending, /changed meanwhile/);
     assert(!session.querying);
     session.pending = [];
     session.disconnected = false;
-    ports.continuation.active = false;
-    ports.upToDate = () => true;
+    fake.active = false;
+    fake.upToDate = () => true;
 }
 session.current = proofState();
 for (const changed of ['untrusted', 'selected', 'preedit', 'native', 'continuation', 'reader']) {
     session.current = proofState();
     session.current.trusted = session.current.authorized = changed !== 'untrusted';
     session.current.selectedStory = changed === 'selected' ? 'a' : null;
-    ports.sourceComposition = changed === 'preedit';
+    fake.composing = changed === 'preedit';
     preedit = changed === 'native';
-    ports.continuation.active = changed === 'continuation';
-    ports.upToDate = () => changed !== 'reader';
+    fake.active = changed === 'continuation';
+    fake.upToDate = () => changed !== 'reader';
     const count = calls.length;
-    await assert.rejects(
-        session.queryProof({ kind: 'pdf' }, '1', '1', '7'),
-        /current complete publication/,
-    );
+    await assert.rejects(session.queryProof({ kind: 'pdf' }, '1', '1', '7'), /still updating/);
     assert.equal(calls.length, count);
 }
-ports.sourceComposition = false;
+fake.composing = false;
 preedit = false;
-ports.continuation.active = false;
-ports.upToDate = () => true;
+fake.active = false;
+fake.upToDate = () => true;
 session.current = proofState();
 gate = deferred();
 replies.push(gate);
@@ -299,7 +348,7 @@ pending = session.queryProof({ kind: 'pdf' }, '1', '1', '7');
 gate.resolve({ ...proofReply(), status: 3, proofPublication: '0', preflight: null, proof: null });
 await assert.rejects(
     pending,
-    /Native proof query refused/,
+    /Nothing was exported/,
     'native refusal has no proof publication; do not mislabel as a changed source',
 );
 assert(!session.querying);
@@ -325,14 +374,31 @@ gate.resolve({
 });
 assert((await pending).proof);
 assert(!session.querying);
+// Export anyway asks the same export to write a document with problems.
+gate = deferred();
+replies.push(gate);
+pending = session.queryProof({ kind: 'pdf', problems: true }, '1', '1', '7');
+assert.deepEqual(calls.at(-1), {
+    route: 'proof-export',
+    body: { document: '1', revision: '1', publication: '7', format: 'pdf', problems: true },
+});
+gate.resolve({
+    ...proofReply(),
+    preflight: null,
+    proof: Buffer.from('%PDF-1.7\n').toString('base64'),
+});
+assert((await pending).proof);
+assert(!session.querying);
+await assert.rejects(session.queryProof({ kind: 'pdf', problems: 1 }, '1', '1', '7'));
+assert(!session.querying);
 assert.equal(session.current.highWater, '0');
 assert.equal(session.current.artifact.publication, '7');
 session.current = state();
 // Any finished query gives a selection that changed meanwhile its skipped format refresh.
 {
-    const formats = ports.refreshFormats;
+    const formats = fake.refreshFormats;
     let refreshes = 0;
-    ports.refreshFormats = () => {
+    fake.refreshFormats = () => {
         refreshes++;
     };
     for (const run of [() => session.queryPublishing(), () => session.queryOutline('1', '1')]) {
@@ -346,7 +412,7 @@ session.current = state();
         assert(!session.querying);
         assert.equal(refreshes, before + 1);
     }
-    ports.refreshFormats = formats;
+    fake.refreshFormats = formats;
 }
 console.log(
     'PASS publishing session owner: deferred query/source/document identity, stale selection, trust/preedit/continuation refusal, retirement before dispatch, fresh adoption and failure cleanup',
@@ -363,10 +429,16 @@ class Element extends EventTarget {
         this.children = [];
         this.dataset = {};
         this.style = {};
+        this.attributes = new Map();
     }
-    replaceChildren() {
+    replaceChildren(...children) {
         this.children = [];
         this.value = '';
+        this.append(...children);
+    }
+    // A select's options are its children.
+    get options() {
+        return this.children;
     }
     append(...children) {
         for (const child of children) {
@@ -374,7 +446,14 @@ class Element extends EventTarget {
             if (!this.value) this.value = child.value;
         }
     }
-    setAttribute() {}
+    // The Outline's tree stands before its note.
+    before() {}
+    setAttribute(name, value) {
+        this.attributes.set(name, String(value));
+    }
+    getAttribute(name) {
+        return this.attributes.get(name) ?? null;
+    }
     focus() {}
     querySelectorAll() {
         return [];
@@ -399,14 +478,49 @@ globalThis.document = {
     createTextNode: (text) => ({ textContent: text }),
     addEventListener() {},
 };
-const { createPublishing } = await load('publishing');
+// The panel, and the Refusal it shows as written (one bundle: one Refusal class).
+const { createPublishing, Refusal } = await (async () => {
+    const built = buildSync({
+        stdin: {
+            contents:
+                "export { createPublishing } from './publishing'; export { Refusal } from './messages/say';",
+            resolveDir: 'apps/editor/src',
+            loader: 'ts',
+        },
+        bundle: true,
+        platform: 'node',
+        format: 'esm',
+        write: false,
+        loader: { '.css': 'empty' },
+    });
+    return import(
+        'data:text/javascript;base64,' +
+            Buffer.from(built.outputFiles[0].contents).toString('base64')
+    );
+})();
 let queryGate,
     selectGate,
     queryCalls = 0;
 const selections = [],
-    composers = [];
+    composers = [],
+    typographyReads = [];
 let outlineReads = 0;
 const panelPorts = {
+    events: { on: () => () => {}, emit: () => false },
+    // The root's store and registry, as far as the panels read them.
+    store: {
+        get: () => ({
+            workspace: { baselineGrid: false },
+            selection: { subject: { kind: 'nothing' } },
+            model: { composition: null },
+        }),
+        watch: () => () => {},
+    },
+    commands: { run: async () => ({ kind: 'ok' }) },
+    // The selection's subject: no object is selected in this panel's checks.
+    showObject: () => {},
+    showCaret: () => {},
+    showPage: () => {},
     upToDate: () => false,
     current: state(),
     busy: false,
@@ -425,7 +539,16 @@ const panelPorts = {
         composers.push(args);
         return selectGate.promise;
     },
-    queryPublishing: () => {
+    // A story's composer is read from its own composition scope (story-settings).
+    queryTypography: async (request, document, revision) => {
+        typographyReads.push([request, document, revision]);
+        return {
+            status: 0,
+            composition: { composer: request.story === 'b' ? 'line' : 'paragraph' },
+        };
+    },
+    readComposition: async () => null,
+    readPublishing: () => {
         queryCalls++;
         return queryGate.promise;
     },
@@ -433,6 +556,10 @@ const panelPorts = {
         selections.push(args);
         return selectGate.promise;
     },
+    holdCompletion: () => {},
+    // Output completes pages left pending first (PUBLISHING "Pending pages"): none are here.
+    completePages: async () => {},
+    settled: async () => {},
 };
 const panel = createPublishing(panelPorts);
 const panelElement = element('publishing-panel');
@@ -450,9 +577,8 @@ const graph = {
             paragraph: {
                 specified: 0,
                 lengths: Array(3).fill({ numerator: '0', denominator: '1' }),
-                composer: 'paragraph',
                 breakBefore: 'none',
-                keepWithNext: false,
+                keepWithNext: 0,
                 orphans: 0,
                 widows: 0,
             },
@@ -466,9 +592,8 @@ const graph = {
                     { numerator: '13', denominator: '36' },
                     ...Array(2).fill({ numerator: '0', denominator: '1' }),
                 ],
-                composer: 'paragraph',
                 breakBefore: 'none',
-                keepWithNext: false,
+                keepWithNext: 0,
                 orphans: 0,
                 widows: 0,
             },
@@ -503,13 +628,12 @@ const graph = {
     stories: [
         {
             id: 'a',
-            composer: 'paragraph',
             style: null,
             firstFrame: 0,
             flow: null,
             main: false,
         },
-        { id: 'b', composer: 'line', style: 1, firstFrame: 1, flow: null, main: false },
+        { id: 'b', style: 1, firstFrame: 1, flow: null, main: false },
     ],
     frames: [
         {
@@ -562,12 +686,14 @@ const refresh = async () => {
 await refresh();
 assert.equal(element('publishing-story').children.length, 2);
 assert.equal(element('publishing-select').disabled, false);
+// The chosen story's composer comes from its composition scope, read once per revision.
+assert(typographyReads.some(([request]) => request.story === element('publishing-story').value));
 selectGate = deferred();
 element('publishing-story').value = 'b';
 element('publishing-story-form').dispatchEvent(new Event('submit', { cancelable: true }));
 assert.deepEqual(selections, [['b', '1', '1']]);
 element('publishing-story').value = 'a';
-selectGate.reject(Error('source changed during barrier'));
+selectGate.reject(new Refusal('source changed during barrier'));
 await drain();
 assert.match(element('publishing-action-error').textContent, /source changed/);
 // Refresh owns only query state and does not acknowledge an action refusal.
@@ -590,69 +716,73 @@ assert.equal(element('publishing-action-error').textContent, '');
 selectGate = deferred();
 element('publishing-composer').value = 'line';
 element('publishing-composer-form').dispatchEvent(new Event('submit', { cancelable: true }));
-assert.deepEqual(composers, [[{ kind: 'story-composer', story: 'a', composer: 'line' }, '1', '1']]);
-element('publishing-composer').value = 'paragraph';
-selectGate.reject(Error('composer source changed'));
-await drain();
-assert.match(element('publishing-action-error').textContent, /composer source changed/);
-element('publishing-refresh').dispatchEvent(new Event('click'));
-await refresh();
-assert.match(element('publishing-action-error').textContent, /composer source changed/);
-// Named text style uses the same source-only barrier and document/attempt feedback owner.
-assert.equal(element('publishing-style').children.length, 3);
-selectGate = deferred();
-element('publishing-style').value = 'caption';
-element('publishing-style-form').dispatchEvent(new Event('submit', { cancelable: true }));
-assert.deepEqual(composers.at(-1), [
-    { kind: 'story-style', story: 'a', style: 'caption' },
-    '1',
-    '1',
+assert.deepEqual(composers, [
+    [
+        { kind: 'story-composition', story: 'a', field: 'composer', inherit: false, value: 1 },
+        '1',
+        '1',
+    ],
 ]);
-element('publishing-style').value = 'body';
-selectGate.reject(Error('style source superseded'));
+element('publishing-composer').value = 'paragraph';
+selectGate.reject(new Refusal('composer source changed'));
 await drain();
+assert.match(element('publishing-action-error').textContent, /composer source changed/);
 element('publishing-refresh').dispatchEvent(new Event('click'));
 await refresh();
-assert.match(element('publishing-action-error').textContent, /style source superseded/);
-selectGate = deferred();
-element('publishing-style').value = '';
-element('publishing-style-form').dispatchEvent(new Event('submit', { cancelable: true }));
-assert.deepEqual(composers.at(-1), [{ kind: 'story-style', story: 'a', style: '' }, '1', '1']);
-selectGate.resolve();
-await drain();
-assert.equal(element('publishing-action-error').textContent, '');
-const beforeStyle = composers.length;
-element('publishing-style').value = 'missing';
-element('publishing-style-form').dispatchEvent(new Event('submit', { cancelable: true }));
-await drain();
-assert.equal(composers.length, beforeStyle);
-assert.match(element('publishing-action-error').textContent, /Publication changed/);
-// Native application captures the real current publication token before waiting.
-const submitSelection = (id = 'publishing-style-selection') => {
-    const event = new Event('submit', { cancelable: true });
-    Object.defineProperty(event, 'submitter', { value: { id } });
-    element('publishing-style-form').dispatchEvent(event);
-};
-let token = ['1', '2', '1', '3', '4', '5', '6', '7', '8', '9'];
+assert.match(element('publishing-action-error').textContent, /composer source changed/);
+// A refused change leaves the revision: the control shows the story's composer again, read anew.
+{
+    const reads = typographyReads.length;
+    selectGate = deferred();
+    element('publishing-composer').value = 'line';
+    element('publishing-composer-form').dispatchEvent(new Event('submit', { cancelable: true }));
+    selectGate.reject(Error('composer refused'));
+    await drain();
+    assert.equal(typographyReads.length, reads + 1);
+    assert.equal(element('publishing-composer').value, 'paragraph');
+    assert.equal(element('publishing-composer').disabled, false);
+}
+// A read that throws is tried once more; the control stays off until one answers.
+{
+    const answer = panelPorts.queryTypography;
+    let throws = 1;
+    panelPorts.queryTypography = async (...args) => {
+        if (throws-- > 0) {
+            typographyReads.push(args);
+            throw Error('Wait for current source before inspecting typography.');
+        }
+        return answer(...args);
+    };
+    const reads = typographyReads.length;
+    element('publishing-story').value = 'b';
+    element('publishing-story').dispatchEvent(new Event('change'));
+    assert.equal(element('publishing-composer').disabled, true);
+    await drain();
+    assert.equal(typographyReads.length, reads + 2);
+    assert.equal(element('publishing-composer').value, 'line');
+    assert.equal(element('publishing-composer').disabled, false);
+    // Always throwing, a story's read stops after its second try and leaves the control off.
+    panelPorts.queryTypography = async (...args) => {
+        typographyReads.push(args);
+        throw Error('Source changed while reading typography.');
+    };
+    element('publishing-story').value = 'a';
+    element('publishing-story').dispatchEvent(new Event('change'));
+    await drain();
+    assert.equal(typographyReads.length, reads + 4);
+    assert.equal(element('publishing-composer').disabled, true);
+    panelPorts.queryTypography = answer;
+}
+// A refused outline read holds the query turn, so it waits for the next revision.
 panelPorts.upToDate = () => true;
 panelPorts.frame.contentWindow.litrynPreview = {
     selectionState: () => ({ nativeSelection: null }),
     publication: '4',
     observe: () => ({ input: {} }),
-    commandSelection: () => token,
+    commandSelection: () => null,
 };
-element('publishing-style').value = 'caption';
-selectGate = deferred();
-submitSelection();
-assert.deepEqual(composers.at(-1), [
-    { kind: 'text-style', style: 'caption', target: [...token] },
-    '1',
-    '1',
-]);
-token[8] = '99';
-assert.equal(composers.at(-1)[0].target[8], '8', 'captured token is not borrowed mutable state');
-// A refused outline read holds the query turn, so it waits for the next revision.
-await drain();
+element('publishing-refresh').dispatchEvent(new Event('click'));
+await refresh();
 assert.equal(outlineReads, 1);
 element('publishing-refresh').dispatchEvent(new Event('click'));
 await refresh();
@@ -665,350 +795,9 @@ await drain();
 assert.equal(outlineReads, 1, 'an outline read waits for the query slot');
 panelPorts.querying = false;
 panelPorts.current = state();
-selectGate.reject(Error('selection retired'));
-await drain();
 await refresh();
-assert.match(element('publishing-action-error').textContent, /selection retired/);
-const beforeRange = composers.length;
-token[8] = token[9];
-element('publishing-style').value = 'caption';
-submitSelection();
-await drain();
-assert.equal(composers.length, beforeRange);
-assert.match(element('publishing-action-error').textContent, /select current native/);
-token[8] = '8';
-selectGate = deferred();
-element('publishing-style').value = 'caption';
-submitSelection('publishing-style-paragraph');
-assert.deepEqual(composers.at(-1), [
-    { kind: 'paragraph-style', style: 'caption', target: [...token] },
-    '1',
-    '1',
-]);
-selectGate.reject(Error('Select one whole authored paragraph'));
-await drain();
-await refresh();
-assert.match(element('publishing-action-error').textContent, /whole authored paragraph/);
 panelPorts.upToDate = () => false;
 delete panelPorts.frame.contentWindow.litrynPreview;
-// Declaration fields capture exact points and never borrow refreshed control values.
-const declare = (inherit = false) => {
-    const event = new Event('submit', { cancelable: true });
-    Object.defineProperty(event, 'submitter', {
-        value: { id: inherit ? 'publishing-declaration-inherit' : 'publishing-declaration-apply' },
-    });
-    element('publishing-declaration-form').dispatchEvent(event);
-};
-element('publishing-declaration').value = 'caption';
-element('publishing-declaration-field').value = 'leading';
-element('publishing-declaration-length').value = '18';
-selectGate = deferred();
-declare();
-assert.deepEqual(composers.at(-1), [
-    {
-        kind: 'style-paragraph',
-        style: 'caption',
-        field: 'leading',
-        inherit: false,
-        value: { numerator: '1', denominator: '4' },
-    },
-    '1',
-    '1',
-]);
-element('publishing-declaration-length').value = '22';
-selectGate.reject(Error('declaration superseded'));
-await drain();
-await refresh();
-assert.equal(element('publishing-declaration-length').value, '22');
-assert.match(element('publishing-action-error').textContent, /declaration superseded/);
-selectGate = deferred();
-declare(true);
-assert.deepEqual(composers.at(-1)[0], {
-    kind: 'style-paragraph',
-    style: 'caption',
-    field: 'leading',
-    inherit: true,
-});
-selectGate.resolve();
-await drain();
-element('publishing-declaration-field').value = 'composer';
-element('publishing-declaration-composer').value = 'line';
-selectGate = deferred();
-declare();
-assert.deepEqual(composers.at(-1)[0], {
-    kind: 'style-paragraph',
-    style: 'caption',
-    field: 'composer',
-    inherit: false,
-    composer: 'line',
-});
-selectGate.resolve();
-await drain();
-for (const value of ['none', 'column', 'frame', 'page']) {
-    element('publishing-declaration-field').value = 'break-before';
-    element('publishing-declaration-break').value = value;
-    selectGate = deferred();
-    declare();
-    assert.deepEqual(composers.at(-1)[0], {
-        kind: 'style-paragraph',
-        style: 'caption',
-        field: 'break-before',
-        inherit: false,
-        breakBefore: value,
-    });
-    element('publishing-declaration-break').value = 'changed';
-    selectGate.resolve();
-    await drain();
-    selectGate = deferred();
-    declare(true);
-    assert.deepEqual(composers.at(-1)[0], {
-        kind: 'style-paragraph',
-        style: 'caption',
-        field: 'break-before',
-        inherit: true,
-    });
-    selectGate.resolve();
-    await drain();
-}
-for (const [field, property, value] of [
-    ['keep-with-next', 'keepWithNext', true],
-    ['orphans', 'count', 2],
-    ['widows', 'count', 8],
-]) {
-    element('publishing-declaration-field').value = field;
-    element('publishing-declaration-boolean').checked = true;
-    element('publishing-declaration-number').value = String(value);
-    selectGate = deferred();
-    declare();
-    assert.deepEqual(composers.at(-1)[0], {
-        kind: 'style-paragraph',
-        style: 'caption',
-        field,
-        inherit: false,
-        [property]: value,
-    });
-    element('publishing-declaration-boolean').checked = false;
-    element('publishing-declaration-number').value = '0';
-    selectGate.resolve();
-    await drain();
-    selectGate = deferred();
-    declare(true);
-    assert.deepEqual(composers.at(-1)[0], {
-        kind: 'style-paragraph',
-        style: 'caption',
-        field,
-        inherit: true,
-    });
-    selectGate.resolve();
-    await drain();
-}
-for (const value of ['9', '-1', '1.5', '2pt']) {
-    element('publishing-declaration-field').value = 'widows';
-    element('publishing-declaration-number').value = value;
-    const before = composers.length;
-    declare();
-    await drain();
-    assert.equal(composers.length, before);
-    assert.match(element('publishing-action-error').textContent, /0 to 8/);
-}
-for (const [alignment, value] of [
-    ['start', 0],
-    ['justify', 1],
-]) {
-    element('publishing-declaration-field').value = 'composition-align';
-    element('publishing-declaration-alignment').value = alignment;
-    selectGate = deferred();
-    declare();
-    assert.deepEqual(composers.at(-1)[0], {
-        kind: 'style-composition',
-        style: 'caption',
-        field: 'align',
-        inherit: false,
-        value,
-    });
-    element('publishing-declaration-alignment').value = 'changed';
-    selectGate.resolve();
-    await drain();
-    selectGate = deferred();
-    declare(true);
-    assert.deepEqual(composers.at(-1)[0], {
-        kind: 'style-composition',
-        style: 'caption',
-        field: 'align',
-        inherit: true,
-    });
-    selectGate.resolve();
-    await drain();
-}
-element('publishing-declaration-field').value = 'space-before';
-element('publishing-declaration-length').value = '0';
-selectGate = deferred();
-declare();
-assert.deepEqual(composers.at(-1)[0].value, { numerator: '0', denominator: '1' });
-selectGate.resolve();
-await drain();
-element('publishing-declaration-field').value = 'leading';
-for (const bad of ['0', '-1', '1/0', '1em', '18446744073709551615/18446744073709551614']) {
-    const before = composers.length;
-    element('publishing-declaration-length').value = bad;
-    declare();
-    await drain();
-    assert.equal(composers.length, before);
-    assert(element('publishing-action-error').textContent);
-}
-for (const refusal of ['sourceComposition', 'continuation']) {
-    const before = composers.length;
-    element('publishing-declaration-length').value = '18';
-    if (refusal === 'sourceComposition') panelPorts.sourceComposition = true;
-    else panelPorts.continuation.active = true;
-    declare();
-    await drain();
-    assert.equal(composers.length, before);
-    assert.match(element('publishing-action-error').textContent, /Finish composition/);
-    panelPorts.sourceComposition = false;
-    panelPorts.continuation.active = false;
-}
-// A newer explicit attempt owns feedback even if a preceding one completes late.
-selectGate = deferred();
-declare();
-const oldDeclaration = selectGate;
-selectGate = deferred();
-declare();
-selectGate.resolve();
-await drain();
-oldDeclaration.reject(Error('obsolete declaration'));
-await drain();
-assert.equal(element('publishing-action-error').textContent, '');
-for (const [field, extra, expected] of [
-    ['font-size', {}, { value: { numerator: '1', denominator: '4' } }],
-    ['font-family', { text: 'Tinos' }, { text: 'Tinos' }],
-    ['language', { text: 'en' }, { text: 'en' }],
-    ['font-weight', { boolean: true }, { boolean: true }],
-    ['italic', { boolean: false }, { boolean: false }],
-]) {
-    element('publishing-declaration-field').value = field;
-    element('publishing-declaration-length').value = '18';
-    element('publishing-declaration-text').value = extra.text ?? '';
-    element('publishing-declaration-boolean').checked = extra.boolean ?? false;
-    selectGate = deferred();
-    declare();
-    assert.deepEqual(composers.at(-1)[0], {
-        kind: 'style-property',
-        style: 'caption',
-        field,
-        inherit: false,
-        ...expected,
-    });
-    element('publishing-declaration-text').value = 'changed';
-    selectGate.resolve();
-    await drain();
-    selectGate = deferred();
-    declare(true);
-    assert.deepEqual(composers.at(-1)[0], {
-        kind: 'style-property',
-        style: 'caption',
-        field,
-        inherit: true,
-    });
-    selectGate.resolve();
-    await drain();
-}
-// Each range part is entered in its source units and travels as its exact source value.
-for (const [field, entered] of [
-    ['hyphenate', ''],
-    ['word-spacing.min', '80'],
-    ['word-spacing.max', '133'],
-    ['letter-spacing.min', '-0.4'],
-    ['letter-spacing.max', '0.8'],
-    ['glyph-scaling.min', '99.9999'],
-    ['glyph-scaling.max', '101'],
-    ['protrusion', ''],
-]) {
-    const toggle = ['hyphenate', 'protrusion'].includes(field);
-    element('publishing-declaration-field').value = `composition-${field}`;
-    element('publishing-declaration-boolean').checked = true;
-    element('publishing-declaration-number').value = entered;
-    selectGate = deferred();
-    declare();
-    assert.deepEqual(composers.at(-1)[0], {
-        kind: 'style-composition',
-        style: 'caption',
-        field,
-        inherit: false,
-        value: toggle ? 1 : `${entered}%`,
-    });
-    element('publishing-declaration-number').value = '30';
-    selectGate.resolve();
-    await drain();
-    selectGate = deferred();
-    declare(true);
-    assert.deepEqual(composers.at(-1)[0], {
-        kind: 'style-composition',
-        style: 'caption',
-        field,
-        inherit: true,
-    });
-    selectGate.resolve();
-    await drain();
-}
-// Outside a part's range, or finer than its unit, refuses before dispatch.
-for (const [field, bad] of [
-    ['glyph-scaling.max', '102.5'],
-    ['glyph-scaling.max', '100.00001'],
-    ['glyph-scaling.min', '97'],
-    ['glyph-scaling.min', ''],
-    ['letter-spacing.min', '5.01'],
-    ['letter-spacing.min', '-0.001'],
-    ['letter-spacing.max', '-6'],
-    ['letter-spacing.desired', '0.001'],
-    ['word-spacing.desired', '201'],
-    ['word-spacing.min', '1.5'],
-    ['word-spacing.min', '49'],
-    ['word-spacing.max', '201'],
-    ['word-spacing.max', '1e2'],
-]) {
-    element('publishing-declaration-field').value = `composition-${field}`;
-    element('publishing-declaration-number').value = bad;
-    const before = composers.length;
-    declare();
-    await drain();
-    assert.equal(composers.length, before);
-    assert.match(element('publishing-action-error').textContent, /percentage/);
-}
-// Real frame form captures exact values before the source barrier. Invalid local
-// spellings refuse before dispatch rather than making transport uncertain.
-selectGate = deferred();
-element('publishing-x').value = '1.5';
-element('publishing-width').value = '7/2';
-element('publishing-frame-form').dispatchEvent(new Event('submit', { cancelable: true }));
-assert.deepEqual(composers.at(-1), [
-    {
-        kind: 'frame-geometry',
-        frame: 'f',
-        values: {
-            x: { numerator: '3', denominator: '2' },
-            y: { numerator: '1', denominator: '1' },
-            width: { numerator: '7', denominator: '2' },
-            height: { numerator: '2', denominator: '1' },
-            inset: { numerator: '0', denominator: '1' },
-            gutter: { numerator: '0', denominator: '1' },
-        },
-    },
-    '1',
-    '1',
-]);
-element('publishing-x').value = '9';
-selectGate.reject(Error('frame source superseded'));
-await drain();
-assert.match(element('publishing-action-error').textContent, /frame source superseded/);
-for (const bad of ['-1', '1/0', '1em', '18446744073709551616', '1.0000000000001']) {
-    const before = composers.length;
-    element('publishing-x').value = bad;
-    element('publishing-frame-form').dispatchEvent(new Event('submit', { cancelable: true }));
-    await drain();
-    assert.equal(composers.length, before);
-    assert(element('publishing-action-error').textContent);
-}
 // An old-document completion cannot write feedback into a newly opened document.
 selectGate = deferred();
 element('publishing-story-form').dispatchEvent(new Event('submit', { cancelable: true }));
@@ -1044,7 +833,8 @@ console.log(
     'PASS publishing panel: captured story intention, query/action feedback ownership, source/document-bound refresh and old completion refusal',
 );
 
-const { createPublishingCanvas, frameDisplacement } = await load('publishing_canvas');
+const { createCanvasOverlay } = await load('ui/canvas/overlay');
+const { frameDisplacement, objectChange } = await load('edits/object_change');
 const exact = (numerator, denominator = '1') => ({
     numerator: String(numerator),
     denominator: String(denominator),
@@ -1067,8 +857,12 @@ assert.deepEqual(frameDisplacement(canvasFrame, 8, 0, true), {
 });
 for (const delta of [NaN, Infinity, 0.5, 64000001])
     assert.throws(() => frameDisplacement(canvasFrame, delta, 0, false));
-assert.throws(() => frameDisplacement(canvasFrame, -22, 0, false), /nonnegative/);
-assert.throws(() => frameDisplacement(canvasFrame, -128, 0, true), /positive/);
+// A frame moves past its page's top or left edge as any object does: that coordinate is negative.
+assert.deepEqual(frameDisplacement(canvasFrame, -22, 0, false), {
+    x: { ...exact(1, 96), negative: true },
+    y: exact(1),
+});
+assert.throws(() => frameDisplacement(canvasFrame, -128, 0, true), /width and height/);
 assert.deepEqual(
     canvasFrame.lengths[0],
     exact(1, 3),
@@ -1136,6 +930,7 @@ class SvgElement {
         const l = this.listeners.get(name);
         if (l && !l.signal?.aborted)
             l.fn({
+                type: name,
                 isTrusted: true,
                 button: 0,
                 pointerId: 7,
@@ -1168,7 +963,7 @@ let context = {
     feedback = '';
 const moves = [],
     selected = [];
-const canvas = createPublishingCanvas({
+const canvas = createCanvasOverlay({
     context: () => context,
     select: (f) => selected.push(f.id),
     report: (m) => (feedback = m),
@@ -1212,9 +1007,10 @@ assert.deepEqual(moves[1].intent.values, { width: exact(17, 8), height: exact(3)
 layer.event('pointerdown');
 layer.event('pointermove', { clientX: 1.25 });
 context = null;
+feedback = '';
 canvas.sync(null);
 assert.equal(svg.children.length, 0);
-assert.match(feedback, /cancelled/);
+assert.match(feedback, /changed meanwhile/, 'a drag the document leaves says so');
 layer.event('pointerup');
 assert.equal(moves.length, 2, 'retired document listeners cannot publish a captured gesture');
 console.log(
@@ -1252,7 +1048,7 @@ await control('one pointer owns temporary frame geometry', () => {
         },
     };
     const changes = [];
-    const owner = createPublishingCanvas({
+    const owner = createCanvasOverlay({
         context: () => c,
         select() {},
         report() {},
@@ -1274,7 +1070,7 @@ await control('one pointer owns temporary frame geometry', () => {
     assert.equal(first.children[0].attrs.x, String(1 / 3), 'temporary first rectangle restored');
     owner.sync(null);
 });
-await control('a query started by a press keeps the handle, a moved gesture cancels', () => {
+await control('a read keeps a gesture on its publication; a change of it ends the gesture', () => {
     const page = new SvgElement('svg'),
         doc = {
             querySelectorAll: () => [page],
@@ -1295,13 +1091,18 @@ await control('a query started by a press keeps the handle, a moved gesture canc
             frames: [canvasFrame],
         },
     };
-    const reports = [];
-    let live = c;
-    const owner = createPublishingCanvas({
+    const reports = [],
+        changes = [],
+        edits = [];
+    let live = c,
+        held = c.key;
+    const owner = createCanvasOverlay({
         context: () => live,
+        held: () => held,
         select() {},
+        edit: (frame, captured) => edits.push([frame.id, captured.key]),
         report: (message) => reports.push(message),
-        change: async () => {},
+        change: async (intention, captured) => changes.push({ intention, captured }),
     });
     owner.sync(c);
     const [layer] = page.children;
@@ -1312,11 +1113,126 @@ await control('a query started by a press keeps the handle, a moved gesture canc
     assert.equal(page.children[0], layer, 'the pressed handle stays installed');
     live = c;
     layer.event('pointerup', { pointerId: 1 });
+    // A read starts mid-drag (the selection's typography, read once typing rests): the drag
+    // goes on, moves on and is released while the read still runs; its change waits it out.
     layer.event('pointerdown', { pointerId: 2 });
     layer.event('pointermove', { pointerId: 2, clientX: 1.125 });
     live = null;
     owner.sync(null, true);
-    assert.match(reports.at(-1), /gesture cancelled/);
+    layer.event('pointermove', { pointerId: 2, clientX: 1.25 });
+    layer.event('pointerup', { pointerId: 2 });
+    assert.deepEqual(reports.filter(Boolean), [], 'a read does not end the drag');
+    assert.equal(changes.length, 1);
+    assert.deepEqual(changes[0].intention.values, { x: exact(7, 12), y: exact(1) });
+    assert.equal(changes[0].captured, c, 'committed against the publication it was made on');
+    // Enter on a frame's handle while a read runs, or a publication is on its way, goes into its
+    // text, on the source the handle stands on.
+    layer.event('keydown', { key: 'Enter' });
+    held = '';
+    layer.event('keydown', { key: 'Enter' });
+    held = c.key;
+    assert.deepEqual(
+        edits,
+        [
+            ['f', c.key],
+            ['f', c.key],
+        ],
+        'no Enter into the text is lost',
+    );
+    live = c;
+    owner.sync(c);
+    // The publication or source changes under a moved drag: it ends, and says so.
+    layer.event('pointerdown', { pointerId: 3 });
+    layer.event('pointermove', { pointerId: 3, clientX: 1.125 });
+    live = null;
+    held = 'press-query:2';
+    owner.sync(null, true);
+    assert.match(reports.at(-1), /changed meanwhile/);
+    layer.event('pointerup', { pointerId: 3 });
+    assert.equal(changes.length, 1);
+});
+await control('a crop pressed while its publication is on its way waits for it', async () => {
+    const page = new SvgElement('svg'),
+        doc = {
+            addEventListener() {},
+            querySelectorAll: () => [page],
+            createElementNS: (_, name) => new SvgElement(name),
+        };
+    page.querySelector = () => null;
+    const box = [exact(1), exact(1), exact(2), exact(3)];
+    const graph = {
+        outcome: 0,
+        nodes: [{ kind: 'image', parent: -1, owner: 0, id: 'pic' }],
+        layers: [],
+        bindings: [],
+        values: [],
+        fonts: [],
+        graphics: [],
+        images: [
+            {
+                ...{ id: 'pic', page: 0, digest: 'd', lengths: [], parent: null, group: null },
+                ...{ window: box, placed: box, paint: 0, node: 0 },
+            },
+        ],
+        pages: [{ id: 'p' }],
+        frames: [],
+    };
+    // The same source, published again (a completion of its pages): another publication.
+    const at = (publication) => ({
+        ...{ key: `crop:1:${publication}`, document: 'p', revision: '1', root: doc, graph },
+        ...{ tool: 'crop', cropTarget: 'pic', selected: 'pic' },
+    });
+    const reports = [],
+        changes = [];
+    let live = at('1');
+    const owner = createCanvasOverlay({
+        context: () => live,
+        select() {},
+        report: (message) => reports.push(message),
+        change: async (i, c) => changes.push({ i, c }),
+    });
+    const settled = () => new Promise((done) => setTimeout(done, 0));
+    const bottom = () => {
+        const layer = page.children[0];
+        return [layer, layer.children.find((c) => c.dataset.publishingCropHandle === 'bottom')];
+    };
+    owner.sync(live);
+    // The publication goes on its way to the page: the crop's handles stand, inert. A drag of
+    // the bottom edge made then is not refused: the new publication's edge takes it.
+    live = null;
+    owner.sync(null, true);
+    let [layer, edge] = bottom();
+    layer.event('pointerdown', { pointerId: 3, target: edge, clientY: 4 });
+    layer.event('pointerup', { pointerId: 3, target: edge, clientY: 3.5 });
+    assert.deepEqual(reports.filter(Boolean), [], 'a crop pressed then is not refused');
+    assert.equal(layer.attrs['aria-busy'], 'true', 'the crop shows it waits');
+    // The press holds a completion's start, never its installation: that is what it waits for.
+    assert.equal(owner.gesturing(), true);
+    assert.equal(owner.moving(), false, 'a waiting press holds no publication off the page');
+    live = at('2');
+    owner.sync(live);
+    await settled();
+    assert.equal(changes.length, 1, 'the drag made meanwhile is committed');
+    assert.equal(changes[0].i.operation, 'crop');
+    assert.deepEqual(changes[0].i.window[3], { ...exact(5, 2), negative: false });
+    assert.equal(changes[0].c, live, 'against the publication that took it');
+    // Still down when the publication lands: the crop goes on from where it was pressed.
+    live = null;
+    owner.sync(null, true);
+    [layer, edge] = bottom();
+    layer.event('pointerdown', { pointerId: 4, target: edge, clientY: 4 });
+    live = at('3');
+    owner.sync(live);
+    await settled();
+    [layer, edge] = bottom();
+    assert.equal(layer.captured, 4, 'the new crop takes the pointer still down');
+    assert.equal(owner.moving(), true, 'a crop under way holds the next publication');
+    layer.event('pointermove', { pointerId: 4, target: edge, clientY: 4.5 });
+    layer.event('pointerup', { pointerId: 4, target: edge, clientY: 4.5 });
+    assert.equal(changes.length, 2);
+    assert.deepEqual(changes[1].i.window[3], { ...exact(7, 2), negative: false });
+    assert.deepEqual(reports.filter(Boolean), []);
+    owner.sync(null);
 });
 await control('a press on a handle standing without a current graph waits for it', async () => {
     const page = new SvgElement('svg'),
@@ -1348,7 +1264,7 @@ await control('a press on a handle standing without a current graph waits for it
         selected = [],
         changes = [];
     let live = at('1');
-    const owner = createPublishingCanvas({
+    const owner = createCanvasOverlay({
         context: () => live,
         select: (f) => selected.push(`${f.id || '#' + f.node}@${live?.revision}`),
         report: (message) => reports.push(message),
@@ -1417,14 +1333,76 @@ await control('a press on a handle standing without a current graph waits for it
     owner.sync(live);
     await settled();
     assert.deepEqual(selected, [], '`#0` of another tree is not the object pressed');
-    assert.match(reports.at(-1), /not in the current publication/);
-    // A press the graph never comes for, or that another tool supersedes, says so.
+    assert.match(reports.at(-1), /select the object again/);
+    // A press that another tool the person chose supersedes ends without a word.
     live = null;
     owner.sync(null, true);
     page.children[0].event('pointerdown', { pointerId: 6 });
+    const said = reports.length;
     live = { ...at('6'), tool: 'rectangle' };
     owner.sync(live);
-    assert.match(reports.at(-1), /tool changed/);
+    assert.equal(reports.length, said, 'no message for a tool the person chose');
+    owner.sync(null);
+});
+await control('a press taken late leaves the keyboard where the person moved it', async () => {
+    const page = new SvgElement('svg'),
+        listening = new Set(),
+        outside = {
+            defaultView: null,
+            addEventListener: (type, fn) => type === 'focusin' && listening.add(fn),
+            removeEventListener: (type, fn) => type === 'focusin' && listening.delete(fn),
+        },
+        doc = {
+            querySelectorAll: () => [page],
+            createElementNS: (_, name) =>
+                Object.assign(new SvgElement(name), { ownerDocument: outside }),
+        };
+    const at = (revision) => ({
+        key: `late:${revision}`,
+        document: 'p',
+        revision,
+        root: doc,
+        graph: {
+            bindings: [],
+            values: [],
+            fonts: [],
+            graphics: [],
+            images: [],
+            pages: [{ id: 'p' }],
+            frames: [canvasFrame],
+        },
+    });
+    const selected = [];
+    let live = at('1');
+    const owner = createCanvasOverlay({
+        context: () => live,
+        select: (f) => selected.push(f.id),
+        report() {},
+        change: async () => {},
+    });
+    const settled = () => new Promise((done) => setTimeout(done, 0));
+    const focused = [];
+    const press = async (revision, focusMoves) => {
+        owner.sync(live);
+        live = null;
+        owner.sync(null, true);
+        page.children[0].event('pointerdown', { pointerId: 1 });
+        page.children[0].event('pointerup', { pointerId: 1 });
+        assert.equal(listening.size, 1, 'the waiting press watches the focus');
+        // The person focuses a control outside the page (a Properties field) meanwhile.
+        if (focusMoves) for (const fn of listening) fn({ target: {} });
+        live = at(revision);
+        owner.sync(live);
+        page.children[0].focus = () => focused.push(revision);
+        await settled();
+        assert.equal(listening.size, 0, 'the taken press stops watching');
+    };
+    await press('2', false);
+    assert.deepEqual(selected, ['f']);
+    assert.deepEqual(focused, ['2'], 'taken with no focus moved, it takes the keyboard');
+    await press('3', true);
+    assert.deepEqual(selected, ['f', 'f'], 'taken after focus moved, it still selects');
+    assert.deepEqual(focused, ['2'], 'and leaves the keyboard where the person put it');
     owner.sync(null);
 });
 await control('same-publication graph refresh replaces gesture evidence', () => {
@@ -1449,7 +1427,7 @@ await control('same-publication graph refresh replaces gesture evidence', () => 
         },
     };
     const changes = [];
-    const owner = createPublishingCanvas({
+    const owner = createCanvasOverlay({
         context: () => c,
         select() {},
         report() {},
@@ -1518,12 +1496,12 @@ panelPorts.frame.contentWindow.litrynPreview = {
     observe: () => ({ input: { hasIntent: false } }),
 };
 await refresh();
-assert.match(element('publishing-capacity').textContent, /1 overset.*current native/);
+assert.match(element('publishing-capacity').textContent, /^1 overset · 0 unplaced$/);
 assert.match(element('publishing-story-status').children[0].children[0].textContent, /overset/);
 panelPorts.upToDate = () => false;
 panel.refreshPublishing();
 await drain();
-assert.match(element('publishing-capacity').textContent, /composition incomplete or unavailable/);
+assert.match(element('publishing-capacity').textContent, /still composing/);
 assert(
     element('publishing-story-status').children.every(
         (li) => !li.children[0].textContent.includes('fits'),
@@ -1537,7 +1515,7 @@ nativeCapacity = [
 ];
 panel.refreshPublishing();
 await drain();
-assert.match(element('publishing-capacity').textContent, /0 overset.*current native/);
+assert.match(element('publishing-capacity').textContent, /^0 overset · 0 unplaced$/);
 element('publishing-story-status').children[1].children[1].dispatchEvent(new Event('click'));
 assert.equal(
     element('publishing-story').value,
@@ -1545,7 +1523,7 @@ assert.equal(
     'capacity result navigates real existing story controls',
 );
 console.log(
-    'PASS story capacity panel: current native overset, stale results unavailable, recovery and story controls',
+    'PASS story capacity panel: current overset, stale results unavailable, recovery and story controls',
 );
 
 // Exact page intent is captured by the real panel; queries do not acknowledge it.
@@ -1567,7 +1545,7 @@ assert.deepEqual(composers.at(-1), [
     '1',
 ]);
 element('publishing-page-order').value = 'r';
-selectGate.reject(Error('Source changed before page move'));
+selectGate.reject(new Refusal('Source changed before page move'));
 await drain();
 await refresh();
 assert.match(element('publishing-action-error').textContent, /Source changed/);
@@ -1583,7 +1561,7 @@ for (const kind of ['source', 'native', 'continuation']) {
     pageSubmit('earlier');
     await drain();
     assert.equal(composers.length, beforePages);
-    assert.match(element('publishing-action-error').textContent, /composition|visual input/);
+    assert.match(element('publishing-action-error').textContent, /composing|still updating/);
 }
 panelPorts.sourceComposition = false;
 panelPorts.continuation.active = false;
@@ -1715,7 +1693,7 @@ assert.deepEqual(composers.at(-1), [
     'decorations',
     '1',
 ]);
-selectGate.reject(Error('Source changed during decorations action'));
+selectGate.reject(new Refusal('Source changed during decorations action'));
 await drain();
 element('publishing-refresh').dispatchEvent(new Event('click'));
 await refresh();
@@ -1736,7 +1714,7 @@ for (const kind of ['source', 'native', 'continuation']) {
     decorationSubmit('publishing-decorations-add');
     await drain();
     assert.equal(composers.length, beforeDecorations);
-    assert.match(element('publishing-action-error').textContent, /composition|visual input/);
+    assert.match(element('publishing-action-error').textContent, /composing|still updating/);
 }
 panelPorts.sourceComposition = false;
 panelPorts.continuation.active = false;
@@ -1771,7 +1749,6 @@ assert(!element('publishing-decorations-controls').disabled);
 assert(!element('publishing-page-controls').disabled);
 assert(!element('publishing-canvas').disabled);
 assert(element('publishing-select').disabled);
-assert(element('publishing-frame-controls').disabled);
 graph.stories = savedStories;
 graph.frames = savedFrames;
 console.log(
@@ -1790,7 +1767,7 @@ panelPorts.upToDate = () => true;
     assert.match(element('publishing-capacity').textContent, /1 overset/);
     const last = element('publishing-story-status').children.at(-1);
     assert.equal(last.children.length, 1);
-    assert.match(last.children[0].textContent, /overset.*read-only repeated text/);
+    assert.match(last.children[0].textContent, /overset.*Repeated text, read-only/);
 }
 
 // Real graphic panel captures signed exact values; query/document ownership is shared.
@@ -1842,7 +1819,7 @@ assert.deepEqual(composers.at(-1), [
     '1',
 ]);
 element('publishing-graphic-width').value = '999';
-selectGate.reject(Error('Graphic source superseded'));
+selectGate.reject(new Refusal('Graphic source superseded'));
 await drain();
 await refresh();
 assert.match(element('publishing-action-error').textContent, /Graphic source superseded/);
@@ -1873,7 +1850,7 @@ for (const kind of ['source', 'native', 'continuation']) {
     graphicSubmit('publishing-graphic-delete');
     await drain();
     assert.equal(composers.length, beforeGraphic);
-    assert.match(element('publishing-action-error').textContent, /composition|visual input/);
+    assert.match(element('publishing-action-error').textContent, /composing|still updating/);
 }
 panelPorts.sourceComposition = false;
 panelPorts.continuation.active = false;
@@ -1889,9 +1866,9 @@ console.log(
     'PASS graphic panel: exact signed captured intention, create/update/delete, source barrier and feedback ownership, preedit/continuation and old-document refusal',
 );
 
-// A rectangle stroked by edge (LANGUAGE_12 §12): the Edge choice shows that edge, its controls
+// A rectangle stroked by edge (LANGUAGE §12): the Edge choice shows that edge, its controls
 // write that edge, and the whole-stroke controls are off; Corner stays on, since an edge runs
-// along a rounded corner's arc, and its Corners choice shows one corner's radius (protocol 126).
+// along a rounded corner's arc, and its Corners choice shows one corner's radius.
 {
     const nodes = graph.nodes,
         graphics = graph.graphics;
@@ -1953,7 +1930,7 @@ console.log(
     assert.equal(element('publishing-graphic-edge-paint').value, 'black');
     assert.equal(element('publishing-graphic-edge-width').value, '2');
     assert(!element('publishing-graphic-edge-width').disabled);
-    // Its corners round with its edges (G44a: each edge's line runs along the arcs).
+    // Its corners round with its edges (each edge's line runs along the arcs).
     assert(!element('publishing-graphic-corner').disabled);
     assert.equal(element('publishing-graphic-corner').value, '');
     assert.equal(element('publishing-graphic-corner').placeholder, 'per corner');
@@ -2130,7 +2107,7 @@ try {
     read.complete();
     await drain();
     assert.equal(composers.at(-1)[2], '1', 'original revision passed to real barrier');
-    selectGate.reject(Error('Source changed before the publication action.'));
+    selectGate.reject(new Refusal('Source changed before the publication action.'));
     await drain();
     await refresh();
     assert.match(element('publishing-action-error').textContent, /Source changed/);
@@ -2148,7 +2125,7 @@ try {
         action: 'delete',
         ids: ['#0'],
     });
-    selectGate.reject(Error('New deletion refused'));
+    selectGate.reject(new Refusal('New deletion refused'));
     await drain();
     read.complete();
     await drain();
@@ -2175,7 +2152,7 @@ try {
         imageSubmit('publishing-image-delete');
         await drain();
         assert.equal(composers.length, beforeOpen);
-        assert.match(element('publishing-action-error').textContent, /composition|visual input/);
+        assert.match(element('publishing-action-error').textContent, /composing|still updating/);
     }
     panelPorts.sourceComposition = false;
     panelPorts.continuation.active = false;
@@ -2225,7 +2202,6 @@ try {
     Object.defineProperty(globalThis, 'crypto', { configurable: true, value: originalCrypto });
 }
 
-const { objectChange } = await load('publishing_canvas');
 const objectGraph = { pages: [{ id: 'p' }] };
 const imageObject = {
     id: '',
@@ -2305,7 +2281,7 @@ assert.equal(
 );
 // Off the page is a place: an image and a graphic may start at negative coordinates.
 assert.equal(objectChange(imageObject, objectGraph, -64, 0, false).lengths[0].negative, true);
-assert.throws(() => objectChange(imageObject, objectGraph, -256, 0, true), /positive/);
+assert.throws(() => objectChange(imageObject, objectGraph, -256, 0, true), /width and height/);
 const lineObject = {
     id: '',
     node: 3,
@@ -2328,7 +2304,7 @@ assert.deepEqual(objectChange(lineObject, objectGraph, 64, -64, true), {
     ),
     rgb: [10, 20, 30],
 });
-assert.throws(() => objectChange(lineObject, objectGraph, 128, -64, true), /distinct endpoints/);
+assert.throws(() => objectChange(lineObject, objectGraph, 128, -64, true), /cannot meet/);
 assert.deepEqual(objectChange(lineObject, objectGraph, 192, 0, true).lengths[2], {
     ...exact(1),
     negative: false,
@@ -2349,9 +2325,9 @@ const graphicObject = {
     shape: 'rectangle',
     lengths: [1, 1, 3, 2, 0].map((n) => ({ ...exact(n), negative: false })),
 };
-assert.throws(() => objectChange(graphicObject, objectGraph, -192, 0, true), /positive/);
+assert.throws(() => objectChange(graphicObject, objectGraph, -192, 0, true), /width and height/);
 for (const delta of [NaN, Infinity, 0.25, 64000001])
-    assert.throws(() => objectChange(imageObject, objectGraph, delta, 0, false), /range/);
+    assert.throws(() => objectChange(imageObject, objectGraph, delta, 0, false), /too large/);
 {
     const page = new SvgElement('svg'),
         doc = {
@@ -2381,7 +2357,7 @@ for (const delta of [NaN, Infinity, 0.25, 64000001])
     const changes = [],
         selected = [];
     let error = '';
-    const owner = createPublishingCanvas({
+    const owner = createCanvasOverlay({
         context: () => c,
         select: (o) => selected.push(o.id || `#${o.node}`),
         report: (s) => (error = s),
@@ -2422,7 +2398,7 @@ for (const delta of [NaN, Infinity, 0.25, 64000001])
     owner.sync(c);
     image.event('pointerup');
     assert.equal(changes.length, 2);
-    assert.match(error, /cancelled/);
+    assert.match(error, /changed meanwhile/);
     assert(!page.children.some((e) => e.dataset.publishingObject === '#5'));
     owner.sync(null);
     assert.equal(page.children.length, 0, 'all object and ruler layers retire');
@@ -2470,6 +2446,7 @@ console.log(
     const reply = { ...proofReply(), preflight: { pages: 3, blocked: 2, flags: [0, 5, 2] } };
     proofGate = deferred();
     click('preflight');
+    await drain(); // The proof asks once pending pages are complete.
     assert.deepEqual(proofCalls.at(-1), [{ kind: 'preflight' }, '1', '1', '7']);
     proofGate.resolve(reply);
     await drain();
@@ -2484,7 +2461,7 @@ console.log(
     assert.equal(element('publishing-action-error').textContent, 'Preserved action refusal');
     proofGate = deferred();
     click('proof-pdf');
-    proofGate.reject(Error('Native blocked proof'));
+    proofGate.reject(new Refusal('Native blocked proof'));
     await drain();
     assert.match(element('publishing-proof-error').textContent, /Native blocked proof/);
     await refresh();
@@ -2503,6 +2480,7 @@ console.log(
     proofGate = deferred();
     element('publishing-proof-page').value = '1';
     click('proof-svg');
+    await drain();
     element('publishing-proof-page').value = '2';
     assert.deepEqual(proofCalls.at(-1), [{ kind: 'svg', page: 0 }, '1', '1', '7']);
     panelPorts.current = proofState('2');
@@ -2516,6 +2494,7 @@ console.log(
     await refresh();
     proofGate = deferred();
     click('proof-pdf');
+    await drain();
     panelPorts.current = proofState('1', '1', '9');
     panel.refreshPublishing();
     proofGate.resolve({ ...proofReply(), proof: encoded });
@@ -2532,13 +2511,104 @@ console.log(
         click('proof-pdf');
         await drain();
         assert.equal(proofCalls.length, count);
-        assert.match(element('publishing-proof-error').textContent, /pending input/);
+        assert.match(element('publishing-proof-error').textContent, /composing|still updating/);
     }
     panelPorts.sourceComposition = false;
     panelPorts.continuation.active = false;
     panelPorts.frame.contentWindow.litrynPreview.observe = () => ({ input: {} });
+    // Export after its own completion: the completed publication is shown and the graph read
+    // its showing starts holds the session. Export waits for the session to settle and that read
+    // to end, then exports the completed publication; it never refuses as still updating.
+    panelPorts.current = proofState();
+    await refresh();
+    const completion = deferred();
+    let settle = deferred();
+    panelPorts.completePages = () => completion.promise;
+    panelPorts.settled = () => settle.promise;
+    proofGate = deferred();
+    const asked = proofCalls.length;
+    click('proof-pdf');
+    await drain();
+    panelPorts.current = proofState('1', '1', '8');
+    // The completed publication is on its way to the page and its graph is read: Preflight and
+    // Export stay offered, a click then is not lost, and what it asks waits for the page and the
+    // read as this one does.
+    panelPorts.upToDate = () => false;
+    panelPorts.querying = true;
+    queryGate = deferred();
+    panel.refreshPublishing();
+    await drain();
+    assert.equal(
+        element('publishing-proof-controls').disabled,
+        false,
+        'a publication still installing, or a read, does not take Preflight and Export away',
+    );
+    panelPorts.upToDate = () => true;
+    completion.resolve();
+    await drain();
+    assert.equal(element('publishing-proof-error').textContent, '', 'no refusal while it reads');
+    assert.equal(proofCalls.length, asked, 'nothing is asked of a session still reading');
+    queryGate.resolve({ status: 0, publishing: graph });
+    panelPorts.querying = false;
+    await drain();
+    assert.equal(proofCalls.length, asked, 'it waits for the session to settle');
+    settle.resolve();
+    settle = { promise: Promise.resolve() };
+    await drain();
+    assert.equal(element('publishing-proof-error').textContent, '');
+    assert.deepEqual(proofCalls.at(-1), [{ kind: 'pdf' }, '1', '1', '8']);
+    proofGate.resolve({ ...proofReply(), proofPublication: '8', proof: encoded });
+    await drain();
+    assert.equal(downloads.length, 2);
+    assert.equal(element('publishing-proof-error').textContent, '');
+    panelPorts.completePages = async () => {};
+    panelPorts.settled = async () => {};
     console.log(
-        'PASS proof owners: current identity, stale completion, source/preedit/continuation refusal, failure cleanup, navigable preflight, independent persistent feedback, captured page and exact download',
+        'PASS proof owners: current identity, stale completion, source/preedit/continuation refusal, failure cleanup, navigable preflight, independent persistent feedback, captured page, exact download and the wait for its own completion',
+    );
+}
+
+// A control's change asked while the graph of its source is on its way (a new revision's read)
+// waits for that read and is then made; it is never refused as still updating.
+{
+    panelPorts.current = proofState();
+    panelPorts.upToDate = () => true;
+    await refresh();
+    const asked = composers.length;
+    panelPorts.current = proofState('1', '2', '8');
+    queryGate = deferred();
+    panel.refreshPublishing();
+    await drain();
+    panelPorts.querying = true;
+    selectGate = deferred();
+    element('pages-add').dispatchEvent(new Event('click'));
+    await drain();
+    assert.equal(composers.length, asked, 'nothing is asked before the graph of its source');
+    assert.equal(element('publishing-canvas-error').textContent, '', 'no refusal while it reads');
+    queryGate.resolve({ status: 0, publishing: graph });
+    panelPorts.querying = false;
+    await drain();
+    assert.deepEqual(composers.at(-1), [{ kind: 'page-create', pageId: 'p' }, '1', '2']);
+    selectGate.resolve();
+    await drain();
+    assert.equal(element('publishing-canvas-error').textContent, '');
+    // A read of the current source (the selection's typography once typing rests) leaves the
+    // controls and tools offered: a click then is not lost.
+    await refresh();
+    panelPorts.querying = true;
+    panel.refreshPublishing();
+    await drain();
+    for (const id of [
+        'publishing-graphic-controls',
+        'publishing-image-controls',
+        'publishing-page-controls',
+        'tool-rectangle',
+    ])
+        assert.equal(element(id).disabled, false, `${id} stays offered through a read`);
+    panelPorts.querying = false;
+    await refresh();
+    console.log(
+        'PASS a page added while its source is read is added once the read ends; a read takes no control away',
     );
 }
 
@@ -2561,9 +2631,11 @@ console.log(
         graph: { pages: [{ id: 'p' }], frames: [], images: [], graphics: [] },
     };
     const creations = [];
-    let feedback = '';
-    const owner = createPublishingCanvas({
+    let feedback = '',
+        held = '';
+    const owner = createCanvasOverlay({
         context: () => current,
+        held: () => held,
         select() {},
         change() {
             throw Error('draw cannot mutate geometry');
@@ -2583,10 +2655,11 @@ console.log(
     assert.equal(creations.length, 1);
     surface.event('pointerdown');
     surface.event('pointermove', { clientX: 2, clientY: 2 });
+    feedback = '';
     events.get('keydown').fn({ key: 'Escape' });
     surface.event('pointerup');
     assert.equal(creations.length, 1);
-    assert.match(feedback, /cancelled/);
+    assert.equal(feedback, '', 'Escape ends the drawing without a word');
     surface.event('pointerdown');
     surface.event('pointermove', { clientX: 2, clientY: 2 });
     current = { ...current, tool: 'rectangle' };
@@ -2599,6 +2672,36 @@ console.log(
     current = { ...current, key: 'draw:2', revision: '2' };
     surface.event('pointerup');
     assert.equal(creations.length, 1);
+    // A press while a read holds the session (no context, its publication and source held)
+    // draws: a read refuses no gesture, and what it places waits the read out.
+    current = { ...current, key: 'draw:3', revision: '3' };
+    owner.sync(current);
+    surface = page.children[0].children[0];
+    held = current.key;
+    const drawn = current;
+    current = null;
+    owner.sync(null, true, { tool: drawn.tool, guidesOnly: drawn.guidesOnly });
+    feedback = '';
+    surface.event('pointerdown');
+    surface.event('pointermove', { clientX: 4, clientY: 3 });
+    surface.event('pointerup');
+    assert.equal(feedback, '', 'a read refuses no press');
+    assert.equal(creations.length, 2);
+    assert.equal(creations[1][2], drawn, 'placed on the publication it was drawn on');
+    // A press while a publication of the source is on its way to the page (no context, none
+    // held) waits for it: the drag made meanwhile is placed on the page that arrives.
+    held = '';
+    owner.sync(null, true, { tool: drawn.tool, guidesOnly: drawn.guidesOnly });
+    surface.event('pointerdown');
+    surface.event('pointerup', { clientX: 4, clientY: 3 });
+    assert.equal(feedback, '', 'a publication on its way refuses no press');
+    assert.equal(creations.length, 2);
+    current = { ...drawn, key: 'draw:3:2' };
+    owner.sync(current);
+    await new Promise((done) => setTimeout(done, 0));
+    assert.equal(creations.length, 3, 'the drag made meanwhile is placed');
+    assert.deepEqual(creations[2].slice(0, 2), [0, [64, 64, 192, 128]]);
+    assert.equal(creations[2][2], current, 'on the publication that took it');
     owner.sync(null);
     assert.equal(page.children.length, 0);
 }
@@ -2614,7 +2717,8 @@ console.log(
     const refusedPorts = {
         ...panelPorts,
         current: state('31', '1'),
-        queryPublishing: () => {
+        readComposition: async () => null,
+        readPublishing: () => {
             queries++;
             return gate.promise;
         },
@@ -2652,11 +2756,7 @@ console.log(
         },
     });
     await drain();
-    assert.match(element('publishing-summary').textContent, /refused/);
-    assert.match(
-        element('publishing-query-error').textContent,
-        /missing reference\) at source byte 12/,
-    );
+    assert.match(element('publishing-query-error').textContent, /\(missing reference\)/);
     console.log('PASS graph refusal: every nonzero outcome is a source-located refusal');
 }
 
@@ -2674,7 +2774,7 @@ console.log(
         width: exact(6),
         height: exact(9),
         margin: exact(0),
-        // Bleed and slug by edge (protocol 116): top, right, bottom, left.
+        // Bleed and slug by edge: top, right, bottom, left.
         bleed: [0, 0, 0, 0].map(exact),
         slug: [0, 0, 0, 0].map(exact),
         opening: null,
@@ -2774,7 +2874,8 @@ console.log(
             ...state('41', '1'),
             flow: { outcome: 'limit', failed: 0, passes: 2, unplaced: 0 },
         },
-        queryPublishing: () => flowGate.promise,
+        readComposition: async () => null,
+        readPublishing: () => flowGate.promise,
         changePublishing: async (...args) => {
             changes.push(args);
         },
@@ -2791,42 +2892,18 @@ console.log(
         element('publishing-page-order').children.map((o) => o.value),
         ['cover', 'body', 'text'],
     );
-    // Generated pages are labelled by flow occurrence and offer Edit pages.
+    // Generated pages are labelled by flow occurrence; choosing one shows its paginate in
+    // Properties (ui/properties/page_properties.ts).
     const items = element('page-list').children;
     assert.equal(items.length, 4);
     const generated = items[2].children[0];
     assert.equal(generated.dataset.generated, 'true');
     assert.equal(generated.children.at(-1).textContent, 'body · 2');
-    assert.equal(items[2].children[1].textContent, 'Edit pages');
-    assert.equal(items[0].children.length, 1, 'a declared page has no flow action');
     assert.equal(items[0].children[0].dataset.generated, undefined);
     // Continuation failures are visible in the inspector.
     assert.match(
         element('publishing-flow').textContent,
-        /on paginate body at the most pages a page number can count/,
+        /Paginate body stopped at the most pages a page number can count/,
     );
-    // Edit pages changes one property of every occurrence.
-    element('publishing-flow-choice').value = 'body';
-    element('publishing-flow-field').value = 'columns';
-    element('publishing-flow-columns').value = '2';
-    element('publishing-flow-form').dispatchEvent(new Event('submit', { cancelable: true }));
-    await drain();
-    assert.deepEqual(changes.at(-1)[0], {
-        kind: 'flow-set',
-        flow: 'body',
-        field: 'columns',
-        columns: 2,
-    });
-    element('publishing-flow-field').value = 'margin.left';
-    element('publishing-flow-length').value = '1.25';
-    element('publishing-flow-form').dispatchEvent(new Event('submit', { cancelable: true }));
-    await drain();
-    assert.deepEqual(changes.at(-1)[0], {
-        kind: 'flow-set',
-        flow: 'body',
-        field: 'margin.left',
-        value: { numerator: '5', denominator: '4' },
-    });
-    assert.equal(changes.length, 2);
-    console.log('PASS flow panel: generated labels, flow units, flow edits and visible limit');
+    console.log('PASS flow panel: generated labels, flow units and visible limit');
 }

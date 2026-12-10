@@ -5,9 +5,9 @@
 // is written `\|`, Backspace and Delete delete in the cell, Backspace at its start is refused with
 // a message naming the cell's edge and the `|` selected in Source, and Undo restores each step;
 // Bold over a word of a cell writes \strong{…} inside it, Enter there writes \newline{}, and a
-// cell's whole text deleted writes it \cell{}, whose caret takes the next letter. Edit → Insert table… on an empty Source line writes
+// cell's whole text deleted writes it \cell{}, whose caret takes the next letter. Insert → Table… on an empty Source line writes
 // a table of the given columns and rows, whose cells are then typed into in the page. The Outline
-// lists each table by its number and caption. Table 6 breaks between its rows across columns and
+// lists each table by its number and caption. Table 7 breaks between its rows across columns and
 // onto the last page: there its header row is painted again above the first body row (paint the
 // packet has no text for), and a click on it takes no caret. Keys typed rapidly after an edit,
 // in a document whose list of tables reads page numbers, land once each and in order. Outline →
@@ -19,7 +19,8 @@
 // the empty line Enter opens at an upright cell's end) takes that break back, a turned cell
 // spanning two rows takes a turned caret and typing too, and Delete before the picture in its
 // line removes it, Strike over a turned heading writes
-// \strike{} there and its line is painted turned with it, and Edit → Turn table cell… with
+// \strike{} there and its line is painted turned with it, a letter typed in the second of Table
+// 6's lanes in a cell is written there, and Edit → Turn table cell… with
 // the Source caret in one writes its rotation, undone in one step. Every step checks the exact
 // source bytes.
 // argv: worker, browser, route (native or wasm).
@@ -28,8 +29,9 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
+import { clickExample, withEditorBrowser, openSourcePane } from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -41,7 +43,7 @@ const app =
               inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
               ),
           });
 const tables = await fs.readFile('examples/tables.litryn', 'utf8');
@@ -57,12 +59,12 @@ try {
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
         const preview = (expression) =>
             b.evaluate(
-                `document.querySelector('#native-frame').contentWindow.litrynPreview${expression}`,
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview${expression}`,
             );
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector('#diagnostics').textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
                 ),
             );
         const until = async (expected) => {
@@ -91,7 +93,7 @@ try {
         // edges in page units. Geometry chooses where to click; it grants nothing.
         const layout = () =>
             b.evaluate(
-                `(async()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow,d=await ${snapshotExpression('w')},packet=w.litrynFlatPacket(d.native),v=new DataView(packet.buffer,packet.byteOffset,packet.byteLength),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,cells=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;const r=f.getBoundingClientRect(),point=(page,x,y)=>{const s=w.document.querySelectorAll('svg.page')[page],p=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+p.x,y:r.y+p.y};},c=[];for(let i=0;i<n(120);i++){const p=cells+i*96;if(n(p+80)&1026)continue;const page=n(p+8),left=q(p+48),right=q(p+64),top=q(p+56),bottom=q(p+72);c.push({target:n(p),page,line:n(p+16),start:n(p+32),left,right,top,bottom,at:point(page,left+(right-left)*0.1,(top+bottom)/2)});}return c;})()`,
+                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},packet=w.litrynFlatPacket(d.native),v=new DataView(packet.buffer,packet.byteOffset,packet.byteLength),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,cells=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;const r=f.getBoundingClientRect(),point=(page,x,y)=>{const s=w.document.querySelectorAll('svg.page')[page],p=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+p.x,y:r.y+p.y};},c=[];for(let i=0;i<n(120);i++){const p=cells+i*96;if(n(p+80)&1026)continue;const page=n(p+8),left=q(p+48),right=q(p+64),top=q(p+56),bottom=q(p+72);c.push({target:n(p),page,line:n(p+16),start:n(p+32),left,right,top,bottom,at:point(page,left+(right-left)*0.1,(top+bottom)/2)});}return c;})()`,
             );
         // (Upright cells only: a turned cell (flag 1024) keeps its unturned geometry, which stands
         // nowhere on the page.)
@@ -104,9 +106,10 @@ try {
                     .reduce((a, c) => (c.start < a.start ? c : a)),
             );
         };
-        // Edit targets (one per Text) whose first glyphs share a top stand side by side. Table 1's
-        // header row and next two rows are the only lines with three: those rows' cells, left to
-        // right, each row below the one before.
+        // Edit targets (one per Text) whose first glyphs share a top, each on a line of its own,
+        // stand side by side (a field in prose, a \ref's label, is a target of its own on its
+        // text's line). Table 1's header row and next two rows are the only lines with three:
+        // those rows' cells, left to right, each row below the one before.
         const rows = async () => {
             const firsts = await paragraphs();
             const byTop = new Map();
@@ -117,7 +120,12 @@ try {
             // Table 1 is on the first page; the page in columns after it holds Table 3.
             const first = Math.min(...firsts.map((c) => c.page));
             const triples = [...byTop.values()]
-                .filter((g) => g.length === 3 && g[0].page === first)
+                .filter(
+                    (g) =>
+                        g.length === 3 &&
+                        g[0].page === first &&
+                        new Set(g.map((c) => c.line)).size === 3,
+                )
                 .sort((x, y) => x[0].page - y[0].page || x[0].top - y[0].top);
             assert.equal(triples.length, 3, JSON.stringify(firsts));
             triples.forEach((g, row) => {
@@ -135,7 +143,7 @@ try {
         // moves it: a click in Source, Ctrl+End to the empty last line, up past the closing brace
         // and End.
         const sourceCaretAtLastLine = async (offset) => {
-            await click('[data-mode=source]');
+            await openSourcePane(b);
             await b.clickAt(visibleSourceLine);
             await b.key('End', ['Control']);
             await b.key('ArrowUp');
@@ -160,7 +168,7 @@ try {
         await b.wait(async () => {
             try {
                 return await b.evaluate(
-                    `document.readyState==='complete'&&!!document.querySelector('[data-command=new]')&&!!document.querySelector('#native-frame')?.contentWindow?.litrynPreview`,
+                    `document.readyState==='complete'&&!!document.querySelector(${jsHook('file.new')})&&!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview`,
                 );
             } catch {
                 return false;
@@ -168,21 +176,26 @@ try {
         });
         await b.evaluate('window.confirm=()=>true');
         await b.evaluate('window.prompt=()=>"2 x 3"');
-        await b.wait(() => b.evaluate(`!!document.querySelector('#diagnostics')?.textContent`));
+        await b.wait(() =>
+            b.evaluate(`!!document.querySelector(${jsHook('problems.diagnostics')})?.textContent`),
+        );
         await ready();
 
         stage = 'the Tables example opens with each row side by side';
-        await click('details.app-menu:first-of-type summary');
-        await click('[data-command=examples]');
-        await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
+        await click(hook('menu.file'));
+        await click(hook('file.examples'));
+        await b.wait(() => b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`));
         await clickExample(b, 'Tables');
         await until(tables);
         const table = await rows();
 
         stage = 'the Outline lists each table by its number and caption';
+        // Tables is a closed group under the headings: opened, its rows follow it a level down.
+        await click(hook('left.outline'));
+        await click(`${hook('outline.entry')}[data-test-key="tables"] .kit-tree__disclosure`);
         const listed = () =>
             b.evaluate(
-                `[...document.querySelectorAll('#outline-list li[data-kind=table] button:not(.outline-ref)')].map((e)=>e.textContent).join('|')`,
+                `(()=>{const rows=[...document.querySelectorAll(${jsHook('outline.entry')})],at=rows.findIndex((r)=>r.dataset.testKey==='tables'),out=[];for(const r of rows.slice(at+1)){if(r.getAttribute('aria-level')!=='2')break;out.push(r.querySelector('.kit-tree__label').textContent);}return out.join('|');})()`,
             );
         try {
             await b.wait(
@@ -190,8 +203,8 @@ try {
                     (await listed()) ===
                     'Table 1 Readings at the outer wall.|Table 2 Boats at the quay.|' +
                         'Table 3 The night watches.|Table 4 The crews by boat.|' +
-                        'Table 5 Gauges along the wall.|' +
-                        "Table 6 The day's log at the outer wall.",
+                        "Table 5 Gauges along the wall.|Table 6 The keepers' duties.|" +
+                        "Table 7 The day's log at the outer wall.",
             );
         } catch (error) {
             throw Error(`${error.message}: listed ${JSON.stringify(await listed())}`);
@@ -230,7 +243,7 @@ try {
         assert.equal(await source(), deleted);
         await b.wait(() =>
             b.evaluate(
-                `/table cell's edge/.test(document.querySelector('#notice')?.textContent ?? '')`,
+                `/table cell's edge/.test(document.querySelector(${jsHook('status.notice')})?.textContent ?? '')`,
             ),
         );
         // Source selects the bytes between "2.4 m" and "igh": the cells' `|`.
@@ -239,10 +252,40 @@ try {
         );
         assert.match(between, /^ ?\| ?$/);
 
+        // The X and the | typed after it are one typing run's one step (EDITOR_APP "Typing and
+        // Undo": punctuation after a letter joins the word's step), and the Backspaces and the
+        // Delete after them, each adjoining the last, are one deletion step.
         stage = 'Undo restores each step';
-        for (const expected of [tables, typed, piped, typed, tables]) {
-            await click('[data-command=undo]');
+        for (const expected of [piped, tables]) {
+            await click(hook('edit.undo'));
             await until(expected);
+        }
+
+        // A cell holds block content (LANGUAGE "Where blocks stand"): the Heron's notice is a
+        // block whose paragraph box is painted inside its cell, and its text is typed into there.
+        stage = 'a boxed block in a cell is painted in the cell and typed into in place';
+        {
+            const box = await b.evaluate(
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),r=f.getBoundingClientRect(),e=[...f.contentWindow.document.querySelectorAll('svg.page [fill="#fad6a0"]')][0];if(!e)return null;const q=e.getBoundingClientRect();return{x:r.x+q.x+q.width*0.15,y:r.y+q.y+q.height/2,width:q.width}})()`,
+            );
+            assert(box && box.width > 0, `the notice's box is painted: ${JSON.stringify(box)}`);
+            await typeAt(box, 'x');
+            await b.wait(async () => (await source()) !== tables);
+            await ready();
+            const after = await source();
+            const open = tables.indexOf('\\block(notice){') + '\\block(notice){'.length;
+            const close = tables.indexOf('}', open);
+            let at = 0;
+            while (at < tables.length && tables[at] === after[at]) ++at;
+            assert(
+                after.length === tables.length + 1 &&
+                    after[at] === 'x' &&
+                    at >= open &&
+                    at <= close,
+                `x typed at ${at} (notice ${open}..${close})`,
+            );
+            await click(hook('edit.undo'));
+            await until(tables);
         }
 
         // Table 1 stands on its own lines: Bold over a word of a cell writes its wrapper there.
@@ -255,12 +298,12 @@ try {
         await b.drag(glyphs[0].at, glyphs[4].at);
         await b.wait(() =>
             b.evaluate(
-                `(()=>{const e=document.querySelector('[data-command=bold]');return !e.disabled&&e.getAttribute('aria-pressed')==='false'})()`,
+                `(()=>{const e=document.querySelector(${jsHook('format.strong')});return !e.disabled&&e.getAttribute('aria-pressed')==='false'})()`,
             ),
         );
-        await b.clickElement('[data-command=bold]');
+        await b.clickElement(hook('format.strong'));
         await until(tables.replace(cell, cell.replace('| High', '| \\strong{High}')));
-        await click('[data-command=undo]');
+        await click(hook('edit.undo'));
         await until(tables);
 
         stage = 'Enter in a cell writes a line break';
@@ -276,7 +319,7 @@ try {
         await until(
             tables.replace(cell, cell.replace('High water', 'High\\newline{}\\space{}water')),
         );
-        await click('[data-command=undo]');
+        await click(hook('edit.undo'));
         await until(tables);
 
         stage = "a cell's whole text deleted writes \\cell{}, typed into again";
@@ -291,7 +334,7 @@ try {
         await b.type('7');
         await until(tables.replace(cell, cell.replace('{06:12 |', '{\\cell{7} |')));
         for (const expected of [emptied, tables]) {
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await until(expected);
         }
 
@@ -309,7 +352,7 @@ try {
         await b.key('Backspace');
         await until(tables);
         for (const expected of [endOpened, tables]) {
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await until(expected);
         }
 
@@ -321,20 +364,20 @@ try {
         for (const key of 'RSTU') await b.type(key);
         await until(tables.replace(cell, cell.replace('| High', '| QRSTUHigh')));
         for (let k = 0; k < 8 && (await source()) !== tables; ++k) {
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await ready();
         }
         await until(tables);
 
-        stage = 'Edit → Insert table… writes a table on an empty Source line';
+        stage = 'Insert → Table… writes a table on an empty Source line';
         const end = 'The log closes at nightfall, when the watch takes over.';
         await sourceCaretAtLastLine(tables.indexOf(end) + end.length);
         await b.key('Enter');
         await b.key('Enter');
         const opened = tables.replace(end, `${end}\n\n`);
         await until(opened);
-        await click('details.app-menu:nth-of-type(2)>summary');
-        await click('[data-menu-command=table]');
+        await click(hook('menu.edit'));
+        await click(hook('menu.table'));
         const inserted = tables.replace(
             end,
             `${end}\n\n\\table(header-rows: 1){\n  \\row{Heading | Heading}\n  \\row{Text | Text}\n  \\row{Text | Text}\n}`,
@@ -342,7 +385,7 @@ try {
         await until(inserted);
 
         stage = 'the inserted table is typed into in the page';
-        await click('[data-mode=split]');
+        await openSourcePane(b);
         await ready();
         // The inserted table ends the two-column page, the last: its first cell is scrolled to the
         // middle of the view to be clicked, wherever its page puts it.
@@ -351,7 +394,7 @@ try {
             const y = firsts[firsts.length - 6].at.y;
             if (y > 100 && y < 800) break;
             await b.evaluate(
-                `(()=>{const f=document.querySelector('#native-frame'),d=f.contentWindow.document,up=(s)=>{while(s&&s.scrollHeight<=s.clientHeight+1)s=s.parentElement;return s;};const s=up(d.querySelector('svg.page').parentElement)??(d.scrollingElement.scrollHeight>d.scrollingElement.clientHeight+1?d.scrollingElement:null)??up(f.parentElement)??document.scrollingElement;s.scrollBy(0,${Math.round(y - 450)});})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentWindow.document,up=(s)=>{while(s&&s.scrollHeight<=s.clientHeight+1)s=s.parentElement;return s;};const s=up(d.querySelector('svg.page').parentElement)??(d.scrollingElement.scrollHeight>d.scrollingElement.clientHeight+1?d.scrollingElement:null)??up(f.parentElement)??document.scrollingElement;s.scrollBy(0,${Math.round(y - 450)});})()`,
             );
             await new Promise((resolve) => setTimeout(resolve, 100));
             firsts = await paragraphs();
@@ -374,13 +417,13 @@ try {
                 const y = firstOnLast().at.y;
                 if (y > 200 && y < 700) break;
                 await b.evaluate(
-                    `(()=>{const f=document.querySelector('#native-frame'),d=f.contentWindow.document,up=(s)=>{while(s&&s.scrollHeight<=s.clientHeight+1)s=s.parentElement;return s;};const s=up(d.querySelector('svg.page').parentElement)??(d.scrollingElement.scrollHeight>d.scrollingElement.clientHeight+1?d.scrollingElement:null)??up(f.parentElement)??document.scrollingElement;s.scrollBy(0,${Math.round(y - 450)});})()`,
+                    `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentWindow.document,up=(s)=>{while(s&&s.scrollHeight<=s.clientHeight+1)s=s.parentElement;return s;};const s=up(d.querySelector('svg.page').parentElement)??(d.scrollingElement.scrollHeight>d.scrollingElement.clientHeight+1?d.scrollingElement:null)??up(f.parentElement)??document.scrollingElement;s.scrollBy(0,${Math.round(y - 450)});})()`,
                 );
                 await new Promise((resolve) => setTimeout(resolve, 100));
                 cells = await layout();
             }
             const pages = await b.evaluate(
-                `document.querySelector('#native-frame').contentWindow.document.querySelectorAll('svg.page').length`,
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.document.querySelectorAll('svg.page').length`,
             );
             assert.equal(last, pages - 1, 'the log reaches the last page');
             const here = cells.filter((c) => c.page === last);
@@ -391,10 +434,10 @@ try {
             // Ink above the column's first editable line, a tenth of an inch over its glyphs'
             // top (page units): the header row painted there.
             const over = await b.evaluate(
-                `(()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow,r=f.getBoundingClientRect(),s=w.document.querySelectorAll('svg.page')[${last}],p=new w.DOMPoint(${top.left},${top.top - 0.1}).matrixTransform(s.getScreenCTM());return r.y+p.y;})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,r=f.getBoundingClientRect(),s=w.document.querySelectorAll('svg.page')[${last}],p=new w.DOMPoint(${top.left},${top.top - 0.1}).matrixTransform(s.getScreenCTM());return r.y+p.y;})()`,
             );
             const painted = await b.evaluate(
-                `(()=>{const f=document.querySelector('#native-frame'),r=f.getBoundingClientRect(),s=f.contentWindow.document.querySelectorAll('svg.page')[${last}];return [...s.querySelectorAll('foreignObject[data-glyphs]')].map((e)=>{const q=e.getBoundingClientRect();return {top:r.y+q.top,bottom:r.y+q.bottom};});})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),r=f.getBoundingClientRect(),s=f.contentWindow.document.querySelectorAll('svg.page')[${last}];return [...s.querySelectorAll('foreignObject[data-glyphs]')].map((e)=>{const q=e.getBoundingClientRect();return {top:r.y+q.top,bottom:r.y+q.bottom};});})()`,
             );
             assert(
                 painted.some((p) => p.top < over),
@@ -404,7 +447,7 @@ try {
             // takes no caret (and so nothing typed can edit it).
             const before = await source();
             const band = await b.evaluate(
-                `(()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow,r=f.getBoundingClientRect(),s=w.document.querySelectorAll('svg.page')[${last}],p=new w.DOMPoint(${top.left + 0.02},${top.top - 0.1}).matrixTransform(s.getScreenCTM());return{x:r.x+p.x,y:r.y+p.y};})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,r=f.getBoundingClientRect(),s=w.document.querySelectorAll('svg.page')[${last}],p=new w.DOMPoint(${top.left + 0.02},${top.top - 0.1}).matrixTransform(s.getScreenCTM());return{x:r.x+p.x,y:r.y+p.y};})()`,
             );
             assert(band.y > 0 && band.y < 900 && band.x > 0 && band.x < 1280, JSON.stringify(band));
             await b.click(band.x, band.y);
@@ -426,7 +469,7 @@ try {
                 after.length === before.length + 1 && after[at] === 'Z' && at > log && at < footer,
                 `Z typed at ${at} (log ${log}..${footer})`,
             );
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await until(before);
 
             stage = 'Outline → List of tables writes a list of the tables on an empty Source line';
@@ -435,18 +478,18 @@ try {
             await b.key('Enter');
             await b.key('Enter');
             await until(`${before.slice(0, closing)}\n\n${before.slice(closing)}`);
-            await click('[data-command=table-contents]');
+            await click(hook('menu.table-contents'));
             const listed = `${before.slice(0, closing)}\n\n\\contents(\\table, page-numbers: true)${before.slice(closing)}`;
             await until(listed);
             for (let k = 0; k < 4 && (await source()) !== before; ++k) {
-                await click('[data-command=undo]');
+                await click(hook('edit.undo'));
                 await ready();
             }
             await until(before);
 
             stage = 'a turned heading takes a turned caret';
             {
-                await click('[data-mode=split]');
+                await openSourcePane(b);
                 await ready();
                 // Table 5 stands on its own page: its first row of four upright cells is the
                 // First row, under the header row whose gauge names are turned.
@@ -471,13 +514,13 @@ try {
                 const pier = async () => {
                     const row = await firstRow();
                     return b.evaluate(
-                        `(()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow,p=w.litrynPreview,g=w.litrynPreviewInstallation.glyphs(p.publication).filter(g=>g.page===${page}&&g.matrix[0]===0&&g.matrix[1]<0&&Math.abs(g.matrix[4]-${row[1].left})<0.25&&g.matrix[5]<${row[1].top});g.sort((a,b)=>b.matrix[5]-a.matrix[5]);const m=g[0].matrix,n=Math.hypot(m[0],m[1]),tx=m[0]/n,ty=m[1]/n,x=m[4]+0.02*tx+0.06*ty,y=m[5]+0.02*ty-0.06*tx,r=f.getBoundingClientRect(),s=w.document.querySelectorAll('svg.page')[${page}],q=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+q.x,y:r.y+q.y};})()`,
+                        `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,p=w.litrynPreview,g=w.litrynPreviewInstallation.glyphs(p.publication).filter(g=>g.page===${page}&&g.matrix[0]===0&&g.matrix[1]<0&&Math.abs(g.matrix[4]-${row[1].left})<0.25&&g.matrix[5]<${row[1].top});g.sort((a,b)=>b.matrix[5]-a.matrix[5]);const m=g[0].matrix,n=Math.hypot(m[0],m[1]),tx=m[0]/n,ty=m[1]/n,x=m[4]+0.02*tx+0.06*ty,y=m[5]+0.02*ty-0.06*tx,r=f.getBoundingClientRect(),s=w.document.querySelectorAll('svg.page')[${page}],q=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+q.x,y:r.y+q.y};})()`,
                     );
                 };
                 let at = await pier();
                 for (let tries = 0; tries < 20 && (at.y < 200 || at.y > 700); ++tries) {
                     await b.evaluate(
-                        `(()=>{const f=document.querySelector('#native-frame'),d=f.contentWindow.document,up=(s)=>{while(s&&s.scrollHeight<=s.clientHeight+1)s=s.parentElement;return s;};const s=up(d.querySelector('svg.page').parentElement)??(d.scrollingElement.scrollHeight>d.scrollingElement.clientHeight+1?d.scrollingElement:null)??up(f.parentElement)??document.scrollingElement;s.scrollBy(0,${Math.round(at.y - 450)});})()`,
+                        `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentWindow.document,up=(s)=>{while(s&&s.scrollHeight<=s.clientHeight+1)s=s.parentElement;return s;};const s=up(d.querySelector('svg.page').parentElement)??(d.scrollingElement.scrollHeight>d.scrollingElement.clientHeight+1?d.scrollingElement:null)??up(f.parentElement)??document.scrollingElement;s.scrollBy(0,${Math.round(at.y - 450)});})()`,
                     );
                     await new Promise((resolve) => setTimeout(resolve, 100));
                     at = await pier();
@@ -485,14 +528,14 @@ try {
                 assert(at.y > 0 && at.y < 900 && at.x > 0 && at.x < 1280, JSON.stringify(at));
                 // Its glyphs are painted there, turned (the page's glyph runs).
                 const inked = await b.evaluate(
-                    `(()=>{const f=document.querySelector('#native-frame'),r=f.getBoundingClientRect(),s=f.contentWindow.document.querySelectorAll('svg.page')[${page}];return [...s.querySelectorAll('foreignObject[data-glyphs]')].some((e)=>{const q=e.getBoundingClientRect();return r.x+q.left<=${at.x}&&${at.x}<=r.x+q.right&&r.y+q.top<=${at.y}&&${at.y}<=r.y+q.bottom;});})()`,
+                    `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),r=f.getBoundingClientRect(),s=f.contentWindow.document.querySelectorAll('svg.page')[${page}];return [...s.querySelectorAll('foreignObject[data-glyphs]')].some((e)=>{const q=e.getBoundingClientRect();return r.x+q.left<=${at.x}&&${at.x}<=r.x+q.right&&r.y+q.top<=${at.y}&&${at.y}<=r.y+q.bottom;});})()`,
                 );
                 assert(inked, `ink at the turned heading: ${JSON.stringify(at)}`);
                 await b.click(at.x, at.y);
                 // A quarter turn: the caret lies across the page, as its text runs up it.
                 const across = () =>
                     b.evaluate(
-                        `(()=>{const l=document.querySelector('#native-frame').contentDocument.querySelector('[data-native-edit=caret]');if(!l)return null;const v=['x1','y1','x2','y2'].map(k=>Number(l.getAttribute(k)));return Math.abs(v[2]-v[0])>4*Math.abs(v[3]-v[1])?v:null})()`,
+                        `(()=>{const l=document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-native-edit=caret]');if(!l)return null;const v=['x1','y1','x2','y2'].map(k=>Number(l.getAttribute(k)));return Math.abs(v[2]-v[0])>4*Math.abs(v[3]-v[1])?v:null})()`,
                     );
                 try {
                     await b.wait(async () => !!(await across()));
@@ -513,7 +556,7 @@ try {
                     'typed into the turned heading',
                 );
                 await until(typed);
-                await click('[data-command=undo]');
+                await click(hook('edit.undo'));
                 await until(before);
                 // Enter there writes a line break, \newline{}, as in an upright cell; the header
                 // row, which has no min-height, stays as deep as its longest turned line.
@@ -528,7 +571,7 @@ try {
                 await b.key('Enter');
                 const broken = before.replace('{North pier}', '{\\newline{}North pier}');
                 await until(broken);
-                await click('[data-command=undo]');
+                await click(hook('edit.undo'));
                 await until(before);
                 // At the text's end (End), Enter opens an empty turned line that holds the caret,
                 // turned as the line before it: a key typed at once lands there.
@@ -541,9 +584,9 @@ try {
                 await b.type('Y');
                 await until(before.replace('{North pier}', '{North pier\\newline{}Y}'));
                 await b.wait(async () => !!(await across()));
-                await click('[data-command=undo]');
+                await click(hook('edit.undo'));
                 await until(before.replace('{North pier}', '{North pier\\newline{}}'));
-                await click('[data-command=undo]');
+                await click(hook('edit.undo'));
                 await until(before);
                 // Backspace on that empty turned line takes the break back.
                 stage = "Backspace on the empty line Enter opens at a turned heading's end";
@@ -558,7 +601,7 @@ try {
                 await b.key('Backspace');
                 await until(before);
                 for (const expected of [endBroken, before]) {
-                    await click('[data-command=undo]');
+                    await click(hook('edit.undo'));
                     await until(expected);
                 }
                 // The cell turned a quarter that spans the Middle and Morning rows takes a caret
@@ -567,7 +610,7 @@ try {
                 const repairs = async () => {
                     const row = await firstRow();
                     return b.evaluate(
-                        `(()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow,p=w.litrynPreview,g=w.litrynPreviewInstallation.glyphs(p.publication).filter(g=>g.page===${page}&&g.matrix[0]===0&&g.matrix[1]<0&&Math.abs(g.matrix[4]-${row[2].left})<0.25&&g.matrix[5]>${row[2].bottom});g.sort((a,b)=>b.matrix[5]-a.matrix[5]);const m=g[0].matrix,n=Math.hypot(m[0],m[1]),tx=m[0]/n,ty=m[1]/n,x=m[4]+0.02*tx+0.06*ty,y=m[5]+0.02*ty-0.06*tx,r=f.getBoundingClientRect(),s=w.document.querySelectorAll('svg.page')[${page}],q=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+q.x,y:r.y+q.y};})()`,
+                        `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,p=w.litrynPreview,g=w.litrynPreviewInstallation.glyphs(p.publication).filter(g=>g.page===${page}&&g.matrix[0]===0&&g.matrix[1]<0&&Math.abs(g.matrix[4]-${row[2].left})<0.25&&g.matrix[5]>${row[2].bottom});g.sort((a,b)=>b.matrix[5]-a.matrix[5]);const m=g[0].matrix,n=Math.hypot(m[0],m[1]),tx=m[0]/n,ty=m[1]/n,x=m[4]+0.02*tx+0.06*ty,y=m[5]+0.02*ty-0.06*tx,r=f.getBoundingClientRect(),s=w.document.querySelectorAll('svg.page')[${page}],q=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+q.x,y:r.y+q.y};})()`,
                     );
                 };
                 at = await repairs();
@@ -589,7 +632,7 @@ try {
                     'typed into the turned cell spanning rows',
                 );
                 await until(spanned);
-                await click('[data-command=undo]');
+                await click(hook('edit.undo'));
                 await until(before);
                 // The barrier pictured in that cell's line stands turned with it: from the line's
                 // start (Home) past "repairs " the caret stands before it, and Delete there removes
@@ -608,14 +651,14 @@ try {
                     `the turned picture removed: ${JSON.stringify(unpictured.slice(before.indexOf('{repairs') - 20, before.indexOf('{repairs') + 90))}`,
                 );
                 await until(unpictured);
-                await click('[data-command=undo]');
+                await click(hook('edit.undo'));
                 await until(before);
                 // Strike over a turned heading's whole line writes \strike{} in its cell, and its
                 // line is painted turned with it, running up the column (taller than wide).
                 stage = 'Strike over a turned heading writes \\strike{} and paints its line turned';
                 const upright = () =>
                     b.evaluate(
-                        `[...document.querySelector('#native-frame').contentDocument.querySelectorAll('svg.page')[${page}].querySelectorAll('path[data-rule]')].filter((e)=>{const r=e.getBBox();return r.height>3*r.width}).length`,
+                        `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('svg.page')[${page}].querySelectorAll('path[data-rule]')].filter((e)=>{const r=e.getBBox();return r.height>3*r.width}).length`,
                     );
                 const struckBefore = await upright();
                 at = await pier();
@@ -625,13 +668,51 @@ try {
                 await b.key('End', ['Shift']);
                 await b.wait(() =>
                     b.evaluate(
-                        `(()=>{const e=document.querySelector('[data-command=strike]');return !e.disabled&&e.getAttribute('aria-pressed')==='false'})()`,
+                        `(()=>{const e=document.querySelector(${jsHook('format.strike')});return !e.disabled&&e.getAttribute('aria-pressed')==='false'})()`,
                     ),
                 );
-                await b.clickElement('[data-command=strike]');
+                await b.clickElement(hook('format.strike'));
                 await until(before.replace('{North pier}', '{\\strike{North pier}}'));
                 await b.wait(async () => (await upright()) === struckBefore + 1);
-                await click('[data-command=undo]');
+                await click(hook('edit.undo'));
+                await until(before);
+                // Table 6's first duties are split in two lanes of their cell: its first line
+                // whose glyphs share their top with another of its lines stands in the second
+                // lane, and a letter typed at its start is written there.
+                stage = "a letter typed in a cell's second lane is written there";
+                const lane = async () => {
+                    const cells = (await layout()).filter((c) => c.page === page);
+                    for (const target of [...new Set(cells.map((c) => c.target))]) {
+                        const own = cells.filter((c) => c.target === target);
+                        const starts = [...new Set(own.map((c) => c.line))].map((line) =>
+                            own
+                                .filter((c) => c.line === line)
+                                .reduce((a, c) => (c.start < a.start ? c : a)),
+                        );
+                        const beside = starts.filter((c) =>
+                            starts.some((d) => d !== c && Math.abs(d.top - c.top) < 1e-6),
+                        );
+                        if (beside.length)
+                            return beside.reduce((a, c) => (c.left > a.left ? c : a));
+                    }
+                    return null;
+                };
+                let second = await lane();
+                assert(second, 'a line in a second lane');
+                for (
+                    let tries = 0;
+                    tries < 20 && (second.at.y < 200 || second.at.y > 700);
+                    ++tries
+                ) {
+                    await b.evaluate(
+                        `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),d=f.contentWindow.document,up=(s)=>{while(s&&s.scrollHeight<=s.clientHeight+1)s=s.parentElement;return s;};const s=up(d.querySelector('svg.page').parentElement)??(d.scrollingElement.scrollHeight>d.scrollingElement.clientHeight+1?d.scrollingElement:null)??up(f.parentElement)??document.scrollingElement;s.scrollBy(0,${Math.round(second.at.y - 450)});})()`,
+                    );
+                    await new Promise((resolve) => setTimeout(resolve, 100));
+                    second = await lane();
+                }
+                await typeAt(second.at, 'Q');
+                await until(before.replace('log, and rings', 'log, Qand rings'));
+                await click(hook('edit.undo'));
                 await until(before);
             }
 
@@ -639,7 +720,7 @@ try {
             {
                 const turned = '\\cell(rotation: 270deg){Inner basin}';
                 const line = before.slice(0, before.indexOf(turned)).split('\n').length;
-                await click('[data-mode=source]');
+                await openSourcePane(b);
                 await b.clickAt(visibleSourceLine);
                 await b.key('Home', ['Control']);
                 for (let k = 1; k < line; ++k) await b.key('ArrowDown');
@@ -652,10 +733,102 @@ try {
                     ),
                 );
                 await b.evaluate('window.prompt=()=>"0"');
-                await click('details.app-menu:nth-of-type(2)>summary');
-                await click('[data-menu-command=cell-rotation]');
+                await click(hook('menu.edit'));
+                await click(hook('menu.cell-rotation'));
                 await until(before.replace(turned, '\\cell{Inner basin}'));
-                await click('[data-command=undo]');
+                await click(hook('edit.undo'));
+                await until(before);
+            }
+
+            // A turned cell is not split (LANGUAGE "Problems and their stand-ins"): its duties
+            // are set in one lane, the page stays current and Problems lists the problem (3083).
+            stage = "a turned cell's lanes stand in as one, listed";
+            {
+                const cellAt = '\\row{Outer wall | \\cell';
+                const at = before.indexOf(cellAt + '{') + cellAt.length;
+                const line = before.slice(0, at).split('\n').length;
+                await b.clickAt(visibleSourceLine);
+                await b.key('Home', ['Control']);
+                for (let k = 1; k < line; ++k) await b.key('ArrowDown');
+                await b.key('End');
+                for (let k = before.indexOf('\n', at); k > at; --k) await b.key('ArrowLeft');
+                await b.wait(() =>
+                    b.evaluate(
+                        `(()=>{const s=document.querySelector('.cm-content').cmTile.root.view.state.selection.main;return s.empty&&s.head===${at}})()`,
+                    ),
+                );
+                await b.type('(rotation: 90deg)');
+                const turned = before.replace(cellAt + '{', cellAt + '(rotation: 90deg){');
+                await until(turned);
+                const count = `Number(/^(\\d+) problem/.exec(document.querySelector(${jsHook('problems.toggle')}).textContent)?.[1]??0)`;
+                await b.wait(() => b.evaluate(`${count}===1`));
+                for (let step = 0; step < 40 && (await source()) !== before; ++step) {
+                    const was = await source();
+                    await click(hook('edit.undo'));
+                    await b.wait(async () => (await source()) !== was);
+                }
+                await until(before);
+                await b.wait(() => b.evaluate(`${count}===0`));
+            }
+
+            stage = 'Type → Merge Table Cells merges the cells a Source selection runs across';
+            {
+                const row = '\\row{06:12 | 2.4 m | High water at the outer wall}';
+                const line = before.slice(0, before.indexOf(row)).split('\n').length;
+                await b.clickAt(visibleSourceLine);
+                await b.key('Home', ['Control']);
+                for (let k = 1; k < line; ++k) await b.key('ArrowDown');
+                await b.key('Home');
+                const start = before.indexOf(row) + '\\row{'.length;
+                while (
+                    !(await b.evaluate(
+                        `document.querySelector('.cm-content').cmTile.root.view.state.selection.main.head>=${start}`,
+                    ))
+                )
+                    await b.key('ArrowRight');
+                for (let k = 0; k < '06:12 | 2.4 m'.length; ++k)
+                    await b.key('ArrowRight', ['Shift']);
+                await b.wait(() =>
+                    b.evaluate(
+                        `(()=>{const s=document.querySelector('.cm-content').cmTile.root.view.state.selection.main;return s.from===${start}&&s.to===${start + 13}})()`,
+                    ),
+                );
+                await click(hook('menu.edit'));
+                await click(hook('menu.merge-cells'));
+                await until(
+                    before.replace(
+                        row,
+                        '\\row{\\cell(span: 2){06:12\n\n2.4 m} | High water at the outer wall}',
+                    ),
+                );
+                await click(hook('edit.undo'));
+                await until(before);
+            }
+
+            stage = 'Merge Table Cells merges the cells a page selection runs across';
+            {
+                const row = '\\row{06:12 | 2.4 m | High water at the outer wall}';
+                await b.evaluate(
+                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.document.querySelector('svg.page').scrollIntoView({block:'start'})`,
+                );
+                await new Promise((resolve) => setTimeout(resolve, 300));
+                const cells = await rows();
+                await b.click(cells[3].at.x, cells[3].at.y);
+                await b.wait(() =>
+                    preview(`?.selectionState()`).then(
+                        (s) => s?.nativeSelection?.collapsed === true,
+                    ),
+                );
+                for (let k = 0; k < 8; ++k) await b.key('ArrowRight', ['Shift']);
+                await click(hook('menu.edit'));
+                await click(hook('menu.merge-cells'));
+                await until(
+                    before.replace(
+                        row,
+                        '\\row{\\cell(span: 2){06:12\n\n2.4 m} | High water at the outer wall}',
+                    ),
+                );
+                await click(hook('edit.undo'));
                 await until(before);
             }
         }
@@ -671,8 +844,9 @@ try {
                 'Backspace there takes the break back, ' +
                 'a turned cell spanning rows takes one too, Delete before its picture removes it, ' +
                 'Strike there paints its line ' +
-                'turned, and Turn ' +
-                'table cell writes its rotation',
+                "turned, a letter typed in a cell's second lane is written there, Turn " +
+                "table cell writes its rotation, a turned cell's lanes stand in as one, listed, " +
+                'and Merge Table Cells joins two cells',
         );
     });
 } catch (error) {

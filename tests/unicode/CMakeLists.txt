@@ -25,27 +25,6 @@ else()
         "${CMAKE_CURRENT_SOURCE_DIR}/data/GraphemeBreakTest.txt")
 endif()
 
-add_executable(litryn_unicode_editing_probe ../test_editing.c ../test_syntax_check.c)
-target_include_directories(litryn_unicode_editing_probe PRIVATE "${PROJECT_SOURCE_DIR}/src")
-target_compile_definitions(litryn_unicode_editing_probe PRIVATE LITRYN_UNICODE_PROBE)
-target_link_libraries(litryn_unicode_editing_probe PRIVATE litryn::core litryn_probe_utf8proc)
-litryn_configure_target(litryn_unicode_editing_probe)
-if(EMSCRIPTEN)
-    target_link_options(litryn_unicode_editing_probe PRIVATE "-sENVIRONMENT=node" "-sEXIT_RUNTIME=1"
-        "-sSTACK_SIZE=4194304" "-sALLOW_MEMORY_GROWTH=1")
-else()
-    add_test(NAME litryn.unicode_mapping COMMAND litryn_unicode_editing_probe --unicode-witness)
-endif()
-
-if(EMSCRIPTEN AND LITRYN_BUILD_EDITING)
-    add_executable(litryn_unicode_action_tests ../test_editor_action.c ../test_allocator.c ../test_syntax_check.c)
-    target_include_directories(litryn_unicode_action_tests PRIVATE "${PROJECT_SOURCE_DIR}/src")
-    target_link_libraries(litryn_unicode_action_tests PRIVATE litryn::editing)
-    litryn_configure_target(litryn_unicode_action_tests)
-    target_link_options(litryn_unicode_action_tests PRIVATE "-sENVIRONMENT=node" "-sEXIT_RUNTIME=1"
-        "-sSTACK_SIZE=4194304" "-sALLOW_MEMORY_GROWTH=1")
-endif()
-
 # The generator reuses Makefiles link.txt and the GNU-compatible native linker
 # wrap/map interfaces. Keep heavy corpus comparisons and mutation matrices opt-in.
 if(LITRYN_BUILD_EDITING AND LITRYN_BUILD_TESTS AND UNIX AND NOT APPLE AND

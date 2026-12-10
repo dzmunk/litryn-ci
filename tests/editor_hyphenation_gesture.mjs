@@ -9,17 +9,20 @@ export async function installHyphenationTrace(browser) {
                           tag: e.tagName,
                           id: e.id,
                           command: e.dataset?.command,
-                          field: e.closest?.('form')?.dataset.setting,
+                          field: e.closest?.('[data-test^="typography."]')?.dataset.test,
                       }
                     : null;
             const rect = (e) => (e ? e.getBoundingClientRect().toJSON() : null);
-            trace.observe = (selector = '[data-setting="hyphenate"] select', point) => {
+            trace.observe = (
+                selector = '[data-test="typography.hyphenation"] .kit-dropdown__trigger',
+                point,
+            ) => {
                 const matches = [...document.querySelectorAll(selector)],
                     e = matches[0];
                 const r = e?.getBoundingClientRect();
                 const p = point || (r && { x: r.x + r.width / 2, y: r.y + r.height / 2 });
-                const panel = document.querySelector('#typography-panel');
-                const input = e?.closest('form')?.querySelector('input,select');
+                const panel = document.querySelector('[data-test="composition.form"]');
+                const input = e;
                 const ancestors = [];
                 for (let a = e?.parentElement; a && ancestors.length < 8; a = a.parentElement) {
                     const s = getComputedStyle(a);
@@ -51,7 +54,7 @@ export async function installHyphenationTrace(browser) {
                     rect: rect(e),
                     point: p,
                     viewport: { width: innerWidth, height: innerHeight, dpr: devicePixelRatio },
-                    panel: { hidden: panel.hidden, rect: rect(panel), scroll: panel.scrollTop },
+                    panel: { rect: rect(panel), scroll: panel?.closest('aside')?.scrollTop },
                     ancestors,
                     hit: label(hit),
                     hits: p ? document.elementsFromPoint(p.x, p.y).slice(0, 6).map(label) : [],
@@ -64,9 +67,10 @@ export async function installHyphenationTrace(browser) {
                     ),
                     source,
                     reader: preview?.identity,
+                    // Not a wait for the current page: what the page shows, recorded.
                     active: preview?.isActive(),
                     input: preview?.observe().input,
-                    errors: [...document.querySelectorAll('.setting-error')]
+                    errors: [...document.querySelectorAll('[data-test="typography.setting-error"]')]
                         .filter((e) => !e.hidden)
                         .map((e) => e.textContent),
                 };

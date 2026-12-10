@@ -142,6 +142,18 @@
       "upstream_file": "auxiliary/WordBreakTest.txt",
       "url": "https://www.unicode.org/Public/18.0.0/ucd/auxiliary/WordBreakTest.txt",
       "sha256": "3dd70c071781276067c680d87303f60434adce7b067bd063194af374edad86a5"
+    },
+    {
+      "path": "data/SentenceBreakProperty.txt",
+      "upstream_file": "auxiliary/SentenceBreakProperty.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/auxiliary/SentenceBreakProperty.txt",
+      "sha256": "0ac10c9d6dca3b33ac695ff0968f26356465a51626950c463b3dce8fa07e61cc"
+    },
+    {
+      "path": "data/SentenceBreakTest.txt",
+      "upstream_file": "auxiliary/SentenceBreakTest.txt",
+      "url": "https://www.unicode.org/Public/18.0.0/ucd/auxiliary/SentenceBreakTest.txt",
+      "sha256": "84ca7516e7bd1203ab7e8d888ae77f0a0af0a254d10e09a2847000588848885c"
     }
   ],
   "grapheme_corpus": {

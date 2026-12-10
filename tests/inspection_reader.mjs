@@ -1,5 +1,5 @@
 // A reader module as the tests drive it: each successful load makes the generation every later
-// query names, and retire retires that generation (NATIVE_INSPECTION, incremental reader). The
+// query names, and retire retires that generation (OUTPUT, changed-page loads). The
 // module's own exports, memory and allocator pass through, so a test still sees exactly what the
 // module answers for a generation, including refusals once it is retired.
 export function readerModule(module) {

@@ -1,0 +1,280 @@
+// The options of a named style the Edit Style dialog writes (LANGUAGE §6), by section: each
+// field's name (the option's, or the composition field's), its label, what it takes, and which
+// change writes it. Literal data only.
+import { MOST_COLUMNS } from './pages';
+
+/** What a field takes: an exact length, a whole number in a range, one of its choices, true or
+ * false as a checkbox, the option's spelling as text, a composition value, or a list of
+ * protrusion amounts. */
+type StyleFieldKind = 'length' | 'count' | 'choice' | 'check' | 'text' | 'composition' | 'amounts';
+/** Which change writes it: a character property, a paragraph field, a composition field, or a
+ * part of the paragraph box. */
+type StyleTarget = 'property' | 'paragraph' | 'composition' | 'box';
+
+export interface StyleField {
+    readonly name: string;
+    readonly label: string;
+    readonly section: string;
+    readonly kind: StyleFieldKind;
+    readonly target: StyleTarget;
+    readonly choices?: readonly { value: string; label: string }[];
+    /** A count's range. */
+    readonly min?: number;
+    readonly max?: number;
+    readonly placeholder?: string;
+}
+
+const OFF_ON = [
+    { value: 'false', label: 'Off' },
+    { value: 'true', label: 'On' },
+];
+/** A character property one of a closed set: the field lists it (`choices`) as a dropdown; a
+ * value written otherwise shows as written. */
+const pick = (field: StyleField, choices: readonly (readonly [string, string])[]): StyleField => ({
+    ...field,
+    kind: 'choice',
+    choices: choices.map(([value, label]) => ({ value, label })),
+});
+const WEIGHTS = [
+    ['100', '100 Thin'],
+    ['200', '200 Extra Light'],
+    ['300', '300 Light'],
+    ['400', '400 Regular'],
+    ['500', '500 Medium'],
+    ['600', '600 Semibold'],
+    ['700', '700 Bold'],
+    ['800', '800 Extra Bold'],
+    ['900', '900 Black'],
+] as const;
+const ON_OFF = [
+    ['false', 'Off'],
+    ['true', 'On'],
+] as const;
+const NUMBERED_OFF_ON = [
+    { value: '0', label: 'Off' },
+    { value: '1', label: 'On' },
+];
+const LINE = [
+    { value: 'false', label: 'Off' },
+    { value: 'true', label: 'On' },
+    { value: '(skip: false)', label: 'Through descenders' },
+];
+const ALIGNMENTS = [
+    'Start',
+    'Justify',
+    'Centre',
+    'End',
+    'Justify, last line centred',
+    'Justify all lines',
+].map((label, i) => ({ value: String(i), label }));
+
+const text = (
+    name: string,
+    label: string,
+    placeholder = '',
+    section = 'Character',
+): StyleField => ({
+    name,
+    label,
+    section,
+    kind: 'text',
+    target: 'property',
+    placeholder,
+});
+const paragraph = (
+    section: string,
+    name: string,
+    label: string,
+    kind: StyleFieldKind,
+    extra: Partial<StyleField> = {},
+): StyleField => ({ name, label, section, kind, target: 'paragraph', ...extra });
+const composition = (
+    section: string,
+    name: string,
+    label: string,
+    extra: Partial<StyleField> = {},
+): StyleField => ({ name, label, section, kind: 'composition', target: 'composition', ...extra });
+const box = (
+    name: string,
+    label: string,
+    kind: StyleFieldKind,
+    placeholder: string,
+): StyleField => ({
+    name,
+    label,
+    section: 'Paragraph rules and box',
+    kind,
+    target: 'box',
+    placeholder,
+});
+
+/** The sections in their order (the workspace design's Properties for text). */
+export const STYLE_SECTIONS = [
+    'Character',
+    'Underline and strike',
+    'Scale and slant',
+    'OpenType',
+    'Language',
+    'Paragraph',
+    'Keeps and breaks',
+    'Columns: span and split',
+    'Drop cap',
+    'First line',
+    'Hyphenation',
+    'Justification',
+    'Paragraph rules and box',
+    'Baseline grid',
+] as const;
+
+export const STYLE_FIELDS: readonly StyleField[] = [
+    text('font-family', 'Font family', 'Tinos, or several: Tinos, Noto Serif Thai'),
+    pick(text('font-weight', 'Weight', '400 Regular'), WEIGHTS),
+    {
+        ...text('italic', 'Italic'),
+        kind: 'choice',
+        choices: [...OFF_ON, { value: 'toggle', label: 'Toggle' }],
+    },
+    { ...text('font-size', 'Size'), kind: 'length', placeholder: '11pt' },
+    text('tracking', 'Tracking', '0.05em'),
+    text('baseline-shift', 'Baseline shift', '2pt'),
+    pick(text('caps', 'Capitals', 'Default'), [
+        ['default', 'Default'],
+        ['small', 'Small capitals'],
+        ['all-small', 'All small capitals'],
+        ['all', 'All capitals'],
+    ]),
+    text('color', 'Colour', '#1e3c5a or a colour name'),
+    pick(text('kerning', 'Kerning', 'Metrics'), [
+        ['metrics', 'Metrics'],
+        ['optical', 'Optical'],
+        ['none', 'None'],
+    ]),
+    {
+        ...text('underline', 'Underline', '', 'Underline and strike'),
+        kind: 'choice',
+        choices: LINE,
+    },
+    text('strike', 'Strike', 'true, false or a line', 'Underline and strike'),
+    { ...text('overline', 'Overline', '', 'Underline and strike'), kind: 'choice', choices: LINE },
+    text('text-stroke', 'Text stroke', 'none, a paint or a line', 'Underline and strike'),
+    text('overprint', 'Overprint', 'none, fill, stroke or both', 'Underline and strike'),
+    text('horizontal-scale', 'Horizontal scale', '90%', 'Scale and slant'),
+    text('vertical-scale', 'Vertical scale', '110%', 'Scale and slant'),
+    text('slant', 'Slant', '12deg', 'Scale and slant'),
+    text('font-width', 'Font width', '87.5%', 'Scale and slant'),
+    pick(text('ligatures', 'Ligatures', 'On', 'OpenType'), ON_OFF),
+    pick(text('discretionary-ligatures', 'Discretionary ligatures', 'Off', 'OpenType'), ON_OFF),
+    pick(text('fractions', 'Fractions', 'Off', 'OpenType'), ON_OFF),
+    pick(text('ordinals', 'Ordinals', 'Off', 'OpenType'), ON_OFF),
+    pick(text('swash', 'Swash', 'Off', 'OpenType'), ON_OFF),
+    pick(text('figures', 'Figures', 'Default', 'OpenType'), [
+        ['default', 'Default'],
+        ['lining', 'Lining'],
+        ['oldstyle', 'Oldstyle'],
+    ]),
+    pick(text('figure-spacing', 'Figure spacing', 'Default', 'OpenType'), [
+        ['default', 'Default'],
+        ['proportional', 'Proportional'],
+        ['tabular', 'Tabular'],
+    ]),
+    text('stylistic-sets', 'Stylistic sets', '[1, 3]', 'OpenType'),
+    text('features', 'OpenType features', '["zero", "-calt"]', 'OpenType'),
+    text('math-font', 'Maths font', 'Latin Modern Math', 'OpenType'),
+    text('language', 'Language', 'en', 'Language'),
+    composition('Paragraph', 'align', 'Alignment', { choices: ALIGNMENTS }),
+    composition('Paragraph', 'direction', 'Direction', {
+        choices: [
+            { value: '1', label: 'Left to right' },
+            { value: '2', label: 'Right to left' },
+        ],
+    }),
+    paragraph('Paragraph', 'start-indent', 'Start indent', 'length'),
+    paragraph('Paragraph', 'end-indent', 'End indent', 'length'),
+    paragraph('Paragraph', 'first-indent', 'First-line indent', 'length', {
+        placeholder: 'negative hangs',
+    }),
+    paragraph('Paragraph', 'leading', 'Leading', 'length', { placeholder: '14pt' }),
+    paragraph('Paragraph', 'space-before', 'Space before', 'length'),
+    paragraph('Paragraph', 'space-after', 'Space after', 'length'),
+    paragraph('Keeps and breaks', 'break-before', 'Break before', 'choice', {
+        choices: ['none', 'column', 'frame', 'page', 'left', 'right'].map((value) => ({
+            value,
+            label: value === 'none' ? 'None' : value[0]!.toUpperCase() + value.slice(1),
+        })),
+    }),
+    paragraph('Keeps and breaks', 'keep-with-next', 'Keep with next (lines)', 'count', { min: 0 }),
+    paragraph('Keeps and breaks', 'keep-together', 'Keep lines together', 'choice', {
+        choices: OFF_ON,
+    }),
+    paragraph('Keeps and breaks', 'orphans', 'Lines before a split', 'count', { min: 0, max: 8 }),
+    paragraph('Keeps and breaks', 'widows', 'Lines after a split', 'count', { min: 0, max: 8 }),
+    // A heading's or a block's (LANGUAGE §4): Properties shows it only on one.
+    paragraph('Keeps and breaks', 'indent-after', 'Indent the next paragraph', 'check'),
+    paragraph('Columns: span and split', 'span', 'Span', 'text', {
+        placeholder: 'all, or 2 or more columns',
+    }),
+    paragraph('Columns: span and split', 'split', 'Split (lanes)', 'count', {
+        min: 2,
+        max: MOST_COLUMNS,
+    }),
+    paragraph('Columns: span and split', 'split-gutter', 'Split gutter', 'length'),
+    paragraph('Drop cap', 'drop-cap', 'Drop cap lines', 'count', { min: 1, max: 10 }),
+    paragraph('First line', 'first-line-style', 'First line style', 'choice', { choices: [] }),
+    composition('Hyphenation', 'hyphenate', 'Hyphenation', { choices: NUMBERED_OFF_ON }),
+    paragraph('Hyphenation', 'hyphenate-min-word', 'Shortest word', 'count', { min: 1, max: 32 }),
+    paragraph('Hyphenation', 'hyphenate-before', 'Letters before', 'count', { min: 1, max: 16 }),
+    paragraph('Hyphenation', 'hyphenate-after', 'Letters after', 'count', { min: 1, max: 16 }),
+    paragraph('Hyphenation', 'hyphenate-limit', 'Hyphens in a row', 'count', {
+        min: 0,
+        max: 999999999,
+        placeholder: '0 for no limit',
+    }),
+    paragraph('Hyphenation', 'hyphenate-zone', 'Hyphenation zone', 'length'),
+    paragraph('Hyphenation', 'hyphenate-capitalized', 'Hyphenate capitalised words', 'choice', {
+        choices: OFF_ON,
+    }),
+    paragraph('Hyphenation', 'hyphenate-across', 'Hyphenate across', 'choice', {
+        choices: [
+            { value: 'true', label: 'Columns and pages' },
+            { value: 'spread', label: 'Columns, not a page turn' },
+            { value: 'false', label: 'Neither' },
+        ],
+    }),
+    composition('Hyphenation', 'scoring.auto-hyphen-penalty', 'Hyphen penalty'),
+    composition('Justification', 'word-spacing.min', 'Word spacing min (%)'),
+    composition('Justification', 'word-spacing.desired', 'Word spacing desired (%)'),
+    composition('Justification', 'word-spacing.max', 'Word spacing max (%)'),
+    composition('Justification', 'letter-spacing.min', 'Letter spacing min (%)'),
+    composition('Justification', 'letter-spacing.desired', 'Letter spacing desired (%)'),
+    composition('Justification', 'letter-spacing.max', 'Letter spacing max (%)'),
+    composition('Justification', 'glyph-scaling.min', 'Glyph scaling min (%)'),
+    composition('Justification', 'glyph-scaling.max', 'Glyph scaling max (%)'),
+    composition('Justification', 'protrusion', 'Optical margin alignment', {
+        choices: NUMBERED_OFF_ON,
+    }),
+    // A list of rows: each row's characters and their left and right hangs.
+    composition('Justification', 'protrusion-amounts', 'Protrusion amounts', { kind: 'amounts' }),
+    paragraph('Justification', 'balance-lines', 'Balance ragged lines', 'choice', {
+        choices: OFF_ON,
+    }),
+    composition('Justification', 'composer', 'Composer', {
+        choices: [
+            { value: '0', label: 'Paragraph' },
+            { value: '1', label: 'Line' },
+        ],
+    }),
+    composition('Justification', 'scoring.line-penalty', 'Line penalty'),
+    box('fill', 'Fill', 'text', 'none or a colour name'),
+    box('stroke', 'Stroke', 'text', 'none or a colour name'),
+    box('stroke-width', 'Stroke width', 'length', '1pt'),
+    box('rule-top', 'Rule above', 'text', 'none or a colour name'),
+    box('rule-top-width', 'Rule above width', 'length', '1pt'),
+    box('rule-bottom', 'Rule below', 'text', 'none or a colour name'),
+    box('rule-bottom-width', 'Rule below width', 'length', '1pt'),
+    box('corner', 'Corner', 'length', '4pt'),
+    box('inset', 'Inset', 'length', '6pt'),
+    box('box-width', 'Box width', 'text', 'column, text or a length'),
+    paragraph('Baseline grid', 'baseline-grid-align', 'Align to baseline grid', 'choice', {
+        choices: OFF_ON,
+    }),
+];

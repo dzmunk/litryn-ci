@@ -1,0 +1,111 @@
+// The Object and Page menus (docs/EDITOR_APP.md): each verb is a command whose state the menu
+// shows; Layers acts on the selected objects and Pages on the page the selection is about, as
+// their own buttons do, and say why when nothing changed.
+import { say } from '../messages/say';
+import type { ObjectAction, PageAction } from '../state/events';
+import type { EditorState, Outcome } from '../state/slices';
+import { refused } from './property_commands';
+import type { Availability, CommandContext, CommandSpec } from './registry';
+
+const objectSelected = (state: EditorState): Availability =>
+    state.selection.subject.kind === 'object' ? true : say('commands.select-object');
+const pageChosen = (state: EditorState): Availability =>
+    state.selection.page ? true : say('commands.needs-pages');
+
+/** Hands the verb to its owner and reports what it said. */
+function hand(
+    context: CommandContext,
+    owner: 'object-action' | 'page-action',
+    action: string,
+): Promise<Outcome> {
+    return new Promise((resolve) => {
+        const done = (reason: string) => {
+            if (reason) context.notify(reason);
+            resolve(reason ? refused(reason) : { kind: 'ok' });
+        };
+        const heard =
+            owner === 'object-action'
+                ? context.events.emit(owner, { action: action as ObjectAction, done })
+                : context.events.emit(owner, { action: action as PageAction, done });
+        if (!heard) done(say('editor.no-document'));
+    });
+}
+
+/** A verb Layers acts on; its id is its menu item's hook. */
+const objectVerb = (
+    spec: Pick<CommandSpec, 'id' | 'label' | 'menuTest'>,
+    action: ObjectAction,
+    enabled = objectSelected,
+): CommandSpec => ({
+    ...spec,
+    scope: 'application',
+    enabled,
+    run: (context) => hand(context, 'object-action', action),
+});
+/** A verb Pages acts on; its id is its menu item's hook. */
+const pageVerb = (
+    spec: Pick<CommandSpec, 'id' | 'label' | 'menuTest'>,
+    action: PageAction,
+): CommandSpec => ({
+    ...spec,
+    scope: 'application',
+    enabled: pageChosen,
+    run: (context) => hand(context, 'page-action', action),
+});
+export const objectSpecs: readonly CommandSpec[] = [
+    objectVerb(
+        { id: 'object-menu.front', label: 'Bring to Front', menuTest: 'object-menu.front' },
+        'front',
+    ),
+    objectVerb(
+        { id: 'object-menu.forward', label: 'Bring Forward', menuTest: 'object-menu.forward' },
+        'forward',
+    ),
+    objectVerb(
+        { id: 'object-menu.backward', label: 'Send Backward', menuTest: 'object-menu.backward' },
+        'backward',
+    ),
+    objectVerb(
+        { id: 'object-menu.back', label: 'Send to Back', menuTest: 'object-menu.back' },
+        'back',
+    ),
+    objectVerb({ id: 'object-menu.group', label: 'Group', menuTest: 'object-menu.group' }, 'group'),
+    objectVerb(
+        { id: 'object-menu.ungroup', label: 'Ungroup', menuTest: 'object-menu.ungroup' },
+        'ungroup',
+    ),
+    // Isolate also ends an isolation, with nothing selected.
+    objectVerb(
+        { id: 'object-menu.isolate', label: 'Isolate', menuTest: 'object-menu.isolate' },
+        'isolate',
+        pageChosen,
+    ),
+];
+
+export const pageMenuSpecs: readonly CommandSpec[] = [
+    pageVerb({ id: 'page-menu.add', label: 'Add Page', menuTest: 'page-menu.add' }, 'add'),
+    pageVerb(
+        { id: 'page-menu.delete', label: 'Delete Page', menuTest: 'page-menu.delete' },
+        'delete',
+    ),
+    pageVerb(
+        { id: 'page-menu.earlier', label: 'Move Page Earlier', menuTest: 'page-menu.earlier' },
+        'earlier',
+    ),
+    pageVerb(
+        { id: 'page-menu.later', label: 'Move Page Later', menuTest: 'page-menu.later' },
+        'later',
+    ),
+    pageVerb(
+        { id: 'page-menu.decorations', label: 'Decorations…', menuTest: 'page-menu.decorations' },
+        'decorations',
+    ),
+    {
+        id: 'page-menu.settings',
+        label: 'Page Settings',
+        scope: 'application',
+        menuTest: 'page-menu.settings',
+        enabled: pageChosen,
+        run: ({ events }) => void events.emit('show-document'),
+    },
+];

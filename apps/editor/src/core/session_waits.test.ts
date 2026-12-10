@@ -1,0 +1,82 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { inSlot, sourceBarrier } from './session_queue';
+import { type Session, disconnect } from './session_state';
+
+// The session's timers (completion of pending pages) are the page's window's.
+Object.assign(globalThis, { window: globalThis });
+
+// A connected, idle session whose shell is never drawn again: as in a hidden tab, or while typing
+// on the page defers every drawing to a frame that keeps being put off.
+function session(): Session {
+    const state = {
+        current: { document: 'd', revision: '1' },
+        busy: false,
+        disconnected: false,
+        pending: [],
+        pendingBytes: 0,
+        wantedRender: false,
+        queryWaiters: [],
+        querying: false,
+        historyWaiting: 0,
+        trustWaiting: 0,
+        busyYields: false,
+        barrierWaiters: [],
+        renderSchedule: { pending: false },
+        completion: { timer: 0, looks: 0, failed: null, held: () => false, gesture: () => false },
+    };
+    const deps = {
+        source: { composing: false },
+        input: { active: false, holding: false, refreshFormats: async () => {} },
+        publication: { retire: () => {}, pendingPages: () => null, upToDate: () => true },
+        message: () => {},
+        status: () => {},
+    };
+    return { state, deps } as unknown as Session;
+}
+
+const settled = async (promise: Promise<unknown>) => {
+    let done = false;
+    void promise.then(
+        () => (done = true),
+        () => (done = true),
+    );
+    for (let i = 0; i < 10; i++) await new Promise((next) => setTimeout(next, 0));
+    return done;
+};
+
+test('a wait for the session goes on when the query holding it ends, the shell undrawn', async () => {
+    const s = session();
+    let answer = () => {};
+    const query = inSlot(s, () => new Promise<void>((done) => (answer = done)));
+    const barrier = sourceBarrier(s);
+    assert.equal(await settled(barrier), false, 'it waits while the query holds the session');
+    answer();
+    await query;
+    assert.equal(await settled(barrier), true, 'it goes on once the session is free');
+    assert.equal(s.state.barrierWaiters.length, 0);
+});
+
+test('a wait for the session goes on, refused, when the session is lost', async () => {
+    const s = session();
+    s.state.busy = true;
+    const barrier = sourceBarrier(s);
+    assert.equal(await settled(barrier), false);
+    disconnect(s, 'lost');
+    assert.equal(await settled(barrier), true, 'it goes on once the session is lost');
+    await assert.rejects(barrier);
+});
+
+test('a wait for the session stays while work still holds it', async () => {
+    const s = session();
+    let answer = () => {};
+    const query = inSlot(s, () => new Promise<void>((done) => (answer = done)));
+    const barrier = sourceBarrier(s);
+    // Source typed meanwhile is queued behind the query: the session is not free when it ends.
+    (s.state.pending as unknown[]).push({});
+    s.state.busy = true;
+    answer();
+    await query;
+    assert.equal(await settled(barrier), false);
+    assert.equal(s.state.barrierWaiters.length, 1);
+});

@@ -112,6 +112,32 @@ def build(build_dir: Path, jobs: int) -> None:
     run([require("cmake"), "--build", str(build_dir), "-j", str(jobs)])
 
 
+def run_tests(args: list[str]) -> None:
+    """Run tests with a TMPDIR of their own; a `litryn-*` directory, a browser's
+    `com.google.Chrome.*` or a Firefox `tmp-*.xpi` they leave there fails the lane, named
+    (tests/temporary_directory.mjs removes each test's own and each browser's on every exit)."""
+    # Under /tmp, short: a browser's socket path inside it must stay within the 107-byte limit.
+    lane = Path(tempfile.mkdtemp(prefix="lt-", dir="/tmp"))
+    previous = os.environ.get("TMPDIR")
+    os.environ["TMPDIR"] = str(lane)
+    try:
+        run(args)
+    finally:
+        if previous is None:
+            del os.environ["TMPDIR"]
+        else:
+            os.environ["TMPDIR"] = previous
+        left = sorted(
+            p.name
+            for p in lane.iterdir()
+            if p.name.startswith(("litryn-", "com.google.Chrome."))
+            or (p.name.startswith("tmp-") and p.name.endswith(".xpi"))
+        )
+        shutil.rmtree(lane, ignore_errors=True)
+    if left:
+        raise SystemExit(f"tests left temporary directories: {', '.join(left)}")
+
+
 def test(build_dir: Path, profile: str, jobs: int, *, wasm: dict | None = None) -> None:
     args = [
         require("ctest"),
@@ -137,7 +163,7 @@ def test(build_dir: Path, profile: str, jobs: int, *, wasm: dict | None = None) 
         wasm_inventory(build_dir, json.loads(inventory.stdout), wasm)
     if EVIDENCE is not None:
         EVIDENCE.selection(build_dir, profile, count)
-    run(args)
+    run_tests(args)
 
 
 def wasm_record(build_dir: Path, name: str, value: dict) -> None:
@@ -374,14 +400,14 @@ def editor_app(build_root: Path, jobs: int, suite: str, browser: str) -> None:
             "litryn_editor_worker",
         ]
     )
-    run(
+    run_tests(
         [
             require("node"),
             "tests/editor_provider_availability.mjs",
             str(no_liang / "litryn_editor_worker"),
         ]
     )
-    run(
+    run_tests(
         [
             require("node"),
             "tests/editor_acceptance.mjs",
@@ -392,10 +418,36 @@ def editor_app(build_root: Path, jobs: int, suite: str, browser: str) -> None:
     )
 
 
-def capacity_output(build_root: Path, browser: str, route: str) -> Path:
-    """A fresh record of one capacity run; the runner refuses to overwrite one."""
-    directory = Path(tempfile.mkdtemp(prefix="capacity-", dir=build_root))
-    return directory / f"{route}-{browser}.jsonl"
+def journey_runs(lane: str, browser: str, worker: Path, output: Path) -> list[dict]:
+    """The lane's runs in one browser from the one journey list (tests/journeys.json), each with
+    its arguments; the assets come from the LITRYN_*_ASSETS the journeys read."""
+    listing = subprocess.run(
+        [
+            require("node"),
+            "tests/journeys.mjs",
+            "runs",
+            "--lane",
+            lane,
+            "--browser",
+            browser,
+            "--json",
+            "--worker",
+            str(worker),
+            "--output-dir",
+            str(output),
+        ],
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE,
+        cwd=ROOT,
+    )
+    return json.loads(listing.stdout)
+
+
+def journey_list_check() -> None:
+    """Every journey file is in the one journey list, the list is well formed, and every page
+    wait names its publication."""
+    run([require("node"), "tests/journeys.mjs", "check"])
 
 
 def editor_browser(build_root: Path, jobs: int, browser: str) -> None:
@@ -448,13 +500,14 @@ def editor_browser(build_root: Path, jobs: int, browser: str) -> None:
     run([require("npm"), "--prefix", "apps/editor", "run", "check"])
     run([require("npm"), "--prefix", "apps/editor", "run", "format:check"])
     run([sys.executable, "tools/editor_protocol.py", "--check"])
+    run([sys.executable, "tools/catalogue.py", "--check"])
     for name in (
         "editor_browser_diagnostics_test",
-        "editor_problem_names",
         "editor_wire",
         "editor_transport",
-        "editor_settings",
         "editor_form_drafts",
+        "editor_architecture",
+        "editor_units",
         "editor_assembly",
         "editor_recovery_store",
         "editor_headings",
@@ -467,7 +520,7 @@ def editor_browser(build_root: Path, jobs: int, browser: str) -> None:
         "editor_sections",
         "editor_process_memory_checks",
     ):
-        run([require("node"), f"tests/{name}.mjs"])
+        run_tests([require("node"), f"tests/{name}.mjs"])
     # A separate native owner supplies the independent resolved-project facts
     # oracle for the minimal SDK browser host. Never attach to an editor session.
     native = build_root / "sdk-native"
@@ -491,6 +544,15 @@ def editor_browser(build_root: Path, jobs: int, browser: str) -> None:
         ]
     )
     native_worker = native / "litryn_editor_worker"
+    # The browser engine publishes every bundled example as the native worker does.
+    run(
+        [
+            require("node"),
+            "tests/browser_engine_examples.mjs",
+            str(native_worker),
+            str(engine / "litryn_editor_worker.mjs"),
+        ]
+    )
     run(
         [
             require("node"),
@@ -500,196 +562,46 @@ def editor_browser(build_root: Path, jobs: int, browser: str) -> None:
             str(inspection),
         ]
     )
+    # The browser-engine lane of the journey list: every journey's browser-owned route, and the
+    # journeys that need the browser app (capacity on both routes, the SDK hosts).
+    os.environ.update(
+        LITRYN_EDITOR_ASSETS=str(native_app),
+        LITRYN_INSPECTION_ASSETS=str(inspection),
+        LITRYN_BROWSER_ASSETS=str(app),
+    )
+    run_tests(
+        [
+            require("node"),
+            "tests/acceptance_documents.mjs",
+            str(native_worker),
+            str(native / "litryn"),
+        ]
+    )
+    # A fresh folder for the runs' records: the capacity runner refuses to overwrite one.
+    output = Path(tempfile.mkdtemp(prefix="journeys-", dir=build_root))
     for selected in ["google-chrome", "firefox"] if browser == "both" else [browser]:
-        run([require("node"), "tests/editor_local_browser.mjs", str(app), selected])
-        if selected == "google-chrome":
-            os.environ.update(
-                LITRYN_EDITOR_ASSETS=str(native_app),
-                LITRYN_INSPECTION_ASSETS=str(inspection),
-            )
-            run([require("node"), "tests/editor_source_completion_browser.mjs", str(native_worker)])
-            run([require("node"), "tests/publishing_batch.mjs", str(native_worker)])
-            run(
-                [
-                    require("node"),
-                    "tests/page_tree_hosts.mjs",
-                    str(native_worker),
-                    str(native / "litryn"),
-                ]
-            )
-            run(
-                [
-                    require("node"),
-                    "tests/acceptance_documents.mjs",
-                    str(native_worker),
-                    str(native / "litryn"),
-                ]
-            )
-            run(
-                [
-                    require("node"),
-                    "tests/editor_editorial_browser.mjs",
-                    str(native_worker),
-                    selected,
-                    str(native / "litryn"),
-                ]
-            )
-            run(
-                [
-                    require("node"),
-                    "tests/editor_starters_browser.mjs",
-                    str(native_worker),
-                    selected,
-                    str(native / "litryn"),
-                ]
-            )
-            run(
-                [
-                    require("node"),
-                    "tests/editor_story_typing_browser.mjs",
-                    str(native_worker),
-                    selected,
-                ]
-            )
-            for journey in ("outline", "library"):
-                run(
-                    [
-                        require("node"),
-                        f"tests/editor_{journey}_browser.mjs",
-                        str(native_worker),
-                        selected,
-                    ]
-                )
-            run(
-                [
-                    require("node"),
-                    "tests/editor_layers_browser.mjs",
-                    str(native_worker),
-                    selected,
-                    "native",
-                    str(native / "litryn"),
-                ]
-            )
-            run(
-                [
-                    require("node"),
-                    "tests/editor_values_browser.mjs",
-                    str(native_worker),
-                    selected,
-                    "native",
-                ]
-            )
-            run(
-                [
-                    require("node"),
-                    "tests/editor_composition_browser.mjs",
-                    str(native_worker),
-                    selected,
-                    "native",
-                    str(native / "litryn"),
-                ]
-            )
-            run(
-                [
-                    require("node"),
-                    "tests/editor_lines_browser.mjs",
-                    str(native_worker),
-                    selected,
-                    "native",
-                ]
-            )
-            run(
-                [
-                    require("node"),
-                    "tests/editor_print_colour_browser.mjs",
-                    str(native_worker),
-                    selected,
-                    "native",
-                ]
-            )
-        # Both routes open the capacity workloads in both browsers.
-        os.environ.update(
-            LITRYN_EDITOR_ASSETS=str(native_app),
-            LITRYN_INSPECTION_ASSETS=str(inspection),
-        )
-        run(
-            [
-                require("node"),
-                "tests/editor_capacity_browser.mjs",
-                str(native_worker),
-                selected,
-                "native",
-                str(app),
-                str(capacity_output(build_root, selected, "native")),
-            ]
-        )
-        # The browser-owned route: capacity, then the ordinary Live authoring journeys.
-        os.environ["LITRYN_BROWSER_ASSETS"] = str(app)
-        run(
-            [
-                require("node"),
-                "tests/editor_capacity_browser.mjs",
-                str(native_worker),
-                selected,
-                "wasm",
-                str(app),
-                str(capacity_output(build_root, selected, "wasm")),
-            ]
-        )
-        for journey in (
-            "authoring",
-            "pages",
-            "paragraph_controls",
-            "transfer_drain",
-            "interaction",
-            "layers",
-            "composition",
-        ):
-            run(
-                [
-                    require("node"),
-                    f"tests/editor_{journey}_browser.mjs",
-                    str(native_worker),
-                    selected,
-                    "wasm",
-                ]
-            )
-        run(
-            [
-                require("node"),
-                "tests/publishing_sdk_browser.mjs",
-                str(native_worker),
-                str(app),
-                selected,
-                str(native_app),
-            ]
-        )
-        run(
-            [
-                require("node"),
-                "tests/publishing_typography_browser.mjs",
-                str(native_worker),
-                str(native_app),
-                str(app),
-                selected,
-            ]
-        )
-        run(
-            [
-                require("node"),
-                "tests/publishing_paragraph_typography_browser.mjs",
-                str(native_worker),
-                str(native_app),
-                str(app),
-                selected,
-            ]
-        )
+        for journey in journey_runs("browser-engine", selected, native_worker, output):
+            run_tests([require("node"), f"tests/{journey['name']}.mjs", *journey["argv"]])
+
+
+# Tests the sanitizer lane must hold: an inventory without one refuses the lane.
+SANITIZED_TESTS = ("litryn.image_fuzz", "litryn.raster_png")
 
 
 def sanitizer(build_root: Path, jobs: int) -> None:
     build_dir = build_root / "sanitize"
     configure(build_dir, compiler="clang", build_type="Debug", extra=["-DLITRYN_PROFILE=sanitizer"])
     build(build_dir, jobs)
+    inventory = subprocess.run(
+        [require("ctest"), "--test-dir", str(build_dir), "--show-only=json-v1"],
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE,
+    )
+    names = {t["name"] for t in json.loads(inventory.stdout)["tests"]}
+    missing = [name for name in SANITIZED_TESTS if name not in names]
+    if missing:
+        raise SystemExit(f"the sanitizer lane lacks {', '.join(missing)}")
     os.environ.update(ASAN_OPTIONS="detect_leaks=1", UBSAN_OPTIONS="halt_on_error=1")
     test(build_dir, "all", jobs)
 
@@ -736,7 +648,17 @@ def changed(base: str | None) -> None:
 
 
 # Generated sources keep their generator's layout and are compared byte-for-byte.
-FORMAT_GENERATED = {"tests/hyphenation_liang_cases.h", "apps/editor/host/protocol_constants.mjs"}
+FORMAT_GENERATED = {
+    "tests/hyphenation_liang_cases.h",
+    "tests/line_dictionary_cases.h",
+    "src/hyphenation_liang_languages.h",
+    "app/font_catalogue_faces.h",
+    "apps/editor/host/protocol_constants.mjs",
+    "src/problem_text.c",
+    "src/problem_text.h",
+    "app/command_options.h",
+    "cli/starter_catalogue.h",
+}
 
 
 def format_check() -> None:
@@ -795,6 +717,11 @@ DISPLAY_CONSUMERS = {
     "font_opentype_internal.h",
     "text_svg.c",
     "text_svg.h",
+    "text_svg_internal.h",
+    "text_svg_pdf.c",
+    "text_svg_pdf_fonts.c",
+    "text_svg_pdf_order.c",
+    "text_svg_publication.c",
     "compile_command.c",
     "publication_compile.c",
     "publication_compile.h",
@@ -806,10 +733,19 @@ DISPLAY_CONSUMERS = {
     "native_presentation.h",
     "native_scene.c",
     "native_scene.h",
+    "native_scene_internal.h",
+    "native_scene_drawing.c",
+    "native_scene_tree.c",
+    "native_scene_effects.c",
+    "native_scene_build.c",
+    "native_scene_output.c",
+    "native_scene_facts.c",
     "native_publication.c",
     "native_publication.h",
     "native_policy.c",
     "native_policy.h",
+    "font_catalogue.c",
+    "font_catalogue.h",
     "live_session.c",
     "editor_worker.c",
     "forward_targets.c",
@@ -821,7 +757,9 @@ DISPLAY_CONSUMERS = {
 
 def module_check() -> None:
     """Keep include dependencies acyclic and the narrow read interfaces narrow."""
-    for fonts in (ROOT / "tests/fonts").iterdir():
+    # Test fixtures, and the release's default family and maths face beside its catalogue.
+    release_faces = [ROOT / "dependencies/fonts/tinos", ROOT / "dependencies/fonts/stix-two-math"]
+    for fonts in [*(ROOT / "tests/fonts").iterdir(), *release_faces]:
         font_manifest = json.loads((fonts / "manifest.json").read_text())
         expected_fonts = set(font_manifest["sha256"]) | {"manifest.json", "README.md"}
         actual_fonts = {p.name for p in fonts.iterdir() if p.is_file()}
@@ -859,6 +797,7 @@ def module_check() -> None:
             raise SystemExit(f"modified LuaJIT upstream source: {name}")
     for path in [
         *(ROOT / "src").glob("*.[ch]"),
+        *(ROOT / "app").glob("*.[ch]"),
         *(ROOT / "cli").glob("*.[ch]"),
         *(ROOT / "include/litryn").glob("*.h"),
     ]:
@@ -874,6 +813,7 @@ def module_check() -> None:
         [
             *(ROOT / "include/litryn").glob("*.h"),
             *(ROOT / "src").glob("*.h"),
+            *(ROOT / "app").glob("*.h"),
             *(ROOT / "cli").glob("*.h"),
         ]
     )
@@ -886,6 +826,7 @@ def module_check() -> None:
                 path.parent / name,
                 ROOT / "include" / name,
                 ROOT / "src" / name,
+                ROOT / "app" / name,
                 ROOT / "cli" / name,
             ]
             for candidate in candidates:
@@ -912,8 +853,6 @@ def module_check() -> None:
         "src/authored_selection.h": {"authored_edit.h", "authored_profile.h"},
         "src/authored_plan.h": {"authored_edit.h", "authored_plan_build.h", "authored_internal.h"},
         "src/authored_update.h": {"authored_internal.h", "syntax_internal.h"},
-        "src/editor_caret.h": {"authored_edit.h", "authored_plan_build.h", "source_internal.h"},
-        "src/editor_view_query.h": {"authored_presentation.h", "editor_view_persistent.h"},
     }
     for name, forbidden in barriers.items():
         bad = {p.name for p in reachable[ROOT / name]} & forbidden
@@ -924,12 +863,18 @@ def module_check() -> None:
         if bad:
             raise SystemExit(f"public header {path.name} depends on private headers: {bad}")
     run([sys.executable, str(ROOT / "tools/editor_protocol.py"), "--check"])
+    run([sys.executable, str(ROOT / "tools/catalogue.py"), "--check"])
     # Private application services may format text but cannot perform process/OS I/O.
     for name in (
         "src/source_projection.c",
         "src/source_history.c",
-        "cli/editor_session.c",
-        "cli/editor_response.c",
+        "app/editor_session.c",
+        "app/editor_session_publishing.c",
+        "app/editor_session_objects.c",
+        "app/editor_session_styles.c",
+        "app/editor_session_queries.c",
+        "app/editor_session_library.c",
+        "app/editor_response.c",
     ):
         body = (ROOT / name).read_text()
         if re.search(r'#include\s*[<"](?:sys/|unistd|windows|pthread|fcntl)', body) or re.search(
@@ -937,7 +882,7 @@ def module_check() -> None:
         ):
             raise SystemExit(f"OS/process I/O in private application service: {name}")
     response_includes = re.findall(
-        r'#include\s*[<"]([^">]+)', (ROOT / "cli/editor_response.c").read_text()
+        r'#include\s*[<"]([^">]+)', (ROOT / "app/editor_response.c").read_text()
     )
     # Fixed ID records use only C byte copying; no new engine or host dependency.
     if set(response_includes) != {"editor_response.h", "editor_protocol.h", "string.h"}:
@@ -956,7 +901,6 @@ def module_check() -> None:
         if any(
             p.name
             in {
-                "editor_action.h",
                 "editor_delete.h",
                 "editor_boundary.h",
                 "editor_range.h",
@@ -975,11 +919,15 @@ def module_check() -> None:
                 "line_compose.h",
                 "lineflow_internal.h",
             }
-            or p.parent == ROOT / "cli"
+            or p.parent in {ROOT / "app", ROOT / "cli"}
             for p in transitive
         ):
             raise SystemExit(f"core translation unit depends on editing/host interfaces: {name}")
-    for path in [*(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         if (ROOT / "src/authored_plan_build.h") in dependencies(path) and path.name not in {
             "authored_edit_text.c",
             "authored_edit_paragraph.c",
@@ -990,7 +938,12 @@ def module_check() -> None:
         }:
             raise SystemExit(f"plan construction facts exposed outside planners: {path}")
     access = ROOT / "src/authored_table_access.h"
-    for path in [*reachable, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *reachable,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if access in transitive and path.name not in {"authored.c", "authored_table.c"}:
@@ -1088,6 +1041,8 @@ def module_check() -> None:
         ROOT / "src/resource_digest.h",
         # The `\\space(kind)` scalars: a leaf table shared with the parser and lowering.
         ROOT / "src/space_kind.h",
+        # Integer trigonometry, a leaf: a slant's exact tangent, resolved once with its angle.
+        ROOT / "src/affine.h",
         ROOT / "include/litryn/vector.h",
     }
     if dependencies(ROOT / "src/typography.c") - allowed_typography:
@@ -1169,6 +1124,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
@@ -1200,11 +1156,11 @@ def module_check() -> None:
         raise SystemExit("evaluated projection acquired source/runtime/host dependency")
     typesetting = ROOT / "src/typesetting.h"
     adapter = ROOT / "src/typesetting_harfbuzz.h"
-    # Tab stops (LANGUAGE_12 §4): a leaf of plain stop records the tab's run carries. Maths
-    # (LANGUAGE_12 §12): the provider-free layout an object's run is set by, its face a callback.
+    # Tab stops (LANGUAGE §4): shared stop lists a tab's run names by handle. Maths
+    # (LANGUAGE §12): the provider-free layout an object's run is set by, its face a callback.
     if dependencies(typesetting) != {
         itemize_header,
-        ROOT / "src/tab_align.h",
+        ROOT / "src/tab_table.h",
         ROOT / "src/math_layout.h",
     } or dependencies(adapter) != {typesetting}:
         raise SystemExit("typesetting interfaces acquired backend/upward dependencies")
@@ -1216,12 +1172,26 @@ def module_check() -> None:
     }
     if dependencies(ROOT / "src/typesetting.c") - allowed:
         raise SystemExit("generic typesetting acquired non-core dependencies")
+    # `kerning: optical` (TEXT_COMPOSITION "Optical kerning"): the adapter reads outlines into the
+    # provider-free integer profiles, which depend on the allocator alone.
+    optical = ROOT / "src/optical_kerning.h"
+    if dependencies(optical) - {
+        ROOT / "include/litryn/allocator.h",
+        ROOT / "include/litryn/types.h",
+    }:
+        raise SystemExit("optical kerning acquired dependencies beyond the allocator")
     if dependencies(ROOT / "src/typesetting_harfbuzz.c") - {
         adapter,
+        optical,
         ROOT / "include/litryn/vector.h",
     }:
         raise SystemExit("HarfBuzz adapter acquired unrelated dependencies")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if {typesetting, adapter} & transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1275,6 +1245,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
@@ -1299,7 +1270,16 @@ def module_check() -> None:
                 or re.fullmatch(r"SB[A-Z]\w*\.h", name)
             ):
                 permitted = (
-                    {"typesetting_harfbuzz.c", "font_opentype.c", "font_outline.c", "text_svg.c"}
+                    {
+                        "typesetting_harfbuzz.c",
+                        "font_opentype.c",
+                        "font_outline.c",
+                        "text_svg.c",
+                        "text_svg_internal.h",
+                        "text_svg_pdf.c",
+                        "text_svg_pdf_fonts.c",
+                        "text_svg_publication.c",
+                    }
                     if name.startswith("hb")
                     else {"typesetting.c", "lineflow_internal.c"}
                 )
@@ -1347,11 +1327,27 @@ def module_check() -> None:
             if re.search(forbidden, body, re.I):
                 raise SystemExit(f"invalid dependency on {target}: {body}")
     linebreak = ROOT / "src/linebreak.h"
-    if dependencies(linebreak) != {typesetting}:
-        raise SystemExit("linebreak interface must depend only on typesetting")
+    line_dictionary = ROOT / "src/line_dictionary.h"
+    if dependencies(linebreak) != {typesetting, line_dictionary}:
+        raise SystemExit("linebreak interface must depend only on typesetting and word lists")
     if dependencies(ROOT / "src/linebreak.c") != {linebreak, ROOT / "include/litryn/vector.h"}:
         raise SystemExit("linebreak implementation acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    # A word list reads its pack and segments a run: core types only, no text model.
+    if dependencies(line_dictionary) != {
+        ROOT / "include/litryn/allocator.h",
+        ROOT / "include/litryn/result.h",
+        ROOT / "include/litryn/types.h",
+    } or dependencies(ROOT / "src/line_dictionary.c") != {
+        line_dictionary,
+        ROOT / "src/resource_digest.h",
+    }:
+        raise SystemExit("word lists acquired unrelated authority")
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if linebreak in transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1399,6 +1395,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
@@ -1423,7 +1420,11 @@ def module_check() -> None:
                 "unibreakdef.h",
                 "eastasianwidthdef.h",
             }:
-                if path.name != "linebreak.c" or name != "libunibreak/src/linebreak.h":
+                # The UAX #14 backend and its class table, for the runs a word list divides.
+                if path.name != "linebreak.c" or name not in {
+                    "libunibreak/src/linebreak.h",
+                    "libunibreak/src/linebreakdef.h",
+                }:
                     raise SystemExit(f"libunibreak headers leaked: {path}")
     print("PASS: linebreak -> typesetting; private UAX14 backend, no upward/core edge")
     lineflow = ROOT / "src/lineflow.h"
@@ -1437,7 +1438,12 @@ def module_check() -> None:
         raise SystemExit("lineflow implementation acquired unrelated authority")
     if dependencies(ROOT / "src/layout_unit.c") != {layout_unit, ROOT / "src/integer_ratio.h"}:
         raise SystemExit("layout measurement acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if {lineflow, layout_unit} & transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1484,6 +1490,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
@@ -1521,7 +1528,12 @@ def module_check() -> None:
         ROOT / "src/typesetting_shape.c"
     ) != {shape}:
         raise SystemExit("shared shape validation acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if reconstruct in transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1557,6 +1569,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
@@ -1583,7 +1596,12 @@ def module_check() -> None:
         ROOT / "src/line_discretionary.c"
     ) != {ROOT / "src/line_discretionary_internal.h", shape, ROOT / "src/utf8.h"}:
         raise SystemExit("discretionary shaping acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if discretionary in transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1619,6 +1637,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
@@ -1635,9 +1654,9 @@ def module_check() -> None:
             raise SystemExit(f"lower/sibling layer depends on discretionary shaping: {path}")
         if "#include <utf8proc.h>" in path.read_text() and path.name not in {
             "editor_delete.c",
-            "editor_action.c",
             "typesetting.c",
             "line_discretionary.c",
+            "native_edit_capture.c",
         }:
             raise SystemExit(f"unexpected grapheme consumer: {path}")
     print(
@@ -1660,7 +1679,12 @@ def module_check() -> None:
         ROOT / "src/tab_stop.h",
     }:
         raise SystemExit("lineflow engine acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if compose in transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1693,6 +1717,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
@@ -1718,6 +1743,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
         }:
             raise SystemExit(f"private flow engine exposed outside its owners: {path}")
     print(
@@ -1731,7 +1757,12 @@ def module_check() -> None:
         raise SystemExit("justification acquired unrelated authority")
     if dependencies(ROOT / "src/integer_ratio.c") != {ratio}:
         raise SystemExit("integer ratio helper acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if justification in transitive and path.name not in DISPLAY_CONSUMERS | {
@@ -1766,6 +1797,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
@@ -1846,6 +1878,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
         }:
@@ -1952,6 +1985,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
         }:
@@ -1969,7 +2003,12 @@ def module_check() -> None:
         ROOT / "include/litryn/vector.h",
     }:
         raise SystemExit("hyphenation acquired unrelated authority")
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         transitive = direct | set().union(*(reachable[p] for p in direct))
         if hyphenation in transitive and path.name not in {
@@ -1978,6 +2017,8 @@ def module_check() -> None:
             "text_layout.c",
             "native_presentation.c",
             "native_publication.c",
+            # The hosts' pack loader, which supplies the provider's registry.
+            "native_policy.c",
             "hyphenation_liang.c",
             "hyphenation_liang.h",
             "hyphenation.c",
@@ -1989,6 +2030,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
             "paragraph_optimizer.c",
@@ -2010,20 +2052,25 @@ def module_check() -> None:
         raise SystemExit("hyphenation must link only downward to linebreak")
     print("PASS: hyphenation -> linebreak, no layout/Unicode/provider implementation dependency")
     liang = ROOT / "src/hyphenation_liang.h"
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         if liang in dependencies(path) and path.name not in {
             "hyphenation_liang.c",
             "text_layout.c",
+            "native_policy.c",
         }:
             raise SystemExit(f"bundled provider leaked into another layer: {path}")
     expected_includes = {
-        "hyphenation_liang.h": {"hyphenation.h"},
+        "hyphenation_liang.h": {"hyphenation.h", "litryn/vector.h"},
         "hyphenation_liang.c": {
             "hyphenation_liang.h",
-            "litryn/vector.h",
+            "hyphenation_liang_languages.h",
+            "resource_digest.h",
             "string.h",
-            "../dependencies/hyphenation/en-us/generated.inc",
-            "../dependencies/hyphenation/da/generated.inc",
         },
     }
     for name, allowed in expected_includes.items():
@@ -2036,7 +2083,12 @@ def module_check() -> None:
     if len(links) != 1 or links[0].split() != ["PUBLIC", "litryn::hyphenation"]:
         raise SystemExit("Liang provider must link only generic hyphenation")
     run([sys.executable, str(ROOT / "tools/compile_hyphenation.py"), "--audit"])
-    print("PASS: optional compiled Liang provider -> generic hyphenation, audited immutable packs")
+    # The release's word lists for dictionary line breaking: pinned lists, their packs.
+    run([sys.executable, str(ROOT / "tools/compile_line_dictionary.py"), "--audit"])
+    # The release's font catalogue: pinned faces and licences, and the table the hosts compile in.
+    run([sys.executable, str(ROOT / "tools/font_catalogue.py"), "--check"])
+    run([sys.executable, str(ROOT / "tools/test_font_catalogue.py")])
+    print("PASS: optional Liang provider -> generic hyphenation, audited packs read on first use")
     # Exact include ownership for selected plans and transient candidate helpers.
     helper_owners = {
         "tracking_internal.h": {
@@ -2096,6 +2148,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
             "paragraph_score.c",
             "paragraph_score.h",
         },
@@ -2108,6 +2161,7 @@ def module_check() -> None:
             "paragraph_notes.c",
             "paragraph_anchors.c",
             "paragraph_reuse.c",
+            "paragraph_resume.c",
             "paragraph_score.c",
         },
     }
@@ -2119,10 +2173,12 @@ def module_check() -> None:
             "presentation_value.h",
             "litryn/vector.h",
             "semantic_index.h",
-            # Colour and gradient values, a leaf reader over quantities (LANGUAGE_12 §5).
+            # Colour and gradient values, a leaf reader over quantities (LANGUAGE §5).
             "color_value.h",
-            # Tab stop alignments and records, a leaf (LANGUAGE_12 §4).
-            "tab_align.h",
+            # Tab stop lists its paragraph records share by handle, a leaf (LANGUAGE §4).
+            "tab_table.h",
+            # Dash and gradient stop lists its records share by handle, a leaf (LANGUAGE §5).
+            "stop_table.h",
             # The JPEG, PNG and TIFF header readers' refusals, leaves: one map from each to its
             # problem serves the graph and every decoder's caller.
             "jpeg.h",
@@ -2141,7 +2197,7 @@ def module_check() -> None:
             "layout_unit.h",
         },
         "turn_map.h": {"litryn/result.h"},
-        # A shadow's and a glow's pixels (LANGUAGE_12 §5): coverage of flattened outlines, the
+        # A shadow's and a glow's pixels (LANGUAGE §5): coverage of flattened outlines, the
         # blur and the PNG, integer only on the caller's allocator, a leaf the scene paints from.
         "effect_raster.h": {
             "affine.h",
@@ -2149,7 +2205,15 @@ def module_check() -> None:
             "litryn/result.h",
             "path_geometry.h",
         },
-        "effect_raster.c": {"effect_raster.h", "litryn/vector.h"},
+        # Its PNG: rows filtered and chunks closed by png_header.h, compressed by core's deflate
+        # and, for a reader of its pixels, inflated by core's inflater (pdf.h).
+        "effect_raster.c": {
+            "effect_raster.h",
+            "deflate.h",
+            "litryn/vector.h",
+            "pdf.h",
+            "png_header.h",
+        },
         "publishing.c": {
             "publishing.h",
             "integer_ratio.h",
@@ -2164,8 +2228,6 @@ def module_check() -> None:
             "presentation_value.h",
             "root_declaration.h",
             "color_value.h",
-            # Maths notation, read (never laid out) so a refusal is located inside the maths.
-            "math_parse.h",
             # A PNG's or JPEG's header, leaves: an image's natural size is its pixels at their
             # stored resolution, read when the graph locates its file, without decoding.
             "png_header.h",
@@ -2177,6 +2239,12 @@ def module_check() -> None:
             "svg.h",
             # A shadow's and a glow's grid: their pixels are bounded where the option is located.
             "effect_raster.h",
+            # A shape in text is keyed by its spelling's digest (litryn_publishing_drawn_key).
+            "resource_digest.h",
+            # Each option's words, where a `\\let` named like one is an error (LANGUAGE §12).
+            "value_matrix.h",
+            # Each hint's and warning's text, from the one problem catalogue.
+            "problem_text.h",
         },
         "png_header.h": {"litryn/result.h"},
         # A PNG's eXIf orientation is read as a JPEG's is.
@@ -2204,6 +2272,10 @@ def module_check() -> None:
         # PDF/X-4 scan takes ICC versions by the judge's rule.
         "pdf.h": {"litryn/allocator.h", "litryn/result.h"},
         "pdf.c": {"pdf.h", "icc.h"},
+        # The in-tree compressor PDF output's streams are made with, a leaf on the caller's
+        # allocator; its tests hold it to the placed-PDF inflater and the pinned zlib.
+        "deflate.h": {"litryn/allocator.h", "litryn/result.h"},
+        "deflate.c": {"deflate.h"},
         # The placed-SVG reader: XML and SVG into native paint items, on the caller's allocator.
         "svg.h": {"affine.h", "litryn/allocator.h", "litryn/result.h", "path_geometry.h"},
         "svg.c": {"svg.h"},
@@ -2214,35 +2286,62 @@ def module_check() -> None:
             "quantity.h",
             "semantic_flow.h",
             "ink.h",
+            # The lists a line's dash and a gradient's stops are held in (LANGUAGE §5).
+            "stop_table.h",
         },
-        # A gradient's stops and form (LANGUAGE_12 §5), a leaf the colour readers, typography, the
+        # A gradient's stops and form (LANGUAGE §5), a leaf the colour readers, typography, the
         # text display (gradient text) and the writers share.
         "gradient.h": {"ink.h", "quantity.h"},
         # A spot ink's name is a String, decoded as every String is.
         "color_value.c": {"color_value.h", "authored_value.h"},
-        # What a colour prints as and its preview (LANGUAGE_12 §5), a leaf every painter shares.
+        # What a colour prints as and its preview (LANGUAGE §5), a leaf every painter shares.
         "ink.h": {"litryn/types.h"},
         "ink.c": {"ink.h"},
+        # Shared tab stop lists (LANGUAGE §4), a leaf on the caller's allocator: the graph, the
+        # typography store and typesetting each hold one.
+        "tab_align.h": set(),
+        "tab_table.h": {"litryn/vector.h", "tab_align.h"},
+        "tab_table.c": {"tab_table.h"},
+        # Shared dash and gradient stop lists (LANGUAGE §5), a leaf on the caller's allocator: the
+        # graph, the typography store, a presentation and a text display each hold one.
+        "stop_table.h": {"gradient.h", "litryn/vector.h", "quantity.h"},
+        "stop_table.c": {"stop_table.h"},
+        # Content-addressed `protrusion-amounts` tables (LANGUAGE §6), a leaf on the caller's
+        # allocator: a composition spec names its table by digest, typography and a document
+        # result each hold those they resolved.
+        "protrusion_table.h": {"litryn/types.h", "litryn/vector.h"},
+        "protrusion_table.c": {"protrusion_table.h"},
+        # Names and other text held whole in blocks that never move, a leaf on the caller's
+        # allocator: the semantic index, the graph, typography and their copies each hold one.
+        "held_text.h": {"litryn/allocator.h", "litryn/result.h"},
+        "held_text.c": {"held_text.h"},
         "counter_format.h": set(),
         "counter_format.c": {"counter_format.h"},
-        # Maths notation (LANGUAGE_12 §12), a leaf on the caller's allocator: the graph refuses
+        # Maths notation (LANGUAGE §12), a leaf on the caller's allocator: the graph refuses
         # where maths stands and shaping lays its atoms out.
         "math_parse.h": {"litryn/allocator.h", "litryn/types.h"},
-        "math_parse.c": {"math_parse.h", "litryn/vector.h"},
+        "math_parse.c": {"math_parse.h", "close_name.h", "litryn/vector.h"},
+        # The name closest to one that names nothing, a leaf maths and `litryn compile` share.
+        "close_name.h": {"litryn/allocator.h", "litryn/result.h"},
+        "close_name.c": {"close_name.h"},
         # Maths layout by TeX's rules on a face read through callbacks: provider-free.
         "math_layout.h": {"math_parse.h"},
         "math_layout.c": {"math_layout.h", "litryn/vector.h"},
         # A parsed formula as MathML, a leaf: a tagged PDF's Formula carries it as its file.
         "math_mathml.h": {"litryn/vector.h", "math_parse.h"},
         "math_mathml.c": {"math_mathml.h"},
-        "document_config.h": {"quantity.h", "publishing.h"},
+        "document_config.h": {"protrusion_table.h", "quantity.h", "publishing.h"},
         "document_config.c": {
             "document_config.h",
             "library.h",
             "authored_value.h",
             "presentation_value.h",
+            "utf8.h",
             "value_matrix.h",
         },
+        # A table's cells joined as one source edit, its option lists written by options_plan.
+        "table_edit.h": {"document_config.h"},
+        "table_edit.c": {"table_edit.h"},
         "value_matrix.h": set(),
         "value_matrix.c": {"value_matrix.h"},
         "page_box.h": {"litryn/types.h"},
@@ -2255,10 +2354,15 @@ def module_check() -> None:
         "unicode_word.c": {"unicode_word.h", "utf8.h", "unicode_word_data.h"},
         "native_edit.h": {"native_inspection.h"},
         # turn_map.h: a turned cell's caret and hits go through the arithmetic that placed its
-        # glyphs (STATUS "Text on a path"), header-only so the inspection module links no geometry.
+        # glyphs, header-only so the inspection module links no geometry.
         "native_edit.c": {"native_edit.h", "turn_map.h"},
         "native_edit_capture.h": {"inspection_capture.h", "native_edit.h"},
-        "native_edit_capture.c": {"native_edit_capture.h", "unicode_word.h", "turn_map.h"},
+        "native_edit_capture.c": {
+            "native_edit_capture.h",
+            "unicode_word.h",
+            "turn_map.h",
+            "utf8.h",
+        },
         "native_inspection.h": {"litryn/allocator.h", "litryn/types.h", "page_box.h"},
         "native_inspection.c": {"native_inspection.h"},
         "native_inspection_packet.h": {"native_edit.h", "litryn/vector.h"},
@@ -2288,8 +2392,11 @@ def module_check() -> None:
             "page_box.h",
             "ink.h",
             "gradient.h",
+            "stop_table.h",
         },
-        "text_display.c": {"text_display.h"},
+        # turn_map.h: a rule on a line bent onto a path is told from a turned cell's by its glyphs'
+        # one map, read by the arithmetic that placed them.
+        "text_display.c": {"text_display.h", "turn_map.h"},
         "text_layout.h": {"text_display.h", "document_config.h", "composition_diagnostics.h"},
         "text_layout.c": {
             "text_layout.h",
@@ -2318,6 +2425,15 @@ def module_check() -> None:
             "path_geometry.h",
             "text_display.h",
         },
+        # A glyph's outline for a shadow's raster through the raster's one float-to-integer
+        # conversion; a turned table cell's text by the one turn arithmetic.
+        "text_svg.c": {
+            "text_svg.h",
+            "text_svg_internal.h",
+            "font_opentype_internal.h",
+            "effect_raster.h",
+            "turn_map.h",
+        },
         # A placed PDF page's objects, read again for output (the PDF writer only); a glyph's
         # outline for a shadow's raster through the raster's one float-to-integer conversion.
         # A turned table cell's link box turns with its text by the one turn arithmetic.
@@ -2325,8 +2441,9 @@ def module_check() -> None:
         # opaque file passes through to PDF as its own zlib stream. A TIFF's samples, decoded
         # again a band at a time for PDF's Flate streams. PDF/X-4's sRGB profile, and the digest
         # its file identifier is.
-        "text_svg.c": {
-            "text_svg.h",
+        "text_svg_pdf.c": {
+            "text_svg_internal.h",
+            "deflate.h",
             "font_opentype_internal.h",
             "icc.h",
             "jpeg.h",
@@ -2338,6 +2455,14 @@ def module_check() -> None:
             "effect_raster.h",
             "turn_map.h",
         },
+        # The fonts PDF text is shown in, subset by HarfBuzz, named by their programs' digests.
+        "text_svg_pdf_fonts.c": {"text_svg_internal.h", "resource_digest.h"},
+        # The order a PDF page's content is written in.
+        "text_svg_pdf_order.c": {"text_svg_internal.h"},
+        # A publication's fonts, and the PDF objects its pages hold.
+        "text_svg_publication.c": {"text_svg_internal.h", "font_opentype_internal.h", "pdf.h"},
+        # The writer the text files share: its PDF objects, Flate streams and font tables.
+        "text_svg_internal.h": {"text_svg.h", "deflate.h", "font_opentype_internal.h", "pdf.h"},
         "glyph_geometry.h": {"pagination.h"},
         # A path's effects stand its clusters in axes by the one turn arithmetic (turn_map.h).
         "glyph_geometry.c": {"glyph_geometry.h", "fragment_measure.h", "turn_map.h"},
@@ -2389,7 +2514,7 @@ def module_check() -> None:
             "line_compose_internal.h",
             "lineflow_internal.h",
             "line_discretionary_internal.h",
-            # A line's tabs, folded once into its width (LANGUAGE_12 §4).
+            # A line's tabs, folded once into its width (LANGUAGE §4).
             "tab_stop.h",
         },
         "justification_internal.h": {"justification.h"},
@@ -2457,7 +2582,12 @@ def module_check() -> None:
             raise SystemExit(
                 f"unexpected candidate-engine dependency in {name}: {actual ^ allowed}"
             )
-    for path in [*known, *(ROOT / "src").glob("*.c"), *(ROOT / "cli").glob("*.c")]:
+    for path in [
+        *known,
+        *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
+        *(ROOT / "cli").glob("*.c"),
+    ]:
         direct = dependencies(path)
         for header, owners in helper_owners.items():
             if ROOT / "src" / header in direct and path.name not in owners:
@@ -2533,6 +2663,11 @@ def module_check() -> None:
             "font_outline.c",
             "font_opentype_internal.h",
             "text_svg.c",
+            "text_svg_internal.h",
+            "text_svg_pdf.c",
+            "text_svg_pdf_fonts.c",
+            "text_svg_pdf_order.c",
+            "text_svg_publication.c",
         } and re.search(r"\bhb_\w+\s*\(", path.read_text()):
             raise SystemExit(f"HarfBuzz calls outside adapter: {path}")
     # Only approved test adapters may access backend headers; generic test inputs
@@ -2583,19 +2718,131 @@ def module_check() -> None:
     edit_module_check(dependencies, reachable)
     reuse_module_check(dependencies, reachable)
     print(f"PASS: {len(paths)} header dependency graphs and core/editing/host boundaries")
+    editor_architecture_check()
+    file_size_check()
+    journey_list_check()
+    current_state_check()
+    run([sys.executable, "tools/dead_code.py"])
+
+
+# The longest a C, JavaScript or TypeScript file may be (DEVELOPMENT "File sizes"): a test file
+# under tests/ the second, any other source the first.
+FILE_SIZE_CEILINGS = (6000, 10000)
+FILE_SIZE_BASELINE = ROOT / "tools/file-size-baseline.json"
+
+
+def file_size_check() -> None:
+    """No source grows past its ceiling. A file already past it is listed in the baseline with the
+    lines it may reach until it is split; the entry only falls, and goes once the file is back under
+    the ceiling, so a split file never grows back."""
+    baseline = json.loads(FILE_SIZE_BASELINE.read_text())["files"]
+    names = subprocess.run(
+        ["git", "ls-files", "-z", "*.c", "*.h", "*.js", "*.mjs", "*.ts"],
+        cwd=ROOT,
+        check=True,
+        text=True,
+        stdout=subprocess.PIPE,
+    ).stdout.split("\0")
+    problems = []
+    measured = 0
+    for name in sorted(n for n in names if n and not n.startswith("dependencies/")):
+        if name in FORMAT_GENERATED:
+            continue
+        measured += 1
+        ceiling = FILE_SIZE_CEILINGS[name.startswith("tests/")]
+        lines = (ROOT / name).read_bytes().count(b"\n")
+        allowed = baseline.get(name)
+        if allowed is None:
+            if lines > ceiling:
+                problems.append(f"{name}: {lines} lines, over the {ceiling}-line ceiling; split it")
+        elif lines <= ceiling:
+            problems.append(f"{name}: {lines} lines, under the ceiling; remove its baseline entry")
+        elif lines > allowed:
+            problems.append(f"{name}: {lines} lines, past its baseline's {allowed}; split it")
+        elif allowed - lines > 2000:
+            problems.append(f"{name}: {lines} lines; lower its baseline from {allowed}")
+    for name in sorted(set(baseline) - {n for n in names if n}):
+        problems.append(f"{name}: in the size baseline but not in the tree; remove its entry")
+    if problems:
+        raise SystemExit("file sizes (tools/file-size-baseline.json):\n  " + "\n  ".join(problems))
+    print(f"PASS: {measured} C, JavaScript and TypeScript files within their line ceilings")
+
+
+def dead_check(build_root: Path, jobs: int) -> None:
+    """Nothing unused: the source checks plus every C link unit of a tree that builds them all."""
+    tree = build_root / "dead"
+    configure(
+        tree,
+        compiler="gcc",
+        build_type="Release",
+        extra=publication_options()
+        + [
+            "-DLITRYN_BUILD_TESTS=ON",
+            "-DLITRYN_BUILD_BENCHMARKS=ON",
+            "-DLITRYN_BUILD_LEX_DUMP=ON",
+            "-DLITRYN_BUILD_PARSE_DUMP=ON",
+            "-DLITRYN_BUILD_UNICODE_PROBE=ON",
+        ],
+    )
+    build(tree, jobs)
+    run([sys.executable, "tools/dead_code.py", "--build", str(tree)])
+
+
+def current_state_check() -> None:
+    """Code, tests and contracts cite current contracts, never development history, and the
+    documents' check of editor names passes what the editor shows and fails what it does not."""
+    run([sys.executable, "tools/test_current_state.py"])
+    run([sys.executable, "tools/test_check_docs.py"])
+    run([sys.executable, "tools/current_state.py"])
+
+
+# The editor's vendored npm release files (apps/editor/vendored.mjs pins the same archives).
+EDITOR_VENDORED = {
+    "lucide": "sha512-/FfzdRThAPnDVMk643pzENqYUnxudEON/fyOdh31ZiPiw/seE9VoYeIJPRDTCLDNtnF+5pK6CNwf6IkQMfrJ5w==",
+    "inter": "sha512-RofMylZmjlJEfELXeNHFWBRcSs75rGU/6bV2S2jfnvv/3rPXPGe0LgUJTklcHZ9lM4OZmAVFhcJPnACfb91A3g==",
+    "jetbrains-mono": "sha512-fqDfB5I9f1p1TV486aUgB9t8zP84P0O1FtQR5Ol9vjwPy+S+EIGlVYm1cvj2W5shcZMTg2nZFdVMoH5wFu8a1A==",
+}
+
+
+def editor_vendored_check() -> None:
+    """The editor's icons and interface faces are unmodified files of their pinned archives."""
+    for name, integrity in EDITOR_VENDORED.items():
+        directory = ROOT / "dependencies" / name
+        manifest = json.loads((directory / "LITRYN_VENDORED.json").read_text())
+        if manifest["integrity"] != integrity:
+            raise SystemExit(f"unexpected {name} pin")
+        retained = {
+            p.relative_to(directory).as_posix() for p in directory.rglob("*") if p.is_file()
+        }
+        expected = set(manifest["files"]) | {"LITRYN_VENDORED.json", "LITRYN.md"}
+        if retained != expected:
+            raise SystemExit(f"unexpected {name} retained inventory: {retained ^ expected}")
+        for file, record in manifest["files"].items():
+            if hashlib.sha256((directory / file).read_bytes()).hexdigest() != record["sha256"]:
+                raise SystemExit(f"modified {name} upstream file: {file}")
+    print("PASS: the editor's vendored icons and faces match their pinned archives")
+
+
+def editor_architecture_check() -> None:
+    """The editor app's layers, DOM access, sizes and styles (docs/EDITOR_APP.md, Enforcement)."""
+    editor_vendored_check()
+    if not (ROOT / "apps/editor/node_modules/esbuild").exists():
+        print("UNRUN editor architecture check: install apps/editor dependencies", flush=True)
+        return
+    run([require("node"), "tools/editor_architecture.mjs"])
+    print("PASS: editor app layers, DOM access, sizes and styles against their baseline")
+    run([require("node"), "tools/editor_icons.mjs"])
 
 
 def edit_module_check(dependencies, reachable) -> None:
     """Check actual planner call direction and ownership, beyond acyclic includes."""
     names = {
-        "router": "authored_edit.c",
         **{
             part: f"authored_edit_{part}.c"
             for part in ("context", "text", "structure", "paragraph", "format", "range")
         },
     }
     allowed = {
-        "router": {"text", "structure"},
         # Supplied-Content coordination reuses the same selected-break range planner.
         "paragraph": {"context", "text", "structure", "range"},
         "structure": {"context", "text"},
@@ -2613,6 +2860,7 @@ def edit_module_check(dependencies, reachable) -> None:
     for path in [
         *reachable,
         *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
         *(ROOT / "cli").glob("*.c"),
         *(ROOT / "tests").rglob("*.c"),
     ]:
@@ -2642,6 +2890,7 @@ def edit_module_check(dependencies, reachable) -> None:
     sources = [
         *reachable,
         *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
         *(ROOT / "cli").glob("*.c"),
         *(ROOT / "tests").rglob("*.c"),
         *(ROOT / "tests").rglob("*.h"),
@@ -2677,12 +2926,12 @@ def edit_module_check(dependencies, reachable) -> None:
                     f"editing call direction: {names[part]} -> {names[target]} ({called})"
                 )
         if re.search(
-            r"\blitryn_(?:source_apply\w*|authored_update\w*|editor_view_update\w*|authored_text_edit_plan_apply)\s*\(",
+            r"\blitryn_(?:source_apply\w*|authored_update\w*|authored_text_edit_plan_apply)\s*\(",
             text,
         ):
             raise SystemExit(f"semantic planner commits/publishes state: {names[part]}")
-    if re.search(r"\blitryn_authored_plan_\w+\s*\(", texts["context"] + texts["router"]):
-        raise SystemExit("current context/router constructs or mutates a plan")
+    if re.search(r"\blitryn_authored_plan_\w+\s*\(", texts["context"]):
+        raise SystemExit("current context constructs or mutates a plan")
     print("PASS: editing context, construction, call direction and publication boundaries")
 
 
@@ -2717,6 +2966,7 @@ def reuse_module_check(dependencies, reachable) -> None:
     for path in [
         *reachable,
         *(ROOT / "src").glob("*.c"),
+        *(ROOT / "app").glob("*.c"),
         *(ROOT / "cli").glob("*.c"),
         *(ROOT / "tests").rglob("*.c"),
     ]:
@@ -2759,6 +3009,7 @@ def header_check(compiler: str, build_root: Path, private: bool = False) -> None
     headers = sorted((ROOT / "include" / "litryn").glob("*.h"))
     if private:
         headers += sorted((ROOT / "src").glob("*.h"))
+        headers += sorted((ROOT / "app").glob("*.h"))
         headers += sorted((ROOT / "cli").glob("*.h"))
     if not headers:
         raise SystemExit("no headers found")
@@ -2787,6 +3038,8 @@ def header_check(compiler: str, build_root: Path, private: bool = False) -> None
                     "-I",
                     str(ROOT / "src"),
                     "-I",
+                    str(ROOT / "app"),
+                    "-I",
                     str(ROOT / "cli"),
                     "-fsyntax-only",
                     str(source),
@@ -2808,6 +3061,7 @@ def focused(
         module_check()
         run([sys.executable, str(ROOT / "tools/compile_hyphenation.py"), "--check"])
         run([sys.executable, str(ROOT / "tools/test_compile_hyphenation.py")])
+        run([sys.executable, str(ROOT / "tools/compile_line_dictionary.py"), "--check"])
     if profile == "native_publication":
         extra = publication_options() + [
             arg for arg in extra if not arg.startswith("-DLITRYN_PROFILE=")
@@ -2897,6 +3151,8 @@ def parse_args() -> argparse.Namespace:
     p_changed = sub.add_parser("changed", help="run source-tree checks for changed files")
     p_changed.add_argument("--base")
     sub.add_parser("modules", help="check module dependency boundaries")
+    sub.add_parser("dead", help="build every C link unit and find code nothing uses")
+    sub.add_parser("current-state", help="check that nothing cites development history")
     sub.add_parser("format", help="check C, JavaScript/TypeScript and Python formatting")
     p_headers = sub.add_parser("headers", help="compile every public header standalone")
     p_headers.add_argument("--compiler", default=os.environ.get("CC", "gcc"))
@@ -2983,6 +3239,10 @@ def execute(args: argparse.Namespace) -> None:
         header_check(args.compiler, build_root, args.private)
     elif args.command == "modules":
         module_check()
+    elif args.command == "dead":
+        dead_check(build_root, args.jobs)
+    elif args.command == "current-state":
+        current_state_check()
     elif args.command == "format":
         format_check()
     else:

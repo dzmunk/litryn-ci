@@ -76,6 +76,9 @@ litryn_result litryn_blocks_copy(litryn_blocks *blocks, const litryn_blocks *old
                                  size_t count);
 litryn_result litryn_blocks_share(litryn_blocks *blocks, const litryn_blocks *old, size_t first,
                                   size_t count);
+/* Whether `blocks` may share `old`'s records (litryn_blocks_share): one allocator and one record
+ * form. */
+bool litryn_blocks_can_share(const litryn_blocks *blocks, const litryn_blocks *old);
 size_t litryn_blocks_range_views(const litryn_blocks *blocks, size_t first, size_t count);
 size_t litryn_blocks_view_count(const litryn_blocks *blocks);
 const void *litryn_blocks_get(const litryn_blocks *blocks, size_t index);
@@ -96,17 +99,18 @@ size_t litryn_blocks_find_previous_minimum_counted(const litryn_blocks *blocks, 
                                                    size_t ceiling, litryn_blocks_work *work);
 litryn_result litryn_blocks_cursor_begin(const litryn_blocks *blocks, size_t index,
                                          litryn_blocks_cursor *cursor);
-litryn_result litryn_blocks_cursor_begin_counted(const litryn_blocks *blocks, size_t index,
-                                                 litryn_blocks_cursor *cursor,
-                                                 litryn_blocks_work *work);
 const void *litryn_blocks_cursor_get(const litryn_blocks_cursor *cursor);
 bool litryn_blocks_cursor_next(litryn_blocks_cursor *cursor);
 litryn_result litryn_blocks_index_info_get(const litryn_blocks *blocks,
                                            litryn_blocks_index_info *out);
+/* Oracle: every node's counts, sums and height recomputed from its children and compared. */
 litryn_result litryn_blocks_check(const litryn_blocks *blocks);
 litryn_result litryn_blocks_check_counted(const litryn_blocks *blocks, litryn_blocks_work *work);
+/* The work done between two counts: after less before. */
 litryn_blocks_work litryn_blocks_work_delta(litryn_blocks_work after, litryn_blocks_work before);
 void litryn_blocks_test_fail_retain(litryn_blocks *blocks, size_t retain_ordinal);
+/* Test hook: shifts the root's stored sum of one metric by delta, so the check finds the summary
+ * its children disagree with. */
 litryn_result litryn_blocks_test_adjust_root_sum(litryn_blocks *blocks, size_t metric,
                                                  ptrdiff_t delta);
 #endif

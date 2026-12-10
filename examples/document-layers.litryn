@@ -14,7 +14,7 @@
   }
 }
 
-\paginate(report, decorations: [stamp, paper]){
+\paginate(report, width: 6in, height: 9in, decorations: [stamp, paper]){
 Document layers set paint order by name, bottom first: background, then text, then notes. Each top-level child of a page or artwork names its layer, and content that names none is in the default layer, text, where it stands.
 
 The stamp is listed first in this paginate's decorations, yet it paints above this text, because its artwork's group is on the notes layer. The paper grain is listed last and paints under everything, on the background layer.

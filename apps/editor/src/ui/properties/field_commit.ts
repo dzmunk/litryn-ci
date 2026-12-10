@@ -1,0 +1,68 @@
+// How a Properties field commits: its command runs after the ones committed before it (so each
+// lands on the revision the one before it made, one Undo step each), and a refusal shows in the
+// section's alert line, moved under the field that failed and tied to it.
+import './properties.css';
+import { make, uid } from '../kit/dom';
+import type { UiContext } from '../shell/context';
+
+/** A field that can be marked as refused. */
+export interface Marked {
+    readonly element: HTMLElement;
+    readonly control: HTMLElement;
+}
+
+/** A section's refusal line (the element, with its hook), moved under whichever of its fields
+ * failed. */
+export function refusal(element: HTMLElement) {
+    element.className = 'properties__refusal';
+    element.id = uid('refusal');
+    element.setAttribute('role', 'alert');
+    element.hidden = true;
+    let failed: Marked | null = null;
+    const mark = (field: Marked | null, text: string) => {
+        failed?.control.removeAttribute('aria-invalid');
+        failed?.control.removeAttribute('aria-describedby');
+        failed = field;
+        element.textContent = text;
+        element.hidden = !text;
+        if (!field) return;
+        field.element.after(element);
+        field.control.setAttribute('aria-invalid', 'true');
+        field.control.setAttribute('aria-describedby', element.id);
+    };
+    return {
+        element,
+        show: (field: Marked, text: string) => mark(field, text),
+        clear: (field: Marked) => void (failed === field && mark(null, '')),
+    };
+}
+export type Refusal = ReturnType<typeof refusal>;
+
+/** Runs each committed field's command after the ones committed before it. */
+export function committer(ui: UiContext) {
+    let chain = Promise.resolve();
+    return (field: Marked, command: string, arg: unknown, error: Refusal) => {
+        chain = chain.then(async () => {
+            const outcome = await ui.commands.run(command, arg);
+            if (outcome.kind === 'refused') error.show(field, outcome.reason);
+            else error.clear(field);
+        });
+    };
+}
+export type Commit = ReturnType<typeof committer>;
+
+/** A text field's value from the model, unless it is being edited. */
+export function showValue(
+    field: { control: HTMLElement & { value: string }; value: string },
+    value: string,
+) {
+    const editing = document.activeElement === field.control && field.control.value !== field.value;
+    if (!editing) field.value = value;
+}
+
+/** Two fields on one row. */
+export function pairRow(first: HTMLElement, second: HTMLElement) {
+    const row = make('div', 'properties__pair');
+    row.append(first, second);
+    return row;
+}
