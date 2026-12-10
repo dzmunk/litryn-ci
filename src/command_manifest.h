@@ -5,7 +5,7 @@
 
 /* Direct-root `\command(name, inputs: (...), ...){Lua}` declarations: the signature is read as
  * data, the Lua body only located. VM-free: collecting, validating and querying never run
- * helpers or bodies, and need no evaluation trust. See docs/SCRIPTING.md#declarations. */
+ * helpers or bodies, and need no evaluation trust. See docs/COMMANDS.md#declarations. */
 #define LITRYN_COMMAND_MANIFEST_DECLARATION "command"
 /* Inputs become Lua locals, so their count leaves a body most of Lua's 200. */
 #define LITRYN_COMMAND_MANIFEST_MAX_INPUTS 128u
@@ -68,7 +68,7 @@ typedef struct litryn_command_manifest_entry
     const litryn_command_signature *signature;
     litryn_command_takes takes;
     litryn_command_returns returns;
-    /* RETURNS_VALUE: the value's type, by its type name (LANGUAGE §9); `result_integer` for
+    /* RETURNS_VALUE: the value's type, by its type name (LANGUAGE_12 §9a); `result_integer` for
      * `integer`. */
     litryn_command_type result;
     bool result_integer;
@@ -81,6 +81,7 @@ typedef struct litryn_command_manifest_entry
     litryn_authored_handle value;
 } litryn_command_manifest_entry;
 
+bool litryn_command_manifest_limits_valid(litryn_command_manifest_limits limits);
 /* Reads only direct root children. The owned result retains no source or snapshot; its
  * origins are copied metadata. Semantic refusal publishes a located report without a
  * usable manifest; operational failure leaves *out unchanged. */
@@ -117,4 +118,6 @@ litryn_result litryn_command_manifest_json_libraries(const litryn_command_manife
                                                      const litryn_command_manifest_library *,
                                                      size_t library_count, size_t capacity,
                                                      litryn_vector *out);
+litryn_result litryn_command_manifest_json(const litryn_command_manifest_report *report,
+                                           size_t capacity, litryn_vector *out);
 #endif

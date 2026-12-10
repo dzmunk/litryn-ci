@@ -1,17 +1,18 @@
 -- A technical article using only native vocabulary: no Lua, no setup.
-\document(font-size: 11pt)
+\style(basic,font-size:11pt)
+\document(style:basic)
 
-\style(verb, for: \verb, font-size: 10pt)
+\style(verb, for: \verb,font-size:10pt)
 \style(for: \heading, numbering: arabic)
 
 \paginate(article){
-\contents(depth: 2)
+\contents(depth:2)
 
-\heading(intro){Recoverable writing}
+\heading(intro,level:1){Recoverable writing}
 Start with \ref(install), then read \link(usage){how to run it} or
 \link("https://example.org/litryn"){the project page}.
 
-\heading(install, level: 2){Installing}
+\heading(install,level:2){Installing}
 Run \verb{tool --help -- today} first. Prose double hyphens -- like these -- stay prose.
 
 \list(kind: numbered){
@@ -22,7 +23,7 @@ Run \verb{tool --help -- today} first. Prose double hyphens -- like these -- sta
 \item{Run it.}
 }
 
-\heading(usage, level: 2){Using}
+\heading(usage,level:2){Using}
 \list{\item{First bullet.}\item{Second bullet.}}
 
 A block may stand inside a paragraph: the tool writes its
@@ -33,8 +34,8 @@ in that order, and a command fits into a sentence too,
 after which the same paragraph goes on, with no indent or space of its own.
 
 \verbatim[=[
-\heading(contents: false){Literal \strong{Litryn} ]] -- stays literal}
+\heading(level: 1, contents: false){Literal \strong{Litryn} ]] -- stays literal}
 ]=]
 
-See section \ref(install) and \ref(usage, show: title).
+See section \ref(install) and \ref(usage, show:title).
 }

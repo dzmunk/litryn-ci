@@ -815,13 +815,6 @@ litryn_result litryn_blocks_append(litryn_blocks *blocks, const void *entry)
     return LITRYN_OK;
 }
 
-bool litryn_blocks_can_share(const litryn_blocks *blocks, const litryn_blocks *old)
-{
-    return blocks != NULL && old != NULL && blocks != old &&
-           same_allocator(blocks->allocator, old->allocator) &&
-           blocks->entry_size == old->entry_size && blocks->measure == old->measure;
-}
-
 litryn_result litryn_blocks_share(litryn_blocks *blocks, const litryn_blocks *old, size_t first,
                                   size_t count)
 {
@@ -1156,9 +1149,15 @@ size_t litryn_blocks_view_count(const litryn_blocks *blocks)
     return blocks->root == NULL ? 0 : blocks->root->views;
 }
 
-static litryn_result litryn_blocks_cursor_begin_counted(const litryn_blocks *blocks, size_t index,
-                                                        litryn_blocks_cursor *cursor,
-                                                        litryn_blocks_work *work)
+litryn_result litryn_blocks_cursor_begin(const litryn_blocks *blocks, size_t index,
+                                         litryn_blocks_cursor *cursor)
+{
+    return litryn_blocks_cursor_begin_counted(blocks, index, cursor, NULL);
+}
+
+litryn_result litryn_blocks_cursor_begin_counted(const litryn_blocks *blocks, size_t index,
+                                                 litryn_blocks_cursor *cursor,
+                                                 litryn_blocks_work *work)
 {
     const litryn_block_index *node;
     if (blocks == NULL || cursor == NULL || blocks->pending.length != 0 || index > blocks->count)
@@ -1210,12 +1209,6 @@ static litryn_result litryn_blocks_cursor_begin_counted(const litryn_blocks *blo
         }
     }
     return LITRYN_ERROR_INVALID_ARGUMENT;
-}
-
-litryn_result litryn_blocks_cursor_begin(const litryn_blocks *blocks, size_t index,
-                                         litryn_blocks_cursor *cursor)
-{
-    return litryn_blocks_cursor_begin_counted(blocks, index, cursor, NULL);
 }
 
 const void *litryn_blocks_cursor_get(const litryn_blocks_cursor *cursor)

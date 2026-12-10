@@ -1,0 +1,468 @@
+name: native-ci
+
+on:
+  push:
+    branches: [master, "cleanup/**", "edit/**", "fix/**", refactor/modular-architecture]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  ci-selection:
+    name: ci-selection
+    runs-on: ubuntu-latest
+    outputs:
+      mode: ${{ steps.classify.outputs.mode }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Classify the complete event change
+        id: classify
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/litryn-ci-selection-logs"
+          python3 -B tools/ci_selection.py select --output "$RUNNER_TEMP/litryn-ci-selection" \
+            2>&1 | tee "$RUNNER_TEMP/litryn-ci-selection-logs/select.log"
+      - name: Offline documentation and selection/result controls
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tools/ci_selection.py docs \
+            --selection "$RUNNER_TEMP/litryn-ci-selection/selection.json" \
+            2>&1 | tee "$RUNNER_TEMP/litryn-ci-selection-logs/docs.log"
+          python3 -B tools/test_ci_selection.py \
+            2>&1 | tee "$RUNNER_TEMP/litryn-ci-selection-logs/controls.log"
+      - name: Retain selection and first-failure logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-selection-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/litryn-ci-selection
+            ${{ runner.temp }}/litryn-ci-selection-logs
+          if-no-files-found: error
+
+  validation-tools:
+    needs: ci-selection
+    if: ${{ always() && !(needs.ci-selection.result == 'success' && needs.ci-selection.outputs.mode == 'docs-only') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+      - name: Validation failure controls and module boundaries
+        run: |
+          python3 tools/test_validation.py
+          python3 tools/check_docs.py
+          python3 tools/validate.py --evidence-dir build-evidence/modules modules
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: modules-${{ github.run_attempt }}
+          path: build-evidence/modules
+          if-no-files-found: error
+
+  native:
+    needs: ci-selection
+    if: ${{ always() && !(needs.ci-selection.result == 'success' && needs.ci-selection.outputs.mode == 'docs-only') }}
+    name: ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        name: [gcc-debug, gcc-release, clang-release]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shared native profile and standalone public headers
+        run: python3 tools/validate.py --jobs 2 --evidence-dir build-evidence/native native --lane "${{ matrix.name }}"
+      - name: Retain first-attempt evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.name }}-${{ github.run_attempt }}
+          path: build-evidence/native
+          if-no-files-found: error
+
+  hyphenation-liang:
+    needs: ci-selection
+    if: ${{ always() && !(needs.ci-selection.result == 'success' && needs.ci-selection.outputs.mode == 'docs-only') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record first-attempt context
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 -p "$RUNNER_TEMP/litryn-hyphenation-liang/logs"
+          {
+            git rev-parse HEAD
+            git status --porcelain=v1
+            uname -a
+            cat /etc/os-release
+            date -u
+            python3 --version
+          } 2>&1 | tee "$RUNNER_TEMP/litryn-hyphenation-liang/logs/context.log"
+      - name: Audited language resources, compiler verification and real-provider integration
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tools/validate.py --jobs 2 \
+            --build-root "$RUNNER_TEMP/litryn-hyphenation-liang/build" \
+            --evidence-dir "$RUNNER_TEMP/litryn-hyphenation-liang/evidence/hyphenation_liang" hyphenation_liang \
+            2>&1 | tee "$RUNNER_TEMP/litryn-hyphenation-liang/logs/hyphenation_liang.log"
+      - name: Interactive/reference differential with real language packs
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tools/validate.py --jobs 2 \
+            --build-root "$RUNNER_TEMP/litryn-hyphenation-liang/build" \
+            --evidence-dir "$RUNNER_TEMP/litryn-hyphenation-liang/evidence/paragraph_optimizer_fast" paragraph_optimizer_fast \
+            2>&1 | tee "$RUNNER_TEMP/litryn-hyphenation-liang/logs/paragraph_optimizer_fast.log"
+      - name: Retain first-attempt provider evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: hyphenation-liang-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/litryn-hyphenation-liang/logs
+            ${{ runner.temp }}/litryn-hyphenation-liang/evidence
+            ${{ runner.temp }}/litryn-hyphenation-liang/build/**/CMakeCache.txt
+            ${{ runner.temp }}/litryn-hyphenation-liang/build/**/compile_commands.json
+            ${{ runner.temp }}/litryn-hyphenation-liang/build/**/CTestTestfile.cmake
+            ${{ runner.temp }}/litryn-hyphenation-liang/build/**/CMakeFiles/CMakeConfigureLog.yaml
+            ${{ runner.temp }}/litryn-hyphenation-liang/build/**/CMakeFiles/*/CMakeCCompiler.cmake
+            ${{ runner.temp }}/litryn-hyphenation-liang/build/**/CMakeFiles/*/CMakeCXXCompiler.cmake
+            ${{ runner.temp }}/litryn-hyphenation-liang/build/**/CMakeFiles/*/CMakeSystem.cmake
+            ${{ runner.temp }}/litryn-hyphenation-liang/build/**/Testing/Temporary/*.log
+          if-no-files-found: error
+
+  harfbuzz-vendored:
+    needs: ci-selection
+    if: ${{ always() && !(needs.ci-selection.result == 'success' && needs.ci-selection.outputs.mode == 'docs-only') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record first-attempt context
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 -p "$RUNNER_TEMP/litryn-harfbuzz-vendored/logs"
+          {
+            git rev-parse HEAD
+            git status --porcelain=v1
+            uname -a
+            cat /etc/os-release
+            date -u
+            python3 --version
+          } 2>&1 | tee "$RUNNER_TEMP/litryn-harfbuzz-vendored/logs/context.log"
+      - name: Verify dependency pins and module boundaries
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tools/validate.py \
+            --build-root "$RUNNER_TEMP/litryn-harfbuzz-vendored/build" \
+            --evidence-dir "$RUNNER_TEMP/litryn-harfbuzz-vendored/evidence/modules" modules \
+            2>&1 | tee "$RUNNER_TEMP/litryn-harfbuzz-vendored/logs/modules.log"
+      - name: Vendored exact HarfBuzz adapter and complete text stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tools/validate.py --jobs 2 \
+            --build-root "$RUNNER_TEMP/litryn-harfbuzz-vendored/build" \
+            --evidence-dir "$RUNNER_TEMP/litryn-harfbuzz-vendored/evidence/harfbuzz" harfbuzz \
+            2>&1 | tee "$RUNNER_TEMP/litryn-harfbuzz-vendored/logs/harfbuzz.log"
+      - name: Retain first-attempt provider evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: harfbuzz-vendored-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/litryn-harfbuzz-vendored/logs
+            ${{ runner.temp }}/litryn-harfbuzz-vendored/evidence
+            ${{ runner.temp }}/litryn-harfbuzz-vendored/build/**/CMakeCache.txt
+            ${{ runner.temp }}/litryn-harfbuzz-vendored/build/**/compile_commands.json
+            ${{ runner.temp }}/litryn-harfbuzz-vendored/build/**/CTestTestfile.cmake
+            ${{ runner.temp }}/litryn-harfbuzz-vendored/build/**/CMakeFiles/CMakeConfigureLog.yaml
+            ${{ runner.temp }}/litryn-harfbuzz-vendored/build/**/CMakeFiles/*/CMakeCCompiler.cmake
+            ${{ runner.temp }}/litryn-harfbuzz-vendored/build/**/CMakeFiles/*/CMakeCXXCompiler.cmake
+            ${{ runner.temp }}/litryn-harfbuzz-vendored/build/**/CMakeFiles/*/CMakeSystem.cmake
+            ${{ runner.temp }}/litryn-harfbuzz-vendored/build/**/Testing/Temporary/*.log
+          if-no-files-found: error
+
+  sanitizer:
+    needs: ci-selection
+    if: ${{ always() && !(needs.ci-selection.result == 'success' && needs.ci-selection.outputs.mode == 'docs-only') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shared sanitizer profile
+        run: python3 tools/validate.py --jobs 2 --evidence-dir build-evidence/sanitizer sanitizer
+      - name: Retain sanitizer evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: sanitizer-${{ github.run_attempt }}
+          path: build-evidence/sanitizer
+          if-no-files-found: error
+
+  editor-smoke:
+    needs: ci-selection
+    if: ${{ always() && !(needs.ci-selection.result == 'success' && needs.ci-selection.outputs.mode == 'docs-only') }}
+    name: editor-smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+          cache-dependency-path: apps/editor/package-lock.json
+      - name: Explicit frontend and inspection-tool bootstrap
+        shell: bash
+        run: |
+          npm --prefix apps/editor ci --ignore-scripts
+          git clone https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          git -C "$RUNNER_TEMP/emsdk" checkout 33aee63cfc6362558d3adcc68a333035e75a391f
+          "$RUNNER_TEMP/emsdk/emsdk" install 6.0.9
+          "$RUNNER_TEMP/emsdk/emsdk" activate 6.0.9
+      - name: TypeScript, Node/protocol and Writing/Optimize smoke
+        shell: bash
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          python3 tools/validate.py --jobs 2 --build-root build-editor-ci \
+            --evidence-dir build-evidence/editor editor-app --suite smoke --browser google-chrome
+      - name: Retain application evidence and matching manifest
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editor-smoke-${{ github.run_attempt }}
+          path: |
+            build-evidence/editor
+            build-editor-ci/editor-app/manifest.json
+            /tmp/litryn-writing-*.png
+            /tmp/litryn-editor-source-*.png
+          if-no-files-found: error
+
+  portable-wasm:
+    needs: ci-selection
+    if: ${{ always() && !(needs.ci-selection.result == 'success' && needs.ci-selection.outputs.mode == 'docs-only') }}
+    name: portable-wasm
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare first-attempt setup logs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/litryn-portable-wasm-setup"
+          {
+            git rev-parse HEAD
+            git status --porcelain=v1
+            uname -a
+            cat /etc/os-release
+            date -u
+          } > "$RUNNER_TEMP/litryn-portable-wasm-setup/context.log"
+      - name: Explicit pinned SDK bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee "$RUNNER_TEMP/litryn-portable-wasm-setup/bootstrap.log") 2>&1
+          test "$(uname -m)" = x86_64
+          cmake --version
+          ctest --version
+          make --version
+          python3 --version
+          git clone https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk-wasm"
+          git -C "$RUNNER_TEMP/emsdk-wasm" checkout 33aee63cfc6362558d3adcc68a333035e75a391f
+          "$RUNNER_TEMP/emsdk-wasm/emsdk" install 6.0.9
+          "$RUNNER_TEMP/emsdk-wasm/emsdk" activate 6.0.9
+      - name: Complete portable C suite under the configured Wasm runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          source "$RUNNER_TEMP/emsdk-wasm/emsdk_env.sh"
+          python3 -B tools/validate.py --jobs 2 \
+            --build-root "$RUNNER_TEMP/litryn-portable-wasm/build" \
+            --evidence-dir "$RUNNER_TEMP/litryn-portable-wasm/evidence" wasm \
+            2>&1 | tee "$RUNNER_TEMP/litryn-portable-wasm-setup/validation.log"
+      - name: Retain first-attempt setup, toolchain and execution evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: portable-wasm-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/litryn-portable-wasm-setup
+            ${{ runner.temp }}/litryn-portable-wasm/evidence
+            ${{ runner.temp }}/litryn-portable-wasm/build/wasm/CMakeCache.txt
+            ${{ runner.temp }}/litryn-portable-wasm/build/wasm/CMakeFiles/*/CMakeSystem.cmake
+            ${{ runner.temp }}/litryn-portable-wasm/build/wasm/CMakeFiles/*/CMakeCCompiler.cmake
+            ${{ runner.temp }}/litryn-portable-wasm/build/wasm/CMakeFiles/CMakeConfigureLog.yaml
+            ${{ runner.temp }}/litryn-portable-wasm/build/wasm/compile_commands.json
+            ${{ runner.temp }}/litryn-portable-wasm/build/wasm/CTestTestfile.cmake
+            ${{ runner.temp }}/litryn-portable-wasm/build/wasm/Testing
+            ${{ runner.temp }}/litryn-portable-wasm/build/wasm/wasm-*.json
+          if-no-files-found: error
+
+  editor-full:
+    needs: ci-selection
+    if: ${{ always() && !(needs.ci-selection.result == 'success' && needs.ci-selection.outputs.mode == 'docs-only') }}
+    name: editor-full
+    runs-on: ubuntu-26.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+      - name: Prepare first-attempt setup logs
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/litryn-editor-full-setup"
+          {
+            git rev-parse HEAD
+            git status --porcelain=v1
+            uname -a
+            date -u
+          } > "$RUNNER_TEMP/litryn-editor-full-setup/context.log"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24.18.0'
+          cache: npm
+          cache-dependency-path: apps/editor/package-lock.json
+      - name: Explicit ordinary-browser and toolchain bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          exec > >(tee "$RUNNER_TEMP/litryn-editor-full-setup/bootstrap.log") 2>&1
+          uname -m
+          cat /etc/os-release
+          test "$(uname -m)" = x86_64
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential cmake ninja-build git python3 dbus weston xwayland \
+            ibus gnome-keyring python3-gi gir1.2-ibus-1.0 libx11-6 libxtst6
+          # The Ubuntu 26.04 hosted image supplies real, non-snap browsers.
+          command -v google-chrome
+          command -v firefox
+          google-chrome --version
+          firefox --version
+          node --version
+          npm --version
+          dpkg-query -W weston xwayland ibus dbus gnome-keyring python3-gi gir1.2-ibus-1.0
+          npm --prefix apps/editor ci --ignore-scripts
+          git clone https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk-full"
+          git -C "$RUNNER_TEMP/emsdk-full" checkout 33aee63cfc6362558d3adcc68a333035e75a391f
+          "$RUNNER_TEMP/emsdk-full/emsdk" install 6.0.9
+          "$RUNNER_TEMP/emsdk-full/emsdk" activate 6.0.9
+      - name: Full ordinary Chrome and Firefox in an owned session
+        shell: bash
+        run: |
+          set -euo pipefail
+          litryn_node_bin="$(dirname "$(command -v node)")"
+          source "$RUNNER_TEMP/emsdk-full/emsdk_env.sh"
+          export PATH="$litryn_node_bin:$PATH"
+          python3 tools/editor_ci_session.py --jobs 2 \
+            --output "$RUNNER_TEMP/litryn-editor-full" \
+            2>&1 | tee "$RUNNER_TEMP/litryn-editor-full-setup/session.log"
+      - name: Retain first-attempt setup, session and matching validation evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: editor-full-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/litryn-editor-full-setup
+            ${{ runner.temp }}/litryn-editor-full/*.log
+            ${{ runner.temp }}/litryn-editor-full/*.json
+            ${{ runner.temp }}/litryn-editor-full/evidence
+            ${{ runner.temp }}/litryn-editor-full/identities
+            /tmp/litryn-*.png
+          if-no-files-found: error
+
+  library-configurations:
+    needs: ci-selection
+    if: ${{ always() && !(needs.ci-selection.result == 'success' && needs.ci-selection.outputs.mode == 'docs-only') }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Shared C-only library profiles (no C++, pkg-config or Python discovery)
+        run: python3 tools/validate.py --jobs 2 --evidence-dir build-evidence/libraries libraries
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: libraries-${{ github.run_attempt }}
+          path: build-evidence/libraries
+          if-no-files-found: error
+
+  luajit:
+    needs: ci-selection
+    if: ${{ always() && !(needs.ci-selection.result == 'success' && needs.ci-selection.outputs.mode == 'docs-only') }}
+    name: isolated-luajit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Record first-attempt context
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -m 700 -p "$RUNNER_TEMP/litryn-luajit/logs"
+          {
+            git rev-parse HEAD
+            git status --porcelain=v1
+            uname -a
+            cat /etc/os-release
+            date -u
+            python3 --version
+          } 2>&1 | tee "$RUNNER_TEMP/litryn-luajit/logs/context.log"
+      - name: Pinned optional native runtime matrix
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B tools/validate.py --jobs 2 \
+            --build-root "$RUNNER_TEMP/litryn-luajit/build" \
+            --evidence-dir "$RUNNER_TEMP/litryn-luajit/evidence/luajit-native" luajit-native \
+            2>&1 | tee "$RUNNER_TEMP/litryn-luajit/logs/luajit-native.log"
+      - name: Retain first-attempt provider evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: luajit-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/litryn-luajit/logs
+            ${{ runner.temp }}/litryn-luajit/evidence
+            ${{ runner.temp }}/litryn-luajit/build/**/CMakeCache.txt
+            ${{ runner.temp }}/litryn-luajit/build/**/compile_commands.json
+            ${{ runner.temp }}/litryn-luajit/build/**/CTestTestfile.cmake
+            ${{ runner.temp }}/litryn-luajit/build/**/CMakeFiles/CMakeConfigureLog.yaml
+            ${{ runner.temp }}/litryn-luajit/build/**/CMakeFiles/*/CMakeCCompiler.cmake
+            ${{ runner.temp }}/litryn-luajit/build/**/CMakeFiles/*/CMakeCXXCompiler.cmake
+            ${{ runner.temp }}/litryn-luajit/build/**/CMakeFiles/*/CMakeSystem.cmake
+            ${{ runner.temp }}/litryn-luajit/build/**/Testing/Temporary/*.log
+          if-no-files-found: error
+
+  ci-result:
+    name: ci-result
+    if: ${{ always() }}
+    needs: [ci-selection, validation-tools, native, hyphenation-liang, harfbuzz-vendored, sanitizer, editor-smoke, portable-wasm, editor-full, library-configurations, luajit]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Require the selected validation outcomes
+        shell: bash
+        env:
+          LITRYN_CI_NEEDS: ${{ toJSON(needs) }}
+        run: |
+          set -euo pipefail
+          mkdir -m 700 "$RUNNER_TEMP/litryn-ci-result"
+          python3 -B tools/ci_selection.py result --output "$RUNNER_TEMP/litryn-ci-result/result.json" \
+            2>&1 | tee "$RUNNER_TEMP/litryn-ci-result/result.log"
+      - name: Retain actual job outcomes
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: ci-result-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/litryn-ci-result
+          if-no-files-found: error

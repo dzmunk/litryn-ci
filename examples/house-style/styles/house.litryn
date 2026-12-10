@@ -5,8 +5,6 @@
   tide: \linear-gradient([sea, rust], angle: 0deg),
   rule: (paint: rust, width: 0.5pt, offset: 2pt),
   pen: (paint: rust, width: 0.4pt),
-  beat: [2pt, 1.5pt],
-  stitch: (paint: rust, width: 0.5pt, dash: [1pt, 1pt]),
   edition: "Autumn edition",
   circulation: [120, 40],
   masthead: (gap: 9pt, ink: rust),
@@ -19,24 +17,16 @@
   align: justify)
 \style(lead, base: body, font-size: 15pt, leading: 19pt)
 \style(aside, base: body, italic: true)
-\style(lead-in, font-weight: 700, color: rust)
+\style(label, font-weight: 700, color: rust)
 \style(kicker, caps: small, tracking: 0.05em, color: rust, underline: rule)
 -- A gradient colours text as it fills a shape, across the text's frame.
 \style(banner, font-weight: 700, color: tide)
--- A paragraph box: its fill, inset and edge read in this library's own names.
-\style(callout, base: body, fill: \tint(sea, amount: 15%), inset: masthead.gap,
-  stroke: (left: pen))
--- An object style: a frame or a drawn shape naming it takes its fill, stroke and corner, read in
--- this library's own names.
-\style(tab, fill: \tint(sea, amount: 15%), stroke: pen, corner: 1mm)
--- A group naming it takes its shadow, the library's sea set 1pt down and right.
-\style(lift, shadow: (paint: sea, offset: (x: 1pt, y: 1pt), blur: 0pt))
 
 \command(note, inputs: (kind: "Note"), takes: inline){
   return doc.format({
     style= 'aside',
     body = doc.content({
-      doc.format({style= 'lead-in', body = doc.text(kind .. ': ')}),
+      doc.format({style= 'label', body = doc.text(kind .. ': ')}),
       doc.forward(body),
     }),
   })
@@ -50,32 +40,6 @@
 }
 
 \command(signoff, inputs: (who: string, copies: 1)){ return doc.text(who .. ' / ' .. copies .. ' copies') }
-
--- A visual command: the page's rule, a rectangle its Lua draws, which a document places by name.
-\command(rule-mark, returns: visual){
-  return doc.rectangle{x = 0.75 * inch, y = 0.62 * inch, width = 4.25 * inch, height = 1 * pt,
-                       fill = 'rust'}
-}
-
--- A visual command may place an artwork by name, with its inputs: this library's own emblem, in
--- its sea.
-\command(stamp, returns: visual){
-  return doc.place{'emblem', x = 5.2 * inch + 5 * mm, y = 0.3 * inch + 5 * mm, tint = 'sea'}
-}
-
-\artwork(emblem, inputs: (tint: color)){\ellipse(width: 2mm, height: 2mm, fill: tint)}
-
--- An artwork a document uses as \house.page-mark(tag: "…"): its input given in the document's
--- names, its body read in this library's. The seal drawn by its name, the rule beside it and the
--- stamp, which places the emblem at the seal's centre; the tab is a frame in the object style
--- `tab`, its text the input set in `lead-in`, in a group whose style `lift` gives it a shadow.
-\artwork(page-mark, inputs: (tag: "House report")){\seal(x: 5.2in, y: 0.3in, fill: rust) \rule-mark
-  \stamp
-  \group(style: lift){\frame(tab, x: 0.75in, y: 0.3in, width: 1.3in, height: 0.25in,
-    style: tab, text-style: lead-in){\tag}}}
-
--- doc.block with no option: its text a block of its own, as \block{...} written there is.
-\command(passage, takes: inline, returns: blocks){ return doc.block({body = doc.forward(body)}) }
 
 -- A list input: a call passes a list written out or by name, house.circulation here.
 \command(tally, inputs: (counts: list)){

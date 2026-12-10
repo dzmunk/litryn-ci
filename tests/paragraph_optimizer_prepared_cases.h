@@ -268,8 +268,7 @@ static bool prepared_bot_and_identity(void)
     litryn_hyphenation_result *h;
     CHECK(hyphenate(&s, &l, &h));
     spacing p = {.stretch = 20, .shrink = 5};
-    /* A measure whose first pass composes (every line within tolerance). */
-    litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 80);
+    litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 70);
     q.shape = bot_shape;
     litryn_paragraph_interactive_options options = {.spacing_intrinsic = intrinsic,
                                                     .spacing_intrinsic_user = &p,
@@ -447,7 +446,7 @@ static bool prepared_real_locality(bool bounded)
         s.typography = tr.result;
         CHECK(finish(&s, &b, LITRYN_TYPESETTING_AUTO));
         litryn_hyphenation_liang_context context = {.allocator = litryn_allocator_system(),
-                                                    .registry = test_hyphenation()};
+                                                    .registry = litryn_hyphenation_liang_builtin()};
         litryn_hyphenation_request hq = {.linebreak = s.breaks.result,
                                          .provider = litryn_hyphenation_liang_provide,
                                          .provider_user = &context};

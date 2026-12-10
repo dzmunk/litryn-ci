@@ -90,7 +90,7 @@ await assert.rejects(
     }),
     /transport failed/,
 );
-// No artificial ceiling (DEVELOPMENT "No artificial limits"): a publication larger than the former 128 MiB allowance
+// No artificial ceiling (ROADMAP D11): a publication larger than the former 128 MiB allowance
 // loads; only a length the representation cannot hold refuses (above).
 {
     const size = 134217728 + 16;

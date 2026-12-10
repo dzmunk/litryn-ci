@@ -3,15 +3,13 @@
 #ifndef LITRYN_EDIT_COMPARISON_BENCH_H
 #define LITRYN_EDIT_COMPARISON_BENCH_H
 
-#include "authored_edit.h"
-#include "authored_plan.h"
+#include "editor_caret.h"
 #include "source_metrics.h"
 #include "test.h"
-#include "test_text_plan.h"
 
 /* Untimed independent reconstruction: plans may outlive every construction
  * frontend. Expected source/display/origins come from fixture literals, never
- * from a plan's returned edit. */
+ * from a plan's returned edit. This also exercises the actual current caret map. */
 static bool verify_comparison_transaction(litryn_allocator allocator, const char *before,
                                           size_t before_length, size_t start, size_t removed,
                                           const char *payload, size_t payload_length,
@@ -50,7 +48,8 @@ static bool verify_comparison_transaction(litryn_allocator allocator, const char
         .replacement_length = payload_length};
     litryn_authored_edit_disposition disposition;
     litryn_authored_edit_capability capability;
-    REQUIRE(test_text_plan_create(allocator, &request, &plan, &disposition, &capability, NULL));
+    REQUIRE(litryn_authored_text_edit_plan_create(allocator, &request, &plan, &disposition,
+                                                  &capability, NULL));
     CHECK(disposition == (noop ? LITRYN_AUTHORED_EDIT_NOOP : LITRYN_AUTHORED_EDIT_PREPARED));
     CHECK(capability == LITRYN_AUTHORED_EDIT_CAPABLE);
     if (payload_length == 0 && explicit_start == SIZE_MAX)
@@ -104,11 +103,60 @@ static bool verify_comparison_transaction(litryn_allocator allocator, const char
     REQUIRE(litryn_authored_result_source(result, 0, &entry));
     CHECK(entry.id.value == BENCH_SOURCE_ID && entry.revision == post.revision &&
           entry.length == expected_length);
-    /* The displayed text and the caret after an edit are the session's (litryn.session_text_edits
-     * checks both after every corpus edit); here the reconstruction's bytes and lowering. */
-    (void)display;
-    (void)display_length;
-    (void)explicit_start;
+    litryn_editor_view *view = NULL;
+    const litryn_editor_view_request view_request = {
+        source, syntax, result, {BENCH_SOURCE_ID}, post.revision, expected_length};
+    REQUIRE(litryn_editor_view_create(allocator, &view_request, &view));
+    CHECK(litryn_editor_view_block_count(view) == 1);
+    litryn_editor_view_block block;
+    REQUIRE(litryn_editor_view_block_at(view, 0, &block));
+    CHECK(block.kind == LITRYN_EDITOR_VIEW_BLOCK_PARAGRAPH);
+    const bool shield = explicit_start != SIZE_MAX;
+    CHECK(litryn_editor_view_run_count(view) == (shield ? 3u : 1u));
+    size_t copied = 0;
+    for (size_t i = 0; i < litryn_editor_view_run_count(view); ++i)
+    {
+        litryn_editor_view_run run;
+        REQUIRE(litryn_editor_view_run_at(view, i, &run));
+        const size_t origin_start = !shield || i == 0 ? 0
+                                    : i == 1          ? explicit_start
+                                                      : explicit_start + 8;
+        const size_t origin_length = !shield  ? expected_length - 1
+                                     : i == 0 ? explicit_start
+                                     : i == 1 ? 8
+                                              : 2;
+        CHECK(run.fragment.kind == (shield && i == 1 ? LITRYN_AUTHORED_TEXT_EXPLICIT_SPACE
+                                                     : LITRYN_AUTHORED_TEXT_LITERAL_BYTES));
+        CHECK(run.fragment.origin.start == origin_start &&
+              run.fragment.origin.length == origin_length);
+        CHECK(run.fragment.origin.source_entry == 0);
+        CHECK(run.fragment.origin.role == LITRYN_AUTHORED_ORIGIN_TEXT_FRAGMENT);
+        size_t length;
+        REQUIRE(litryn_editor_view_copy_run_text(
+            view, i, source, (litryn_source_id){BENCH_SOURCE_ID}, post.revision, expected_length,
+            actual + copied, expected_length - copied, &length, NULL));
+        copied += length;
+    }
+    CHECK(copied == display_length && memcmp(actual, display, display_length) == 0);
+    litryn_editor_caret_location_disposition located;
+    litryn_editor_caret_location_reason reason;
+    litryn_editor_selection_endpoint endpoint;
+    const litryn_authored_edit_caret caret = {post.source_id, post.revision, post.start,
+                                              post.start_affinity};
+    /* Generic source replacement returns an endpoint, not the optional Unicode
+     * collapsed-deletion API's canonical affinity. Map that exact endpoint. */
+    REQUIRE(litryn_editor_selection_locate_endpoint(view, result, source, post.source_id,
+                                                    post.revision, expected_length, caret, &located,
+                                                    &reason, &endpoint, NULL));
+    CHECK(located == LITRYN_EDITOR_CARET_LOCATION_FOUND &&
+          reason == LITRYN_EDITOR_CARET_LOCATION_REASON_NONE);
+    CHECK(endpoint.source.position == post.start && endpoint.source.affinity == affinity);
+    CHECK(endpoint.target.kind == LITRYN_EDITOR_VISUAL_RUN);
+    CHECK(endpoint.target.index ==
+          (shield && affinity == LITRYN_AUTHORED_EDIT_BEFORE_NEXT ? 1u : 0u));
+    CHECK(endpoint.target.display_byte_offset ==
+          (shield && affinity == LITRYN_AUTHORED_EDIT_BEFORE_NEXT ? 0 : post_position));
+    litryn_editor_view_destroy(view);
     litryn_authored_result_destroy(result);
     litryn_syntax_tree_destroy(syntax);
     litryn_token_stream_destroy(tokens);
@@ -251,8 +299,8 @@ static bool run_edit_comparison(size_t count, size_t piece_bytes)
             const size_t live_before = counter.live_bytes;
             const size_t calls_before = counter.calls;
             CHECK(time_now(&start));
-            const litryn_result status =
-                test_text_plan_create(allocator, &request, &plan, &disposition, &capability, &work);
+            const litryn_result status = litryn_authored_text_edit_plan_create(
+                allocator, &request, &plan, &disposition, &capability, &work);
             CHECK(time_now(&end));
             samples[sample] = elapsed_ms(start, end);
             COMPARISON_CHECK(status == LITRYN_OK);

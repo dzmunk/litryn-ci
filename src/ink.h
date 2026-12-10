@@ -3,7 +3,7 @@
 #include "litryn/types.h"
 #include <stdbool.h>
 
-/* What a colour prints as (LANGUAGE §5), a leaf every painter shares: the colour readers, the
+/* What a colour prints as (LANGUAGE_12 §5), a leaf every painter shares: the colour readers, the
  * publishing graph, typography, the text display and the PDF and SVG writers. Beside it travels
  * the sRGB 0xRRGGBB that previews it on screen; the PDF paints the ink. The zero ink is
  * LITRYN_INK_RGB: the preview is the colour, as an `(r:, g:, b:)` record writes it. */
@@ -22,12 +22,12 @@ typedef enum litryn_ink_space
 #define LITRYN_INK_ONE 10000u
 #define LITRYN_INK_LAB_OFFSET 12800u
 
-/* `flags`: the built-in `black` itself, which text overprints by default (LANGUAGE §5), and the
+/* `flags`: the built-in `black` itself, which text overprints by default (LANGUAGE_12 §5), and the
  * built-in `white` or `paper` itself, no ink, which a gradient takes into its other stops' space.
  * A tint of either is a colour of its own, without the flag. */
 #define LITRYN_INK_BLACK 1u
 #define LITRYN_INK_BLANK 2u
-/* How text prints its ink (its `overprint`, LANGUAGE §5), folded in by typography for the
+/* How text prints its ink (its `overprint`, LANGUAGE_12 §5), folded in by typography for the
  * text's runs alone: OVERPRINT, its fill prints over what is under it whatever the colour;
  * KNOCKOUT, it does not, even in the built-in black. Neither is a colour's own. */
 #define LITRYN_INK_OVERPRINT 4u
@@ -41,11 +41,9 @@ typedef struct litryn_ink
     litryn_u16 reserved; /* Zero: an ink compares by its bytes. */
 } litryn_ink;
 
-/* A spot ink (LANGUAGE §5): its name, 1 to LITRYN_INK_NAME_BYTES - 1 bytes of UTF-8, and the
- * CMYK it stands for where the ink is not printed, each channel to LITRYN_INK_ONE. The bound is
- * PDF's own: a name object's bytes are at most 127 (ISO 32000-1 Annex C), and the separation is
- * named by the ink's name. */
-#define LITRYN_INK_NAME_BYTES 128u
+/* A spot ink (LANGUAGE_12 §5): its name, 1 to LITRYN_INK_NAME_BYTES - 1 bytes of UTF-8, and the
+ * CMYK it stands for where the ink is not printed, each channel to LITRYN_INK_ONE. */
+#define LITRYN_INK_NAME_BYTES 64u
 
 typedef struct litryn_spot_ink
 {
@@ -55,7 +53,7 @@ typedef struct litryn_spot_ink
 
 bool litryn_ink_equal(const litryn_ink *, const litryn_ink *);
 
-/* The sRGB 0xRRGGBB previewing an ink, deterministic and exact in integers (OUTPUT, Print
+/* The sRGB 0xRRGGBB previewing an ink, deterministic and exact in integers (LIVE_PUBLISHING, Print
  * colour): grey and CMYK naively, r = 255 (1 - c)(1 - k) and so on, rounded half up; a spot as
  * its fallback CMYK times its tint; registration as every ink at its tint; Lab through XYZ (D50)
  * and the Bradford-adapted sRGB matrix in 2^-30 fixed point, then sRGB's transfer by a table of

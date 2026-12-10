@@ -1,9 +1,0 @@
-Hyphenation patterns for Upper Sorbian (hsb), version 1997-03-22.
-Copyright (C) 1997 Eduard Werner
-Authors: Eduard Werner.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-hsb.tex is the original source, and upstream/hyph-hsb.pat.txt and upstream/hyph-hsb.hyp.txt its plain patterns and exceptions, copied unchanged.
-Litryn's packs/hsb.hyph is generated from hyph-hsb.pat.txt and hyph-hsb.hyp.txt by tools/compile_hyphenation.py.
-
-Licence: LPPL-1.3c; see LICENSE.

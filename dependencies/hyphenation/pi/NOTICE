@@ -1,9 +1,0 @@
-Hyphenation patterns for Pāli (pi), version 2018-06-29.
-Copyright (C) 2018 Wie-Ming Cittānurakkho Bhikkhu
-Authors: Wie-Ming Cittānurakkho Bhikkhu.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-pi.tex is the original source, and upstream/hyph-pi.pat.txt its plain patterns, copied unchanged.
-Litryn's packs/pi.hyph is generated from hyph-pi.pat.txt by tools/compile_hyphenation.py.
-
-Licence: MIT; see LICENSE.

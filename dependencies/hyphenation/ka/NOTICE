@@ -1,9 +1,0 @@
-Hyphenation patterns for Georgian (ka), version 0.3 (April 2013).
-Copyright (C) 2013 Levan Shoshiashvili
-Authors: Levan Shoshiashvili.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-ka.tex is the original source, and upstream/hyph-ka.pat.txt its plain patterns, copied unchanged.
-Litryn's packs/ka.hyph is generated from hyph-ka.pat.txt by tools/compile_hyphenation.py.
-
-Licence: MIT; see LICENSE.

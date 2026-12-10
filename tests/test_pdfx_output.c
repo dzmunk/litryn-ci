@@ -1,4 +1,4 @@
-/* Independent evidence of PDF/X-4 output (OUTPUT "PDF/X-4"): this runs the shipped
+/* Independent evidence of PDF/X-4 output (LIVE_PUBLISHING "PDF/X-4"): this runs the shipped
  * `litryn compile --pdf-standard x4` and reads the files it writes with its own small reader, no
  * engine code but core's ICC judge (icc.h) for the sRGB profile. Each rule the writer claims is a
  * predicate over the file's bytes, from ISO 15930-7 (PDF/X-4) and ISO 32000-1, not from the
@@ -12,11 +12,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 
 #include "icc.h"
-#include "pdf.h"
-#include "pdf_streams.h"
-#include "platform.h"
 
 #define CHECK(x) \
     do \
@@ -75,7 +73,8 @@ static bool copy_file(const char *from, const char *to)
 
 static int run(const char *command)
 {
-    return litryn_platform_shell(command);
+    const int status = system(command);
+    return status != -1 && WIFEXITED(status) ? WEXITSTATUS(status) : -1;
 }
 
 /* Compile work/name.litryn (written from `source`) with the project at `work`, to work/name.pdf,
@@ -90,7 +89,7 @@ static int compile(const char *source, const char *name, const char *extra)
     }
     snprintf(command, sizeof(command),
              "SOURCE_DATE_EPOCH=1764547200 '%s' compile '%s' -o '%s/%s.pdf' --font-dir "
-             "'%s/dependencies/fonts/tinos' --library-root '%s' %s 2>'%s/%s.err'",
+             "'%s/tests/fonts/tinos' --library-root '%s' %s 2>'%s/%s.err'",
              litryn, path, work, name, root, work, extra, work, name);
     return run(command);
 }
@@ -129,33 +128,11 @@ static size_t error_count(const char *name, const char *text)
     return count;
 }
 
-static bool output_raw(const char *name, bytes *out)
+static bool output(const char *name, bytes *out)
 {
     char path[1024];
     snprintf(path, sizeof(path), "%s/%s.pdf", work, name);
     return read_file(path, out);
-}
-
-/* name.pdf as the rules read it: its object streams' objects in their places and its compressed
- * streams inflated (pdf_streams.h). */
-static bool output(const char *name, bytes *out)
-{
-    bytes raw = {0};
-    CHECK(output_raw(name, &raw));
-    /* Its file structure whole (OUTPUT "PDF file structure"), as ISO 15930-7 admits it. */
-    pdf_streams_file file;
-    CHECK(pdf_streams_structure(raw.data, raw.length, &file));
-    litryn_vector expanded;
-    const bool made = pdf_streams_expand(raw.data, raw.length, &expanded);
-    bytes_free(&raw);
-    CHECK(made);
-    out->data = malloc(expanded.length + 1);
-    CHECK(out->data);
-    memcpy(out->data, expanded.data, expanded.length);
-    out->data[expanded.length] = 0;
-    out->length = expanded.length;
-    litryn_vector_destroy(&expanded);
-    return true;
 }
 
 static const unsigned char *find_in(const unsigned char *data, size_t length, const char *needle)
@@ -202,12 +179,10 @@ static bool object_of(const bytes *pdf, unsigned long id, const unsigned char **
     return true;
 }
 
-/* A stream object's data, by its /Length, direct or indirect; a stream the writer compressed
- * (/FlateDecode, no /DecodeParms) inflated into *held, which the caller frees. */
+/* A stream object's data, by its /Length, direct or indirect. */
 static bool stream_of(const bytes *pdf, unsigned long id, const unsigned char **data,
-                      size_t *length, bytes *held)
+                      size_t *length)
 {
-    *held = (bytes){0};
     const unsigned char *object;
     size_t size;
     if (!object_of(pdf, id, &object, &size))
@@ -238,42 +213,14 @@ static bool stream_of(const bytes *pdf, unsigned long id, const unsigned char **
     }
     *data = start + strlen(">>\nstream\n");
     *length = n;
-    if (*data + n > pdf->data + pdf->length || memcmp(*data + n, "\nendstream", 10))
-    {
-        return false;
-    }
-    const size_t head = (size_t)(start - object);
-    if (!find_in(object, head, "/Filter /FlateDecode ") || find_in(object, head, "/DecodeParms"))
-    {
-        return true;
-    }
-    for (size_t capacity = 8 * n + 1024;; capacity *= 2)
-    {
-        free(held->data);
-        held->data = malloc(capacity);
-        if (!held->data)
-        {
-            return false;
-        }
-        const litryn_result r = litryn_pdf_inflate(*data, n, held->data, capacity, &held->length);
-        if (r == LITRYN_OK)
-        {
-            *data = held->data;
-            *length = held->length;
-            return true;
-        }
-        if (r != LITRYN_ERROR_LIMIT)
-        {
-            bytes_free(held);
-            return false;
-        }
-    }
+    return *data + n <= pdf->data + pdf->length && !memcmp(*data + n, "\nendstream", 10);
 }
 
-/* The trailer's entries: the cross-reference stream's dictionary (OUTPUT "PDF file structure"). */
+/* The trailer dictionary's bytes. */
 static const unsigned char *trailer(const bytes *pdf)
 {
-    return find(pdf, "<< /Type /XRef ");
+    const unsigned char *at = find(pdf, "trailer\n<<");
+    return at;
 }
 
 /* ---- The rules -------------------------------------------------------------------------- */
@@ -307,19 +254,15 @@ static bool rule_output_intent(const bytes *pdf)
     const unsigned long id = number_after(profile_key, "/DestOutputProfile ");
     const unsigned char *object, *data;
     size_t size, length;
-    bytes held = {0};
     if (!object_of(pdf, id, &object, &size) || !find_in(object, size, "/N 4 ") ||
-        !stream_of(pdf, id, &data, &length, &held) || length < 132)
+        !stream_of(pdf, id, &data, &length) || length < 132)
     {
-        bytes_free(&held);
         return false;
     }
     const uint32_t stated =
         (uint32_t)data[0] << 24 | (uint32_t)data[1] << 16 | (uint32_t)data[2] << 8 | data[3];
-    const bool holds = stated == length && !memcmp(data + 12, "prtr", 4) &&
-                       !memcmp(data + 16, "CMYK", 4) && !memcmp(data + 36, "acsp", 4);
-    bytes_free(&held);
-    return holds;
+    return stated == length && !memcmp(data + 12, "prtr", 4) && !memcmp(data + 16, "CMYK", 4) &&
+           !memcmp(data + 36, "acsp", 4);
 }
 
 /* The Info dictionary: GTS_PDFXVersion (PDF/X-4), Trapped /False, a Title and both dates. */
@@ -345,7 +288,6 @@ static bool rule_metadata(const bytes *pdf)
     const unsigned char *key = find(pdf, "/Metadata ");
     const unsigned char *head, *xml;
     size_t head_size, length;
-    bytes held = {0};
     if (!key) // The catalog's reference.
     {
         return false;
@@ -353,10 +295,8 @@ static bool rule_metadata(const bytes *pdf)
     const unsigned long id = number_after(key, "/Metadata ");
     if (!object_of(pdf, id, &head, &head_size) ||
         !find_in(head, head_size, "/Type /Metadata /Subtype /XML") ||
-        !stream_of(pdf, id, &xml, &length, &held) || held.data)
+        !stream_of(pdf, id, &xml, &length))
     {
-        /* X-4 readers find the metadata as it is: it is never compressed. */
-        bytes_free(&held);
         return false;
     }
     static const char *const required[] = {
@@ -454,8 +394,7 @@ static bool rule_srgb(const bytes *pdf)
         const unsigned long id = number_after(at, "[/ICCBased ");
         const unsigned char *object, *data;
         size_t size, length;
-        bytes held = {0};
-        if (!object_of(pdf, id, &object, &size) || !stream_of(pdf, id, &data, &length, &held))
+        if (!object_of(pdf, id, &object, &size) || !stream_of(pdf, id, &data, &length))
         {
             return false;
         }
@@ -466,7 +405,6 @@ static bool rule_srgb(const bytes *pdf)
         uint32_t stated;
         const litryn_icc_verdict verdict =
             litryn_icc_judge(&parts, three ? LITRYN_ICC_RGB : LITRYN_ICC_GRAY, &stated);
-        bytes_free(&held);
         if (verdict == LITRYN_ICC_REFUSED || (at == named + 6 && verdict != LITRYN_ICC_SRGB))
         {
             return false;
@@ -592,32 +530,17 @@ static bool rules_hold(void)
 {
     char math[1100];
     snprintf(math, sizeof(math),
-             "--math-font '%s/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
+             "--math-font '%s/tests/fonts/stix-two-math/STIXTwoMath-Regular.otf'", root);
     char x4[1200];
     snprintf(x4, sizeof(x4), "%s --pdf-standard x4", math);
-    /* The rules read the file written with --pdf-uncompressed, which is the compressed one, every
-     * stream inflated (pdf_streams.h), and hold in the compressed one as written too. */
-    char x4_plain[1300], math_plain[1200];
-    snprintf(x4_plain, sizeof(x4_plain), "%s --pdf-uncompressed", x4);
-    snprintf(math_plain, sizeof(math_plain), "%s --pdf-uncompressed", math);
-    CHECK(compile(rich, "rich-x4-packed", x4) == 0);
-    CHECK(compile(rich, "rich-x4", x4_plain) == 0);
-    CHECK(compile(rich, "rich", math_plain) == 0);
-    bytes x = {0}, ordinary = {0}, packed = {0};
-    {
-        bytes a_raw = {0}, b_raw = {0};
-        CHECK(output_raw("rich-x4-packed", &a_raw) && output_raw("rich-x4", &b_raw));
-        const litryn_vector a = {.data = a_raw.data, .length = a_raw.length, .element_size = 1};
-        const litryn_vector b = {.data = b_raw.data, .length = b_raw.length, .element_size = 1};
-        CHECK(pdf_streams_same(&a, &b) && a_raw.length < b_raw.length);
-        bytes_free(&a_raw);
-        bytes_free(&b_raw);
-    }
-    CHECK(output("rich-x4", &x) && output("rich", &ordinary) && output("rich-x4-packed", &packed));
+    CHECK(compile(rich, "rich-x4", x4) == 0);
+    CHECK(compile(rich, "rich", math) == 0);
+    bytes x = {0}, ordinary = {0};
+    CHECK(output("rich-x4", &x) && output("rich", &ordinary));
     for (size_t i = 0; i < sizeof(rules) / sizeof(rules[0]); ++i)
     {
         const rule *r = &rules[i];
-        if (!r->holds(&x) || !r->holds(&packed))
+        if (!r->holds(&x))
         {
             fprintf(stderr, "rule %s does not hold in X output\n", r->name);
             return false;
@@ -661,7 +584,6 @@ static bool rules_hold(void)
     CHECK(find(&ordinary, "%PDF-1.7\n") && find(&ordinary, "/DeviceRGB"));
     bytes_free(&x);
     bytes_free(&ordinary);
-    bytes_free(&packed);
     return true;
 }
 
@@ -674,11 +596,8 @@ static bool reproducible(void)
     CHECK(compile(plain, "same-a", "--pdf-standard x4") == 0);
     CHECK(compile(plain, "same-b", "--pdf-standard x4") == 0);
     bytes a = {0}, b = {0};
-    CHECK(output_raw("same-a", &a) && output_raw("same-b", &b));
-    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
-    bytes_free(&a);
-    bytes_free(&b);
     CHECK(output("same-a", &a) && output("same-b", &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
     /* A publication with no story holds every rule but those of what it does not paint. */
     CHECK(rule_version(&a) && rule_output_intent(&a) && rule_info(&a) && rule_identifier(&a) &&
           rule_no_device_rgb(&a) && rule_srgb(&a) && rule_boxes(&a));
@@ -826,24 +745,6 @@ static bool patched(const char *from, const char *to, size_t at, const void *wit
     return ok;
 }
 
-/* name.pdf, already written, read as the same source written with --pdf-uncompressed, which it is
- * with every stream inflated (pdf_streams.h). */
-static bool output_expanded(const char *source, const char *name, const char *extra, bytes *out)
-{
-    char plain[256], flags[1300];
-    snprintf(plain, sizeof(plain), "%s-plain", name);
-    snprintf(flags, sizeof(flags), "%s --pdf-uncompressed", extra);
-    CHECK(compile(source, plain, flags) == 0);
-    bytes packed = {0}, unpacked = {0};
-    CHECK(output_raw(name, &packed) && output_raw(plain, &unpacked));
-    const litryn_vector a = {.data = packed.data, .length = packed.length, .element_size = 1};
-    const litryn_vector b = {.data = unpacked.data, .length = unpacked.length, .element_size = 1};
-    const bool same = pdf_streams_same(&a, &b);
-    bytes_free(&packed);
-    bytes_free(&unpacked);
-    return same && output(plain, out);
-}
-
 static bool refusal(const char *source, const char *name, const char *says)
 {
     if (compile(source, name, "--pdf-standard x4") != 7 || !error_says(name, says))
@@ -975,9 +876,8 @@ static bool refusals(void)
     CHECK(refusal(PLACE("wide-45.jpg"), "image-45", "image-45.litryn:2:"));
     CHECK(
         error_says("image-45", "this image's own ICC profile is a version PDF/X-4 does not take"));
-    /* A profile no PDF carries is the image file's problem: the image stands in, left out. */
-    CHECK(compile(PLACE("wide-50.jpg"), "image-50", "--pdf-standard x4") == 3);
-    CHECK(error_says("image-50", "image-50.litryn:2:20: this image's embedded colour profile"));
+    CHECK(compile(PLACE("wide-50.jpg"), "image-50", "--pdf-standard x4") == 5);
+    CHECK(error_says("image-50", "image-50.litryn:2:27: image file refused: wide-50.jpg"));
     CHECK(compile(PLACE("wide-42.jpg"), "image-42", "--pdf-standard x4") == 0);
     CHECK(error_count("image-42", "ICC") == 0);
     CHECK(compile(PLACE("srgb-43.jpg"), "image-srgb", "--pdf-standard x4") == 0);
@@ -996,7 +896,7 @@ static bool refusals(void)
                    "/BitsPerComponent 8 /Interpolate false /Length 1 >>\nstream\n\x80\nendstream"));
     CHECK(compile(PLACE("press-ready.pdf"), "placed-ready", "--pdf-standard x4") == 0);
     bytes placed = {0};
-    CHECK(output_expanded(PLACE("press-ready.pdf"), "placed-ready", "--pdf-standard x4", &placed));
+    CHECK(output("placed-ready", &placed));
     CHECK(rule_no_device_rgb(&placed) && rule_version(&placed) && rule_info(&placed));
     bytes_free(&placed);
     /* The same RGB page prints in an ordinary PDF. */
@@ -1102,13 +1002,12 @@ static bool usage(void)
     char command[4096];
     snprintf(command, sizeof(command),
              "'%s' compile '%s/standard-x5.litryn' --check --pdf-standard x4 --font-dir "
-             "'%s/dependencies/fonts/tinos' --library-root '%s' 2>/dev/null",
+             "'%s/tests/fonts/tinos' --library-root '%s' 2>/dev/null",
              litryn, work, root, work);
     CHECK(run(command) == 0);
     snprintf(command, sizeof(command),
              "SOURCE_DATE_EPOCH=soon '%s' compile '%s/standard-x5.litryn' -o '%s/soon.pdf' "
-             "--pdf-standard x4 --font-dir '%s/dependencies/fonts/tinos' --library-root '%s' "
-             "2>/dev/null",
+             "--pdf-standard x4 --font-dir '%s/tests/fonts/tinos' --library-root '%s' 2>/dev/null",
              litryn, work, work, root, work);
     CHECK(run(command) == 2);
     return true;

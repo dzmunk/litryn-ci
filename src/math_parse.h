@@ -3,7 +3,7 @@
 #include "litryn/allocator.h"
 #include "litryn/types.h"
 
-/* Maths notation (LANGUAGE §12 "Maths"): the exact payload of `\( … \)` or an `\equation`'s
+/* Maths notation (LANGUAGE_12 §12 "Maths"): the exact payload of `\( … \)` or an `\equation`'s
  * body read as the closed TeX subset into an atom tree, without executing anything. Every node
  * keeps its payload byte range, so every refusal is located inside the maths. A leaf on the
  * caller's allocator: the publishing graph refuses where the maths stands, and shaping lays the
@@ -72,7 +72,6 @@ typedef struct litryn_math_node
     size_t text_start, text_length; /* TEXT. */
     int mu;                         /* SPACE. */
     bool limits;                    /* LARGE, or an OP-class TEXT: limits in display style. */
-    bool always_limits;             /* `\limits` follows it: limits in a line too. */
     bool binom;                     /* FRACTION: `\binom`. */
 } litryn_math_node;
 
@@ -143,9 +142,5 @@ litryn_result litryn_math_parse(litryn_allocator, const unsigned char *payload, 
                                 bool display, litryn_math_tree *out,
                                 litryn_math_parse_report *report);
 void litryn_math_tree_destroy(litryn_math_tree *);
-
-/* The maths name closest to name[0 .. length) (written without its backslash), as close_name.h
- * finds one; NULL when no name is close or `name` is one. */
-const char *litryn_math_close_name(const unsigned char *name, size_t length);
 
 #endif

@@ -7,7 +7,7 @@ the browser-owned Wasm static-hosting route and do not describe the current live
 deployment. Merging them does not deploy or restart anything. There is no Litryn
 build timer, persistent service, extra account, or automatic startup after reboot.
 
-The normal editor walkthrough is [EDITOR_GUIDE](../../docs/EDITOR_GUIDE.md).
+The normal editor walkthrough is [EDITOR_QUICKSTART](../../docs/EDITOR_QUICKSTART.md).
 Public visitors get separate native workers, source and Undo history. The gateway
 requires both a private session cookie and the editor's capability URL. Workers
 run in separate filesystem/network namespaces with resource limits. They cannot
@@ -145,11 +145,17 @@ root=/home/david/repositories/litryn
 "$(cat "$root/hosting/node-path")" "$root/hosting/check.mjs"
 ```
 
-On the workstation, the release pruning check:
+On the workstation, a Chrome HTTPS smoke check uses an isolated browser profile:
 
 ```sh
+node tools/hosting/check_browser.mjs google-chrome
 python3 -B tools/hosting/check_prune.py
 ```
+
+It exercises real portal input, matching native publication, source editing,
+Undo/Redo, then closes its own session. The existing Firefox
+browser driver requires the repository's isolated ordinary-browser environment;
+do not change desktop IBus/keyboard settings to run it.
 
 If startup fails, read `logs/host.log` and the corresponding session log. Do not
 bypass namespace/cgroup failures by running workers unsandboxed. If a build fails,

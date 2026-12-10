@@ -1,20 +1,7 @@
 #include "evaluated_view.h"
 #include "litryn/vector.h"
 #include "utf8.h"
-#include <stddef.h>
 #include <string.h>
-
-/* A view's occurrences, held by every view that took them unchanged (litryn_evaluated_request.last)
- * and freed with the last of them. Made with the itemization's chunk allocator, which outlives
- * every view holding its chunks, they can be held as the chunks are; made with the view's own,
- * they are its alone. */
-typedef struct occurrence_block
-{
-    litryn_allocator allocator;
-    size_t references, size;
-    bool shared;
-    litryn_evaluated_occurrence records[];
-} occurrence_block;
 
 struct litryn_evaluated_view
 {
@@ -27,22 +14,11 @@ struct litryn_evaluated_view
     litryn_evaluated_limits limits;
     litryn_evaluated_work work;
     bool limited, failed;
-    litryn_vector bytes, text, paragraphs, boundaries;
-    /* The typography's contexts, held, not copied (litryn_typography_store). */
-    const litryn_typography_store *store;
-    occurrence_block *occurrences;
-    size_t occurrence_count, depth; /* Its occurrences, and the deepest one's depth. */
-    size_t context_bytes;           /* What its contexts' text values were charged. */
-    /* The view it took its records from but for paragraph `spliced` (SIZE_MAX: none), by that
-     * view's identity and story (litryn_evaluated_taken_from). */
-    size_t spliced;
-    litryn_evaluated_identity spliced_from;
-    litryn_authored_handle spliced_story;
-    litryn_vector components, calls, fields, definitions, forwards;
+    litryn_vector bytes, text, paragraphs, boundaries, contexts;
+    litryn_vector occurrences, components, calls, fields, definitions, forwards;
     /* The itemization's chunks (the first `held` held), its suppliers, and each chunk's bases. */
     litryn_vector places, suppliers, bases;
     size_t held, item_count, mapping_count;
-    bool plain; /* Its realization's (litryn_content_realization_plain). */
 };
 
 #define TRY(expression) \
@@ -132,7 +108,7 @@ static bool range(size_t start, size_t length, size_t total)
 static bool origin(const litryn_evaluated_view *v, litryn_authored_origin o)
 {
     return o.source_entry == 0 ? range(o.start, o.length, v->identity.source_length)
-                               /* In a file the document includes (LANGUAGE §7), in its
+                               /* In a file the document includes (LANGUAGE_12 §7), in its
                                   own length. Inspection only, never a caret. */
                                : litryn_authored_result_origin_fits(v->story_authored, &o);
 }
@@ -197,8 +173,7 @@ static litryn_result calls(litryn_evaluated_view *v, const litryn_evaluated_requ
                                      .header = c->header,
                                      .setup = in->setup,
                                      .first_definition = v->definitions.length,
-                                     .first_field = v->fields.length,
-                                     .problem = stand_in && in->problem};
+                                     .first_field = v->fields.length};
         out.setup.command = NULL;
         {
             TRY(visit(v, 1));
@@ -282,53 +257,9 @@ static litryn_result check_command(litryn_evaluated_view *v, const litryn_evalua
     return LITRYN_OK;
 }
 
-/* A block for `count` occurrences, charged to the view's storage as its own allocations are. */
-static litryn_result occurrence_block_create(litryn_evaluated_view *v, litryn_allocator shared,
-                                             size_t count)
-{
-    if (count > (SIZE_MAX - sizeof(occurrence_block)) / sizeof(litryn_evaluated_occurrence) ||
-        sizeof(occurrence_block) + count * sizeof(litryn_evaluated_occurrence) >
-            v->limits.storage_bytes - v->work.live_bytes)
-    {
-        v->limited = true;
-        return LITRYN_ERROR_LIMIT;
-    }
-    const size_t size = sizeof(occurrence_block) + count * sizeof(litryn_evaluated_occurrence);
-    const bool held = litryn_allocator_is_valid(shared);
-    const litryn_allocator allocator = held ? shared : v->allocator;
-    occurrence_block *b = NULL;
-    const litryn_result status =
-        litryn_allocate(allocator, size, _Alignof(occurrence_block), (void **)&b);
-    if (status != LITRYN_OK)
-    {
-        v->failed = true;
-        return status;
-    }
-    *b = (occurrence_block){.allocator = allocator, .references = 1, .size = size, .shared = held};
-    v->occurrences = b;
-    v->work.live_bytes += size;
-    ++v->work.allocations;
-    if (v->work.live_bytes > v->work.peak_bytes)
-    {
-        v->work.peak_bytes = v->work.live_bytes;
-    }
-    return LITRYN_OK;
-}
-
-static void occurrence_block_drop(occurrence_block *b)
-{
-    if (b && --b->references == 0)
-    {
-        litryn_deallocate(b->allocator, b, b->size, _Alignof(occurrence_block));
-    }
-}
-
-static litryn_result occurrences(litryn_evaluated_view *v, const litryn_content_realization *r,
-                                 litryn_allocator shared)
+static litryn_result occurrences(litryn_evaluated_view *v, const litryn_content_realization *r)
 {
     const size_t count = litryn_content_realization_occurrence_count(r);
-    TRY(occurrence_block_create(v, shared, count));
-    litryn_evaluated_occurrence *all = v->occurrences->records;
     for (size_t i = 0; i < count; ++i)
     {
         TRY(visit(v, 1));
@@ -338,36 +269,22 @@ static litryn_result occurrences(litryn_evaluated_view *v, const litryn_content_
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        size_t contexts = 0;
-        (void)litryn_typography_store_contexts(v->store, &contexts);
-        if (o.context >= contexts || (o.call != SIZE_MAX && o.call >= v->calls.length))
+        if (o.context >= v->contexts.length || (o.call != SIZE_MAX && o.call >= v->calls.length))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
+        const litryn_evaluated_occurrence *all = v->occurrences.data;
         const size_t parent = o.parent == SIZE_MAX ? SIZE_MAX : all[o.parent].component;
         const size_t depth = o.parent == SIZE_MAX ? 1 : all[o.parent].depth + 1;
         if (depth > v->limits.depth)
         {
             return LITRYN_ERROR_LIMIT;
         }
-        v->depth = depth > v->depth ? depth : v->depth;
         litryn_evaluated_occurrence copy = {
             .source = o,
             .component = parent,
             .depth = depth,
             .forward = o.parent == SIZE_MAX ? SIZE_MAX : all[o.parent].forward};
-        if (o.note_mark)
-        {
-            /* A generated note's body, entered again after its text or under an \\endnotes
-             * (doc.footnote, doc.endnote): its mark's, of the same call, met before it. */
-            if (o.note_mark - 1 >= i || o.owner.domain != LITRYN_FLOW_GENERATED || o.invocation ||
-                all[o.note_mark - 1].source.call != o.call ||
-                all[o.note_mark - 1].source.owner.domain != LITRYN_FLOW_GENERATED)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            copy.component = all[o.note_mark - 1].component;
-        }
         if (o.invocation)
         {
             copy.forward = SIZE_MAX; /* A nested callback needs its own declaration. */
@@ -467,8 +384,7 @@ static litryn_result occurrences(litryn_evaluated_view *v, const litryn_content_
             TRY(append(v, &v->forwards, &forward, 1));
         }
         copy.source.generator.command = NULL;
-        TRY(charge(&v->work.records, v->limits.records, 1));
-        all[v->occurrence_count++] = copy;
+        TRY(append(v, &v->occurrences, &copy, 1));
     }
     for (size_t i = 0; i < v->calls.length; ++i)
     {
@@ -505,146 +421,9 @@ static void least(size_t *base, size_t value)
     *base = value < *base ? value : *base;
 }
 
-/* A chunk's bases and checks from its suppliers' reaches, as its mappings and items one by one
- * would make them (chunk): every mapping is into the document itself, so a supplier's least
- * start and greatest end decide whether all of its origins lie in the source. Undecided (an
- * origin before the document's start, or offsets past a signed one's half), chunk reads them
- * one by one. */
-static litryn_result chunk_reaches(litryn_evaluated_view *v, const litryn_text_chunk *k,
-                                   const litryn_text_supplier *suppliers, size_t contexts,
-                                   size_t occurrence_count, litryn_evaluated_chunk_bases *b,
-                                   bool *decided)
-{
-    *decided = false;
-    const litryn_evaluated_chunk_bases from = *b;
-    const int64_t length = v->identity.source_length <= (size_t)INT64_MAX / 2
-                               ? (int64_t)v->identity.source_length
-                               : INT64_MAX / 2;
-    for (size_t s = 0; s < k->supplier_count; ++s)
-    {
-        const litryn_text_chunk_reach *r = &k->reaches[s];
-        if (!r->mapped)
-        {
-            continue;
-        }
-        const litryn_text_supplier *t = &suppliers[s];
-        if (t->context >= contexts || t->owner.occurrence >= occurrence_count)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        const int64_t base =
-            (int64_t)(t->origin_base <= (size_t)INT64_MAX / 2 ? t->origin_base : 0);
-        const int64_t lowest = r->start < r->empty_start ? r->start : r->empty_start;
-        if (t->origin_base > (size_t)INT64_MAX / 2 || base + lowest < 0)
-        {
-            *b = from;
-            return LITRYN_OK;
-        }
-        if ((t->owner.domain == LITRYN_FLOW_AUTHORED ||
-             t->owner.domain == LITRYN_FLOW_SOURCE_TRIVIA) &&
-            base + r->end > length)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        /* The wrapping sum records makes of an origin's start. */
-        if (r->start != INT64_MAX)
-        {
-            const litryn_u64 start = (litryn_u64)(t->origin_base + (size_t)r->start);
-            b->source = start < b->source ? start : b->source;
-        }
-        if (r->empty_start != INT64_MAX)
-        {
-            const litryn_u64 start = (litryn_u64)(t->origin_base + (size_t)r->empty_start);
-            b->empty_source = start < b->empty_source ? start : b->empty_source;
-        }
-        least(&b->occurrence, t->owner.occurrence);
-        least(&b->construction, t->owner.construction);
-        least(&b->context, t->context);
-    }
-    if (k->unmapped_item)
-    {
-        least(&b->context, 0);
-    }
-    TRY(visit(v, k->mapping_count));
-    TRY(visit(v, k->item_count));
-    *decided = true;
-    return LITRYN_OK;
-}
-
-/* Chunk c of the itemization checked as it is laid out (its records within it, its suppliers within
- * the itemization's), each record as the view reads it, and its bases found. */
-static litryn_result chunk(litryn_evaluated_view *v, const litryn_text_itemization_view *text,
-                           size_t c, size_t contexts, size_t occurrence_count,
-                           litryn_evaluated_chunk_bases *out)
-{
-    const litryn_text_chunk_place place = text->chunks[c];
-    const litryn_text_chunk *k = place.chunk;
-    if (!k || !range(place.supplier, k->supplier_count, text->supplier_count) ||
-        !range(place.logical, k->byte_count, text->utf8_length) ||
-        !range(place.item, k->item_count, text->item_count) ||
-        !range(place.mapping, k->mapping_count, text->mapping_count))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const litryn_text_supplier *suppliers = text->suppliers + place.supplier;
-    litryn_evaluated_chunk_bases b = {UINT64_MAX, UINT64_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX};
-    bool decided = false;
-    if (k->reaches)
-    {
-        TRY(chunk_reaches(v, k, suppliers, contexts, occurrence_count, &b, &decided));
-    }
-    for (size_t j = 0; !decided && j < k->mapping_count; ++j)
-    {
-        TRY(visit(v, 1));
-        const litryn_text_mapping_record *m = &k->mappings[j];
-        if (m->supplier >= k->supplier_count ||
-            !range(m->logical_start, m->logical_length, k->byte_count))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        const litryn_text_supplier *t = &suppliers[m->supplier];
-        if (t->context >= contexts || t->owner.occurrence >= occurrence_count)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        const litryn_authored_origin origin_of = {.source_entry = m->source_entry,
-                                                  .start = t->origin_base + m->origin_start,
-                                                  .length = m->origin_length};
-        if ((t->owner.domain == LITRYN_FLOW_AUTHORED ||
-             t->owner.domain == LITRYN_FLOW_SOURCE_TRIVIA) &&
-            !origin(v, origin_of))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        litryn_u64 *source = origin_of.length ? &b.source : &b.empty_source;
-        if (origin_of.source_entry == 0) /* An included file's offsets are not this one's. */
-        {
-            *source = (litryn_u64)origin_of.start < *source ? (litryn_u64)origin_of.start : *source;
-        }
-        least(&b.occurrence, t->owner.occurrence);
-        least(&b.construction, t->owner.construction);
-        least(&b.context, t->context);
-    }
-    for (size_t j = 0; !decided && j < k->item_count; ++j)
-    {
-        TRY(visit(v, 1));
-        const litryn_text_item_record *item = &k->items[j];
-        const size_t context =
-            item->mapping_count ? suppliers[k->mappings[item->first_mapping].supplier].context : 0;
-        if (!range(item->logical_start, item->logical_length, k->byte_count) ||
-            !range(item->first_mapping, item->mapping_count, k->mapping_count) ||
-            context >= contexts)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        least(&b.context, context);
-    }
-    *out = b;
-    return LITRYN_OK;
-}
-
-/* The itemization's items and mappings, held: each chunk checked and its bases found (chunk), laid
- * out end to end. Charged as the records a copy would hold. */
+/* The itemization's items and mappings, held: each chunk checked as it is laid out (its
+ * records within it, its suppliers within the itemization's), each record as the view reads it,
+ * and each chunk's bases found. Charged as the records a copy would hold. */
 static litryn_result records(litryn_evaluated_view *v, const litryn_text_itemization_view *text,
                              size_t contexts)
 {
@@ -655,25 +434,79 @@ static litryn_result records(litryn_evaluated_view *v, const litryn_text_itemiza
     TRY(charge(&v->work.records, v->limits.records, text->mapping_count));
     TRY(charge(&v->work.records, v->limits.records, text->item_count));
     TRY(litryn_vector_append(&v->suppliers, text->suppliers, text->supplier_count));
+    const size_t occurrence_count = v->occurrences.length;
     size_t logical = 0;
     size_t items = 0;
     size_t mappings = 0;
     for (size_t c = 0; c < text->chunk_count; ++c)
     {
         const litryn_text_chunk_place place = text->chunks[c];
-        if (place.logical != logical || place.item != items || place.mapping != mappings)
+        const litryn_text_chunk *k = place.chunk;
+        if (!k || place.logical != logical || place.item != items || place.mapping != mappings ||
+            !range(place.supplier, k->supplier_count, text->supplier_count) ||
+            !range(logical, k->byte_count, text->utf8_length) ||
+            !range(items, k->item_count, text->item_count) ||
+            !range(mappings, k->mapping_count, text->mapping_count))
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        litryn_evaluated_chunk_bases b;
-        TRY(chunk(v, text, c, contexts, v->occurrence_count, &b));
         TRY(litryn_vector_append(&v->places, &place, 1));
-        litryn_text_chunk_hold(place.chunk);
+        litryn_text_chunk_hold(k);
         ++v->held;
+        const litryn_text_supplier *suppliers = text->suppliers + place.supplier;
+        litryn_evaluated_chunk_bases b = {UINT64_MAX, UINT64_MAX, SIZE_MAX, SIZE_MAX, SIZE_MAX};
+        for (size_t j = 0; j < k->mapping_count; ++j)
+        {
+            TRY(visit(v, 1));
+            const litryn_text_mapping_record *m = &k->mappings[j];
+            if (m->supplier >= k->supplier_count ||
+                !range(m->logical_start, m->logical_length, k->byte_count))
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            const litryn_text_supplier *t = &suppliers[m->supplier];
+            if (t->context >= contexts || t->owner.occurrence >= occurrence_count)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            const litryn_authored_origin origin_of = {.source_entry = m->source_entry,
+                                                      .start = t->origin_base + m->origin_start,
+                                                      .length = m->origin_length};
+            if ((t->owner.domain == LITRYN_FLOW_AUTHORED ||
+                 t->owner.domain == LITRYN_FLOW_SOURCE_TRIVIA) &&
+                !origin(v, origin_of))
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            litryn_u64 *source = origin_of.length ? &b.source : &b.empty_source;
+            if (origin_of.source_entry == 0) /* An included file's offsets are not this one's. */
+            {
+                *source =
+                    (litryn_u64)origin_of.start < *source ? (litryn_u64)origin_of.start : *source;
+            }
+            least(&b.occurrence, t->owner.occurrence);
+            least(&b.construction, t->owner.construction);
+            least(&b.context, t->context);
+        }
+        for (size_t j = 0; j < k->item_count; ++j)
+        {
+            TRY(visit(v, 1));
+            const litryn_text_item_record *item = &k->items[j];
+            const size_t context =
+                item->mapping_count ? suppliers[k->mappings[item->first_mapping].supplier].context
+                                    : 0;
+            if (!range(item->logical_start, item->logical_length, k->byte_count) ||
+                !range(item->first_mapping, item->mapping_count, k->mapping_count) ||
+                context >= contexts)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            least(&b.context, context);
+        }
         TRY(litryn_vector_append(&v->bases, &b, 1));
-        logical += place.chunk->byte_count;
-        items += place.chunk->item_count;
-        mappings += place.chunk->mapping_count;
+        logical += k->byte_count;
+        items += k->item_count;
+        mappings += k->mapping_count;
     }
     if (logical != text->utf8_length || items != text->item_count ||
         mappings != text->mapping_count)
@@ -685,150 +518,117 @@ static litryn_result records(litryn_evaluated_view *v, const litryn_text_itemiza
     return LITRYN_OK;
 }
 
-/* Whether bytes are whole UTF-8 scalars. */
-static bool utf8(const unsigned char *bytes, size_t length)
-{
-    litryn_utf8_decoder decoder = {.valid = true};
-    for (size_t i = 0; i < length; ++i)
-    {
-        /* Eight ASCII bytes between sequences at a time: each is a scalar of its own. */
-        while (decoder.have == 0 && length - i >= 8)
-        {
-            litryn_u64 word;
-            memcpy(&word, bytes + i, sizeof(word));
-            if (word & UINT64_C(0x8080808080808080))
-            {
-                break;
-            }
-            i += 8;
-        }
-        if (i == length)
-        {
-            break;
-        }
-        (void)litryn_utf8_decode_byte(&decoder, bytes[i]);
-        if (!decoder.valid)
-        {
-            return false;
-        }
-    }
-    return decoder.have == 0;
-}
-
-/* Whether paragraph p, beginning where the one before it ended, is one the view holds: its records
- * within the itemization's, and a persistent empty one's owner the occurrence it names. */
-static bool paragraph(const litryn_evaluated_view *v, const litryn_text_itemization_view *text,
-                      const litryn_text_paragraph *p, size_t contexts)
-{
-    if (!range(p->logical_start, p->logical_length, text->utf8_length) ||
-        !range(p->first_item, p->item_count, text->item_count) ||
-        !range(p->first_mapping, p->mapping_count, text->mapping_count) || p->context >= contexts ||
-        !p->paragraph_defaults)
-    {
-        return false;
-    }
-    if (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && p->object &&
-        p->identity.domain == LITRYN_FLOW_GENERATED)
-    {
-        /* A generated figure: no source of its own, and so no target of any kind. */
-        return !p->logical_length && !p->item_count && !p->mapping_count &&
-               p->identity.occurrence < v->occurrence_count &&
-               !litryn_authored_handle_is_valid(p->owner) && !p->marker_origin.length;
-    }
-    if (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
-    {
-        if (p->logical_length || p->item_count || p->mapping_count ||
-            p->identity.domain != LITRYN_FLOW_AUTHORED ||
-            p->identity.occurrence >= v->occurrence_count ||
-            !litryn_authored_handle_is_valid(p->owner) ||
-            !p->marker_origin.length != p->transient ||
-            p->marker_origin.role != LITRYN_AUTHORED_ORIGIN_WHOLE || !origin(v, p->marker_origin))
-        {
-            return false;
-        }
-        const litryn_evaluated_occurrence *o = &v->occurrences->records[p->identity.occurrence];
-        return litryn_authored_handle_equal(o->source.authored, p->owner) &&
-               o->source.owner.domain == LITRYN_FLOW_AUTHORED;
-    }
-    return p->kind == LITRYN_TEXT_PARAGRAPH_TEXT && p->logical_length;
-}
-
-static bool same_source(const litryn_text_itemization_view *text, const litryn_evaluated_request *r)
-{
-    return !text->has_source || (text->source.id.value == r->identity.source_id.value &&
-                                 text->source.revision == r->identity.revision &&
-                                 text->source.length == r->identity.source_length);
-}
-
 static litryn_result build(litryn_evaluated_view *v, const litryn_evaluated_request *r)
 {
     litryn_text_itemization_view text;
     TRY(litryn_text_itemization_get(litryn_content_realization_items(r->realization), &text));
-    if (!same_source(&text, r))
+    if (text.has_source && (text.source.id.value != r->identity.source_id.value ||
+                            text.source.revision != r->identity.revision ||
+                            text.source.length != r->identity.source_length))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     TRY(charge(&v->work.bytes, v->limits.bytes, text.utf8_length));
     TRY(litryn_vector_append(&v->text, text.utf8, text.utf8_length));
-    if (!utf8(text.utf8, text.utf8_length))
+    litryn_utf8_decoder decoder = {.valid = true};
+    for (size_t i = 0; i < text.utf8_length; ++i)
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    /* Exact counts: room at once spares growth copying every record again. */
-    TRY(litryn_vector_reserve_exact(&v->places, text.chunk_count));
-    TRY(litryn_vector_reserve_exact(&v->bases, text.chunk_count));
-    /* The contexts are the typography's, held rather than copied: one store whatever the views
-     * (DEVELOPMENT "No artificial limits"). Each is checked, and charged as the records and bytes a
-     * copy would hold. */
-    const litryn_typography_store *store = litryn_typography_store_of(text.typography);
-    size_t contexts = 0, pool = 0;
-    const litryn_typography_context *held = litryn_typography_store_contexts(store, &contexts);
-    (void)litryn_typography_store_text(store, &pool);
-    for (size_t i = 0; i < contexts; ++i)
-    {
-        TRY(visit(v, 1));
-        const litryn_typography_context *c = &held[i];
-        if (c->parent != SIZE_MAX && c->parent >= i)
+        (void)litryn_utf8_decode_byte(&decoder, text.utf8[i]);
+        if (!decoder.valid)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        const litryn_typography_text strings[] = {c->values->font_family, c->values->language,
-                                                  c->values->math_font};
-        for (size_t k = 0; k < sizeof(strings) / sizeof(*strings); ++k)
-        {
-            if (!range(strings[k].offset, strings[k].length, pool))
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            TRY(charge(&v->work.bytes, v->limits.bytes, strings[k].length));
-            v->context_bytes += strings[k].length;
-        }
-        TRY(charge(&v->work.records, v->limits.records, 1));
     }
-    litryn_typography_store_hold(store);
-    v->store = store;
-    v->plain = litryn_content_realization_plain(r->realization);
+    if (decoder.have != 0)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const size_t contexts = litryn_typography_context_count(text.typography);
+    /* Exact counts: room at once spares growth copying every record again (about 140 MB per
+     * snapshot at 440 pages). */
+    TRY(litryn_vector_reserve_exact(&v->contexts, contexts));
+    TRY(litryn_vector_reserve_exact(&v->places, text.chunk_count));
+    TRY(litryn_vector_reserve_exact(&v->bases, text.chunk_count));
+    for (size_t i = 0; i < contexts; ++i)
+    {
+        TRY(visit(v, 1));
+        litryn_typography_context context;
+        TRY(litryn_typography_get_context(text.typography, i, &context));
+        if (context.parent != SIZE_MAX && context.parent >= i)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const char *family = NULL;
+        const char *language = NULL;
+        const char *math = NULL;
+        TRY(litryn_typography_get_text(text.typography, context.values.font_family, &family));
+        TRY(litryn_typography_get_text(text.typography, context.values.language, &language));
+        TRY(litryn_typography_get_text(text.typography, context.values.math_font, &math));
+        litryn_evaluated_bytes f;
+        litryn_evaluated_bytes l;
+        litryn_evaluated_bytes m;
+        TRY(copy_bytes(v, family, context.values.font_family.length, &f));
+        TRY(copy_bytes(v, language, context.values.language.length, &l));
+        TRY(copy_bytes(v, math, context.values.math_font.length, &m));
+        context.values.font_family.offset = f.offset;
+        context.values.language.offset = l.offset;
+        context.values.math_font.offset = m.offset;
+        TRY(append(v, &v->contexts, &context, 1));
+    }
     TRY(calls(v, r));
-    TRY(occurrences(v, r->realization, text.chunk_allocator));
+    TRY(occurrences(v, r->realization));
     TRY(records(v, &text, contexts));
-    TRY(litryn_vector_reserve_exact(&v->paragraphs, text.paragraph_count));
     size_t end = 0;
     for (size_t i = 0; i < text.paragraph_count; ++i)
     {
         TRY(visit(v, 1));
-        const litryn_text_paragraph *p = &text.paragraphs[i];
-        if (p->logical_start != end || !paragraph(v, &text, p, contexts))
+        const litryn_text_paragraph p = text.paragraphs[i];
+        if (p.logical_start != end || !range(p.logical_start, p.logical_length, text.utf8_length) ||
+            !range(p.first_item, p.item_count, text.item_count) ||
+            !range(p.first_mapping, p.mapping_count, text.mapping_count) || p.context >= contexts)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        end = p->logical_start + p->logical_length;
-        TRY(append(v, &v->paragraphs, p, 1));
+        if (p.kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && p.object &&
+            p.identity.domain == LITRYN_FLOW_GENERATED)
+        {
+            /* A generated figure: no source of its own, and so no target of any kind. */
+            if (p.logical_length || p.item_count || p.mapping_count ||
+                p.identity.occurrence >= v->occurrences.length ||
+                litryn_authored_handle_is_valid(p.owner) || p.marker_origin.length)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+        }
+        else if (p.kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
+        {
+            if (p.logical_length || p.item_count || p.mapping_count ||
+                p.identity.domain != LITRYN_FLOW_AUTHORED ||
+                p.identity.occurrence >= v->occurrences.length ||
+                !litryn_authored_handle_is_valid(p.owner) ||
+                !p.marker_origin.length != p.transient ||
+                p.marker_origin.role != LITRYN_AUTHORED_ORIGIN_WHOLE || !origin(v, p.marker_origin))
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            const litryn_evaluated_occurrence *o = v->occurrences.data;
+            if (!litryn_authored_handle_equal(o[p.identity.occurrence].source.authored, p.owner) ||
+                o[p.identity.occurrence].source.owner.domain != LITRYN_FLOW_AUTHORED)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+        }
+        else if (p.kind != LITRYN_TEXT_PARAGRAPH_TEXT || !p.logical_length)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        end = p.logical_start + p.logical_length;
+        TRY(append(v, &v->paragraphs, &p, 1));
     }
     if (end != text.utf8_length)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    TRY(litryn_vector_reserve_exact(&v->boundaries, text.boundary_count));
     for (size_t i = 0; i < text.boundary_count; ++i)
     {
         TRY(visit(v, 1));
@@ -841,166 +641,13 @@ static litryn_result build(litryn_evaluated_view *v, const litryn_evaluated_requ
     return LITRYN_OK;
 }
 
-/* Charged together, as build charges them one by one. */
-static litryn_result charge_all(size_t *used, size_t limit, const size_t *amounts, size_t count)
-{
-    for (size_t i = 0; i < count; ++i)
-    {
-        TRY(charge(used, limit, amounts[i]));
-    }
-    return LITRYN_OK;
-}
-
-/* A view taking the last one's records but for the paragraph its realization made anew
- * (litryn_content_realization_spliced). That paragraph's chunk, record and bytes are checked as
- * build checks them. Every other chunk must be the one the last view held at its index, in its
- * place there moved past the paragraph by the paragraph's differences: its records, suppliers
- * and bases are then the last view's, those past the paragraph moved, which the realization took
- * them from. The occurrences are the last view's, held; the contexts its store. Charged as build
- * charges. *taken false, the view unchanged, when the realization or the last view is not one it
- * takes, and build decides. */
-static litryn_result splice(litryn_evaluated_view *v, const litryn_evaluated_request *r,
-                            bool *taken)
-{
-    *taken = false;
-    const litryn_evaluated_view *l = r->last;
-    size_t p = 0;
-    litryn_i64 moved = 0;
-    if (!l || !l->plain || !litryn_content_realization_plain(r->realization) ||
-        !litryn_content_realization_spliced(r->realization, &p, &moved) || r->call_count ||
-        l->calls.length || l->components.length || l->forwards.length || l->bytes.length ||
-        !l->occurrences || !l->occurrences->shared || l->depth > v->limits.depth ||
-        litryn_content_realization_occurrence_count(r->realization) != l->occurrence_count)
-    {
-        return LITRYN_OK;
-    }
-    litryn_text_itemization_view text;
-    TRY(litryn_text_itemization_get(litryn_content_realization_items(r->realization), &text));
-    const litryn_typography_store *store = litryn_typography_store_of(text.typography);
-    const size_t n = l->places.length;
-    if (!same_source(&text, r) || store != l->store || text.chunk_count != n ||
-        l->paragraphs.length + 1 != n || text.paragraph_count + 1 != n ||
-        p >= text.paragraph_count || text.boundary_count != l->boundaries.length)
-    {
-        return LITRYN_OK;
-    }
-    const litryn_text_chunk_place *was = l->places.data;
-    const litryn_text_chunk *made = text.chunks[p].chunk;
-    const litryn_text_chunk *old = was[p].chunk;
-    if (!made)
-    {
-        return LITRYN_OK;
-    }
-    /* The paragraph's differences, as the realization moved the records past it. */
-    const size_t logical = made->byte_count - old->byte_count;
-    const size_t items = made->item_count - old->item_count;
-    const size_t mappings = made->mapping_count - old->mapping_count;
-    const size_t suppliers = made->supplier_count - old->supplier_count;
-    for (size_t i = 0; i < n; ++i)
-    {
-        const litryn_text_chunk_place a = text.chunks[i];
-        const litryn_text_chunk_place b = was[i];
-        const bool past = i > p;
-        if ((i != p && a.chunk != b.chunk) || a.logical != b.logical + (past ? logical : 0) ||
-            a.item != b.item + (past ? items : 0) ||
-            a.mapping != b.mapping + (past ? mappings : 0) ||
-            a.supplier != b.supplier + (past ? suppliers : 0))
-        {
-            return LITRYN_OK;
-        }
-    }
-    const litryn_text_paragraph *now = &text.paragraphs[p];
-    const litryn_text_paragraph *then = &((const litryn_text_paragraph *)l->paragraphs.data)[p];
-    const size_t start = then->logical_start;
-    const size_t end = start + then->logical_length;
-    const unsigned char *bytes = l->text.data;
-    size_t contexts = 0;
-    (void)litryn_typography_store_contexts(store, &contexts);
-    if (text.utf8_length != l->text.length + logical || text.item_count != l->item_count + items ||
-        text.mapping_count != l->mapping_count + mappings ||
-        text.supplier_count != l->suppliers.length + suppliers || now->logical_start != start ||
-        now->logical_length != then->logical_length + logical ||
-        now->first_item != then->first_item || now->item_count != then->item_count + items ||
-        now->first_mapping != then->first_mapping ||
-        now->mapping_count != then->mapping_count + mappings ||
-        now->kind != LITRYN_TEXT_PARAGRAPH_TEXT || !paragraph(l, &text, now, contexts) ||
-        /* The bytes around the paragraph's end where its scalars did. */
-        (start < l->text.length && (bytes[start] & 0xC0) == 0x80) ||
-        (end < l->text.length && (bytes[end] & 0xC0) == 0x80) ||
-        !utf8(text.utf8 + start, now->logical_length))
-    {
-        return LITRYN_OK;
-    }
-    /* Charged as build charges: the text and contexts' bytes; contexts, occurrences, items,
-     * mappings, paragraphs and boundaries as records; each as a visit, the paragraph's chunk's
-     * records by its check. */
-    const size_t bytes_charged[] = {text.utf8_length, l->context_bytes};
-    const size_t records_charged[] = {contexts,        l->occurrence_count,  text.mapping_count,
-                                      text.item_count, text.paragraph_count, text.boundary_count};
-    const size_t visits_charged[] = {contexts,
-                                     l->occurrence_count,
-                                     text.mapping_count - made->mapping_count,
-                                     text.item_count - made->item_count,
-                                     text.paragraph_count,
-                                     text.boundary_count};
-    TRY(charge_all(&v->work.bytes, v->limits.bytes, bytes_charged, 2));
-    TRY(charge_all(&v->work.records, v->limits.records, records_charged, 6));
-    TRY(charge_all(&v->work.visits, v->limits.visits, visits_charged, 6));
-    litryn_evaluated_chunk_bases b;
-    TRY(chunk(v, &text, p, contexts, l->occurrence_count, &b));
-    TRY(litryn_vector_reserve_exact(&v->text, text.utf8_length));
-    TRY(litryn_vector_append(&v->text, text.utf8, text.utf8_length));
-    TRY(litryn_vector_reserve_exact(&v->paragraphs, text.paragraph_count));
-    TRY(litryn_vector_append(&v->paragraphs, text.paragraphs, text.paragraph_count));
-    TRY(litryn_vector_reserve_exact(&v->boundaries, text.boundary_count));
-    TRY(litryn_vector_append(&v->boundaries, text.boundaries, text.boundary_count));
-    TRY(litryn_vector_reserve_exact(&v->suppliers, text.supplier_count));
-    TRY(litryn_vector_append(&v->suppliers, text.suppliers, text.supplier_count));
-    TRY(litryn_vector_reserve_exact(&v->bases, n));
-    TRY(litryn_vector_append(&v->bases, l->bases.data, n));
-    litryn_evaluated_chunk_bases *bases = v->bases.data;
-    bases[p] = b;
-    for (size_t i = p + 1; i < n; ++i)
-    {
-        /* As a supplier's origin base moved: the realization's sum, in its width. */
-        if (bases[i].source != UINT64_MAX)
-        {
-            bases[i].source = (litryn_u64)((size_t)bases[i].source + (size_t)moved);
-        }
-        if (bases[i].empty_source != UINT64_MAX)
-        {
-            bases[i].empty_source = (litryn_u64)((size_t)bases[i].empty_source + (size_t)moved);
-        }
-    }
-    TRY(litryn_vector_reserve_exact(&v->places, n));
-    TRY(litryn_vector_append(&v->places, text.chunks, n));
-    for (size_t i = 0; i < n; ++i)
-    {
-        litryn_text_chunk_hold(text.chunks[i].chunk);
-    }
-    v->held = n;
-    litryn_typography_store_hold(store);
-    v->store = store;
-    v->context_bytes = l->context_bytes;
-    v->plain = true;
-    ++l->occurrences->references;
-    v->occurrences = l->occurrences;
-    v->occurrence_count = l->occurrence_count;
-    v->depth = l->depth;
-    v->item_count = text.item_count;
-    v->mapping_count = text.mapping_count;
-    v->spliced = p;
-    v->spliced_from = l->identity;
-    v->spliced_story = l->story_content;
-    *taken = true;
-    return LITRYN_OK;
-}
-
 #define ARRAYS(X) \
     X(bytes, unsigned char) \
     X(text, unsigned char) \
     X(paragraphs, litryn_text_paragraph) \
     X(boundaries, litryn_text_boundary) \
+    X(contexts, litryn_typography_context) \
+    X(occurrences, litryn_evaluated_occurrence) \
     X(forwards, litryn_evaluated_forward) \
     X(components, litryn_evaluated_component) \
     X(calls, litryn_evaluated_call) \
@@ -1019,7 +666,7 @@ litryn_result litryn_evaluated_create(litryn_allocator allocator, const litryn_e
                           : r->story_source != NULL || r->story_authored != NULL) ||
         (r->call_count != 0 && r->calls == NULL) || r->limits.bytes == 0 ||
         r->limits.records == 0 || r->limits.visits == 0 || r->limits.depth == 0 ||
-        r->limits.storage_bytes == 0)
+        r->limits.storage_bytes == 0 || r->limits.query_visits == 0 || r->limits.candidates == 0)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1044,8 +691,7 @@ litryn_result litryn_evaluated_create(litryn_allocator allocator, const litryn_e
         .story_content = r->story_content ? *r->story_content : litryn_authored_handle_null(),
         .input = litryn_content_realization_items(r->realization),
         .limits = r->limits,
-        .work = {.allocations = 1, .live_bytes = sizeof(*v), .peak_bytes = sizeof(*v)},
-        .spliced = SIZE_MAX};
+        .work = {.allocations = 1, .live_bytes = sizeof(*v), .peak_bytes = sizeof(*v)}};
     const litryn_allocator bounded = {.user = v, .allocate = allocate, .deallocate = release};
     litryn_result status = LITRYN_OK;
 #define INIT(name, type) \
@@ -1053,17 +699,12 @@ litryn_result litryn_evaluated_create(litryn_allocator allocator, const litryn_e
         status = litryn_vector_init(&v->name, bounded, sizeof(type), _Alignof(type));
     ARRAYS(INIT)
 #undef INIT
-    bool spliced = false;
-    if (status == LITRYN_OK && r->last)
-    {
-        status = splice(v, r, &spliced);
-    }
-    if (status == LITRYN_OK && !spliced)
+    if (status == LITRYN_OK)
     {
         status = build(v, r);
     }
     litryn_evaluated_report report = {
-        .outcome = LITRYN_EVALUATED_PROJECTED, .view = v, .work = v->work, .spliced = spliced};
+        .outcome = LITRYN_EVALUATED_PROJECTED, .view = v, .work = v->work};
     if (status != LITRYN_OK)
     {
         if (v->limited && !v->failed)
@@ -1077,7 +718,6 @@ litryn_result litryn_evaluated_create(litryn_allocator allocator, const litryn_e
         }
         report.outcome = LITRYN_EVALUATED_LIMIT;
         report.view = NULL;
-        report.spliced = false;
     }
     *out = report;
     return LITRYN_OK;
@@ -1094,8 +734,6 @@ void litryn_evaluated_destroy(litryn_evaluated_view *v)
     {
         litryn_text_chunk_drop(places[i].chunk);
     }
-    litryn_typography_store_drop(v->store);
-    occurrence_block_drop(v->occurrences);
 #define DESTROY(name, type) litryn_vector_destroy(&v->name);
     ARRAYS(DESTROY)
 #undef DESTROY
@@ -1124,60 +762,135 @@ litryn_result litryn_evaluated_get(const litryn_evaluated_view *v, litryn_evalua
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    size_t context_count = 0, context_text_length = 0;
-    const litryn_typography_context *contexts =
-        litryn_typography_store_contexts(v->store, &context_count);
-    const unsigned char *context_text =
-        litryn_typography_store_text(v->store, &context_text_length);
-    *out =
-        (litryn_evaluated_snapshot){.identity = v->identity,
-                                    .story_source = v->story_source,
-                                    .story_authored = v->story_authored,
-                                    .story_content = v->story_content,
-                                    .work = v->work,
-                                    .bytes = v->bytes.data,
-                                    .byte_count = v->bytes.length,
-                                    .text = v->text.data,
-                                    .text_length = v->text.length,
+    *out = (litryn_evaluated_snapshot){.identity = v->identity,
+                                       .story_source = v->story_source,
+                                       .story_authored = v->story_authored,
+                                       .story_content = v->story_content,
+                                       .work = v->work,
+                                       .bytes = v->bytes.data,
+                                       .byte_count = v->bytes.length,
+                                       .text = v->text.data,
+                                       .text_length = v->text.length,
 #define VIEW(name, singular) .name = v->name.data, .singular##_count = v->name.length
-                                    VIEW(paragraphs, paragraph),
-                                    .records = records_of(v),
-                                    .item_count = v->item_count,
-                                    .mapping_count = v->mapping_count,
-                                    .bases = v->bases.data,
-                                    VIEW(boundaries, boundary),
-                                    .contexts = contexts,
-                                    .context_count = context_count,
-                                    .context_text = context_text,
-                                    .context_text_length = context_text_length,
-                                    .occurrences = v->occurrences ? v->occurrences->records : NULL,
-                                    .occurrence_count = v->occurrence_count,
-                                    VIEW(forwards, forward),
-                                    VIEW(components, component),
-                                    VIEW(calls, call),
-                                    VIEW(fields, field),
-                                    VIEW(definitions, definition)
+                                       VIEW(paragraphs, paragraph),
+                                       .records = records_of(v),
+                                       .item_count = v->item_count,
+                                       .mapping_count = v->mapping_count,
+                                       .bases = v->bases.data,
+                                       VIEW(boundaries, boundary),
+                                       VIEW(contexts, context),
+                                       VIEW(occurrences, occurrence),
+                                       VIEW(forwards, forward),
+                                       VIEW(components, component),
+                                       VIEW(calls, call),
+                                       VIEW(fields, field),
+                                       VIEW(definitions, definition)
 #undef VIEW
     };
     return LITRYN_OK;
 }
 
-litryn_result litryn_evaluated_realized(const litryn_evaluated_view *v,
-                                        litryn_content_realized *out)
+litryn_result litryn_evaluated_select(const litryn_evaluated_view *v, litryn_evaluated_target t,
+                                      litryn_evaluated_component *out)
 {
-    if (v == NULL || out == NULL)
+    if (v == NULL || out == NULL || t.publication != v->identity.publication ||
+        t.component >= v->components.length)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *out = (litryn_content_realized){
-        .records = records_of(v),
-        .store = v->store,
-        .occurrences = v->occurrences ? (const unsigned char *)v->occurrences->records +
-                                            offsetof(litryn_evaluated_occurrence, source)
-                                      : NULL,
-        .occurrence_count = v->occurrence_count,
-        .stride = sizeof(litryn_evaluated_occurrence),
-        .plain = v->plain};
+    *out = ((const litryn_evaluated_component *)v->components.data)[t.component];
+    return LITRYN_OK;
+}
+
+static bool boundary(const litryn_evaluated_view *v, size_t offset)
+{
+    return offset == v->text.length ||
+           (((const unsigned char *)v->text.data)[offset] & 0xc0u) != 0x80u;
+}
+
+static size_t candidate(const litryn_evaluated_view *v, const litryn_text_itemization_view *text,
+                        size_t *at, size_t mapping, size_t start, size_t end)
+{
+    const litryn_text_mapping m = litryn_text_mapping_at(text, at, mapping);
+    const size_t component =
+        ((const litryn_evaluated_occurrence *)v->occurrences.data)[m.owner.occurrence].component;
+    if (component == SIZE_MAX || m.logical_start >= end || m.logical_length == 0 ||
+        m.logical_start + m.logical_length <= start)
+    {
+        return SIZE_MAX;
+    }
+    return ((const litryn_evaluated_component *)v->components.data)[component].outermost;
+}
+
+litryn_result litryn_evaluated_hit(const litryn_evaluated_view *v, litryn_u64 publication,
+                                   size_t paragraph, size_t start, size_t length,
+                                   litryn_evaluated_target *targets, size_t capacity, size_t *count)
+{
+    if (v == NULL || count == NULL || (capacity != 0 && targets == NULL) ||
+        publication != v->identity.publication || paragraph >= v->paragraphs.length || length == 0)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_text_paragraph p = ((const litryn_text_paragraph *)v->paragraphs.data)[paragraph];
+    if (!range(start, length, p.logical_length))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    start += p.logical_start;
+    const size_t end = start + length;
+    if (!boundary(v, start) || !boundary(v, end))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    size_t found = 0;
+    size_t visits = 0;
+    const litryn_text_itemization_view text = records_of(v);
+    size_t at = 0;
+    size_t before = 0;
+    /* Two identical passes: validate capacity/budget before touching caller output.
+     * Candidate de-duplication is explicitly visit-bounded, not a hidden sort. */
+    for (unsigned pass = 0; pass < 2; ++pass)
+    {
+        found = 0;
+        for (size_t i = p.first_mapping; i < p.first_mapping + p.mapping_count; ++i)
+        {
+            TRY(charge(&visits, v->limits.query_visits, 1));
+            const size_t id = candidate(v, &text, &at, i, start, end);
+            if (id == SIZE_MAX)
+            {
+                continue;
+            }
+            bool duplicate = false;
+            for (size_t j = p.first_mapping; j < i; ++j)
+            {
+                TRY(charge(&visits, v->limits.query_visits, 1));
+                if (candidate(v, &text, &before, j, start, end) == id)
+                {
+                    duplicate = true;
+                    break;
+                }
+            }
+            if (!duplicate)
+            {
+                if (found >= capacity || found >= v->limits.candidates)
+                {
+                    return LITRYN_ERROR_LIMIT;
+                }
+                if (pass == 1)
+                {
+                    targets[found] =
+                        (litryn_evaluated_target){.publication = publication, .component = id};
+                }
+                ++found;
+            }
+        }
+        /* Reserve the second identical pass before publishing any candidate. */
+        if (pass == 0 && visits > v->limits.query_visits - visits)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+    }
+    *count = found;
     return LITRYN_OK;
 }
 
@@ -1185,85 +898,4 @@ litryn_result litryn_evaluated_validate_input(const litryn_evaluated_view *v,
                                               const litryn_text_itemization *input)
 {
     return v && input && v->input == input ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
-}
-
-static bool same_bytes(const litryn_vector *a, const litryn_vector *b)
-{
-    return a->length == b->length &&
-           (a->length == 0 || memcmp(a->data, b->data, a->length * a->element_size) == 0);
-}
-
-static bool same_occurrence(const litryn_evaluated_occurrence *a,
-                            const litryn_evaluated_occurrence *b)
-{
-    const litryn_content_occurrence *x = &a->source;
-    const litryn_content_occurrence *y = &b->source;
-    return a->component == b->component && a->depth == b->depth && a->forward == b->forward &&
-           x->owner.domain == y->owner.domain && x->owner.occurrence == y->owner.occurrence &&
-           x->owner.construction == y->owner.construction && x->parent == y->parent &&
-           x->edge == y->edge && x->invocation == y->invocation && x->forward == y->forward &&
-           x->call == y->call && x->value_identity == y->value_identity &&
-           x->generator.command == y->generator.command && x->generator.lua == y->generator.lua &&
-           x->has_reference == y->has_reference && x->reference_call == y->reference_call &&
-           (!x->has_reference ||
-            (x->reference.identity == y->reference.identity &&
-             x->reference.version == y->reference.version &&
-             litryn_authored_handle_equal(x->reference.content, y->reference.content))) &&
-           litryn_authored_handle_equal(x->authored, y->authored) && x->context == y->context &&
-           x->note_mark == y->note_mark;
-}
-
-bool litryn_evaluated_equal(const litryn_evaluated_view *a, const litryn_evaluated_view *b)
-{
-    if (!a || !b || a->store != b->store || a->plain != b->plain ||
-        a->occurrence_count != b->occurrence_count || a->item_count != b->item_count ||
-        a->mapping_count != b->mapping_count || a->work.bytes != b->work.bytes ||
-        a->work.records != b->work.records || a->work.visits != b->work.visits ||
-        !same_bytes(&a->text, &b->text) || !same_bytes(&a->paragraphs, &b->paragraphs) ||
-        !same_bytes(&a->boundaries, &b->boundaries) || !same_bytes(&a->places, &b->places) ||
-        !same_bytes(&a->suppliers, &b->suppliers) || !same_bytes(&a->bytes, &b->bytes) ||
-        a->calls.length != b->calls.length || a->components.length != b->components.length ||
-        a->forwards.length != b->forwards.length || a->bases.length != b->bases.length)
-    {
-        return false;
-    }
-    for (size_t i = 0; i < a->occurrence_count; ++i)
-    {
-        if (!same_occurrence(&a->occurrences->records[i], &b->occurrences->records[i]))
-        {
-            return false;
-        }
-    }
-    const litryn_evaluated_chunk_bases *x = a->bases.data;
-    const litryn_evaluated_chunk_bases *y = b->bases.data;
-    for (size_t i = 0; i < a->bases.length; ++i)
-    {
-        if (x[i].source != y[i].source || x[i].empty_source != y[i].empty_source ||
-            x[i].occurrence != y[i].occurrence || x[i].construction != y[i].construction ||
-            x[i].context != y[i].context)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-bool litryn_evaluated_taken_from(const litryn_evaluated_view *v, const litryn_evaluated_view *last,
-                                 size_t *paragraph)
-{
-    if (!v || !last || v->spliced == SIZE_MAX)
-    {
-        return false;
-    }
-    const litryn_evaluated_identity *a = &v->spliced_from;
-    const litryn_evaluated_identity *b = &last->identity;
-    if (a->publication != b->publication || a->evaluation != b->evaluation ||
-        a->revision != b->revision || a->source_id.value != b->source_id.value ||
-        a->source_length != b->source_length ||
-        !litryn_authored_handle_equal(v->spliced_story, last->story_content))
-    {
-        return false;
-    }
-    *paragraph = v->spliced;
-    return true;
 }

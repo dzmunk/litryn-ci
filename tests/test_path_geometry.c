@@ -313,7 +313,7 @@ static bool allocation_failures_leave_output_alone(void)
     return true;
 }
 
-/* Rounded corners (LANGUAGE §5): each a quarter circle as one cubic whose handles are the
+/* Rounded corners (LANGUAGE_12 §5): each a quarter circle as one cubic whose handles are the
  * radius times kappa, edges of no length and corners of no radius left out, radii clamped to half
  * the shorter side, and the whole exact under translation. */
 static bool rounded_rectangles(void)
@@ -395,7 +395,7 @@ static bool same_segment(const litryn_path_segment *a, const litryn_path_segment
     return same;
 }
 
-/* A box broken at one edge (a paragraph box across columns, LANGUAGE §6): the rounded outline
+/* A box broken at one edge (a paragraph box across columns, LANGUAGE_12 §6): the rounded outline
  * open there, from the open edge's end round to its start, each corner that closes the same arc as
  * the closed outline's; the open edge's corners must be square. */
 static bool rounded_open_outlines(void)
@@ -451,7 +451,7 @@ static bool rounded_open_outlines(void)
     return true;
 }
 
-/* One rounded corner's arc (an edge's line on a rounded box, LANGUAGE §5): each corner's whole
+/* One rounded corner's arc (an edge's line on a rounded box, LANGUAGE_12 §5): each corner's whole
  * arc is the rounded rectangle's, about its centre; its halves meet at one middle on the corner's
  * diagonal, within a unit of the exact split, and reproduce the arc's ends; translation is exact.
  */
