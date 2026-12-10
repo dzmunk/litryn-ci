@@ -575,7 +575,7 @@ static litryn_result line_start(const litryn_authored_plan_basis *basis, size_t 
 }
 
 /* Whether an insert is only the explicit whitespace atoms planners write in place of soft
- * whitespace. */
+ * whitespace: `\\space{}`, and `\\newline` ended by `{}` or by what follows it. */
 static bool explicit_whitespace(const unsigned char *bytes, size_t length)
 {
     for (size_t at = 0; at < length;)
@@ -584,9 +584,10 @@ static bool explicit_whitespace(const unsigned char *bytes, size_t length)
         {
             at += 8;
         }
-        else if (length - at >= 10 && memcmp(bytes + at, "\\newline{}", 10) == 0)
+        else if (length - at >= 8 && memcmp(bytes + at, "\\newline", 8) == 0)
         {
-            at += 10;
+            at += 8;
+            at += length - at >= 2 && bytes[at] == '{' && bytes[at + 1] == '}' ? 2 : 0;
         }
         else
         {
@@ -594,6 +595,32 @@ static bool explicit_whitespace(const unsigned char *bytes, size_t length)
         }
     }
     return true;
+}
+
+/* Whether an insert ends in a forced line break the planners write, `\\newline` or
+ * `\\newline{}`. */
+static bool ends_in_break(const unsigned char *bytes, size_t length)
+{
+    size_t at;
+    if (length >= 10 && memcmp(bytes + length - 10, "\\newline{}", 10) == 0)
+    {
+        at = length - 10;
+    }
+    else if (length >= 8 && memcmp(bytes + length - 8, "\\newline", 8) == 0)
+    {
+        at = length - 8;
+    }
+    else
+    {
+        return false;
+    }
+    /* An escaped backslash before it makes it text. */
+    size_t slashes = 0;
+    while (slashes < at && bytes[at - slashes - 1] == '\\')
+    {
+        ++slashes;
+    }
+    return slashes % 2 == 0;
 }
 
 /* Where the text after the comment lines opening at old `line` starts (after its indentation),
@@ -855,8 +882,7 @@ static litryn_result keep_comment_lines(const litryn_authored_plan_basis *basis,
                 /* A caret after an insert ending in a forced break stands at the next line's
                  * start: the text after the comment lines, their line endings reading nothing
                  * after the break. */
-                const bool breaks =
-                    moved >= 10 && memcmp(e.insert + moved - 10, "\\newline{}", 10) == 0;
+                const bool breaks = ends_in_break(e.insert, moved);
                 for (size_t k = 0; k < 2; ++k)
                 {
                     size_t *x = k == 0 ? post_start : post_end;

@@ -42,11 +42,6 @@ export interface CanvasPorts {
     /** A click where a frame refused visual text paints: its text is edited in Source. */
     refusedText?: (frame: CanvasFrame, context: CanvasContext) => void;
     create?: (page: number, bounds: number[], context: CanvasContext) => void;
-    /** Whether the pages installed on paint an object written in text (EDITOR_APP "Objects in
-     * text"): only then are their options read. */
-    readInText?: (painted: boolean) => void;
-    /** Selects the object in text `story figure`, '' none. */
-    selectInText?: (key: string) => void;
     action?: (
         action: 'delete' | 'duplicate' | 'thread',
         object: CanvasObject,

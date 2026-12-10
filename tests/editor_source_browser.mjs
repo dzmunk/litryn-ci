@@ -27,6 +27,13 @@ try {
         await b.viewport(1440, 900);
         await b.navigate(app.url);
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
+        // The document opens with its caret and the keyboard on the page, which keeps them when
+        // Source opens.
+        await b.wait(() =>
+            b.evaluate(
+                `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection`,
+            ),
+        );
         await openSourcePane(b);
         const clicks = [];
         const click = async (selector) => {
@@ -42,13 +49,11 @@ try {
             if (clicks.length > 16) clicks.shift();
             await b.clickElement(selector);
         };
-        await b.wait(() =>
-            b.evaluate(
-                `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().nativeSelection`,
-            ),
-        );
         const starter = app.snapshot().projection;
         check(starter.includes('\\paginate(text){}'), 'New holds an empty paginate and no marker');
+        // F6 takes the keyboard to Source, and F6 again back to the page, where Z is typed.
+        await b.key('F6');
+        await b.wait(() => b.evaluate('document.activeElement?.classList.contains("cm-content")'));
         await b.key('F6');
         await b.type('Z');
         await b.wait(

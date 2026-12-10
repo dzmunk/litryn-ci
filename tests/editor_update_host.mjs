@@ -70,10 +70,8 @@ try {
     await render();
     const url = new URL(state.artifact.url.replace('index.html', 'update.bin'), app.url);
     const replies = await Promise.all(Array.from({ length: 8 }, () => fetch(url)));
-    // Windows' loopback takes each transfer whole before the host reads the next request, so
-    // transfers there never overlap and the bound is not reached.
     assert(
-        process.platform === 'win32' || replies.some((r) => r.status === 409),
+        replies.some((r) => r.status === 409),
         'Concurrent transfer explicitly bounded',
     );
     for (const response of replies) {

@@ -1675,20 +1675,11 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
     return LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
-size_t litryn_live_figure_count(const litryn_live_session *s, size_t story)
+litryn_result litryn_live_free_at(litryn_live_session *s, litryn_u64 revision, size_t story,
+                                  size_t figure, size_t *at, litryn_authored_handle *command)
 {
     const litryn_native_scene *scene = s ? snapshot_scene(&s->good) : NULL;
-    const litryn_native_presentation *child = NULL;
-    return scene && litryn_native_scene_child(scene, story, &child) == LITRYN_OK
-               ? child->figures.length
-               : 0;
-}
-
-litryn_result litryn_live_text_object_at(litryn_live_session *s, litryn_u64 revision, size_t story,
-                                         size_t figure, litryn_live_text_object *out)
-{
-    const litryn_native_scene *scene = s ? snapshot_scene(&s->good) : NULL;
-    if (!scene || !out)
+    if (!scene || !at || !command)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1701,30 +1692,36 @@ litryn_result litryn_live_text_object_at(litryn_live_session *s, litryn_u64 revi
     r = r == LITRYN_OK ? litryn_native_scene_child(scene, story, &child) : r;
     litryn_evaluated_snapshot v;
     r = r == LITRYN_OK ? litryn_evaluated_get(litryn_render_frame_semantics(child->frame), &v) : r;
-    litryn_text_display_view display;
-    r = r == LITRYN_OK
-            ? litryn_text_display_get(litryn_render_frame_display(child->frame), &display)
-            : r;
     if (r != LITRYN_OK)
     {
         return r;
     }
-    /* An object, not a \\figure: one on lines of its own is its paragraph's, one in a line of
-     * text the object at its logical byte. */
+    /* The story's free figure, and the object written for it: one on lines of its own is its
+     * paragraph's, one in a line of text the object at its logical byte. */
     const litryn_native_figure *f = figure < child->figures.length
                                         ? (const litryn_native_figure *)child->figures.data + figure
                                         : NULL;
-    if (!f || !f->anchored || f->line >= display.line_count || !display.line_frames)
+    if (!f || !f->free)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     litryn_authored_handle owner = {0};
     litryn_authored_origin origin = {0};
-    const size_t paragraph = display.lines[f->line].paragraph;
-    if (!f->in_text && paragraph < v.paragraph_count && v.paragraphs[paragraph].object)
+    if (!f->in_text)
     {
-        owner = v.paragraphs[paragraph].owner;
-        origin = v.paragraphs[paragraph].marker_origin;
+        litryn_text_display_view display;
+        r = litryn_text_display_get(litryn_render_frame_display(child->frame), &display);
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+        const size_t paragraph =
+            f->line < display.line_count ? display.lines[f->line].paragraph : SIZE_MAX;
+        if (paragraph < v.paragraph_count && v.paragraphs[paragraph].object)
+        {
+            owner = v.paragraphs[paragraph].owner;
+            origin = v.paragraphs[paragraph].marker_origin;
+        }
     }
     size_t chunk = 0;
     for (size_t i = 0; f->in_text && i < v.mapping_count; ++i)
@@ -1739,19 +1736,12 @@ litryn_result litryn_live_text_object_at(litryn_live_session *s, litryn_u64 revi
     }
     /* Generated, or another file's, it is none of this source's. */
     if (!litryn_authored_handle_is_valid(owner) || origin.source_entry ||
-        origin.start > s->state.source_length ||
-        origin.length > s->state.source_length - origin.start)
+        origin.start > s->state.source_length)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *out = (litryn_live_text_object){.at = origin.start,
-                                     .length = origin.length,
-                                     .command = owner,
-                                     .free = f->free,
-                                     .in_line = f->in_text,
-                                     .size = {f->width, f->height},
-                                     .sized = f->sized,
-                                     .frame = display.line_frames[f->line]};
+    *at = origin.start;
+    *command = owner;
     return LITRYN_OK;
 }
 
@@ -7534,10 +7524,11 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
     }
     /* Enter on an empty story's caret line makes two real paragraphs and moves to the
      * second, as Enter does on any empty paragraph. The caret line itself is not one. An empty
-     * item's caret line, whose Enter ends its list, replaces bytes and is planned whole. */
-    static const char *const two_paragraphs[] = {"\\blankline{}\n\n\\blankline{}",
-                                                 "\\blankline{}\r\n\r\n\\blankline{}",
-                                                 "\\blankline{}\r\r\\blankline{}"};
+     * item's caret line, whose Enter ends its list, replaces bytes and is planned whole. Each
+     * marker is bare: a line ending or the story's closing brace follows it. */
+    static const char *const two_paragraphs[] = {"\\blankline\n\n\\blankline",
+                                                 "\\blankline\r\n\r\n\\blankline",
+                                                 "\\blankline\r\r\\blankline"};
     if (r == LITRYN_OK && edit_count == 1 && !edits[0].delete_length &&
         action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK &&
         ((const litryn_forward_target *)targets->targets.data)[proved.target].kind ==
@@ -7550,7 +7541,7 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
         edits[0] = (litryn_source_edit){.start = edits[0].start,
                                         .insert = story_end,
                                         .insert_length = spelled_length + story_ending};
-        post.start = edits[0].start + spelled_length - (sizeof("\\blankline{}") - 1);
+        post.start = edits[0].start + spelled_length - (sizeof("\\blankline") - 1);
         post.length = 0;
         post.kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
     }

@@ -31,9 +31,16 @@ const caretMove = (event) => {
         if (!unit && (event.ctrlKey || event.altKey || event.metaKey)) return false;
         return { key: event.key, shift: event.shiftKey, unit };
     }
+    if (event.key === 'PageUp' || event.key === 'PageDown') {
+        if (event.ctrlKey || event.altKey || event.metaKey) return false;
+        return { key: event.key, shift: event.shiftKey, unit: false };
+    }
     if (event.key !== 'Home' && event.key !== 'End') return null;
-    if (event.ctrlKey || event.altKey || event.metaKey) return false;
-    return { key: event.key, shift: event.shiftKey, unit: false };
+    // Ctrl+Home and Ctrl+End (Cmd on a Mac) go to the story's start and end, as Word does.
+    const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+    const unit = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    if (event.altKey || (!unit && (event.ctrlKey || event.metaKey))) return false;
+    return { key: event.key, shift: event.shiftKey, unit };
 };
 const litrynKeyboard = (() => {
     let sink = null,
@@ -687,9 +694,45 @@ const litrynBuildPreview = async (
         const s = geometry.stop(id);
         return [s.target, s.page, s.line, s.cluster, s.logical, s.after].join();
     };
+    // The view scrolls the least that shows the caret (a selection's moving end) with about two
+    // lines round it, in this page's own window only, the editor round the frame staying where it
+    // is (EDITOR_APP "The caret"). A caret not drawn yet (its frame not placed) is shown once it
+    // is drawn.
+    let revealWanted = false;
+    const revealCaret = () => {
+        const c = root.querySelector('[data-native-edit=caret]')?.getBoundingClientRect();
+        revealWanted = !c;
+        if (!c) return;
+        const { clientWidth: width, clientHeight: height } = document.documentElement;
+        const line = Math.max(c.height, c.width);
+        const by = (low, high, extent, margin) => {
+            const m = Math.max(0, Math.min(margin, (extent - (high - low)) / 2));
+            return low - m < 0
+                ? low - m
+                : high + m > extent
+                  ? Math.min(low - m, high + m - extent)
+                  : 0;
+        };
+        const dx = by(c.left, c.right, width, line),
+            dy = by(c.top, c.bottom, height, 2 * line);
+        if (dx || dy) window.scrollBy(dx, dy);
+    };
+    // The keyboard comes to the caret: the editor gives this page's frame the focus, then its
+    // input takes it. With the editor's window in the background the input asks only once the
+    // frame has the editor's focus: a sandboxed frame takes the focus there only with it or a
+    // press of its own.
+    const takeKeyboard = () => {
+        editorHost?.selection(window);
+        const frame = window.frameElement;
+        const owner = frame?.ownerDocument ?? document;
+        if (editorHost && !owner.hasFocus() && owner.activeElement !== frame) return;
+        inputSink?.focus({ preventScroll: true });
+        inputTransport?.position();
+    };
     const setRange = (a, f, vertical = false, activate = true) => {
         const x = geometry.stop(f).x;
         const next = geometry.editRange(a, f);
+        revealWanted = false;
         inputTransport?.selectionChanged();
         nativeSelection = next;
         litrynShownCaret = {
@@ -701,9 +744,7 @@ const litrynBuildPreview = async (
         touchSelection?.update();
         if (!vertical) preferredX = x;
         if (activate) {
-            editorHost?.selection(window);
-            inputSink?.focus({ preventScroll: true });
-            inputTransport?.position();
+            takeKeyboard();
             pane.dataset.inputFocused = String(
                 document.hasFocus() && document.activeElement === inputSink,
             );
@@ -1001,22 +1042,22 @@ const litrynBuildPreview = async (
             }
             if (event.key === 'Enter') {
                 event.preventDefault();
-                if (event.isTrusted && !event.isComposing && event.shiftKey)
-                    editorHost?.report?.(
-                        window,
-                        'Shift+Enter line breaks are not supported in native editing. Plain Enter creates a Paragraph; source editing can insert a newline command.',
-                    );
                 if (
                     event.isTrusted &&
                     !event.isComposing &&
-                    !event.shiftKey &&
                     !event.ctrlKey &&
                     !event.altKey &&
                     !event.metaKey &&
                     active
                 ) {
-                    if (handOver()) editorHost.pending(window, 'action', 1);
-                    else if (!nativeSelection || editController) refuseKey();
+                    // Enter a new paragraph; Shift+Enter a line break, written `\newline{}` (the
+                    // braces end the name before whatever follows), each an Undo step of its own.
+                    const lineBreak = event.shiftKey;
+                    if (handOver()) {
+                        if (lineBreak) editorHost.pending(window, 'break');
+                        else editorHost.pending(window, 'action', 1);
+                    } else if (!nativeSelection || editController) refuseKey();
+                    else if (lineBreak) void submit('\n', 0);
                     else void submit('', 1);
                 }
                 return;
@@ -1198,30 +1239,60 @@ const litrynBuildPreview = async (
     };
     // Ctrl+A: the text of the story holding the caret, from its first target holding text to its
     // last (generated text has no stops, so it is never selected).
-    const selectStory = () => {
-        if (!nativeSelection || editController) {
-            refuseKey();
-            return;
-        }
-        const target = geometry.stop(nativeSelection.focus).target;
+    // The first and last caret positions of the story holding stop `id`, or null.
+    const storyEdges = (id) => {
+        const target = geometry.stop(id).target;
         const story =
             data.version === 3
                 ? data.stories?.find(
                       (s) => target >= s.firstTarget && target < s.firstTarget + s.targetCount,
                   )
                 : null;
-        if (!story) return;
+        if (!story) return null;
         let start = null,
             end = null;
         for (let i = 0; i < story.targetCount && start === null; ++i)
             start = geometry.targetEdge(story.firstTarget + i, false);
         for (let i = story.targetCount - 1; i >= 0 && end === null; --i)
             end = geometry.targetEdge(story.firstTarget + i, true);
+        return { start, end };
+    };
+    const selectStory = () => {
+        if (!nativeSelection || editController) {
+            refuseKey();
+            return;
+        }
         try {
-            if (navigable(start) && navigable(end)) setRange(start, end);
+            const edges = storyEdges(nativeSelection.focus);
+            if (edges && navigable(edges.start) && navigable(edges.end))
+                setRange(edges.start, edges.end);
         } catch (error) {
             line('Selection refused', error.message);
         }
+    };
+    // PageDown (down) and PageUp: the caret a view's height on, below or above, at the column it
+    // keeps, and the view with it, as Word moves (by lines, so across pages and frames).
+    const pageMove = (shift, down) => {
+        const focus = nativeSelection.focus;
+        const height = document.documentElement.clientHeight;
+        const from = geometry.stopPoint(focus);
+        let next = focus,
+            reached = focus;
+        // A line at a time: at most a view's worth (a view holds fewer lines than this).
+        for (let i = 0; i < 4096; ++i) {
+            const stop = geometry.move(next, down ? 3 : 2, preferredX);
+            if (stop === null || geometry.pagePending(geometry.stop(stop).page)) break;
+            next = stop;
+            const at = geometry.stopPoint(next);
+            if (Math.abs(at.y - from.y) > height) break;
+            reached = next;
+        }
+        // A view taller than the next line's step still moves a line.
+        if (reached === focus) reached = next;
+        if (reached === focus || !navigable(reached)) return;
+        setRange(shift ? nativeSelection.anchor : reached, reached, true);
+        const to = geometry.stopPoint(reached);
+        window.scrollBy(0, to.y - from.y);
     };
     // Ctrl+Down and Ctrl+Up: the next paragraph's start, or this one's (the one before's at its
     // start). With Shift, Down extends to this paragraph's end, then to each next one's, so a
@@ -1235,9 +1306,24 @@ const litrynBuildPreview = async (
     };
     // A caret key's move: an arrow (Ctrl+Left/Right by word, Ctrl+Up/Down by paragraph, Option
     // on a Mac, as Word moves) or Home/End, extending the selection with Shift.
-    const moveCaret = ({ key, shift, unit }) => {
+    const moveCaret = (move) => {
+        moveFocus(move);
+        // The view follows the caret a key moved (EDITOR_APP "The caret").
+        revealCaret();
+    };
+    const moveFocus = ({ key, shift, unit }) => {
         try {
             const focus = nativeSelection.focus;
+            if (key === 'PageUp' || key === 'PageDown') {
+                pageMove(shift, key === 'PageDown');
+                return;
+            }
+            if ((key === 'Home' || key === 'End') && unit) {
+                const edges = storyEdges(focus);
+                const next = edges && (key === 'End' ? edges.end : edges.start);
+                if (navigable(next)) setRange(shift ? nativeSelection.anchor : next, next);
+                return;
+            }
             if (key === 'Home' || key === 'End') {
                 // The line's first or last native caret position; Shift extends the selection's
                 // focus there from its anchor, wherever that is, as a drag to that stop does.
@@ -1577,21 +1663,22 @@ const litrynBuildPreview = async (
             inputTransport?.position();
             return true;
         },
-        // A new document's initial caret: its first editable position, which belongs to
-        // a real story on a real page. A convention of the editor, with no source effect;
-        // with no placed region there is no position and no caret is invented.
-        focusOwner: (token) => {
+        // A loaded document's caret: its first editable position, which belongs to a real
+        // story on a real page, in view. A convention of the editor, with no source effect;
+        // with no placed region there is no position and no caret is invented. With `take`
+        // false the caret shows and the keyboard stays where it is.
+        focusOwner: (token, take = true) => {
             if (token !== pageToken || !active || (editorHost && !associated()) || editController)
                 return false;
             if (nativeSelection) {
-                inputSink?.focus({ preventScroll: true });
-                inputTransport?.position();
+                if (take) takeKeyboard();
                 return true;
             }
-            // A new document's caret starts where reading starts: its first page with text.
+            // The caret starts where reading starts: the first page with text.
             const first = geometry.firstInPageOrder();
             if (first === null) return false;
-            setRange(first, first, false, true);
+            setRange(first, first, false, take);
+            revealCaret();
             return true;
         },
         commandSelection: (token) => {
@@ -1628,7 +1715,10 @@ const litrynBuildPreview = async (
                 editController ||
                 preferredX === null ||
                 inputTransport?.observe().hasIntent ||
-                !(CARET_ARROWS.includes(move?.key) || move?.key === 'Home' || move?.key === 'End')
+                !(
+                    CARET_ARROWS.includes(move?.key) ||
+                    ['Home', 'End', 'PageUp', 'PageDown'].includes(move?.key)
+                )
             )
                 return false;
             moveCaret({ key: move.key, shift: !!move.shift, unit: !!move.unit });
@@ -1711,7 +1801,7 @@ const litrynBuildPreview = async (
                 return -1;
             }
         },
-        revealSelection: (token, target, anchor, focus) => {
+        revealSelection: (token, target, anchor, focus, take = true) => {
             if (
                 token !== pageToken ||
                 !active ||
@@ -1730,13 +1820,10 @@ const litrynBuildPreview = async (
                     geometry.stop(anchor).target !== target
                 )
                     return false;
-                setRange(anchor, focus);
+                setRange(anchor, focus, false, take);
                 inputTransport?.moved();
-                root.querySelector('[data-native-edit=caret]')?.scrollIntoView({
-                    block: 'nearest',
-                    inline: 'nearest',
-                });
-                inputSink?.focus({ preventScroll: true });
+                revealCaret();
+                if (take) inputSink?.focus({ preventScroll: true });
                 return true;
             } catch {
                 return false;
@@ -1773,21 +1860,9 @@ const litrynBuildPreview = async (
                     if (geometry.stop(stop).target !== target)
                         throw Error('Relocation target mismatch');
                     setRange(stop, data.native.relocationFocus ?? stop, false, activate);
-                    // Undo and Redo's caret may stand anywhere: this view scrolls to it, and
-                    // only this view (scrollIntoView would scroll the editor round the frame too).
-                    const caret = data.native.relocationReveal
-                        ? root.querySelector('[data-native-edit=caret]')?.getBoundingClientRect()
-                        : null;
-                    if (caret) {
-                        const { clientWidth: width, clientHeight: height } =
-                            document.documentElement;
-                        const by = (low, high, extent) =>
-                            low < 0 ? low : high > extent ? Math.min(low, high - extent) : 0;
-                        window.scrollBy(
-                            by(caret.left, caret.right, width),
-                            by(caret.top, caret.bottom, height),
-                        );
-                    }
+                    // The edit's caret, typed on this page, and Undo and Redo's, which may stand
+                    // anywhere: the view follows it. An edit made elsewhere leaves it be.
+                    if (data.native.relocationReveal || activate) revealCaret();
                     performance.mark('litryn-caret-placed');
                 } catch (error) {
                     editClear();
@@ -1868,6 +1943,7 @@ const litrynBuildPreview = async (
             if (nativeSelection && !editController)
                 try {
                     geometry.editRange(nativeSelection.anchor, nativeSelection.focus);
+                    if (revealWanted) revealCaret();
                 } catch {
                     const focus = nativeSelection.focus;
                     editClear();

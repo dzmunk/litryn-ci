@@ -97,7 +97,11 @@ try {
         await openSourcePane(b);
         await b.clickAt(sourceTextPoint('wall', 1, true));
         await click(hook('selection.reveal-document'));
-        await b.wait(async () => !!(await pageSelection()));
+        // The document opened with a caret on the page already: the reveal is seen by the
+        // keyboard coming to the page from Source.
+        await b.wait(
+            async () => (await pageSelection()) && b.evaluate(`document.activeElement===${frame}`),
+        );
         await b.key('f', ['Control']);
         await b.wait(() => b.evaluate(`!!${bar}&&!${bar}.hidden`));
         await b.wait(() =>

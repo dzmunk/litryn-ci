@@ -101,6 +101,7 @@ const owner = createVisualInputService({
     },
     onPage: () => true,
     takePage() {},
+    moved() {},
     shortcut: () => false,
     history() {},
     post: (route, body) => ports.post(route, body),

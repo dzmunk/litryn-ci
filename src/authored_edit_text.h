@@ -25,6 +25,13 @@ bool litryn_edit_encode_literal(unsigned char *destination, size_t *at, const un
 litryn_result litryn_edit_pipe(const litryn_syntax_tree *syntax, size_t position, const void *text,
                                size_t length, bool *pipe, litryn_authored_edit_measurement *work);
 
+/* litryn_edit_end_atoms for bytes written at `position` of the source the revision and length
+ * name, before the source that follows them there. */
+litryn_result litryn_edit_end_atoms_at(const litryn_source *source, litryn_u64 revision,
+                                       size_t source_length, size_t position, unsigned char *bytes,
+                                       size_t *length, size_t *mark,
+                                       litryn_authored_edit_measurement *measurement);
+
 litryn_result litryn_edit_validate_generated_command_boundary(
     const litryn_source *source, const litryn_syntax_tree *syntax, size_t owner_entry,
     size_t edit_end, const unsigned char *insert, size_t insert_length,

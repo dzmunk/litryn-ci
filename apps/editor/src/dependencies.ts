@@ -13,7 +13,7 @@ import { browserStorage } from './state/preferences';
 import { loadLicences } from './state/embedding_licences';
 import { withdrawLicence } from './ui/dialogs/embedding_licence';
 
-// An image file's facts, read by the engine (library-state): image_facts, editor_session_library.c.
+// An image file's facts, read by the engine (library-state): see image_facts in editor_session.c.
 type ImageFacts = {
     format: 'PNG' | 'JPEG' | 'TIFF' | 'PDF' | 'SVG';
     pixels?: [number, number]; // As shown: EXIF's orientation applied.
