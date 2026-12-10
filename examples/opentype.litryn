@@ -9,7 +9,7 @@
 \style(prose, figures: oldstyle)
 \style(acronym, caps: all-small)
 \style(table, figures: lining, figure-spacing: tabular)
-\style(chart, figures: lining, features: ["zero"])
+\style(chart, figures: lining, features: "zero")
 \style(for: \heading, font-weight: 400, font-size: 16pt, kerning: optical)
 \style(notice, caps: all)
 \style(tinos-small, font-family: "Tinos", caps: small)

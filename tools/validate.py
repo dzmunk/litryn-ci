@@ -716,8 +716,6 @@ DISPLAY_CONSUMERS = {
     "native_gap.h",
     "text_display.c",
     "text_display.h",
-    "text_display_internal.h",
-    "text_display_signature.c",
     "text_layout.c",
     "text_layout.h",
     "render_frame.c",
@@ -761,6 +759,8 @@ DISPLAY_CONSUMERS = {
     "font_catalogue.c",
     "font_catalogue.h",
     "live_session.c",
+    "live_session_format.c",
+    "live_session_internal.h",
     "editor_worker.c",
     "forward_targets.c",
     "forward_targets.h",
@@ -1492,6 +1492,7 @@ def module_check() -> None:
             "affine.c",
             "path_geometry.c",
             "publishing.c",
+            "publishing_place.c",
             "line_reconstruct.c",
             "line_reconstruct.h",
             "line_discretionary.c",
@@ -1846,7 +1847,8 @@ def module_check() -> None:
             "layout_unit.c",
             "path_geometry.c",
             "page_geometry.c",
-            "publishing.c",
+            "publishing_place.c",
+            "publishing_tree_plans.c",
             "justification_internal.c",
             "paragraph_score.c",
         }:
@@ -2231,20 +2233,92 @@ def module_check() -> None:
             "pdf.h",
             "png_header.h",
         },
-        "publishing.c": {
+        # The publishing graph: its parts share publishing_internal.h, the graph's private state
+        # and the calls they make into each other.
+        "publishing_internal.h": {
             "publishing.h",
-            "integer_ratio.h",
-            "layout_unit.h",
-            "library.h",
+            # A list option's one reader (litryn_publish_list): a sequence or one bare item.
             "authored_value.h",
-            "litryn/vector.h",
-            "litryn/syntax.h",
             "command_names.h",
             "command_value.h",
             "parser_cursor.h",
+        },
+        "publishing.c": {
+            "publishing.h",
+            "publishing_internal.h",
+            "layout_unit.h",
+            "library.h",
+            "litryn/vector.h",
+            "litryn/syntax.h",
             "presentation_value.h",
             "root_declaration.h",
             "color_value.h",
+            # A shadow's and a glow's grid: their pixels are bounded where the option is located.
+            "effect_raster.h",
+            # Each option's words, where a `\\let` named like one is an error (LANGUAGE §12).
+            "value_matrix.h",
+            # Each hint's and warning's text, from the one problem catalogue.
+            "problem_text.h",
+        },
+        "publishing_values.c": {
+            "publishing_internal.h",
+            "authored_value.h",
+            "color_value.h",
+            "command_value.h",
+            "library.h",
+            "litryn/vector.h",
+            "value_matrix.h",
+        },
+        "publishing_styles.c": {
+            "publishing_internal.h",
+            "authored_value.h",
+            "color_value.h",
+            "litryn/vector.h",
+            "parser_cursor.h",
+            "presentation_value.h",
+        },
+        "publishing_objects.c": {
+            "publishing_internal.h",
+            "authored_value.h",
+            "color_value.h",
+            "library.h",
+            "litryn/vector.h",
+            # A placed PDF's page: its box is its natural size, read as the image is declared.
+            "pdf.h",
+            "presentation_value.h",
+        },
+        "publishing_tree.c": {
+            "publishing_internal.h",
+            "color_value.h",
+            "command_value.h",
+            "library.h",
+            "litryn/vector.h",
+            "parser_cursor.h",
+        },
+        "publishing_place.c": {
+            "publishing_internal.h",
+            "integer_ratio.h",
+            "layout_unit.h",
+            "library.h",
+            "litryn/vector.h",
+            # A shape in text is keyed by its spelling's digest (litryn_publishing_drawn_key).
+            "resource_digest.h",
+        },
+        "publishing_expand.c": {
+            "publishing_internal.h",
+            "library.h",
+            "litryn/vector.h",
+            "presentation_value.h",
+        },
+        "publishing_names.c": {
+            "publishing_internal.h",
+            "authored_value.h",
+            "color_value.h",
+            "command_value.h",
+            "library.h",
+            "litryn/vector.h",
+            "presentation_value.h",
+            "value_matrix.h",
             # A PNG's or JPEG's header, leaves: an image's natural size is its pixels at their
             # stored resolution, read when the graph locates its file, without decoding.
             "png_header.h",
@@ -2254,14 +2328,35 @@ def module_check() -> None:
             "pdf.h",
             # A placed SVG: its natural size and refusals, read whole, as a PDF's page is.
             "svg.h",
-            # A shadow's and a glow's grid: their pixels are bounded where the option is located.
-            "effect_raster.h",
-            # A shape in text is keyed by its spelling's digest (litryn_publishing_drawn_key).
-            "resource_digest.h",
-            # Each option's words, where a `\\let` named like one is an error (LANGUAGE §12).
+        },
+        "publishing_plans.c": {
+            "publishing_internal.h",
+            "library.h",
+            "litryn/vector.h",
+            "parser_cursor.h",
+            "presentation_value.h",
+        },
+        "publishing_page_plans.c": {
+            "publishing_internal.h",
+            "color_value.h",
+            "command_names.h",
+            "litryn/vector.h",
+            "parser_cursor.h",
+            "presentation_value.h",
+        },
+        "publishing_box_plans.c": {
+            "publishing_internal.h",
+            "color_value.h",
+            "library.h",
+            "litryn/vector.h",
+        },
+        "publishing_tree_plans.c": {
+            "publishing_internal.h",
+            "color_value.h",
+            "command_names.h",
+            "integer_ratio.h",
+            "litryn/vector.h",
             "value_matrix.h",
-            # Each hint's and warning's text, from the one problem catalogue.
-            "problem_text.h",
         },
         "png_header.h": {"litryn/result.h"},
         # A PNG's eXIf orientation is read as a JPEG's is.
@@ -2413,9 +2508,7 @@ def module_check() -> None:
         },
         # turn_map.h: a rule on a line bent onto a path is told from a turned cell's by its glyphs'
         # one map, read by the arithmetic that placed them.
-        "text_display_internal.h": {"text_display.h"},
-        "text_display.c": {"text_display_internal.h", "turn_map.h"},
-        "text_display_signature.c": {"text_display_internal.h"},
+        "text_display.c": {"text_display.h", "turn_map.h"},
         "text_layout.h": {"text_display.h", "document_config.h", "composition_diagnostics.h"},
         "text_layout.c": {
             "text_layout.h",

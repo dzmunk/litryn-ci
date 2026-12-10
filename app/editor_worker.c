@@ -994,7 +994,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
          op != LITRYN_APP_OP_COMPLETE && op != LITRYN_APP_OP_EMBEDDING_LICENSED &&
          op != LITRYN_APP_OP_VALUE_GIVEN && op != LITRYN_APP_OP_TABLE_JOIN &&
          op != LITRYN_APP_OP_USE_PLACE && op != LITRYN_APP_OP_FREE_MOVE &&
-         op != LITRYN_APP_OP_TEXT_OBJECT_SET && op != LITRYN_APP_OP_TEXT_OBJECTS) ||
+         op != LITRYN_APP_OP_TEXT_OBJECT_SET && op != LITRYN_APP_OP_TEXT_OBJECTS &&
+         op != LITRYN_APP_OP_TEXT_OBJECT_MOVE) ||
         !id || count > SIZE_MAX || source_format > 1 || (source_format && !can_format) ||
         (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT))
     {
@@ -1537,6 +1538,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     : op == LITRYN_APP_OP_USE_PLACE         ? LITRYN_EDITOR_USE_PLACE
                     : op == LITRYN_APP_OP_FREE_MOVE         ? LITRYN_EDITOR_FREE_MOVE
                     : op == LITRYN_APP_OP_TEXT_OBJECT_SET   ? LITRYN_EDITOR_TEXT_OBJECT_SET
+                    : op == LITRYN_APP_OP_TEXT_OBJECT_MOVE  ? LITRYN_EDITOR_TEXT_OBJECT_MOVE
                     : op == LITRYN_APP_OP_FRAME_PROPERTIES  ? LITRYN_EDITOR_FRAME_PROPERTIES
                     : op == LITRYN_APP_OP_FRAME_AUTO        ? LITRYN_EDITOR_FRAME_AUTO
                     : op == LITRYN_APP_OP_PAGE_CREATE       ? LITRYN_EDITOR_PAGE_CREATE
@@ -2269,19 +2271,48 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         }
         else if (op == LITRYN_APP_OP_FREE_MOVE)
         {
-            /* Its index among its story's figures, 1 to resize or 0 to move, its displacement
-             * across and down in sixty-fourths of an inch, then its story's id. */
+            /* Its index among its story's figures, the grip dragged (0 its box: a move; else the
+             * edge held across in bits 0-1 and down in bits 2-3, 1 the left or top and 2 the right
+             * or bottom, Alt in bit 4, Shift in bit 5), the pointer's displacement across and down
+             * in sixty-fourths of an inch, then its story's id. The session moves, or resizes by
+             * the bottom right corner (10) alone; any other grip, Alt or Shift refuses. */
+            const litryn_u64 grip = payload_length > 32 ? decode(payload + 8, 8) : 64;
+            const bool resized = grip == (2u | 2u << 2);
             if (count || payload_length <= 32 || decode(payload, 8) >= SIZE_MAX ||
-                decode(payload + 8, 8) > 1)
+                (grip && !resized))
             {
                 r = LITRYN_ERROR_INVALID_ARGUMENT;
             }
             else
             {
                 command.from = (size_t)decode(payload, 8);
-                command.to = (size_t)decode(payload + 8, 8);
+                command.to = resized;
                 command.text = payload + 16;
                 command.length = payload_length - 16;
+            }
+        }
+        else if (op == LITRYN_APP_OP_TEXT_OBJECT_MOVE)
+        {
+            /* Its index among its story's figures, the text position as a collapsed visual target
+             * (ten ids, as a visual edit's), then its story's id. */
+            litryn_u64 v[11] = {0};
+            for (size_t i = 0; payload_length > 88 && i < 11; ++i)
+            {
+                v[i] = decode(payload + i * 8, 8);
+            }
+            if (count || payload_length <= 88 || v[0] >= SIZE_MAX || v[8] > SIZE_MAX ||
+                v[9] > SIZE_MAX || v[10] > SIZE_MAX)
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            else
+            {
+                command.from = (size_t)v[0];
+                command.target = (litryn_live_edit_target){
+                    v[1], v[2], v[3],         v[4],         v[5],
+                    v[6], v[7], (size_t)v[8], (size_t)v[9], (size_t)v[10]};
+                command.text = payload + 88;
+                command.length = payload_length - 88;
             }
         }
         else if (op == LITRYN_APP_OP_TEXT_OBJECT_SET)

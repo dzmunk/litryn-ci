@@ -25,15 +25,14 @@ static int64_t geometry_transform(int64_t d, int64_t size, uint32_t upem, int or
  * a tab or a drop cap, and some glyph advance. */
 static bool geometry_tracked(const litryn_line_compose_view *cv, size_t ci)
 {
-    const litryn_line_compose_cluster c_value = litryn_line_compose_cluster_at(cv, ci),
-                                      *c = &c_value;
+    const litryn_line_compose_cluster *c = &cv->clusters[ci];
     const litryn_line_compose_run *r = &cv->runs[c->run];
     if (r->tab || r->drop_cap ||
         (c->display_length == 1 && cv->display_utf8[c->display_start] == ' '))
         return false;
     int64_t sum = 0;
     for (size_t g = 0; g < c->glyph_count; ++g)
-        sum += litryn_line_compose_glyph_at(cv, c->first_glyph + g).x_advance;
+        sum += cv->glyphs[c->first_glyph + g].x_advance;
     return sum != 0;
 }
 
@@ -41,15 +40,13 @@ static bool geometry_tracked(const litryn_line_compose_view *cv, size_t ci)
  * cluster. */
 static int64_t geometry_fixed(const litryn_line_compose_view *cv, size_t ci)
 {
-    const litryn_line_compose_cluster c_value = litryn_line_compose_cluster_at(cv, ci),
-                                      *c = &c_value;
+    const litryn_line_compose_cluster *c = &cv->clusters[ci];
     const litryn_line_compose_run *r = &cv->runs[c->run];
     if (!r->key.tracking.numerator || !geometry_tracked(cv, ci))
         return 0;
     bool later = false;
     for (size_t k = ci + 1; k < cv->cluster_count && !later; ++k)
-        later = cv->runs[litryn_line_compose_cluster_at(cv, k).run].line == r->line &&
-                geometry_tracked(cv, k);
+        later = cv->runs[cv->clusters[k].run].line == r->line && geometry_tracked(cv, k);
     if (!later)
         return 0;
     int64_t size = geometry_round((int64_t)r->key.size.absolute.numerator, UINT64_C(4294967296),
@@ -74,8 +71,7 @@ static bool geometry_oracle(const litryn_glyph_geometry_view *v, const litryn_li
         for (size_t vi = 0; vi < line->cluster_count; ++vi)
         {
             size_t ci = cv->visual_clusters[lower->first_visual_cluster + vi].cluster;
-            const litryn_line_compose_cluster cl_value = litryn_line_compose_cluster_at(cv, ci),
-                                              *cl = &cl_value;
+            const litryn_line_compose_cluster *cl = &cv->clusters[ci];
             const litryn_line_compose_run *run = &cv->runs[cl->run];
             const litryn_glyph_geometry_cluster *out = &v->clusters[cluster_count];
             bool suppressed = false;
@@ -109,9 +105,7 @@ static bool geometry_oracle(const litryn_glyph_geometry_view *v, const litryn_li
             /* Reconstruct this fragment independently by scanning logical clusters. */
             for (size_t k = 0; k < cv->cluster_count; ++k)
             {
-                const litryn_line_compose_cluster other_value =
-                                                      litryn_line_compose_cluster_at(cv, k),
-                                                  *other = &other_value;
+                const litryn_line_compose_cluster *other = &cv->clusters[k];
                 const litryn_line_compose_run *rr = &cv->runs[other->run];
                 if (rr->line != li || rr->measurement_fragment != run->measurement_fragment)
                     continue;
@@ -128,11 +122,11 @@ static bool geometry_oracle(const litryn_glyph_geometry_view *v, const litryn_li
                 for (size_t g = 0; g < other->glyph_count; ++g)
                 {
                     size_t gi = other->first_glyph + g;
-                    sum += litryn_line_compose_glyph_at(cv, gi).x_advance;
+                    sum += cv->glyphs[gi].x_advance;
                     if (k < ci)
-                        prefix += litryn_line_compose_glyph_at(cv, gi).x_advance;
+                        prefix += cv->glyphs[gi].x_advance;
                     if (gi < cl->first_glyph)
-                        yprefix += litryn_line_compose_glyph_at(cv, gi).y_advance;
+                        yprefix += cv->glyphs[gi].y_advance;
                 }
             }
             /* Fixture lengths are exact nonnegative rationals with zero em. */
@@ -154,8 +148,7 @@ static bool geometry_oracle(const litryn_glyph_geometry_view *v, const litryn_li
                 for (size_t g = 0; g < cl->glyph_count; ++g)
                 {
                     size_t gi = cl->first_glyph + g;
-                    const litryn_typesetting_glyph in_value = litryn_line_compose_glyph_at(cv, gi),
-                                                   *in = &in_value;
+                    const litryn_typesetting_glyph *in = &cv->glyphs[gi];
                     const litryn_glyph_geometry_glyph *glyph = &v->glyphs[glyph_count++];
                     int64_t xorigin = geometry_transform(prefix + in->x_offset, size,
                                                          run->units_per_em, orientation, num, den) -

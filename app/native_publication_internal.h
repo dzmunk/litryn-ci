@@ -212,7 +212,7 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
 litryn_result litryn_native_publication_anchor_layout(void *user,
                                                       const litryn_text_display *display,
                                                       const unsigned char *breaks,
-                                                      size_t break_count);
+                                                      const bool *firsts, size_t break_count);
 /* Whether the story's placed lines leave its flows' counts exact. */
 bool litryn_native_publication_counts_held(void *user, const litryn_text_layout_report *layout);
 

@@ -86,6 +86,15 @@ interface Wire {
     readonly timeout: (milliseconds: number) => AbortSignal;
     /** The error a request that got no answer throws: a lost connection. */
     readonly lost: (cause: unknown) => Error;
+    /** The error a request for a document or revision the host no longer holds throws (409):
+     * the request overtaken by a change, not the editor's fault. */
+    readonly stale: () => Error;
+}
+
+/** A host's refusal of a request, as `wire` names it. */
+async function refused(wire: Wire, response: Response) {
+    const text = (await response.text()).slice(0, 512);
+    return response.status === 409 ? wire.stale() : Error(text);
 }
 
 /** `fetch`, its failure to get any answer a lost connection. */
@@ -171,7 +180,7 @@ const request = (encoded: string, base: HeldSource | null, signal: AbortSignal) 
 
 async function send(wire: Wire, route: string, encoded: string, base: HeldSource | null) {
     const response = await reach(wire, route, request(encoded, base, wire.timeout(30000)));
-    if (!response.ok) throw Error((await response.text()).slice(0, 512));
+    if (!response.ok) throw await refused(wire, response);
     return {
         ...withSource(await response.json(), base),
         serverTiming: response.headers.get('Server-Timing') ?? '',
@@ -243,7 +252,7 @@ async function attempt(line: Line, encoded: string, base: HeldSource | null) {
     };
     deadline(0);
     const response = await reach(wire, 'command', request(encoded, base, controller.signal));
-    if (!response.ok) throw Error((await response.text()).slice(0, 512));
+    if (!response.ok) throw await refused(wire, response);
     const opened = await openExchange(response);
     part = 1;
     deadline(1);
@@ -317,6 +326,7 @@ export function createTransport(
     deps: {
         readonly stageTiming: StageTiming;
         readonly lost: (cause: unknown) => Error;
+        readonly stale: () => Error;
         /** The last page in the viewport plus one, 0 when not known (EDITOR_APP "Protocol"):
          * every request states it. */
         readonly viewport?: () => number;
@@ -332,6 +342,7 @@ export function createTransport(
         sendFetch: runtime?.fetch ?? ((...args: Parameters<typeof fetch>) => fetch(...args)),
         timeout: runtime?.timeout ?? ((ms: number) => AbortSignal.timeout(ms)),
         lost: deps.lost,
+        stale: deps.stale,
     };
     const viewport = () => deps.viewport?.() ?? 0;
     const line: Line = {

@@ -124,7 +124,8 @@ source spans and editing tokens.
 - **Insets.** An edge record naming an unknown edge or one edge twice, `inside` or `outside` without a
   binding, or both those and `left` or `right`, is 3052. Properties writes one edge, adding the record
   or splitting a single length into four edges. Document defaults reach each producer nearest first, records merging by edge and
-  decorations by key; an inherited `first:` does not apply to a designed page.
+  decorations by key, a decorations list replacing every key; an inherited `first:` does not apply to
+  a designed page, and one written there is 3050.
 - **The page box.** Bleed and `slug:` are measured from the trim; the media reaches the farther of the
   two on each edge (PDF MediaBox and CropBox; BleedBox the bleed, TrimBox the paper). A frame past it
   warns (4003). `paper:` is painted under every page in the preview, where `paper` stands for it; output
@@ -257,8 +258,9 @@ Paint order and containment have one representation: ordered bodies (`\page`, `\
   parent's coordinates, it paints nothing and its bounds are derived; an empty group paints and
   places nothing and keeps no page alive.
 - **Decorations paint first**, each named artwork whole, in list order, before the page's own
-  content ([LANGUAGE](LANGUAGE.md) §7). A record naming another key is problem 3045 (also `left:` or
-  `right:` without a binding), and `[]` is none. A decoration's text repeats read-only on every
+  content ([LANGUAGE](LANGUAGE.md) §7). A list sets every page and a record the pages its keys name,
+  each key merging over the inherited value; a record naming another key is problem 3045 (also
+  `left:` or `right:` without a binding), and `[]` is none. A decoration's text repeats read-only on every
   page, a fresh copy each, read after the text is laid out, so it may hold `\page-number`,
   `\page-count` and running heads. Generated pages hold their text and decorations only: a
   `\paginate` body is its text, and no command pins an object to a generated page.
@@ -380,9 +382,11 @@ copies it to the frames it adds.
   `bleed` follow the side; a group, one transform for every page it reaches, may not take a box that
   depends on the side (3053). Side breaks need a binding (3175); the blank page one inserts belongs to
   the paginate, counts in numbering, paints nothing (no decorations or column rule), is never source and
-  warns of nothing. A page a `page`, `left` or `right` break opens takes the paginate's `first:`
-  decorations; composition marks such occurrences and blank ones (`litryn_publishing_occurrences.marks`)
-  through the flow report, speculation and the live session.
+  warns of nothing. A page that a `break-before:` of `page`, `left` or `right` opens takes the
+  paginate's `first:` decorations; one a `\break` alone opens takes `left`, `right` or `rest`, since the
+  itemizer marks a paragraph whose break is a `\break`'s (`litryn_text_paragraph.written_break`).
+  Composition marks the occurrences a `break-before` opens and the blank ones
+  (`litryn_publishing_occurrences.marks`) through the flow report, speculation and the live session.
 - **Numbering** (LANGUAGE §7): every page counts in page order, printed or not; letters and symbols
   repeat past their alphabet as a PDF page label does (27 is `aa`), and every PDF carries `/PageLabels`
   when any page is not numbered 1, 2, 3, …; misuse is 3056. Pages → Page numbering writes `numbering:`
@@ -1304,14 +1308,9 @@ the paragraph-local edit again.
   in 44), or holds them wide when one of its numbers does not fit. A paragraph whose Text locators, entry state and settings equal a held
   chunk's takes it under the same authored lineage; one with a generated mapping, marker or heading is
   never kept. The evaluated view and the snapshot hold the same chunks, unit i being chunk i.
-- **Shaping** is one retained result per story, patched in place: each paragraph's records are a
-  reference-counted chunk of their own, the longest equal runs of paragraphs at the front and back
-  keep theirs, and only those between are shaped, each into a new chunk. A record is read through
-  its paragraph's piece, which an index by record number finds without a search; nothing is ever
-  copied into one chunk, so whatever holds a paragraph's records holds that paragraph's alone. A
-  built composition keeps no copy of the clusters and glyphs it took from shaping: a run whose
-  records equal what its shaping records make of them (checked when it is built) reads them there,
-  holding their paragraph's chunk, and only the other runs keep their own. A paragraph is equal when its signature (its chunk's bytes and records, its place,
+- **Shaping** is one retained result per story, patched in place: the longest equal runs of
+  paragraphs at the front and back are kept as pieces of the chunks that shaped them, and only those
+  between are shaped. A paragraph is equal when its signature (its chunk's bytes and records, its place,
   its contexts by value and its plan inputs) is. Stores end when fonts change. Line-break and
   hyphenation analyses of kept paragraphs follow the patch, each recording the shaping generation it
   was made from, so one left by a failed layout is never kept from.
@@ -1368,13 +1367,7 @@ the paragraph-local edit again.
   each chunk about one extent per line. Under verify the capture from nothing compares equal.
 - **Page records** live in immutable reference-counted chunks read through a page directory of bases,
   numbers relative to their page and run in 32-bit fields (a width refused past, never truncated);
-  consumers walk pages by cursor and hold no pointer into another generation. A chunk packs its
-  records: a cluster in 52 bytes and a draw in 40, starts and origins in 40 bits (128 inches either
-  side of the paper's origin), widths and advances in 32 (half an inch), lines, ordinals and counts in
-  16, faces and horizontal scales numbered in the chunk's own lists, and a cluster's spacing terms,
-  zero for most, kept beside it only when one is not. A record any of whose values would not fit is
-  kept whole, so packing is exact for every record (the view counts those, none for ordinary text);
-  under verify every page read back through its directory equals the records its capture built. A matched page
+  consumers walk pages by cursor and hold no pointer into another generation. A matched page
   references the last capture's chunk; staging takes references before commitment and a failed build
   releases exactly those. Indexes are assembled from page chunks checked by summary, page box, line
   boxes and seams; a segment may stand for a range of a chunk, and a display page may be up to eight

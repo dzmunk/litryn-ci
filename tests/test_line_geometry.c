@@ -483,12 +483,7 @@ static bool failures(void)
         if (bad == 6)
             mq.font_metrics = NULL;
         if (bad == 7)
-        {
-            /* Neither its runs as one array nor pieces to read them through. */
             local.runs = NULL;
-            local.pieces = NULL;
-            local.piece_count = 0;
-        }
         if (bad == 8)
             local.run_count = 0;
         if (bad == 9)
@@ -759,12 +754,11 @@ static bool generated_and_dominance(void)
     suite = hash(suite, fingerprint(&v, &r.work));
     litryn_line_geometry_destroy(r.result);
     /* y metrics are deliberately unrelated to the typographic box. */
+    litryn_typesetting_glyph *glyphs = (litryn_typesetting_glyph *)cv.glyphs;
     for (size_t i = 0; i < cv.glyph_count; ++i)
     {
-        litryn_typesetting_glyph *glyph =
-            (litryn_typesetting_glyph *)litryn_line_compose_glyphs(&cv, i);
-        glyph->y_offset = INT32_MAX;
-        glyph->y_advance = INT32_MIN;
+        glyphs[i].y_offset = INT32_MAX;
+        glyphs[i].y_advance = INT32_MIN;
     }
     CHECK(litryn_line_geometry_build(litryn_allocator_system(), &q, &r) == LITRYN_OK && r.result);
     CHECK(litryn_line_geometry_get(r.result, &v) == LITRYN_OK &&

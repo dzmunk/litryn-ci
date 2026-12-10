@@ -352,9 +352,6 @@ static bool generation_layout(const char *text, litryn_paragraph_reuse *store,
     q.verify_reuse = true;
     *out = (litryn_text_layout_report){0};
     CHECK(litryn_text_layout(test_allocator_make(a), &q, out) == LITRYN_OK && out->display);
-    /* Ordinary text packs every record. */
-    litryn_text_display_view packed;
-    CHECK(litryn_text_display_get(out->display, &packed) == LITRYN_OK && !packed.wide_records);
     q.reuse = NULL;
     litryn_text_layout_report cold = {0};
     CHECK(litryn_text_layout(test_allocator_make(a), &q, &cold) == LITRYN_OK && cold.display);

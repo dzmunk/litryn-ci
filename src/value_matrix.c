@@ -1499,15 +1499,16 @@ static const litryn_value_row rows[] = {
     /* The document's hyphenation exceptions (LANGUAGE §6). */
     {"document",
      "hyphenate-exceptions",
-     "a record of languages, each a list of Strings: words with a hyphen wherever each may break "
+     "a record of languages, each a String or a list of them: words with a hyphen wherever each "
+     "may break "
      "and nowhere else, single hyphens between letters, each listed once (3260)",
      "no",
      WRITTEN("()"),
      "",
      GRAPH,
      DOCUMENT("hyphenate-exceptions"),
-     {S(RECORD, "(en-us: [\"tide-way\"])")},
-     {"[\"tide-way\"]", "(en-us: [\"-tide\"])", "(en-us: \"tide\")"},
+     {S(RECORD, "(en-us: [\"tide-way\"])"), S(RECORD, "(en-us: \"tide-way\")")},
+     {"[\"tide-way\"]", "(en-us: [\"-tide\"])", "(en-us: \"-tide\")"},
      {NULL}},
     /* The footnote area every text owner inherits (LANGUAGE "Notes"). */
     {"document",
@@ -2305,7 +2306,7 @@ static const litryn_value_row rows[] = {
      "stroke",
      "a line: a paint (a colour, a tint, a gradient spanning the box the line paints, or none), "
      "a `\\let` line's name, or a record of "
-     "`paint`, `width`, `dash` (positive lengths, any number of them, on and off; `[]` is solid), "
+     "`paint`, `width`, `dash` (a positive length or a list of them, on and off; `[]` is solid), "
      "`cap`, `join` and `position`, merging by part with the default line (1pt, solid, butt, "
      "miter, center); none when omitted; on an ellipse and a boolean too; a path and a drawn "
      "outline also take `start` and `end`, and a line every part but `position` (black when "
@@ -2322,7 +2323,7 @@ static const litryn_value_row rows[] = {
       S(RECORD, "(paint:black,dash:[3pt,2pt],cap:round,join:bevel,position:inside)"),
       S(RECORD, "(top:black,bottom:(paint:black,width:2pt))")},
      {"1pt", "(paint:black,end:arrow)", "(paint:black,offset:1pt)", "(paint:black,dash:[0pt])",
-      "(paint:black,dash:3pt)", "(top:black,paint:black)"},
+      "(paint:black,dash:0pt)", "(top:black,paint:black)"},
      {"black", "white", "paper", "registration"}},
     {"rectangle",
      "stroke.top",

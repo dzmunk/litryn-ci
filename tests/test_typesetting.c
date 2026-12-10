@@ -1294,9 +1294,9 @@ static bool retained_patch(void)
     return true;
 }
 
-/* Paragraphs changed one at a time, each shaping retained from the last: each paragraph's records
- * are a chunk of their own, a change makes only the changed paragraph's, the piece index finds what
- * a search finds, and the result equals cold shaping after every change. */
+/* Paragraphs changed one at a time, each shaping retained from the last: the result reads the
+ * kept paragraphs' records as pieces of the shapings that made them, copies them into one past 64
+ * pieces, and equals cold shaping after every change. */
 static bool retained_pieces(void)
 {
     enum
@@ -1307,7 +1307,8 @@ static bool retained_pieces(void)
     char text[PARAGRAPHS * 16];
     backend b = {0};
     litryn_typesetting_result *result = NULL;
-    uintptr_t was[PARAGRAPHS] = {0};
+    size_t most = 0;
+    bool joined = false;
     for (size_t edit = 0; edit <= PARAGRAPHS / 2; ++edit)
     {
         size_t at = 0;
@@ -1325,39 +1326,20 @@ static bool retained_pieces(void)
         result = patched.result;
         litryn_typesetting_view v;
         CHECK(litryn_typesetting_get(result, &v) == LITRYN_OK);
-        /* Each paragraph is its own piece of its own chunk, and only the changed one's is new. */
-        CHECK(v.piece_count == PARAGRAPHS && v.paragraph_count == PARAGRAPHS);
-        for (size_t p = 0; p < PARAGRAPHS; ++p)
-        {
-            CHECK(v.pieces[p].paragraph == p && v.pieces[p].paragraph_end == p + 1);
-            const uintptr_t now = (uintptr_t)v.pieces[p].chunk;
-            CHECK(!edit || p == 2 * (edit - 1) || now == was[p]);
-            CHECK(!p || now != (uintptr_t)v.pieces[p - 1].chunk);
-            was[p] = now;
-        }
-        /* The index finds the piece the search finds, for every record of every kind. */
-        litryn_typesetting_view searched = v;
-        const size_t counts[] = {v.scalar_count, v.grapheme_count, v.glyph_count, v.cluster_count};
-        for (unsigned k = 0; k < LITRYN_TYPESETTING_KINDS; ++k)
-        {
-            CHECK(v.index[k]);
-            searched.index[k] = NULL;
-            for (size_t i = 0; i < counts[k]; ++i)
-            {
-                CHECK(litryn_typesetting_seek(&v, k, i) ==
-                      litryn_typesetting_seek(&searched, k, i));
-            }
-        }
+        CHECK(v.piece_count >= 1 && v.piece_count <= 64);
+        joined |= v.piece_count < most;
+        most = v.piece_count > most ? v.piece_count : most;
         litryn_typesetting_report cold;
         CHECK(execute(&s, &b, LITRYN_TYPESETTING_AUTO, &cold, &(litryn_typesetting_view){0}));
         CHECK(litryn_typesetting_equal(result, cold.result));
         litryn_typesetting_destroy(cold.result);
         cleanup(&s);
     }
+    CHECK(most > 32 && joined);
     litryn_typesetting_destroy(result);
-    printf("PASS: %d paragraphs changed one at a time each keep their own records, the others' "
-           "chunks kept, equal to cold shaping\n",
-           PARAGRAPHS);
+    printf("PASS: %d paragraphs changed one at a time keep their records as at most %zu pieces, "
+           "joined into one past 64, equal to cold shaping\n",
+           PARAGRAPHS, most);
     return true;
 }
 

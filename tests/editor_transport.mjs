@@ -450,3 +450,32 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
         'PASS command exchanges: reply, render and update read however they arrive; replay before the reply only; a broken or refused render fails alone; an update that does not arrive is asked for',
     );
 }
+{
+    // A host's refusal of a request for a document or revision it no longer holds (409) is the
+    // stale error the composition root names, which the person reads as a change meanwhile; any
+    // other refusal keeps the host's words.
+    class Stale extends Error {}
+    const refusing = (status, text) =>
+        createTransport(
+            {
+                stageTiming: {},
+                lost: (cause) => new ConnectionLost(cause),
+                stale: () => new Stale(),
+            },
+            {
+                identity: { writer: 'writer', page: 'page' },
+                now: () => 0,
+                timeout: () => new AbortController().signal,
+                fetch: async () => new Response(text, { status }),
+            },
+        );
+    for (const route of ['command', 'render']) {
+        await assert.rejects(refusing(409, 'Document changed').post(route, {}), Stale);
+        await assert.rejects(refusing(400, 'Invalid command').post(route, {}), (error) => {
+            assert(!(error instanceof Stale));
+            assert.equal(error.message, 'Invalid command');
+            return true;
+        });
+    }
+    console.log('PASS a stale request is refused as overtaken; any other refusal keeps its words');
+}

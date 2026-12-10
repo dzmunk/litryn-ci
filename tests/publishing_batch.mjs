@@ -103,7 +103,7 @@ try {
         { kind: 'frame-auto', pageId: 'b', story: '', after: '', values: box, columns: 1 },
         { kind: 'page-create', pageId: 'a' },
     ]);
-    assert(output.includes('\\story(story1, through: [frame1]){}'), output);
+    assert(output.includes('\\story(story1, through: frame1){}'), output);
     assert(
         output.includes(
             '\\frame(h,x:1in,y:1in,width:4in,height:1in)\n' + '  \\frame(\n    frame1,\n',
