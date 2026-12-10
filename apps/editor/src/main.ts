@@ -5,12 +5,13 @@
 // owns its state; the view reads it live, never a copy of snapshots, queues or publication
 // lifecycle state. The tokens and element rules first, then the legacy stylesheet; the kit's
 // stylesheets follow through their modules, and the build emits them all as the one style.css.
-// A lazily loaded part's own stylesheet comes with its code (ui/kit/adopt_sheet.ts).
 import './ui/styles/tokens.css';
 import './ui/styles/base.css';
 import './style.css';
-// The kit's dialogs, which lazily loaded parts open too (a part's own sheet comes with it).
+// Lazily loaded parts' stylesheets load with the shell's, so a part never paints unstyled.
+import './ui/gallery/gallery.css';
 import './ui/kit/dialog.css';
+import './ui/dialogs/recovery_panel.css';
 import { createPublishing } from './publishing';
 import { editorPorts, type Hosts, type RootPorts } from './editor_ports';
 import { createUi } from './ui';
@@ -30,11 +31,10 @@ import { createEvents, type DialogName, type Events } from './state/events';
 import { initialState } from './state/slices';
 import { browserStorage, loadPreferences, savePreferences } from './state/preferences';
 import { createStore } from './state/store';
-import { createRulers } from './ui/canvas/rulers';
 import { createDock } from './ui/dock/dock';
 import { createLeftPanel } from './ui/shell/left_panel';
 import { watchReleaseGone } from './ui/release_gone';
-import { releaseGone } from './problem_kept';
+import { problemTexts } from './problem_text';
 import { createCompositionProperties } from './ui/properties/composition_properties';
 import { createDocumentProperties } from './ui/properties/document_properties';
 import { createLayerProperties } from './ui/properties/layer_properties';
@@ -119,10 +119,6 @@ function mountShell(mounted: Shell, source: ReturnType<typeof createSourcePane>)
 // Properties' frame: its header and sections take the places of the panel's slots, and the dock
 // its own.
 function mountProperties(ui: UiContext) {
-    // Text's and an object's sections load when such a subject is first selected.
-    const text = () => loadPart(() => import('./ui/properties/text_properties'));
-    const object = () => loadPart(() => import('./ui/properties/object_properties'));
-    const why = ['semantic-why', 'semantic-why-result'].map(element);
     const frame = createPropertiesFrame(ui, [
         { scopes: ['page'], component: createPageProperties(ui) },
         { scopes: ['page'], component: createDocumentProperties(ui) },
@@ -138,18 +134,17 @@ function mountProperties(ui: UiContext) {
         },
         {
             scopes: ['text'],
-            component: lazyComponent(() => text().then((m) => m.createTextProperties(ui, why))),
-        },
-        {
-            scopes: ['object'],
-            component: lazyComponent(() => object().then((m) => m.createObjectProperties(ui))),
+            component: lazyComponent(() =>
+                loadPart(() => import('./ui/properties/text_properties')).then((m) =>
+                    m.createTextProperties(ui),
+                ),
+            ),
         },
     ]);
     element('properties-header-slot').replaceWith(frame.header);
     element('properties-slot').replaceWith(frame.root);
-    createRulers(ui, element('document-pane'));
-    // Properties, Styles and Swatches are the right column's tabs.
-    element('dock-slot').replaceWith(createDock(ui, element('properties-body')).root);
+    // The dock stands at the foot of the Properties column.
+    element('dock-slot').replaceWith(createDock(ui).root);
 }
 
 // The left panel's Pages, Layers and Outline stand in its tabs. Layers' In text list loads when
@@ -382,7 +377,7 @@ function compose(): Promise<void> {
 /** The release gone from its host: one message offering Save and Reload. */
 function watchRelease(save: () => void, checkpoint: () => void) {
     watchReleaseGone({
-        text: releaseGone,
+        text: problemTexts[4068]!,
         save,
         checkpoint,
         mount: (bar) => document.getElementById('notice')?.after(bar),

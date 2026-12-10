@@ -5,13 +5,12 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
     awaitEditorLoaded,
-    awaitPublication,
-    chooseValue,
+    commitChoice,
     compositionReady,
-    openAdvanced,
     openComposition,
     queriesQuiet,
     withEditorBrowser,
+    awaitPublication,
 } from './editor_browser_driver.mjs';
 import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 import { installExchangeHold } from './editor_exchange_hold.mjs';
@@ -319,7 +318,7 @@ try {
                 );
             });
         await ready();
-        await openAdvanced(b);
+        await click(`${hook('properties.advanced')}>summary`);
         await pageClick(2, 6.5);
         assert.equal(
             await b.evaluate(`document.querySelector(${jsHook('properties.title')}).textContent`),
@@ -343,7 +342,7 @@ try {
         );
         assert(
             await b.evaluate(
-                `document.querySelector(${jsHook('properties.graphic')}).getBoundingClientRect().height>0`,
+                `document.querySelector(${jsHook('graphic.controls')}).getBoundingClientRect().height>0`,
             ),
         );
         if (process.env.LITRYN_AUTHORING_SCREENSHOTS)
@@ -366,7 +365,8 @@ try {
             null,
         );
         await compositionReady(b, alignment);
-        await chooseValue(b, alignment, '1');
+        await b.evaluate(`document.querySelector(${JSON.stringify(alignment)}).value='1'`);
+        await commitChoice(b, alignment);
         await b.wait(async () => /align:\s*justify/.test(await source()));
         await ready();
 
