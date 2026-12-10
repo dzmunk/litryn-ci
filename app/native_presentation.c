@@ -86,7 +86,7 @@ static litryn_result next_stop(const litryn_native_presentation *p,
 }
 
 /* The last stop inside restored text [from, to), where its end has none (`\nobreak{*}`, whose
- * braces have no stop, or `\blankline{}`, whose empty paragraph's is at its start): the
+ * braces have no stop, or `\blankline`, whose empty paragraph's is at its start): the
  * greatest unsuppressed source position, AFTER_PREVIOUS over BEFORE_NEXT. `found` is false when
  * there is none. */
 static litryn_result last_stop(const litryn_native_presentation *p,
@@ -4612,7 +4612,7 @@ static bool plain_paragraph(const litryn_evaluated_snapshot *v, size_t paragraph
     return true;
 }
 
-/* Whether an empty paragraph's marker (a `\blankline{}`'s bytes, which no chunk maps) moved by
+/* Whether an empty paragraph's marker (a `\blankline`'s bytes, which no chunk maps) moved by
  * `source` from the last paragraph `x` to `y`: in this file by it, in an included one not at
  * all. */
 static bool marker_moved(const litryn_text_paragraph *x, const litryn_text_paragraph *y,
@@ -6649,6 +6649,12 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 layout.shaping.outcome == LITRYN_TYPESETTING_MATH_FONT)
             {
                 report->hint = LITRYN_PUBLISHING_HINT_MATH_FONT;
+            }
+            /* A family or face the document does not provide (3434). */
+            if (layout.phase == LITRYN_TEXT_LAYOUT_SHAPE &&
+                layout.shaping.outcome == LITRYN_TYPESETTING_FONT_UNAVAILABLE)
+            {
+                report->hint = LITRYN_PUBLISHING_HINT_MISSING_FONT;
             }
             /* A script in a script too deep to be sized exactly (3201). */
             if (layout.phase == LITRYN_TEXT_LAYOUT_SHAPE &&

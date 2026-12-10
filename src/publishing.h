@@ -500,6 +500,17 @@ typedef enum litryn_publishing_hint
      * one in a footnote is 3305). */
     LITRYN_PUBLISHING_HINT_FOOTNOTE_TABLE = 418,
     LITRYN_PUBLISHING_HINT_ANCHOR_CELL,
+    /* A \\command declaration refused before any Lua runs, at the part in error: a name reserved
+     * for an input (a Lua keyword, `body`, `doc`, a unit) or a command (a built-in or planned
+     * one) (3430); an input, an option or the command given twice (3431); past a declaration's
+     * limits, as more than 128 inputs (3432); or not of its form (3433). */
+    LITRYN_PUBLISHING_HINT_COMMAND_NAME = 430,
+    LITRYN_PUBLISHING_HINT_COMMAND_TWICE,
+    LITRYN_PUBLISHING_HINT_COMMAND_LIMIT,
+    LITRYN_PUBLISHING_HINT_COMMAND_FORM,
+    /* Text needing a family or face the document does not provide, or a cluster no family holds
+     * (3434): nothing is composed. */
+    LITRYN_PUBLISHING_HINT_MISSING_FONT,
     /* A numbering format holding a placeholder its element does not take, or a brace opening or
      * closing none, located at those bytes, its default label standing in (LANGUAGE §8): in an
      * element's label (3600, LITRYN_SEMANTIC_FORMAT_CODE), a list's (3601) or a page's (3602). */

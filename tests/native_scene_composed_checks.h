@@ -619,7 +619,7 @@ static bool composed_gradient_lines(litryn_font_opentype *fonts)
         COMPOSED_HEAD SKY
         "\\let(dusk:\\linear-gradient([(r:255,g:150,b:60),(r:150,g:70,b:230)],angle:60deg))\n"
         "\\story(s,through:[f]){\\format(color:dusk,underline:true){Sunset over the harbour}"
-        "\\newline{}\\format(strike:(paint:\\linear-gradient([(r:255,g:0,b:0),(r:0,g:0,b:255)],"
+        "\\newline()\\format(strike:(paint:\\linear-gradient([(r:255,g:0,b:0),(r:0,g:0,b:255)],"
         "angle:60deg),width:1pt)){slow and long}}\n"
         "\\page(p,width:4in,height:4in){\\frame(f,x:1in,y:1in,width:2in,height:1in,"
         "fill:\\linear-gradient([(r:255,g:150,b:60),(r:150,g:70,b:230)],angle:60deg))}\n",
@@ -1449,7 +1449,7 @@ static bool composed_column_rules(litryn_font_opentype *fonts)
         "column-rule:(paint:(r:180,g:70,b:40),width:0.5pt)){Words}\n"
         "\\page(q,width:5in,height:3in){\\frame(f,x:0.5in,y:0.5in,width:4in,height:2in,"
         "columns:3,gutter:0.3in,inset:0.1in,column-rule:(paint:(r:0,g:0,b:255),dash:[3pt,2pt])){"
-        "\\block(span:all){Head}\n\nOne.\n\n\\block(break-before:column){Two.\\newline{}Two.}\n\n"
+        "\\block(span:all){Head}\n\nOne.\n\n\\block(break-before:column){Two.\\newline()Two.}\n\n"
         "\\block(break-before:column){Three.}\n\n\\block(span:all){Middle}\n\nAlone.}}\n";
     composed c = {0};
     CHECK(composed_create(&c, source, fonts, litryn_allocator_system()));

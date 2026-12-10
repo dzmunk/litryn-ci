@@ -310,17 +310,17 @@ static bool cases(void)
                  {"Hello\\strong{   }", "Hello", "TS", true},
                  {"\\emph{ \\strong{ Hello } }", "Hello", "STS", true},
                  {"\xc2\xa0test\xc2\xa0", "\xc2\xa0test\xc2\xa0", "T", true},
-                 {"Hello\n\\space{}\nworld", "Hello   world", "TOEOT", true},
-                 {"Hello\\space{}\n    world", "Hello  world", "TEOT", true},
+                 {"Hello\n\\space()\nworld", "Hello   world", "TOEOT", true},
+                 {"Hello\\space()\n    world", "Hello  world", "TEOT", true},
                  {"Hello\n\xc2\xa0world", "Hello \xc2\xa0world", "TOT", true},
                  {"a  \\!  b", "a ! b", "TOTOT", true},
-                 {"a \\space{} b", "a   b", "TOEOT", true},
-                 {"a  \\space{}  b", "a   b", "TOEOT", true},
+                 {"a \\space() b", "a   b", "TOEOT", true},
+                 {"a  \\space()  b", "a   b", "TOEOT", true},
                  {"\\strong{\\emph{\\strong{a\t \tb}}}", "a b", "TOT", true},
-                 {"aa \\space{}zz", "aa  zz", "TOET", true},
-                 {"aa X\\space{}zz", "aa X zz", "TOTET", true},
+                 {"aa \\space()zz", "aa  zz", "TOET", true},
+                 {"aa X\\space()zz", "aa X zz", "TOTET", true},
                  {"a\\space\n(word)", "a  (word)", "TEOT", true},
-                 {"aword\\space{}b", "aword b", "TET", true},
+                 {"aword\\space()b", "aword b", "TET", true},
                  {"a\\space(\n-- [keep]\n thin)word", "a\xe2\x80\x89word", "TTT", true},
                  {"some\n-- [note]\nthing", "some thing", "TOT", true},
                  {"\\strong{some--[[note]]thing}", "some--[[note]]thing", "T", true},
@@ -344,22 +344,22 @@ static bool cases(void)
                  {"Hello\\strong{ world}", "Hello world", "TOT", true},
                  {"Hello \\strong{world}", "Hello world", "TOT", true},
                  {"Hello \\strong{ world } tail", "Hello world tail", "TOTOT", true},
-                 {"a\\space{}b", "a b", "TET", true},
+                 {"a\\space()b", "a b", "TET", true},
                  {"a\\space", "a ", "TE", true},
-                 {"a\\space\\newline\\space{}b", "a \n b", "TEHET", true},
+                 {"a\\space\\newline\\space()b", "a \n b", "TEHET", true},
                  {"\\strong{ a }", "a", "STS", true},
                  {"a\\strong{ \\emph{ \\format{b}}}", "a b", "TOT", true},
-                 {"a\\space{}\\space{}b", "a  b", "TEET", true},
-                 {"\\space{}a", " a", "ET", true},
-                 {"a\\space{}", "a ", "TE", true},
-                 {"a   \\newline{}   b", "a\nb", "TSHST", true},
-                 {"a\\space{}\\newline{}\\space{}b", "a \n b", "TEHET", true},
-                 {"a\\newline{}\\newline{}b", "a\n\nb", "THHT", true},
+                 {"a\\space()\\space()b", "a  b", "TEET", true},
+                 {"\\space()a", " a", "ET", true},
+                 {"a\\space()", "a ", "TE", true},
+                 {"a   \\newline()   b", "a\nb", "TSHST", true},
+                 {"a\\space()\\newline()\\space()b", "a \n b", "TEHET", true},
+                 {"a\\newline()\\newline()b", "a\n\nb", "THHT", true},
                  {"a\n  b", "a b", "TOT", true},
                  {"a\r\n  b", "a b", "TOT", true},
                  {"a\r  b", "a b", "TOT", true},
                  {"a\\strong{ \\emph{ \\format{b}}}", "a b", "TOT", true},
-                 {"a \\strong{\\newline{} }b", "a\nb", "TSHST", true},
+                 {"a \\strong{\\newline() }b", "a\nb", "TSHST", true},
                  {"\\strong{ a }", "a", "STS", true},
                  {"\\*", "*", "T", true},
                  {"é é λ 😀 👩‍💻", "é é λ 😀 👩‍💻", "TOTOTOTOT", true},
@@ -377,13 +377,13 @@ static bool cases(void)
                  {"a\\format{b } c", "ab c", "TTOT", true},
                  {" \\format{ a } ", "a", "STS", false},
                  {"a \\format{} b", "a b", "TOT", true},
-                 {"a\\format{ \\newline{} } b", "a\nb", "TSHST", true},
+                 {"a\\format{ \\newline() } b", "a\nb", "TSHST", true},
                  {"\\format(font-size: 12pt){ a }", "a", "STS", false},
-                 {"\\newline{}", "\n", "H", true},
+                 {"\\newline()", "\n", "H", true},
                  {"\\newline", "\n", "H", true},
                  {"A\\newline (Aside)", "A\n(Aside)", "THST", true},
-                 {"A\\newline{}(Aside)", "A\n(Aside)", "THT", true},
-                 {"   \\newline{}   ", "\n", "SHS", true},
+                 {"A\\newline()(Aside)", "A\n(Aside)", "THT", true},
+                 {"   \\newline()   ", "\n", "SHS", true},
                  {"", "", "", true},
                  {"abc\n\ndef", "abcdef", "TT", true},
                  /* \\verbatim leaves its shared indentation and its closer's line unshown. */
@@ -453,7 +453,7 @@ static bool exact_maps(void)
     } cases[] = {{"a b", "a b", {0, 1, 2}, {1, 1, 1}, {0, 1, 2}, {1, 1, 1}, 3},
                  {"a      b", "a b", {0, 1, 7}, {1, 6, 1}, {0, 1, 2}, {1, 1, 1}, 3},
                  {"   abc   ", "abc", {0, 3, 6}, {3, 3, 3}, {0, 0, 3}, {0, 3, 0}, 3},
-                 {"a   \\newline{}   b",
+                 {"a   \\newline()   b",
                   "a\nb",
                   {0, 1, 4, 14, 17},
                   {1, 3, 10, 3, 1},
@@ -579,8 +579,8 @@ static bool presentation_flow(void)
         {"\\%s{ }\n\n\\%s{ }", "", 0, 0},
         {"e\\%s{́}", "é", 1, 3},
         {"א\\%s{ב} c", "אב c", 1, 6},
-        {"a\\%s{b\\newline{}c}d", "ab\ncd", 1, 5},
-        {"a \\%s{\\space{} b} c", "a   b c", 1, 7},
+        {"a\\%s{b\\newline()c}d", "ab\ncd", 1, 5},
+        {"a \\%s{\\space() b} c", "a   b c", 1, 7},
     };
 
     for (size_t name = 0; name < sizeof(names) / sizeof(names[0]); ++name)
@@ -737,7 +737,7 @@ static bool suppliers(void)
 static bool lifetime_failures(void)
 {
     fixture f;
-    CHECK(create(&f, "  a \\strong{ b\\space{}é} \\newline{} c  ", 2));
+    CHECK(create(&f, "  a \\strong{ b\\space()é} \\newline() c  ", 2));
     litryn_typography_result *typography;
     CHECK(resolve(&f, &typography));
     test_allocator_state state = {0};
@@ -799,7 +799,7 @@ static bool lifetime_failures(void)
 static bool work(void)
 {
     const char *targets[] = {
-        "a \\strong{ b\\space{}c} \\newline{}d", "\\block{a \\strong{b}\n\n\\strong{b} z}",
+        "a \\strong{ b\\space()c} \\newline()d", "\\block{a \\strong{b}\n\n\\strong{b} z}",
         ("\\block(font-weight: "
          "700){a b\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb\n\nb z}")};
     const char *logical_text[] = {"a b c\nd", "a bb z", "a bbbbbbbbbbbbbbbb z"};
@@ -878,7 +878,7 @@ static bool full_body_failures(void)
     size_t used = 0;
     for (size_t i = 0; i < 32; ++i)
     {
-        const char paragraph[] = "a \\emph{ b\\space{}é}  ";
+        const char paragraph[] = "a \\emph{ b\\space()é}  ";
         memcpy(text + used, paragraph, sizeof(paragraph) - 1);
         used += sizeof(paragraph) - 1;
         if (i != 31)

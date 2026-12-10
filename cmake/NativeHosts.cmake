@@ -271,6 +271,10 @@ if(LITRYN_BUILD_EDITOR)
             "$<TARGET_FILE:litryn>")
         set_tests_properties(litryn.compile_refusals PROPERTIES LABELS "text_display;editor;integration"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
+        add_test(NAME litryn.language_claims COMMAND "${LITRYN_NODE_EXECUTABLE}"
+            "${CMAKE_CURRENT_SOURCE_DIR}/tests/language_claims.mjs" "$<TARGET_FILE:litryn>")
+        set_tests_properties(litryn.language_claims PROPERTIES LABELS "integration"
+            WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
         add_test(NAME litryn.litryn_cli COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/litryn_cli.mjs" "$<TARGET_FILE:litryn>")
         set_tests_properties(litryn.litryn_cli PROPERTIES LABELS "editor;integration"

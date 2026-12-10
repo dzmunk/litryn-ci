@@ -2050,8 +2050,8 @@ static bool long_paragraph(size_t words)
 
 static bool greedy_equivalence(void)
 {
-    const char *texts[] = {"short",       "aaa bbb ccc ddd", "a\\newline{}\\newline{}b\\newline{}",
-                           "\\newline{}", "a b ",        "אבג abc דה",
+    const char *texts[] = {"short",       "aaa bbb ccc ddd", "a\\newline()\\newline()b\\newline()",
+                           "\\newline()", "a b ",        "אבג abc דה",
                            "one\n\ntwo",  "\\strong{ }",     ""};
     for (size_t i = 0; i < sizeof(texts) / sizeof(*texts); ++i)
     {
@@ -2954,7 +2954,7 @@ static bool column_balance(void)
          2,
          60},
         {"a paragraph entering the frame",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\n\nf\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\n\nf\n\ng",
          {{55, 40}, {55, 100}, {55, 100}},
          3,
          {0, 3, 1},
@@ -2986,7 +2986,7 @@ static bool column_balance(void)
          2,
          85},
         {"orphans and widows",
-         "a\n\nb\n\nc\\newline{}d\\newline{}e\\newline{}f",
+         "a\n\nb\n\nc\\newline()d\\newline()e\\newline()f",
          {{55, 100}, {55, 100}},
          2,
          {3, 1},
@@ -3002,7 +3002,7 @@ static bool column_balance(void)
          2,
          80},
         {"no keeps",
-         "a\n\nb\n\nc\\newline{}d\\newline{}e\\newline{}f",
+         "a\n\nb\n\nc\\newline()d\\newline()e\\newline()f",
          {{55, 100}, {55, 100}},
          2,
          {3, 1},
@@ -3401,7 +3401,7 @@ static bool split_lanes(void)
         litryn_layout_unit next_start; /* The next paragraph's first line, in its region. */
     } cases[] = {
         {"two lanes",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\n\ng",
          {{55, 200}},
          1,
          2,
@@ -3413,7 +3413,7 @@ static bool split_lanes(void)
          20,
          80},
         {"three lanes",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\n\ng",
          {{55, 200}},
          1,
          3,
@@ -3425,7 +3425,7 @@ static bool split_lanes(void)
          20,
          60},
         {"a tall line",
-         "a\n\nb\\newline{}Q\\newline{}d\\newline{}e\\newline{}f\\newline{}g\n\nh",
+         "a\n\nb\\newline()Q\\newline()d\\newline()e\\newline()f\\newline()g\n\nh",
          {{55, 200}},
          1,
          2,
@@ -3437,7 +3437,7 @@ static bool split_lanes(void)
          20,
          100},
         {"past the column's end",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\n\ng",
          {{55, 70}, {55, 200}},
          2,
          2,
@@ -3449,7 +3449,7 @@ static bool split_lanes(void)
          20,
          20},
         {"widows move it",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\n\ng",
          {{55, 70}, {55, 200}},
          2,
          2,
@@ -3461,7 +3461,7 @@ static bool split_lanes(void)
          0,
          60},
         {"spacing",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\n\ng",
          {{55, 200}},
          1,
          2,
@@ -3473,8 +3473,8 @@ static bool split_lanes(void)
          32,
          104},
         {"three columns' worth",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\\newline{}"
-         "g\\newline{}h\\newline{}i\\newline{}j\\newline{}k\\newline{}l\\newline{}m\n\nn",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\\newline()"
+         "g\\newline()h\\newline()i\\newline()j\\newline()k\\newline()l\\newline()m\n\nn",
          {{55, 50}, {55, 50}, {55, 200}},
          3,
          2,
@@ -3486,8 +3486,8 @@ static bool split_lanes(void)
          20,
          60},
         {"a balanced frame",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\\newline{}"
-         "g\\newline{}h\\newline{}i\n\nj",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\\newline()"
+         "g\\newline()h\\newline()i\n\nj",
          {{55, 200}, {55, 200}},
          2,
          2,
@@ -3499,8 +3499,8 @@ static bool split_lanes(void)
          20,
          100},
         {"a balanced frame after a tall line",
-         "a\\newline{}Q\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\\newline{}"
-         "g\\newline{}h\\newline{}i\n\nj",
+         "a\\newline()Q\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\\newline()"
+         "g\\newline()h\\newline()i\n\nj",
          {{55, 200}, {55, 200}},
          2,
          2,
@@ -3514,7 +3514,7 @@ static bool split_lanes(void)
         /* Columns a unit apart, as one authored width can materialize: the indexed route, the
          * lanes' measure the same in both. */
         {"columns a unit apart",
-         "a\n\nb\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\ng",
+         "a\n\nb\\newline()c\\newline()d\\newline()e\\newline()f\n\ng",
          {{55, 70}, {56, 200}},
          2,
          2,
@@ -3899,7 +3899,7 @@ static bool footnote_areas(void)
         unsigned depth;  /* Its lines. */
     } cases[] = {
         {"a note at its line's foot",
-         "a\\newline{}b\\newline{}c\n\nn",
+         "a\\newline()b\\newline()c\n\nn",
          {200},
          1,
          {1},
@@ -3909,8 +3909,8 @@ static bool footnote_areas(void)
          0,
          0},
         {"a note split into the next region",
-         "a\\newline{}b\\newline{}c\\newline{}d\n\nn\\newline{}n\\newline{}n\\newline{}n\\newline{}"
-         "n\\newline{}n",
+         "a\\newline()b\\newline()c\\newline()d\n\nn\\newline()n\\newline()n\\newline()n\\newline()"
+         "n\\newline()n",
          {100, 100, 100},
          3,
          {0},
@@ -3920,7 +3920,7 @@ static bool footnote_areas(void)
          0,
          0},
         {"the referencing line moves on",
-         "a\\newline{}b\\newline{}c\n\nn\\newline{}n",
+         "a\\newline()b\\newline()c\n\nn\\newline()n",
          {60, 60, 60},
          3,
          {1},
@@ -3930,7 +3930,7 @@ static bool footnote_areas(void)
          0,
          0},
         {"a line waits for a carry",
-         "a\\newline{}b\n\nn\\newline{}n\\newline{}n\\newline{}n\\newline{}n\n\nm",
+         "a\\newline()b\n\nn\\newline()n\\newline()n\\newline()n\\newline()n\n\nm",
          {60, 60, 60, 60},
          4,
          {0, 1},
@@ -3940,7 +3940,7 @@ static bool footnote_areas(void)
          0,
          0},
         {"overset text places no note line",
-         "a\\newline{}b\\newline{}c\\newline{}d\n\nn",
+         "a\\newline()b\\newline()c\\newline()d\n\nn",
          {60},
          1,
          {0},
@@ -3950,7 +3950,7 @@ static bool footnote_areas(void)
          0,
          0},
         {"a carry goes on past the text",
-         "a\n\nn\\newline{}n\\newline{}n\\newline{}n\\newline{}n\\newline{}n\\newline{}n\\newline{}"
+         "a\n\nn\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n\\newline()"
          "n",
          {100, 100, 100},
          3,
@@ -3961,7 +3961,7 @@ static bool footnote_areas(void)
          0,
          0},
         {"two notes on one line",
-         "a\\newline{}b\n\nn\\newline{}n\n\nm\\newline{}m",
+         "a\\newline()b\n\nn\\newline()n\n\nm\\newline()m",
          {100, 100},
          2,
          {0, 0},
@@ -3971,7 +3971,7 @@ static bool footnote_areas(void)
          0,
          0},
         {"a carry past the last region is overset",
-         "a\n\nn\\newline{}n\\newline{}n\\newline{}n\\newline{}n\\newline{}n",
+         "a\n\nn\\newline()n\\newline()n\\newline()n\\newline()n\\newline()n",
          {60, 60},
          2,
          {0},
@@ -3982,7 +3982,7 @@ static bool footnote_areas(void)
          0},
         /* Its first line alone would fit below b; its cap's two do not, so b moves on. */
         {"a drop cap's lines move on together",
-         "a\\newline{}b\\newline{}c\n\nn\\newline{}n\\newline{}n",
+         "a\\newline()b\\newline()c\n\nn\\newline()n\\newline()n",
          {70, 70, 70},
          3,
          {1},
@@ -3993,7 +3993,7 @@ static bool footnote_areas(void)
          2},
         /* A body of one line under a cap three lines deep stands as deep as three. */
         {"a body shorter than its drop cap",
-         "a\\newline{}b\n\nn\n\nm",
+         "a\\newline()b\n\nn\n\nm",
          {100, 100},
          2,
          {0, 1},
@@ -4162,8 +4162,8 @@ static bool footnote_areas(void)
             /* An edit outside the notes composes its paragraph alone; one inside a note composes
              * that body alone, as it is first set and again in order; each equal to cold. */
             static const char *const edited[2] = {
-                "x\\newline{}b\n\nn\\newline{}n\n\nm\\newline{}m",
-                "x\\newline{}b\n\nn\\newline{}n\n\nq\\newline{}m"};
+                "x\\newline()b\n\nn\\newline()n\n\nm\\newline()m",
+                "x\\newline()b\n\nn\\newline()n\n\nq\\newline()m"};
             for (size_t e = 0; e < 2; ++e)
             {
                 setup t = {0};
@@ -4326,16 +4326,16 @@ static bool footnote_balance(void)
         size_t notes;
     } cases[] = {
         {"a note in the first column",
-         "a\\newline{}b\\newline{}c\\newline{}d\\newline{}e\n\nn",
+         "a\\newline()b\\newline()c\\newline()d\\newline()e\n\nn",
          {1},
          1},
         {"a note carried to the second column",
-         "a\\newline{}b\\newline{}c\\newline{}d\n\nn\\newline{}n\\newline{}n\\newline{}n\\newline{}"
+         "a\\newline()b\\newline()c\\newline()d\n\nn\\newline()n\\newline()n\\newline()n\\newline()"
          "n",
          {0},
          1},
         {"two notes",
-         "a\\newline{}b\\newline{}c\\newline{}d\\newline{}e\\newline{}f\n\nn\\newline{}n\n\nm",
+         "a\\newline()b\\newline()c\\newline()d\\newline()e\\newline()f\n\nn\\newline()n\n\nm",
          {0, 5},
          2},
     };
@@ -4534,8 +4534,8 @@ static bool grid_lines(void)
     }
     /* The optimizer: four paragraphs in two columns 100 high (400 when balanced), lines 12 above
      * and 8 below, a grid of 30 from 5; the second paragraph unaligned, before- and after-space. */
-    static const char text[] = "a\\newline{}b\\newline{}c\n\nd\\newline{}e\n\n"
-                               "f\\newline{}g\\newline{}h\n\ni\\newline{}j";
+    static const char text[] = "a\\newline()b\\newline()c\n\nd\\newline()e\n\n"
+                               "f\\newline()g\\newline()h\n\ni\\newline()j";
     for (unsigned variant = 0; variant < 3; ++variant)
     {
         setup s = {0};
@@ -4696,8 +4696,8 @@ static bool span_bands(void)
         bool unit;             /* The second column a unit wider: the indexed route. */
     } cases[] = {
         {"a span below a balanced band",
-         "a\n\nb\\newline{}c\\newline{}d\n\nS\n\ne\\newline{}f\\newline{}g\\newline{}h\n\ni",
-         "a\n\nb\\newline{}c\\newline{}d",
+         "a\n\nb\\newline()c\\newline()d\n\nS\n\ne\\newline()f\\newline()g\\newline()h\n\ni",
+         "a\n\nb\\newline()c\\newline()d",
          {0, 0, 2, 0, 0},
          0,
          0,
@@ -4718,7 +4718,7 @@ static bool span_bands(void)
          0,
          false},
         {"a span first, a title: one line at its width, two at a column's",
-         "SS TT UU VV\n\na\\newline{}b\\newline{}c\\newline{}d",
+         "SS TT UU VV\n\na\\newline()b\\newline()c\\newline()d",
          NULL,
          {2, 0},
          0,
@@ -4738,7 +4738,7 @@ static bool span_bands(void)
          0,
          false},
         {"a title over columns a unit apart",
-         "SS TT UU VV\n\na\\newline{}b\\newline{}c\\newline{}d",
+         "SS TT UU VV\n\na\\newline()b\\newline()c\\newline()d",
          NULL,
          {2, 0},
          0,
@@ -4758,8 +4758,8 @@ static bool span_bands(void)
          0,
          true},
         {"a span last",
-         "a\\newline{}b\\newline{}c\n\nS",
-         "a\\newline{}b\\newline{}c",
+         "a\\newline()b\\newline()c\n\nS",
+         "a\\newline()b\\newline()c",
          {0, 2},
          0,
          0,
@@ -4774,9 +4774,9 @@ static bool span_bands(void)
          0,
          false},
         {"a span past its frame's foot goes on spanning",
-         "a\\newline{}b\\newline{}c\\newline{}d\\newline{}e\\newline{}f\\newline{}g\\newline{}h\n\n"
-         "S\\newline{}T\\newline{}U\n\ni",
-         "a\\newline{}b\\newline{}c\\newline{}d\\newline{}e\\newline{}f\\newline{}g\\newline{}h",
+         "a\\newline()b\\newline()c\\newline()d\\newline()e\\newline()f\\newline()g\\newline()h\n\n"
+         "S\\newline()T\\newline()U\n\ni",
+         "a\\newline()b\\newline()c\\newline()d\\newline()e\\newline()f\\newline()g\\newline()h",
          {0, 2, 0},
          0,
          0,
@@ -4796,8 +4796,8 @@ static bool span_bands(void)
          0,
          false},
         {"two spans in one band, keep-with-next ends at it",
-         "a\\newline{}b\n\nS\n\nT\n\nc",
-         "a\\newline{}b",
+         "a\\newline()b\n\nS\n\nT\n\nc",
+         "a\\newline()b",
          {0, 2, 2, 0},
          0,
          0,
@@ -4818,8 +4818,8 @@ static bool span_bands(void)
          0,
          false},
         {"two of three columns at the right",
-         "a\\newline{}b\\newline{}c\n\nS\n\nd",
-         "a\\newline{}b\\newline{}c",
+         "a\\newline()b\\newline()c\n\nS\n\nd",
+         "a\\newline()b\\newline()c",
          {0, 2, 0},
          2,
          0,
@@ -4843,7 +4843,7 @@ static bool span_bands(void)
          0,
          false},
         {"the final band balances",
-         "a\n\nS\n\nb\\newline{}c\\newline{}d\\newline{}e",
+         "a\n\nS\n\nb\\newline()c\\newline()d\\newline()e",
          "a",
          {0, 2, 0},
          0,
@@ -5247,7 +5247,7 @@ enum
 static bool first_line_breaks(unsigned variant)
 {
     static const char text[] = "aa bbbb c dddddd e\xc2\xad"
-                               "e f gggg hh iii jj k llll\n\nmm nnn o pp\\newline{}q rr sss t";
+                               "e f gggg hh iii jj k llll\n\nmm nnn o pp\\newline()q rr sss t";
     size_t forced_lines = 0, beyond = 0, hyphen_ends = 0, chosen_hyphens = 0;
     {
         setup s = {0};
@@ -5467,7 +5467,7 @@ static bool first_line_indents(void)
     /* A forced line break mid-paragraph and at a paragraph's end: the line after it is not the
      * paragraph's first. */
     static const char text[] =
-        "a bb c dd\\newline{}e ff g\n\nhh i jj k ll m nn o\\newline{}\n\npp q rr s tt u vv w";
+        "a bb c dd\\newline()e ff g\n\nhh i jj k ll m nn o\\newline()\n\npp q rr s tt u vv w";
     /* Per paragraph: its indent (its end indent included), then its first and end indents. */
     const litryn_layout_unit indents[3] = {0, 20, 5};
     const litryn_layout_unit lines[6] = {15, 0, -15, 5, 25, 5};
@@ -5785,8 +5785,8 @@ static bool kept_regions(void)
         backend b = {.concat = true};
         language l = {0};
         spacing p = {0};
-        const char *text = scenario == 2 ? "a\\newline{}b\n\nc\\newline{}d\\newline{}e"
-                                         : "a\\newline{}b\\newline{}c";
+        const char *text = scenario == 2 ? "a\\newline()b\n\nc\\newline()d\\newline()e"
+                                         : "a\\newline()b\\newline()c";
         CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_LTR));
         litryn_hyphenation_result *h;
         CHECK(hyphenate(&s, &l, &h));
@@ -5924,7 +5924,7 @@ static bool kept_regions(void)
 
 static bool region_search(void)
 {
-    const char *texts[] = {"a b c d e f", "a b Q c d", "a b\\newline{}c d e", "ab­cdef gh",
+    const char *texts[] = {"a b c d e f", "a b Q c d", "a b\\newline()c d e", "ab­cdef gh",
                            "a \\format(font-size:4em){b} c d"};
     const litryn_paragraph_region regions[][3] = {{{25, 20}, {55, 40}, {35, 20}},
                                                   {{80, 40}, {35, 60}, {55, 20}},
@@ -5978,7 +5978,7 @@ static bool region_search(void)
 static bool line_oriented_search(void)
 {
     const char *texts[] = {"aaa bbb ccc ddd", "ab­cdefgh ij", "a b c d e f g",
-                           "a b\\newline{}c d e", "aa Q bb cc"};
+                           "a b\\newline()c d e", "aa Q bb cc"};
     size_t different = 0;
     for (size_t text = 0; text < sizeof(texts) / sizeof(*texts); ++text)
     {
@@ -6464,7 +6464,7 @@ static bool measured_reuse_scope(void)
 
 static bool measured_search(void)
 {
-    const char *texts[] = {"aaa bbb ccc ddd", "aaa bbb\\newline{}ccc ddd", "aaa bbb\u2028ccc ddd",
+    const char *texts[] = {"aaa bbb ccc ddd", "aaa bbb\\newline()ccc ddd", "aaa bbb\u2028ccc ddd",
                            "ab­cdefgh ij", "a b c d e f g"};
     const litryn_layout_unit widths[][4] = {{35, 95, 45, 75},   {95, 35, 75, 45}, {40, 40, 40, 40},
                                             {15, 120, 15, 120}, {65, 25, 85, 35}, {25, 15, 95, 35}};

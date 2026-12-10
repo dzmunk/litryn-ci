@@ -12,7 +12,7 @@ static bool generated_notes_equal_cold(bool reuse)
     static const char original[] =
         "\\command(fn){ return doc.footnote('A generated note.') }\n"
         "\\command(en, takes: inline){ return doc.endnote{body = doc.forward(body)} }\n"
-        "\\paginate(t){\nText\\fn{} and\\en{typed} more\\footnote{Authored.}.\n\n"
+        "\\paginate(t){\nText\\fn() and\\en{typed} more\\footnote{Authored.}.\n\n"
         "\\endnotes\n}\n";
     test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
@@ -44,7 +44,7 @@ static bool generated_notes_equal_cold(bool reuse)
     CHECK(same_as_cold(s, true, &report));
     const size_t text = (size_t)(strstr(original, "Text") - original);
     static const char *const edits[] = {"Before ", "an\\footnote{Earlier.} ",
-                                        "x\\fn{} y\\endnote{Authored end.} "};
+                                        "x\\fn() y\\endnote{Authored end.} "};
     for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
     {
         EDIT(text, text, edits[i]);
@@ -1284,8 +1284,8 @@ static bool text_stand_ins_equal_cold(void)
          * where written (3089). */
         {TABLE_FRAMES
          "\\story(s,through:[a,b]){Before.\n\n\\table(header-rows:1){"
-         "\\row{Head\\newline{}1\\newline{}2\\newline{}3\\newline{}4\\newline{}5\\newline{}6"
-         "\\newline{}7\\newline{}8 | h}\n" TABLE_ROWS "}\n\nAfter.}\n",
+         "\\row{Head\\newline()1\\newline()2\\newline()3\\newline()4\\newline()5\\newline()6"
+         "\\newline()7\\newline()8 | h}\n" TABLE_ROWS "}\n\nAfter.}\n",
          "Head", 3089},
         /* A paginate's text whose keep fits at the top of no column is left out from there (3091),
          * its pages those the text before it uses: a lead kept with ten lines, in columns of nine.
@@ -1293,9 +1293,9 @@ static bool text_stand_ins_equal_cold(void)
         {"\\style(base,leading:14pt,space-before:0pt,space-after:0pt)\n"
          "\\paginate(a,width:3in,height:2.4in,margin:0.25in,columns:2,gutter:0.2in){Before.\n\n"
          "\\block(base,break-before:page,keep-with-next:10){Lead}\n\n"
-         "\\block(base){one\\newline{}two\\newline{}three\\newline{}four"
-         "\\newline{}five\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine"
-         "\\newline{}ten}\n\nAfter.\n}\n",
+         "\\block(base){one\\newline()two\\newline()three\\newline()four"
+         "\\newline()five\\newline()six\\newline()seven\\newline()eight\\newline()nine"
+         "\\newline()ten}\n\nAfter.\n}\n",
          "Lead", 3091},
         /* A margin note leaving its page is left out (3107), and one written last in its text
          * stands beside its own line (3107). */
@@ -1345,8 +1345,8 @@ static bool text_stand_ins_equal_cold(void)
         litryn_editor_problem out[8];
         CHECK(!litryn_editor_session_problems_from(s, &report, 0, out, 8));
         static const char grown[] =
-            "\\newline{}1\\newline{}2\\newline{}3\\newline{}4\\newline{}5\\newline{}6"
-            "\\newline{}7\\newline{}8";
+            "\\newline()1\\newline()2\\newline()3\\newline()4\\newline()5\\newline()6"
+            "\\newline()7\\newline()8";
         const size_t head = (size_t)(strstr(repeating, "Head") - repeating);
         const litryn_editor_source_change change = {head + 4, head + 4, grown, sizeof(grown) - 1};
         const litryn_editor_command c = {.sequence = 1,
@@ -2127,7 +2127,7 @@ static bool generated_visuals_equal_cold(bool reuse)
         "}\n"
         "\\page(p, size: a6){\n"
         "  \\badges(n: 2)\n"
-        "  \\marks{}\n"
+        "  \\marks()\n"
         "  \\rectangle(x: 5mm, y: 60mm, width: 5mm, height: 5mm, fill: (r: 0, g: 0, b: 0))\n"
         "}\n"
         "\\paginate(t, size: a6){Text.}\n";
@@ -2179,7 +2179,7 @@ static bool generated_visuals_equal_cold(bool reuse)
             litryn_editor_problem problems[8];
             const size_t count = litryn_editor_session_problems_from(s, &report, 0, problems, 8);
             const size_t badges = (size_t)(strstr(source, "\\badges(n: 2)") - source),
-                         marks = (size_t)(strstr(source, "\\marks{}") - source);
+                         marks = (size_t)(strstr(source, "\\marks()") - source);
             CHECK(count == 2 && problems[0].code == 4010 && problems[1].code == 4010 &&
                   problems[0].from == badges && problems[1].from == marks);
             litryn_live_snapshot paint;
@@ -2536,8 +2536,8 @@ static bool generated_page_values_equal_cold(bool reuse)
         "\\command(count){ return doc.page_count() }\n"
         "\\command(here){ return doc.page_number() }\n"
         "\\command(toc, returns: blocks){ return doc.contents{page_numbers = true} }\n"
-        "\\paginate(t){\n\\toc\n\nPages: \\count{}.\n\nMARK\n\n\\heading{Late}\n\nOn page "
-        "\\here{}.\n");
+        "\\paginate(t){\n\\toc\n\nPages: \\count().\n\nMARK\n\n\\heading{Late}\n\nOn page "
+        "\\here().\n");
     for (int i = 0; i < 12; ++i)
     {
         used += (size_t)snprintf(source + used, sizeof(source) - used, "%s", words);
@@ -2668,7 +2668,7 @@ static bool long_lua_message(void)
     memcpy(expected + 1000, "'", 2);
     char original[1100];
     CHECK(snprintf(original, sizeof(original),
-                   "\\command(bad){ return %.999s() }\n\\paginate(t){Text \\bad{} more.}\n",
+                   "\\command(bad){ return %.999s() }\n\\paginate(t){Text \\bad more.}\n",
                    expected + 1) > 0);
     test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;

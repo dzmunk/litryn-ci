@@ -199,7 +199,7 @@ Default is what an option is when it is omitted, as lowering reads it. Written a
 | frame | `height` | absolute Length | a positive absolute Length; omitted on a rectangular frame holding its own text or ending its story's route, derived from its text (auto-size) | no | its text's height | — | graph | yes |
 | frame | `inset` | absolute Length | a nonnegative absolute Length the frame can hold | its object style: its `style:` chain, then `for:` styles | `0in` | — | graph | yes |
 | frame | `gutter` | absolute Length | a nonnegative absolute Length | its object style: its `style:` chain, then `for:` styles | `0in` | — | graph | yes |
-| frame | `columns` | whole Scalar, whole Scalar | a whole number from 1 to 16 | its object style: its `style:` chain, then `for:` styles | `1` | — | graph | yes |
+| frame | `columns` | whole Scalar, whole Scalar | a whole number from 1 to 4294967294 | its object style: its `style:` chain, then `for:` styles | `1` | — | graph | yes |
 | frame | `column-balance` | Boolean | a Boolean; false when omitted; true sets its columns to an even height when it holds its text's last line | no | `false` | — | graph | yes |
 | frame | `vertical-align` | Symbol, Symbol, Symbol, Symbol | top, center, bottom or justify: where its composed text stands in its box, its lines moved down together by the least room its columns leave (center half of it) or spread down to its foot (justify); top when omitted; not with along, and only top with shape | no | `top` | — | graph | yes |
 | frame | `grow` | Symbol, Symbol | down or up: with no height written, `y` is its top edge (down) or its bottom edge (up) as it grows with its text; down when omitted; not with shape, along, area or height | no | `down` | — | graph | yes |

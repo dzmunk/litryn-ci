@@ -668,7 +668,7 @@ try {
         const input = await file(
             'shared-text.litryn',
             '\\let(edition: "Third edition", year: 2026, card: (width: 30mm, height: 20mm))\n' +
-                '\\paginate(p){The \\edition{} of \\year, \\year{} copies.}\n' +
+                '\\paginate(p){The \\edition of \\year, \\year copies.}\n' +
                 '\\page(q, width: 4in, height: 4in){\\rectangle(x: 1in, y: 1in, width: card.width, ' +
                 'height: card.height / 2, fill: black)}\n',
         );
@@ -679,7 +679,7 @@ try {
     }
     await refuses(
         'length-as-text',
-        '\\let(gap: 2mm)\n\\paginate(p){A \\gap{} here.}\n',
+        '\\let(gap: 2mm)\n\\paginate(p){A \\gap here.}\n',
         3,
         located(2, 16, 'does not take this value'),
     );
