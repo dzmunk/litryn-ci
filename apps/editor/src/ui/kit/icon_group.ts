@@ -1,13 +1,9 @@
 // An icon group: adjoining icon buttons that each stay pressed on their own (Strong, Emphasis,
 // Underline, Strike), one Tab stop whose arrows move between them. Each button says pressed,
 // not pressed or mixed (a selection partly so), and reports a press through onToggle.
-import iconGroupCss from './icon_group.css?text';
-import { adoptSheet } from './adopt_sheet';
+import './icon_group.css';
 import { type Pressed, toggleButton } from './button';
 import { type Hooked, hooked, make } from './dom';
-
-// Only lazily loaded parts use this, so the shell's style.css does not carry its sheet.
-adoptSheet(iconGroupCss);
 
 type IconToggle = Hooked & {
     value: string;

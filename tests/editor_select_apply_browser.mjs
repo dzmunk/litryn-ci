@@ -14,7 +14,7 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { withEditorBrowser } from './editor_browser_driver.mjs';
-import { fieldControl, hook, hookKey, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -214,74 +214,25 @@ try {
         const quay = glyphOf(g3, text.indexOf('quay')).before;
         await b.click(quay.x, quay.y);
         await b.wait(async () => (await selection())?.collapsed === true);
-        const style = fieldControl('style-bar.paragraph');
-        await b.wait(() =>
-            b.evaluate(`!document.querySelector(${JSON.stringify(style)})?.disabled`),
-        );
+        const style = JSON.stringify(fieldControl('style-bar.paragraph'));
+        await b.wait(() => b.evaluate(`!document.querySelector(${style})?.disabled`));
         // The page restores its caret as it does once a publication is adopted, the page told
-        // to take the keyboard: where an editing control of the shell holds it, it keeps it.
+        // to take the keyboard: where a field of the shell holds it, the field keeps it.
         const restore = `(()=>{const p=${frame}.contentWindow.litrynPreview;return p.adopted(p.publication,true,true)})()`;
-        // Where the keyboard is: the page, or the hooked control of the shell holding it.
         const keyboard = () =>
             b.evaluate(
-                `(()=>{const a=document.activeElement;return a===${frame}?'page':(a?.closest?.('[data-test]')?.dataset.test??a?.tagName??null)})()`,
+                `(()=>{const a=document.activeElement;return a===${frame}?'page':a===document.querySelector(${style})?'field':(a?.dataset?.test??a?.tagName??null)})()`,
             );
-        const restored = async (holder, expected, what) => {
-            await b.evaluate(`document.querySelector(${JSON.stringify(holder)}).focus()`);
-            assert.notEqual(await keyboard(), 'page', `${stage}: ${what} has the keyboard`);
-            assert.equal(await b.evaluate(restore), true, `${stage}: ${what}: the caret restored`);
-            assert.equal(await keyboard(), expected, `${stage}: ${what}`);
-            if (expected !== 'page') await b.evaluate('document.activeElement.blur()');
-        };
-        // A field of Properties keeps the keyboard.
-        await restored(
-            `${hookKey('paragraph.field', 'font-size')} input`,
-            'paragraph.field',
-            'a field keeps it',
-        );
-        // A plain button holds none: after Bold, typing goes on in the document.
-        await restored(hook('format.strong'), 'page', 'a button gives it up');
-        // A dropdown reached with Tab from the control before it keeps it, a choice made with
-        // the keys too.
-        await b.evaluate(
-            `(()=>{const t=document.querySelector(${JSON.stringify(style)});const all=[...document.querySelectorAll('button,input,select,textarea,[tabindex]:not([tabindex="-1"])')].filter((e)=>!e.disabled&&e.getClientRects().length&&e.tabIndex>=0);all[all.indexOf(t)-1].focus()})()`,
-        );
-        await b.key('Tab');
-        assert.equal(await keyboard(), 'style-bar.paragraph', `${stage}: Tab reaches the dropdown`);
+        await b.evaluate(`document.querySelector(${style}).focus()`);
+        assert.equal(await keyboard(), 'field');
         assert.equal(await b.evaluate(restore), true, `${stage}: the caret restored`);
-        assert.equal(
-            await keyboard(),
-            'style-bar.paragraph',
-            `${stage}: a dropdown reached by Tab keeps it`,
-        );
-        await b.evaluate(`document.querySelector(${JSON.stringify(style)}).focus()`);
-        await b.key('ArrowDown');
-        await b.key('Enter');
-        assert.equal(await b.evaluate(restore), true, `${stage}: the caret restored`);
-        assert.equal(
-            await keyboard(),
-            'style-bar.paragraph',
-            `${stage}: a dropdown chosen with the keys keeps it`,
-        );
-        await b.evaluate('document.activeElement.blur()');
-        // A dropdown chosen with the mouse gives it back to the page, as Word goes on typing
-        // after a style chosen with the mouse: its own style, chosen again, changes nothing.
-        await b.clickElement(style);
-        const chosen = `${hook('style-bar.paragraph')} [role=menu]:not([hidden]) [aria-checked=true]`;
-        await b.clickElement(chosen);
-        await b.wait(async () => (await keyboard()) === 'page');
-        assert.equal(
-            await bytes(),
-            source,
-            `${stage}: the same style chosen again changes nothing`,
-        );
-        // With no control holding it, the restored caret takes it.
-        await b.evaluate(`document.querySelector(${JSON.stringify(style)}).focus()`);
+        assert.equal(await keyboard(), 'field', `${stage}: the shell field keeps the keyboard`);
+        // With no field holding it, the restored caret takes it.
         await b.evaluate('document.activeElement.blur()');
         assert.equal(await b.evaluate(restore), true, `${stage}: the caret restored again`);
         assert.equal(await keyboard(), 'page', `${stage}: the page takes the keyboard`);
         console.log(
-            `PASS Ctrl+I and Ctrl+B on a selection from a heading into a paragraph and across three paragraphs format the selected text of each, Bold shown mixed, the same key again removes it, one Undo step; a caret the page restores leaves the keyboard in a field or a dropdown reached by the keys, takes it from a button, and a dropdown chosen with the mouse gives it back to the page (${route}, ${browser})`,
+            `PASS Ctrl+I and Ctrl+B on a selection from a heading into a paragraph and across three paragraphs format the selected text of each, Bold shown mixed, the same key again removes it, one Undo step; a caret the page restores leaves the keyboard in a shell field (${route}, ${browser})`,
         );
     });
 } catch (error) {

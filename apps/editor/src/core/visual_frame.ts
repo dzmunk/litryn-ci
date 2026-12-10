@@ -144,28 +144,6 @@ function defer(v: VisualInput, win: Window, action: number) {
 
 /** The page's selection moved: typing in flight ends, the page takes the keyboard unless the
  * person is in a field of the shell, and the format states follow. */
-/** The shell's editing controls, by what they are rather than by the kit's names: a native field
- * that takes typing, editable text, and the ARIA roles that take keys (a kit dropdown is a
- * combobox). A plain button, a switch or a check box holds no keyboard: after Bold, typing goes
- * on in the document. */
-const EDITING = [
-    'input:not([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio], [type=image], [type=hidden])',
-    'select',
-    'textarea',
-    '[contenteditable]:not([contenteditable=false])',
-    ...['textbox', 'combobox', 'listbox', 'spinbutton', 'slider', 'searchbox'].map(
-        (role) => `[role=${role}]`,
-    ),
-].join(', ');
-
-/** Whether the keyboard stays where the person put it in the shell, outside the page's frame: an
- * editing control, or an open menu. */
-function shellHoldsKeyboard(active: Element | null) {
-    if (!(active instanceof HTMLElement) || active instanceof HTMLIFrameElement) return false;
-    const menu = active.closest('[role=menu]');
-    return active.matches(EDITING) || (menu instanceof HTMLElement && !menu.hidden);
-}
-
 function selection(v: VisualInput, win: Window) {
     const { deps } = v;
     if (!shown(v, win)) return true;
@@ -175,9 +153,10 @@ function selection(v: VisualInput, win: Window) {
     if (!deps.publication.adoptingFrame && !v.state.moving) interrupt(v, 'selection-changed');
     deps.takePage();
     // A selection the page moves by itself (its caret settling after a click, a publication
-    // restoring it) never takes the keyboard from an editing control of the shell the person has
+    // restoring it) never takes the keyboard from a field or list of the shell the person has
     // gone to since: their keys go where they put them.
-    const keyboard = !shellHoldsKeyboard(document.activeElement);
+    const active = document.activeElement,
+        keyboard = !(active instanceof HTMLElement && active.matches('input, select, textarea'));
     if (keyboard) deps.publication.frame.focus({ preventScroll: true });
     deps.status();
     queueMicrotask(() => void refreshFormats(v));

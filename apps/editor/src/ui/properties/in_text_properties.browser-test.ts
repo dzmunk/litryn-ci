@@ -4,7 +4,6 @@ import { createStore } from '../../state/store';
 import { assert, test } from '../../testing/browser_harness';
 import type { UiContext } from '../shell/context';
 import { createInTextProperties, shownPaint, writtenPaint } from './in_text_properties';
-import type { KitChoice } from '../kit/dropdown';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 
@@ -74,7 +73,7 @@ function setup(answer: Outcome) {
 const field = (root: HTMLElement, test: string) =>
     root.querySelector<HTMLElement>(`[data-test="${test}"]`)!;
 const control = (root: HTMLElement, test: string) =>
-    field(root, test).querySelector<HTMLInputElement | KitChoice>('input, .kit-dropdown__trigger')!;
+    field(root, test).querySelector<HTMLInputElement | HTMLSelectElement>('input, select')!;
 
 test('a free shape shows its options as written, and a field writes its one option', async (root) => {
     const { ui, ran, select } = setup({ kind: 'ok' });
