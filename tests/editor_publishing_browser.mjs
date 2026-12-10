@@ -1584,7 +1584,7 @@ try {
             );
             await click(hook('decoration.add'));
             const continuationPage =
-                '\\page(continuation, width: 8in, height: 10in, decorations: [editorial])';
+                '\\page(continuation, width: 8in, height: 10in, decorations: editorial)';
             const banded = parentSource.replace(
                 continuationPage,
                 '\\page(continuation, width: 8in, height: 10in, decorations: [editorial, band])',
@@ -1634,7 +1634,7 @@ try {
             await choose(hook('page-order.choice'), 0, 'opening');
             await click(hook('page-order.later'));
             // A page moves with the body that orders its objects.
-            const p2 = '\\page(continuation, width: 8in, height: 10in, decorations: [editorial])',
+            const p2 = '\\page(continuation, width: 8in, height: 10in, decorations: editorial)',
                 p1 = parentSource.slice(
                     parentSource.indexOf('\\page(opening,'),
                     parentSource.indexOf('}\n' + p2) + 1,

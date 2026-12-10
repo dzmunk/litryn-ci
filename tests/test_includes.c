@@ -2025,7 +2025,7 @@ static bool page_tree_both_ways(void)
          NULL,
          "\\frame(?1, x: 22.7mm, y: 10mm, width: 60mm"},
         {LITRYN_PUBLISHING_TREE_DELETE, {"!3"}, NULL, NULL},
-        {LITRYN_PUBLISHING_TREE_DELETE, {"?3"}, NULL, "through: [?1])"},
+        {LITRYN_PUBLISHING_TREE_DELETE, {"?3"}, NULL, "through: ?1)"},
         {LITRYN_PUBLISHING_TREE_RENAME, {"!1"}, NULL, NULL},
         {LITRYN_PUBLISHING_TREE_RENAME, {"?1"}, NULL, "\\frame(renamed, x: 10mm"},
         {LITRYN_PUBLISHING_TREE_RENAME, {"?1"}, NULL, "through: [renamed, ?3]"},
@@ -2052,7 +2052,7 @@ static bool page_tree_both_ways(void)
         static const tree_row cross[2][2] = {
             {{LITRYN_PUBLISHING_TREE_DELETE, {"?2"}, NULL, "height: 8mm)\n\\frame(t3, x: 10mm"},
              {LITRYN_PUBLISHING_TREE_RENAME, {"?2"}, NULL, "\\frame(renamed, x: 10mm, y: 30mm"}},
-            {{LITRYN_PUBLISHING_TREE_DELETE, {"?2"}, NULL, "\\story(cross, through: [t2])"},
+            {{LITRYN_PUBLISHING_TREE_DELETE, {"?2"}, NULL, "\\story(cross, through: t2)"},
              {LITRYN_PUBLISHING_TREE_RENAME,
               {"?2"},
               NULL,
@@ -2060,7 +2060,7 @@ static bool page_tree_both_ways(void)
         };
         /* What the other file holds after a row commits; NULL: unchanged. */
         static const char *const cross_held[2][2] = {
-            {"\\story(cross, through: [c2])", "\\story(cross, through: [c2, renamed])"},
+            {"\\story(cross, through: c2)", "\\story(cross, through: [c2, renamed])"},
             {NULL, NULL}};
         const size_t count = sizeof(rows) / sizeof(rows[0]);
         for (size_t i = 0; i < count + 2; ++i)
@@ -3019,7 +3019,7 @@ static bool delete_both_ways(bool within, bool reuse)
          {{"{\\frame(m1, x: 10mm, y: 10mm, width: 60mm, height: 8mm)\n"
            "\\frame(m2, x: 10mm, y: 30mm, width: 60mm, height: 8mm)\n",
            "{\n"},
-          {"[m1, c3]", "[c3]"}},
+          {"[m1, c3]", "c3"}},
          {{"[c1,m2,c2]", "[c1,c2]"}},
          0},
         /* The chapter's story named m3 alone: its list is emptied, its text stays. */
@@ -3034,7 +3034,7 @@ static bool delete_both_ways(bool within, bool reuse)
         /* The main file's spaced list loses c3. */
         {{"c3"},
          {{"\\frame(c3, x: 10mm, y: 50mm, width: 60mm, height: 8mm)\n", ""}},
-         {{"[m1, c3]", "[m1]"}},
+         {{"[m1, c3]", "m1"}},
          0},
         /* Its own story naming the main file's frame keeps it. */
         {{"c2"},

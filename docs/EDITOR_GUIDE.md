@@ -982,7 +982,7 @@ Rules: [Hyphenation](LANGUAGE.md#hyphenation),
 Open: **File → New…**, **Fixed page**: one page with a title frame, a notice frame and a rule.
 
 1. In **Design** (Ctrl+Shift+2), choose **Draw text frame** (T▢) and drag a rectangle below the
-   notice: Source gains `\frame(frame1, …)` and `\story(story1, through: [frame1]){}`, one Undo
+   notice: Source gains `\frame(frame1, …)` and `\story(story1, through: frame1){}`, one Undo
    step, and the caret is in the new frame. Type a sentence.
 2. In **Pages**, press **Add Page** (the first icon under the pages). Choose **Select objects** (↖), click the new frame, press
    **Draw next frame →** in Properties and drag on page 2: the story's list reads
@@ -1027,7 +1027,7 @@ Rules: [\paginate](LANGUAGE.md#paginate), [continuation](PUBLISHING.md#continuat
 #### Page settings
 
 Open **Page settings**: `\document(size: a5, margin: (…), paper: cream, slug: (bottom: 12mm),
-decorations: (first: [band], rest: [folio]))` is said once, and each page producer says only what
+decorations: (first: band, rest: folio))` is said once, and each page producer says only what
 differs.
 
 1. The essay says nothing about its pages: its first page has the band, its second the folio. The
@@ -1118,6 +1118,9 @@ every other page (`rest:`) a head and the folio, read from where the headings we
    that frame's text, and each head adds the last section on its page. Undo.
 4. In Source write `\ref(\heading(level: 1), show: title)` in a chapter's own text: Problems locates
    it, since a running head there could move the text it reads. Undo.
+5. Click before "Where the path drops" and press **Ctrl+Enter**: Source writes `\break(page)`, and
+   the page it opens has the head and the folio (`rest:`), since `first:` is where a paginate or a
+   `break-before` starts a page. Undo.
 
 Rules: [\link, \ref](LANGUAGE.md#link-ref), [decorations](LANGUAGE.md#paginate).
 
@@ -1153,8 +1156,8 @@ shared live is a decoration, an artwork or a style.
 
 1. Select page 2 in **Pages**, choose **Page 1** in **Master page** and press **Apply to this
    page**: page 2 gains copies of page 1's picture, caption and `column` frame, each id made
-   unique (`caption-2`, `column-2`), and its `decorations: [furniture]`. The story's list becomes
-   `through:[column,column-2]`, so its text runs on into page 2. One Undo step takes it all back.
+   unique (`caption-2`, `column-2`), and its `decorations: furniture`. The story's list becomes
+   `through: [column, column-2]`, so its text runs on into page 2. One Undo step takes it all back.
 2. With page 2 selected, choose **Page → Decorations…**, the artwork `furniture`, and press
    **Detach a copy**: the rule and the folio (`folio-2`) become page 2's own content, and its list
    is `decorations: []`. The folio still reads *page 2*. Edit its text on the canvas: page 1's
@@ -1262,7 +1265,7 @@ Rules: [layers](LANGUAGE.md#layers-and-output), [Layers](PUBLISHING.md#layers).
 
 #### Non-printing layers
 
-Open **Non-printing layers**: `\document(…, non-printing: [notes])` keeps the `notes` layer out of
+Open **Non-printing layers**: `\document(…, non-printing: notes)` keeps the `notes` layer out of
 output.
 
 1. The yellow guide and the review note are on `notes`: the page shows them, and in **Pages →

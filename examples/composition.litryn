@@ -6,7 +6,7 @@
 -- `notes` layer does not print: its mark shows in the editor and is left out of every export. The
 -- last pages are a paginate in the same model: a decoration, one page's addition, and a masked
 -- figure in the text.
-\document(font-size: 11pt, layers: [art, notes], default-layer: art, non-printing: [notes])
+\document(font-size: 11pt, layers: [art, notes], default-layer: art, non-printing: notes)
 
 \let(lens: \ellipse(width: 2in, height: 2in))
 \let(notch: \subtract{
@@ -99,7 +99,7 @@
 \artwork(band){
   \rectangle(width: 6in, height: 0.6in, fill: (r: 228, g: 236, b: 244))
 }
-\paginate(essay, width: 6in, height: 9in, margin: 1in, decorations: [band]){
+\paginate(essay, width: 6in, height: 9in, margin: 1in, decorations: band){
 The band above this text is one artwork, a decoration of every page of this flow. Edit it and every page follows.
 
 \figure(fig-mark){

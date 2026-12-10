@@ -96,7 +96,7 @@ bollard, a use of an artwork, has a wrap of its own.
     \to(x: 18mm, y: 16mm) \close}
 }
 \paginate(tide-notes, size: a5, margin: 18mm,
-          decorations: (first: [\compass(heading: 30deg)], rest: [\tide(wrap: bounds, wrap-gap: 3mm)])){
+          decorations: (first: \compass(heading: 30deg), rest: [\tide(wrap: bounds, wrap-gap: 3mm)])){
 The tide notes run on from the harbour page. On this first page the compass stands at the top
 right: only its needle has a wrap, written inside the artwork, so the lines beside the needle
 keep to its left while the ring is drawn over the margin and wraps nothing. A wrap inside an
