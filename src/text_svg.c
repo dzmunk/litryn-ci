@@ -19,7 +19,7 @@ litryn_result litryn_text_svg_append(writer *w, const char *s, size_t n)
     /* A generated PDF stream being staged (body, deflated) is bounded by storage alone: output
      * is judged on what is written into it. */
     const size_t cap = w->staging ? SIZE_MAX : w->limits.output_bytes;
-    if (w->taken > cap || n > cap - w->taken - w->bytes.length)
+    if (n > cap - w->bytes.length)
     {
         return w->status = LITRYN_ERROR_LIMIT;
     }
@@ -3150,8 +3150,8 @@ static litryn_result line_done(writer *w, size_t line, size_t started, bool shad
     }
     if (paging->line_texts)
     {
-        paging->line_texts[2 * line] = w->taken + started;
-        paging->line_texts[2 * line + 1] = w->taken + w->bytes.length;
+        paging->line_texts[2 * line] = started;
+        paging->line_texts[2 * line + 1] = w->bytes.length;
     }
     return w->status;
 }
@@ -3446,7 +3446,7 @@ static litryn_result spread_attributes(writer *w, size_t p)
 static litryn_result image_definition(writer *w, const litryn_text_svg_image *im,
                                       litryn_vector *units)
 {
-    litryn_text_svg_image_unit unit = {.start = w->taken + w->bytes.length, .image = *im};
+    litryn_text_svg_image_unit unit = {.start = w->bytes.length, .image = *im};
     memcpy(unit.digest, im->digest, sizeof(unit.digest));
     const char *const parts[] = {
         "<svg width=\"0\" height=\"0\" aria-hidden=\"true\"><defs><symbol id=\"",
@@ -3466,7 +3466,7 @@ static litryn_result image_definition(writer *w, const litryn_text_svg_image *im
     TRY(literal(w, parts[5]));
     TRY(image_href(w, im));
     TRY(literal(w, "\"/></symbol></defs></svg>"));
-    unit.end = w->taken + w->bytes.length;
+    unit.end = w->bytes.length;
     return litryn_vector_append(units, &unit, 1);
 }
 
@@ -3607,10 +3607,10 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
         paging->definition_segments = paging->retained_segments;
         paging->definition_empty = paging->retained_empty;
         paging->definition_provider = paging->retained_provider;
-        paging->definitions[0] = w->taken + w->bytes.length;
+        paging->definitions[0] = w->bytes.length;
         TRY(litryn_text_svg_append(w, (const char *)paging->retained_definitions,
                                    paging->retained_definitions_length));
-        paging->definitions[1] = w->taken + w->bytes.length;
+        paging->definitions[1] = w->bytes.length;
     }
     else
     {
@@ -3619,7 +3619,7 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
         const int64_t budget_before = w->draw_budget;
         if (paging)
         {
-            paging->definitions[0] = w->taken + w->bytes.length;
+            paging->definitions[0] = w->bytes.length;
         }
         if (!proof)
         {
@@ -3684,7 +3684,7 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
         TRY(literal(w, proof ? "</defs>" : "</defs></svg>"));
         if (paging)
         {
-            paging->definitions[1] = w->taken + w->bytes.length;
+            paging->definitions[1] = w->bytes.length;
             paging->definition_segments = w->work.segments - segments_before;
             paging->definition_empty = w->work.empty_outlines - empty_before;
             paging->definition_provider = budget_before - w->draw_budget;
@@ -3837,7 +3837,7 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
             TRY(literal(w, ">"));
             if (w->paging)
             {
-                w->paging->spans[2 * p] = w->taken + w->bytes.length;
+                w->paging->spans[2 * p] = w->bytes.length;
                 if (same)
                 {
                     if (!refer)
@@ -4062,17 +4062,7 @@ litryn_result litryn_text_svg_emit(writer *w, const litryn_text_display_view *v,
     painted:
         if (w->paging)
         {
-            w->paging->spans[2 * p + 1] = w->taken + w->bytes.length;
-            /* Offered whole, so the output never holds every page's paint at once. */
-            const size_t start = w->paging->spans[2 * p] - w->taken;
-            if (w->paging->take && w->bytes.length > start &&
-                w->paging->take(w->paging->take_user, p,
-                                (const unsigned char *)w->bytes.data + start,
-                                w->bytes.length - start))
-            {
-                w->taken += w->bytes.length - start;
-                w->bytes.length = start;
-            }
+            w->paging->spans[2 * p + 1] = w->bytes.length;
         }
         if (!proof && page->overfull)
         {

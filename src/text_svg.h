@@ -472,11 +472,6 @@ typedef struct litryn_text_svg_paging
      * place it; a pending page never paints less than it last did. */
     const litryn_text_svg_image *retained_images;
     size_t retained_image_count;
-    /* Optional: offered each page's paint as soon as it is written; true takes it, and the output
-     * then leaves those bytes out. Every offset the paging reports (spans, definitions,
-     * line_texts, image units) stays an offset in the output as if nothing were taken. */
-    bool (*take)(void *user, size_t page, const unsigned char *bytes, size_t length);
-    void *take_user;
 } litryn_text_svg_paging;
 
 /* A page's output beyond its trim in layout units, each top, right, bottom, left (LANGUAGE

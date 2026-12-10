@@ -184,8 +184,7 @@ static bool suppressed(const litryn_justification_view *j, size_t ci)
 static bool descriptor(const litryn_line_compose_view *c, const litryn_font_expansion_view *e,
                        size_t ci, const litryn_tracking_cluster *d)
 {
-    const litryn_line_compose_cluster cl_value = litryn_line_compose_cluster_at(c, ci),
-                                      *cl = &cl_value;
+    const litryn_line_compose_cluster *cl = &c->clusters[ci];
     const litryn_line_compose_run *r = &c->runs[cl->run];
     CHECK(d->display_length == cl->display_length &&
           !memcmp(d->display_utf8, c->display_utf8 + cl->display_start, cl->display_length));
@@ -200,7 +199,7 @@ static bool descriptor(const litryn_line_compose_view *c, const litryn_font_expa
           d->key.size.absolute.denominator == r->key.size.absolute.denominator);
     int64_t sum = 0;
     for (size_t i = 0; i < cl->glyph_count; ++i)
-        sum += litryn_line_compose_glyph_at(c, cl->first_glyph + i).x_advance;
+        sum += c->glyphs[cl->first_glyph + i].x_advance;
     CHECK(sum == d->design_advance);
     litryn_fragment_measurement m;
     CHECK(litryn_fragment_measure(c, r, ci, 1, 1, &m) == LITRYN_OK);
@@ -248,8 +247,7 @@ static bool verify(const litryn_line_compose_view *c, const derived *d, bool pol
                 size_t a = c->visual_clusters[l->first_visual_cluster + i - 1].cluster;
                 size_t b = c->visual_clusters[l->first_visual_cluster + i].cluster;
                 if (suppressed(&d->jv, a) || suppressed(&d->jv, b) ||
-                    !litryn_line_compose_cluster_at(c, a).display_length ||
-                    !litryn_line_compose_cluster_at(c, b).display_length)
+                    !c->clusters[a].display_length || !c->clusters[b].display_length)
                     continue;
                 CHECK(oi < v->opportunity_count);
                 const litryn_tracking_opportunity *o = &v->opportunities[oi++];
@@ -621,9 +619,7 @@ static bool protrusion(const derived *d, uint64_t *hash_out)
     CHECK(litryn_line_compose_get(d->jv.composition, &cv) == LITRYN_OK);
     for (size_t i = 0; i < v.opportunity_count; ++i)
     {
-        litryn_margin_protrusion_opportunity read;
-        CHECK(litryn_margin_protrusion_opportunity_at(&v, i, &read) == LITRYN_OK);
-        const litryn_margin_protrusion_opportunity *o = &read;
+        const litryn_margin_protrusion_opportunity *o = &v.opportunities[i];
         for (size_t k = 0; k < d->tv.opportunity_count; ++k)
         {
             const litryn_tracking_opportunity *t = &d->tv.opportunities[k];

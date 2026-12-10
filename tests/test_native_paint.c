@@ -290,8 +290,8 @@ static bool inspect_frame(const litryn_render_frame *frame)
     litryn_inspection_limits limits = {200000, 32000000, 1000,  1000000, 1000,
                                        10000,  false,    false, 0};
     CHECK(litryn_inspection_capture_bands(test_allocator_make(&a), (litryn_allocator){0}, frame,
-                                          outlines.data, outlines.length, NULL, NULL, NULL, NULL,
-                                          NULL, 0, limits, &v, NULL) == LITRYN_OK);
+                                          outlines.data, outlines.length, NULL, NULL, NULL, NULL, 0,
+                                          limits, &v, NULL) == LITRYN_OK);
     litryn_vector_destroy(&outlines);
     litryn_inspection_view d;
     litryn_inspection_work work;
@@ -738,7 +738,7 @@ static bool seams(unsigned variant, bool shared)
     litryn_native_inspection *inspection = NULL;
     CHECK(litryn_inspection_capture_bands(
               test_allocator_make(&a), (litryn_allocator){0}, frame, bounds.data, bounds.length,
-              NULL, NULL, NULL, NULL, NULL, 0,
+              NULL, NULL, NULL, NULL, 0,
               (litryn_inspection_limits){10000, 16000000, 100, 100000, 100, 1000, false, false, 0},
               &inspection, NULL) == LITRYN_OK);
     litryn_vector_destroy(&bounds);
@@ -1580,7 +1580,7 @@ static bool empty_paint(void)
         litryn_native_inspection *inspection = NULL;
         CHECK(litryn_inspection_capture_bands(
                   test_allocator_make(&a), (litryn_allocator){0}, frame, bounds.data, bounds.length,
-                  NULL, NULL, NULL, NULL, NULL, 0,
+                  NULL, NULL, NULL, NULL, 0,
                   (litryn_inspection_limits){1000, 1000000, 100, 10000, 100, 100, false, false, 0},
                   &inspection, NULL) == LITRYN_OK);
         litryn_inspection_view descriptors;
@@ -1630,7 +1630,7 @@ static bool empty_paint(void)
         litryn_native_inspection *inspection = NULL;
         CHECK(litryn_inspection_capture_bands(
                   test_allocator_make(&a), (litryn_allocator){0}, frame, bounds.data, bounds.length,
-                  NULL, NULL, NULL, NULL, NULL, 0,
+                  NULL, NULL, NULL, NULL, 0,
                   (litryn_inspection_limits){1000, 1000000, 100, 10000, 100, 100, false, false, 0},
                   &inspection, NULL) == LITRYN_OK);
         litryn_vector_destroy(&bounds);

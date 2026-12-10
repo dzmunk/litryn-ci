@@ -425,7 +425,7 @@ The editor's Problems list and page marks offer the same names as quick fixes
 
 **Runtime switches** are evidence controls, never document inputs: `LITRYN_NATIVE_PLAN_REUSE`,
 `LITRYN_PUBLICATION_REUSE`, `LITRYN_SNAPSHOT_SEGMENTS`, `LITRYN_PUBLICATION_SEGMENTS`,
-`LITRYN_PUBLICATION_UPDATE`, `LITRYN_RETAINED_BYTES`, `LITRYN_OPTIMIZER_PROFILE`, `LITRYN_SERIALIZATION_PROFILE`
+`LITRYN_PUBLICATION_UPDATE`, `LITRYN_OPTIMIZER_PROFILE`, `LITRYN_SERIALIZATION_PROFILE`
 (the cache-off and cold controls), `LITRYN_ALLOW_DESKTOP_IME` (consent), `LITRYN_MEMORY`
 (the worker's memory quota, as `litryn compile --memory`).
 

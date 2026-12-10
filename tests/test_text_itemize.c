@@ -1088,83 +1088,11 @@ static bool document_defaults(void)
     return true;
 }
 
-/* A chunk's records packed when every number fits 32 bits, wide otherwise, read the same way:
- * the edges of each range and one past them. */
-static bool packed_records(void)
-{
-    const litryn_text_mapping_record m = {.supplier = UINT32_MAX,
-                                          .generated_start = 7,
-                                          .generated_length = UINT32_MAX,
-                                          .fragment_index = 9,
-                                          .source_entry = UINT32_MAX,
-                                          .origin_occurrence = 3,
-                                          .origin_role = LITRYN_AUTHORED_ORIGIN_INSERTION_POINT,
-                                          .origin_start = SIZE_MAX - (size_t)INT32_MAX,
-                                          .origin_length = 5,
-                                          .logical_start = UINT32_MAX,
-                                          .logical_length = 11,
-                                          .role = LITRYN_TEXT_ITEM_OBJECT};
-    const litryn_text_item_record t = {.kind = LITRYN_TEXT_ITEM_HARD_BREAK,
-                                       .suppression = LITRYN_TEXT_SUPPRESSION_FIXED_SPACE,
-                                       .logical_start = UINT32_MAX,
-                                       .logical_length = 2,
-                                       .first_mapping = 0,
-                                       .mapping_count = UINT32_MAX};
-    litryn_text_mapping_packed pm;
-    litryn_text_item_packed pt;
-    CHECK(litryn_text_mapping_pack(&m, &pm) && litryn_text_item_pack(&t, &pt));
-    const litryn_text_chunk packed = {
-        .item_count = 1, .mapping_count = 1, .packed_items = &pt, .packed_mappings = &pm};
-    const litryn_text_chunk wide = {
-        .item_count = 1, .mapping_count = 1, .wide_items = &t, .wide_mappings = &m};
-    const litryn_text_chunk *both[] = {&packed, &wide};
-    for (size_t k = 0; k < 2; ++k)
-    {
-        const litryn_text_mapping_record a = litryn_text_chunk_mapping(both[k], 0);
-        const litryn_text_item_record b = litryn_text_chunk_item(both[k], 0);
-        CHECK(a.supplier == m.supplier && a.generated_start == m.generated_start &&
-              a.generated_length == m.generated_length && a.fragment_index == m.fragment_index &&
-              a.source_entry == m.source_entry && a.origin_occurrence == m.origin_occurrence &&
-              a.origin_role == m.origin_role && a.origin_start == m.origin_start &&
-              a.origin_length == m.origin_length && a.logical_start == m.logical_start &&
-              a.logical_length == m.logical_length && a.role == m.role);
-        CHECK(litryn_text_chunk_supplier(both[k], 0) == m.supplier);
-        CHECK(b.kind == t.kind && b.suppression == t.suppression &&
-              b.logical_start == t.logical_start && b.logical_length == t.logical_length &&
-              b.first_mapping == t.first_mapping && b.mapping_count == t.mapping_count);
-    }
-    /* An origin start the most below its base and the most above it; with a wider size_t, one
-     * past each too, which does not fit. */
-#if SIZE_MAX > UINT32_MAX
-    const size_t starts[] = {SIZE_MAX - (size_t)INT32_MAX, (size_t)INT32_MAX,
-                             SIZE_MAX - (size_t)INT32_MAX - 1, (size_t)INT32_MAX + 1};
-#else
-    const size_t starts[] = {SIZE_MAX - (size_t)INT32_MAX, (size_t)INT32_MAX};
-#endif
-    for (size_t k = 0; k < sizeof(starts) / sizeof(*starts); ++k)
-    {
-        litryn_text_mapping_record x = m;
-        x.origin_start = starts[k];
-        const bool fits = litryn_text_mapping_pack(&x, &pm);
-        CHECK(fits == (k < 2));
-        const litryn_text_chunk one = {.mapping_count = 1, .packed_mappings = &pm};
-        CHECK(!fits || litryn_text_chunk_mapping(&one, 0).origin_start == starts[k]);
-    }
-#if SIZE_MAX > UINT32_MAX
-    litryn_text_mapping_record x = m;
-    x.logical_length = (size_t)UINT32_MAX + 1;
-    litryn_text_item_record y = t;
-    y.first_mapping = (size_t)UINT32_MAX + 1;
-    CHECK(!litryn_text_mapping_pack(&x, &pm) && !litryn_text_item_pack(&y, &pt));
-#endif
-    return true;
-}
-
 int main(void)
 {
     if (!presentation_flow() || !block_style_paragraphs() || !cases() || !exact_maps() ||
         !invalid_utf8() || !suppliers() || !lifetime_failures() || !work() ||
-        !full_body_failures() || !depth_and_partial() || !document_defaults() || !packed_records())
+        !full_body_failures() || !depth_and_partial() || !document_defaults())
     {
         return 1;
     }

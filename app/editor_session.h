@@ -464,9 +464,5 @@ litryn_result litryn_editor_session_prepare_story(litryn_editor_session *, litry
 litryn_result litryn_editor_session_snapshot(const litryn_editor_session *, litryn_live_snapshot *);
 /* See litryn_live_release_paint. */
 void litryn_editor_session_release_paint(litryn_editor_session *);
-/* See litryn_live_restore_units. */
-litryn_result litryn_editor_session_restore_units(litryn_editor_session *);
-/* See litryn_live_piece_bytes. */
-litryn_result litryn_editor_session_piece_bytes(litryn_editor_session *, size_t piece);
 
 #endif

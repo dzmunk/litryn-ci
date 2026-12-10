@@ -1372,18 +1372,7 @@ typedef struct sections_view
     size_t buffer_length, length;
     const litryn_live_piece *pieces;
     size_t piece_count;
-    /* Gives a piece without bytes its bytes as a writer reaches it (litryn_live_piece_bytes),
-     * letting go those it gave before; NULL: every piece holds its bytes. */
-    litryn_editor_session *fill;
 } sections_view;
-
-/* Whether piece k holds its bytes, given them when it has none. */
-static bool piece_ready(const sections_view *v, size_t k)
-{
-    return v->pieces[k].bytes || !v->pieces[k].length ||
-           (v->fill && litryn_editor_session_piece_bytes(v->fill, k) == LITRYN_OK &&
-            v->pieces[k].bytes);
-}
 
 /* Where the last sections_at stopped: its piece, and the bytes of the pieces before it. A caller
  * reading in increasing order passes the pieces once; an earlier offset starts again. */
@@ -1392,13 +1381,11 @@ typedef struct sections_cursor
     size_t piece, before;
 } sections_cursor;
 
-/* Whether [at, at + n) lies in one piece not written encoded or in the buffer between two, and
- * where its bytes are: NULL in a piece whose retained bytes are released
- * (litryn_live_restore_units). */
-static bool sections_find(const sections_view *v, sections_cursor *c, size_t at, size_t n,
-                          const unsigned char **bytes)
+/* The bytes of [at, at + n), which lie in one piece or in the buffer between two; NULL when they
+ * do not, or lie in a piece written encoded. */
+static const unsigned char *sections_at(const sections_view *v, sections_cursor *c, size_t at,
+                                        size_t n)
 {
-    *bytes = NULL;
     if (c->piece && at < v->pieces[c->piece - 1].at + v->pieces[c->piece - 1].length)
     {
         *c = (sections_cursor){0};
@@ -1408,38 +1395,20 @@ static bool sections_find(const sections_view *v, sections_cursor *c, size_t at,
         const litryn_live_piece *p = &v->pieces[c->piece];
         if (at >= p->at && at < p->at + p->length)
         {
-            if (p->base64 || n > p->length - (at - p->at))
-            {
-                return false;
-            }
-            *bytes = p->bytes ? p->bytes + (at - p->at) : NULL;
-            return true;
+            return !p->base64 && n <= p->length - (at - p->at) ? p->bytes + (at - p->at) : NULL;
         }
         if (p->at >= at)
         {
             if (n > p->at - at)
             {
-                return false;
+                return NULL;
             }
             break;
         }
         c->before += p->length;
     }
     const size_t offset = at - c->before;
-    if (offset > v->buffer_length || n > v->buffer_length - offset)
-    {
-        return false;
-    }
-    *bytes = v->buffer + offset;
-    return true;
-}
-
-/* The bytes of [at, at + n) (sections_find); NULL when they are not there or are released. */
-static const unsigned char *sections_at(const sections_view *v, sections_cursor *c, size_t at,
-                                        size_t n)
-{
-    const unsigned char *bytes;
-    return sections_find(v, c, at, n, &bytes) ? bytes : NULL;
+    return offset <= v->buffer_length && n <= v->buffer_length - offset ? v->buffer + offset : NULL;
 }
 
 /* A piece's bytes as they are written out: its own, or the base64 of them (4 characters a 3
@@ -1522,7 +1491,7 @@ static bool sections_stream(const sections_view *v, litryn_editor_write_fn write
         logical = end;
         if (k < v->piece_count)
         {
-            if (!piece_ready(v, k) || !piece_write(&v->pieces[k], write, user, NULL))
+            if (!piece_write(&v->pieces[k], write, user, NULL))
             {
                 return false;
             }
@@ -1689,12 +1658,10 @@ static bool section_wire(litryn_editor_section_transport *t, const sections_view
                 continue;
             }
             const size_t old = entries + o - 1;
-            /* A reference needs no bytes but verify's. */
-            const unsigned char *unit = NULL;
-            const bool there = sections_find(v, &cursor, offset[i], lengths[i], &unit);
-            if (!there || (t->verify && (!unit || !t->last || offset[old] > t->last_length ||
-                                         lengths[i] > t->last_length - offset[old] ||
-                                         memcmp(unit, t->last + offset[old], lengths[i]))))
+            const unsigned char *unit = sections_at(v, &cursor, offset[i], lengths[i]);
+            if (!unit || (t->verify && (!t->last || offset[old] > t->last_length ||
+                                        lengths[i] > t->last_length - offset[old] ||
+                                        memcmp(unit, t->last + offset[old], lengths[i]))))
             {
                 ++t->verify_failures;
                 failed = true;
@@ -1738,8 +1705,7 @@ static bool section_wire(litryn_editor_section_transport *t, const sections_view
             const size_t size = (size_t)be64(directory + i * 16 + 8);
             if (!matches[i])
             {
-                const unsigned char *unit; /* Bytes a piece is given as it is written. */
-                if (!sections_find(v, &cursor, at, size, &unit))
+                if (!sections_at(v, &cursor, at, size))
                 {
                     failed = true;
                     break;
@@ -1809,27 +1775,10 @@ static bool wire_write(const litryn_editor_section_transport *t, const sections_
         const size_t size = (size_t)be64(directory + i * 16 + 8);
         if (!t->matches[i] && size)
         {
-            const unsigned char *unit = NULL;
-            if (!sections_find(v, &cursor, at, size, &unit))
-            {
-                return false;
-            }
-            /* A piece given its bytes here: the run so far is written first, since giving them
-             * may let go the bytes it lies in. */
+            const unsigned char *unit = sections_at(v, &cursor, at, size);
             if (!unit)
             {
-                if (run_length && !write(user, run, run_length))
-                {
-                    return false;
-                }
-                run = NULL;
-                run_length = 0;
-                const size_t k = cursor.piece;
-                if (k >= v->piece_count || !piece_ready(v, k) ||
-                    !sections_find(v, &cursor, at, size, &unit) || !unit)
-                {
-                    return false;
-                }
+                return false;
             }
             if (run && unit == run + run_length)
             {
@@ -2060,12 +2009,10 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
                                     .length = snapshot.piece_count ? snapshot.sections_length
                                                                    : snapshot.html_length,
                                     .pieces = snapshot.pieces,
-                                    .piece_count = snapshot.piece_count,
-                                    .fill = s};
+                                    .piece_count = snapshot.piece_count};
     const litryn_u64 sections_generation = snapshot.sections_generation;
     /* Sections go out as the wire's literal units, or whole from the buffer and the retained
-     * units it refers to: neither is copied into one buffer first. A packet unit without its bytes
-     * is made as the writer reaches it, a window of pages at a time (piece_ready). */
+     * units it refers to: neither is copied into one buffer first. */
     bool wired = false;
     bool pieced = false;
     if (transport && complete.length && section_wire(transport, &complete, &snapshot))

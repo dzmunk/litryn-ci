@@ -2379,16 +2379,6 @@ litryn_result litryn_editor_session_snapshot(const litryn_editor_session *s,
     return s ? litryn_live_snapshot_get(s->live, false, out) : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
-litryn_result litryn_editor_session_restore_units(litryn_editor_session *s)
-{
-    return s ? litryn_live_restore_units(s->live) : LITRYN_ERROR_INVALID_ARGUMENT;
-}
-
-litryn_result litryn_editor_session_piece_bytes(litryn_editor_session *s, size_t piece)
-{
-    return s ? litryn_live_piece_bytes(s->live, piece) : LITRYN_ERROR_INVALID_ARGUMENT;
-}
-
 void litryn_editor_session_release_paint(litryn_editor_session *s)
 {
     if (s)

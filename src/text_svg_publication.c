@@ -546,7 +546,7 @@ static litryn_result render_view(litryn_allocator a, const litryn_text_display_v
         litryn_vector_destroy(&w.bytes);
         return s;
     }
-    w.work.bytes = w.taken + w.bytes.length;
+    w.work.bytes = w.bytes.length;
     w.work.provider_work = limits.provider_work - w.draw_budget;
     *work = w.work;
     *out = w.bytes;

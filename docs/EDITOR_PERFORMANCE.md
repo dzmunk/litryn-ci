@@ -61,19 +61,6 @@ Capacity improves through algorithms, locality and storage. Weakening a fixture,
 changing fonts or geometry, disabling advanced typography or selecting the line composer is not
 evidence of an optimization.
 
-One editor session holds at most about 500 KB a page idle, so 400 pages stay near 200 MB and a
-1,000-page book near 500 MB. An edit's peak above idle is bounded independently of the document's
-length, under 100 MB, and so are Open's and the completion's: they build pages a window at a time,
-so their high-water is bounded by the window, not by the document. Both routes meet it: on the
-browser-owned Wasm worker, whose heap only grows and is at most 4 GiB, a 1,000-page book opens and
-edits. The bound keeps every paragraph's shaping and itemization resident. Re-shaping unedited
-paragraphs on demand would save about 80 MB at 400 pages, but a style or width change would then
-shape the whole affected story again (about 300 ms at 400 pages, against about 100 ms to compose
-it again), and that is the worse product. A derived fact is held once and shared by reference between
-display, capture, inspection and sections; one cheap to recompute is recomputed when asked for,
-and a transient one is sized to the work at hand, not to the document. [Session
-memory](#session-memory) records the owners and the current measurement.
-
 ### Responsiveness
 
 The [endpoint definitions](#visual-first-endpoint-definitions) and the
@@ -287,12 +274,6 @@ optimization leaves every bundled example's PDF byte-identical:
   placement and line-adding edits, on stories, keeps, generated pages, images and headings; under
   `verify` the worker serializes cold within each publication, composes again cold any story whose
   pages were taken from its last display, and refuses any difference.
-- `LITRYN_RETAINED_BYTES=keep` keeps the retained packet units' bytes between outputs instead of
-  letting them go and making them again from the publication's records when an output writes them
-  literally ([PUBLISHING](PUBLISHING.md#proportionate-updates)); under
-  `LITRYN_PUBLICATION_REUSE=verify` each release first makes them again and refuses the next render
-  on any difference. `tests/editor_retained_bytes.mjs` and the session case
-  `released_units_restored` compare the three.
 - `LITRYN_NATIVE_PLAN_REUSE=off` is the cold composition route: `tests/editor_flow_plan_reuse.mjs`
   requires equal packet, SVG, layout facts and search admission with it.
 - Sizing builds one capacity graph a pass (`litryn_native_flow_report.graphs`, checked against
@@ -596,31 +577,6 @@ RSS from the same memory census:
 The report's preview misses its 250 ms target on both native lanes. The Wasm route has no fixed
 heap cap (its 32-bit 4 GiB heap is the platform width); the report on that route has not been
 timed without one. Larger documents are in STATUS "Large documents".
-
-## Session memory
-
-`tests/editor_session_memory.mjs` opens numbered prose in one session on either route, shows it,
-types a burst at its middle paragraph (a paragraph broken, then five letters) and completes the
-publication, printing after each step the native worker's resident set and high-water mark, or
-the Wasm module's heap, which only grows, so its size is its high-water mark. A counting
-allocator by call site splits the session's live bytes by owner. Their last run (9 December
-2026, the second machine; Wasm high-water marks after the completion):
-
-| Pages | Allocator idle | Key's peak above idle | Live after a key, above idle | Completion's peak above the key | Wasm heap high-water | Native high-water RSS |
-| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| 102 | 441 MB (4.3 MB a page) | 43 MB | 28 MB | 162 MB | 512 MB | 493 MB |
-| 406 | 1,775 MB (4.4 MB a page) | 172 MB | 94 MB | 647 MB | 1,886 MB | 1,896 MB |
-
-Both routes miss the 500 KB a page and the length-independent edit peak
-[required](#capacity). Idle at 406 pages, by owner: retained section units 394 MB, edit capture
-303 MB (movement, points and chunks), the optimizer's build state 212 MB, display page chunks
-237 MB, inspection regions 178 MB, shape chunks 132 MB, margin protrusion 69 MB, flow boundary
-chunks 54 MB and the evaluated publication's html 52 MB. A key's peak at 406 pages is the
-evaluated html rebuilt (38 MB), line geometry (17 MB), the optimizer's restored state (15 MB),
-analysis (15 MB), shaping (13 MB), page semantics (13 MB) and evaluation (12 MB), each
-proportional to the document; the completion's peak holds every page's intermediate state at
-once. A key's glyph geometry and outline bounds hold only the lines it builds and the lines its
-capture reads (4 MB).
 
 ## Direct calls
 

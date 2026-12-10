@@ -61,19 +61,6 @@ static litryn_result optical_policy(void *user, const litryn_margin_protrusion_p
     return LITRYN_OK;
 }
 
-/* Opportunity i of v, read again from its composition. */
-static litryn_margin_protrusion_opportunity opportunity_of(const litryn_margin_protrusion_view *v,
-                                                           size_t i)
-{
-    litryn_margin_protrusion_opportunity o;
-    if (litryn_margin_protrusion_opportunity_at(v, i, &o) != LITRYN_OK)
-    {
-        fprintf(stderr, "opportunity %zu unreadable\n", i);
-        abort();
-    }
-    return o;
-}
-
 static uint64_t protrusion_fingerprint(const litryn_margin_protrusion_view *v,
                                        const litryn_margin_protrusion_work *w)
 {
@@ -101,8 +88,7 @@ static uint64_t protrusion_fingerprint(const litryn_margin_protrusion_view *v,
     }
     for (size_t i = 0; i < v->opportunity_count; ++i)
     {
-        const litryn_margin_protrusion_opportunity read = opportunity_of(v, i);
-        const litryn_margin_protrusion_opportunity *o = &read;
+        const litryn_margin_protrusion_opportunity *o = &v->opportunities[i];
         const litryn_margin_protrusion_geometry *g = &o->geometry;
         PH(o->line);
         PH(o->cluster);
@@ -187,7 +173,7 @@ static bool verify(const litryn_line_compose_view *c, const litryn_justification
                 suppressed |= a->kind == LITRYN_SPACING_LINE_END_SUPPRESSION && ci >= a->cluster &&
                               ci - a->cluster < a->cluster_count;
             }
-            if (!suppressed && litryn_line_compose_cluster_at(c, ci).display_length)
+            if (!suppressed && c->clusters[ci].display_length)
             {
                 if (left == SIZE_MAX)
                     left = ci;
@@ -203,10 +189,8 @@ static bool verify(const litryn_line_compose_view *c, const litryn_justification
     }
     for (size_t i = 0; i < v->opportunity_count; ++i)
     {
-        const litryn_margin_protrusion_opportunity read = opportunity_of(v, i);
-        const litryn_margin_protrusion_opportunity *o = &read;
-        const litryn_line_compose_cluster cl_value = litryn_line_compose_cluster_at(c, o->cluster),
-                                          *cl = &cl_value;
+        const litryn_margin_protrusion_opportunity *o = &v->opportunities[i];
+        const litryn_line_compose_cluster *cl = &c->clusters[o->cluster];
         const litryn_line_compose_run *r = &c->runs[cl->run];
         CHECK(o->geometry.shaping_direction == r->shaping_direction &&
               o->geometry.final_direction == r->direction);
@@ -218,7 +202,7 @@ static bool verify(const litryn_line_compose_view *c, const litryn_justification
               (i % 2 ? LITRYN_MARGIN_PROTRUSION_RIGHT : LITRYN_MARGIN_PROTRUSION_LEFT));
         int64_t sum = 0;
         for (size_t g = 0; g < cl->glyph_count; ++g)
-            sum += litryn_line_compose_glyph_at(c, cl->first_glyph + g).x_advance;
+            sum += c->glyphs[cl->first_glyph + g].x_advance;
         CHECK(o->geometry.design_advance == sum);
         litryn_u64 n = 1;
         litryn_u64 d = 1;
@@ -509,18 +493,17 @@ static bool edge_witnesses(void)
         if (i == 4)
         {
             CHECK(l->left_cluster == 2 && l->right_cluster == 1);
-            const litryn_margin_protrusion_opportunity first = opportunity_of(&d.pv, 0);
-            const litryn_margin_protrusion_geometry *g = &first.geometry;
-            CHECK(cv.display_utf8[first.display_start] == ' ');
+            const litryn_margin_protrusion_geometry *g = &d.pv.opportunities[0].geometry;
+            CHECK(cv.display_utf8[d.pv.opportunities[0].display_start] == ' ');
             CHECK(g->shaping_direction != g->final_direction && g->natural_advance == 2);
             CHECK(g->scale_numerator == 9 && g->scale_denominator == 8 && g->expanded_advance == 2);
         }
         if (i == 5)
         {
             CHECK(l->right_cluster == 4 && d.p.work.suppressed_clusters_skipped == 1);
-            CHECK(opportunity_of(&d.pv, 0).geometry.scale_numerator == 47 &&
-                  opportunity_of(&d.pv, 0).geometry.scale_denominator == 50);
-            CHECK(opportunity_of(&d.pv, 0).geometry.expanded_advance == 9);
+            CHECK(d.pv.opportunities[0].geometry.scale_numerator == 47 &&
+                  d.pv.opportunities[0].geometry.scale_denominator == 50);
+            CHECK(d.pv.opportunities[0].geometry.expanded_advance == 9);
             p.invalid = 5;
             litryn_margin_protrusion_report bad;
             litryn_margin_protrusion_request q = {
@@ -535,17 +518,17 @@ static bool edge_witnesses(void)
                   cv.lines[1].display_length == 3);
             CHECK(d.pv.lines[1].has_left && d.pv.lines[1].has_right &&
                   d.pv.lines[1].opportunity_count == 2);
-            CHECK(opportunity_of(&d.pv, 2).geometry.origin_mask == LITRYN_FONT_EXPANSION_INSERTION);
-            CHECK(opportunity_of(&d.pv, 2).display_length == 3 &&
-                  !memcmp(cv.display_utf8 + opportunity_of(&d.pv, 2).display_start, "‐", 3));
+            CHECK(d.pv.opportunities[2].geometry.origin_mask == LITRYN_FONT_EXPANSION_INSERTION);
+            CHECK(d.pv.opportunities[2].display_length == 3 &&
+                  !memcmp(cv.display_utf8 + d.pv.opportunities[2].display_start, "‐", 3));
         }
         if (i == 7 || i == 8)
         {
             litryn_u32 bit =
                 i == 7 ? LITRYN_FONT_EXPANSION_INSERTION : LITRYN_FONT_EXPANSION_REPLACEMENT;
             size_t oi = i == 7 ? 2 : 1;
-            CHECK(opportunity_of(&d.pv, oi).geometry.origin_mask & bit);
-            CHECK(opportunity_of(&d.pv, oi).enabled);
+            CHECK(d.pv.opportunities[oi].geometry.origin_mask & bit);
+            CHECK(d.pv.opportunities[oi].enabled);
         }
         if (i == 9)
         {
@@ -761,8 +744,7 @@ static bool mixed_origin(void)
     bool mixed = false;
     for (size_t i = 0; i < d.pv.opportunity_count; ++i)
     {
-        const litryn_margin_protrusion_opportunity read = opportunity_of(&d.pv, i);
-        const litryn_margin_protrusion_opportunity *o = &read;
+        const litryn_margin_protrusion_opportunity *o = &d.pv.opportunities[i];
         if (o->geometry.origin_mask ==
             (LITRYN_FONT_EXPANSION_ORIGINAL | LITRYN_FONT_EXPANSION_INSERTION))
         {
