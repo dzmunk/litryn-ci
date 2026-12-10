@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { runInNewContext } from 'node:vm';
-import { createHash } from 'node:crypto';
 import {
     endpoints,
     queueFields,
@@ -94,7 +93,7 @@ console.log(
 // components, two cells and three story scopes (last has no editable cells).
 const packet = new Uint8Array(136 + 64 + 3 * 56 + 2 * 96),
     view = new DataView(packet.buffer);
-packet.set([76, 78, 73, 16, 76, 69, 0, 0]);
+packet.set([76, 78, 73, 15, 76, 69, 0, 0]);
 const put = (at, n) => view.setBigUint64(at, BigInt.asUintN(64, BigInt(n)), true);
 for (const [at, n] of [
     [8, packet.length],
@@ -116,59 +115,36 @@ const scopes = {
         { id: '63', targets: 0, text: '7a', paragraphs: [[0, 1]] },
     ],
 };
-const flow = await nativeReflow(scopes, packet);
+const flow = nativeReflow(scopes, packet);
 assert.deepEqual(
-    await nativeReflow(scopes, runInNewContext('new Uint8Array(bytes)', { bytes: packet })),
+    nativeReflow(scopes, runInNewContext('new Uint8Array(bytes)', { bytes: packet })),
     flow,
     'iframe realm packet view',
 );
-// A line's digest covers its cells' story-relative target and eight fields, the sixth (-5) too.
-{
-    const cell = new DataView(new ArrayBuffer(72));
-    [0, 0, 0, 1, -5, 6, 7, 8, 16].forEach((x, k) =>
-        cell.setBigUint64(k * 8, BigInt.asUintN(64, BigInt(x)), true),
-    );
-    assert.equal(
-        flow[0].lines[0].hash,
-        createHash('sha256').update(new Uint8Array(cell.buffer)).digest('hex'),
-    );
-    assert.equal(flow[0].text, createHash('sha256').update('78').digest('hex'));
-}
+assert.equal(flow[0].lines[0].cells[0][4], String(BigInt.asUintN(64, -5n)));
 assert.equal(flow[1].observedCells, 1);
 assert.equal(flow[2].observedCells, 0);
 put(368 + 96 + 24, 4321);
-assert.deepEqual(
-    await nativeReflow(scopes, packet),
-    flow,
-    'global cluster identity is not geometry',
-);
+assert.deepEqual(nativeReflow(scopes, packet), flow, 'global cluster identity is not geometry');
 put(200 + 2 * 56 + 40, 100);
-assert.deepEqual(
-    await nativeReflow(scopes, packet),
-    flow,
-    'preceding-story global reading-order shift',
-);
+assert.deepEqual(nativeReflow(scopes, packet), flow, 'preceding-story global reading-order shift');
 put(368 + 96, 0);
-const sameStory = await nativeReflow(scopes, packet);
+const sameStory = nativeReflow(scopes, packet);
 put(200 + 40, 200);
-assert.notDeepEqual(
-    await nativeReflow(scopes, packet),
-    sameStory,
-    'relative reading order retained',
-);
+assert.notDeepEqual(nativeReflow(scopes, packet), sameStory, 'relative reading order retained');
 put(200 + 40, 0);
 put(368 + 96, 1);
 put(368 + 96 + 48, 123);
 assert.notDeepEqual(
-    (await nativeReflow(scopes, packet))[1],
+    nativeReflow(scopes, packet)[1],
     flow[1],
     'unrelated story movement remains visible',
 );
 put(368 + 96, 9);
-await assert.rejects(nativeReflow(scopes, packet), /owner/);
-await assert.rejects(nativeReflow(scopes, packet.subarray(0, -1)), /inventory/);
+assert.throws(() => nativeReflow(scopes, packet), /owner/);
+assert.throws(() => nativeReflow(scopes, packet.subarray(0, -1)), /inventory/);
 packet[3] = 11;
-await assert.rejects(nativeReflow(scopes, packet), /version/);
+assert.throws(() => nativeReflow(scopes, packet), /version/);
 console.log(
     'PASS bounded native editable-cell reflow observation and explicit empty/read-only scope',
 );

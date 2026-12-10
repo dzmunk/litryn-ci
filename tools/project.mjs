@@ -69,10 +69,7 @@ export async function readProjectDirectory(name) {
                 // Git metadata belongs to the caller's workspace, never the package.
                 if (!prefix && entry.name === '.git') continue;
                 const relative = prefix + entry.name;
-                if (
-                    !prefix &&
-                    ['fonts', 'licenses', 'libraries', 'assets', 'catalogue'].includes(entry.name)
-                ) {
+                if (!prefix && ['fonts', 'licenses', 'libraries', 'assets'].includes(entry.name)) {
                     const child = await directory(proc(handle) + '/' + entry.name);
                     handles.push(child);
                     await scan(child, entry.name + '/');
@@ -138,10 +135,10 @@ async function writeBoundedFile(name, bytes, limit) {
 export async function writeProjectFile(name, bytes) {
     return writeBoundedFile(name, bytes, PROJECT_LIMIT);
 }
-// The same exclusive staging boundary serves complete native proof artifacts, of any size.
+// The same exclusive staging boundary serves complete native proof artifacts.
 // It does not validate layout or turn a file write into source-save authority.
 export async function writeOutputFile(name, bytes) {
-    return writeBoundedFile(name, bytes, Number.MAX_SAFE_INTEGER);
+    return writeBoundedFile(name, bytes, 16777216);
 }
 
 export async function writeProjectDirectory(name, project) {

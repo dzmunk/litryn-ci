@@ -195,6 +195,8 @@ struct litryn_authored_result
 
 typedef struct litryn_authored_builder_measurement
 {
+    size_t publication_records_copied;
+    size_t publication_bytes_copied;
     size_t validation_records_visited;
     size_t validation_relations_visited;
 } litryn_authored_builder_measurement;
@@ -204,31 +206,31 @@ typedef struct litryn_authored_builder
     litryn_allocator allocator;
     litryn_result status;
     litryn_authored_handle root;
-    litryn_authored_table sources;
-    litryn_authored_table origin_groups;
-    litryn_authored_table origin_records;
-    litryn_authored_table origin_refs;
-    litryn_authored_table children;
-    litryn_authored_table entries;
-    litryn_authored_table references;
-    litryn_authored_table issues;
-    litryn_authored_table names;
-    litryn_authored_table name_segments;
-    litryn_authored_table text_fragments;
-    litryn_authored_table string_fragments;
-    litryn_authored_table nodes;
-    litryn_authored_table documents;
-    litryn_authored_table texts;
-    litryn_authored_table strings;
-    litryn_authored_table lua_payloads;
-    litryn_authored_table constructs;
-    litryn_authored_table bindings;
-    litryn_authored_table numbers;
-    litryn_authored_table scalars;
-    litryn_authored_table named;
-    litryn_authored_table expressions;
-    litryn_authored_table missings;
-    litryn_authored_table invalids;
+    litryn_vector sources;
+    litryn_vector origin_groups;
+    litryn_vector origin_records;
+    litryn_vector origin_refs;
+    litryn_vector children;
+    litryn_vector entries;
+    litryn_vector references;
+    litryn_vector issues;
+    litryn_vector names;
+    litryn_vector name_segments;
+    litryn_vector text_fragments;
+    litryn_vector string_fragments;
+    litryn_vector nodes;
+    litryn_vector documents;
+    litryn_vector texts;
+    litryn_vector strings;
+    litryn_vector lua_payloads;
+    litryn_vector constructs;
+    litryn_vector bindings;
+    litryn_vector numbers;
+    litryn_vector scalars;
+    litryn_vector named;
+    litryn_vector expressions;
+    litryn_vector missings;
+    litryn_vector invalids;
     litryn_authored_builder_measurement measurement;
 } litryn_authored_builder;
 

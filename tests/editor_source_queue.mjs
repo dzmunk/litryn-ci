@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { ChangeSet, Text } from '../apps/editor/node_modules/@codemirror/state/dist/index.js';
-import { nativePatch, carrySourceTail } from '../apps/editor/src/core/source_queue.ts';
+import { nativePatch, carrySourceTail } from '../apps/editor/src/source_queue.ts';
 const base = 'Hello world.',
     after = 'XHello world.';
 const patch = nativePatch(base, after, { from: 0, to: 0, inserted: 1, visits: 30 });

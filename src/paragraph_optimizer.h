@@ -13,20 +13,6 @@ typedef enum litryn_paragraph_fitness
     LITRYN_PARAGRAPH_VERY_LOOSE
 } litryn_paragraph_fitness;
 
-/* A line against its paragraph's tolerance (docs/PARAGRAPH_OPTIMIZATION.md "Tolerance passes").
- * A justified soft line needs at most the adjustment its ranges give (word spacing, then glyph
- * scaling and letter spacing) to be WITHIN, at most twice that to be WIDENED; a ragged soft line
- * leaves at most its rag zone empty (`hyphenate-zone`, else a quarter of its measure), or twice
- * it. A line that overflows is BEYOND; a ragged last or forced line, and an empty one, WITHIN.
- * The search's first pass takes WITHIN lines only, its second WIDENED ones too, its third any
- * line; a line past WITHIN is set and reported, never refused. */
-typedef enum litryn_paragraph_tolerance
-{
-    LITRYN_PARAGRAPH_WITHIN_TOLERANCE = 0,
-    LITRYN_PARAGRAPH_WIDENED_TOLERANCE,
-    LITRYN_PARAGRAPH_BEYOND_TOLERANCE
-} litryn_paragraph_tolerance;
-
 typedef struct litryn_paragraph_scoring
 {
     litryn_u32 line_penalty, authored_discretionary_penalty, automatic_hyphenation_penalty;
@@ -34,31 +20,34 @@ typedef struct litryn_paragraph_scoring
         final_discretionary_demerits;
     litryn_u64 font_expansion_badness_demerits; /* Multiplier; zero imposes no aesthetic cost. */
     litryn_u64 tracking_badness_demerits;       /* Independent third-stage multiplier. */
-    /* `hyphenate-limit` (LANGUAGE §6): the most consecutive lines that may end in a hyphen
-     * before an automatic hyphenation break is barred; zero for any number. A line ending at an
-     * authored discretionary break counts in the run and is never barred. */
-    litryn_u32 hyphenate_limit;
-    /* `hyphenate-zone` (LANGUAGE §6): an automatic hyphenation break ends a line only where
-     * the same line ended at the break before its word would leave more than this much of its
-     * measure empty; zero for anywhere. */
-    litryn_layout_unit hyphenate_zone;
-    /* `balance-lines` (LANGUAGE §6), for a ragged paragraph: each line costs
-     * LITRYN_PARAGRAPH_BALANCE_DEMERITS more, so the fewest lines win, and its last and forced
-     * lines' shortfall is scored as a soft line's, so among those lines the most even win; a line
-     * ending at an automatic hyphen costs LITRYN_PARAGRAPH_BALANCE_HYPHEN_DEMERITS more, so it
-     * breaks a word only to save a line. */
-    bool balance;
-    /* `hyphenate-across` (LANGUAGE §6) in a flow: 0 none; 1 no automatic hyphen ends a line whose
-     * next line stands in a later region; 2 none where that region starts a page that is not a
-     * right page (a page turn). The paragraph is composed again without such a hyphen
-     * (PARAGRAPH_OPTIMIZATION "Ragged lines"). */
-    unsigned char across;
 } litryn_paragraph_scoring;
 
-/* Per line of a balanced paragraph: more than any line's demerits within its tolerance passes. */
-#define LITRYN_PARAGRAPH_BALANCE_DEMERITS UINT64_C(4294967296)
-/* Per automatic hyphen of a balanced paragraph: more than any evenness gains, less than a line. */
-#define LITRYN_PARAGRAPH_BALANCE_HYPHEN_DEMERITS UINT64_C(1073741824)
+typedef enum litryn_paragraph_work_kind
+{
+    LITRYN_PARAGRAPH_WORK_CANDIDATES,
+    LITRYN_PARAGRAPH_WORK_STATES,
+    LITRYN_PARAGRAPH_WORK_EDGES,
+    LITRYN_PARAGRAPH_WORK_MATERIALIZATIONS,
+    LITRYN_PARAGRAPH_WORK_COUNT
+} litryn_paragraph_work_kind;
+
+/* Caller-owned cumulative search allowance. Zero refuses the next unit; SIZE_MAX
+ * is a finite allowance. Initialize exhausted to WORK_COUNT (none). Consumption
+ * survives failure; only the ordinary result/report remains atomic. The owner
+ * must not change this object from a callback or share it concurrently. */
+typedef struct litryn_paragraph_work_budget
+{
+    size_t remaining[LITRYN_PARAGRAPH_WORK_COUNT];
+    litryn_paragraph_work_kind exhausted;
+} litryn_paragraph_work_budget;
+
+/* Score-only minimizes demerits without an overflow priority. Fit-first minimizes exact
+ * positive replay overflow before all existing secondary criteria. */
+typedef enum litryn_paragraph_selection
+{
+    LITRYN_PARAGRAPH_SELECTION_SCORE_ONLY = 0,
+    LITRYN_PARAGRAPH_SELECTION_FIT_FIRST
+} litryn_paragraph_selection;
 
 /* Independently owned selected-plan values. Opt-in only for callbacks whose
  * complete deterministic environment is named by reuse_identity. No lower owner,
@@ -95,6 +84,7 @@ typedef struct litryn_paragraph_reuse_shaping
 litryn_allocator litryn_paragraph_reuse_allocator(const litryn_paragraph_reuse *);
 litryn_paragraph_reuse_shaping litryn_paragraph_reuse_take_shaping(litryn_paragraph_reuse *);
 void litryn_paragraph_reuse_keep_shaping(litryn_paragraph_reuse *, litryn_paragraph_reuse_shaping);
+void litryn_paragraph_reuse_shaping_destroy(litryn_paragraph_reuse_shaping);
 
 /* What the stages after composition kept of the store's last layout, for the next to carry lines
  * from (text layout's; opaque here). Taken, it is the caller's; kept, the store's, which destroys
@@ -111,23 +101,15 @@ void litryn_paragraph_reuse_keep_lines(litryn_paragraph_reuse *, litryn_paragrap
  * made for them starts there (litryn_typesetting_request.first_generation), so a generation names
  * one shaping across all of theirs. */
 litryn_u64 litryn_paragraph_reuse_first_generation(const litryn_paragraph_reuse *);
-/* Raised each time the store or its partner gives up or takes a shaping or kept lines, and when
- * they are partnered or parted: while it stays the same, what they held stands as it was. */
-litryn_u64 litryn_paragraph_reuse_stamp(const litryn_paragraph_reuse *);
-/* The store's last generation plus one: the shaping its lines followed; zero when it holds none. */
-litryn_u64 litryn_paragraph_reuse_generation(const litryn_paragraph_reuse *);
 
 typedef struct litryn_paragraph_region
 {
     litryn_layout_unit measure, extent;
 } litryn_paragraph_region;
 
-/* A line's extents about its baseline, its strut's or its content's where that reaches further,
- * and `ascent`, its content's own height above the baseline (its faces' ascent, its objects'
- * heights) without the strut, which a column's first line stands by (first_floors). */
 typedef struct litryn_paragraph_vertical
 {
-    litryn_layout_unit above, below, ascent;
+    litryn_layout_unit above, below;
 } litryn_paragraph_vertical;
 
 typedef litryn_result (*litryn_paragraph_vertical_fn)(void *, const litryn_line_compose_view *,
@@ -178,16 +160,10 @@ typedef struct litryn_paragraph_keep
      * physical lines before/after each finite-region split in a paragraph.
      * A paragraph entirely inside one region is exempt. */
     unsigned char minimum_before, minimum_after;
-    /* Zero: none. Else the paragraph keeps with the next (one keep group), its last line in
-     * the finite region of the next one's first with_next lines (all of them when it has
-     * fewer). Any count: a keep longer than its region breaks as a paragraph does. */
-    unsigned with_next;
-    /* Its lines in one finite region (`keep-together`), unless its keep group opens at the top
-     * of its region, where moving on gains nothing: it then breaks as any paragraph. */
-    bool together;
+    bool with_next;
 } litryn_paragraph_keep;
 
-/* A paragraph's place in a table (LANGUAGE §8), litryn_paragraph_flow.cells: it opens its cell,
+/* A paragraph's place in a table (LANGUAGE_12 §8), litryn_paragraph_flow.cells: it opens its cell,
  * which starts at its row's top; it opens its row (and its first cell), whose top is where the
  * cursor stands, past a full region and at the paragraph's floor; it closes its cell; it closes
  * its row, which ends at its tallest cell's end, or row_heights[i] below its top when that is
@@ -215,7 +191,7 @@ enum
     LITRYN_FLOW_ROW_FOOTER = 2
 };
 
-/* A block a text wrap makes in a region (LANGUAGE §5, litryn_paragraph_flow.wraps), in the
+/* A block a text wrap makes in a region (LANGUAGE_12 §5, litryn_paragraph_flow.wraps), in the
  * region's coordinates: across [top, bottom) it blocks [left, right), anywhere across the region
  * (`wrap-side: both` blocks its middle); `column`: a jump-column block. */
 typedef struct litryn_paragraph_wrap
@@ -246,7 +222,7 @@ typedef struct litryn_paragraph_flow
     /* Spacing never crosses a region's end: the part that does not fit is cut, and the flow
      * goes on at the next region's top. Before-space is dropped at a region's top (nothing used
      * there yet), except a paragraph's whose transition is 3 (a section: an explicit page break),
-     * even one the position already satisfies (LANGUAGE §7). In the virtual overset suffix
+     * even one the position already satisfies (LANGUAGE_12 §7). In the virtual overset suffix
      * spacing accumulates. kept_before, optional with spacing (spacing_count entries, each from 0
      * to its before-space), is the part a region top keeps: a paragraph box's top inset.
      * opens_page: the flow starts a page of its own (a paginate's text), so its first region's
@@ -275,7 +251,7 @@ typedef struct litryn_paragraph_flow
      * that paragraph's own lines. Count must equal the input paragraphs. */
     const litryn_layout_unit *indents;
     size_t indent_count;
-    /* Optional with indents, two per paragraph (LANGUAGE §4): its first line's indent, signed,
+    /* Optional with indents, two per paragraph (LANGUAGE_12 §4): its first line's indent, signed,
      * which narrows (or, negative, widens) that line alone, never past the region's start; and its
      * end indent, which indents[i] already holds. NULL: none. Immutable; enters reuse only
      * through paragraph_identity. */
@@ -306,10 +282,10 @@ typedef struct litryn_paragraph_flow
      * Its explicit group/section break also constrains each new start floor.
      * It recomposes at real widths, never redistributes an existing line plan.
      * Constraints are strict on painted finite regions; exhausted groups stay
-     * wholly in the virtual overset suffix. */
+     * wholly in the virtual overset suffix. All trials charge normal budgets. */
     const litryn_paragraph_keep *keeps;
     size_t keep_count;
-    /* Optional per-paragraph drop caps (LANGUAGE §4), all four or none, count the input
+    /* Optional per-paragraph drop caps (LANGUAGE_12 §4), all four or none, count the input
      * paragraphs. A cap cap_lines[i] lines deep (zero: none) stands at the start of the
      * paragraph's first line, which holds it; its next lines up to that count are narrowed by
      * cap_widths[i] (positive). No line breaks inside the cap, which ends at byte cap_ends[i], nor
@@ -320,7 +296,7 @@ typedef struct litryn_paragraph_flow
     const litryn_layout_unit *cap_widths, *cap_pitches;
     const size_t *cap_ends;
     size_t cap_count;
-    /* Optional per-paragraph first lines (LANGUAGE §4), first_line_count entries, the input
+    /* Optional per-paragraph first lines (LANGUAGE_12 §4), first_line_count entries, the input
      * paragraphs: a paragraph's first line ends at the candidate whose consumed boundary is
      * first_line_ends[i] (SIZE_MAX: none), a break shaping chose and styled
      * (litryn_paragraph_optimizer_first_lines). The edge from the paragraph's start goes there
@@ -328,30 +304,29 @@ typedef struct litryn_paragraph_flow
      * enters reuse through the shaping's paragraph record. */
     const size_t *first_line_ends;
     size_t first_line_count;
-    /* Optional, region_count bytes: the frames whose columns balance (`column-balance`, LANGUAGE
+    /* Optional, region_count bytes: the frames whose columns balance (`column-balance`, LANGUAGE_12
      * §5). Bit 0 marks each column of such a frame, bit 1 its first column. Only the frame holding
      * the text's last line balances, and only with nothing overset: its lines, as selected, are
      * placed again by the rules above with every column of the frame cut to the least extent at
      * which they all stay in it and no line before it moves (litryn_paragraph_optimizer_view
-     * .balance). Its columns must share one measure and extent. Never re-breaks and enters no
-     * reuse key: plans are kept as composed, then balanced. */
+     * .balance). Its columns must share one measure and extent. Never re-breaks, charges no
+     * budget, and enters no reuse key: plans are kept as composed, then balanced. */
     const unsigned char *balance;
-    /* Optional per-paragraph lanes (`split`, LANGUAGE §4), both or none, count the input
-     * paragraphs. split_lanes[i] (zero: none, else 2 or more) lanes of split_measures[i] (positive)
+    /* Optional per-paragraph lanes (`split`, LANGUAGE_12 §4), both or none, count the input
+     * paragraphs. split_lanes[i] (zero: none, else 2 to 16) lanes of split_measures[i] (positive)
      * each stand side by side in one region: the paragraph's lines are measured as in a region of
      * that width in every region (less its indent, its first line less its first indent too), so
      * its breaks do not depend on where it stands. Its lines fill the lanes in order, a
      * lane taking lines while they fit, to the least height that holds them all in the region
      * from the cursor (its band), the cursor going on below the band; lines that do not fit there
      * fill the lanes to the region's end and the rest continue at the next region's top the same
-     * way. A lane is no region split: keeps count a region's lines across its lanes. In a table's
-     * cell (cells) the lanes are its content's and its band is placed where its lines would be.
-     * No split paragraph has a drop cap or is in a quarter-turned cell. Immutable; enters reuse
-     * only through paragraph_identity. */
-    const unsigned *split_lanes;
+     * way. A lane is no region split: keeps count a region's lines across its lanes. No split
+     * paragraph has a drop cap or is in a table (cells). Immutable; enters reuse only through
+     * paragraph_identity. */
+    const unsigned char *split_lanes;
     const litryn_layout_unit *split_measures;
     size_t split_count;
-    /* Optional per-paragraph table cells (LANGUAGE §8), both or none, count the input
+    /* Optional per-paragraph table cells (LANGUAGE_12 §8), both or none, count the input
      * paragraphs: LITRYN_FLOW_* bits, zero outside tables, and on a row's closing paragraph its
      * least height (zero none). A row's lines stand in one region: one that does not fit moves,
      * through its keep chain (a row's paragraphs keep with the next), and the cells of a row stand
@@ -374,9 +349,9 @@ typedef struct litryn_paragraph_flow
     /* Optional with cells, one per input paragraph: the rows its cell spans when more than one
      * (`row-span`, zero: one), from its own row on. Such a cell's end is not its row's: it is the
      * least end of the last row it spans; the rows it spans keep together (keeps). NULL: none. */
-    const unsigned *row_spans;
+    const unsigned char *row_spans;
     /* Optional with cells, one per input paragraph: a quarter-turned cell's paragraph's measure
-     * (`rotation: 90deg | 270deg`, LANGUAGE §8), positive, zero for every other paragraph:
+     * (`rotation: 90deg | 270deg`, LANGUAGE_12 §8), positive, zero for every other paragraph:
      * the cell's own, the widest of its lines set unbroken (text layout learns it,
      * litryn_paragraph_optimizer_unbroken_widths). Its lines are measured at it less the
      * paragraph's indents in every region and end only at mandatory breaks. They stack from the
@@ -387,7 +362,7 @@ typedef struct litryn_paragraph_flow
      * starts at the row's top again; spanning rows, that end is the last row's (row_spans). It
      * has no notes (text layout's refusals). NULL: none. */
     const litryn_layout_unit *cell_measures;
-    /* Optional per-paragraph spans (`span`, LANGUAGE §4), all three or none, count the input
+    /* Optional per-paragraph spans (`span`, LANGUAGE_12 §4), all three or none, count the input
      * paragraphs: span_columns[i] (0 or 1: none) columns of its frame side by side, from its
      * first or, with span_right[i], to its last, measured span_measures[i] (positive) in every
      * frame. With spans the regions are bands made as composition proceeds
@@ -401,11 +376,11 @@ typedef struct litryn_paragraph_flow
      * A paragraph that goes on past its frame goes on in the next frame's band of its class. A
      * band change ends a keep group: keep-with-next does not reach across it. No split paragraph
      * spans. Immutable; enters reuse only through paragraph_identity. */
-    const unsigned *span_columns;
+    const unsigned char *span_columns;
     const bool *span_right;
     const litryn_layout_unit *span_measures;
     size_t span_count;
-    /* Optional baseline grid (\document(baseline-grid:), LANGUAGE §4): grid_increment > 0
+    /* Optional baseline grid (\document(baseline-grid:), LANGUAGE_12 §4): grid_increment > 0
      * and grid_start >= 0, with grid_align, grid_count the input paragraphs. An aligned
      * paragraph's lines each stand where litryn_layout_grid_place puts them, from the region's
      * grid origin (a frame's columns' top; a span band's, its top within its frame), in every
@@ -416,34 +391,22 @@ typedef struct litryn_paragraph_flow
     litryn_layout_unit grid_increment, grid_start, grid_tolerance;
     const bool *grid_align;
     size_t grid_count;
-    /* Optional, with first_count the input paragraphs (`first-baseline`, LANGUAGE §5; LANGUAGE
-     * "Frame alignment"): per region first_kinds (LITRYN_FLOW_FIRST_*; zero, ascent, the line's own
-     * height above its baseline) and first_lengths (LITRYN_FLOW_FIRST_LENGTH's baseline offset,
-     * zero for the others); per input paragraph three first_metrics: its cap height, its x-height
-     * and its leading. A line standing at the top of a region whose grid origin is zero (a frame's
-     * column, or a span band at its frame's top), with an extent above its baseline, of no table,
-     * split paragraph or object at a column's edge and no drop cap's line after its first, has its
-     * baseline that far below the region's top: its top is that offset less its height above the
-     * baseline, which may be negative (its ink then rises above the region's top); on the baseline
-     * grid the baseline then goes down to its grid line. Every placement asks it as it asks the
-     * grid (litryn_optimizer_grid_top). Not with wraps, shaped regions or objects at a column's
-     * edge. Immutable; enters reuse through the regions. */
+    /* Optional, with first_count the input paragraphs (`first-baseline`, LANGUAGE_12 §5; STATUS
+     * "Frame alignment and growth"): per region first_kinds (LITRYN_FLOW_FIRST_*; zero, ascent,
+     * the line's own height above its baseline) and first_lengths (LITRYN_FLOW_FIRST_LENGTH's
+     * baseline offset, zero for the others); per input paragraph three first_metrics: its cap
+     * height, its x-height and its leading. A line standing at the top of a region whose grid
+     * origin is zero (a frame's column, or a span band at its frame's top), with an extent above
+     * its baseline, of no table, split paragraph or object at a column's edge and no drop cap's
+     * line after its first, has its baseline that far below the region's top: its top is that
+     * offset less its height above the baseline, which may be negative (its ink then rises above
+     * the region's top); on the baseline grid the baseline then goes down to its grid line. Every
+     * placement asks it as it asks the grid (litryn_optimizer_grid_top). Not with wraps, shaped
+     * regions or objects at a column's edge. Immutable; enters reuse through the regions. */
     const unsigned char *first_kinds;
     const litryn_layout_unit *first_lengths, *first_metrics;
     size_t first_count;
-    /* Optional, floor_count the input paragraphs (LANGUAGE "Frame alignment"): where first_kinds
-     * is NULL or names ascent, a line standing at a region's top as above, on no path (also
-     * beside wraps, in shaped regions and with objects at a column's edge, whose move keeps it
-     * as it stood), has its baseline the larger of its paragraph's floor, the body text's leading
-     * above the baseline, and its content's own ascent below that top
-     * (litryn_paragraph_vertical.ascent), when that is less than its own height above the baseline:
-     * its own extra leading is dropped there, so it only rises; a negative floor stands its lines
-     * by their own height (an object's, a note's). NULL: every line by its own height, as when each
-     * floor is at least its paragraph's strut above the baseline. Immutable; enters reuse per
-     * paragraph. */
-    const litryn_layout_unit *first_floors;
-    size_t floor_count;
-    /* Optional footnotes (LANGUAGE §8), all or none. note_bodies, count the input paragraphs,
+    /* Optional footnotes (LANGUAGE_12 §8), all or none. note_bodies, count the input paragraphs,
      * is zero for the text's own paragraphs and k + 1 for those of note k's body (its marker
      * included), which are the last paragraphs, notes in order, and are set with no spacing.
      * note_marks (note_count, ascending) is where each note's mark stands in the text, a logical
@@ -458,9 +421,8 @@ typedef struct litryn_paragraph_flow
      * areas stand at the balanced extent's foot. A table row's lines place their notes as
      * one (litryn_optimizer_table_close), a split paragraph's part in a region as one
      * (litryn_optimizer_place_lanes); a span band holds no area, its notes carried to the next
-     * region. A body's drop cap keeps its lines in one area, and a body's split paragraph its
-     * lanes, filled to their least band; a body has no break, table or span. Immutable; enters
-     * reuse through the cursors plans start from. */
+     * region. A body has no drop cap, break, table, lanes or span. Immutable; enters reuse through
+     * the cursors plans start from. */
     const unsigned *note_bodies;
     size_t note_body_count;
     const size_t *note_marks;
@@ -468,7 +430,7 @@ typedef struct litryn_paragraph_flow
     litryn_layout_unit note_gap;
     litryn_layout_unit note_measure; /* The bodies' measure in every region; zero: the regions'. */
     /* Optional, anchor_count the input paragraphs: LITRYN_FLOW_ANCHOR_TOP or _BOTTOM for a
-     * paragraph of an object at its column's top or bottom (LANGUAGE §5), its caption's too,
+     * paragraph of an object at its column's top or bottom (LANGUAGE_12 §5), its caption's too,
      * zero otherwise. Such a paragraph is composed and placed where it is written, keeping with
      * the line after it, its anchor (the caller's keeps), so the region holding the anchor holds
      * it; then, in each finite region, every maximal run of consecutive lines of one edge, its
@@ -486,7 +448,7 @@ typedef struct litryn_paragraph_flow
      * (LITRYN_PARAGRAPH_OPTIMIZER_ANCHOR_WRAP). Immutable. */
     const unsigned char *anchors;
     size_t anchor_count;
-    /* Optional text wrap (LANGUAGE §5): blocks ascending by region. A line
+    /* Optional text wrap (LANGUAGE_12 §5; STATUS "Text wrap"): blocks ascending by region. A line
      * in a region holding blocks has the interval the blocks meeting its band, from its top
      * through its own height, leave: one interval, since each reaches an edge. It is composed at
      * that interval's width less its indents; an interval narrower than a quarter of the region's
@@ -499,7 +461,7 @@ typedef struct litryn_paragraph_flow
      * spans, the grid, balance, drop caps or first lines (text layout's refusals). Immutable. */
     const litryn_paragraph_wrap *wraps;
     size_t wrap_count;
-    /* Optional shaped frames (LANGUAGE §5): `shaped`, region_count
+    /* Optional shaped frames (LANGUAGE_12 §5; STATUS "Shaped frames"): `shaped`, region_count
      * entries, holds for a region in a shaped frame's column nonzero its outline's identity (its
      * flattened edges and inset in the region's coordinates), which the plan key holds; a line
      * there asks `room` for its interval, which a wrap's blocks narrow further. No interval, or
@@ -509,9 +471,9 @@ typedef struct litryn_paragraph_flow
     const litryn_u64 *shaped;
     litryn_paragraph_room_fn room;
     void *room_user;
-    /* Optional with `shaped`, region_count entries: a path frame's region, which holds the first
-     * line placed in it and no other: that line takes the region whole, so the next goes to the
-     * next region; no spacing is set there. NULL: none. */
+    /* Optional with `shaped`, region_count entries: a path frame's region (STATUS "Text on a
+     * path"), which holds the first line placed in it and no other: that line takes the region
+     * whole, so the next goes to the next region; no spacing is set there. NULL: none. */
     const bool *along;
 } litryn_paragraph_flow;
 
@@ -557,26 +519,10 @@ typedef struct litryn_paragraph_balance
     litryn_layout_unit extent;
 } litryn_paragraph_balance;
 
-/* How a build took its caller's local edit (litryn_paragraph_optimizer_request.local_edit): not
- * asked; taken, every other paragraph restored as the store's last generation placed it; or the
- * first reason it took every paragraph: no generation holding every other paragraph, a flow whose
- * paragraphs place one another (notes, tables, wraps, lanes, spans, anchors, balance, drop caps,
- * first lines, keeps with the next, a changed region), or the edited paragraph's lines or the
- * cursor it leaves placed differently. */
-typedef enum litryn_paragraph_splice
-{
-    LITRYN_PARAGRAPH_SPLICE_NONE = 0,
-    LITRYN_PARAGRAPH_SPLICE_TAKEN,
-    LITRYN_PARAGRAPH_SPLICE_STORE,
-    LITRYN_PARAGRAPH_SPLICE_FLOW,
-    LITRYN_PARAGRAPH_SPLICE_PLACEMENT
-} litryn_paragraph_splice;
-
 typedef struct litryn_paragraph_flow_line
 {
     size_t region; /* region_count is the virtual overset suffix. */
     litryn_layout_unit block_start, above, below;
-    litryn_layout_unit ascent; /* Its content's own (litryn_paragraph_vertical.ascent). */
     size_t lane; /* A split paragraph's lane in its region, from the first (split_lanes); else 0. */
     /* A note line's area (litryn_paragraph_optimizer_view.areas) plus one, block_start then
      * counted from the area's top; zero for every other line and a note line not placed. */
@@ -603,17 +549,19 @@ typedef struct litryn_paragraph_optimizer_request
     /* Complete immutable per-paragraph settings; all four arrays or none.
      * Callbacks still own their certified adjustment data. */
     const litryn_paragraph_scoring *paragraph_scoring;
+    const litryn_paragraph_selection *paragraph_selection;
     const bool *paragraph_start_aligned, *paragraph_fitting;
-    /* Optional beside them (NULL is none): each paragraph's justify_last. */
-    const bool *paragraph_justify_last;
     size_t settings_count;
     litryn_tracking_policy_fn tracking_policy; /* NULL preserves expansion-only behavior. */
     void *tracking_user;
-    /* Each run's desired spacing (LANGUAGE §6) in every line's width; NULL sets none. */
+    /* Each run's desired spacing (LANGUAGE_12 §6) in every line's width; NULL sets none. */
     litryn_desired_fn desired;
     void *desired_user;
+    /* NULL preserves unbudgeted generic behavior. Borrowed only during build. */
+    litryn_paragraph_work_budget *work_budget;
     litryn_optical_fitting_fn fitting;
     void *fitting_user;
+    litryn_paragraph_selection selection;
     /* Explicit caller promise: identical normalized native inputs + these bytes
      * imply identical successful search/callback behavior across calls. Arbitrary
      * mutable callbacks must leave reuse NULL. Equivalence includes relocation of
@@ -624,26 +572,10 @@ typedef struct litryn_paragraph_optimizer_request
     /* Optional immutable fallback for paragraph composition identity. This names
      * callback semantics only; effective numeric search settings are above. */
     const litryn_composition_spec *reuse_composition_defaults;
-    /* Where `reuse_composition_defaults`'s `protrusion-amounts` table is held, which its keys
-     * write whole (litryn_paragraph_input_key). */
-    const litryn_protrusion_tables *reuse_protrusion_tables;
     /* With reuse: a paragraph whose plan inputs are taken from the store because its shaping
      * signature is equal has them keyed afresh too and compared, refusing on a difference. The
      * check that the signature holds every input the key reads. */
     bool reuse_verify;
-    /* With reuse, optional: the stamp of a composition the store held (as the display a capture
-     * reads was made from), which the composition keeps a patch from, composed across the builds
-     * since (litryn_line_compose_request.reach). */
-    litryn_u64 reuse_reach;
-    /* With reuse, optional: the caller proved that only input paragraphs [local_paragraph,
-     * local_paragraph + local_count) changed since the build the store's last generation made,
-     * where that build had [local_paragraph, local_paragraph + local_was) (PUBLISHING "The
-     * paragraph-local edit"): every other paragraph's inputs are that build's, those after them
-     * at their index moved by the difference. The build then restores them from the store without
-     * keying them and composes those paragraphs alone, when the store and the flow allow it
-     * (litryn_paragraph_splice). */
-    bool local_edit;
-    size_t local_paragraph, local_count, local_was;
     /* With reuse, optional: the report of the shaping `linebreak` follows. When it was patched
      * from the shaping the store's last generation followed, the paragraphs it kept take their
      * plans from that generation by place. */
@@ -673,9 +605,6 @@ typedef struct litryn_paragraph_optimizer_request
      * badness denominator; final/forced underfull lines remain unpenalized.
      * Optical logical-start fitting and discretionary hyphens remain active. */
     bool start_aligned;
-    /* `full-justify` (LANGUAGE §6): a nonempty last or forced line of a justified paragraph is
-     * scored and set as a soft line is, its shortfall stretched within the same ranges. */
-    bool justify_last;
 } litryn_paragraph_optimizer_request;
 
 /* ORIGINAL slice-invariant identity. Certification promises successful valid
@@ -717,7 +646,6 @@ typedef struct litryn_tracking_intrinsic_cluster
     litryn_u32 units_per_em;
     int64_t design_advance;
     litryn_layout_unit natural_advance;
-    litryn_u32 left_glyph, right_glyph; /* Its first and last glyphs in visual order. */
 } litryn_tracking_intrinsic_cluster;
 
 typedef struct litryn_tracking_intrinsic_request
@@ -773,9 +701,6 @@ typedef struct litryn_paragraph_interactive_options
     void *tracking_intrinsic_user;
     litryn_fitting_intrinsic_policy_fn fitting_intrinsic;
     void *fitting_intrinsic_user;
-    /* Whether the fitting policy reads its edge clusters' outermost glyphs (a face's own margin
-     * data): otherwise they are not read, and stay UINT32_MAX. */
-    bool fitting_glyphs;
     /* Separate opt-in for actual reconstructed ORIGINAL-space requests. Same
      * state-specific guarantees, but metrics need not equal original shaping.
      * NULL keeps outgoing reconstruction exact; no old callback is broadened. */
@@ -784,25 +709,15 @@ typedef struct litryn_paragraph_interactive_options
     /* Control: visit every pair and compose every unequal-measure line, with neither
      * width retirement nor certified vertical metrics. Selects the same lines. */
     bool complete_traversal;
-    /* Test oracle: at each width-retirement decision, compose the lines the exchange rests on
-     * exactly, and compose each line the search takes from the index or a compact prefix (fast)
-     * exactly too; count (report retirement_oracle_*) where either differs. The search selects
-     * the same lines and its report is restored, but the lines the oracle
-     * composes may prepare boundaries the search would not have. */
-    bool retirement_oracle;
 } litryn_paragraph_interactive_options;
 
 typedef struct litryn_paragraph_optimizer_line
 {
     litryn_line_plan_line selected;
     litryn_paragraph_fitness fitness;
-    litryn_paragraph_tolerance tolerance;
     litryn_u32 badness, break_penalty;
     litryn_u64 line_demerits, cumulative_demerits;
-    /* 65536ths of a demerit beyond the whole ones: a start-aligned soft line's shortfall is
-     * scored unrounded (litryn_paragraph_ragged_demerits); zero on every other line. */
-    litryn_u32 line_demerit_parts, cumulative_demerit_parts;
-    /* Overflow uses ordinary final replay,
+    /* Fit-first only; zero in legacy mode. Overflow uses ordinary final replay,
      * including unadjusted final/forced lines. */
     litryn_u64 overflow, cumulative_overflow;
     litryn_layout_unit final_advance;
@@ -875,18 +790,12 @@ typedef struct litryn_paragraph_interactive_work
     size_t tracking_fast_edges, tracking_exact_fallback_edges;
     size_t selected_tracking_verifications, tracking_certificate_mismatches,
         final_tracking_policy_calls;
-    size_t boundary_index_visits; /* Setup comparisons. */
+    size_t boundary_index_visits; /* Setup comparisons; no search budget reclassification. */
     size_t fitting_index_clusters, fitting_patch_clusters, fitting_queries;
     size_t fitting_glyph_visits; /* Native setup visits; not an app wire field. */
     size_t fitting_certified, fitting_fallbacks, fitting_byte_visits, fitting_verifications;
     size_t patch_space_visits, patch_space_byte_visits;
-    /* An incoming patch's last spaces lending their original certificates (its line keeps text
-     * after it). */
-    size_t incoming_end_spaces;
     size_t prefix_identity_visits, prefix_identity_queries, prefix_identity_reuses;
-    /* Fast lines ending in a prepared LEFT patch suppressed whole (a reconstructed space alone),
-     * and lines after an incoming prefix proved original that ends in a space. */
-    size_t suppressed_patch_lines, spaced_prefix_lines;
     /* Preparation-local reconstruction counters; no private wire shape change. */
     size_t reconstruction_preparations, reconstruction_reuse_queries, reconstruction_verifications;
     size_t reconstruction_resolver_calls, reconstruction_shaper_calls,
@@ -894,18 +803,8 @@ typedef struct litryn_paragraph_interactive_work
     size_t reconstruction_spacing_calls;
     size_t bound_prunes;
     /* Fit-first width retirement: predecessor groups retired, destination/group
-     * pairs those retirements left uninspected, segments restarted in full, and midpoints
-     * whose retirements were withdrawn because no state reached them (a tolerance pass). */
-    size_t width_retired_groups, width_skipped_edges, width_restarts, width_unreached_midpoints;
-    /* States a search took from the paragraph's last search instead of searching again
-     * (PARAGRAPH_OPTIMIZATION "Resumed search"). */
-    size_t resumed_states;
-    /* With retirement_oracle: exchanges composed exactly, those whose joined line is narrower
-     * than its parts (failures), decisions whose estimate exceeds the exact gain (overstated),
-     * and discharges checked by a line starting in a LEFT patch (patches); fast lines composed
-     * exactly (fast_lines) and those whose facts differ (mismatches). Zero otherwise. */
-    size_t retirement_oracle_checks, retirement_oracle_failures, retirement_oracle_overstated,
-        retirement_oracle_patches, retirement_oracle_fast_lines, retirement_oracle_mismatches;
+     * pairs those retirements left uninspected, and segments restarted in full. */
+    size_t width_retired_groups, width_skipped_edges, width_restarts;
     /* Unequal-measure edges placed by certified vertical metrics, certificate
      * callback calls, and edges a withheld certificate sent to exact composition. */
     size_t vertical_certified_edges, vertical_certificate_calls, vertical_exact_edges;
@@ -915,12 +814,6 @@ typedef struct litryn_paragraph_interactive_work
     /* Paragraphs searched in full under the bound of a relaxed or windowed search's best path,
      * and the states that bound kept out. */
     size_t bounded_paragraphs, bounded_states;
-    /* The window of lines (PARAGRAPH_OPTIMIZATION "Window of lines"): starts it closed, and
-     * placements it dropped at a break. */
-    size_t line_window_closed_starts, line_window_dropped_states;
-    /* Segments searched first without automatic hyphenation breaks, and those that search
-     * selected (PARAGRAPH_OPTIMIZATION "Tolerance passes"). */
-    size_t hyphen_free_segments, hyphen_free_selected;
     size_t fast_paragraphs, mixed_paragraphs, exact_fallbacks, replay_lines;
 } litryn_paragraph_interactive_work;
 
@@ -929,8 +822,7 @@ typedef enum litryn_paragraph_keep_reason
     LITRYN_PARAGRAPH_KEEP_NONE,
     LITRYN_PARAGRAPH_KEEP_WITH_NEXT,
     LITRYN_PARAGRAPH_KEEP_ORPHANS,
-    LITRYN_PARAGRAPH_KEEP_WIDOWS,
-    LITRYN_PARAGRAPH_KEEP_TOGETHER
+    LITRYN_PARAGRAPH_KEEP_WIDOWS
 } litryn_paragraph_keep_reason;
 
 typedef struct litryn_paragraph_optimizer_paragraph
@@ -941,19 +833,10 @@ typedef struct litryn_paragraph_optimizer_paragraph
      * paragraph. cause is the input paragraph whose constraint failed. */
     litryn_paragraph_keep_reason floor_reason;
     size_t floor_cause;
-    /* An `orphans` or `widows` its lines do not keep: a region that holds fewer lines than the
-     * rule asks, or a group at its region's top that moving gains nothing (LANGUAGE §6). */
-    litryn_paragraph_keep_reason unkept;
     litryn_paragraph_optimizer_mode mode;
     litryn_u64 demerits, overflow;
-    litryn_u32 demerit_parts; /* 65536ths beyond demerits (litryn_paragraph_ragged_demerits). */
     size_t automatic_hyphens, authored_discretionaries, discretionaries;
     size_t states, edges, refusals, peak_active_states;
-    /* The pass that selected its lines, 1 to 3 ("Tolerance passes": within, widened, any; the
-     * latest of its mandatory segments'), zero where it was composed line by line; and how many
-     * of its lines are BEYOND tolerance, past even its widened tolerance, which a host reports. */
-    unsigned pass;
-    size_t beyond_tolerance;
     /* Nonzero when a reuse store records this paragraph: equal identities, in any two results of
      * one store, name paragraphs with exactly equal inputs, breaks and measures, so equal composed
      * lines. Not equal placement: where the lines go is the caller's to compare (a display page's
@@ -969,10 +852,6 @@ typedef struct litryn_paragraph_optimizer_work
     size_t edges, materialized_edges, refused_edges;
     size_t prefix_comparisons, reconstructions, discretionaries, spacing_calls;
     size_t replay_lines;
-    /* Paragraphs composed again without a hyphen `hyphenate-across` bars, or back with it. */
-    size_t across_recompositions;
-    /* Keep groups set again with a widow cut (litryn_optimizer_cut). */
-    size_t widow_cuts;
 } litryn_paragraph_optimizer_work;
 
 typedef enum litryn_paragraph_optimizer_outcome
@@ -982,12 +861,12 @@ typedef enum litryn_paragraph_optimizer_outcome
     LITRYN_PARAGRAPH_OPTIMIZER_REPLAY_REFUSED,
     LITRYN_PARAGRAPH_OPTIMIZER_INVALID_INTRINSIC_POLICY,
     /* A table's header rows taller than a region at whose top they stand, or its header and
-     * footer rows leaving no room for a row in a region it continues in (LANGUAGE §8):
+     * footer rows leaving no room for a row in a region it continues in (LANGUAGE_12 §8):
      * `paragraph` is its first. */
     LITRYN_PARAGRAPH_OPTIMIZER_TABLE_ROWS,
     /* An object at its column's top or bottom (litryn_paragraph_flow.anchors) moving a line,
-     * its own or another, that a wrap meets where it was set or where it moves to: `paragraph` is
-     * the object's first. */
+     * its own or another, that a wrap meets where it was set or where it moves to (STATUS "Text
+     * wrap"): `paragraph` is the object's first. */
     LITRYN_PARAGRAPH_OPTIMIZER_ANCHOR_WRAP
 } litryn_paragraph_optimizer_outcome;
 
@@ -998,7 +877,6 @@ typedef struct litryn_paragraph_optimizer_report
     litryn_paragraph_optimizer_outcome outcome;
     litryn_paragraph_optimizer_result *result;
     size_t paragraph, line_start, boundary;
-    litryn_paragraph_splice splice; /* See litryn_paragraph_optimizer_request.local_edit. */
     litryn_line_compose_outcome composition;
     litryn_line_reconstruct_outcome reconstruction;
     litryn_line_discretionary_outcome discretionary;
@@ -1011,13 +889,11 @@ typedef struct litryn_paragraph_optimizer_report
      * from the front or the back of the store's last generation, taken there without their inputs
      * keyed again or a probe. */
     size_t reuse_kept;
-    /* Of reuse_hits, plans found elsewhere whose kept lines were placed where they now stand
-     * without their search (litryn_optimizer_reuse_restack). */
-    size_t reuse_restacked;
     size_t kept_spacing_lines;   /* Justified lines kept from the store's last search. */
     size_t kept_expansion_lines; /* Expanded lines kept from the store's last search. */
     /* Paragraphs whose final composition was copied from the story's retained one. */
     size_t copied_paragraphs;
+    size_t reuse_admitted[4]; /* Cold logical work avoided, not physically executed. */
     size_t balance_trials; /* Extents the balanced frame tried (litryn_paragraph_flow.balance). */
 } litryn_paragraph_optimizer_report;
 
@@ -1049,8 +925,7 @@ typedef struct litryn_paragraph_optimizer_view
     size_t area_count;
 } litryn_paragraph_optimizer_view;
 
-/* Oracle: the exact search litryn_paragraph_optimizer_build_interactive is compared with.
- * Owns selected records and ordinary composition/justification/optional expansion/tracking
+/* Owns selected records and ordinary composition/justification/optional expansion/tracking
  * children; borrows hyphenation <= linebreak and their lower chain. No source/CST or tokens
  * survive. Every callback must return identical values for equivalent requests throughout
  * evaluation/replay (interchangeable font tokens may differ). Spacing-policy requests
@@ -1087,14 +962,11 @@ litryn_result litryn_paragraph_optimizer_build(litryn_allocator allocator,
 litryn_result litryn_paragraph_optimizer_build_interactive(
     litryn_allocator allocator, const litryn_paragraph_optimizer_request *request,
     const litryn_paragraph_interactive_options *options, litryn_paragraph_optimizer_report *out);
-/* First-fit first lines (LANGUAGE §4), composing nothing: for each paragraph i whose ends[i]
- * is LITRYN_PARAGRAPH_FIRST_LINE_ASKED or _HYPHENATED (other values skip it), the consumed
- * boundary of the last candidate, an automatic hyphenation break only when HYPHENATED (where the
- * first-line style keeps the face, litryn_typesetting_paragraph.first_line_face_kept: the prose
- * policy hyphenates within one face, and the word's rest after the first line takes its plain
- * text's face, which this shaping does not hold) and its hyphenate zone does not bar it, an
- * authored discretionary break always, up to its first mandatory break, whose line from the
- * paragraph's start fits its
+/* First-fit first lines (LANGUAGE_12 §4), composing nothing: for each paragraph i whose ends[i]
+ * is zero (other values skip it), the consumed boundary of the last candidate that is no
+ * automatic hyphenation break (the prose policy hyphenates within one face, and the word's rest
+ * after the first line takes a face this shaping does not hold; an authored discretionary break
+ * is one), up to its first mandatory break, whose line from the paragraph's start fits its
  * first measure (the narrowest region's measure, so that it fits wherever the paragraph lands, as
  * lanes and spans are measured; a lane's or a span's own; less flow.indents and flow.line_indents)
  * with the justification range's shrink: the search's own evaluation of that edge, scored
@@ -1103,12 +975,10 @@ litryn_result litryn_paragraph_optimizer_build_interactive(
  * protrusion and negative tracking give width back at a line's end), so candidates are tried in
  * order, past every one that fits, until two word ends in a row (neither discretionary nor
  * mandatory) overflow. `request` is the composition's. */
-#define LITRYN_PARAGRAPH_FIRST_LINE_ASKED 0u
-#define LITRYN_PARAGRAPH_FIRST_LINE_HYPHENATED 1u
 litryn_result litryn_paragraph_optimizer_first_lines(
     litryn_allocator allocator, const litryn_paragraph_optimizer_request *request,
     const litryn_paragraph_interactive_options *options, size_t *ends);
-/* Unbroken widths (a quarter-turned table cell's measure, LANGUAGE §8), composing nothing:
+/* Unbroken widths (a quarter-turned table cell's measure, LANGUAGE_12 §8), composing nothing:
  * for each paragraph i whose widths[i] is nonzero (zero skips it), the widest of its lines set
  * unbroken, each from its start or a mandatory break to the next mandatory one: the least measure
  * at which the search's own evaluation of that edge leaves no overflow (its effective natural
@@ -1121,26 +991,6 @@ litryn_result litryn_paragraph_optimizer_unbroken_widths(
 void litryn_paragraph_optimizer_destroy(litryn_paragraph_optimizer_result *result);
 litryn_result litryn_paragraph_optimizer_get(const litryn_paragraph_optimizer_result *result,
                                              litryn_paragraph_optimizer_view *out);
-/* A line's badness from its required change, its capacity and its target width: the exact floor
- * Q16.16 ratio r, then floor(100 r^3) below 10000. A line past that (r at least
- * LITRYN_PARAGRAPH_SATURATION_RATIO / 65536, about 4.6416, or no capacity) is saturated: 10000 at
- * the least demand the cubic saturates at (the capacity times that ratio, rounded up; zero with no
- * capacity), and from there the demand beyond it as a share of the target, scaled so a whole target
- * gives LITRYN_PARAGRAPH_BADNESS_MAX. The band is continuous with the cubic and steep: a line left
- * mostly empty costs many times one barely past its range, so the search spreads a shortfall over
- * lines rather than leaving one line holding a fragment (PARAGRAPH_OPTIMIZATION "Saturated lines").
- * A target of zero or less gives the most. */
-#define LITRYN_PARAGRAPH_SATURATION_RATIO UINT64_C(304192)
-#define LITRYN_PARAGRAPH_BADNESS_MAX 100000u
-litryn_result litryn_paragraph_badness(litryn_u64 required, litryn_u64 capacity,
-                                       litryn_layout_unit target, litryn_u32 *out);
-/* A demerit's parts in a score: whole demerits and 65536ths of one beyond them. */
-#define LITRYN_PARAGRAPH_DEMERIT_PARTS 65536u
-/* A start-aligned soft line's demerits, (line_penalty + b)^2 with b = 100 (shortfall/measure)^3
- * kept to a 65536th (no floor to a whole badness): the Q16.16 ratio and each later division
- * rounded up, so any shortfall costs more than none and a larger one never less. Shortfall is in
- * [1, measure]. */
-litryn_result litryn_paragraph_ragged_demerits(litryn_u64 shortfall, litryn_u64 measure,
-                                               litryn_u32 line_penalty, litryn_u64 *whole,
-                                               litryn_u32 *parts);
+/* Exact floor Q16.16 ratio, floor cubic *100, capped at 10000. */
+litryn_result litryn_paragraph_badness(litryn_u64 required, litryn_u64 capacity, litryn_u32 *out);
 #endif

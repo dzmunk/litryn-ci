@@ -1,11 +1,9 @@
 #include "native_edit_capture.h"
 #include "turn_map.h"
 #include "unicode_word.h"
-#include "utf8.h"
 #include <string.h>
-#include <utf8proc.h>
 
-/* A turned cell's bend while cells are captured. */
+/* A turned cell's bend while cells are captured (STATUS "Text on a path"). */
 typedef struct bent_cell
 {
     size_t cell;
@@ -34,75 +32,6 @@ typedef struct boundary_cache
 /* Visits for `count` reads, against the cap. */
 /* A line's top in its framed box: a column's first line raised by a first baseline
  * (`first-baseline`) reaches above its column, whose cells stop at its top. */
-/* The grapheme boundaries of a line's displayed text [start, end), found once for the line that
- * asks: marks[i] is 1 where one stands at start + i (its start, a line starting at one). A text
- * that does not decode has its every scalar start marked: no cluster joins across it. */
-typedef struct grapheme_marks
-{
-    litryn_vector marks;
-    size_t line;
-} grapheme_marks;
-
-static litryn_result grapheme_boundary(const litryn_evaluated_snapshot *s, grapheme_marks *g,
-                                       size_t line, size_t start, size_t end, size_t at,
-                                       size_t *visits, size_t cap, bool *out)
-{
-    *out = true;
-    if (at <= start || at >= end || end > s->text_length)
-    {
-        return LITRYN_OK;
-    }
-    if (g->line != line)
-    {
-        const size_t n = end - start + 1;
-        if (n > cap - *visits)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        *visits += n;
-        g->marks.length = 0;
-        litryn_result r = litryn_vector_reserve(&g->marks, n);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-        unsigned char *m = g->marks.data;
-        memset(m, 0, n);
-        utf8proc_int32_t previous = 0, state = 0;
-        bool have = false;
-        litryn_utf8_decoder decoder = {.valid = true};
-        size_t first = 0;
-        for (size_t i = 0; i < n - 1; ++i)
-        {
-            if (decoder.have == 0)
-            {
-                first = i;
-            }
-            if (!litryn_utf8_decode_byte(&decoder, s->text[start + i]))
-            {
-                if (!decoder.valid)
-                {
-                    decoder = (litryn_utf8_decoder){.valid = true};
-                    have = false;
-                    state = 0;
-                    m[first] = 1;
-                    m[i] = 1;
-                }
-                continue;
-            }
-            const utf8proc_int32_t scalar = (utf8proc_int32_t)litryn_utf8_decoded_scalar(&decoder);
-            m[first] = !have || utf8proc_grapheme_break_stateful(previous, scalar, &state);
-            previous = scalar;
-            have = true;
-        }
-        m[n - 1] = 1;
-        g->marks.length = n;
-        g->line = line;
-    }
-    *out = ((const unsigned char *)g->marks.data)[at - start] != 0;
-    return LITRYN_OK;
-}
-
 static int64_t framed_top(const litryn_text_display_view *d, size_t line, int64_t top)
 {
     return d->framed && top < d->line_boxes[line].top ? d->line_boxes[line].top : top;
@@ -164,17 +93,12 @@ static litryn_result boundary(const litryn_evaluated_snapshot *s,
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            const litryn_forward_target *object =
-                &((const litryn_forward_target *)targets->targets.data)[target];
-            if (object->kind == LITRYN_FORWARD_TARGET_OBJECT)
+            if (m->role == LITRYN_TEXT_ITEM_OBJECT)
             {
-                /* An inline object (LANGUAGE §5), or a field's generated label: its
-                 * construct's two ends, nothing inside. */
-                const size_t end = object->logical_start + object->logical_length;
-                const size_t pos = logical == object->logical_start
-                                       ? object->marker_origin.start
-                                       : object->marker_origin.start + object->marker_origin.length;
-                if (logical != object->logical_start && logical != end)
+                /* An inline object (LANGUAGE_12 §5): its construct's two ends, nothing inside. */
+                const size_t pos = logical == m->logical_start ? m->origin.start
+                                                               : m->origin.start + m->origin.length;
+                if (logical != m->logical_start && logical != m->logical_start + m->logical_length)
                 {
                     *found = false;
                     return LITRYN_OK;
@@ -360,26 +284,13 @@ static litryn_result append_break(const litryn_evaluated_snapshot *s,
                                   const litryn_native_edit_cell *cell, size_t *visits, size_t limit,
                                   litryn_vector *cells, litryn_vector *sources)
 {
+    if (!cell->start || s->text[cell->start - 1] != '\n')
+    {
+        return LITRYN_OK;
+    }
     size_t start = cell->start;
     size_t owner = SIZE_MAX;
-    const unsigned char *t = s->text;
-    const size_t at = cell->start;
-    if (at && t[at - 1] == '\n')
-    {
-        TRY(preceding_break(s, cell->start, visits, limit, &start));
-    }
-    else if (at >= 3 && t[at - 3] == 0xe2 && t[at - 2] == 0x80 &&
-             (t[at - 1] == 0xa8 || t[at - 1] == 0xa9))
-    {
-        /* A line or paragraph separator the text holds ends its line and shows nothing: the
-         * break it makes is bridged as a hard break's, so a range over it is whole. */
-        const litryn_native_edit_cell *last =
-            cells->length ? (const litryn_native_edit_cell *)cells->data + cells->length - 1 : NULL;
-        if (!last || last->start + last->length <= at - 3)
-        {
-            start = at - 3;
-        }
-    }
+    TRY(preceding_break(s, cell->start, visits, limit, &start));
     if (start == cell->start)
     {
         return LITRYN_OK;
@@ -479,15 +390,15 @@ void litryn_native_edit_capture_destroy(litryn_native_edit_capture *v)
 }
 
 bool litryn_native_edit_sources_equal(const litryn_native_edit_capture *a,
-                                      const litryn_native_edit_capture *b, size_t count)
+                                      const litryn_native_edit_capture *b)
 {
-    if (a->stop_count < count || b->stop_count < count)
+    if (a->stop_count != b->stop_count)
     {
         return false;
     }
     litryn_native_edit_source_reader x = {.capture = a};
     litryn_native_edit_source_reader y = {.capture = b};
-    for (size_t i = 0; i < count; ++i)
+    for (size_t i = 0; i < a->stop_count; ++i)
     {
         litryn_native_edit_source p;
         litryn_native_edit_source q;
@@ -713,27 +624,12 @@ static litryn_result classify_segments(const unsigned char *text, size_t length,
     return LITRYN_OK;
 }
 
-/* A copied cell's edges changed: its line is compared again (clean), and a line passed on from the
- * last capture is no longer that line's (litryn_inspection_reuse.passed), so its records are
- * written afresh rather than taken by proof. */
-static void edges_changed(bool *clean, unsigned char *passed, size_t line)
-{
-    if (clean)
-    {
-        clean[line] = false;
-    }
-    if (passed)
-    {
-        passed[line] &= (unsigned char)~2u;
-    }
-}
-
 static litryn_result annotate_words(litryn_allocator allocator,
                                     const litryn_evaluated_snapshot *snapshot,
                                     const litryn_forward_targets *targets, litryn_vector *cells,
-                                    const bool *kept_lines, bool *clean, unsigned char *passed,
-                                    size_t storage_limit, size_t visit_limit,
-                                    litryn_unicode_word_work *out, bool *complete)
+                                    const bool *kept_lines, bool *clean, size_t storage_limit,
+                                    size_t visit_limit, litryn_unicode_word_work *out,
+                                    bool *complete)
 {
     *complete = true;
     size_t count = targets->targets.length;
@@ -843,8 +739,7 @@ static litryn_result annotate_words(litryn_allocator allocator,
         {
             ++work.visits;
             size_t id = ((const size_t *)targets->mappings.data)[i];
-            /* A target with no cell here takes no edges: its mappings go unread. */
-            if (id == SIZE_MAX || id >= count || states[id].first == states[id].end)
+            if (id == SIZE_MAX)
             {
                 continue;
             }
@@ -959,18 +854,14 @@ static litryn_result annotate_words(litryn_allocator allocator,
                 {
                     continue; /* Copied, in a segment no new cell touches: its edges stand. */
                 }
-                /* A grapheme's junction with the next text holds no stop and so no edge. */
                 const litryn_native_word_edge edge_before =
-                    cell->joined_before ? LITRYN_NATIVE_WORD_NONE
-                                        : (litryn_native_word_edge)((edges[before] >> 1) & 3u);
+                    (litryn_native_word_edge)((edges[before] >> 1) & 3u);
                 const litryn_native_word_edge edge_after =
-                    cell->joined_after
-                        ? LITRYN_NATIVE_WORD_NONE
-                        : (litryn_native_word_edge)((edges[before + cell->length] >> 1) & 3u);
-                if (cell->logical_before_word != edge_before ||
-                    cell->logical_after_word != edge_after)
+                    (litryn_native_word_edge)((edges[before + cell->length] >> 1) & 3u);
+                if (clean && (cell->logical_before_word != edge_before ||
+                              cell->logical_after_word != edge_after))
                 {
-                    edges_changed(clean, passed, cell->line);
+                    clean[cell->line] = false; /* A copied cell changed: compare its line. */
                 }
                 cell->logical_before_word = edge_before;
                 cell->logical_after_word = edge_after;
@@ -990,203 +881,6 @@ static litryn_result annotate_words(litryn_allocator allocator,
         *out = work;
     }
     return result;
-}
-
-/* The paragraph of the snapshot holding a text of `start` and `length`: SIZE_MAX when none does. */
-static size_t paragraph_of(const litryn_evaluated_snapshot *snapshot, size_t start, size_t length,
-                           size_t *visits)
-{
-    size_t lo = 0;
-    size_t hi = snapshot->paragraph_count;
-    while (lo < hi)
-    {
-        ++*visits;
-        const size_t mid = lo + (hi - lo) / 2;
-        if (snapshot->paragraphs[mid].logical_start <= start)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    if (!lo)
-    {
-        return SIZE_MAX;
-    }
-    const litryn_text_paragraph *p = &snapshot->paragraphs[lo - 1];
-    return start - p->logical_start <= p->logical_length &&
-                   length <= p->logical_length - (start - p->logical_start)
-               ? lo - 1
-               : SIZE_MAX;
-}
-
-/* Each text cell's sentence and paragraph edges (litryn_native_edit_cell.units): the UAX29
- * sentence boundaries of its paragraph's text at its logical start and end, and whether it is
- * its paragraph's first or last text cell. With copied cells (kept_lines), only the paragraphs
- * holding a new cell are read again, their every cell taking its edges anew; the others' edges
- * stand. A paragraph whose text is not strict UTF-8 has its paragraph edges alone. */
-static litryn_result annotate_units(litryn_allocator allocator,
-                                    const litryn_evaluated_snapshot *snapshot,
-                                    const litryn_forward_targets *targets, litryn_vector *cells,
-                                    const bool *kept_lines, bool *clean, unsigned char *passed,
-                                    size_t storage_limit, size_t visit_limit, size_t *visits)
-{
-    const size_t count = targets->targets.length;
-    const size_t paragraphs = snapshot->paragraph_count;
-    const litryn_forward_target *t = targets->targets.data;
-    litryn_native_edit_cell *c = cells->data;
-    *visits = 0;
-    if (!cells->length || !paragraphs)
-    {
-        return LITRYN_OK;
-    }
-    if (count > storage_limit / sizeof(size_t) ||
-        paragraphs + 1 > storage_limit / sizeof(size_t) - count ||
-        cells->length > storage_limit / sizeof(size_t) - count - (paragraphs + 1) ||
-        count > visit_limit / 8 || cells->length > visit_limit / 8 || paragraphs > visit_limit / 8)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    size_t *owner = NULL;
-    size_t *first = NULL;
-    size_t *order = NULL;
-    unsigned char *edges = NULL;
-    size_t largest = 0;
-    size_t work = 0;
-    litryn_result r =
-        litryn_allocate(allocator, count * sizeof(size_t), _Alignof(size_t), (void **)&owner);
-    if (r == LITRYN_OK)
-    {
-        r = litryn_allocate(allocator, (paragraphs + 1) * sizeof(size_t), _Alignof(size_t),
-                            (void **)&first);
-    }
-    if (r == LITRYN_OK)
-    {
-        r = litryn_allocate(allocator, cells->length * sizeof(size_t), _Alignof(size_t),
-                            (void **)&order);
-    }
-    if (r == LITRYN_OK)
-    {
-        /* Each text target's paragraph; then the cells bucketed by paragraph, in cell order. */
-        for (size_t i = 0; i < count; ++i)
-        {
-            owner[i] = t[i].kind == LITRYN_FORWARD_TARGET_TEXT
-                           ? paragraph_of(snapshot, t[i].logical_start, t[i].logical_length, &work)
-                           : SIZE_MAX;
-        }
-        memset(first, 0, (paragraphs + 1) * sizeof(size_t));
-        for (size_t i = 0; i < cells->length; ++i)
-        {
-            ++work;
-            const size_t p = c[i].kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !c[i].suppressed &&
-                                     !c[i].continuation && c[i].target < count
-                                 ? owner[c[i].target]
-                                 : SIZE_MAX;
-            if (p != SIZE_MAX)
-            {
-                ++first[p + 1];
-            }
-            else if (c[i].units)
-            {
-                edges_changed(clean, passed, c[i].line);
-                c[i].units = 0;
-            }
-        }
-        for (size_t p = 0; p < paragraphs; ++p)
-        {
-            ++work;
-            if (first[p + 1] && snapshot->paragraphs[p].logical_length > largest)
-            {
-                largest = snapshot->paragraphs[p].logical_length;
-            }
-            first[p + 1] += first[p];
-        }
-        for (size_t i = 0; i < cells->length; ++i)
-        {
-            ++work;
-            if (c[i].kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !c[i].suppressed &&
-                !c[i].continuation && c[i].target < count && owner[c[i].target] != SIZE_MAX)
-            {
-                order[first[owner[c[i].target]]++] = i;
-            }
-        }
-        /* first[p] is now paragraph p's end: its start is the one before it. */
-        r = largest + 1 > storage_limit - (count + paragraphs + 1 + cells->length) * sizeof(size_t)
-                ? LITRYN_ERROR_LIMIT
-                : litryn_allocate(allocator, largest + 1, 1, (void **)&edges);
-    }
-    for (size_t p = 0; r == LITRYN_OK && p < paragraphs; ++p)
-    {
-        const size_t from = p ? first[p - 1] : 0;
-        const size_t to = first[p];
-        bool fresh = !kept_lines;
-        size_t low = SIZE_MAX;
-        size_t high = 0;
-        for (size_t i = from; i < to; ++i)
-        {
-            ++work;
-            const litryn_native_edit_cell *k = &c[order[i]];
-            fresh |= kept_lines && !kept_lines[k->line];
-            low = k->start < low ? k->start : low;
-            high = k->start + k->length > high ? k->start + k->length : high;
-        }
-        if (from == to || !fresh)
-        {
-            continue;
-        }
-        const litryn_text_paragraph *g = &snapshot->paragraphs[p];
-        memset(edges, 0, g->logical_length + 1);
-        litryn_unicode_word_work measured = {0};
-        if (work >= visit_limit)
-        {
-            r = LITRYN_ERROR_LIMIT;
-            break;
-        }
-        r = litryn_unicode_sentence_classify(snapshot->text + g->logical_start, g->logical_length,
-                                             edges, largest + 1, SIZE_MAX, visit_limit - work,
-                                             &measured);
-        if (r == LITRYN_ERROR_INVALID_ARGUMENT)
-        {
-            r = LITRYN_OK; /* Not strict UTF-8: the paragraph's own edges alone. */
-        }
-        work += measured.visits;
-        for (size_t i = from; r == LITRYN_OK && i < to; ++i)
-        {
-            ++work;
-            litryn_native_edit_cell *k = &c[order[i]];
-            const size_t at = k->start - g->logical_start; /* Its target lies in the paragraph. */
-            const unsigned char units =
-                (unsigned char)((at <= g->logical_length && !k->joined_before &&
-                                         (edges[at] & LITRYN_SENTENCE_BOUNDARY)
-                                     ? LITRYN_NATIVE_SENTENCE_BEFORE
-                                     : 0) |
-                                (at + k->length <= g->logical_length && !k->joined_after &&
-                                         (edges[at + k->length] & LITRYN_SENTENCE_BOUNDARY)
-                                     ? LITRYN_NATIVE_SENTENCE_AFTER
-                                     : 0) |
-                                (k->start == low ? LITRYN_NATIVE_PARAGRAPH_BEFORE : 0) |
-                                (k->start + k->length == high ? LITRYN_NATIVE_PARAGRAPH_AFTER : 0));
-            if (k->units != units)
-            {
-                edges_changed(clean, passed, k->line);
-                k->units = units;
-            }
-        }
-        if (r == LITRYN_OK && work > visit_limit)
-        {
-            r = LITRYN_ERROR_LIMIT;
-        }
-    }
-    litryn_deallocate(allocator, edges, edges ? largest + 1 : 0, 1);
-    litryn_deallocate(allocator, order, order ? cells->length * sizeof(size_t) : 0,
-                      _Alignof(size_t));
-    litryn_deallocate(allocator, first, first ? (paragraphs + 1) * sizeof(size_t) : 0,
-                      _Alignof(size_t));
-    litryn_deallocate(allocator, owner, owner ? count * sizeof(size_t) : 0, _Alignof(size_t));
-    *visits = work;
-    return r;
 }
 
 /* Where an empty line's caret stands: the origin native layout gave it, so alignment and indent
@@ -1384,10 +1078,9 @@ static litryn_result pass_page(const litryn_text_display_view *d, const litryn_i
         litryn_native_edit_segment g;
         TRY(litryn_native_edit_segment_get(u->interaction->geometry, k, &g));
         /* Its lines and clusters must be this page's, as copy_cells requires of each cell. */
-        const litryn_native_edit_extent e = g.extent;
-        const size_t line = g.line + e.min_line;
-        if (line < was->first_line || line - was->first_line >= now->line_count ||
-            e.max_line - e.min_line >= now->line_count - (line - was->first_line) ||
+        const litryn_native_edit_chunk_extent e = litryn_native_edit_chunk_extent_get(g.chunk);
+        if (g.line < was->first_line || g.line - was->first_line > now->line_count ||
+            e.max_line >= now->line_count - (g.line - was->first_line) ||
             (e.has_clusters &&
              (g.cluster + e.first_cluster < was->first_cluster ||
               g.cluster + e.last_cluster - was->first_cluster >= now->cluster_count)))
@@ -1467,7 +1160,8 @@ static litryn_result page_segments(litryn_allocator records, const litryn_inspec
 /* Whether each line a passed segment holds is clean. */
 static bool segment_clean(const bool *clean, const litryn_native_edit_segment *g)
 {
-    for (size_t l = g->extent.min_line; l <= g->extent.max_line; ++l)
+    const size_t lines = litryn_native_edit_chunk_extent_get(g->chunk).max_line;
+    for (size_t l = 0; l <= lines; ++l)
     {
         if (!clean[g->line + l])
         {
@@ -1477,9 +1171,8 @@ static bool segment_clean(const bool *clean, const litryn_native_edit_segment *g
     return true;
 }
 
-/* The index from new cells [0, flat_end) and passed segments (pages and moved lines' ranges), in
- * line order: a new page's cells (until a passed segment) and a passed segment whose word edges
- * changed get new chunks, any other passed segment its chunk. */
+/* The index from new pages' cells [0, flat_end) and passed pages, in line order: a new page and a
+ * passed page whose word edges changed get new chunks, any other passed page its chunk. */
 static litryn_result
 assemble_passed(litryn_allocator a, litryn_allocator records, const litryn_inspection_reuse *reuse,
                 const litryn_native_edit_descriptors *flat, const litryn_native_edit_cell *cells,
@@ -1514,16 +1207,14 @@ assemble_passed(litryn_allocator a, litryn_allocator records, const litryn_inspe
     {
         litryn_native_edit_segment g = {0};
         size_t source = SIZE_MAX;
-        /* The next passed segment's first line, and the new cells' until it on one page. */
-        const size_t next =
-            k == passed->length ? SIZE_MAX : pages[k].placed.line + pages[k].placed.extent.min_line;
-        const bool take_new = i < flat_end && cells[i].line < next;
+        const bool take_new =
+            k == passed->length || (i < flat_end && cells[i].line < pages[k].placed.line);
         const litryn_native_edit_cell *run = NULL;
         size_t count = 0;
         if (take_new)
         {
             size_t end = i + 1;
-            while (end < flat_end && cells[end].page == cells[i].page && cells[end].line < next)
+            while (end < flat_end && cells[end].page == cells[i].page)
             {
                 ++end;
             }
@@ -1613,8 +1304,7 @@ static litryn_result passed_count(const litryn_inspection_reuse *u, size_t p, si
 
 static litryn_result pass_line(const litryn_text_display_view *d, const litryn_inspection_reuse *u,
                                size_t li, size_t *visits, size_t limit, litryn_vector *cells,
-                               litryn_vector *ranges, source_builder *src, litryn_allocator share,
-                               bool *passed);
+                               source_builder *src, litryn_allocator share, bool *passed);
 
 litryn_result litryn_native_edit_capture_create(
     litryn_allocator a, litryn_allocator records, const litryn_render_frame *frame,
@@ -1642,8 +1332,8 @@ litryn_result litryn_native_edit_capture_create(
     if (targets->view != litryn_render_frame_semantics(frame) ||
         in.identity.frame != d.publication || in.identity.evaluation != s.identity.evaluation ||
         in.identity.resources != d.resource_namespace ||
-        in.edit_target_count != targets->targets.length || in.clusters != d.exact_clusters ||
-        in.pages != d.page_count || in.lines != d.exact_lines || in.framed != d.framed)
+        in.edit_target_count != targets->targets.length || in.clusters != d.cluster_count ||
+        in.pages != d.page_count || in.lines != d.line_count || in.framed != d.framed)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -1677,8 +1367,7 @@ litryn_result litryn_native_edit_capture_create(
      * Reading only the pages built keeps this pass to the edit's pages. */
     size_t cell_bound = 0;
     size_t passed_cells = 0;
-    /* A pending page's lines hold no records and get no cells (PUBLISHING "Pending pages"). */
-    for (size_t page = 0; page < d.exact_pages; ++page)
+    for (size_t page = 0; page < d.page_count; ++page)
     {
         const litryn_glyph_geometry_page *g = &d.pages[page];
         if (fast && reuse->pages[page] != SIZE_MAX)
@@ -1809,7 +1498,6 @@ litryn_result litryn_native_edit_capture_create(
     /* The inline maths broken into pieces being gathered on a line: its line, target and left. */
     size_t piece_line = SIZE_MAX, piece_target = SIZE_MAX;
     litryn_layout_unit piece_left = 0;
-    bool piece_opens = false;
     if (s.paragraph_count > limits.construction_visits - in.pages ||
         d.cluster_count > limits.construction_visits - in.pages - s.paragraph_count)
     {
@@ -1832,11 +1520,6 @@ litryn_result litryn_native_edit_capture_create(
      * new cell in their segment). */
     litryn_vector clean_lines = {0};
     litryn_vector kept_lines = {0};
-    grapheme_marks marks = {.line = SIZE_MAX};
-    if (r == LITRYN_OK)
-    {
-        r = litryn_vector_init(&marks.marks, a, 1, 1);
-    }
     if (r == LITRYN_OK)
     {
         r = litryn_vector_init(&clean_lines, a, sizeof(bool), _Alignof(bool));
@@ -1874,7 +1557,7 @@ litryn_result litryn_native_edit_capture_create(
         r = litryn_vector_init(&passed, a, sizeof(passed_page), _Alignof(passed_page));
     }
     size_t gap_cursor = 0;
-    for (size_t i = 0; r == LITRYN_OK && d.framed && i < d.exact_lines; ++i)
+    for (size_t i = 0; r == LITRYN_OK && d.framed && i < d.line_count; ++i)
     {
         if (visits == limits.construction_visits)
         {
@@ -1889,7 +1572,7 @@ litryn_result litryn_native_edit_capture_create(
             }
         }
     }
-    for (size_t line_id = 0; r == LITRYN_OK && line_id < d.exact_lines; ++line_id)
+    for (size_t line_id = 0; r == LITRYN_OK && line_id < d.line_count; ++line_id)
     {
         if (visits++ == limits.construction_visits)
         {
@@ -1901,7 +1584,6 @@ litryn_result litryn_native_edit_capture_create(
         {
             break;
         }
-        const size_t line_cells = cells.length;
         const litryn_glyph_geometry_line *physical = &d.lines[line_id];
         if (reuse && reuse->pages[physical->page] != SIZE_MAX &&
             line_id == d.pages[physical->page].first_line)
@@ -1934,8 +1616,8 @@ litryn_result litryn_native_edit_capture_create(
         if (moving && reuse->lines[line_id].from != SIZE_MAX)
         {
             bool moved_line = false;
-            r = pass_line(&d, reuse, line_id, &visits, limits.construction_visits, &cells,
-                          fast ? &passed : NULL, &src, share, &moved_line);
+            r = pass_line(&d, reuse, line_id, &visits, limits.construction_visits, &cells, &src,
+                          share, &moved_line);
             if (r != LITRYN_OK)
             {
                 break;
@@ -1956,7 +1638,7 @@ litryn_result litryn_native_edit_capture_create(
             r = LITRYN_ERROR_INVALID_ARGUMENT;
             break;
         }
-        /* A turned line (on a path, in a turned table cell: LANGUAGE "Text on a path") holds its
+        /* A turned line (on a path, in a turned table cell: STATUS "Text on a path") holds its
          * clusters' cells unturned, each bent as its glyphs are (litryn_native_edit_bend), and no
          * blank or gap cell: those would stand unturned. An empty one holds a bent hard-line cell
          * where a turned line of its paragraph precedes it in its frame (empty_line_turn); an
@@ -2121,16 +1803,10 @@ litryn_result litryn_native_edit_capture_create(
             const bool regioned = region < in.region_count && at.cluster == i;
             litryn_glyph_turn turn = {0};
             const bool bent = turned && litryn_text_display_cluster_turn(shown, c, &turn);
-            bool bridge = g->suppressed || g->display_empty ||
-                          (regioned ? at.layout_generated : g->inline_start == g->inline_end) ||
-                          (turned && !bent);
-            /* An authored character showing nothing that opens its paragraph (a joiner, an
-             * untaken soft hyphen) has no stop before it to bridge from: it is a cell of its own,
-             * with its two stops, so Delete at the paragraph's start takes it as the grapheme it
-             * is (EDITING "Unicode boundaries"). */
-            const bool opening_empty = bridge && !g->suppressed &&
-                                       !(regioned && at.layout_generated) && !(turned && !bent) &&
-                                       c->logical_start == p->logical_start;
+            const bool bridge =
+                g->suppressed || g->display_empty ||
+                (regioned ? at.layout_generated : g->inline_start == g->inline_end) ||
+                (turned && !bent);
             size_t target = SIZE_MAX;
             if (bridge)
             {
@@ -2140,7 +1816,6 @@ litryn_result litryn_native_edit_capture_create(
                 {
                     break;
                 }
-                bridge = !opening_empty;
             }
             else if (regioned && at.edit_state == LITRYN_INSPECTION_EDIT_TARGET)
             {
@@ -2150,163 +1825,17 @@ litryn_result litryn_native_edit_capture_create(
             {
                 continue;
             }
-            /* A cluster whose regions are two texts' (piece_regions, inspection_capture.c). */
-            bool split = false;
-            if (!bridge && regioned && region + 1 < in.region_count)
-            {
-                litryn_inspection_region beside = {0};
-                r = litryn_inspection_read_region(&reader, region + 1, &beside);
-                if (r != LITRYN_OK)
-                {
-                    break;
-                }
-                split = beside.line == line_id && beside.cluster == i &&
-                        beside.edit_state == LITRYN_INSPECTION_EDIT_TARGET &&
-                        beside.edit_target != target;
-            }
-            if (split)
-            {
-                /* A cluster across texts: a cell per text, each its part of the cluster's box as
-                 * its inspection region is (litryn_text_piece_box). A grapheme across texts (a
-                 * combining mark opening a span after a base with a precomposed form) has its
-                 * pieces joined where no grapheme boundary separates them
-                 * (litryn_native_edit_cell.joined_before), so no stop stands inside it and one
-                 * stands after it, in the text holding its end; a ligature of two texts' letters
-                 * keeps a stop between them. */
-                const size_t end = c->logical_start + c->logical_length;
-                const bool rtl = c->direction == LITRYN_TYPESETTING_RTL;
-                const litryn_i64 left =
-                    g->inline_start < g->inline_end ? g->inline_start : g->inline_end;
-                const litryn_i64 right =
-                    g->inline_start < g->inline_end ? g->inline_end : g->inline_start;
-                const size_t kept_cells = cells.length;
-                const size_t kept_sources = src.staged.length;
-                const size_t kept_bends = bends.length;
-                size_t n = 0;
-                r = litryn_forward_text_pieces(&s, targets, c->logical_start, end, &visits,
-                                               limits.construction_visits, &n);
-                bool whole = n >= 2;
-                size_t authority = SIZE_MAX;
-                bool joined = false; /* The piece before joins this one. */
-                for (size_t k = 0, from = c->logical_start; r == LITRYN_OK && whole && k < n; ++k)
-                {
-                    size_t piece, piece_end;
-                    litryn_layout_unit part_left, part_right;
-                    r = litryn_forward_text_piece(&s, targets, from, end, &visits,
-                                                  limits.construction_visits, &piece, &piece_end);
-                    if (r != LITRYN_OK)
-                    {
-                        break;
-                    }
-                    const litryn_forward_target *t =
-                        piece == SIZE_MAX
-                            ? NULL
-                            : &((const litryn_forward_target *)targets->targets.data)[piece];
-                    whole = t && (authority == SIZE_MAX || t->authority == authority) &&
-                            litryn_text_piece_box(left, right, k, n, rtl, &part_left, &part_right);
-                    if (!whole)
-                    {
-                        break;
-                    }
-                    authority = t->authority;
-                    litryn_native_edit_source edges[2];
-                    bool first = false, last = false;
-                    r = boundary(&s, targets, authored, piece, from, false, &visits,
-                                 limits.construction_visits, &cache, &edges[0], &first);
-                    if (r == LITRYN_OK)
-                    {
-                        r = boundary(&s, targets, authored, piece, piece_end, true, &visits,
-                                     limits.construction_visits, &cache, &edges[1], &last);
-                    }
-                    bool apart = true; /* A grapheme boundary after this piece. */
-                    if (r == LITRYN_OK && first && last && k + 1 < n)
-                    {
-                        r = grapheme_boundary(&s, &marks, line_id, physical->logical_start,
-                                              physical->logical_start + physical->logical_length,
-                                              piece_end, &visits, limits.construction_visits,
-                                              &apart);
-                    }
-                    whole = r == LITRYN_OK && first && last;
-                    if (!whole)
-                    {
-                        break;
-                    }
-                    /* No stop at a junction inside the grapheme: no source there either. */
-                    const litryn_native_edit_source none = {SIZE_MAX,
-                                                            LITRYN_AUTHORED_EDIT_BEFORE_NEXT};
-                    edges[0] = joined ? none : edges[0];
-                    edges[1] = !apart ? none : edges[1];
-                    if (rtl)
-                    {
-                        const litryn_native_edit_source swap = edges[0];
-                        edges[0] = edges[1];
-                        edges[1] = swap;
-                    }
-                    const litryn_native_edit_cell cell = {
-                        .target = piece,
-                        .page = g->page,
-                        .line = g->line,
-                        .cluster = i,
-                        .start = from,
-                        .length = (litryn_u32)(piece_end - from), /* Within its cluster's. */
-                        .left = part_left,
-                        .right = part_right,
-                        .top = framed_top(&d, g->line, d.lines[g->line].block_start),
-                        .bottom = d.lines[g->line].block_end,
-                        .rtl = rtl,
-                        .bent = bent,
-                        .joined_before = joined,
-                        .joined_after = !apart};
-                    joined = !apart;
-                    if (!k && from)
-                    {
-                        r = append_break(&s, targets, &cell, &visits, limits.construction_visits,
-                                         &cells, &src.staged);
-                    }
-                    if (r == LITRYN_OK && bent)
-                    {
-                        bent_cell kept = {.cell = cells.length,
-                                          .bend = {.place = {turn.place[0], turn.place[1]},
-                                                   .anchor = {turn.anchor[0], turn.anchor[1]}}};
-                        memcpy(kept.bend.axes, turn.axes, sizeof(kept.bend.axes));
-                        r = litryn_vector_append(&bends, &kept, 1);
-                    }
-                    if (r == LITRYN_OK)
-                    {
-                        r = litryn_vector_append(&cells, &cell, 1);
-                    }
-                    if (r == LITRYN_OK)
-                    {
-                        r = litryn_vector_append(&src.staged, edges, 2);
-                    }
-                    from = piece_end;
-                }
-                if (r != LITRYN_OK)
-                {
-                    break;
-                }
-                if (!whole)
-                {
-                    /* No piece's cell: the grapheme has no stop, as a cluster with no target. */
-                    cells.length = kept_cells;
-                    src.staged.length = kept_sources;
-                    bends.length = kept_bends;
-                }
-                continue;
-            }
             /* Inline maths with breaks (math_parse.h) is a cluster per piece and per space, one
              * object for editing: on the line where it ends, its clusters there are one cell, the
              * whole object between its two stops; on a line it only starts or continues on, its
              * pieces there are one continuation cell (litryn_native_edit_cell.continuation),
-             * which a click and a range's highlight take as the object, so the caret never stops
-             * inside it. Its start stop is on the line it starts on: that line's continuation
-             * holds it (`opening`) and its own cell has only its end stop (`continued`). Each is
-             * read from the line alone: whether its first piece there is the object's first. */
+             * which a click and a range's highlight take as the object, with no stop, so the
+             * caret never stops inside it. */
             size_t cell_start = c->logical_start;
             size_t cell_length = c->logical_length;
             litryn_layout_unit cell_left =
                 g->inline_start < g->inline_end ? g->inline_start : g->inline_end;
-            bool continuation = false, continued = false, opening = false;
+            bool continuation = false;
             {
                 const litryn_forward_target *object =
                     &((const litryn_forward_target *)targets->targets.data)[target];
@@ -2319,7 +1848,6 @@ litryn_result litryn_native_edit_capture_create(
                         piece_line = line_id;
                         piece_target = target;
                         piece_left = cell_left;
-                        piece_opens = c->logical_start == object->logical_start;
                     }
                     if (c->logical_start + c->logical_length != object_end)
                     {
@@ -2340,8 +1868,6 @@ litryn_result litryn_native_edit_capture_create(
                         }
                         continuation = true;
                     }
-                    opening = continuation && piece_opens;
-                    continued = !continuation && !piece_opens;
                     cell_start = object->logical_start;
                     cell_length = object->logical_length;
                     cell_left = piece_left;
@@ -2380,10 +1906,8 @@ litryn_result litryn_native_edit_capture_create(
                 .rtl = rtl,
                 .suppressed = bridge,
                 .bent = !bridge && bent,
-                .continuation = continuation,
-                .continued = continued,
-                .opening = opening};
-            if (!bridge && c->logical_start)
+                .continuation = continuation};
+            if (!bridge && c->logical_start && s.text[c->logical_start - 1] == '\n')
             {
                 r = append_break(&s, targets, &cell, &visits, limits.construction_visits, &cells,
                                  &src.staged);
@@ -2397,56 +1921,6 @@ litryn_result litryn_native_edit_capture_create(
                 litryn_native_edit_source t = edges[0];
                 edges[0] = edges[1];
                 edges[1] = t;
-            }
-            /* A grapheme shaped as several clusters is one caret unit: a cluster starting inside
-             * a grapheme (a base's second mark shaped apart from its first, a mark shaped apart
-             * from a space, a mark opening a span after its base) keeps its cell, joined to the
-             * cell before it (litryn_native_edit_cell.joined_before), so no stop stands between
-             * them and Backspace or Delete beside it takes it whole: stops stand at grapheme
-             * boundaries only (EDITING "Unicode boundaries"). Across texts, both are texts of one
-             * authority; a stop's source lies in its own cell's text. */
-            if (!bridge && !continuation && !continued && cells.length > line_cells)
-            {
-                litryn_native_edit_cell *before =
-                    (litryn_native_edit_cell *)cells.data + cells.length - 1;
-                const size_t junction = rtl ? cell_start + cell_length : cell_start;
-                const litryn_forward_target *all = targets->targets.data;
-                const bool beside = before->line == cell.line && before->cluster != SIZE_MAX &&
-                                    before->kind == cell.kind && !before->suppressed &&
-                                    before->bent == cell.bent && !before->continuation &&
-                                    !before->continued && before->rtl == rtl &&
-                                    (rtl ? junction == before->start
-                                         : before->start + before->length == junction) &&
-                                    (before->target == cell.target ||
-                                     (all[before->target].kind == LITRYN_FORWARD_TARGET_TEXT &&
-                                      all[cell.target].kind == LITRYN_FORWARD_TARGET_TEXT &&
-                                      all[before->target].authority == all[cell.target].authority));
-                bool at_boundary = true;
-                if (beside)
-                {
-                    r = grapheme_boundary(&s, &marks, line_id, physical->logical_start,
-                                          physical->logical_start + physical->logical_length,
-                                          junction, &visits, limits.construction_visits,
-                                          &at_boundary);
-                    if (r != LITRYN_OK)
-                    {
-                        break;
-                    }
-                }
-                if (!at_boundary)
-                {
-                    /* Logically first: the cell before, but in a right-to-left run. */
-                    litryn_native_edit_cell *head = rtl ? &cell : before;
-                    litryn_native_edit_cell *tail = rtl ? before : &cell;
-                    const litryn_native_edit_source none = {SIZE_MAX,
-                                                            LITRYN_AUTHORED_EDIT_BEFORE_NEXT};
-                    head->joined_after = true;
-                    tail->joined_before = true;
-                    head->logical_after_word = tail->logical_before_word = LITRYN_NATIVE_WORD_NONE;
-                    /* Each loses its source at the junction: the facing visual edges. */
-                    ((litryn_native_edit_source *)src.staged.data)[src.staged.length - 1] = none;
-                    edges[0] = none;
-                }
             }
             if (cell.bent)
             {
@@ -2536,8 +2010,9 @@ litryn_result litryn_native_edit_capture_create(
         passed_page *pages = passed.data;
         for (size_t k = 0; r == LITRYN_OK && k < passed.length; ++k)
         {
-            const litryn_native_edit_extent e = pages[k].placed.extent;
-            if (!cells.length || pages[k].placed.target + e.min_target > high ||
+            const litryn_native_edit_chunk_extent e =
+                litryn_native_edit_chunk_extent_get(pages[k].placed.chunk);
+            if (!cells.length || pages[k].placed.target > high ||
                 pages[k].placed.target + e.max_target < low)
             {
                 continue;
@@ -2555,7 +2030,9 @@ litryn_result litryn_native_edit_capture_create(
                 }
                 r = litryn_vector_append(&cells, &c, 1);
             }
-            for (size_t l = e.min_line; l <= e.max_line; ++l)
+            const size_t lines =
+                litryn_native_edit_chunk_extent_get(pages[k].placed.chunk).max_line;
+            for (size_t l = 0; l <= lines; ++l)
             {
                 clean[pages[k].placed.line + l] = true;
             }
@@ -2592,23 +2069,14 @@ litryn_result litryn_native_edit_capture_create(
             const bool *kept = reuse && reuse->interaction && reuse->interaction->words_complete
                                    ? kept_lines.data
                                    : NULL;
-            unsigned char *passed_lines = reuse ? reuse->passed : NULL;
-            r = annotate_words(a, &s, targets, &cells, kept, clean, passed_lines,
-                               limits.storage_bytes - retained, limits.construction_visits - visits,
-                               &word, &v.words_complete);
+            r = annotate_words(a, &s, targets, &cells, kept, clean, limits.storage_bytes - retained,
+                               limits.construction_visits - visits, &word, &v.words_complete);
             if (r == LITRYN_OK)
             {
                 visits += word.visits;
                 v.word_bytes = word.bytes;
                 v.word_boundaries = word.boundaries;
                 v.word_visits = word.visits;
-                size_t units = 0;
-                r = visits >= limits.construction_visits
-                        ? LITRYN_ERROR_LIMIT
-                        : annotate_units(a, &s, targets, &cells, kept, clean, passed_lines,
-                                         limits.storage_bytes - retained,
-                                         limits.construction_visits - visits, &units);
-                visits += units;
             }
         }
     }
@@ -2720,7 +2188,6 @@ litryn_result litryn_native_edit_capture_create(
     }
     litryn_vector_destroy(&bends);
     litryn_vector_destroy(&cells);
-    litryn_vector_destroy(&marks.marks);
     litryn_vector_destroy(&clean_lines);
     litryn_vector_destroy(&kept_lines);
     litryn_vector_destroy(&passed);
@@ -2742,20 +2209,7 @@ typedef struct page_items
 {
     size_t end, run_first, runs, lines;
     unsigned set;
-    size_t piece_first, pieces; /* Its pieces (page_piece), in the semantics' pieces. */
 } page_items;
-
-/* One line's piece of a page's items part: items [lo, hi) of its run `run`, signed with numbers
- * relative to the piece (its logical start `origin`, and the first of each kind it reads:
- * `base`, those `set` holds), at bytes [offset, offset + length). The page's bytes give before
- * it the piece's origin and bases relative to the page's. `line`: its line on its page. */
-typedef struct page_piece
-{
-    size_t offset, length, lo, hi, run, line, origin;
-    size_t line_lo, line_hi; /* The items its line's own extent reads, as its move proves them. */
-    litryn_page_semantic_base base;
-    unsigned set;
-} page_piece;
 
 /* A run of a page's items: [lo, hi). */
 typedef struct page_run
@@ -2766,7 +2220,7 @@ typedef struct page_run
 /* A page's lines' logical extents, in order (sorting them, and the runs they make). */
 typedef struct page_extent
 {
-    size_t start, end, line;
+    size_t start, end;
 } page_extent;
 
 /* Sorts n values ascending, bottom-up merges through `scratch` (n values). */
@@ -2879,8 +2333,7 @@ static void sem_relative(semantic_writer *w, size_t value, bool *set, size_t *ba
 }
 
 /* A target as cells read it: its kind and authority, and with sources its marker origin and gap
- * position, which only a persistent empty paragraph's, an inline object's and a gap's cell
- * take. */
+ * position, which only a persistent empty paragraph's and a gap's cell take. */
 static void sem_target(semantic_writer *w, const litryn_forward_targets *targets, size_t id,
                        bool sources)
 {
@@ -2903,11 +2356,7 @@ static void sem_target(semantic_writer *w, const litryn_forward_targets *targets
     if (sources)
     {
         sem_relative(w, t->gap_position, &w->source, &w->base.source);
-        /* A target with no marker origin (a Text's) gives no position: an absolute zero there
-         * would make every later origin on the page absolute, an edit before the page changing
-         * its signature. */
-        sem_relative(w, t->marker_origin.length ? t->marker_origin.start : SIZE_MAX, &w->source,
-                     &w->base.source);
+        sem_relative(w, t->marker_origin.start, &w->source, &w->base.source);
         sem_put(w, t->marker_origin.length);
     }
 }
@@ -2947,19 +2396,10 @@ static litryn_result sign_items(semantic_writer *w, const litryn_evaluated_snaps
             sem_put(w, m->source.logical_length);
             sem_put(w, m->source.generated_start);
             sem_put(w, m->source.generated_length);
-            /* Only a target's mappings give cells their stops' source positions: an inline
-             * object's (a field's generated label among them) its construct's whole origin. */
-            litryn_authored_origin origin = m->source.origin;
-            if (mapped[j] != SIZE_MAX && mapped[j] < targets->targets.length &&
-                ((const litryn_forward_target *)targets->targets.data)[mapped[j]].kind ==
-                    LITRYN_FORWARD_TARGET_OBJECT)
-            {
-                origin =
-                    ((const litryn_forward_target *)targets->targets.data)[mapped[j]].marker_origin;
-            }
-            sem_relative(w, mapped[j] != SIZE_MAX ? origin.start : SIZE_MAX, &w->source,
+            /* Only a target's mappings give cells their stops' source positions. */
+            sem_relative(w, mapped[j] != SIZE_MAX ? m->source.origin.start : SIZE_MAX, &w->source,
                          &w->base.source);
-            sem_put(w, mapped[j] != SIZE_MAX ? origin.length : 0);
+            sem_put(w, mapped[j] != SIZE_MAX ? m->source.origin.length : 0);
             if (m->source.logical_length && m->source.owner.domain == LITRYN_FLOW_AUTHORED)
             {
                 if (!w->fragment || w->text.index != m->source.text.index ||
@@ -2990,60 +2430,18 @@ static litryn_result sign_items(semantic_writer *w, const litryn_evaluated_snaps
 
 /* A page's items: the item ending just before `low` (a hard line's break coverage reads it)
  * through the last starting before `high`. */
-/* Where a walk forward through a snapshot's items stands (item_range_from): its chunk and the
- * last range's end. */
-typedef struct item_walk
-{
-    size_t at, last;
-} item_walk;
-
-static void item_range_from(const litryn_evaluated_snapshot *s, item_walk *w, size_t low,
-                            size_t high, size_t *first, size_t *end)
-{
-    size_t probes = 0;
-    /* A range following the last starts at or just before the last's end item. */
-    const size_t lo =
-        litryn_text_item_search(&s->records, &w->at, LITRYN_TEXT_ITEM_ENDS_PAST, low,
-                                w->last != SIZE_MAX && w->last ? w->last - 1 : w->last, &probes);
-    *first = lo ? lo - 1 : 0;
-    /* The first starting at or past `high`, never before *first. Reaching holds for a suffix of
-     * the items, so when *first falls short the answer is past it: a line holds a few items, so
-     * they are galloped over from *first, then the last step searched. */
-    const litryn_text_itemization_view *v = &s->records;
-    size_t below = *first; /* Every item before it falls short, or *end is *first anyway. */
-    size_t hi = *first;
-    for (size_t step = 1; hi < v->item_count; step *= 2)
-    {
-        const litryn_text_item t = litryn_text_item_at(v, &w->at, hi);
-        if (litryn_text_item_reaches(&t, LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST, high))
-        {
-            break;
-        }
-        below = hi + 1;
-        hi = step < v->item_count - hi ? hi + step : v->item_count;
-    }
-    while (below < hi)
-    {
-        const size_t mid = below + (hi - below) / 2;
-        const litryn_text_item t = litryn_text_item_at(v, &w->at, mid);
-        if (litryn_text_item_reaches(&t, LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST, high))
-        {
-            hi = mid;
-        }
-        else
-        {
-            below = mid + 1;
-        }
-    }
-    *end = hi;
-    w->last = hi;
-}
-
 static void item_range(const litryn_evaluated_snapshot *s, size_t low, size_t high, size_t *first,
                        size_t *end)
 {
-    item_walk w = {.at = 0, .last = SIZE_MAX};
-    item_range_from(s, &w, low, high, first, end);
+    size_t at = 0;
+    size_t probes = 0;
+    const size_t lo = litryn_text_item_search(&s->records, &at, LITRYN_TEXT_ITEM_ENDS_PAST, low,
+                                              SIZE_MAX, &probes);
+    *first = lo ? lo - 1 : 0;
+    /* The first starting at or past `high`, never before *first. */
+    const size_t hi = litryn_text_item_search(&s->records, &at, LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST,
+                                              high, SIZE_MAX, &probes);
+    *end = hi > *first ? hi : *first;
 }
 
 enum
@@ -3076,129 +2474,12 @@ static bool moved(size_t now, size_t was, deltas *d, size_t kind)
     return now - was == d->by[kind];
 }
 
-/* Whether mapping target g and the previous one, h, are alike: moved by one delta (edit target),
- * of one kind, their authorities moved by one delta (authority) and of one kind. An inline
- * object's stops are its construct's two ends, so its whole origin moves by the line's source
- * delta with its length kept: a footnote whose body changed shows the same marker, its end moved.
- */
-static bool same_target(const litryn_forward_targets *t, const litryn_forward_targets *pt, size_t g,
-                        size_t h, deltas *d)
-{
-    if (!moved(g, h, d, 1))
-    {
-        return false;
-    }
-    if (g == SIZE_MAX)
-    {
-        return true;
-    }
-    const litryn_forward_target *tx = t->targets.data;
-    const litryn_forward_target *ty = pt->targets.data;
-    const litryn_visual_authority *ax = t->authorities.data;
-    const litryn_visual_authority *ay = pt->authorities.data;
-    if (g >= t->targets.length || h >= pt->targets.length || tx[g].kind != ty[h].kind ||
-        !moved(tx[g].authority, ty[h].authority, d, 2))
-    {
-        return false;
-    }
-    if (tx[g].kind == LITRYN_FORWARD_TARGET_OBJECT &&
-        (tx[g].marker_origin.source_entry != ty[h].marker_origin.source_entry ||
-         tx[g].marker_origin.length != ty[h].marker_origin.length ||
-         !moved(tx[g].marker_origin.start, ty[h].marker_origin.start, d, 3)))
-    {
-        return false;
-    }
-    return tx[g].authority == SIZE_MAX ||
-           (tx[g].authority < t->authorities.length && ty[h].authority < pt->authorities.length &&
-            ax[tx[g].authority].kind == ay[ty[h].authority].kind);
-}
-
-/* Whether a supplier and the previous one add alike: domain, forward declaration's state and
- * component moved by one delta (component). */
-static bool same_supplier(const litryn_evaluated_snapshot *s, const litryn_text_supplier *u,
-                          const litryn_evaluated_snapshot *ps, const litryn_text_supplier *v,
-                          deltas *d)
-{
-    if (u->owner.occurrence >= s->occurrence_count || v->owner.occurrence >= ps->occurrence_count ||
-        u->owner.domain != v->owner.domain)
-    {
-        return false;
-    }
-    const litryn_evaluated_occurrence *uo = &s->occurrences[u->owner.occurrence];
-    const litryn_evaluated_occurrence *vo = &ps->occurrences[v->owner.occurrence];
-    const size_t fu = uo->forward < s->forward_count ? s->forwards[uo->forward].state + 1u : 0;
-    const size_t fv = vo->forward < ps->forward_count ? ps->forwards[vo->forward].state + 1u : 0;
-    return fu == fv && moved(uo->component, vo->component, d, 0);
-}
-
-/* Whether item i, in place a of its itemization, and the previous item j, in place b of a chunk
- * other than a's, hold equal records moved: kind, suppression, length and place from the line's
- * start (from, pfrom); each mapping's every field, its place from the line's start and its source
- * origin moved by one delta (source); its supplier alike, the same Text (locator); its generated
- * bytes; its target alike. What one held chunk shows by being the same, this shows record by record
- * (an edit in the paragraph's own Text makes it a new chunk). */
-static bool same_item_records(const litryn_evaluated_snapshot *s, const litryn_forward_targets *t,
-                              const litryn_text_chunk_place *a, size_t i, size_t from,
-                              const litryn_evaluated_snapshot *ps, const litryn_forward_targets *pt,
-                              const litryn_text_chunk_place *b, size_t j, size_t pfrom, deltas *d)
-{
-    const litryn_text_chunk *ka = a->chunk;
-    const litryn_text_chunk *kb = b->chunk;
-    const litryn_text_item_record *u = &ka->items[i - a->item];
-    const litryn_text_item_record *v = &kb->items[j - b->item];
-    if (u->kind != v->kind || u->suppression != v->suppression ||
-        u->logical_length != v->logical_length || u->mapping_count != v->mapping_count ||
-        a->logical + u->logical_start - from != b->logical + v->logical_start - pfrom ||
-        u->first_mapping + u->mapping_count > ka->mapping_count ||
-        v->first_mapping + v->mapping_count > kb->mapping_count)
-    {
-        return false;
-    }
-    const size_t *mx = t->mappings.data;
-    const size_t *my = pt->mappings.data;
-    for (size_t m = 0; m < u->mapping_count; ++m)
-    {
-        const litryn_text_mapping_record *x = &ka->mappings[u->first_mapping + m];
-        const litryn_text_mapping_record *y = &kb->mappings[v->first_mapping + m];
-        if (x->supplier >= ka->supplier_count || y->supplier >= kb->supplier_count ||
-            x->generated_start != y->generated_start ||
-            x->generated_length != y->generated_length || x->fragment_index != y->fragment_index ||
-            x->source_entry != y->source_entry || x->origin_occurrence != y->origin_occurrence ||
-            x->origin_role != y->origin_role || x->origin_length != y->origin_length ||
-            x->logical_length != y->logical_length || x->role != y->role ||
-            a->logical + x->logical_start - from != b->logical + y->logical_start - pfrom)
-        {
-            return false;
-        }
-        if (x->generated_length && (x->generated_start > ka->byte_count ||
-                                    x->generated_length > ka->byte_count - x->generated_start ||
-                                    y->generated_start > kb->byte_count ||
-                                    y->generated_length > kb->byte_count - y->generated_start ||
-                                    memcmp(ka->bytes + x->generated_start,
-                                           kb->bytes + y->generated_start, x->generated_length)))
-        {
-            return false;
-        }
-        const litryn_text_supplier *us = &s->records.suppliers[a->supplier + x->supplier];
-        const litryn_text_supplier *vs = &ps->records.suppliers[b->supplier + y->supplier];
-        if (!same_supplier(s, us, ps, vs, d) ||
-            !moved(us->origin_base + x->origin_start, vs->origin_base + y->origin_start, d, 3) ||
-            !same_target(t, pt, mx[a->mapping + u->first_mapping + m],
-                         my[b->mapping + v->first_mapping + m], d))
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
 /* Whether page p's items part is the previous page's moved: every item it reads lies in a chunk
  * the previous page read at the same place among its items (the same held chunk, so the same
  * records), at the same distance from the page's start, and what each supplier adds (domain,
  * component, forward declaration's state, origin) and each mapping's target (its kind,
  * authority and authority's kind) moved by one delta per kind. The fragment kinds follow from
- * the chunk: its Texts are the same nodes. An item in another chunk than the previous one's is
- * compared record by record (same_item_records). */
+ * the chunk: its Texts are the same nodes. */
 static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_targets *t,
                        size_t lo, size_t hi, size_t from, const litryn_evaluated_snapshot *ps,
                        const litryn_forward_targets *pt, size_t plo, size_t phi, size_t pfrom,
@@ -3212,6 +2493,10 @@ static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_
     const litryn_text_itemization_view *y = &ps->records;
     const size_t *mx = t->mappings.data;
     const size_t *my = pt->mappings.data;
+    const litryn_forward_target *tx = t->targets.data;
+    const litryn_forward_target *ty = pt->targets.data;
+    const litryn_visual_authority *ax = t->authorities.data;
+    const litryn_visual_authority *ay = pt->authorities.data;
     size_t cx = 0;
     size_t cy = 0;
     for (size_t i = lo, j = plo; i < hi;)
@@ -3219,17 +2504,7 @@ static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_
         const litryn_text_chunk_place *a = &x->chunks[litryn_text_chunk_of_item(x, &cx, i)];
         const litryn_text_chunk_place *b = &y->chunks[litryn_text_chunk_of_item(y, &cy, j)];
         const litryn_text_chunk *k = a->chunk;
-        if (k != b->chunk)
-        {
-            if (!same_item_records(s, t, a, i, from, ps, pt, b, j, pfrom, d))
-            {
-                return false;
-            }
-            ++i;
-            ++j;
-            continue;
-        }
-        if (i - a->item != j - b->item || a->logical - from != b->logical - pfrom)
+        if (k != b->chunk || i - a->item != j - b->item || a->logical - from != b->logical - pfrom)
         {
             return false;
         }
@@ -3237,7 +2512,19 @@ static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_
         {
             const litryn_text_supplier *u = &x->suppliers[a->supplier + q];
             const litryn_text_supplier *v = &y->suppliers[b->supplier + q];
-            if (!same_supplier(s, u, ps, v, d) || !moved(u->origin_base, v->origin_base, d, 3))
+            if (u->owner.occurrence >= s->occurrence_count ||
+                v->owner.occurrence >= ps->occurrence_count || u->owner.domain != v->owner.domain)
+            {
+                return false;
+            }
+            const litryn_evaluated_occurrence *uo = &s->occurrences[u->owner.occurrence];
+            const litryn_evaluated_occurrence *vo = &ps->occurrences[v->owner.occurrence];
+            const size_t fu =
+                uo->forward < s->forward_count ? s->forwards[uo->forward].state + 1u : 0;
+            const size_t fv =
+                vo->forward < ps->forward_count ? ps->forwards[vo->forward].state + 1u : 0;
+            if (fu != fv || !moved(uo->component, vo->component, d, 0) ||
+                !moved(u->origin_base, v->origin_base, d, 3))
             {
                 return false;
             }
@@ -3249,7 +2536,25 @@ static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_
             const litryn_text_item_record *item = &k->items[r];
             for (size_t m = item->first_mapping; m < item->first_mapping + item->mapping_count; ++m)
             {
-                if (!same_target(t, pt, mx[a->mapping + m], my[b->mapping + m], d))
+                const size_t g = mx[a->mapping + m];
+                const size_t h = my[b->mapping + m];
+                if (!moved(g, h, d, 1))
+                {
+                    return false;
+                }
+                if (g == SIZE_MAX)
+                {
+                    continue;
+                }
+                if (g >= t->targets.length || h >= pt->targets.length || tx[g].kind != ty[h].kind ||
+                    !moved(tx[g].authority, ty[h].authority, d, 2))
+                {
+                    return false;
+                }
+                if (tx[g].authority != SIZE_MAX &&
+                    (tx[g].authority >= t->authorities.length ||
+                     ty[h].authority >= pt->authorities.length ||
+                     ax[tx[g].authority].kind != ay[ty[h].authority].kind))
                 {
                     return false;
                 }
@@ -3271,16 +2576,6 @@ static bool block_moved(const litryn_glyph_geometry_line *a, const litryn_glyph_
            (litryn_i64)a->block_end - (litryn_i64)b->block_end == start;
 }
 
-/* Whether line li's regions start `by` below line ml's: a framed line's top stops at its box's
- * (framed_top), as a column's first line raised by a first baseline does. */
-static bool top_moved(const litryn_text_display_view *d, size_t li,
-                      const litryn_text_display_view *o, size_t ml, litryn_i64 by)
-{
-    return framed_top(d, li, (int64_t)d->lines[li].block_start) -
-               framed_top(o, ml, (int64_t)o->lines[ml].block_start) ==
-           by;
-}
-
 /* Whether line li of d and line ml of o have equal signatures (what their records follow from
  * apart from their positions). */
 static bool same_signature(const litryn_text_display_view *d, size_t li,
@@ -3298,11 +2593,12 @@ static bool same_signature(const litryn_text_display_view *d, size_t li,
 }
 
 /* The proof that line li reads line ml's items moved (from SIZE_MAX: it does not). */
-static litryn_line_move
-prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s,
-           const litryn_forward_targets *targets, size_t li, const litryn_text_display_view *o,
-           const litryn_evaluated_snapshot *ps, const litryn_forward_targets *previous_targets,
-           size_t ml, item_walk *walks)
+static litryn_line_move prove_line(const litryn_text_display_view *d,
+                                   const litryn_evaluated_snapshot *s,
+                                   const litryn_forward_targets *targets, size_t li,
+                                   const litryn_text_display_view *o,
+                                   const litryn_evaluated_snapshot *ps,
+                                   const litryn_forward_targets *previous_targets, size_t ml)
 {
     litryn_line_move m = {.from = SIZE_MAX};
     const litryn_glyph_geometry_line *line = &d->lines[li];
@@ -3310,18 +2606,15 @@ prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s
     litryn_i64 dy = 0;
     if (!line->cluster_count || line->cluster_count != was->cluster_count ||
         line->logical_length != was->logical_length || !block_moved(line, was, &dy) ||
-        !top_moved(d, li, o, ml, dy) || line->paragraph >= s->paragraph_count ||
-        was->paragraph >= ps->paragraph_count ||
+        line->paragraph >= s->paragraph_count || was->paragraph >= ps->paragraph_count ||
         s->paragraphs[line->paragraph].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
         ps->paragraphs[was->paragraph].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
     {
         return m;
     }
     size_t lo = 0, hi = 0, plo = 0, phi = 0;
-    item_range_from(s, &walks[0], line->logical_start, line->logical_start + line->logical_length,
-                    &lo, &hi);
-    item_range_from(ps, &walks[1], was->logical_start, was->logical_start + was->logical_length,
-                    &plo, &phi);
+    item_range(s, line->logical_start, line->logical_start + line->logical_length, &lo, &hi);
+    item_range(ps, was->logical_start, was->logical_start + was->logical_length, &plo, &phi);
     deltas by = {0};
     if (!same_items(s, targets, lo, hi, line->logical_start, ps, previous_targets, plo, phi,
                     was->logical_start, &by))
@@ -3330,9 +2623,6 @@ prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s
     }
     return (litryn_line_move){
         .from = ml,
-        .lo = lo,
-        .hi = hi,
-        .was_lo = plo,
         .component = by.by[0],
         .target = by.by[1],
         .authority = by.by[2],
@@ -3386,8 +2676,6 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
     const long long shift = (long long)d.line_count - (long long)o.line_count;
     long long proved = 0;
     bool have_proved = false;
-    /* Each snapshot's items, walked forward as lines are proved in order. */
-    item_walk walks[2] = {{.at = 0, .last = SIZE_MAX}, {.at = 0, .last = SIZE_MAX}};
     for (size_t li = 0; r == LITRYN_OK && li < d.line_count; ++li)
     {
         litryn_line_move m = {.from = SIZE_MAX};
@@ -3414,7 +2702,7 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
             {
                 continue;
             }
-            m = prove_line(&d, &s, targets, li, &o, &ps, previous_targets, ml, walks);
+            m = prove_line(&d, &s, targets, li, &o, &ps, previous_targets, ml);
         }
         if (m.from != SIZE_MAX)
         {
@@ -3437,16 +2725,9 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
  * lines' (logical start, cluster, line) and their origins', when every one is a text cluster or a
  * source break (no other kind reads only the line). *passed false: nothing appended, the line is
  * built. */
-/* Line li, proved moved from line m.from of the last display (litryn_line_move): its cells are
- * that line's of the last index, each moved by the two lines' differences (cluster, line, start,
- * positions) and the proof's (target, authority). With ranges (an index assembled from chunks),
- * they stand as the range of the last index's segment holding them, joined to the range before
- * when it continues it, unread but for their kinds; else they are copied into cells. Its stops'
- * sources move with it. *passed false: nothing added, the line is built. */
 static litryn_result pass_line(const litryn_text_display_view *d, const litryn_inspection_reuse *u,
                                size_t li, size_t *visits, size_t limit, litryn_vector *cells,
-                               litryn_vector *ranges, source_builder *src, litryn_allocator share,
-                               bool *passed)
+                               source_builder *src, litryn_allocator share, bool *passed)
 {
     *passed = false;
     const litryn_line_move *m = &u->lines[li];
@@ -3466,12 +2747,8 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
     litryn_native_edit_segment g = {0};
     size_t at = 0;
     size_t count = 0;
-    size_t from = first;
-    unsigned kinds = 0;
-    bool ran = false; /* Its count and kinds from the chunk's line table. */
     for (size_t k = first; k < end && !count; ++k)
     {
-        from = k;
         TRY(litryn_native_edit_segment_get(u->interaction->geometry, k, &g));
         size_t lo = 0;
         size_t hi = g.count;
@@ -3488,12 +2765,7 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
             }
         }
         at = lo;
-        size_t stop = 0;
-        ran = at < g.count && litryn_native_edit_segment_cell(&g, at).line == ml &&
-              litryn_native_edit_segment_line_run(&g, at, &stop, &kinds);
-        count = ran ? stop - at : 0;
-        while (!ran && at + count < g.count &&
-               litryn_native_edit_segment_cell(&g, at + count).line == ml)
+        while (at + count < g.count && litryn_native_edit_segment_cell(&g, at + count).line == ml)
         {
             ++count;
         }
@@ -3507,43 +2779,6 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
         return LITRYN_ERROR_LIMIT;
     }
     *visits += count;
-    if (ranges && (m->have & 4u))
-    {
-        const unsigned passable =
-            1u << LITRYN_NATIVE_EDIT_TEXT_CLUSTER | 1u << LITRYN_NATIVE_EDIT_SOURCE_BREAK;
-        bool usable = li < UINT32_MAX && line->page < UINT32_MAX && (!ran || !(kinds & ~passable));
-        for (size_t i = 0; !ran && i < count && usable; ++i)
-        {
-            const unsigned char kind = g.cells[at + i].kind;
-            usable =
-                kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER || kind == LITRYN_NATIVE_EDIT_SOURCE_BREAK;
-        }
-        if (!usable)
-        {
-            return LITRYN_OK;
-        }
-        /* Unsigned wraparound is defined; each number a cell holds lands on its new one. */
-        litryn_native_edit_segment moved = litryn_native_edit_segment_range(&g, at, at + count);
-        moved.page = line->page;
-        moved.target = g.target + m->target;
-        moved.line = g.line + (li - ml);
-        moved.cluster = g.cluster - was->first_cluster + line->first_cluster;
-        moved.start = g.start - was->logical_start + line->logical_start;
-        moved.navigation_group = g.navigation_group + m->authority;
-        moved.x = g.x + m->inline_by;
-        moved.y = g.y + m->block_by;
-        TRY(source_pass(src, u->interaction, 2 * (g.first_cell + at), 2 * count,
-                        (m->have & 8u) ? m->source : 0, share));
-        passed_page *last =
-            ranges->length ? (passed_page *)ranges->data + ranges->length - 1 : NULL;
-        if (!last || last->from != from || !litryn_native_edit_segment_join(&last->placed, &moved))
-        {
-            const passed_page pass = {.placed = moved, .from = from};
-            TRY(litryn_vector_append(ranges, &pass, 1));
-        }
-        *passed = true;
-        return LITRYN_OK;
-    }
     const size_t base = cells->length;
     TRY(litryn_vector_reserve(cells, base + count));
     bool usable = li < UINT32_MAX && line->page < UINT32_MAX;
@@ -3587,305 +2822,14 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
     return LITRYN_OK;
 }
 
-/* Where the run of a page's lines starting at sorted extent l ends (its extents' end in *to):
- * lines whose extents no other page's line starts between. */
-static size_t run_end(const litryn_text_display_view *d, const size_t *starts,
-                      const page_extent *extents, size_t n, size_t l, size_t *to)
-{
-    *to = extents[l].end;
-    size_t next = l + 1;
-    while (next < n && (extents[next].start <= *to ||
-                        !starts_within(starts, d->line_count, *to, extents[next].start)))
-    {
-        *to = extents[next].end > *to ? extents[next].end : *to;
-        ++next;
-    }
-    return next;
-}
-
-/* Whether every kind `set` holds a base for moves by a difference d found. */
-static bool set_moved(unsigned set, const deltas *d)
-{
-    const unsigned kinds[4] = {SET_COMPONENT, SET_TARGET, SET_AUTHORITY, SET_SOURCE};
-    for (size_t k = 0; k < 4; ++k)
-    {
-        if ((set & kinds[k]) && !d->have[k])
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-static unsigned writer_set(const semantic_writer *w)
-{
-    return (w->component ? SET_COMPONENT : 0u) | (w->target ? SET_TARGET : 0u) |
-           (w->authority ? SET_AUTHORITY : 0u) | (w->source ? SET_SOURCE : 0u);
-}
-
-/* Piece p's origin and bases after its bytes, relative to the page's (the first piece reading a
- * kind sets the page's base for it). */
-static void piece_trailer(semantic_writer *w, const page_piece *p, size_t from)
-{
-    sem_signed(w, (litryn_i64)(p->origin - from));
-    sem_relative(w, (p->set & SET_COMPONENT) ? p->base.component : SIZE_MAX, &w->component,
-                 &w->base.component);
-    sem_relative(w, (p->set & SET_TARGET) ? p->base.target : SIZE_MAX, &w->target, &w->base.target);
-    sem_relative(w, (p->set & SET_AUTHORITY) ? p->base.authority : SIZE_MAX, &w->authority,
-                 &w->base.authority);
-    sem_relative(w, (p->set & SET_SOURCE) ? p->base.source : SIZE_MAX, &w->source, &w->base.source);
-}
-
-/* The last capture's piece the line's move (litryn_line_move, proved over the line's own items)
- * takes, its items either side proved too, with the move's differences (*by). NULL for none. */
-static const page_piece *piece_moved(const litryn_evaluated_snapshot *s,
-                                     const litryn_forward_targets *targets,
-                                     const litryn_page_semantics_previous *previous,
-                                     const page_piece *piece, size_t line, size_t *ml, deltas *by)
-{
-    *ml = SIZE_MAX;
-    if (!previous->moves || line >= previous->move_count ||
-        previous->moves[line].from >= previous->semantics->line_pieces.length)
-    {
-        return NULL;
-    }
-    const litryn_line_move *m = &previous->moves[line];
-    *ml = m->from;
-    const size_t at = ((const size_t *)previous->semantics->line_pieces.data)[m->from];
-    if (at == SIZE_MAX)
-    {
-        return NULL;
-    }
-    const page_piece *o = (const page_piece *)previous->semantics->pieces.data + at;
-    deltas t = {.have = {(m->have & 1u) != 0, (m->have & 2u) != 0, (m->have & 4u) != 0,
-                         (m->have & 8u) != 0},
-                .by = {m->component, m->target, m->authority, m->source}};
-    /* The move proved the line's own items, [line_lo, line_hi), against the last line's, which
-     * that line's piece recorded: of the piece only its items outside them need proving. */
-    const size_t before = piece->line_lo - piece->lo; /* The piece starts at or before them. */
-    const size_t after = piece->hi > piece->line_hi ? piece->hi - piece->line_hi : 0;
-    if (piece->line_lo != m->lo || o->line_lo != m->was_lo || piece->lo > piece->line_lo ||
-        o->lo > o->line_lo || o->line_lo - o->lo != before ||
-        o->hi - o->lo != piece->hi - piece->lo ||
-        o->line_hi - o->line_lo != piece->line_hi - piece->line_lo ||
-        (before && !same_items(s, targets, piece->lo, piece->line_lo, piece->origin, previous->view,
-                               previous->targets, o->lo, o->line_lo, o->origin, &t)) ||
-        (after && !same_items(s, targets, piece->line_hi, piece->hi, piece->origin, previous->view,
-                              previous->targets, o->line_hi, o->hi, o->origin, &t)) ||
-        !set_moved(o->set, &t))
-    {
-        return NULL;
-    }
-    *by = t;
-    return o;
-}
-
-/* The last capture's piece line `line` may take: its move's (piece_moved), else the display's
- * match for it, else the line at the last taken piece's offset; it reads the same items moved
- * (same_items, *by) and moves every base it sets. NULL for none. */
-static const page_piece *
-piece_taken(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s,
-            const litryn_forward_targets *targets, const litryn_page_semantics_previous *previous,
-            const page_piece *piece, size_t line, long long *offset, bool *have_offset, deltas *by)
-{
-    if (!previous)
-    {
-        return NULL;
-    }
-    size_t proved = SIZE_MAX;
-    const page_piece *was = piece_moved(s, targets, previous, piece, line, &proved, by);
-    if (was)
-    {
-        *offset = (long long)proved - (long long)line;
-        *have_offset = true;
-        return was;
-    }
-    const page_piece *old = previous->semantics->pieces.data;
-    const size_t *old_lines = previous->semantics->line_pieces.data;
-    const size_t count = previous->semantics->line_pieces.length;
-    const size_t candidates[2] = {d->line_matches ? d->line_matches[line] : SIZE_MAX,
-                                  *have_offset && (long long)line + *offset >= 0
-                                      ? (size_t)((long long)line + *offset)
-                                      : SIZE_MAX};
-    for (size_t c = 0; c < 2; ++c)
-    {
-        const size_t ml = candidates[c];
-        if (ml >= count || old_lines[ml] == SIZE_MAX || ml == proved || (c && ml == candidates[0]))
-        {
-            continue;
-        }
-        const page_piece *o = &old[old_lines[ml]];
-        deltas t = {0};
-        if (o->hi - o->lo == piece->hi - piece->lo &&
-            same_items(s, targets, piece->lo, piece->hi, piece->origin, previous->view,
-                       previous->targets, o->lo, o->hi, o->origin, &t) &&
-            set_moved(o->set, &t))
-        {
-            *by = t;
-            *offset = (long long)ml - (long long)line;
-            *have_offset = true;
-            return o;
-        }
-    }
-    return NULL;
-}
-
-/* The items line `line` (its extent e) reads itself: its move's, which proved them, else found. */
-static void line_items(const litryn_evaluated_snapshot *s,
-                       const litryn_page_semantics_previous *previous, size_t line,
-                       const page_extent *e, item_walk *walk, size_t *lo, size_t *hi)
-{
-    if (previous && previous->moves && line < previous->move_count &&
-        previous->moves[line].from != SIZE_MAX)
-    {
-        *lo = previous->moves[line].lo;
-        *hi = previous->moves[line].hi;
-        return;
-    }
-    item_range_from(s, walk, e->start, e->end, lo, hi);
-}
-
-/* The page's items part, a piece per line in each run (page_piece): a line the display took from
- * the last display whose piece reads the same items moved takes that piece's bytes, its bases
- * moved by the differences (under verify they are signed as well and must be equal); any other
- * is signed. */
-static litryn_result
-sign_pieces(semantic_writer *w, const litryn_text_display_view *d,
-            const litryn_evaluated_snapshot *s, const litryn_forward_targets *targets,
-            const litryn_authored_result *authored, const litryn_page_semantics_previous *previous,
-            const litryn_glyph_geometry_page *page, size_t from, const size_t *starts,
-            const page_extent *extents, const page_run *made, page_items *mark,
-            litryn_vector *pieces, size_t *line_pieces, size_t *taken_pieces)
-{
-    long long offset = 0;
-    bool have_offset = false;
-    item_walk own = {.at = 0, .last = SIZE_MAX};
-    mark->piece_first = pieces->length;
-    size_t run = 0;
-    for (size_t l = 0; l < page->line_count; ++run)
-    {
-        size_t to = 0;
-        const size_t next = run_end(d, starts, extents, page->line_count, l, &to);
-        sem_put(w, next - l);
-        size_t own_lo = 0, own_hi = 0; /* Line l's own items, then each next line's. */
-        line_items(s, previous, page->first_line + extents[l].line, &extents[l], &own, &own_lo,
-                   &own_hi);
-        for (size_t k = l; k < next; ++k)
-        {
-            page_piece piece = {.run = run,
-                                .line = extents[k].line,
-                                .origin = extents[k].start,
-                                .line_lo = own_lo,
-                                .line_hi = own_hi};
-            /* From its own first item to the next line's: the run's pieces partition its items. */
-            piece.lo = k == l ? made[run].lo : own_lo;
-            if (k + 1 < next)
-            {
-                line_items(s, previous, page->first_line + extents[k + 1].line, &extents[k + 1],
-                           &own, &own_lo, &own_hi);
-            }
-            piece.hi = k + 1 < next ? own_lo : made[run].hi;
-            piece.hi = piece.hi > piece.lo ? piece.hi : piece.lo;
-            const size_t line = page->first_line + piece.line;
-            deltas by = {0};
-            const page_piece *was =
-                piece_taken(d, s, targets, previous, &piece, line, &offset, &have_offset, &by);
-            sem_flush(w);
-            TRY(w->status);
-            piece.offset = w->bytes->length;
-            if (was && !previous->verify)
-            {
-                TRY(litryn_vector_append(
-                    w->bytes, (const unsigned char *)previous->semantics->bytes.data + was->offset,
-                    was->length));
-                piece.set = was->set;
-                piece.base = was->base;
-                piece.base.component += by.by[0];
-                piece.base.target += by.by[1];
-                piece.base.authority += by.by[2];
-                piece.base.source += by.by[3];
-                ++*taken_pieces;
-            }
-            else
-            {
-                semantic_writer p = {.bytes = w->bytes};
-                TRY(sign_items(&p, s, targets, authored, piece.origin, piece.lo, piece.hi));
-                sem_flush(&p);
-                TRY(p.status);
-                piece.set = writer_set(&p);
-                piece.base = p.base;
-                if (was &&
-                    (piece.set != was->set || w->bytes->length - piece.offset != was->length ||
-                     memcmp((const unsigned char *)w->bytes->data + piece.offset,
-                            (const unsigned char *)previous->semantics->bytes.data + was->offset,
-                            was->length) ||
-                     ((piece.set & SET_COMPONENT) &&
-                      piece.base.component != was->base.component + by.by[0]) ||
-                     ((piece.set & SET_TARGET) &&
-                      piece.base.target != was->base.target + by.by[1]) ||
-                     ((piece.set & SET_AUTHORITY) &&
-                      piece.base.authority != was->base.authority + by.by[2]) ||
-                     ((piece.set & SET_SOURCE) &&
-                      piece.base.source != was->base.source + by.by[3])))
-                {
-                    return LITRYN_ERROR_INVALID_ARGUMENT; /* Verify: the taken piece differs. */
-                }
-                *taken_pieces += was != NULL; /* Verify counts what it would take. */
-            }
-            piece.length = w->bytes->length - piece.offset;
-            piece_trailer(w, &piece, from);
-            line_pieces[line] = pieces->length;
-            TRY(litryn_vector_append(pieces, &piece, 1));
-            ++mark->pieces;
-        }
-        l = next;
-    }
-    return w->status;
-}
-
-/* The pieces of page pm of the last capture, for this page copied from it (its bytes from
- * was_start now at page_start, its runs `made` were `was_runs`, every kind moved by `by`). */
-static litryn_result pieces_copied(const litryn_page_semantics_previous *previous,
-                                   const page_items *pm, const page_run *was_runs,
-                                   const page_run *made, const litryn_glyph_geometry_page *page,
-                                   size_t was_start, size_t page_start, size_t logical_by,
-                                   const deltas *by, page_items *mark, litryn_vector *pieces,
-                                   size_t *line_pieces)
-{
-    const page_piece *old = (const page_piece *)previous->semantics->pieces.data + pm->piece_first;
-    mark->piece_first = pieces->length;
-    mark->pieces = pm->pieces;
-    TRY(litryn_vector_reserve(pieces, pieces->length + pm->pieces));
-    for (size_t k = 0; k < pm->pieces; ++k)
-    {
-        page_piece p = old[k];
-        if (p.run >= pm->runs || p.line >= page->line_count)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        p.offset = p.offset - was_start + page_start;
-        p.lo = p.lo - was_runs[p.run].lo + made[p.run].lo;
-        p.hi = p.hi - was_runs[p.run].lo + made[p.run].lo;
-        p.line_lo = p.line_lo - was_runs[p.run].lo + made[p.run].lo;
-        p.line_hi = p.line_hi - was_runs[p.run].lo + made[p.run].lo;
-        p.origin += logical_by;
-        p.base.component += by->by[0];
-        p.base.target += by->by[1];
-        p.base.authority += by->by[2];
-        p.base.source += by->by[3];
-        line_pieces[page->first_line + p.line] = pieces->length;
-        TRY(litryn_vector_append(pieces, &p, 1));
-    }
-    return LITRYN_OK;
-}
-
-static litryn_result sign_semantics(
-    semantic_writer *w, const litryn_text_display_view *d, const litryn_evaluated_snapshot *s,
-    const litryn_forward_targets *targets, const litryn_native_gap_placements *gaps,
-    size_t *gap_cursor, const litryn_authored_result *authored, size_t p,
-    const litryn_page_semantics_previous *previous, size_t page_start, page_items *mark,
-    size_t *copied, size_t *taken, const size_t *starts, page_extent *extents, litryn_vector *runs,
-    litryn_vector *pieces, size_t *line_pieces, size_t *taken_pieces)
+static litryn_result sign_semantics(semantic_writer *w, const litryn_text_display_view *d,
+                                    const litryn_evaluated_snapshot *s,
+                                    const litryn_forward_targets *targets,
+                                    const litryn_native_gap_placements *gaps, size_t *gap_cursor,
+                                    const litryn_authored_result *authored, size_t p,
+                                    const litryn_page_semantics_previous *previous,
+                                    size_t page_start, page_items *mark, size_t *copied,
+                                    const size_t *starts, page_extent *extents, litryn_vector *runs)
 {
     const litryn_glyph_geometry_page *page = &d->pages[p];
     sem_put(w, page->line_count);
@@ -3899,15 +2843,10 @@ static litryn_result sign_semantics(
     /* Its lines' extents in logical order. A page's items are those of its runs: lines whose
      * extents no other page's line starts between (a page holding its column's footnotes holds
      * the text's lines and the notes' far after them, which every page between reads). */
-    /* With a paragraph-local edit: whether every line is before its paragraphs, or after them. */
-    const litryn_page_semantics_local *local = previous ? previous->local : NULL;
-    bool before = !!local, after = !!local;
     for (size_t l = 0; l < page->line_count; ++l)
     {
         const litryn_glyph_geometry_line *line = &d->lines[page->first_line + l];
-        before = before && line->paragraph < local->paragraph;
-        after = after && line->paragraph >= local->paragraph + local->count;
-        page_extent e = {line->logical_start, line->logical_start + line->logical_length, l};
+        page_extent e = {line->logical_start, line->logical_start + line->logical_length};
         size_t at = l;
         while (at > 0 && extents[at - 1].start > e.start)
         {
@@ -3921,8 +2860,15 @@ static litryn_result sign_semantics(
     sem_put(w, from ? 1u : 0u);
     for (size_t l = 0; l < page->line_count;)
     {
-        size_t to = 0;
-        const size_t next = run_end(d, starts, extents, page->line_count, l, &to);
+        size_t to = extents[l].end;
+        size_t next = l + 1;
+        while (next < page->line_count &&
+               (extents[next].start <= to ||
+                !starts_within(starts, d->line_count, to, extents[next].start)))
+        {
+            to = extents[next].end > to ? extents[next].end : to;
+            ++next;
+        }
         /* One byte either side: a hard break before the run's first cell, a generated
          * insertion after its last. */
         page_run run;
@@ -3942,7 +2888,6 @@ static litryn_result sign_semantics(
      * signed and the two compared, bytes and bases. */
     const page_items *was = NULL;
     deltas moved_by = {0};
-    bool away = false; /* Away from a paragraph-local edit (litryn_page_semantics_local). */
     if (previous && previous->matches && p < previous->match_count &&
         previous->matches[p] < previous->semantics->items.length)
     {
@@ -3953,22 +2898,7 @@ static litryn_result sign_semantics(
         const page_run *was_runs = (const page_run *)previous->semantics->runs.data + pm->run_first;
         bool same = pm->lines == page->line_count && pm->runs == mark->runs &&
                     (pb->logical != 0) == (from != 0);
-        /* A page away from a paragraph-local edit is the last one moved by the edit's
-         * differences: nothing but the source and the targets move, and only after the
-         * paragraphs. */
-        away = same && (before || after) && q == p;
-        for (size_t k = 0; away && k < mark->runs; ++k)
-        {
-            away = made[k].hi <= local->first_item ||
-                   made[k].lo >= local->first_item + local->item_count;
-        }
-        if (away)
-        {
-            moved_by =
-                (deltas){.have = {true, true, true, true},
-                         .by = {0, after ? local->targets : 0, 0, after ? local->source : 0}};
-        }
-        for (size_t k = 0; same && !away && k < mark->runs; ++k)
+        for (size_t k = 0; same && k < mark->runs; ++k)
         {
             same = same_items(s, targets, made[k].lo, made[k].hi, from, previous->view,
                               previous->targets, was_runs[k].lo, was_runs[k].hi, pb->logical,
@@ -3987,7 +2917,6 @@ static litryn_result sign_semantics(
             }
         }
     }
-    *taken += was && away;
     const size_t q = was ? previous->matches[p] : 0;
     const litryn_page_semantic_base *pb =
         was ? (const litryn_page_semantic_base *)previous->semantics->bases.data + q : NULL;
@@ -4012,15 +2941,13 @@ static litryn_result sign_semantics(
         w->base.authority = w->authority ? pb->authority + moved_by.by[2] : 0;
         w->base.source = w->source ? pb->source + moved_by.by[3] : 0;
         ++*copied;
-        TRY(w->status);
-        TRY(pieces_copied(
-            previous, was, (const page_run *)previous->semantics->runs.data + was->run_first, made,
-            page, was_start, page_start, from - pb->logical, &moved_by, mark, pieces, line_pieces));
     }
     else
     {
-        TRY(sign_pieces(w, d, s, targets, authored, previous, page, from, starts, extents, made,
-                        mark, pieces, line_pieces, taken_pieces));
+        for (size_t k = 0; k < mark->runs; ++k)
+        {
+            TRY(sign_items(w, s, targets, authored, from, made[k].lo, made[k].hi));
+        }
         sem_flush(w);
         if (was && w->status == LITRYN_OK)
         {
@@ -4100,8 +3027,6 @@ void litryn_page_semantics_destroy(litryn_page_semantics *v)
         litryn_vector_destroy(&v->bases);
         litryn_vector_destroy(&v->items);
         litryn_vector_destroy(&v->runs);
-        litryn_vector_destroy(&v->pieces);
-        litryn_vector_destroy(&v->line_pieces);
         *v = (litryn_page_semantics){0};
     }
 }
@@ -4158,39 +3083,6 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, const litryn_rend
     {
         r = litryn_vector_init(&v.runs, a, sizeof(page_run), _Alignof(page_run));
     }
-    if (r == LITRYN_OK)
-    {
-        r = litryn_vector_init(&v.pieces, a, sizeof(page_piece), _Alignof(page_piece));
-    }
-    if (r == LITRYN_OK)
-    {
-        r = litryn_vector_init(&v.line_pieces, a, sizeof(size_t), _Alignof(size_t));
-    }
-    if (r == LITRYN_OK)
-    {
-        r = litryn_vector_reserve_exact(&v.line_pieces, d.line_count ? d.line_count : 1);
-    }
-    for (size_t l = 0; r == LITRYN_OK && l < d.line_count; ++l)
-    {
-        ((size_t *)v.line_pieces.data)[l] = SIZE_MAX;
-    }
-    if (r == LITRYN_OK)
-    {
-        v.line_pieces.length = d.line_count;
-        r = litryn_vector_reserve_exact(&v.pieces, d.line_count ? d.line_count : 1);
-    }
-    /* The last capture's signature bytes and runs, and an eighth more, sized at once: an edit
-     * changes them little, and growing to them by doubling copies them about once more. */
-    if (r == LITRYN_OK && previous && previous->semantics)
-    {
-        const size_t bytes = previous->semantics->bytes.length;
-        const size_t runs = previous->semantics->runs.length;
-        r = litryn_vector_reserve_exact(&v.bytes, bytes + bytes / 8);
-        if (r == LITRYN_OK)
-        {
-            r = litryn_vector_reserve_exact(&v.runs, runs + runs / 8);
-        }
-    }
     /* Every line's logical start, sorted (where runs end), and room for a page's extents. */
     size_t most = 0;
     for (size_t p = 0; p < d.page_count; ++p)
@@ -4225,16 +3117,11 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, const litryn_rend
     {
         semantic_writer w = {.bytes = &v.bytes};
         page_items mark = {0};
-        /* A pending page holds no items (PUBLISHING "Pending pages"). */
-        r = p >= d.exact_pages
-                ? LITRYN_OK
-                : sign_semantics(&w, &d, &s, targets, gaps, &gap_cursor, authored, p,
-                                 previous && previous->semantics && previous->view &&
-                                         previous->targets
-                                     ? previous
-                                     : NULL,
-                                 v.bytes.length, &mark, &v.copied, &v.taken, starts, extents,
-                                 &v.runs, &v.pieces, v.line_pieces.data, &v.taken_pieces);
+        r = sign_semantics(&w, &d, &s, targets, gaps, &gap_cursor, authored, p,
+                           previous && previous->semantics && previous->view && previous->targets
+                               ? previous
+                               : NULL,
+                           v.bytes.length, &mark, &v.copied, starts, extents, &v.runs);
         sem_flush(&w);
         r = r == LITRYN_OK ? w.status : r;
         if (r == LITRYN_OK)

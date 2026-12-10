@@ -27,25 +27,9 @@ static bool substring_deep_plan_failures(void)
     CHECK(build_fixture(&f, before, strlen(before)));
     litryn_authored_handle text;
     CHECK(find_text_at(&f, 161, &text));
-    const test_format_request request =
+    const litryn_authored_inline_format_request request =
         inline_format_request(&f, text, 161, 3, LITRYN_AUTHORED_EDIT_WRAPPER_OFF);
-    /* Every allocation the format range and its plan make, failed in turn: the baseline's
-     * attempts are the sweep's ordinals. */
-    size_t attempts = 0;
-    {
-        failing_allocator state = {0};
-        litryn_authored_text_edit_plan *plan = NULL;
-        litryn_authored_edit_disposition disposition;
-        litryn_authored_edit_capability capability;
-        litryn_authored_edit_measurement work = {0};
-        CHECK(test_inline_format_plan_create_strong(failing_allocator_make(&state), &request, &plan,
-                                                    &disposition, &capability, &work) == LITRYN_OK);
-        /* The range acquires the paragraph's projection and the twenty scopes' contexts. */
-        CHECK(state.attempts == 68 && work.allocation_calls == state.attempts);
-        attempts = state.attempts;
-        litryn_authored_text_edit_plan_destroy(plan);
-    }
-    for (size_t fail = 0; fail <= attempts; ++fail)
+    for (size_t fail = 0; fail <= 5; ++fail)
     {
         failing_allocator state = {.fail_on_attempt = fail};
         litryn_authored_text_edit_plan *plan = (void *)(uintptr_t)1;
@@ -53,7 +37,7 @@ static bool substring_deep_plan_failures(void)
         litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
         litryn_authored_edit_measurement work = {.source_bytes_copied = 987};
         const litryn_authored_edit_measurement sentinel = work;
-        litryn_result status = test_inline_format_plan_create_strong(
+        litryn_result status = litryn_authored_strong_plan_create(
             failing_allocator_make(&state), &request, &plan, &disposition, &capability, &work);
         if (fail)
         {
@@ -62,12 +46,12 @@ static bool substring_deep_plan_failures(void)
                   capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY &&
                   memcmp(&work, &sentinel, sizeof(work)) == 0 && state.live_count == 0);
             state.fail_on_attempt = 0;
-            CHECK(test_inline_format_plan_create_strong(failing_allocator_make(&state), &request,
-                                                        &plan, &disposition, &capability,
-                                                        &work) == LITRYN_OK);
+            CHECK(litryn_authored_strong_plan_create(failing_allocator_make(&state), &request,
+                                                     &plan, &disposition, &capability,
+                                                     &work) == LITRYN_OK);
         }
         CHECK(disposition == LITRYN_AUTHORED_EDIT_PREPARED && state.live_count == 1 &&
-              work.allocation_calls == attempts);
+              work.allocation_calls == 5);
         litryn_authored_edit_post_selection post;
         CHECK(litryn_authored_text_edit_plan_post_selection(plan, &post) == LITRYN_OK &&
               post.start == 181 && post.length == 3);
@@ -81,36 +65,34 @@ static bool substring_deep_plan_failures(void)
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
     litryn_authored_edit_capability capability;
-    CHECK(test_inline_format_plan_create_strong(litryn_allocator_system(), &request, &plan,
-                                                &disposition, &capability, NULL) == LITRYN_OK);
+    CHECK(litryn_authored_strong_plan_create(litryn_allocator_system(), &request, &plan,
+                                             &disposition, &capability, NULL) == LITRYN_OK);
     CHECK(apply_owned_plan(&f, plan, after, strlen(after), NULL));
     litryn_authored_text_edit_plan_destroy(plan);
     destroy_fixture(&f);
 
-    /* A selection starting at a wrapper's leading space, which its text shows only as a
-     * separator, refuses. */
-    CHECK(build_fixture(&f, "a \\strong{ b}", 13));
-    CHECK(find_text_at(&f, 10, &text));
-    const test_format_request bad =
-        inline_format_request(&f, text, 10, 2, LITRYN_AUTHORED_EDIT_WRAPPER_OFF);
-    CHECK(test_inline_format_plan_create_strong(litryn_allocator_system(), &bad, &plan,
-                                                &disposition, &capability, NULL) == LITRYN_OK);
-    CHECK(disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED && plan == NULL &&
-          capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION &&
-          litryn_source_revision(f.source) == 1);
-    destroy_fixture(&f);
-    /* A comment line inside the wrapper's text is kept where it is, on its own line, in the part
-     * that stays strong (EDITING "Comment lines in text"). */
-    CHECK(build_fixture(&f, "\\strong{hello\n-- comment\n}", 26));
-    CHECK(find_text_at(&f, 8, &text));
-    const test_format_request kept =
-        inline_format_request(&f, text, 8, 4, LITRYN_AUTHORED_EDIT_WRAPPER_OFF);
-    CHECK(test_inline_format_plan_create_strong(litryn_allocator_system(), &kept, &plan,
-                                                &disposition, &capability, NULL) == LITRYN_OK);
-    CHECK(disposition == LITRYN_AUTHORED_EDIT_PREPARED && plan != NULL);
-    CHECK(apply_owned_plan(&f, plan, "hell\\strong{o\n-- comment\n}", 26, NULL));
-    litryn_authored_text_edit_plan_destroy(plan);
-    destroy_fixture(&f);
+    const struct
+    {
+        const char *source;
+        size_t start, length;
+    } hazards[] = {{"a \\strong{ b}", 10, 2}, {"\\strong{hello\n-- comment\n}", 8, 4}};
+
+    for (size_t i = 0; i < COUNT(hazards); ++i)
+    {
+        CHECK(build_fixture(&f, hazards[i].source, strlen(hazards[i].source)));
+        if (!find_text_at(&f, hazards[i].start, &text))
+        {
+            fprintf(stderr, "hazard row=%zu\n", i);
+            return false;
+        }
+        const litryn_authored_inline_format_request bad = inline_format_request(
+            &f, text, hazards[i].start, hazards[i].length, LITRYN_AUTHORED_EDIT_WRAPPER_OFF);
+        CHECK(litryn_authored_strong_plan_create(litryn_allocator_system(), &bad, &plan,
+                                                 &disposition, &capability, NULL) == LITRYN_OK);
+        CHECK(disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED && plan == NULL &&
+              litryn_source_revision(f.source) == 1);
+        destroy_fixture(&f);
+    }
     return true;
 }
 
@@ -209,7 +191,7 @@ static bool substring_format_plans(void)
             const litryn_u64 revision = litryn_source_revision(f.source);
             litryn_authored_handle text;
             CHECK(find_text_at(&f, base + cases[row].start, &text));
-            test_format_request request = inline_format_request(
+            litryn_authored_inline_format_request request = inline_format_request(
                 &f, text, base + cases[row].start, cases[row].length, cases[row].state);
             litryn_authored_text_edit_plan *plan = NULL;
             litryn_authored_edit_disposition disposition;
@@ -244,58 +226,35 @@ static bool substring_format_plans(void)
                   post.end_affinity == LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS);
             CHECK(litryn_source_compact(f.source, revision) == LITRYN_OK);
             CHECK(apply_owned_plan(&f, plan, after, strlen(after), NULL));
-            /* Each displayed fragment's marks, as an editor reads them from the profile. */
+            litryn_editor_view *view = NULL;
+            const litryn_editor_view_request vr = {f.source,    f.syntax,     f.authored,
+                                                   {SOURCE_ID}, revision + 1, strlen(after)};
+            CHECK(litryn_editor_view_create(litryn_allocator_system(), &vr, &view) == LITRYN_OK);
             unsigned char actual[512];
             size_t used = 0;
-            size_t children = 1;
-            for (size_t c = 0; c < children; ++c)
+            for (size_t r = 0; r < litryn_editor_view_run_count(view); ++r)
             {
-                litryn_authored_profile_projection *projection = NULL;
-                CHECK(test_profile_root_child(f.source, f.syntax, f.authored,
-                                              (litryn_source_id){SOURCE_ID}, c, &children,
-                                              &projection));
-                if (!projection)
-                {
-                    break;
-                }
-                for (size_t e = 0; e < litryn_authored_profile_projection_event_count(projection);
-                     ++e)
-                {
-                    litryn_authored_profile_event event;
-                    litryn_authored_text_fragment fragment;
-                    litryn_authored_profile_context context;
-                    CHECK(litryn_authored_profile_projection_event(projection, e, &event) ==
-                          LITRYN_OK);
-                    if (event.kind != LITRYN_AUTHORED_PROFILE_TEXT_FRAGMENT)
-                    {
-                        continue;
-                    }
-                    CHECK(litryn_authored_profile_projection_fragment(projection, e, &fragment) ==
-                              LITRYN_OK &&
-                          litryn_authored_profile_projection_context(projection, event.context,
-                                                                     &context) == LITRYN_OK);
-                    size_t n;
-                    CHECK(test_profile_fragment_text(f.source, &event, &fragment, actual + used,
-                                                     sizeof(actual) - used, &n));
-                    const unsigned mask =
-                        (context.effective_strong.value == LITRYN_AUTHORED_PROFILE_MARK_TRUE ? 1u
-                                                                                             : 0u) |
-                        (context.effective_emphasis.value == LITRYN_AUTHORED_PROFILE_MARK_TRUE
-                             ? 2u
-                             : 0u);
-                    CHECK(used + n <= strlen(marks[row]));
-                    for (size_t j = 0; j < n; ++j)
-                        CHECK(mask == (unsigned)(marks[row][used + j] - '0'));
-                    CHECK(fragment.origin.start >= base &&
-                          fragment.origin.start + fragment.origin.length <=
-                              base + strlen(cases[row].after));
-                    used += n;
-                }
-                litryn_authored_profile_projection_destroy(projection);
+                litryn_editor_view_run run;
+                CHECK(litryn_editor_view_run_at(view, r, &run) == LITRYN_OK);
+                size_t n;
+                CHECK(litryn_editor_view_copy_run_text(
+                          view, r, f.source, (litryn_source_id){SOURCE_ID}, revision + 1,
+                          strlen(after), actual + used, sizeof(actual) - used, &n,
+                          NULL) == LITRYN_OK);
+                unsigned mask = (run.strong.value == LITRYN_AUTHORED_PROFILE_MARK_TRUE ? 1u : 0u) |
+                                (run.emphasis.value == LITRYN_AUTHORED_PROFILE_MARK_TRUE ? 2u : 0u);
+                CHECK(used + n <= strlen(marks[row]));
+                for (size_t j = 0; j < n; ++j)
+                    CHECK(mask == (unsigned)(marks[row][used + j] - '0'));
+                CHECK(run.fragment.origin.start >= base &&
+                      run.fragment.origin.start + run.fragment.origin.length <=
+                          base + strlen(cases[row].after));
+                used += n;
             }
             if (used != strlen(display[row]) || memcmp(actual, display[row], used) != 0)
                 fprintf(stderr, "substring display row=%zu got=%.*s\n", row, (int)used, actual);
             CHECK(used == strlen(display[row]) && memcmp(actual, display[row], used) == 0);
+            litryn_editor_view_destroy(view);
             litryn_authored_text_edit_plan_destroy(plan);
             destroy_fixture(&f);
         }

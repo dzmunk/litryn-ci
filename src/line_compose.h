@@ -21,21 +21,24 @@ typedef enum litryn_line_compose_affinity
 
 typedef struct litryn_line_compose_result litryn_line_compose_result;
 
-/* Taking paragraphs from an earlier composition of the same story built from a plan
+/* Copying paragraphs from an earlier composition of the same story built from a plan
  * (litryn_line_compose_build_plan): for each input paragraph, the earlier composition's paragraph
- * whose plan is this one's (equal plan identities), or SIZE_MAX to compose it. A taken paragraph's
- * records are that paragraph's, every index moved and its logical and display offsets shifted;
+ * whose plan is this one's (equal plan identities), or SIZE_MAX to compose it. A copied paragraph's
+ * records are that paragraph's, every index rebased and its logical and display offsets shifted;
  * its plan lines must match the earlier lines in count, extent and end, or the build refuses. The
- * earlier composition is read only through its records: it may outlive the inputs it borrowed. */
+ * earlier composition is read only through its arrays: it may outlive the inputs it borrowed. */
 typedef struct litryn_line_compose_reuse
 {
     const litryn_line_compose_result *previous;
     const size_t *paragraphs;
     size_t paragraph_count;
-    /* `previous` was made with this build's allocator, and the result may hold it: the taken
-     * paragraphs' records of the piece kinds are then its pieces, taken by reference, not copied
-     * (litryn_line_compose_piece). `previous` is never changed. */
-    bool share;
+    /* Optional: `previous` itself, which nothing else holds (litryn_line_compose_sole) and made
+     * with this build's allocator. Its paragraphs copied in order at the front and the back stay
+     * in it, the front in place and the back moved and renumbered, the others are composed and
+     * spliced between; it is the result, with one more reference. Reading it before the build
+     * ends is the caller's to prevent; a refused or failed build may leave it changed, so its
+     * holder must not take it as `previous` again unless the build succeeded. */
+    litryn_line_compose_result *patch;
 } litryn_line_compose_reuse;
 
 typedef struct litryn_line_compose_request
@@ -52,17 +55,11 @@ typedef struct litryn_line_compose_request
     /* Optional, nonzero: names this result for consumers of the one it patches
      * (litryn_line_compose_patch). Unique in the caller's session. */
     litryn_u64 stamp;
-    /* Optional, with stamp: an earlier result's stamp, from which this one keeps a patch composed
-     * across every build between (litryn_line_compose_reach_get). */
-    litryn_u64 reach;
     /* Optional, borrowed for the build: an engine made of `linebreak` at `max_inline_advance`
      * (litryn_flow_serves; the search's evaluator has one), used instead of measuring the story
      * again. Any other is refused. */
     struct litryn_flow_engine *engine;
-    /* Optional: the engine it makes measures each paragraph when first read
-     * (litryn_flow_create_lazy), for a build that composes few of the story's paragraphs. */
-    bool lazy_engine;
-    /* Optional: each run's desired spacing (LANGUAGE §6, litryn_desired_fn), in every line's
+    /* Optional: each run's desired spacing (LANGUAGE_12 §6, litryn_desired_fn), in every line's
      * width; NULL sets none. */
     litryn_desired_fn desired;
     void *desired_user;
@@ -90,37 +87,36 @@ typedef struct litryn_line_compose_run
     /* Final bidi may subdivide one selected shaping fragment. Its rounding group
      * stays intact: sum glyph advances across this group's runs, then scale once. */
     size_t measurement_fragment;
-    /* A tab (LANGUAGE §4) is a run of its own, one cluster shaped as a space: its advance is
+    /* A tab (LANGUAGE_12 §4) is a run of its own, one cluster shaped as a space: its advance is
      * the distance to its line's next stop, in layout units, never its glyph's. */
     bool tab;
     litryn_layout_unit tab_advance;
-    int64_t tab_space;         /* Its space's advance in design units: four make a default stop. */
-    litryn_tab_held tab_stops; /* Its list the typesetting's it is composed from: read then. */
+    int64_t tab_space; /* Its space's advance in design units: four make a default stop. */
+    litryn_tab_stops tab_stops;
     /* Its stop's leader, when the gap holds a whole repetition: from glyph leader_first of its
      * one cluster (after its space), leader_glyphs glyphs per repetition, repeated, each advancing
      * nothing, its x_offset where it stands in its repetition in design units. The first
-     * repetition starts leader_start from the gap's left and each next one leader_width after it,
-     * on a grid of that width from the line's content start (its right in a right-to-left line),
-     * so leaders on successive lines line up.
+     * repetition starts leader_start after the tab and each next one leader_width after it, on a
+     * grid of that width from the line's content start, so leaders on successive lines line up.
      * leader_glyphs is zero otherwise. */
     litryn_layout_unit leader_start, leader_width;
     litryn_u32 leader_first, leader_glyphs;
-    /* An inline object (LANGUAGE §5) is a run of its own, one cluster holding a space's glyph
+    /* An inline object (LANGUAGE_12 §5) is a run of its own, one cluster holding a space's glyph
      * that advances nothing: its advance is its width, kept at a line's end, and object_ascent
      * its height above the baseline, layout units, exact lengths rounded once. */
     bool object;
     litryn_layout_unit object_advance, object_ascent;
-    /* Maths' depth below the baseline (LANGUAGE §12), zero for any other object. */
+    /* Maths' depth below the baseline (LANGUAGE_12 §12), zero for any other object. */
     litryn_layout_unit object_descent;
     /* A piece of inline maths (litryn_typesetting_run.math_start): where its start stands from its
      * whole formula's origin, layout units, which its glyphs' places are measured from; and
      * whether it is the space between two pieces, discarded at a soft line end. */
     litryn_layout_unit math_origin;
     bool math_gap;
-    /* A drop cap's letters (LANGUAGE §4): the lines it drops, zero otherwise. Its fonts never
+    /* A drop cap's letters (LANGUAGE_12 §4): the lines it drops, zero otherwise. Its fonts never
      * set its line's extent; geometry sets it on the baseline that many lines down. */
     unsigned char drop_cap;
-    /* Its desired word and letter spacing (LANGUAGE §6), zero for none. */
+    /* Its desired word and letter spacing (LANGUAGE_12 §6), zero for none. */
     litryn_desired_spacing desired;
 } litryn_line_compose_run;
 
@@ -143,7 +139,7 @@ typedef struct litryn_line_compose_line
     size_t paragraph, logical_start, logical_length, consumed_boundary;
     litryn_lineflow_end end;
     size_t display_start, display_length;
-    /* natural_advance includes desired_advance, the desired word and letter spacing (LANGUAGE
+    /* natural_advance includes desired_advance, the desired word and letter spacing (LANGUAGE_12
      * §6) of its clusters (litryn_desired_line). */
     litryn_layout_unit natural_advance, max_inline_advance, desired_advance;
     bool overfull;
@@ -187,211 +183,28 @@ typedef struct litryn_line_compose_report
     litryn_line_compose_work work;
 } litryn_line_compose_report;
 
-/* A composition's display bytes, mappings, runs, glyphs, clusters and visual clusters are pieces:
- * ranges of records in chunks that results share by reference, each numbered as the build that
- * made it numbered it, and what to add to each number to make it the result's. A patched
- * composition takes an unchanged paragraph's records this way instead of copying them; its
- * paragraphs, lines and bidi runs are its own, numbered as its own. */
-enum
-{
-    LITRYN_LINE_COMPOSE_BYTES,
-    LITRYN_LINE_COMPOSE_MAPPINGS,
-    LITRYN_LINE_COMPOSE_RUNS,
-    LITRYN_LINE_COMPOSE_GLYPHS,
-    LITRYN_LINE_COMPOSE_CLUSTERS,
-    LITRYN_LINE_COMPOSE_VISUAL,
-    LITRYN_LINE_COMPOSE_KINDS
-};
-
-typedef struct litryn_line_compose_piece
-{
-    /* The chunk's arrays from its first record. */
-    const unsigned char *bytes;
-    const litryn_line_compose_mapping *mappings;
-    const litryn_line_compose_run *runs;
-    const litryn_typesetting_glyph *glyphs;
-    const litryn_line_compose_cluster *clusters;
-    const litryn_line_compose_visual_cluster *visual;
-    /* The result's numbers of the piece's first records of each kind, and one past its last. */
-    size_t first[LITRYN_LINE_COMPOSE_KINDS], end[LITRYN_LINE_COMPOSE_KINDS];
-    /* What a chunk's number adds to become the result's, of each kind, of lines, bidi runs and
-     * measurement fragments, and of logical offsets. Sums wrap to each number's width. */
-    size_t delta[LITRYN_LINE_COMPOSE_KINDS];
-    size_t lines, bidi, fragments, logical;
-    const litryn_line_compose_result *chunk;
-    size_t paragraph, paragraph_end; /* The input paragraphs whose records it holds. */
-} litryn_line_compose_piece;
-
 typedef struct litryn_line_compose_view
 {
     const litryn_linebreak_result *linebreak;
+    const unsigned char *display_utf8;
     size_t display_length;
     const litryn_lineflow_paragraph *paragraphs;
     size_t paragraph_count;
     const litryn_line_compose_line *lines;
     size_t line_count;
-    size_t mapping_count, run_count, glyph_count, cluster_count;
+    const litryn_line_compose_mapping *mappings;
+    size_t mapping_count;
+    const litryn_line_compose_run *runs;
+    size_t run_count;
+    const litryn_typesetting_glyph *glyphs; /* cluster indexes composed clusters. */
+    size_t glyph_count;
+    const litryn_line_compose_cluster *clusters;
+    size_t cluster_count;
     const litryn_line_compose_bidi_run *bidi_runs;
     size_t bidi_run_count;
-    size_t visual_cluster_count;
-    /* The pieces in order: read the records through the litryn_line_compose_*_at accessors, which
-     * read the arrays below where they are set. */
-    const litryn_line_compose_piece *pieces;
-    size_t piece_count;
-    /* The records as one array each when one build made them all as numbered here, else NULL:
-     * for callers that want arrays, such as the composer's own evaluations and tests of a fresh
-     * build. */
-    const unsigned char *display_utf8;
-    const litryn_line_compose_mapping *mappings;
-    const litryn_line_compose_run *runs;
-    const litryn_typesetting_glyph *glyphs; /* cluster indexes composed clusters. */
-    const litryn_line_compose_cluster *clusters;
     const litryn_line_compose_visual_cluster *visual_clusters;
+    size_t visual_cluster_count;
 } litryn_line_compose_view;
-
-/* The piece holding the view's record i of a kind; i is in range (the caller checks against the
- * view's count). The last piece starting at or before i holds it: an empty piece starts where the
- * next one does. */
-static inline const litryn_line_compose_piece *
-litryn_line_compose_seek(const litryn_line_compose_view *v, unsigned kind, size_t i)
-{
-    const litryn_line_compose_piece *p = v->pieces;
-    size_t lo = 0;
-    size_t hi = v->piece_count;
-    while (hi - lo > 1)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (p[mid].first[kind] <= i)
-        {
-            lo = mid;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    return &p[lo];
-}
-
-/* Record i of each kind numbered as the view numbers it. */
-static inline litryn_line_compose_cluster
-litryn_line_compose_cluster_at(const litryn_line_compose_view *v, size_t i)
-{
-    if (v->clusters)
-    {
-        return v->clusters[i];
-    }
-    const litryn_line_compose_piece *p =
-        litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_CLUSTERS, i);
-    litryn_line_compose_cluster c = p->clusters[i - p->delta[LITRYN_LINE_COMPOSE_CLUSTERS]];
-    c.run = (litryn_u32)(c.run + p->delta[LITRYN_LINE_COMPOSE_RUNS]);
-    c.display_start += p->delta[LITRYN_LINE_COMPOSE_BYTES];
-    c.logical_start += p->logical;
-    c.first_glyph = (litryn_u32)(c.first_glyph + p->delta[LITRYN_LINE_COMPOSE_GLYPHS]);
-    c.first_mapping = (litryn_u32)(c.first_mapping + p->delta[LITRYN_LINE_COMPOSE_MAPPINGS]);
-    if (c.bidi_run != UINT32_MAX)
-    {
-        c.bidi_run = (litryn_u32)(c.bidi_run + p->bidi);
-    }
-    return c;
-}
-
-static inline litryn_line_compose_mapping
-litryn_line_compose_mapping_at(const litryn_line_compose_view *v, size_t i)
-{
-    if (v->mappings)
-    {
-        return v->mappings[i];
-    }
-    const litryn_line_compose_piece *p =
-        litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_MAPPINGS, i);
-    litryn_line_compose_mapping m = p->mappings[i - p->delta[LITRYN_LINE_COMPOSE_MAPPINGS]];
-    m.line += p->lines;
-    m.display_start += p->delta[LITRYN_LINE_COMPOSE_BYTES];
-    m.logical_start += p->logical;
-    return m;
-}
-
-static inline litryn_typesetting_glyph
-litryn_line_compose_glyph_at(const litryn_line_compose_view *v, size_t i)
-{
-    if (v->glyphs)
-    {
-        return v->glyphs[i];
-    }
-    const litryn_line_compose_piece *p = litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_GLYPHS, i);
-    litryn_typesetting_glyph g = p->glyphs[i - p->delta[LITRYN_LINE_COMPOSE_GLYPHS]];
-    g.cluster = (litryn_u32)(g.cluster + p->delta[LITRYN_LINE_COMPOSE_CLUSTERS]);
-    return g;
-}
-
-/* Glyphs from i to the end of its piece: a run's or a cluster's glyphs are in one piece. Their
- * cluster numbers are the chunk's: read one through litryn_line_compose_glyph_at. */
-static inline const litryn_typesetting_glyph *
-litryn_line_compose_glyphs(const litryn_line_compose_view *v, size_t i)
-{
-    if (v->glyphs || !v->piece_count)
-    {
-        return v->glyphs ? v->glyphs + i : NULL; /* NULL for a view with none. */
-    }
-    const litryn_line_compose_piece *p = litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_GLYPHS, i);
-    return p->glyphs + (i - p->delta[LITRYN_LINE_COMPOSE_GLYPHS]);
-}
-
-/* Display bytes from i to the end of its piece: a line's bytes are in one piece. */
-static inline const unsigned char *litryn_line_compose_text(const litryn_line_compose_view *v,
-                                                            size_t i)
-{
-    if (v->display_utf8 || !v->piece_count)
-    {
-        return v->display_utf8 ? v->display_utf8 + i : NULL; /* NULL for a view with none. */
-    }
-    const litryn_line_compose_piece *p = litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_BYTES, i);
-    return p->bytes + (i - p->delta[LITRYN_LINE_COMPOSE_BYTES]);
-}
-
-/* Visual cluster i: the cluster it shows. */
-static inline size_t litryn_line_compose_visual_at(const litryn_line_compose_view *v, size_t i)
-{
-    if (v->visual_clusters)
-    {
-        return v->visual_clusters[i].cluster;
-    }
-    const litryn_line_compose_piece *p = litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_VISUAL, i);
-    return (litryn_u32)(p->visual[i - p->delta[LITRYN_LINE_COMPOSE_VISUAL]].cluster +
-                        p->delta[LITRYN_LINE_COMPOSE_CLUSTERS]);
-}
-
-/* A run: its record, whose numbers are the chunk's, and those numbers as the view's. */
-typedef struct litryn_line_compose_run_ref
-{
-    const litryn_line_compose_run *record;
-    size_t line, display_start, first_glyph, first_cluster, measurement_fragment;
-} litryn_line_compose_run_ref;
-
-static inline litryn_line_compose_run_ref
-litryn_line_compose_run_at(const litryn_line_compose_view *v, size_t i)
-{
-    if (v->runs)
-    {
-        const litryn_line_compose_run *r = &v->runs[i];
-        return (litryn_line_compose_run_ref){.record = r,
-                                             .line = r->line,
-                                             .display_start = r->display_start,
-                                             .first_glyph = r->first_glyph,
-                                             .first_cluster = r->first_cluster,
-                                             .measurement_fragment = r->measurement_fragment};
-    }
-    const litryn_line_compose_piece *p = litryn_line_compose_seek(v, LITRYN_LINE_COMPOSE_RUNS, i);
-    const litryn_line_compose_run *r = &p->runs[i - p->delta[LITRYN_LINE_COMPOSE_RUNS]];
-    return (litryn_line_compose_run_ref){
-        .record = r,
-        .line = r->line + p->lines,
-        .display_start = r->display_start + p->delta[LITRYN_LINE_COMPOSE_BYTES],
-        .first_glyph = r->first_glyph + p->delta[LITRYN_LINE_COMPOSE_GLYPHS],
-        .first_cluster = r->first_cluster + p->delta[LITRYN_LINE_COMPOSE_CLUSTERS],
-        .measurement_fragment = r->measurement_fragment + p->fragments};
-}
 
 /* Complete owned display artifact, borrowing only linebreak -> typesetting ->
  * itemization -> typography -> authored. No intermediate patch lifetime escapes.
@@ -409,21 +222,15 @@ litryn_result litryn_line_compose_build_plan(litryn_allocator allocator,
                                              const litryn_line_plan *plan,
                                              litryn_line_compose_report *out);
 
-/* What a build kept of the result whose paragraphs it shared (litryn_line_compose_reuse.share), so
- * that what was made from that result can be carried over without checking each record again
- * (PUBLISHING "Proportionate updates"). Differences are modular: a moved index is the old one
- * plus it. */
+/* What a build kept of the result it patched (litryn_line_compose_reuse.patch), so that what was
+ * made from that result can be carried over without checking each record again (LIVE_PUBLISHING,
+ * identity across stages). Differences are modular: a moved index is the old one plus it. */
 typedef struct litryn_line_compose_patch
 {
     litryn_u64 stamp; /* The request's. */
-    /* The stamp of the first of the builds whose lines this one's equal, each of the later ones
-     * having kept every line of the one before it in place: what was made from that first build
-     * fits this one's lines. Zero when the stamp is. */
-    litryn_u64 origin;
     /* The patched result's stamp before this build; zero when this build patched nothing or
      * either stamp is absent. Only then are the fields below set. */
     litryn_u64 from;
-    litryn_u64 from_origin; /* The patched result's origin. */
     /* Lines [0, front_lines) are the patched result's in place; their logical offsets too when
      * front_logical (else some moved). */
     size_t front_lines;
@@ -438,31 +245,22 @@ typedef struct litryn_line_compose_patch
 
 litryn_result litryn_line_compose_patch_get(const litryn_line_compose_result *,
                                             litryn_line_compose_patch *);
-/* The patch of the build the result's origin names: its lines are this result's in place, so what
- * was made from the composition that build patched (the origin patch's `from`) fits this result by
- * that patch, however many builds since kept every line. The result's own patch when it is its
- * origin. */
-litryn_result litryn_line_compose_origin_patch_get(const litryn_line_compose_result *,
-                                                   litryn_line_compose_patch *);
-/* The patch from the result the request's `reach` stamped to this one, composed across the builds
- * between, each of which patched the one before it with the same reach (as the captures stopped
- * after a whole one do, each reading that one, PUBLISHING "Pending pages"): what was made from
- * that result fits this one's lines by it. Its `from` is zero when none is kept. */
-litryn_result litryn_line_compose_reach_get(const litryn_line_compose_result *,
-                                            litryn_line_compose_patch *);
 /* A result is reference counted: retain adds a holder, destroy removes one and frees the last. */
 void litryn_line_compose_retain(litryn_line_compose_result *result);
+/* Its only holder is the caller's reference. */
+bool litryn_line_compose_sole(const litryn_line_compose_result *result);
 bool litryn_line_compose_same_allocator(const litryn_line_compose_result *result,
                                         litryn_allocator allocator);
 void litryn_line_compose_destroy(litryn_line_compose_result *result);
-/* Whether two compositions hold equal records, read through the accessors: the oracle for a
- * composition whose paragraphs are pieces of earlier ones against a fresh, flat build. */
-bool litryn_line_compose_equal(const litryn_line_compose_result *a,
-                               const litryn_line_compose_result *b);
 litryn_result litryn_line_compose_get(const litryn_line_compose_result *result,
                                       litryn_line_compose_view *out);
+/* Complete selected paragraphs in ascending order; missing paragraphs use the
+ * ordinary greedy composer. Each supplied paragraph must be complete. */
+litryn_result litryn_line_compose_build_mixed(litryn_allocator, const litryn_line_compose_request *,
+                                              const litryn_line_plan *,
+                                              litryn_line_compose_report *);
 
-/* Fixed letter spacing (LANGUAGE §6, `tracking`), its own contribution to every width, never
+/* Fixed letter spacing (LANGUAGE_12 §6, `tracking`), its own contribution to every width, never
  * scaled by glyph scaling or justification. A run's amount is its key's em coefficient of its
  * materialized size, rounded once (zero for none). It follows each tracked cluster: a cluster with
  * a glyph advance, other than a word space (U+0020), a tab or a drop cap's letter, and other than
@@ -479,7 +277,7 @@ litryn_result litryn_fixed_tracking_line(const litryn_line_compose_view *v, size
 litryn_result litryn_fixed_tracking_cluster(const litryn_line_compose_view *v, size_t cluster,
                                             size_t last, litryn_layout_unit *out);
 
-/* Desired spacing (LANGUAGE §6), its own contribution to every width of every line, justified
+/* Desired spacing (LANGUAGE_12 §6), its own contribution to every width of every line, justified
  * or not. A word space (a cluster displaying one U+0020, not a tab) other than one suppressed at
  * its line's end takes its run's desired word spacing (litryn_desired_space_amount). A cluster and
  * the next one of its line, in logical order, both eligible (litryn_desired_letter_eligible) and of

@@ -10,11 +10,11 @@ add_library(litryn_core STATIC
     src/authored.c src/authored_table.c src/authored_reuse.c src/authored_reuse_sequence.c
     src/authored_reuse_store.c src/authored_reuse_import.c
     src/authored_reuse_query.c src/authored_reuse_check.c src/authored_lower.c
-    src/command_names.c src/close_name.c src/command_binding.c src/command_manifest.c src/command_value.c src/library.c src/resource_digest.c src/exif.c src/icc.c src/png_header.c src/jpeg.c src/tiff.c src/pdf.c src/deflate.c src/image_colour.c src/svg.c src/value_matrix.c src/authored_value.c src/quantity.c src/color_value.c src/ink.c src/counter_format.c src/tab_table.c src/protrusion_table.c src/stop_table.c src/held_text.c src/math_parse.c src/math_layout.c src/math_mathml.c src/integer_ratio.c src/layout_unit.c src/affine.c src/path_geometry.c src/effect_raster.c src/document_config.c src/table_edit.c src/publishing.c src/problem_text.c src/semantic_index.c src/page_box.c src/content_realize.c src/content_assembly.c src/evaluated_view.c src/forward_targets.c src/content_value.c src/presentation_value.c src/typography.c src/typography_native.c src/typography_styles.c src/typography_blocks.c src/typography_generated.c src/typography_figure.c src/typography_table.c src/text_itemize.c
-    src/authored_update.c src/authored_edit_context.c
-    src/authored_edit_text.c src/authored_edit_paragraph.c src/authored_edit_structure.c src/authored_edit_format.c src/authored_edit_range.c src/authored_edit_range_flow.c src/authored_edit_range_break.c
-    src/authored_edit_range_join.c src/authored_edit_range_text.c src/authored_plan.c src/authored_wrapper.c
-    src/authored_profile.c src/utf8.c src/unicode_word.c src/unicode_word_data.c)
+    src/command_names.c src/command_binding.c src/command_manifest.c src/command_value.c src/library.c src/resource_digest.c src/exif.c src/icc.c src/png_header.c src/jpeg.c src/tiff.c src/pdf.c src/image_colour.c src/svg.c src/value_matrix.c src/authored_value.c src/quantity.c src/color_value.c src/ink.c src/counter_format.c src/math_parse.c src/math_layout.c src/math_mathml.c src/integer_ratio.c src/layout_unit.c src/affine.c src/path_geometry.c src/effect_raster.c src/document_config.c src/publishing.c src/semantic_index.c src/page_box.c src/content_realize.c src/content_assembly.c src/evaluated_view.c src/forward_targets.c src/content_value.c src/presentation_value.c src/typography.c src/text_itemize.c
+    src/authored_update.c src/authored_edit.c src/authored_edit_context.c
+    src/authored_edit_text.c src/authored_edit_paragraph.c src/authored_edit_structure.c src/authored_edit_format.c src/authored_edit_range.c src/authored_plan.c src/authored_wrapper.c
+    src/authored_profile.c src/editor_view.c src/editor_recovery.c src/editor_view_persistent.c
+    src/editor_caret.c src/utf8.c src/unicode_word.c src/unicode_word_data.c)
 add_library(litryn::core ALIAS litryn_core)
 target_include_directories(litryn_core PUBLIC
     "$<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>")
@@ -33,21 +33,21 @@ if(LITRYN_BUILD_LUAJIT)
 endif()
 
 if(LITRYN_BUILD_EDITING)
-    add_library(litryn_editing STATIC src/editor_delete.c src/editor_range.c src/forward_range.c)
+    add_library(litryn_editing STATIC src/editor_action.c src/editor_delete.c src/editor_range.c src/forward_range.c)
     add_library(litryn::editing ALIAS litryn_editing)
     target_link_libraries(litryn_editing PUBLIC litryn::core PRIVATE litryn_utf8proc)
     litryn_configure_target(litryn_editing)
 endif()
 
 if(LITRYN_BUILD_TYPESETTING)
-    add_library(litryn_typesetting STATIC src/typesetting.c src/typesetting_shape.c src/optical_kerning.c)
+    add_library(litryn_typesetting STATIC src/typesetting.c src/typesetting_shape.c)
     add_library(litryn::typesetting ALIAS litryn_typesetting)
     target_link_libraries(litryn_typesetting PUBLIC litryn::core PRIVATE litryn_utf8proc litryn_sheenbidi)
     litryn_configure_target(litryn_typesetting)
 endif()
 
 if(LITRYN_BUILD_LINEBREAK)
-    add_library(litryn_linebreak STATIC src/linebreak.c src/line_dictionary.c)
+    add_library(litryn_linebreak STATIC src/linebreak.c)
     add_library(litryn::linebreak ALIAS litryn_linebreak)
     target_link_libraries(litryn_linebreak PUBLIC litryn::typesetting PRIVATE litryn_libunibreak)
     litryn_configure_target(litryn_linebreak)
@@ -149,7 +149,7 @@ if(LITRYN_BUILD_MARGIN_PROTRUSION)
 endif()
 
 if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
-    add_library(litryn_paragraph_optimizer STATIC src/paragraph_optimizer.c src/paragraph_optimizer_internal.c src/paragraph_balance.c src/paragraph_bands.c src/paragraph_notes.c src/paragraph_anchors.c src/paragraph_score.c src/paragraph_optimizer_fast.c src/paragraph_reuse.c src/paragraph_resume.c)
+    add_library(litryn_paragraph_optimizer STATIC src/paragraph_optimizer.c src/paragraph_optimizer_internal.c src/paragraph_balance.c src/paragraph_bands.c src/paragraph_notes.c src/paragraph_anchors.c src/paragraph_score.c src/paragraph_optimizer_fast.c src/paragraph_reuse.c)
     add_library(litryn::paragraph_optimizer ALIAS litryn_paragraph_optimizer)
     target_link_libraries(litryn_paragraph_optimizer PUBLIC litryn::hyphenation litryn::tracking)
     litryn_configure_target(litryn_paragraph_optimizer)

@@ -14,6 +14,10 @@ const app = await launchEditor({
     worker: '/release/build/editor-native/litryn_editor_worker',
     editorAssets: '/release/build/editor-app',
     inspectionAssets: '/release/build/inspection',
+    family: 'Tinos',
+    fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
+        (s) => `/release/source/tests/fonts/tinos/Tinos-${s}.ttf`,
+    ),
 });
 const url = new URL(app.url);
 const bridge = http.createServer((req, res) => {

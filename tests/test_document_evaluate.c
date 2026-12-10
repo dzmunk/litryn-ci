@@ -1,19 +1,7 @@
 #include "authored_update.h"
 #include "document_fixture.h"
-#ifndef LITRYN_TEST_LINEBREAK
-#define LITRYN_TEST_LINEBREAK 0
-#endif
-#if LITRYN_TEST_LINEBREAK
-#include "linebreak.h"
-#include "utf8.h"
-#endif
-#include "problem_text.h"
 #include "syntax_evidence.h"
-#include "typography_basis.h"
-#include "typography_build.h"
-#include <stdarg.h>
 #include <stdint.h>
-#include <stdlib.h>
 
 #include "document_examples.h"
 #include "preamble_checks.h"
@@ -33,13 +21,13 @@ static bool document_marks(const litryn_content_realization *realized)
             litryn_typography_context context;
             CHECK(litryn_typography_get_context(v.typography, item->context, &context) ==
                   LITRYN_OK);
-            CHECK(context.values->font_size.absolute.numerator == 1 &&
-                  context.values->font_size.absolute.denominator == 6 &&
-                  context.values->font_size.em.numerator == 0);
+            CHECK(context.values.font_size.absolute.numerator == 1 &&
+                  context.values.font_size.absolute.denominator == 6 &&
+                  context.values.font_size.em.numerator == 0);
             const char *language;
-            CHECK(litryn_typography_get_text(v.typography, context.values->language, &language) ==
+            CHECK(litryn_typography_get_text(v.typography, context.values.language, &language) ==
                       LITRYN_OK &&
-                  context.values->language.length == 5 && memcmp(language, "en-gb", 5) == 0);
+                  context.values.language.length == 5 && memcmp(language, "en-gb", 5) == 0);
             CHECK(context.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].rank ==
                   LITRYN_TYPOGRAPHY_DOCUMENT_DEFAULT);
             for (size_t j = 0; j < item->logical_length; ++j)
@@ -47,28 +35,9 @@ static bool document_marks(const litryn_content_realization *realized)
                 const size_t offset = item->logical_start + j - v.paragraphs[p].logical_start;
                 const bool bold = p == 2 || p == 3 || (p == 1 && offset >= 8 && offset < 31) ||
                                   (p == 4 && (offset == 0 || offset == 9));
-                CHECK((context.values->weight == LITRYN_TYPOGRAPHY_BOLD) == bold);
+                CHECK((context.values.weight == LITRYN_TYPOGRAPHY_BOLD) == bold);
             }
         }
-    return true;
-}
-
-/* A document with an error is never rendered as written: what lowering finds stands in as its
- * bytes, marked (LANGUAGE "Problems and their stand-ins"), and what only evaluation finds refuses
- * the publication. Consumes the result. */
-static bool not_as_written(litryn_result status, litryn_document_report *r)
-{
-    CHECK(status == LITRYN_OK);
-    if (r->outcome == LITRYN_DOCUMENT_EVALUATED)
-    {
-        const size_t stand_ins = litryn_document_stand_in_count(r->result);
-        litryn_document_destroy(r->result);
-        litryn_document_report_release(r);
-        r->result = NULL;
-        CHECK(stand_ins != 0);
-        return true;
-    }
-    CHECK(!r->result);
     return true;
 }
 
@@ -115,7 +84,10 @@ static bool whole_source(void)
                     CHECK(litryn_document_call_count(r.result) == 5 && r.work.preparations == 1 &&
                           r.work.replays == 5 && r.work.callbacks == 5);
                     CHECK(preamble_mappings(litryn_document_realization(r.result), source));
+                    litryn_luajit_view setup;
                     litryn_luajit_view call;
+                    CHECK(litryn_document_environment(r.result, &setup) == LITRYN_OK &&
+                          setup.whole.start == (size_t)(strstr(source, "\\lua") - source));
                     /* Calls in evaluation order: a call, then its body, then the calls
                      * after it; each located by a substring unique in the source. */
                     const char *names[] = {"\\important{one", "\\important(prefix: \"Note",
@@ -133,6 +105,11 @@ static bool whole_source(void)
                     CHECK(litryn_document_get_identity(r.result, &identity) == LITRYN_OK &&
                           identity.evaluation == 911 && identity.source_length == strlen(source));
                     litryn_luajit_view metadata;
+                    CHECK(litryn_document_environment(r.result, &metadata) == LITRYN_OK &&
+                          metadata.outcome == LITRYN_LUAJIT_PREPARED &&
+                          !litryn_authored_handle_is_valid(metadata.invocation.invocation) &&
+                          metadata.invocation.selected == SIZE_MAX &&
+                          metadata.invocation.manifest_length > 0);
                     CHECK(litryn_document_call(r.result, 0, &metadata) == LITRYN_OK &&
                           metadata.invocation.binding.result != NULL && metadata.content != NULL);
                     litryn_luajit_view sentinel = metadata;
@@ -141,7 +118,6 @@ static bool whole_source(void)
                           memcmp(&sentinel, &metadata, sizeof(metadata)) == 0);
                     CHECK(document_text(r.result, expected, 6));
                     litryn_document_destroy(r.result);
-                    litryn_document_report_release(&r);
                 }
     puts("PASS whole source: six paragraphs, early/late setup and relocated defaults, five "
          "isolated calls, detached "
@@ -206,7 +182,6 @@ static bool source_preamble(void)
                 CHECK(realization_text(litryn_document_realization(r.result), cases[i].expected,
                                        NULL));
                 litryn_document_destroy(r.result);
-                litryn_document_report_release(&r);
             }
     /* These are invalid UTF-8 Text, not incomplete preambles to discard. */
     const char *invalid[] = {"\xef", "\xef\xbb", "\xef\xbbX", "\xef\xbb\xbeX"};
@@ -229,10 +204,52 @@ static bool source_preamble(void)
     CHECK(document_success(&valid, &result) &&
           realization_text(litryn_document_realization(result.result), invalid[3], NULL));
     litryn_document_destroy(result.result);
-    litryn_document_report_release(&result);
     destroy(&valid);
     puts("PASS document preamble: exact root BOM, empty/plain/configured/setup/late calls, "
          "interior generated/String/reference FEFF, partial-byte refusal");
+    return true;
+}
+
+/* A Content input other than the body has no source value (LANGUAGE_12 §12): text in braces is
+ * CONTENT_VALUE, so a call naming many Content inputs is refused before any Lua runs. */
+static bool braced_content_fields_refused(void)
+{
+    for (unsigned mode = 0; mode < 3; ++mode)
+    {
+        char source[8192];
+        size_t length = (size_t)snprintf(source, sizeof(source), "\\command(join, inputs: (");
+        for (size_t i = 1; i <= 64; ++i)
+            length += (size_t)snprintf(source + length, sizeof(source) - length,
+                                       "%sp%02zu: content", i == 1 ? "" : ", ", i);
+        length +=
+            (size_t)snprintf(source + length, sizeof(source) - length, ")){ return doc.content({");
+        for (size_t i = 1; i <= 64; ++i)
+            length += (size_t)snprintf(source + length, sizeof(source) - length, "%sp%02zu",
+                                       i == 1 ? "" : ",", i);
+        length += (size_t)snprintf(source + length, sizeof(source) - length, "}) }\n\n");
+        memcpy(source + length, "\\join(", 6);
+        length += 6;
+        for (size_t i = 0; i < 64; ++i)
+        {
+            const int written = snprintf(source + length, sizeof(source) - length,
+                                         "%sp%02zu: {A%04zu}", i == 0 ? "" : ", ", i + 1, i);
+            CHECK(written > 0 && (size_t)written < sizeof(source) - length);
+            length += (size_t)written;
+        }
+        memcpy(source + length, ")\n", 2);
+        length += 2;
+        source[length] = '\0';
+        fixture f;
+        CHECK(create(&f, source, mode));
+        const litryn_document_request request = document_request(&f);
+        litryn_document_report r;
+        CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &r) == LITRYN_OK);
+        CHECK(r.outcome == LITRYN_DOCUMENT_CALL && r.result == NULL &&
+              r.runtime.invocation.binding.outcome == LITRYN_COMMAND_INVALID_INVOCATION &&
+              r.work.callbacks == 0);
+        destroy(&f);
+    }
+    puts("PASS document Content fields: braced named values are refused before any callback");
     return true;
 }
 
@@ -336,86 +353,29 @@ static bool demand_and_isolation(void)
                         litryn_typography_context context;
                         CHECK(litryn_typography_get_context(view.typography, map->context,
                                                             &context) == LITRYN_OK);
-                        CHECK(context.values->font_size.absolute.numerator == 5 &&
-                              context.values->font_size.absolute.denominator ==
+                        CHECK(context.values.font_size.absolute.numerator == 5 &&
+                              context.values.font_size.absolute.denominator ==
                                   (found == 0 ? 18u : 9u));
                         if (found == 0)
                         {
                             source_start = map->origin.start;
                             occurrence = map->owner.occurrence;
-                            basis = test_context_basis(view.typography, &context,
-                                                       LITRYN_TYPOGRAPHY_FONT_SIZE);
+                            basis = context.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].basis_context;
                         }
                         else
                             CHECK(map->origin.start == source_start &&
                                   map->owner.occurrence != occurrence &&
-                                  test_context_basis(view.typography, &context,
-                                                     LITRYN_TYPOGRAPHY_FONT_SIZE) != basis);
+                                  context.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].basis_context !=
+                                      basis);
                         ++found;
                     }
                     CHECK(found == 2);
                 }
                 litryn_document_destroy(r.result);
-                litryn_document_report_release(&r);
             }
             destroy(&f);
         }
     puts("PASS demand and isolation: omitted nested Lua, source-call reuse, fresh captures");
-    return true;
-}
-
-/* A problem in text stands in as its exact bytes, generated as literal text and unmarked: marks
- * are the editor's alone (LANGUAGE "Problems and their stand-ins"): an unknown command, an
- * incomplete inline body and a backslash that escapes nothing. The rest of the text is read as
- * written, and evaluating again gives the same text. */
-static bool problem_stand_ins(void)
-{
-    static const struct
-    {
-        const char *source;
-        const char *text[2];
-        size_t paragraphs;
-    } cases[] = {
-        {"A \\nobody{here} now.", {"A \\nobody{here} now."}, 1},
-        {"\\section{X}", {"\\section{X}"}, 1},
-        {"A \\strong{b c\n\nNext.", {"A \\strong{b c", "Next."}, 2},
-        {"A \\ b.\n\nNext.", {"A \\ b.", "Next."}, 2},
-        {"\\command(identity, takes: inline){ return body }\n\n\\identity{\\unknown{X}}",
-         {"\\unknown{X}"},
-         1},
-    };
-
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
-    {
-        for (int again = 0; again < 2; ++again)
-        {
-            fixture f;
-            CHECK(create(&f, cases[i].source, 0));
-            litryn_document_request q = document_request(&f);
-            litryn_document_report r;
-            CHECK(document_requested(&q, &r));
-            CHECK(document_text(r.result, cases[i].text, cases[i].paragraphs));
-            CHECK(litryn_document_stand_in_count(r.result) == 1);
-            const litryn_content_value *stand_in = litryn_document_stand_in(r.result, 0);
-            litryn_content_node root;
-            CHECK(litryn_content_inspect(stand_in, litryn_content_root(stand_in), &root) ==
-                      LITRYN_OK &&
-                  root.kind == LITRYN_CONTENT_VERB && !root.property_count);
-            /* The problem's answer says so, which the editor's page marks read; a call that ran
-             * is no problem's. */
-            const size_t answers = litryn_document_answer_count(r.result);
-            CHECK(answers >= 1 && litryn_document_answered_by_problem(r.result, answers - 1));
-            for (size_t k = 0; k + 1 < answers; ++k)
-            {
-                CHECK(!litryn_document_answered_by_stand_in(r.result, k) &&
-                      !litryn_document_answered_by_problem(r.result, k));
-            }
-            litryn_document_destroy(r.result);
-            litryn_document_report_release(&r);
-            destroy(&f);
-        }
-    }
-    puts("PASS document problem stand-ins: unknown command, incomplete body, stray backslash");
     return true;
 }
 
@@ -432,10 +392,15 @@ static bool refusals(void)
         {"\\command(x, colour: red){ return nil }", LITRYN_DOCUMENT_MANIFEST},
         {"\\style(basic,font-size:0pt)\n\\document(style:basic)\n\n\\lua{while true do end}",
          LITRYN_DOCUMENT_CONTEXT},
+        {"\\unknown{X}", LITRYN_DOCUMENT_UNKNOWN_COMMAND},
         {"\\command(identity, takes: inline){ return body }\n"
          "\n"
          "\\identity{\\lua{while true do end}}",
          LITRYN_DOCUMENT_ASSEMBLY},
+        {"\\command(identity, takes: inline){ return body }\n"
+         "\n"
+         "\\identity{\\unknown{X}}",
+         LITRYN_DOCUMENT_CALL},
         {"\\command(x, takes: inline){ while true do end }\n"
          "\n"
          "\\x",
@@ -447,12 +412,8 @@ static bool refusals(void)
         {"\\format(font-size:0pt){Text.}", LITRYN_DOCUMENT_REALIZATION},
         /* A native \\heading's level outside 1 to 6 refuses at realization. */
         {"\\heading(level: 7){X}", LITRYN_DOCUMENT_REALIZATION},
-        {"\\command(x){ return ( }\n\n\\x", LITRYN_DOCUMENT_CALL},
-        {"\\command(identity, takes: inline){ return body }\n"
-         "\\command(x){ return ( }\n"
-         "\n"
-         "\\identity{\\x}",
-         LITRYN_DOCUMENT_CALL}};
+        {"\\section{X}", LITRYN_DOCUMENT_UNKNOWN_COMMAND},
+        {"\\command(x){ return ( }\n\n\\x", LITRYN_DOCUMENT_CALL}};
 
     for (unsigned mode = 0; mode < 3; ++mode)
         for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
@@ -471,16 +432,14 @@ static bool refusals(void)
                       r.assembly.second_setup_origin.start > r.assembly.setup_origin.start);
             if (i == 4)
                 CHECK(r.work.preparations == 0 && r.work.callbacks == 0);
-            if (i == 5)
-                CHECK(r.work.replays == 1 && r.work.callbacks == 1);
             if (i == 6)
+                CHECK(r.work.replays == 1 && r.work.callbacks == 1);
+            if (i == 8)
                 CHECK(r.runtime.invocation.phase == LITRYN_LUAJIT_BIND_PHASE &&
                       r.work.callbacks == 0);
-            litryn_document_report_release(&r);
             destroy(&f);
-            if (i == 11)
+            if (i == 7)
             {
-                /* The failing call's route: \\x inside \\identity's body. */
                 CHECK(r.route_count == 2 && !r.route_truncated && r.route[0].call == 1 &&
                       r.route[0].parent_call == 0 && r.route[1].call == 0 &&
                       r.route[1].parent_call == SIZE_MAX &&
@@ -509,7 +468,6 @@ static bool refusals(void)
           r.runtime.invocation.phase == LITRYN_LUAJIT_BIND_PHASE &&
           r.runtime.invocation.binding.work.flow.exceeded == LITRYN_FLOW_LIMIT_BYTES &&
           r.runtime.invocation.binding.result == NULL && r.runtime.content == NULL);
-    litryn_document_report_release(&r);
     destroy(&f);
     puts("PASS document refusals: root validation/discovery before execution, reached-only Lua "
          "refusal, escaped String BIND guard");
@@ -546,12 +504,11 @@ static bool failures(void)
         CHECK(r.outcome == (example ? LITRYN_DOCUMENT_CALL : LITRYN_DOCUMENT_EVALUATED));
         const size_t attempts = state.attempts;
         litryn_document_destroy(r.result);
-        litryn_document_report_release(&r);
         CHECK(state.live_count == 0 && !state.metadata_error);
         for (size_t fail = 1; fail <= attempts; ++fail)
         {
             state = (test_allocator_state){.fail_on_attempt = fail};
-            litryn_document_report sentinel = {.outcome = LITRYN_DOCUMENT_REALIZATION,
+            litryn_document_report sentinel = {.outcome = LITRYN_DOCUMENT_UNKNOWN_COMMAND,
                                                .result = (void *)(uintptr_t)1};
             litryn_document_report out = sentinel;
             const litryn_result status =
@@ -574,7 +531,6 @@ static bool failures(void)
                       realization_text(litryn_document_realization(out.result), "AAOne.",
                                        "prefix Two."));
             litryn_document_destroy(out.result);
-            litryn_document_report_release(&out);
             CHECK(state.live_count == 0 && !state.metadata_error);
         }
         printf("PASS document allocation/retry: example=%zu sites=%zu\n", example, attempts);
@@ -582,7 +538,6 @@ static bool failures(void)
     }
     CHECK(realization_text(litryn_document_realization(retained.result), "AAOne.", "prefix Two."));
     litryn_document_destroy(retained.result);
-    litryn_document_report_release(&retained);
     return true;
 }
 
@@ -638,7 +593,6 @@ static bool presentation_provenance(void)
     CHECK(generated > 0 && authored > 0 && trivia > 0);
     destroy(&f);
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
 
     CHECK(create(
         &f,
@@ -669,123 +623,18 @@ static bool presentation_provenance(void)
             const unsigned char ch = v.utf8[item->logical_start + j];
             CHECK(ch >= 'A' && ch <= 'F');
             const size_t n = ch - 'A';
-            CHECK(c.values->font_size.absolute.numerator == numerator[n] &&
-                  c.values->font_size.absolute.denominator == denominator[n] &&
-                  c.values->font_size.em.numerator == 0);
-            CHECK((c.values->weight == LITRYN_TYPOGRAPHY_BOLD) == (ch == 'B' || ch == 'E'));
+            CHECK(c.values.font_size.absolute.numerator == numerator[n] &&
+                  c.values.font_size.absolute.denominator == denominator[n] &&
+                  c.values.font_size.em.numerator == 0);
+            CHECK((c.values.weight == LITRYN_TYPOGRAPHY_BOLD) == (ch == 'B' || ch == 'E'));
             ++found;
         }
     }
     CHECK(found == 6);
     destroy(&f);
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-
-    /* Lua's `italic = 'toggle'` flips what the text would have without it, as source's: upright
-     * inside italic, italic over upright, and back again nested. */
-    CHECK(create(&f,
-                 "\\command(t, takes: inline){ return doc.format({italic='toggle',body=body}) }\n"
-                 "\n"
-                 "A \\t{B} \\format(italic:true){C \\t{D \\t{E}}} F",
-                 1));
-    CHECK(document_success(&f, &report));
-    realized = litryn_document_realization(report.result);
-    CHECK(realization_text(realized, "A B C D E F", NULL));
-    CHECK(litryn_text_itemization_get(litryn_content_realization_items(realized), &v) == LITRYN_OK);
-    found = 0;
-    for (size_t i = 0; i < v.item_count; ++i)
-    {
-        const litryn_text_item item = litryn_text_item_get(&v, i);
-        if (item.kind != LITRYN_TEXT_ITEM_TEXT)
-            continue;
-        litryn_typography_context c;
-        CHECK(litryn_typography_get_context(v.typography, item.context, &c) == LITRYN_OK);
-        for (size_t j = 0; j < item.logical_length; ++j)
-        {
-            const unsigned char ch = v.utf8[item.logical_start + j];
-            CHECK(ch >= 'A' && ch <= 'F');
-            CHECK((c.values->style == LITRYN_TYPOGRAPHY_ITALIC) ==
-                  (ch == 'B' || ch == 'C' || ch == 'E'));
-            ++found;
-        }
-    }
-    CHECK(found == 6);
-    destroy(&f);
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    /* Lua's `features` is source's list: canonical, replacing what the text inherits. */
-    CHECK(create(&f,
-                 "\\command(t, takes: inline){ return doc.format({features={'zero','-calt'},"
-                 "body=body}) }\n"
-                 "\n"
-                 "A \\t{B} \\format(features: [\"case\"]){C \\t{D}}",
-                 1));
-    CHECK(document_success(&f, &report));
-    realized = litryn_document_realization(report.result);
-    CHECK(realization_text(realized, "A B C D", NULL));
-    CHECK(litryn_text_itemization_get(litryn_content_realization_items(realized), &v) == LITRYN_OK);
-    found = 0;
-    for (size_t i = 0; i < v.item_count; ++i)
-    {
-        const litryn_text_item item = litryn_text_item_get(&v, i);
-        if (item.kind != LITRYN_TEXT_ITEM_TEXT)
-            continue;
-        litryn_typography_context c;
-        CHECK(litryn_typography_get_context(v.typography, item.context, &c) == LITRYN_OK);
-        const char *list = "";
-        if (c.values->features.length)
-            CHECK(litryn_typography_get_text(v.typography, c.values->features, &list) == LITRYN_OK);
-        for (size_t j = 0; j < item.logical_length; ++j)
-        {
-            const unsigned char ch = v.utf8[item.logical_start + j];
-            const char *expected = ch == 'B' || ch == 'D' ? "-calt+zero" : ch == 'C' ? "+case" : "";
-            if (ch == ' ')
-                continue;
-            CHECK(c.values->features.length == strlen(expected) &&
-                  !memcmp(list, expected, strlen(expected)));
-            ++found;
-        }
-    }
-    CHECK(found == 4);
-    destroy(&f);
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    /* Lua's `kerning = 'optical'` is source's: the outlines' spacing, the face's kerning off. */
-    CHECK(create(&f,
-                 "\\command(k, takes: inline){ return doc.format({kerning='optical',body=body}) }\n"
-                 "\n"
-                 "A \\k{B}",
-                 1));
-    CHECK(document_success(&f, &report));
-    realized = litryn_document_realization(report.result);
-    CHECK(litryn_text_itemization_get(litryn_content_realization_items(realized), &v) == LITRYN_OK);
-    found = 0;
-    for (size_t i = 0; i < v.item_count; ++i)
-    {
-        const litryn_text_item item = litryn_text_item_get(&v, i);
-        if (item.kind != LITRYN_TEXT_ITEM_TEXT)
-            continue;
-        litryn_typography_context c;
-        CHECK(litryn_typography_get_context(v.typography, item.context, &c) == LITRYN_OK);
-        for (size_t j = 0; j < item.logical_length; ++j)
-        {
-            const unsigned char ch = v.utf8[item.logical_start + j];
-            if (ch != 'A' && ch != 'B')
-                continue;
-            const litryn_u64 optical = UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_OPTICAL,
-                             kern = UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_KERN;
-            CHECK(ch == 'B'
-                      ? (c.values->features_on & optical) && (c.values->features_off & kern)
-                      : !(c.values->features_on & optical) && !(c.values->features_off & kern));
-            ++found;
-        }
-    }
-    CHECK(found == 2);
-    destroy(&f);
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
     puts("PASS document presentation/provenance: exact default/generated/source em chain, false "
-         "reset, per-call mappings, Lua's italic toggle, features and optical kerning as source's");
+         "reset, per-call mappings");
     return true;
 }
 
@@ -917,12 +766,10 @@ static bool limits(void)
             else
                 CHECK(litryn_document_call_count(r.result) == 3);
             litryn_document_destroy(r.result);
-            litryn_document_report_release(&r);
         }
     const char *expected[] = {"prefixA", "prefixB", "prefixC"};
     CHECK(document_text(full.result, expected, 3));
     litryn_document_destroy(full.result);
-    litryn_document_report_release(&full);
     destroy(&f);
     const char *cases[] = {
         "\\lua{while true do end}",
@@ -948,7 +795,6 @@ static bool limits(void)
             CHECK(r.outcome == LITRYN_DOCUMENT_ASSEMBLY &&
                   r.assembly.outcome == LITRYN_ASSEMBLY_LIMIT &&
                   r.assembly.limit == LITRYN_FLOW_LIMIT_VISITS);
-        litryn_document_report_release(&r);
         destroy(&f);
     }
     puts("PASS document cumulative limits: calls, instructions, native work, loads, graph nodes, "
@@ -1070,7 +916,6 @@ static bool source_updates(void)
                 CHECK(r.outcome == LITRYN_DOCUMENT_CALL && r.result == NULL &&
                       r.runtime.invocation.phase == LITRYN_LUAJIT_BIND_PHASE);
             litryn_document_destroy(r.result);
-            litryn_document_report_release(&r);
         }
         destroy(&fresh);
         CHECK(realization_text(litryn_document_realization(prior.result), "PA", NULL));
@@ -1079,7 +924,6 @@ static bool source_updates(void)
     destroy(&f);
     CHECK(realization_text(litryn_document_realization(prior.result), "PA", NULL));
     litryn_document_destroy(prior.result);
-    litryn_document_report_release(&prior);
     puts("PASS document source updates: actual lexer/CST/authored publication, compaction, fresh "
          "oracle, stale requests and retained prior result");
     return true;
@@ -1146,7 +990,6 @@ static bool work_axes(void)
                    r.work.realization.flow.bytes, r.work.peak_bytes);
             previous = r.work;
             litryn_document_destroy(r.result);
-            litryn_document_report_release(&r);
             destroy(&f);
         }
     puts("PASS document work axes: source and reached bodies scale independently of fixed "
@@ -1233,7 +1076,6 @@ static bool construction_axes(void)
                    r.work.graph_edges, r.work.graph_bytes, r.work.assembly.flow.visits,
                    r.work.assembly.depth, v.utf8_length, r.work.peak_bytes);
             litryn_document_destroy(r.result);
-            litryn_document_report_release(&r);
             destroy(&f);
         }
     puts("PASS document independent registry, repeated occurrence, depth, literal/escaped binding "
@@ -1278,7 +1120,6 @@ static bool literal_groups(void)
                 return false;
             }
             litryn_document_destroy(r.result);
-            litryn_document_report_release(&r);
             destroy(&f);
         }
         /* An unterminated group owns through EOF and is a syntax error. */
@@ -1286,8 +1127,8 @@ static bool literal_groups(void)
         CHECK(create(&f, "\\format(font-size: 14pt)[[open\n\nrest", mode));
         litryn_document_report r;
         const litryn_document_request request = document_request(&f);
-        CHECK(
-            not_as_written(litryn_document_evaluate(litryn_allocator_system(), &request, &r), &r));
+        CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &r) == LITRYN_OK &&
+              r.outcome != LITRYN_DOCUMENT_EVALUATED && !r.result);
         destroy(&f);
     }
     return true;
@@ -1312,7 +1153,7 @@ static bool literal_commands(void)
         {"Run \\verb{tool --help} now.", 1, {"Run tool --help now."}},
         {"\\verb{a {b} \\c}", 1, {"a {b} \\c"}},
         {"\\verbatim{\nif x {\n    y()\n}\n}", 1, {"if x {\n    y()\n}"}},
-        /* One body: a second literal group is prose after the command (LANGUAGE §12). */
+        /* One body: a second literal group is prose after the command (LANGUAGE_12 §12). */
         {"\\verb[[a]][[b]]", 1, {"a[[b]]"}},
     };
 
@@ -1341,7 +1182,6 @@ static bool literal_commands(void)
                 CHECK(!listing || !spec->present || (!spec->justify && !spec->hyphenation));
             }
             litryn_document_destroy(r.result);
-            litryn_document_report_release(&r);
             destroy(&f);
         }
         const char *invalid[] = {"\\verb(lang: c)[[x]]", "\\verb", "\\strong{\\verbatim[[x]]}",
@@ -1359,7 +1199,9 @@ static bool literal_commands(void)
             const litryn_document_request request = document_request(&f);
             const litryn_result status =
                 litryn_document_evaluate(litryn_allocator_system(), &request, &r);
-            CHECK(not_as_written(status, &r));
+            if (status != LITRYN_OK || r.outcome == LITRYN_DOCUMENT_EVALUATED || r.result)
+                fprintf(stderr, "literal command not refused: %s\n", invalid[i]);
+            CHECK(status == LITRYN_OK && r.outcome != LITRYN_DOCUMENT_EVALUATED && !r.result);
             destroy(&f);
         }
     }
@@ -1370,28 +1212,19 @@ static bool native_headings(void)
 {
     for (unsigned mode = 0; mode < 3; ++mode)
     {
-        /* Native \\heading needs no setup; it ends the paragraph before it and starts a new one
-         * after it, wherever its lines break (LANGUAGE §12 "Paragraphs"). */
-        for (size_t k = 0; k < 3; ++k)
+        /* Native \\heading needs no setup; the lines after it start a new paragraph. Text before
+         * it in its paragraph, on its line or an earlier one, is an error (LANGUAGE_12 §12). */
+        for (size_t k = 0; k < 2; ++k)
         {
-            static const char *const around[] = {"Before \\heading{Title} After",
-                                                 "Before\n\\heading{Title}\nAfter",
-                                                 "Before\n\n\\heading{Title}\n\nAfter"};
-            fixture written;
-            CHECK(create(&written, around[k], mode));
+            fixture refused;
+            CHECK(
+                create(&refused, k ? "Before\n\\heading{Title}" : "Before \\heading{Title}", mode));
+            litryn_document_request request = document_request(&refused);
             litryn_document_report report;
-            const char *paragraphs[] = {"Before", "Title", "After"};
-            CHECK(document_success(&written, &report) &&
-                  document_text(report.result, paragraphs, 3));
-            litryn_text_itemization_view items;
-            CHECK(litryn_text_itemization_get(
-                      litryn_content_realization_items(litryn_document_realization(report.result)),
-                      &items) == LITRYN_OK);
-            CHECK(items.paragraphs[0].heading_level == 0 &&
-                  items.paragraphs[1].heading_level == 1 && items.paragraphs[2].heading_level == 0);
-            litryn_document_destroy(report.result);
-            litryn_document_report_release(&report);
-            destroy(&written);
+            CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) ==
+                      LITRYN_OK &&
+                  report.outcome != LITRYN_DOCUMENT_EVALUATED && !report.result);
+            destroy(&refused);
         }
         const char *source = "Before\n\n\\heading(intro, level: 2){A \\emph{title}}\nAfter\n\n"
                              "\\heading(level: 6){Six}";
@@ -1407,7 +1240,6 @@ static bool native_headings(void)
         CHECK(items.paragraphs[0].heading_level == 0 && items.paragraphs[1].heading_level == 2 &&
               items.paragraphs[2].heading_level == 0 && items.paragraphs[3].heading_level == 6);
         litryn_document_destroy(r.result);
-        litryn_document_report_release(&r);
         destroy(&f);
         /* The reserved name cannot be redefined by document Lua. */
         CHECK(create(&f,
@@ -1417,19 +1249,19 @@ static bool native_headings(void)
                      mode));
         {
             const litryn_document_request request = document_request(&f);
-            CHECK(not_as_written(litryn_document_evaluate(litryn_allocator_system(), &request, &r),
-                                 &r));
+            CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &r) == LITRYN_OK &&
+                  r.outcome != LITRYN_DOCUMENT_EVALUATED && !r.result);
         }
         destroy(&f);
-        /* Invalid levels, options, sites and bodies are never rendered as a heading: what
-         * lowering finds stands in as its bytes, marked, and a level only realization checks is
-         * refused. */
+        /* Invalid levels, options, sites and bodies are refused, not rendered. */
         const char *invalid[] = {"\\heading(level: 7){Bad}",
                                  "\\heading(level: 0){Bad}",
                                  "\\heading(level: 2.5){Bad}",
                                  "\\heading(level: 1, color: red){Unknown option}",
                                  "\\heading(level: 1, level: 2){Duplicate}",
                                  "\\heading(\"x\", level: 1){String id}",
+                                 "Text \\heading(level: 1){Running text}",
+                                 "\\heading(level: 1){Trailing} text",
                                  "\\strong{\\heading(level: 1){Nested}}",
                                  "\\heading(level: 1){One\n\nTwo}",
                                  "\\heading(level: 1){}"};
@@ -1439,17 +1271,10 @@ static bool native_headings(void)
             const litryn_document_request request = document_request(&f);
             const litryn_result status =
                 litryn_document_evaluate(litryn_allocator_system(), &request, &r);
-            const bool stands_in = status == LITRYN_OK && r.outcome == LITRYN_DOCUMENT_EVALUATED &&
-                                   litryn_document_stand_in_count(r.result) != 0;
-            if (!stands_in &&
-                (status != LITRYN_OK || r.outcome == LITRYN_DOCUMENT_EVALUATED || r.result))
+            if (status != LITRYN_OK || r.outcome == LITRYN_DOCUMENT_EVALUATED || r.result)
                 fprintf(stderr, "heading not refused: %s (status %d outcome %d)\n", invalid[i],
                         status, r.outcome);
-            CHECK(stands_in ||
-                  (status == LITRYN_OK && r.outcome != LITRYN_DOCUMENT_EVALUATED && !r.result));
-            if (stands_in)
-                litryn_document_destroy(r.result);
-            litryn_document_report_release(&r);
+            CHECK(status == LITRYN_OK && r.outcome != LITRYN_DOCUMENT_EVALUATED && !r.result);
             destroy(&f);
         }
     }
@@ -1484,7 +1309,6 @@ static bool native_headings(void)
         }
         CHECK(generated_bytes == strlen("Generated"));
         litryn_document_destroy(r.result);
-        litryn_document_report_release(&r);
         destroy(&f);
     }
     const char *bad[] = {"\\heading(level: 0){X}",
@@ -1504,529 +1328,15 @@ static bool native_headings(void)
         CHECK(create(&f, source, 0));
         litryn_document_request q = document_request(&f);
         litryn_document_report r;
-        CHECK(not_as_written(litryn_document_evaluate(litryn_allocator_system(), &q, &r), &r));
+        CHECK(litryn_document_evaluate(litryn_allocator_system(), &q, &r) == LITRYN_OK &&
+              r.result == NULL && r.outcome != LITRYN_DOCUMENT_EVALUATED);
         destroy(&f);
     }
-    return true;
-}
-
-/* Each paragraph's composer is its composition's (LANGUAGE §6): a `for:` style's, a block's
- * subject's, its own option over its subject's; a nested element writing none takes no enclosing
- * block's, as no composition field passes to a nested element (VALUE_MATRIX). */
-static bool paragraph_composers(void)
-{
-    /* Every composition field inherits through the enclosing paragraph scope, as `leading` does
-     * (LANGUAGE §6 step 4): a nested heading, item, quote, block or table cell takes what its
-     * own options, style and `for:` style leave unset from the nearest enclosing scope, field by
-     * field; the enclosing scope's `leading` reaches exactly the same paragraphs. */
-    const char *source = "\\style(basic,font-size:10pt)\n"
-                         "\\document(style:basic)\n"
-                         "\\page(p,width:8in,height:10in,bleed:0in)\n"
-                         "\\style(heading-1, for: \\heading(level: 1),composer:line)\n"
-                         "\\style(lined,composer:line)\n"
-                         "\\story(s,through:[]){\\heading(level: 1){One}\n"
-                         "\\block(lined){Two\n\n\\heading(level: 2){Three}}\n"
-                         "\\block(lined,composer:paragraph){Four}\n"
-                         "Five\n\n"
-                         "\\block(leading:20pt,align:center,hyphenate:false){Six\n\n"
-                         "\\heading(level: 2){Seven}\n\n"
-                         "\\list{\\item{Eight}}\n\n"
-                         "\\quote{Nine}\n\n"
-                         "\\block(hyphenate:true){Ten\n\n\\heading(level: 3){Eleven}}\n\n"
-                         "\\heading(level: 3,align:end){Twelve}\n\n"
-                         "\\table{\\row{Thirteen | Fourteen}}}\n\n"
-                         "Fifteen}\n";
-    fixture f;
-    CHECK(create(&f, source, 0));
-    litryn_publishing_report graph = {0};
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
-          graph.result);
-    litryn_document_request request = document_request(&f);
-    request.document.publishing = graph.result;
-    request.document.story = 0;
-    litryn_document_report report;
-    CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK &&
-          report.result);
-    const char *text[] = {"One",    "Two",      "Three",    "Four",   "Five", "Six",
-                          "Seven",  "\u2022",   "Eight",    "Nine",   "Ten",  "Eleven",
-                          "Twelve", "Thirteen", "Fourteen", "Fifteen"};
-
-    enum
-    {
-        COUNT = sizeof(text) / sizeof(*text)
-    };
-
-    CHECK(document_text(report.result, text, COUNT));
-    litryn_text_itemization_view view;
-    CHECK(litryn_text_itemization_get(
-              litryn_content_realization_items(litryn_document_realization(report.result)),
-              &view) == LITRYN_OK);
-    const litryn_composition_spec *c[COUNT];
-    bool leading[COUNT];
-    for (size_t i = 0; i < COUNT; ++i)
-    {
-        c[i] = &view.paragraphs[i].paragraph_composition;
-        leading[i] =
-            view.paragraphs[i].paragraph_defaults &&
-            (view.paragraphs[i].paragraph_defaults->specified & (1u << LITRYN_PUBLISHING_LEADING));
-    }
-    /* A `for:` style's, a block's subject's, a nested heading's from its block, a block's own
-     * option over its subject's; the story's text outside any block has none of its own. */
-    CHECK(c[0]->present && c[0]->composer == LITRYN_COMPOSER_LINE);
-    CHECK(c[1]->present && c[1]->composer == LITRYN_COMPOSER_LINE);
-    CHECK(c[2]->present && c[2]->composer == LITRYN_COMPOSER_LINE);
-    CHECK(c[3]->present && c[3]->composer == LITRYN_COMPOSER_PARAGRAPH);
-    CHECK(!c[4]->present && !c[15]->present && !leading[4] && !leading[15]);
-    /* The centred block's fields reach each nested shape, as its leading does, a table's cells
-     * (13, 14) as much as a heading; an item's marker (7) sets the item's composition and places
-     * nothing of its own. */
-    for (size_t i = 5; i <= 14; ++i)
-    {
-        CHECK(c[i]->present && leading[i] == (i != 7));
-        CHECK(c[i]->composer == LITRYN_COMPOSER_PARAGRAPH && !c[i]->justify);
-        CHECK(c[i]->placement ==
-              (i == 12 ? LITRYN_COMPOSITION_PLACE_END : LITRYN_COMPOSITION_PLACE_CENTER));
-        /* The nested block's own hyphenate reaches its heading; the rest keep the outer one. */
-        CHECK(c[i]->hyphenation == (i == 10 || i == 11));
-    }
-    for (size_t i = 0; i < 5; ++i)
-    {
-        CHECK(!leading[i]);
-    }
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
-    destroy(&f);
-    return true;
-}
-
-/* One inheritance rule (LANGUAGE §6 step 4): a table inside a `\block` takes the block's text,
- * paragraph and composition properties as a heading there does, its cells being paragraphs of
- * the block's text; a `for: \table` style's property still wins over the block's. The table's
- * start and end indents, the block's or a list item's, place the table and stay out of its cells'
- * paragraphs. */
-static bool table_inheritance(void)
-{
-    const char *source =
-        "\\style(basic,font-size:10pt)\n"
-        "\\document(style:basic)\n"
-        "\\page(p,width:8in,height:10in,bleed:0in)\n"
-        "\\style(compact,font-size:8pt,leading:11pt,align:center,hyphenate:true,start-indent:20mm,"
-        "end-indent:1em)\n"
-        "\\style(for: \\table, hyphenate: false)\n"
-        "\\story(s,through:[]){\\block(compact){Intro\n\n"
-        "\\table{\\row{A | \\cell(leading: 14pt, start-indent: 2mm){B}}}}\n\n"
-        "\\list{\\item{C\n\n\\table{\\row{D}}}}\n\n"
-        "\\table{\\row{E}}}\n";
-    fixture f;
-    CHECK(create(&f, source, 0));
-    litryn_publishing_report graph = {0};
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
-          graph.result);
-    litryn_document_request request = document_request(&f);
-    request.document.publishing = graph.result;
-    request.document.story = 0;
-    litryn_document_report report;
-    CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK &&
-          report.result);
-    const char *text[] = {"Intro", "A", "B", "\u2022", "C", "D", "E"};
-
-    enum
-    {
-        COUNT = sizeof(text) / sizeof(*text)
-    };
-
-    CHECK(document_text(report.result, text, COUNT));
-    litryn_text_itemization_view view;
-    CHECK(litryn_text_itemization_get(
-              litryn_content_realization_items(litryn_document_realization(report.result)),
-              &view) == LITRYN_OK);
-    const unsigned leading = 1u << LITRYN_PUBLISHING_LEADING;
-    const unsigned start = 1u << LITRYN_PUBLISHING_START_INDENT;
-    const unsigned end = 1u << LITRYN_PUBLISHING_END_INDENT;
-    const litryn_publishing_paragraph *d[COUNT];
-    const litryn_composition_spec *c[COUNT];
-    litryn_quantity_length size[COUNT];
-    for (size_t i = 0; i < COUNT; ++i)
-    {
-        d[i] = view.paragraphs[i].paragraph_defaults;
-        c[i] = &view.paragraphs[i].paragraph_composition;
-        size[i] = litryn_typography_context_at(view.typography, view.paragraphs[i].context)
-                      ->values->font_size;
-    }
-    /* The block's size, leading and alignment reach its table's cells; the for: \table style's
-     * hyphenation wins over the block's; the cell's own leading and indent over both. */
-    for (size_t i = 0; i < 3; ++i)
-    {
-        CHECK(size[i].absolute.numerator * 72 == 8 * size[i].absolute.denominator);
-        CHECK(c[i]->present && c[i]->placement == LITRYN_COMPOSITION_PLACE_CENTER);
-        CHECK((d[i]->specified & leading) &&
-              d[i]->lengths[LITRYN_PUBLISHING_LEADING].absolute.numerator * 72 ==
-                  (i == 2 ? 14u : 11u) *
-                      d[i]->lengths[LITRYN_PUBLISHING_LEADING].absolute.denominator);
-        CHECK(c[i]->hyphenation == (i == 0));
-    }
-    /* The block's indents place its table: the cells take none, the written one its own. */
-    CHECK((d[0]->specified & start) && (d[0]->specified & end));
-    CHECK(!(d[1]->specified & (start | end)) && (d[2]->specified & start) &&
-          !(d[2]->specified & end));
-    const litryn_table *in_block = litryn_typography_table_at(view.typography, 0);
-    const litryn_table *in_item = litryn_typography_table_at(view.typography, 1);
-    const litryn_table *at_root = litryn_typography_table_at(view.typography, 2);
-    CHECK(in_block && in_item && at_root);
-    /* Lengths are in inches: 20mm, and 1em of the table's 8pt. */
-    CHECK(in_block->indent[0].absolute.numerator * 254 ==
-              in_block->indent[0].absolute.denominator * 200 &&
-          in_block->indent[1].absolute.numerator * 72 ==
-              8 * in_block->indent[1].absolute.denominator);
-    /* An item's table stands at the item's indent (the native 0.25in step), its cell from the
-     * cell's edge; a table outside the block indents nothing. */
-    CHECK(in_item->indent[0].absolute.numerator * 4 == in_item->indent[0].absolute.denominator);
-    CHECK(!(d[5]->specified & start));
-    CHECK(!at_root->indent[0].absolute.numerator && !at_root->indent[1].absolute.numerator);
-    CHECK(size[6].absolute.numerator * 72 == 10 * size[6].absolute.denominator &&
-          !(d[6]->specified & leading) && c[6]->present && !c[6]->hyphenation &&
-          c[6]->placement != LITRYN_COMPOSITION_PLACE_CENTER);
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
-    destroy(&f);
-    puts("PASS a table takes its text, paragraph and composition properties from what encloses it, "
-         "its indents placing the table");
-    return true;
-}
-
-/* A problem at `at`: refused there, or, at an option or value of a call in text, that call
- * standing as its bytes with the problem listed there (LANGUAGE "Problems and their stand-ins").
- * The caller destroys any result. */
-static bool problem_at(const litryn_document_report *r, size_t at)
-{
-    if (!r->result)
-    {
-        return r->outcome != LITRYN_DOCUMENT_EVALUATED && r->has_origin && r->origin.start == at;
-    }
-    bool listed = false;
-    for (size_t i = 0;
-         r->outcome == LITRYN_DOCUMENT_EVALUATED && i < litryn_document_unknown_count(r->result);
-         ++i)
-    {
-        const litryn_semantic_issue *issue = litryn_document_unknown(r->result, i);
-        listed |= issue->kind == LITRYN_SEMANTIC_CALL_IN_ERROR && issue->origin.start == at;
-    }
-    if (!listed)
-    {
-        fprintf(stderr, "expected a problem at %zu\n", at);
-    }
-    return listed;
-}
-
-/* problem_at with its wording: a refusal's diagnostic, or the listed problem's code's text. */
-static bool problem_says(const litryn_document_report *r, size_t at, const char *says)
-{
-    char said[257] = {0};
-    if (!r->result)
-    {
-        memcpy(said, r->diagnostic, r->runtime.diagnostic_length);
-    }
-    for (size_t k = 0; r->result && k < litryn_document_unknown_count(r->result); ++k)
-    {
-        const litryn_semantic_issue *issue = litryn_document_unknown(r->result, k);
-        if (issue->origin.start == at)
-        {
-            snprintf(said, sizeof(said), "%s", litryn_problem_text(issue->code));
-        }
-    }
-    const bool ok = problem_at(r, at) && strstr(said, says);
-    if (!ok)
-    {
-        fprintf(stderr, "outcome %d origin %d at %zu (want %zu): %s\n", (int)r->outcome,
-                (int)r->has_origin, r->origin.start, at, said);
-    }
-    return ok;
-}
-
-/* A table cell's own options hold its paragraphs' text, paragraph and composition properties, as
- * an item's do (LANGUAGE §6 step 1, §8): its own over its `style:`, a nested block taking what
- * its own options leave unset from the cell; `span` stays the columns the cell spans, never its
- * paragraphs' `span`; a cell writing none composes as the text its table stands in, here the
- * story's; a box option the cell does not own (`box-width`) is refused where written. */
-static bool cell_paragraph_options(void)
-{
-    const char *source =
-        "\\style(basic,font-size:10pt)\n"
-        "\\document(style:basic)\n"
-        "\\page(p,width:8in,height:10in,bleed:0in)\n"
-        "\\style(lined,composer:line,leading:20pt)\n"
-        "\\story(s,through:[]){\\table{"
-        "\\row{\\cell(align: center, hyphenate: false, space-before: 4pt){A} | "
-        "\\cell(style: lined){C}}\n"
-        "\\row{\\cell(span: 2){B}}\n"
-        "\\row{\\cell(style: lined, composer: paragraph, leading: 14pt){D} | E}\n"
-        "\\row{\\cell(align: end, hyphenate: true){F\n\n\\block(hyphenate: false){G}} | "
-        "H}}}\n";
-    fixture f;
-    CHECK(create(&f, source, 0));
-    litryn_publishing_report graph = {0};
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
-          graph.result);
-    litryn_document_request request = document_request(&f);
-    request.document.publishing = graph.result;
-    request.document.story = 0;
-    litryn_document_report report;
-    CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK &&
-          report.result);
-    const char *text[] = {"A", "C", "B", "D", "E", "F", "G", "H"};
-
-    enum
-    {
-        COUNT = sizeof(text) / sizeof(*text)
-    };
-
-    CHECK(document_text(report.result, text, COUNT));
-    litryn_text_itemization_view view;
-    CHECK(litryn_text_itemization_get(
-              litryn_content_realization_items(litryn_document_realization(report.result)),
-              &view) == LITRYN_OK);
-    const litryn_composition_spec *c[COUNT];
-    unsigned set[COUNT];
-    for (size_t i = 0; i < COUNT; ++i)
-    {
-        c[i] = &view.paragraphs[i].paragraph_composition;
-        set[i] = view.paragraphs[i].paragraph_defaults
-                     ? view.paragraphs[i].paragraph_defaults->specified
-                     : 0;
-    }
-    CHECK(c[0]->present && c[0]->placement == LITRYN_COMPOSITION_PLACE_CENTER &&
-          !c[0]->hyphenation && (set[0] & (1u << LITRYN_PUBLISHING_SPACE_BEFORE)));
-    CHECK(c[1]->present && c[1]->composer == LITRYN_COMPOSER_LINE &&
-          (set[1] & (1u << LITRYN_PUBLISHING_LEADING)));
-    CHECK(!c[2]->present && !(set[2] & (1u << LITRYN_PUBLISHING_SPAN)));
-    CHECK(c[3]->present && c[3]->composer == LITRYN_COMPOSER_PARAGRAPH &&
-          (set[3] & (1u << LITRYN_PUBLISHING_LEADING)));
-    /* Its own 14pt over its style's 20pt. */
-    const litryn_quantity_length own =
-        view.paragraphs[3].paragraph_defaults->lengths[LITRYN_PUBLISHING_LEADING];
-    const litryn_quantity_length styled =
-        view.paragraphs[1].paragraph_defaults->lengths[LITRYN_PUBLISHING_LEADING];
-    CHECK(own.absolute.numerator * styled.absolute.denominator * 20 ==
-          styled.absolute.numerator * own.absolute.denominator * 14);
-    CHECK(!c[4]->present && !c[7]->present && !set[4] && !set[7]);
-    CHECK(c[5]->present && c[5]->placement == LITRYN_COMPOSITION_PLACE_END && c[5]->hyphenation);
-    CHECK(c[6]->present && c[6]->placement == LITRYN_COMPOSITION_PLACE_END && !c[6]->hyphenation);
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
-    destroy(&f);
-
-    /* A row's style (a header row's, the table's `header-style`) reaches its cells as their
-     * enclosing scope; a cell's own option comes before it. */
-    const char *rows = "\\style(basic,font-size:10pt)\n"
-                       "\\document(style:basic)\n"
-                       "\\page(p,width:8in,height:10in,bleed:0in)\n"
-                       "\\style(head,align:end)\n"
-                       "\\style(body,align:center)\n"
-                       "\\story(s,through:[]){\\table(header-rows: 1, header-style: head){"
-                       "\\row{P | \\cell(align: start){Q}}\n"
-                       "\\row(style: body){R | \\cell(align: justify){S}}}}\n";
-    CHECK(create(&f, rows, 0));
-    graph = (litryn_publishing_report){0};
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
-          graph.result);
-    request = document_request(&f);
-    request.document.publishing = graph.result;
-    request.document.story = 0;
-    CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK &&
-          report.result);
-    const char *cells[] = {"P", "Q", "R", "S"};
-    CHECK(document_text(report.result, cells, 4));
-    CHECK(litryn_text_itemization_get(
-              litryn_content_realization_items(litryn_document_realization(report.result)),
-              &view) == LITRYN_OK);
-    CHECK(view.paragraphs[0].paragraph_composition.placement == LITRYN_COMPOSITION_PLACE_END);
-    CHECK(view.paragraphs[1].paragraph_composition.placement == LITRYN_COMPOSITION_PLACE_START);
-    CHECK(view.paragraphs[2].paragraph_composition.placement == LITRYN_COMPOSITION_PLACE_CENTER);
-    CHECK(view.paragraphs[3].paragraph_composition.justify);
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
-    destroy(&f);
-
-    const char *refused = "\\page(p,width:8in,height:10in,bleed:0in)\n"
-                          "\\story(s,through:[]){\\table{\\row{\\cell(box-width: text){A} | B}}}\n";
-    CHECK(create(&f, refused, 0));
-    graph = (litryn_publishing_report){0};
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
-          graph.result);
-    request = document_request(&f);
-    request.document.publishing = graph.result;
-    request.document.story = 0;
-    CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK &&
-          problem_at(&report, (size_t)(strstr(refused, "box-width") - refused)));
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    destroy(&f);
-    litryn_publishing_report_destroy(&graph);
-
-    /* A paragraph box stands in a cell (LANGUAGE "Where blocks stand"), but not in one turned a
-     * quarter, where it is a problem at its block. */
-    static const char *const boxed[] = {
-        "\\style(tint,fill:(r:1,g:2,b:3))\n\\page(p,width:8in,height:10in,bleed:0in)\n"
-        "\\story(s,through:[]){\\table{\\row{\\cell{\\block(tint){A}} | B}}}\n",
-        "\\style(tint,fill:(r:1,g:2,b:3))\n\\page(p,width:8in,height:10in,bleed:0in)\n"
-        "\\story(s,through:[]){\\table{\\row{\\cell(rotation:90deg){\\block(tint){A}} | B}}}\n"};
-    for (size_t k = 0; k < 2; ++k)
-    {
-        CHECK(create(&f, boxed[k], 0));
-        graph = (litryn_publishing_report){0};
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                                f.authored, NULL, NULL, &graph) == LITRYN_OK &&
-              graph.result);
-        request = document_request(&f);
-        request.document.publishing = graph.result;
-        request.document.story = 0;
-        CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK);
-        CHECK(k ? problem_at(&report, (size_t)(strstr(boxed[k], "\\block") - boxed[k]))
-                : report.result != NULL);
-        litryn_document_destroy(report.result);
-        litryn_document_report_release(&report);
-        destroy(&f);
-        litryn_publishing_report_destroy(&graph);
-    }
-    return true;
-}
-
-/* A Lua-made block's body is block text (LANGUAGE §9, `takes: blocks`): an authored heading,
- * block, list, quote and table forwarded into doc.block, and a heading and block made inside a made
- * block, stand there as in a \block, and inherit through the made scopes as through written ones.
- * The oracle is the same text written with \block in place of each made block: every paragraph's
- * text, composition and paragraph fields are equal. */
-static bool lua_block_scopes(void)
-{
-    static const char preamble[] =
-        "\\style(basic,font-size:10pt)\n"
-        "\\document(style:basic)\n"
-        "\\page(p,width:8in,height:10in,bleed:0in)\n"
-        "\\style(lined,leading:20pt,hyphenate:false)\n"
-        "\\artwork(chart){\\rectangle(x: 0in, y: 0in, width: 1in, height: 0.5in)}\n"
-        "\\command(boxed, takes: blocks, returns: blocks){ return doc.block{style = 'lined', "
-        "composer = 'line', align = 'center', body = doc.forward(body)} }\n"
-        "\\command(twice, takes: blocks, returns: blocks){ return doc.block{align = 'end', "
-        "body = doc.block{hyphenate = true, body = doc.content{doc.heading{level = 3, body = "
-        "'Made'}, doc.forward(body)}}} }\n";
-    static const char *const bodies[2] = {
-        "\\story(s,through:[]){One\n\n"
-        "\\boxed{Two\n\n\\heading(level: 2){Three}\n\n\\block(align: start){Four}\n\n"
-        "\\list{\\item{Five}}\n\n\\quote{Six}\n\n\\table{\\row{Seven | Eight}}\n\n"
-        "\\figure{\\group(width: 1in, height: 0.5in){\\chart}\\caption{Pictured}}\n\n"
-        "\\equation{x}}\n\n"
-        "\\twice{Nine\n\n\\heading(level: 2,composer:line){Ten}}\n\n"
-        "Eleven}\n",
-        "\\story(s,through:[]){One\n\n"
-        "\\block(lined,composer:line,align:center){Two\n\n\\heading(level: 2){Three}\n\n"
-        "\\block(align: start){Four}\n\n"
-        "\\list{\\item{Five}}\n\n\\quote{Six}\n\n\\table{\\row{Seven | Eight}}\n\n"
-        "\\figure{\\group(width: 1in, height: 0.5in){\\chart}\\caption{Pictured}}\n\n"
-        "\\equation{x}}\n\n"
-        "\\block(align:end){\\block(hyphenate:true){\\heading(level: 3){Made}\n\nNine\n\n"
-        "\\heading(level: 2,composer:line){Ten}}}\n\n"
-        "Eleven}\n"};
-    /* A figure's picture is an empty line of its own (9), its caption's number generated (10);
-     * an equation is its object after a tab (11). */
-    const char *text[] = {"One",  "Two",   "Three", "Four",  "\u2022",   "Five",
-                          "Six",  "Seven", "Eight", "",      "Pictured", "\t\uFFFC",
-                          "Made", "Nine",  "Ten",   "Eleven"};
-
-    enum
-    {
-        COUNT = sizeof(text) / sizeof(*text)
-    };
-
-    litryn_composition_spec spec[2][COUNT];
-    litryn_publishing_paragraph fields[2][COUNT];
-    unsigned level[2][COUNT];
-    for (unsigned made = 0; made < 2; ++made)
-    {
-        char source[2048];
-        CHECK(snprintf(source, sizeof(source), "%s%s", preamble, bodies[made]) > 0);
-        fixture f;
-        CHECK(create(&f, source, 0));
-        litryn_publishing_report graph = {0};
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                                f.authored, NULL, NULL, &graph) == LITRYN_OK &&
-              graph.result);
-        litryn_document_request request = document_request(&f);
-        request.document.publishing = graph.result;
-        request.document.story = 0;
-        litryn_document_report report;
-        CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK);
-        if (!report.result)
-            fprintf(stderr, "lua block scopes %u: document=%u realization=%u typography=%u\n", made,
-                    report.outcome, report.realization.outcome,
-                    report.realization.typography_outcome);
-        CHECK(report.result && document_text(report.result, text, COUNT));
-        litryn_text_itemization_view view;
-        CHECK(litryn_text_itemization_get(
-                  litryn_content_realization_items(litryn_document_realization(report.result)),
-                  &view) == LITRYN_OK);
-        for (size_t i = 0; i < COUNT; ++i)
-        {
-            spec[made][i] = view.paragraphs[i].paragraph_composition;
-            fields[made][i] = view.paragraphs[i].paragraph_defaults
-                                  ? *view.paragraphs[i].paragraph_defaults
-                                  : (litryn_publishing_paragraph){0};
-            level[made][i] = view.paragraphs[i].heading_level;
-        }
-        litryn_document_destroy(report.result);
-        litryn_document_report_release(&report);
-        litryn_publishing_report_destroy(&graph);
-        destroy(&f);
-    }
-    const unsigned leading = 1u << LITRYN_PUBLISHING_LEADING;
-    for (size_t i = 0; i < COUNT; ++i)
-    {
-        const litryn_composition_spec *a = &spec[0][i], *b = &spec[1][i];
-        CHECK(a->present == b->present && a->composer == b->composer && a->justify == b->justify &&
-              a->placement == b->placement && a->hyphenation == b->hyphenation &&
-              level[0][i] == level[1][i] && fields[0][i].specified == fields[1][i].specified &&
-              !memcmp(&fields[0][i].lengths[LITRYN_PUBLISHING_LEADING],
-                      &fields[1][i].lengths[LITRYN_PUBLISHING_LEADING],
-                      sizeof(fields[0][i].lengths[LITRYN_PUBLISHING_LEADING])));
-    }
-    const litryn_composition_spec *c = spec[0];
-    /* The made block's composition and its style's leading reach each nested shape (its item's
-     * marker, 4, places nothing of its own; the nested block's own alignment wins), a figure's
-     * caption, an equation and a table's cells (7, 8) included (an equation places itself by its
-     * tabs, from the start). */
-    CHECK(!c[0].present && !c[15].present && !(fields[0][0].specified & leading));
-    for (size_t i = 1; i <= 11; ++i)
-    {
-        CHECK(c[i].present && c[i].composer == LITRYN_COMPOSER_LINE && !c[i].hyphenation &&
-              c[i].placement == (i == 3 || i == 11 ? LITRYN_COMPOSITION_PLACE_START
-                                                   : LITRYN_COMPOSITION_PLACE_CENTER) &&
-              ((fields[0][i].specified & leading) != 0) == (i != 4));
-    }
-    CHECK(level[0][2] == 2);
-    /* A heading made in a made block, and the authored text forwarded beside it, take both made
-     * scopes, the nearer first; the forwarded heading's own composer wins. */
-    for (size_t i = 12; i <= 14; ++i)
-    {
-        CHECK(c[i].present && c[i].hyphenation && c[i].placement == LITRYN_COMPOSITION_PLACE_END &&
-              c[i].composer == (i == 14 ? LITRYN_COMPOSER_LINE : LITRYN_COMPOSER_PARAGRAPH));
-    }
-    CHECK(level[0][12] == 3 && level[0][14] == 2);
-    puts("PASS a Lua-made block's body is block text: written and made headings, blocks, lists, "
-         "quotes, tables, figures and equations stand in it and inherit through made scopes as "
-         "through \\block");
     return true;
 }
 
 /* A heading's `for:` style sets what it names; the native heading look (bold, a size factor,
- * keep-with-next) fills only what it leaves unset (LANGUAGE §6), and only at its level. */
+ * keep-with-next) fills only what it leaves unset (LANGUAGE_12 §6), and only at its level. */
 static bool heading_styles(void)
 {
     const char *source = "\\style(basic,font-size:10pt)\n"
@@ -2039,8 +1349,8 @@ static bool heading_styles(void)
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report graph = {0};
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                  &graph) == LITRYN_OK &&
           graph.result);
     litryn_document_request request = document_request(&f);
     request.document.publishing = graph.result;
@@ -2059,9 +1369,9 @@ static bool heading_styles(void)
               &view) == LITRYN_OK);
     CHECK(view.paragraphs[0].heading_level == 1 && view.paragraphs[1].heading_level == 2 &&
           view.paragraphs[2].heading_level == 0);
-    CHECK(view.paragraphs[0].paragraph_defaults->keep_with_next &&
-          view.paragraphs[1].paragraph_defaults->keep_with_next &&
-          !view.paragraphs[2].paragraph_defaults->keep_with_next);
+    CHECK(view.paragraphs[0].paragraph_defaults.keep_with_next &&
+          view.paragraphs[1].paragraph_defaults.keep_with_next &&
+          !view.paragraphs[2].paragraph_defaults.keep_with_next);
     litryn_typography_context one, two;
     CHECK(litryn_typography_get_context(
               view.typography, litryn_text_item_get(&view, view.paragraphs[0].first_item).context,
@@ -2071,16 +1381,15 @@ static bool heading_styles(void)
               &two) == LITRYN_OK);
     /* Declared: 30pt italic, and bold from the native look it leaves unset. Level 2 has no style:
      * bold, 3/2 of 10pt. */
-    CHECK(one.values->font_size.absolute.numerator == 5 &&
-          one.values->font_size.absolute.denominator == 12 &&
-          one.values->style == LITRYN_TYPOGRAPHY_ITALIC &&
-          one.values->weight == LITRYN_TYPOGRAPHY_BOLD);
-    CHECK(two.values->font_size.absolute.numerator == 5 &&
-          two.values->font_size.absolute.denominator == 24 &&
-          two.values->weight == LITRYN_TYPOGRAPHY_BOLD);
+    CHECK(one.values.font_size.absolute.numerator == 5 &&
+          one.values.font_size.absolute.denominator == 12 &&
+          one.values.style == LITRYN_TYPOGRAPHY_ITALIC &&
+          one.values.weight == LITRYN_TYPOGRAPHY_BOLD);
+    CHECK(two.values.font_size.absolute.numerator == 5 &&
+          two.values.font_size.absolute.denominator == 24 &&
+          two.values.weight == LITRYN_TYPOGRAPHY_BOLD);
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS a heading's for: style sets what it names; the native look fills the rest");
     return true;
@@ -2111,24 +1420,13 @@ static bool publishing_named_styles(void)
         fixture f;
         CHECK(create(&f, source, 0));
         litryn_publishing_report graph = {0};
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                                f.authored, NULL, NULL, &graph) == LITRYN_OK);
+        CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                      &graph) == LITRYN_OK);
         if (test == 3)
         {
-            /* Two subjects are already malformed authored Content, which stands in as its
-             * bytes, marked; a subject that is a string (test 2) lowers, and evaluation refuses
-             * it where a style name belongs. */
-            CHECK(graph.result);
-            litryn_document_request request = document_request(&f);
-            request.document.publishing = graph.result;
-            litryn_document_report report;
-            CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) ==
-                      LITRYN_OK &&
-                  report.outcome == LITRYN_DOCUMENT_EVALUATED &&
-                  litryn_document_stand_in_count(report.result) == 1);
-            litryn_document_destroy(report.result);
-            litryn_document_report_release(&report);
-            litryn_publishing_report_destroy(&graph);
+            /* Two subjects are already malformed authored Content; a subject that is a string
+             * (test 2) lowers, and evaluation refuses it where a style name belongs. */
+            CHECK(graph.outcome == LITRYN_PUBLISHING_STRUCTURE && !graph.result);
             destroy(&f);
             continue;
         }
@@ -2141,7 +1439,7 @@ static bool publishing_named_styles(void)
         CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK);
         if (test && test < 5)
         {
-            CHECK(not_as_written(LITRYN_OK, &report));
+            CHECK(report.outcome != LITRYN_DOCUMENT_EVALUATED && !report.result);
         }
         else if (test == 5)
         {
@@ -2156,11 +1454,10 @@ static bool publishing_named_styles(void)
                                                 litryn_text_item_get(&view, 0).context,
                                                 &context) == LITRYN_OK);
             /* 2em of authored document 10pt, not 2em of the engine's default. */
-            CHECK(context.values->font_size.absolute.numerator == 5 &&
-                  context.values->font_size.absolute.denominator == 18 &&
-                  context.values->weight == LITRYN_TYPOGRAPHY_BOLD);
+            CHECK(context.values.font_size.absolute.numerator == 5 &&
+                  context.values.font_size.absolute.denominator == 18 &&
+                  context.values.weight == LITRYN_TYPOGRAPHY_BOLD);
             litryn_document_destroy(report.result);
-            litryn_document_report_release(&report);
         }
         else
         {
@@ -2193,10 +1490,10 @@ static bool publishing_named_styles(void)
                     const unsigned ch = view.utf8[item->logical_start + j];
                     CHECK(ch >= 'A' && ch <= 'E');
                     const size_t at = ch - 'A';
-                    CHECK(context.values->font_size.absolute.numerator == numerators[at] &&
-                          context.values->font_size.absolute.denominator == denominators[at]);
-                    CHECK((context.values->weight == LITRYN_TYPOGRAPHY_BOLD) == (ch == 'B'));
-                    CHECK((context.values->style == LITRYN_TYPOGRAPHY_ITALIC) == (ch != 'E'));
+                    CHECK(context.values.font_size.absolute.numerator == numerators[at] &&
+                          context.values.font_size.absolute.denominator == denominators[at]);
+                    CHECK((context.values.weight == LITRYN_TYPOGRAPHY_BOLD) == (ch == 'B'));
+                    CHECK((context.values.style == LITRYN_TYPOGRAPHY_ITALIC) == (ch != 'E'));
                     if (ch == 'B' || ch == 'C')
                         CHECK(context.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].rank ==
                                   LITRYN_TYPOGRAPHY_NAMED_STYLE &&
@@ -2207,7 +1504,6 @@ static bool publishing_named_styles(void)
             }
             CHECK(seen == 5);
             litryn_document_destroy(report.result);
-            litryn_document_report_release(&report);
         }
         if (test == 0 || test == 5)
         {
@@ -2217,7 +1513,6 @@ static bool publishing_named_styles(void)
                   report.result);
             const size_t attempts = memory.attempts;
             litryn_document_destroy(report.result);
-            litryn_document_report_release(&report);
             CHECK(!memory.live_count && !memory.metadata_error);
             for (size_t fail = 1; fail <= attempts; ++fail)
             {
@@ -2230,7 +1525,7 @@ static bool publishing_named_styles(void)
                       !memory.metadata_error);
             }
         }
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     puts("PASS reached named presentation: inheritance, local override, exact quantities and "
@@ -2240,29 +1535,20 @@ static bool publishing_named_styles(void)
 
 static bool publishing_paragraph_styles(void)
 {
-    const char *bodies[] = {"A\n\n\\block(accent){B\\emph{C}\n\nD}\nE",
-                            "\\block(accent){A}\n\\block(accent){B}",
-                            "\\block(accent){\\blankline{}}\nZ",
+    const char *bodies[] = {"A\\block(accent){B\\emph{C}\n\nD}E",
+                            "\\block(accent){A}\\block(accent){B}",
+                            "\\block(accent){\\blankline{}}Z",
                             "\\echo{\\block(accent){A}}B",
-                            "\\block(accent){\\gen}\nB",
-                            "\\block(accent){\\head{Title}}\nB",
-                            "\\block(accent){A}\n\\heading{T}\nB",
-                            "\\block(accent){\\heading{Title}}\nB",
-                            "\\block(accent){A} \\heading{T}",
+                            "\\block(accent){\\gen}B",
+                            "\\block(accent){\\head{Title}}B",
                             "\\head{\\block(accent){Title}}",
                             "\\block(missing){A}",
                             "\\format(accent,paragraph:base){A}",
                             "\\block(\"accent\"){A}"};
-    /* A \\block ends the paragraph before it and starts a new one after it, so a heading may stand
-     * on the next line or on the block's own (LANGUAGE §12 "Paragraphs"). A \\block forwarded by a
-     * command stands alone in the command's body, as a forwarded heading does, whatever follows
-     * the call. A heading made in a block is its own paragraph scope as one written there is
-     * (cases 5 and 7): it takes the block's paragraph fields and keeps its own keep-with-next. */
-    const char *expected[][4] = {
-        {"A", "BC", "D", "E"}, {"A", "B"},      {"", "Z"},      {"A", "B"}, {"X", "Y", "B"},
-        {"Title", "B"},        {"A", "T", "B"}, {"Title", "B"}, {"A", "T"}};
-    const size_t counts[] = {4, 2, 2, 2, 3, 2, 3, 2, 2};
-    const unsigned masks[] = {6, 3, 1, 1, 3, 1, 1, 1, 1};
+    const char *expected[][4] = {{"A", "BC", "D", "E"}, {"A", "B"},    {"", "Z"}, {"A", "B"},
+                                 {"X", "Y", "B"},       {"Title", "B"}};
+    const size_t counts[] = {4, 2, 2, 2, 3, 2};
+    const unsigned masks[] = {6, 3, 1, 1, 3, 1};
     for (size_t test = 0; test < sizeof(bodies) / sizeof(*bodies); ++test)
     {
         char source[2048];
@@ -2281,8 +1567,8 @@ static bool publishing_paragraph_styles(void)
         fixture f;
         CHECK(create(&f, source, 0));
         litryn_publishing_report graph;
-        const litryn_result graph_status = litryn_publishing_build_libraries(
-            litryn_allocator_system(), f.source, source_id, f.authored, NULL, NULL, &graph);
+        const litryn_result graph_status = litryn_publishing_build(
+            litryn_allocator_system(), f.source, source_id, f.authored, &graph);
         if (test >= sizeof(counts) / sizeof(*counts) && graph_status == LITRYN_OK && !graph.result)
         {
             destroy(&f); /* An invalid scope may already refuse the publication. */
@@ -2297,17 +1583,9 @@ static bool publishing_paragraph_styles(void)
         request.document.publishing = graph.result;
         litryn_document_report report;
         CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK);
-        litryn_publishing_view graph_view;
-        CHECK(litryn_publishing_get(graph.result, &graph_view) == LITRYN_OK);
-        if (test >= sizeof(counts) / sizeof(*counts) && graph_view.problem_count)
+        if (test >= sizeof(counts) / sizeof(*counts))
         {
-            /* A call not in its form stands in in the graph: what holds it is left out. */
-            CHECK(report.outcome == LITRYN_DOCUMENT_EVALUATED);
-            litryn_document_destroy(report.result);
-        }
-        else if (test >= sizeof(counts) / sizeof(*counts))
-        {
-            CHECK(not_as_written(LITRYN_OK, &report));
+            CHECK(!report.result && report.outcome != LITRYN_DOCUMENT_EVALUATED);
         }
         else
         {
@@ -2324,22 +1602,11 @@ static bool publishing_paragraph_styles(void)
             for (size_t pi = 0; pi < v.paragraph_count; ++pi)
             {
                 const litryn_text_paragraph *para = &v.paragraphs[pi];
-                const litryn_publishing_paragraph *p = para->paragraph_defaults;
-                CHECK(para->heading_level ==
-                      ((test == 5 && pi == 0) || ((test == 6 || test == 8) && pi == 1) ||
-                               (test == 7 && pi == 0)
-                           ? 1u
-                           : 0u));
+                const litryn_publishing_paragraph *p = &para->paragraph_defaults;
+                CHECK(para->heading_level == (test == 5 && pi == 0 ? 1u : 0u));
                 if (masks[test] & (1u << pi))
                 {
-                    /* A heading's built-in look: keep-with-next, no first indent and balanced
-                     * lines. */
-                    const unsigned keep = para->heading_level
-                                              ? 1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT |
-                                                    1u << LITRYN_PUBLISHING_FIRST_INDENT |
-                                                    1u << LITRYN_PUBLISHING_BALANCE_LINES
-                                              : 0u;
-                    CHECK(p->specified == (7u | keep) &&
+                    CHECK(p->specified == 15 && p->line_oriented &&
                           p->lengths[LITRYN_PUBLISHING_LEADING].absolute.numerator == 13 &&
                           p->lengths[LITRYN_PUBLISHING_LEADING].absolute.denominator == 36 &&
                           p->lengths[LITRYN_PUBLISHING_SPACE_BEFORE].absolute.numerator == 1 &&
@@ -2347,19 +1614,10 @@ static bool publishing_paragraph_styles(void)
                           p->lengths[LITRYN_PUBLISHING_SPACE_AFTER].absolute.numerator == 7 &&
                           p->lengths[LITRYN_PUBLISHING_SPACE_AFTER].absolute.denominator == 72);
                 }
-                else if (para->heading_level != 0 && (test == 6 || test == 8))
-                {
-                    /* A native heading after the block keeps its own native keep-with-next and
-                     * first indent and balanced lines and nothing of the block's style. */
-                    CHECK(p->specified == (1u << LITRYN_PUBLISHING_KEEP_WITH_NEXT |
-                                           1u << LITRYN_PUBLISHING_FIRST_INDENT |
-                                           1u << LITRYN_PUBLISHING_BALANCE_LINES));
-                }
                 else
                     CHECK(!p->specified);
             }
             litryn_document_destroy(report.result);
-            litryn_document_report_release(&report);
             if (!test)
             {
                 test_allocator_state memory = {0};
@@ -2368,7 +1626,6 @@ static bool publishing_paragraph_styles(void)
                       report.result);
                 const size_t attempts = memory.attempts;
                 litryn_document_destroy(report.result);
-                litryn_document_report_release(&report);
                 for (size_t fail = 1; fail <= attempts; ++fail)
                 {
                     memory.fail_on_attempt = memory.attempts + fail;
@@ -2382,74 +1639,11 @@ static bool publishing_paragraph_styles(void)
             }
         }
         CHECK(preamble_source(&f, source, 0));
-        litryn_publishing_report_destroy(&graph);
-        destroy(&f);
-    }
-    /* A \\block ends the paragraph before it and starts a new one after it, wherever its lines
-     * break (LANGUAGE §12 "Paragraphs"): text before it on its line or an earlier one, or after it
-     * on its line, is no problem. Only one inside a formatting command, whose body is inline
-     * text, is refused at the block as it is lowered, and stands in for itself. */
-    const char *inside[] = {"A\\block(accent){B}",
-                            "\\block(accent){B}E",
-                            "A\n\\block(accent){B}\nE",
-                            "\\block(accent){A}\\block(accent){B}",
-                            "\\block(accent){\\blankline{}}Z",
-                            "\\block{A\n\\block(accent){B}}",
-                            "\\emph{\\block(accent){B}}"};
-    for (size_t test = 0; test < sizeof(inside) / sizeof(*inside); ++test)
-    {
-        char source[1024];
-        CHECK(snprintf(source, sizeof(source),
-                       "\\page(p,width:8in,height:10in,bleed:0in)\n"
-                       "\\story(s,through:[]){%s}\n"
-                       "\\style(accent,font-weight:700,space-after:7pt)\n",
-                       inside[test]) > 0);
-        fixture f;
-        CHECK(create(&f, source, 0));
-        size_t refused = 0;
-        for (size_t i = 0; i < litryn_authored_result_node_count(f.authored); ++i)
-        {
-            litryn_authored_node_info info;
-            CHECK(litryn_authored_result_node(f.authored, (litryn_authored_handle){(litryn_u32)i},
-                                              &info) == LITRYN_OK);
-            for (size_t k = 0; k < info.issue_count; ++k)
-            {
-                litryn_authored_issue issue;
-                CHECK(litryn_authored_result_issue(f.authored,
-                                                   (litryn_authored_handle){(litryn_u32)i}, k,
-                                                   &issue) == LITRYN_OK);
-                refused += issue.domain == LITRYN_AUTHORED_ISSUE_LOWERING &&
-                           issue.code == LITRYN_AUTHORED_LOWERING_BLOCK_SITE && issue.has_origin &&
-                           !memcmp(source + issue.origin.start, "\\block(accent)", 14);
-            }
-        }
-        if (refused != (test == 6))
-            fprintf(stderr, "block inside a paragraph test=%zu refused %zu\n", test, refused);
-        CHECK(refused == (test == 6));
-        /* Each refused block stands in as its bytes, marked; the rest is read as written. */
-        litryn_publishing_report graph;
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                                f.authored, NULL, NULL, &graph) == LITRYN_OK &&
-              graph.result);
-        litryn_document_request request = document_request(&f);
-        request.document.publishing = graph.result;
-        litryn_document_report report;
-        CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK);
-        if (report.outcome != LITRYN_DOCUMENT_EVALUATED ||
-            litryn_document_stand_in_count(report.result) != refused)
-            fprintf(stderr, "block inside a paragraph test=%zu outcome %d\n", test,
-                    (int)report.outcome);
-        CHECK(report.outcome == LITRYN_DOCUMENT_EVALUATED &&
-              litryn_document_stand_in_count(report.result) == refused);
-        litryn_document_destroy(report.result);
-        litryn_document_report_release(&report);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     puts("PASS explicit named paragraph scopes: boundaries, inheritance, forwarding, "
-         "generated/empty flow and refusal; a \\block among text ends its paragraph, and one "
-         "inside a "
-         "formatting command stands in at the block");
+         "generated/empty flow and refusal");
     return true;
 }
 
@@ -2473,8 +1667,8 @@ static bool publishing_page_numbers(void)
         fixture f;
         CHECK(create(&f, source, 0));
         litryn_publishing_report graph;
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                                f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+        CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                      &graph) == LITRYN_OK &&
               graph.result);
         litryn_document_request q = document_request(&f);
         q.document.publishing = graph.result;
@@ -2485,29 +1679,13 @@ static bool publishing_page_numbers(void)
             CHECK(litryn_document_evaluate(litryn_allocator_system(), &q, &r) == LITRYN_OK);
             if (mode == 2)
             {
-                /* Undeclared, `\\folio` stands in as its bytes, marked (LANGUAGE "Problems and
-                 * their stand-ins"). */
-                const char *expected[] = {"Page \\folio"};
-                CHECK(r.outcome == LITRYN_DOCUMENT_EVALUATED && r.result &&
-                      document_text(r.result, expected, 1) &&
-                      litryn_document_stand_in_count(r.result) == 1);
-                litryn_document_destroy(r.result);
-                litryn_document_report_release(&r);
+                CHECK(r.outcome == LITRYN_DOCUMENT_UNKNOWN_COMMAND && !r.result);
             }
             else if (mode == 3)
             {
-                /* In a story's own text the call is a page field, as `\\page-number` there is;
-                 * with no page table to settle it against, typography refuses it, and the call
-                 * stands as its bytes, listed (LANGUAGE "Problems and their stand-ins"). */
-                const litryn_semantic_issue *issue =
-                    r.result && litryn_document_unknown_count(r.result) == 1
-                        ? litryn_document_unknown(r.result, 0)
-                        : NULL;
-                CHECK(r.outcome == LITRYN_DOCUMENT_EVALUATED && issue &&
-                      issue->kind == LITRYN_SEMANTIC_CALL_IN_ERROR &&
-                      issue->origin.start == (size_t)(strstr(source, "{\\folio}") - source) + 1);
-                litryn_document_destroy(r.result);
-                litryn_document_report_release(&r);
+                CHECK(r.outcome == LITRYN_DOCUMENT_CALL && !r.result &&
+                      r.runtime.operation == LITRYN_LUAJIT_OP_PAGE_NUMBER &&
+                      r.runtime.content_outcome == LITRYN_CONTENT_INVALID_INPUT);
             }
             else
             {
@@ -2518,7 +1696,6 @@ static bool publishing_page_numbers(void)
                 CHECK(!strcmp(identity.story_id,
                               (story == 1) != reversed ? "@p/base/footer" : "@q/base/footer"));
                 litryn_document_destroy(r.result);
-                litryn_document_report_release(&r);
             }
         }
         if (!mode)
@@ -2529,7 +1706,6 @@ static bool publishing_page_numbers(void)
                   r.result);
             const size_t attempts = memory.attempts;
             litryn_document_destroy(r.result);
-            litryn_document_report_release(&r);
             CHECK(!memory.live_count && !memory.metadata_error);
             for (size_t fail = 1; fail <= attempts; ++fail)
             {
@@ -2547,9 +1723,8 @@ static bool publishing_page_numbers(void)
             CHECK(litryn_document_evaluate(litryn_allocator_system(), &q, &r) == LITRYN_OK &&
                   !r.result && r.outcome == LITRYN_DOCUMENT_CALL &&
                   r.runtime.outcome == LITRYN_LUAJIT_NATIVE_LIMIT);
-            litryn_document_report_release(&r);
         }
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     return true;
@@ -2557,28 +1732,25 @@ static bool publishing_page_numbers(void)
 
 static bool publishing_stories(void)
 {
-    const char source[] = "\\style(basic, font-size:12pt,language:\"en-GB\", align:justify)\n"
-                          "\\document(style: basic)\n"
-                          "\\page(p,width:8in,height:10in,bleed:0in)\n"
-                          "\\story(first,through:[]){A \\strong{story}. \\hello}\n"
-                          "\\story(second,through:[]){Separate.}\n"
-                          "\\story(blank,through:[]){}\n"
-                          "\\command(hello){ return doc.emph{body=doc.text('Generated.')} }\n";
+    const char source[] =
+        "\\style(basic, font-size:12pt,language:\"en-GB\", objective:score-only,align:justify)\n"
+        "\\document(style: basic)\n"
+        "\\page(p,width:8in,height:10in,bleed:0in)\n"
+        "\\story(first,through:[]){A \\strong{story}. \\hello}\n"
+        "\\story(second,through:[]){Separate.}\n"
+        "\\story(blank,through:[]){}\n"
+        "\\command(hello){ return doc.emph{body=doc.text('Generated.')} }\n";
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report model = {0};
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &model) == LITRYN_OK &&
+    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                  &model) == LITRYN_OK &&
           model.outcome == LITRYN_PUBLISHING_READY);
     litryn_document_request request = document_request(&f);
     litryn_document_report report;
-    /* Without its graph, root declarations are unknown calls standing in as their bytes, marked:
-     * never run, never silently ignored. */
+    /* Without its graph, root declarations are refused calls, never silently ignored. */
     CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK &&
-          report.outcome == LITRYN_DOCUMENT_EVALUATED &&
-          litryn_document_stand_in_count(report.result) == 4);
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
+          report.outcome != LITRYN_DOCUMENT_EVALUATED && !report.result);
     request.document.publishing = model.result;
     for (size_t story = 0; story < 3; ++story)
     {
@@ -2603,7 +1775,6 @@ static bool publishing_stories(void)
         CHECK(litryn_document_composition(report.result, &composition) == LITRYN_OK &&
               composition.present);
         litryn_document_destroy(report.result);
-        litryn_document_report_release(&report);
     }
     request.document.story = 0;
     test_allocator_state memory = {0};
@@ -2611,7 +1782,6 @@ static bool publishing_stories(void)
           report.outcome == LITRYN_DOCUMENT_EVALUATED);
     const size_t attempts = memory.attempts;
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
     CHECK(!memory.live_count && !memory.metadata_error);
     for (size_t fail = 1; fail <= attempts; ++fail)
     {
@@ -2635,7 +1805,7 @@ static bool publishing_stories(void)
           LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(!memcmp(&report, &sentinel, sizeof(report)));
     destroy(&other);
-    litryn_publishing_report_destroy(&model);
+    litryn_publishing_destroy(model.result);
     destroy(&f);
     puts("PASS explicit selected stories: root setup, generated Content, exact owner, blank story "
          "and no prose fallback");
@@ -2670,7 +1840,6 @@ static bool declared_commands(void)
             CHECK(document_text(r.result, expected, 1) && !r.has_origin);
             CHECK(r.work.preparations == 1 && r.work.callbacks == 4);
             litryn_document_destroy(r.result);
-            litryn_document_report_release(&r);
             destroy(&f);
         }
     }
@@ -2729,7 +1898,6 @@ static bool declared_commands(void)
         const char *expected[] = {"A b."};
         CHECK(document_text(r.result, expected, 1) && r.work.preparations == 1);
         litryn_document_destroy(r.result);
-        litryn_document_report_release(&r);
         destroy(&f);
         /* Helpers are globals the bodies share; a body is its own chunk. */
         CHECK(create(&f,
@@ -2741,7 +1909,6 @@ static bool declared_commands(void)
         const char *shouted[] = {"Hi!"};
         CHECK(document_text(r.result, shouted, 1));
         litryn_document_destroy(r.result);
-        litryn_document_report_release(&r);
         destroy(&f);
     }
     {
@@ -2752,7 +1919,6 @@ static bool declared_commands(void)
         litryn_document_report r;
         CHECK(document_success(&f, &r) && r.work.preparations == 0);
         litryn_document_destroy(r.result);
-        litryn_document_report_release(&r);
         destroy(&f);
         for (unsigned lua = 0; lua < 2; ++lua)
         {
@@ -2776,13 +1942,13 @@ static bool declared_commands(void)
         fixture f;
         CHECK(create(&f, "\\command(note, takes: inline){ return body }\n", 0));
         litryn_publishing_report graph;
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                                f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+        CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                      &graph) == LITRYN_OK &&
               graph.result);
         litryn_publishing_view view;
         CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK);
         CHECK(graph.outcome == LITRYN_PUBLISHING_READY && view.story_count == 0);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     puts("PASS declared commands: signature as data, inputs as locals, expression or statement "
@@ -2791,21 +1957,6 @@ static bool declared_commands(void)
 }
 
 /* The vocabulary authored Content has, built by a callback: same forms, same flow. */
-/* A value refused where its call in text stands makes that call, `\\gen{typed}`, stand as its
- * bytes, listed with that problem (LANGUAGE "Problems and their stand-ins"); one nothing in text
- * holds refuses. */
-static bool generated_stands_in(const litryn_document_report *report, const char *source)
-{
-    const litryn_semantic_issue *issue =
-        report->result && litryn_document_unknown_count(report->result) == 1
-            ? litryn_document_unknown(report->result, 0)
-            : NULL;
-    return report->outcome == LITRYN_DOCUMENT_EVALUATED && issue &&
-           issue->kind == LITRYN_SEMANTIC_CALL_IN_ERROR &&
-           !memcmp(source + issue->origin.start, "\\gen{typed}", 11) &&
-           litryn_document_problem_count(report->result) == 1;
-}
-
 static bool generated_vocabulary(void)
 {
     static const char declared[] =
@@ -2830,7 +1981,7 @@ static bool generated_vocabulary(void)
          "deep", 3},
         {"c.link{to='https://example.org',body=t('out')}", "out", "out", 1},
         {"c.link{to='x',body=doc.forward(body)}", "typed", "typed", 1},
-        {"c.ref{to='x'}", "?", "?", 1},
+        {"c.ref{to='x'}", "[missing: x]", "[missing: x]", 1},
         {"c.block{style='loose',composer='line',align='end',body=t('B')}", "B", "B", 1},
         {"c.block{hyphenate=true,word_spacing={min=doc.percent(90),max=doc.percent(120)},"
          "letter_spacing={min=doc.percent(-1),max=doc.percent(2)},"
@@ -2842,7 +1993,7 @@ static bool generated_vocabulary(void)
          "D", "D", 1},
         {"c.heading{level=2,id='x',numbering = 'arabic',body=doc.forward(body)}", "typed", "typed",
          1},
-        /* A list is a body (LANGUAGE §9), and the short forms are their source forms'. */
+        /* A list is a body (LANGUAGE_12 §9a), and the short forms are their source forms'. */
         {"c.strong{t('S'), 'T'}", "ST", "ST", 1},
         {"c.nobreak{t('N'), 'B'}", "NB", "NB", 1},
         /* Every text property source's \\format takes, spelled as source spells it. */
@@ -2852,17 +2003,6 @@ static bool generated_vocabulary(void)
          "O", "O", 1},
         {"c.format{stylistic_sets={},tracking=-0.1*em,body=t('Q')}", "Q", "Q", 1},
         {"c.format{overprint='none',body=t('P')}", "P", "P", 1},
-        /* The other OpenType tags, as source lists them; `{}` none. */
-        {"c.format{features={'zero','-calt'},body=t('F')}", "F", "F", 1},
-        {"c.format{features={},body=t('F')}", "F", "F", 1},
-        /* The character transforms, exact quantities in source's ranges. */
-        {"c.format{baseline_shift=2*pt,horizontal_scale=doc.percent(80),"
-         "vertical_scale=doc.percent(150),body=t('T')}",
-         "T", "T", 1},
-        {"c.format{baseline_shift=-0.25*em,horizontal_scale=doc.percent(1000),body=t('U')}", "U",
-         "U", 1},
-        /* A weight from 1 to 1000 and a width in thousandths, as source's. */
-        {"c.format{font_weight=530,font_width=doc.percent(87.5),body=t('W')}", "W", "W", 1},
         {"c.format{text_stroke='black',body=t('S')}", "S", "S", 1},
         {"c.format{text_stroke='none',body=t('S')}", "S", "S", 1},
         {"c.format{text_stroke={r=1,g=2,b=3},body=t('S')}", "S", "S", 1},
@@ -2883,8 +2023,8 @@ static bool generated_vocabulary(void)
         fixture f;
         CHECK(create(&f, source, 0));
         litryn_publishing_report graph;
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                                f.authored, NULL, NULL, &graph) == LITRYN_OK);
+        CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                      &graph) == LITRYN_OK);
         if (!graph.result)
             fprintf(stderr, "generated %zu: graph outcome %d\n", i, (int)graph.outcome);
         CHECK(graph.result);
@@ -2916,8 +2056,7 @@ static bool generated_vocabulary(void)
                     (int)v.utf8_length, v.utf8);
         CHECK(same);
         litryn_document_destroy(report.result);
-        litryn_document_report_release(&report);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
 
@@ -2975,29 +2114,8 @@ static bool generated_vocabulary(void)
         {"c.format{ligatures='on',body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
         {"c.format{stylistic_sets={21},body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
         {"c.format{stylistic_sets={x=1},body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{features={'liga'},body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{features={'zero','zero'},body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{features={'zer'},body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{features='zero',body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{features={z='zero'},body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{features={1},body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
         {"c.format{tracking=1.5*em,body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
         {"c.format{tracking=1*pt,body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{baseline_shift=1001*pt,body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{baseline_shift=doc.percent(5),body=t('x')}",
-         LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{horizontal_scale=doc.percent(0),body=t('x')}",
-         LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{vertical_scale=1*pt,body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{slant=12,body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{font_weight=0,body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{font_weight=450.5,body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{font_weight=1001,body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{italic='flip',body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{italic=1,body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{font_width=doc.percent(87.55),body=t('x')}",
-         LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
-        {"c.format{font_width=1*pt,body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
         {"c.format{strike={paint='black'},body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
         {"c.format{features={'smcp'},body=t('x')}", LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
         /* Overprint is one of source's words. A text stroke is a name, a colour or a line of
@@ -3022,14 +2140,14 @@ static bool generated_vocabulary(void)
         {"c.list{kind='lettered',body={}}", LITRYN_CONTENT_INVALID_INPUT},
         {"c.ref{}", LITRYN_CONTENT_INVALID_INPUT},
         {"c.ref{to='x',show='page'}", LITRYN_CONTENT_INVALID_INPUT},
-        /* A figure holds one picture and at most one caption; its old keys are no options. */
-        {"c.figure{c.caption{body=t('x')}}", LITRYN_CONTENT_INVALID_INPUT},
-        {"c.figure{c.image{file='pic.png'},c.place{'a'}}", LITRYN_CONTENT_INVALID_INPUT},
-        {"c.figure{c.image{file='pic.png'},t('x')}", LITRYN_CONTENT_INVALID_INPUT},
-        {"c.figure{start=0,body=c.image{file='pic.png'}}", LITRYN_CONTENT_INVALID_INPUT},
-        {"c.figure{width=(1*inch),body=c.image{file='pic.png'}}",
-         LITRYN_CONTENT_UNSUPPORTED_PROPERTY},
+        {"c.figure{file='pic.png',width=(1*inch)}", LITRYN_CONTENT_INVALID_INPUT},
+        {"c.figure{file='pic.png',artwork='a',width=(1*inch),height=(1*inch)}",
+         LITRYN_CONTENT_INVALID_INPUT},
+        {"c.figure{file='pic.png',width=(1*em),height=(1*inch)}", LITRYN_CONTENT_INVALID_INPUT},
+        {"c.figure{file='pic.png',width=(1*inch),height=(1*inch),caption=t('x')}",
+         LITRYN_CONTENT_INVALID_INPUT},
         {"c.caption{}", LITRYN_CONTENT_INVALID_INPUT},
+        {"c.block{body=t('x')}", LITRYN_CONTENT_INVALID_INPUT},
     };
 
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
@@ -3039,8 +2157,8 @@ static bool generated_vocabulary(void)
         fixture f;
         CHECK(create(&f, source, 0));
         litryn_publishing_report graph;
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                                f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+        CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                      &graph) == LITRYN_OK &&
               graph.result);
         litryn_document_request request = document_request(&f);
         request.document.publishing = graph.result;
@@ -3053,8 +2171,7 @@ static bool generated_vocabulary(void)
         CHECK(report.outcome == LITRYN_DOCUMENT_CALL && !report.result &&
               report.runtime.outcome == LITRYN_LUAJIT_CONTENT_ERROR &&
               report.runtime.content_outcome == refused[i].outcome);
-        litryn_document_report_release(&report);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     /* A composition value the source record refuses, it refuses here too, at realization. */
@@ -3070,12 +2187,12 @@ static bool generated_vocabulary(void)
         "c.block{font_expansion='on',body=t('x')}",
         "c.block{tracking='on',body=t('x')}",
         "c.block{style='no-style',body=t('x')}",
-        "c.figure{c.image{file='absent.png'}}",
+        "c.figure{file='absent.png',width=(1*inch),height=(1*inch)}",
         /* A colour's name the document does not declare, or a name that is no colour. */
         "c.color{color='no-such-colour',body=t('x')}",
         "c.color{color='loose',body=t('x')}",
-        /* An equation, a block, stands in no heading (inline maths may, LANGUAGE §12). */
-        "c.heading{body=c.content{t('x '),c.equation('a')}}",
+        /* A generated heading's or caption's title carries no generated notation. */
+        "c.heading{body=c.content{t('x '),c.math('a')}}",
     };
     for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
     {
@@ -3084,182 +2201,23 @@ static bool generated_vocabulary(void)
         fixture f;
         CHECK(create(&f, source, 0));
         litryn_publishing_report graph;
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                                f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+        CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                      &graph) == LITRYN_OK &&
               graph.result);
         litryn_document_request request = document_request(&f);
         request.document.publishing = graph.result;
         litryn_document_report report;
         CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK);
-        /* An unknown key is no option of doc.block at all: it refuses as the call runs. */
-        const bool stands_in = generated_stands_in(&report, source);
-        if (!stands_in && report.outcome != LITRYN_DOCUMENT_REALIZATION)
+        if (report.outcome != LITRYN_DOCUMENT_REALIZATION)
             fprintf(stderr, "invalid %zu: document %d\n", i, report.outcome);
-        CHECK(stands_in || (!report.result && (report.outcome == LITRYN_DOCUMENT_REALIZATION ||
-                                               i == 2 || i == 8 || i == 9)));
-        litryn_document_destroy(report.result);
-        litryn_document_report_release(&report);
-        litryn_publishing_report_destroy(&graph);
+        /* An unknown key is no option of doc.block at all: it refuses as the call runs. */
+        CHECK(!report.result &&
+              (report.outcome == LITRYN_DOCUMENT_REALIZATION || i == 2 || i == 8 || i == 9));
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     puts("PASS generated lists, items, links, references and blocks use the native forms and "
-         "refuse what source refuses, or stand in where their call does");
-    return true;
-}
-
-/* A numbering format of any length (LANGUAGE §12 "Limits", DEVELOPMENT "No artificial limits"),
- * 47, 48, 49 and 300 bytes: a generated heading's own format and a `for:` style's number their
- * headings whole in the evaluated index, which holds the style's id and format again and outlives
- * the graph; a page's format of a prefix of each length labels its page whole, which a call reads
- * as `doc.page_number()`, through every allocation failure of the evaluation at 300. */
-static bool long_numbering_formats(void)
-{
-    static const size_t lengths[] = {44, 45, 46, 297};
-    for (size_t k = 0; k < sizeof(lengths) / sizeof(*lengths); ++k)
-    {
-        const size_t n = lengths[k];
-        char *prefix = malloc(n + 1);
-        CHECK(prefix);
-        for (size_t i = 0; i < n; ++i)
-        {
-            prefix[i] = (char)('a' + i % 26);
-        }
-        prefix[n] = 0;
-        const size_t capacity = 4 * n + 1024;
-        char *source = malloc(capacity);
-        char *expected = malloc(n + 16);
-        CHECK(source && expected);
-        const int written = snprintf(
-            source, capacity,
-            "\\style(for: \\heading(level: 2), numbering: \"%s{n}\")\n"
-            "\\command(sec, returns: blocks){ return doc.heading({level=1,id='made',"
-            "numbering='%s{n}',body=doc.text('Made')}) }\n"
-            "\\command(folio){ return doc.content({doc.page_number()}) }\n"
-            "\\page(p,width:8in,height:10in,bleed:0in,numbering:\"%s{n}\",decorations:[base])\n"
-            "\\artwork(base){\\frame(footer,x:1in,y:8in,width:2in,height:1in){Page \\folio}}\n"
-            "\\paginate(a){\\sec\n\n\\heading(two,level:2){Two}}\n",
-            prefix, prefix, prefix);
-        CHECK(written > 0 && (size_t)written < capacity);
-        fixture f;
-        CHECK(create(&f, source, 0));
-        litryn_publishing_report graph;
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                                f.authored, NULL, NULL, &graph) == LITRYN_OK &&
-              graph.result);
-        litryn_document_request request = document_request(&f);
-        request.document.publishing = graph.result;
-        litryn_document_semantics *held = NULL;
-        CHECK(litryn_document_semantics_collect(litryn_allocator_system(), &request, &held) ==
-                  LITRYN_OK &&
-              held);
-        const litryn_semantic_index *authored = litryn_publishing_semantics(graph.result);
-        const litryn_semantic_index *x = litryn_document_semantics_index(held);
-        const litryn_semantic_style *styles = x->styles.data;
-        const litryn_semantic_style *from = authored->styles.data;
-        CHECK(x->styles.length == authored->styles.length && x->styles.length);
-        for (size_t i = 0; i < x->styles.length; ++i)
-        {
-            CHECK(styles[i].id != from[i].id &&
-                  styles[i].numbering.length == from[i].numbering.length);
-            CHECK(!styles[i].numbering.length ||
-                  styles[i].numbering.format != from[i].numbering.format);
-        }
-        litryn_publishing_view view;
-        CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK);
-        /* The page's label, read by the call in its decoration's text. */
-        size_t story = 0;
-        while (story < view.story_count && !view.stories[story].instance)
-        {
-            ++story;
-        }
-        CHECK(story < view.story_count);
-        request.document.story = story;
-        litryn_document_report report;
-        CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK &&
-              report.result);
-        snprintf(expected, n + 16, "Page %s1", prefix);
-        const char *page[] = {expected};
-        CHECK(document_text(report.result, page, 1));
-        litryn_document_destroy(report.result);
-        litryn_document_report_release(&report);
-        if (n == 297)
-        {
-            test_allocator_state memory = {0};
-            CHECK(litryn_document_evaluate(test_allocator_make(&memory), &request, &report) ==
-                      LITRYN_OK &&
-                  report.result);
-            const size_t attempts = memory.attempts;
-            litryn_document_destroy(report.result);
-            litryn_document_report_release(&report);
-            CHECK(!memory.live_count && !memory.metadata_error);
-            for (size_t fail = 1; fail <= attempts; ++fail)
-            {
-                memory = (test_allocator_state){.fail_on_attempt = fail};
-                report = (litryn_document_report){0};
-                CHECK(litryn_document_evaluate(test_allocator_make(&memory), &request, &report) ==
-                          LITRYN_ERROR_OUT_OF_MEMORY &&
-                      !report.result && !memory.live_count && !memory.metadata_error);
-            }
-        }
-        /* The generated heading by its own format, the written one by the style's, read after
-         * the graph is gone. */
-        litryn_publishing_report_destroy(&graph);
-        const litryn_semantic_entry *made = litryn_semantic_find_label(x, "made");
-        const litryn_semantic_entry *two = litryn_semantic_find_label(x, "two");
-        snprintf(expected, n + 16, "%s1", prefix);
-        CHECK(made && made->generated && !strcmp(made->number, expected) &&
-              made->numbering.length == n + 3 && !memcmp(made->numbering.format, prefix, n));
-        CHECK(two && !strcmp(two->number, expected));
-        for (size_t i = 0; i < x->styles.length; ++i)
-        {
-            CHECK(!styles[i].numbering.length || (styles[i].numbering.length == n + 3 &&
-                                                  !memcmp(styles[i].numbering.format, prefix, n) &&
-                                                  !strcmp(styles[i].numbering.format + n, "{n}")));
-        }
-        litryn_document_semantics_release(held);
-        destroy(&f);
-        free(expected);
-        free(source);
-        free(prefix);
-    }
-    puts("PASS numbering formats of 47, 48, 49 and 300 bytes number generated and styled headings "
-         "and label a page whole, held by the evaluated index after the graph");
-    return true;
-}
-
-/* A story without calls keeps its source's references in the evaluated index, their targets'
- * ids held again there: the index outlives the graph whose index it copied them from. */
-static bool evaluated_references_outlive_graph(void)
-{
-    static const char source[] =
-        "\\command(sec, returns: blocks){ return doc.heading({level=1,id='made',"
-        "body=doc.text('Made')}) }\n"
-        "\\paginate(a){\\sec}\n"
-        "\\paginate(b){\\heading(far-target,level:1){Far}\n\n\\ref(far-target) and \\ref(made)}\n";
-    fixture f;
-    CHECK(create(&f, source, 0));
-    litryn_publishing_report graph;
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
-          graph.result);
-    const litryn_semantic_index *authored = litryn_publishing_semantics(graph.result);
-    CHECK(authored->references.length == 2);
-    litryn_document_request request = document_request(&f);
-    request.document.publishing = graph.result;
-    litryn_document_semantics *held = NULL;
-    CHECK(litryn_document_semantics_collect(litryn_allocator_system(), &request, &held) ==
-              LITRYN_OK &&
-          held);
-    const litryn_semantic_index *x = litryn_document_semantics_index(held);
-    const litryn_semantic_reference *refs = x->references.data;
-    const litryn_semantic_reference *from = authored->references.data;
-    CHECK(x->references.length == 2 && refs[0].label != from[0].label &&
-          refs[1].label != from[1].label);
-    litryn_publishing_report_destroy(&graph);
-    CHECK(!strcmp(refs[0].label, "far-target") && !strcmp(refs[1].label, "made"));
-    litryn_document_semantics_release(held);
-    destroy(&f);
-    puts("PASS the evaluated index holds its copied references' targets again");
+         "refuse what source refuses");
     return true;
 }
 
@@ -3290,8 +2248,8 @@ static bool generated_semantics(void)
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                  &graph) == LITRYN_OK &&
           graph.result);
     const litryn_semantic_index *authored = litryn_publishing_semantics(graph.result);
     CHECK(authored->calls && authored->entries.length == 2 && authored->issues.length == 0);
@@ -3343,7 +2301,6 @@ static bool generated_semantics(void)
           !memcmp(items.utf8 + items.paragraphs[0].logical_start, "2 T B", 5));
     CHECK(items.paragraphs[0].heading_level == 1);
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
     request.document.semantics = NULL;
     litryn_document_semantics_release(held);
 
@@ -3368,13 +2325,13 @@ static bool generated_semantics(void)
         CHECK(!memory.live_count && !memory.metadata_error);
         CHECK(r == LITRYN_OK || r == LITRYN_ERROR_OUT_OF_MEMORY);
     }
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
 
     /* A document with nothing to generate has no collection and no extra work. */
     CHECK(create(&f, "\\paginate(s){\\heading(level:1,numbering: arabic){H}}\n", 0));
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                  &graph) == LITRYN_OK &&
           graph.result);
     request = document_request(&f);
     request.document.publishing = graph.result;
@@ -3382,7 +2339,7 @@ static bool generated_semantics(void)
     CHECK(litryn_document_semantics_collect(litryn_allocator_system(), &request, &held) ==
               LITRYN_OK &&
           held == NULL);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
 
     /* A refused call discards the collection; evaluation of that story reports it in place. */
@@ -3390,8 +2347,8 @@ static bool generated_semantics(void)
                  "\\command(x){ error('stop') }\n"
                  "\\paginate(s){\\x}\n",
                  0));
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                  &graph) == LITRYN_OK &&
           graph.result);
     request = document_request(&f);
     request.document.publishing = graph.result;
@@ -3399,7 +2356,7 @@ static bool generated_semantics(void)
     CHECK(litryn_document_semantics_collect(litryn_allocator_system(), &request, &held) ==
               LITRYN_OK &&
           held == NULL);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS evaluated semantic index: logical order, numbers, laziness, failure cleanup");
     return true;
@@ -3425,8 +2382,8 @@ static bool short_formats(void)
         CHECK(litryn_typography_get_context(view.typography, item.context, &context) == LITRYN_OK);
         for (size_t k = item.logical_start; k < item.logical_start + item.logical_length; ++k)
         {
-            decoration[k] = context.values->decoration;
-            color[k] = context.values->color;
+            decoration[k] = context.values.decoration;
+            color[k] = context.values.color;
         }
     }
     CHECK(!(decoration[0] & LITRYN_TYPOGRAPHY_UNDERLINE) &&
@@ -3434,7 +2391,6 @@ static bool short_formats(void)
           !(decoration[2] & LITRYN_TYPOGRAPHY_UNDERLINE));
     CHECK(color[0] != color[2] && (color[2] & 0xffffffu) == 0xc80000u);
     litryn_document_destroy(r.result);
-    litryn_document_report_release(&r);
     destroy(&f);
     puts("PASS \\underline and \\color are one-property formats");
     return true;
@@ -3445,32 +2401,13 @@ static bool story_report(fixture *f, const char *text, litryn_publishing_report 
                          litryn_document_report *report)
 {
     CHECK(create(f, text, 0));
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f->source, source_id,
-                                            f->authored, NULL, NULL, graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build(litryn_allocator_system(), f->source, source_id, f->authored,
+                                  graph) == LITRYN_OK &&
           graph->result);
     litryn_document_request request = document_request(f);
     request.document.publishing = graph->result;
     request.document.story = 0;
     CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, report) == LITRYN_OK);
-    return true;
-}
-
-/* A nested scope's range is merged with the one it inherits field by field, so a part it writes
- * past an inherited desired value is a problem at that part (LANGUAGE §6). */
-static bool nested_composition_order(void)
-{
-    static const char source[] = "\\paginate(s){\\block(word-spacing:(desired:120%)){A\n\n"
-                                 "\\heading(level:2,word-spacing:(max:110%)){B}}}\n";
-    fixture f;
-    litryn_publishing_report graph = {0};
-    litryn_document_report report;
-    CHECK(story_report(&f, source, &graph, &report));
-    /* The heading stands as its bytes (LANGUAGE "Problems and their stand-ins"). */
-    CHECK(problem_at(&report, (size_t)(strstr(source, "110%") - source)));
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
-    destroy(&f);
     return true;
 }
 
@@ -3481,8 +2418,7 @@ static bool values_at(const litryn_document_result *r, size_t at, litryn_typogra
     CHECK(litryn_text_itemization_get(
               litryn_content_realization_items(litryn_document_realization(r)), &view) ==
           LITRYN_OK);
-    bool found = false;
-    for (size_t i = 0; i < view.item_count && !found; ++i)
+    for (size_t i = 0; i < view.item_count; ++i)
     {
         const litryn_text_item item = litryn_text_item_get(&view, i);
         if (at >= item.logical_start && at < item.logical_start + item.logical_length)
@@ -3490,15 +2426,14 @@ static bool values_at(const litryn_document_result *r, size_t at, litryn_typogra
             litryn_typography_context context;
             CHECK(litryn_typography_get_context(view.typography, item.context, &context) ==
                   LITRYN_OK);
-            *out = *context.values;
-            found = true;
+            *out = context.values;
+            return true;
         }
     }
-    CHECK(found);
-    return true;
+    CHECK(false);
 }
 
-/* `for:` styles (LANGUAGE §6): an element's own `for:` style beats text inherited from an
+/* `for:` styles (LANGUAGE_12 §6): an element's own `for:` style beats text inherited from an
  * enclosing \format; the more specific style wins; equal specificity setting one property on one
  * element refuses there; list items take their list's style by kind and nesting level. */
 static bool for_styles(void)
@@ -3516,8 +2451,7 @@ static bool for_styles(void)
     CHECK(values_at(report.result, 0, &v) && (v.color & 0xffffffu) == 0xff0000u);
     CHECK(values_at(report.result, 3, &v) && (v.color & 0xffffffu) == 0x0000ffu);
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
 
     CHECK(story_report(&f,
@@ -3535,8 +2469,7 @@ static bool for_styles(void)
     CHECK(values_at(report.result, 6, &v) && v.font_size.absolute.numerator == 13 &&
           v.font_size.absolute.denominator == 72);
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
 
     CHECK(story_report(&f,
@@ -3544,8 +2477,8 @@ static bool for_styles(void)
                        "\\style(b, for: \\link, color: (r: 0, g: 0, b: 255), italic: true)\n"
                        "\\paginate(s){See \\link(\"https://e.org\"){here}.}\n",
                        &graph, &report));
-    CHECK(not_as_written(LITRYN_OK, &report));
-    litryn_publishing_report_destroy(&graph);
+    CHECK(!report.result && report.outcome != LITRYN_DOCUMENT_EVALUATED);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
 
     /* A style built on another matching style refines it: one declaration counts once. */
@@ -3558,15 +2491,14 @@ static bool for_styles(void)
     CHECK(values_at(report.result, 0, &v) && (v.color & 0xffffffu) == 0x0000ffu &&
           v.style == LITRYN_TYPOGRAPHY_ITALIC);
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS for: styles: own beats inherited, most specific wins, a refinement wins, equal "
          "ties refuse");
     return true;
 }
 
-/* Text lines (LANGUAGE §5, §6): `underline:` takes a paint, a line's name or a record of
+/* Text lines (LANGUAGE_12 §5, §6): `underline:` takes a paint, a line's name or a record of
  * paint, width and offset, merging by part with the underline it overrides; `true` is the face's
  * line in the text's colour, and any other part refuses. */
 static bool text_lines(void)
@@ -3574,14 +2506,13 @@ static bool text_lines(void)
     fixture f;
     litryn_publishing_report graph;
     litryn_document_report report;
-    CHECK(story_report(
-        &f,
-        "\\let(fine-rule: (paint: (r: 0, g: 0, b: 255), width: 0.25pt))\n"
-        "\\paginate(s){\\format(underline: (paint: (r: 255, g: 0, b: 0), width: "
-        "0.5pt)){a\\format(underline: (offset: 2pt)){b}}"
-        "\\format(underline: (r: 0, g: 128, b: 0)){c}"
-        "\\format(underline: fine-rule){d}\\underline{e}\\format(underline: true){f}}\n",
-        &graph, &report));
+    CHECK(story_report(&f,
+                       "\\let(hair: (paint: (r: 0, g: 0, b: 255), width: 0.25pt))\n"
+                       "\\paginate(s){\\format(underline: (paint: (r: 255, g: 0, b: 0), width: "
+                       "0.5pt)){a\\format(underline: (offset: 2pt)){b}}"
+                       "\\format(underline: (r: 0, g: 128, b: 0)){c}"
+                       "\\format(underline: hair){d}\\underline{e}\\format(underline: true){f}}\n",
+                       &graph, &report));
     CHECK(report.result);
     litryn_typography_values v;
     CHECK(values_at(report.result, 0, &v) && (v.decoration & LITRYN_TYPOGRAPHY_UNDERLINE) &&
@@ -3606,14 +2537,13 @@ static bool text_lines(void)
               !v.underline.color && !v.underline.set);
     }
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     /* The same lines from named styles, a `for:` style and the document style. */
     CHECK(story_report(&f,
-                       "\\let(fine-rule: (paint: (r: 0, g: 0, b: 255), width: 0.25pt))\n"
+                       "\\let(hair: (paint: (r: 0, g: 0, b: 255), width: 0.25pt))\n"
                        "\\style(s, underline: (paint: (r: 200, g: 0, b: 0), offset: 2pt))\n"
-                       "\\style(for: \\link, underline: fine-rule)\n"
+                       "\\style(for: \\link, underline: hair)\n"
                        "\\style(doc, underline: (width: 0.5pt))\n"
                        "\\document(style: doc)\n"
                        "\\paginate(s){\\format(s){a}\\link(\"https://e.org\"){b}c}\n",
@@ -3629,19 +2559,17 @@ static bool text_lines(void)
           !v.underline.color && v.underline.set == LITRYN_TYPOGRAPHY_LINE_WIDTH &&
           v.underline.width.absolute.denominator == 144);
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     /* A strike and an overline are lines too, dashed as an underline may be; `\\strike` is
      * `strike: true`, the face's line; `dash: []` is solid again. */
-    CHECK(story_report(
-        &f,
-        "\\let(fine-rule: (paint: (r: 0, g: 0, b: 255), width: 0.5pt))\n"
-        "\\paginate(s){\\format(strike: (width: 1pt, offset: -3pt, dash: [3pt, "
-        "1pt])){a} \\format(overline: fine-rule){b} \\format(strike: fine-rule){\\strike{c}} "
-        "\\format(underline: (dash: [1pt, 2pt, 3pt])){\\format(underline: (dash: "
-        "[])){d}}}\n",
-        &graph, &report));
+    CHECK(story_report(&f,
+                       "\\let(hair: (paint: (r: 0, g: 0, b: 255), width: 0.5pt))\n"
+                       "\\paginate(s){\\format(strike: (width: 1pt, offset: -3pt, dash: [3pt, "
+                       "1pt])){a} \\format(overline: hair){b} \\format(strike: hair){\\strike{c}} "
+                       "\\format(underline: (dash: [1pt, 2pt, 3pt])){\\format(underline: (dash: "
+                       "[])){d}}}\n",
+                       &graph, &report));
     CHECK(report.result);
     CHECK(values_at(report.result, 0, &v) && (v.decoration & LITRYN_TYPOGRAPHY_STRIKE) &&
           v.strike.set == (LITRYN_TYPOGRAPHY_LINE_WIDTH | LITRYN_TYPOGRAPHY_LINE_OFFSET |
@@ -3656,50 +2584,10 @@ static bool text_lines(void)
     CHECK(values_at(report.result, 6, &v) && (v.decoration & LITRYN_TYPOGRAPHY_UNDERLINE) &&
           !v.underline.dash_count && !(v.underline.set & LITRYN_TYPOGRAPHY_LINE_DASH));
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
-    /* A text line's paint may be a gradient (LANGUAGE §5), in place, by name or as a named
-     * line's, kept once in typography's table of gradients with its first stop as its colour. */
-    CHECK(story_report(&f,
-                       "\\let(tide: \\linear-gradient([(r: 10, g: 0, b: 0), white]), "
-                       "glow: (paint: tide, width: 1pt))\n"
-                       "\\paginate(s){\\format(underline: tide){a}"
-                       "\\format(strike: (paint: \\linear-gradient([(r: 10, g: 0, b: 0), white]), "
-                       "width: 2pt)){b}\\format(overline: glow){c}\\format(underline: (r: 180, g: "
-                       "80, b: 40)){d}}\n",
-                       &graph, &report));
-    CHECK(report.result);
-    {
-        litryn_text_itemization_view view;
-        CHECK(litryn_text_itemization_get(
-                  litryn_content_realization_items(litryn_document_realization(report.result)),
-                  &view) == LITRYN_OK);
-        CHECK(values_at(report.result, 0, &v) && v.underline.gradient &&
-              v.underline.color == (LITRYN_TYPOGRAPHY_COLOR_SET | 0x0a0000u));
-        const litryn_gradient *g =
-            litryn_typography_gradient_at(view.typography, v.underline.gradient);
-        const litryn_gradient_stop *stops = NULL;
-        size_t count = 0;
-        CHECK(g && g->count == 2 &&
-              litryn_stop_table_gradient(litryn_typography_stop_lists(view.typography), g->stops,
-                                         &stops, &count) &&
-              count == 2 && stops[1].rgb == 0xffffffu &&
-              litryn_typography_gradient_count(view.typography) == 1);
-        const litryn_u32 tide = v.underline.gradient;
-        CHECK(values_at(report.result, 1, &v) && v.strike.gradient == tide &&
-              v.strike.set == LITRYN_TYPOGRAPHY_LINE_WIDTH);
-        CHECK(values_at(report.result, 2, &v) && v.overline.gradient == tide &&
-              v.overline.width.absolute.denominator == 72);
-        CHECK(values_at(report.result, 3, &v) && !v.underline.gradient &&
-              v.underline.color == (LITRYN_TYPOGRAPHY_COLOR_SET | 0xb45028u));
-    }
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
-    destroy(&f);
-    /* A text line takes no cap, join or arrowhead, a positive width, and a line's name only when
-     * every part it writes is a text line's. */
+    /* A text line takes no cap, join or arrowhead, a positive width, a paint that is a colour,
+     * and a line's name only when every part it writes is a text line's. */
     static const char *const refused[] = {
         "\\paginate(s){\\format(underline: (cap: round)){x}}\n",
         "\\paginate(s){\\format(strike: (end: arrow)){x}}\n",
@@ -3708,19 +2596,20 @@ static bool text_lines(void)
         "\\paginate(s){\\format(underline: (width: 1em)){x}}\n",
         "\\paginate(s){\\format(underline: none){x}}\n",
         "\\paginate(s){\\format(underline: 2pt){x}}\n",
+        "\\paginate(s){\\format(underline: (paint: \\linear-gradient([black, white]))){x}}\n",
         "\\let(l: (width: 1pt, end: arrow))\n\\paginate(s){\\format(underline: l){x}}\n"};
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
     {
         CHECK(story_report(&f, refused[i], &graph, &report));
-        CHECK(not_as_written(LITRYN_OK, &report));
-        litryn_publishing_report_destroy(&graph);
+        CHECK(!report.result && report.outcome != LITRYN_DOCUMENT_EVALUATED);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     puts("PASS text lines: underline paints, widths and offsets merge by part; other parts refuse");
     return true;
 }
 
-/* `text-stroke` (LANGUAGE §5, §6): a paint, a line's name or a record of paint, width and join,
+/* `text-stroke` (LANGUAGE_12 §5, §6): a paint, a line's name or a record of paint, width and join,
  * merging by part with the stroke it overrides, inherited, `none` removing it; a paint left out is
  * the text's colour (zero here). Typography folds how it prints: `overprint: stroke` or `both`
  * overprints it, anything else (unset too) knocks it out. */
@@ -3761,8 +2650,7 @@ static bool text_strokes(void)
           color == LITRYN_TYPOGRAPHY_COLOR_SET && (ink.flags & LITRYN_INK_BLACK) &&
           (ink.flags & LITRYN_INK_OVERPRINT) && !(ink.flags & LITRYN_INK_KNOCKOUT));
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     /* A text-stroke takes no dash, cap, alignment, offset or arrowhead, a positive absolute width,
      * no Boolean and a paint that is a colour, and a line's name only when every part it writes is
@@ -3770,7 +2658,7 @@ static bool text_strokes(void)
     static const char *const refused[] = {
         "\\paginate(s){\\format(text-stroke: (dash: [1pt, 1pt])){x}}\n",
         "\\paginate(s){\\format(text-stroke: (cap: round)){x}}\n",
-        "\\paginate(s){\\format(text-stroke: (position: outside)){x}}\n",
+        "\\paginate(s){\\format(text-stroke: (align: outside)){x}}\n",
         "\\paginate(s){\\format(text-stroke: (offset: 1pt)){x}}\n",
         "\\paginate(s){\\format(text-stroke: (end: arrow)){x}}\n",
         "\\paginate(s){\\format(text-stroke: (width: 0pt)){x}}\n",
@@ -3778,18 +2666,15 @@ static bool text_strokes(void)
         "\\paginate(s){\\format(text-stroke: true){x}}\n",
         "\\paginate(s){\\format(text-stroke: 2pt){x}}\n",
         "\\paginate(s){\\format(text-stroke: (paint: \\linear-gradient([black, white]))){x}}\n",
-        "\\let(l: (width: 1pt, dash: [1pt]))\n\\paginate(s){\\format(text-stroke: l){x}}\n",
-        /* A text-stroke has one colour: a named line painting a gradient is out of range. */
-        ("\\let(l: (paint: \\linear-gradient([black, white]), width: 1pt))\n"
-         "\\paginate(s){\\format(text-stroke: l){x}}\n")};
+        "\\let(l: (width: 1pt, dash: [1pt]))\n\\paginate(s){\\format(text-stroke: l){x}}\n"};
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
     {
         CHECK(story_report(&f, refused[i], &graph, &report));
-        CHECK(not_as_written(LITRYN_OK, &report));
-        litryn_publishing_report_destroy(&graph);
+        CHECK(!report.result && report.outcome != LITRYN_DOCUMENT_EVALUATED);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
-    /* Lua's text_stroke (LANGUAGE §9) is source's: a line's name, a record merging by part
+    /* Lua's text_stroke (LANGUAGE_12 §9a) is source's: a line's name, a record merging by part
      * over the stroke the text inherits and 'none' resolve as above. */
     CHECK(story_report(
         &f,
@@ -3816,8 +2701,7 @@ static bool text_strokes(void)
           v.text_stroke.width.absolute.denominator == 36);
     CHECK(values_at(report.result, 4, &v) && !v.stroked);
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     /* What source's text-stroke refuses by name, Lua's does where the text is realized: an
      * unknown name, a gradient, a line with a part no text-stroke takes, and a line as a paint. */
@@ -3834,8 +2718,8 @@ static bool text_strokes(void)
                        "\\paginate(s){\\e{x}}\n",
                        names[i]) > 0);
         CHECK(story_report(&f, text, &graph, &report));
-        CHECK(not_as_written(LITRYN_OK, &report));
-        litryn_publishing_report_destroy(&graph);
+        CHECK(!report.result && report.outcome != LITRYN_DOCUMENT_EVALUATED);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     puts("PASS text-strokes: paint, width and join merge by part, none removes, overprint folds; "
@@ -3843,7 +2727,7 @@ static bool text_strokes(void)
     return true;
 }
 
-/* An element's own `style:` (LANGUAGE §6, step 2) comes before its `for:` styles, per
+/* An element's own `style:` (LANGUAGE_12 §6, step 2) comes before its `for:` styles, per
  * property: what it leaves unset still comes from them, and the native heading look fills the
  * rest. */
 static bool own_styles(void)
@@ -3867,8 +2751,7 @@ static bool own_styles(void)
     CHECK(values_at(report.result, 1, &v) && (v.color & 0xffffffu) == 0x008000u &&
           (v.decoration & LITRYN_TYPOGRAPHY_UNDERLINE));
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
 
     /* Code takes its own style over its `for:` style too. */
@@ -3881,8 +2764,7 @@ static bool own_styles(void)
     CHECK(values_at(report.result, 0, &v) && v.font_size.absolute.numerator == 1 &&
           v.font_size.absolute.denominator == 8 && v.style == LITRYN_TYPOGRAPHY_ITALIC);
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
 
     /* A name no declaration gives is located at the name, for `style:` as for \\format. */
@@ -3893,7 +2775,7 @@ static bool own_styles(void)
         {"\\heading(style: nosuch){T}", "nosuch", "no style has this name"},
         {"\\link(\"https://e.org\", style: nosuch){a}", "nosuch", "no style has this name"},
         {"\\format(nosuch){a}", "nosuch", "no style has this name"},
-        {"\\heading(style: 3){T}", "3", "does not take this value"},
+        {"\\heading(style: 3){T}", "3", "wrong type"},
     };
 
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
@@ -3901,49 +2783,15 @@ static bool own_styles(void)
         char text[160];
         snprintf(text, sizeof(text), "\\paginate(s){%s}\n", refused[i].body);
         CHECK(story_report(&f, text, &graph, &report));
-        CHECK(problem_says(&report, (size_t)(strstr(text, refused[i].at) - text), refused[i].says));
-        litryn_document_destroy(report.result);
-        litryn_document_report_release(&report);
-        litryn_publishing_report_destroy(&graph);
+        char said[257] = {0};
+        memcpy(said, report.diagnostic, report.runtime.diagnostic_length);
+        const size_t at = (size_t)(strstr(text, refused[i].at) - text);
+        CHECK(!report.result && report.has_origin && report.origin.start == at &&
+              strstr(said, refused[i].says));
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     puts("PASS own style: before for: styles per property, the native look filling the rest");
-    return true;
-}
-
-/* An element matches as many `for:` styles as are declared: twenty for every heading, each refining
- * the one before, past the handful kept in place; the last sets the size of both headings, the
- * second taking the matches where the first left them. */
-static bool many_for_styles(void)
-{
-    char text[4096];
-    int used = snprintf(text, sizeof(text), "\\style(h0, for: \\heading, font-size: 10pt)\n");
-    for (int i = 1; i < 20 && used > 0 && (size_t)used < sizeof(text); ++i)
-    {
-        used += snprintf(text + used, sizeof(text) - (size_t)used,
-                         "\\style(h%d, base: h%d, for: \\heading, font-size: %dpt)\n", i, i - 1,
-                         10 + i);
-    }
-    CHECK(used > 0 && (size_t)used < sizeof(text));
-    used += snprintf(text + used, sizeof(text) - (size_t)used,
-                     "\\paginate(s){\\heading{One}\n\\heading{Two}}\n");
-    CHECK(used > 0 && (size_t)used < sizeof(text));
-    fixture f;
-    litryn_publishing_report graph;
-    litryn_document_report report;
-    CHECK(story_report(&f, text, &graph, &report));
-    CHECK(report.result);
-    for (size_t i = 0; i < 2; ++i)
-    {
-        litryn_typography_values v;
-        CHECK(values_at(report.result, i, &v) && v.font_size.absolute.numerator == 29 &&
-              v.font_size.absolute.denominator == 72);
-    }
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
-    destroy(&f);
-    puts("PASS twenty for: styles on each heading, the last refining all the others");
     return true;
 }
 
@@ -3983,7 +2831,7 @@ static bool quote_blocks(void)
         for (size_t p = 0; p < 4; ++p)
         {
             const litryn_quantity_length indent =
-                view.paragraphs[p].paragraph_defaults->start_indent;
+                view.paragraphs[p].paragraph_defaults.start_indent;
             const bool quoted = p == 1 || p == 2;
             CHECK(quoted ? indent.absolute.numerator == 1 && indent.absolute.denominator == step[i]
                          : indent.absolute.numerator == 0);
@@ -3993,403 +2841,14 @@ static bool quote_blocks(void)
         CHECK((v.style == LITRYN_TYPOGRAPHY_ITALIC) == (i == 1));
         CHECK(values_at(report.result, 0, &v) && v.style != LITRYN_TYPOGRAPHY_ITALIC);
         litryn_document_destroy(report.result);
-        litryn_document_report_release(&report);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     puts("PASS \\quote indents its paragraphs by a step its styles may set");
     return true;
 }
 
-/* A `label-style:` naming no style is a problem at that name where the element writes it (a
- * caption's on its figure), not at the whole element. */
-static bool unknown_label_style_at_its_name(void)
-{
-    static const char figure[] = "\\paginate(s){\\figure(label-style: missing){"
-                                 "\\rectangle(width: 1in, height: 1in)\\caption{Ford.}}}\n";
-    static const char *const sources[] = {
-        "\\paginate(s){\\heading(numbering: arabic, label-style: missing){Tides}}\n",
-        figure,
-        "\\paginate(s){\\list(kind: numbered, label-style: missing){\\item{One}}}\n",
-    };
-    for (size_t i = 0; i < sizeof(sources) / sizeof(*sources); ++i)
-    {
-        fixture f;
-        litryn_publishing_report graph = {0};
-        litryn_document_report report;
-        CHECK(story_report(&f, sources[i], &graph, &report));
-        CHECK(problem_at(&report, (size_t)(strstr(sources[i], "missing") - sources[i])));
-        litryn_document_destroy(report.result);
-        litryn_publishing_destroy(graph.result);
-        destroy(&f);
-    }
-    puts("PASS an unknown label style written on an element is a problem at its name");
-    return true;
-}
-
-#if LITRYN_TEST_LINEBREAK
-/* A stub font and shaper for line-break analysis: every scalar one glyph. */
-static litryn_result stub_font(void *user, const litryn_typesetting_font_request *q,
-                               litryn_typesetting_font *out)
-{
-    (void)user;
-    (void)q;
-    *out = (litryn_typesetting_font){.found = true, .face = {.value = 1}};
-    return LITRYN_OK;
-}
-
-static litryn_result stub_shape(void *user, const litryn_typesetting_shape_request *q,
-                                litryn_typesetting_emit_fn emit, void *sink, bool *accepted)
-{
-    (void)user;
-    litryn_typesetting_shaper_glyph glyphs[256];
-    size_t count = 0, start = 0;
-    litryn_utf8_decoder decoder = {.valid = true};
-    for (size_t i = 0; i < q->logical_length; ++i)
-    {
-        if (litryn_utf8_decode_byte(&decoder, q->utf8[q->logical_start + i]))
-        {
-            if (count == 256)
-            {
-                return LITRYN_ERROR_LIMIT;
-            }
-            glyphs[count++] =
-                (litryn_typesetting_shaper_glyph){.glyph = litryn_utf8_decoded_scalar(&decoder),
-                                                  .cluster_start = start,
-                                                  .x_advance = 500};
-            start = i + 1;
-        }
-    }
-    *accepted = true;
-    return emit(sink, glyphs, count, 1000, 0);
-}
-
-/* A note's mark at the edge of a \\nobreak body (LANGUAGE "its edges stay as they are"): the breaks
- * beside the body stay, whether the mark ends the body or follows it, and those inside it go. Each
- * case's first paragraph, its optional breaks' boundaries. */
-static bool nobreak_note_marks(void)
-{
-    static const struct
-    {
-        const char *body, *text;
-        size_t count, boundaries[4];
-    } cases[] = {
-        {"ab\\footnote{x}\u2014cd", "ab1\u2014cd", 3, {3, 6, 8}},
-        {"\\nobreak{ab\\footnote{x}}\u2014cd", "ab1\u2014cd", 3, {3, 6, 8}},
-        {"ab\\footnote{x}\u2014\\nobreak{cd}", "ab1\u2014cd", 3, {3, 6, 8}},
-        {"\\nobreak{ab\\footnote{x}\u2014cd}", "ab1\u2014cd", 1, {8}},
-        {"\\nobreak{ab\\footnote{x}} cd", "ab1 cd", 2, {4, 6}},
-        {"\\nobreak{ab\\footnote{x} cd}", "ab1 cd", 1, {6}},
-    };
-
-    for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k)
-    {
-        char source[256];
-        CHECK(snprintf(source, sizeof(source), "\\paginate(s){%s}\n", cases[k].body) <
-              (int)sizeof(source));
-        fixture f;
-        litryn_publishing_report graph = {0};
-        litryn_document_report report;
-        CHECK(story_report(&f, source, &graph, &report) && report.result);
-        const litryn_text_itemization *items =
-            litryn_content_realization_items(litryn_document_realization(report.result));
-        litryn_text_itemization_view view;
-        CHECK(litryn_text_itemization_get(items, &view) == LITRYN_OK && view.paragraph_count);
-        const size_t length = strlen(cases[k].text);
-        CHECK(view.paragraphs[0].logical_length == length &&
-              !memcmp(view.utf8 + view.paragraphs[0].logical_start, cases[k].text, length));
-        litryn_typesetting_request shape = {
-            .itemization = items, .resolve_font = stub_font, .shape = stub_shape};
-        litryn_typesetting_report shaped;
-        CHECK(litryn_typesetting_shape(litryn_allocator_system(), &shape, &shaped) == LITRYN_OK &&
-              shaped.outcome == LITRYN_TYPESETTING_SHAPED);
-        litryn_linebreak_report breaks;
-        litryn_linebreak_view v;
-        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), shaped.result, NULL, &breaks) ==
-                  LITRYN_OK &&
-              litryn_linebreak_get(breaks.result, &v) == LITRYN_OK);
-        size_t found = 0;
-        bool same = true;
-        for (size_t i = 0; i < v.opportunity_count; ++i)
-        {
-            if (v.opportunities[i].logical_boundary > length)
-            {
-                continue; /* The note's own paragraph. */
-            }
-            same &= found < cases[k].count &&
-                    v.opportunities[i].logical_boundary == cases[k].boundaries[found];
-            ++found;
-        }
-        if (!same || found != cases[k].count)
-        {
-            fprintf(stderr, "%s:", cases[k].body);
-            for (size_t i = 0; i < v.opportunity_count; ++i)
-            {
-                fprintf(stderr, " %zu", v.opportunities[i].logical_boundary);
-            }
-            fputc('\n', stderr);
-        }
-        CHECK(same && found == cases[k].count);
-        litryn_linebreak_destroy(breaks.result);
-        litryn_typesetting_destroy(shaped.result);
-        litryn_document_destroy(report.result);
-        litryn_publishing_destroy(graph.result);
-        destroy(&f);
-    }
-    puts("PASS a note's mark at a \\nobreak body's edge keeps the breaks beside the body; those "
-         "inside go");
-    return true;
-}
-#else
-static bool nobreak_note_marks(void)
-{
-    return true; /* No line-break analysis in this build. */
-}
-#endif
-
-/* `label-separator:` (LANGUAGE §8): the text between a caption's label and its text, ". " unless
- * set, from the caption's own option, its `style:` chain or a `for: \\caption` style; a value out
- * of range stands in at the default. A reference and the contents show the label alone. */
-static bool caption_separators(void)
-{
-    static const char source[] =
-        "\\style(dash, label-separator: \" \u2014 \")\n"
-        "\\style(for: \\caption, label-separator: \": \")\n"
-        "\\paginate(s){\\figure(id: ford){\\rectangle(width: 1in, height: 1in, fill: black)"
-        "\\caption{Ford.}}\n"
-        "\n"
-        "\\figure{\\rectangle(width: 1in, height: 1in, fill: black)\\caption(style: dash){Weir.}}\n"
-        "\n"
-        "\\figure{\\rectangle(width: 1in, height: 1in, fill: black)\\caption(label-separator: "
-        "\"\"){Mill.}}\n"
-        "\n"
-        "\\figure{\\rectangle(width: 1in, height: 1in, fill: black)\\caption(label-separator: "
-        "3){Lock.}}\n"
-        "\n"
-        "\\table{\\caption{Tides.}\\row{\\cell{x}}}\n"
-        "\n"
-        "See \\ref(ford).}\n";
-    fixture f;
-    litryn_publishing_report graph = {0};
-    litryn_document_report report;
-    CHECK(story_report(&f, source, &graph, &report));
-    litryn_text_itemization_view view;
-    CHECK(litryn_text_itemization_get(
-              litryn_content_realization_items(litryn_document_realization(report.result)),
-              &view) == LITRYN_OK);
-    static const char *const shown[] = {"Figure 1: Ford.", "Figure 2 \u2014 Weir.",
-                                        "Figure 3Mill.",   "Figure 4. Lock.",
-                                        "Table 1: Tides.", "See Figure 1."};
-    for (size_t k = 0; k < sizeof(shown) / sizeof(*shown); ++k)
-    {
-        bool found = false;
-        for (size_t p = 0; p < view.paragraph_count && !found; ++p)
-        {
-            const litryn_text_paragraph *q = &view.paragraphs[p];
-            found = q->logical_length >= strlen(shown[k]) &&
-                    !memcmp(view.utf8 + q->logical_start, shown[k], strlen(shown[k]));
-        }
-        CHECK(found);
-    }
-    /* The value out of range is located at its bytes. */
-    const litryn_semantic_index *index = litryn_publishing_semantics(graph.result);
-    const size_t at = (size_t)(strstr(source, "separator: 3") - source) + 11;
-    size_t located = 0;
-    for (size_t k = 0; index && k < index->issues.length; ++k)
-    {
-        const litryn_semantic_issue *issue = (const litryn_semantic_issue *)index->issues.data + k;
-        located += issue->kind == LITRYN_SEMANTIC_LABEL_OPTION &&
-                   issue->code == LITRYN_SEMANTIC_SEPARATOR_CODE && issue->origin.start == at &&
-                   issue->origin.length == 1;
-    }
-    CHECK(located == 1);
-    litryn_document_destroy(report.result);
-    litryn_publishing_destroy(graph.result);
-    destroy(&f);
-    puts("PASS a caption's label separator comes from it, its style or for: \\caption, a full stop "
-         "and a space unless set; a reference shows the label alone");
-    return true;
-}
-
-/* Which paragraphs take no first indent they inherit (LANGUAGE §4 "Indents"): the first of the
- * text and of a footnote, one directly after a heading or after an element whose `indent-after` is
- * false (its own, its style's or its `for:` style's), figures and notes between passed over; not
- * one whose own block writes a first indent, nor one after an element left true. */
-static bool indent_after_paragraphs(void)
-{
-    static const char source[] =
-        "\\style(own, first-indent: 4em)\n"
-        "\\style(flush, indent-after: false)\n"
-        "\\style(for: \\table, indent-after: false)\n"
-        "\\paginate(s){Opening.\\footnote{Note first.\n\nNote second.}\n\n"
-        "Second.\n\n"
-        "\\heading{Head}\n\n"
-        "\\figure{\\rectangle(width: 1in, height: 1in, fill: black)\\caption{Cap.}}\n\n"
-        "Past the figure.\n\n"
-        "\\block(own){Own.}\n\n"
-        "\\heading(indent-after: true){Kept}\n\n"
-        "After true.\n\n"
-        "\\block(flush){Flush.}\n\n"
-        "After flush.\n\n"
-        "\\quote{Quoted.}\n\n"
-        "After the quote.\n\n"
-        "\\table{\\row{a|b}}\n\n"
-        "After the table.\n\n"
-        "\\list(indent-after: false){\\item{One}}\n\n"
-        "After the list.\n\n"
-        "Plain.}\n";
-
-    static const struct
-    {
-        const char *text;
-        bool unindented;
-    } expected[] = {{"Opening.", true},
-                    {"Note first.", true},
-                    {"Note second.", false},
-                    {"Second.", false},
-                    {"Head", false},
-                    {"Past the figure.", true},
-                    {"Own.", false},
-                    {"Kept", false},
-                    {"After true.", false},
-                    {"Flush.", false},
-                    {"After flush.", true},
-                    {"Quoted.", false},
-                    {"After the quote.", false},
-                    {"After the table.", true},
-                    {"One", false},
-                    {"After the list.", true},
-                    {"Plain.", false}};
-
-    fixture f;
-    litryn_publishing_report graph;
-    litryn_document_report report;
-    CHECK(story_report(&f, source, &graph, &report));
-    CHECK(report.result);
-    litryn_text_itemization_view view;
-    CHECK(litryn_text_itemization_get(
-              litryn_content_realization_items(litryn_document_realization(report.result)),
-              &view) == LITRYN_OK);
-    size_t found = 0;
-    for (size_t k = 0; k < sizeof(expected) / sizeof(*expected); ++k)
-    {
-        const size_t n = strlen(expected[k].text);
-        for (size_t p = 0; p < view.paragraph_count; ++p)
-        {
-            const litryn_text_paragraph *q = &view.paragraphs[p];
-            if (q->list_marker || q->logical_length < n ||
-                memcmp(view.utf8 + q->logical_start, expected[k].text, n))
-            {
-                continue;
-            }
-            if (q->unindented != expected[k].unindented)
-            {
-                fprintf(stderr, "indent after: \"%s\" unindented %d\n", expected[k].text,
-                        (int)q->unindented);
-            }
-            CHECK(q->unindented == expected[k].unindented);
-            ++found;
-            break;
-        }
-    }
-    CHECK(found == sizeof(expected) / sizeof(*expected));
-    litryn_document_destroy(report.result);
-    litryn_publishing_destroy(graph.result);
-    destroy(&f);
-    puts("PASS indent-after: the first paragraph of a text and of a footnote, and one after a "
-         "heading "
-         "or an element saying false, past figures and notes, take no inherited first indent");
-    return true;
-}
-
-/* `label-style:` (LANGUAGE §8): a numbered element's label takes that style's text properties
- * over its own text's, written on the element or set by its kind's `for:` style; its text, and a
- * note's mark in the text (`mark-style:`'s), do not. */
-static bool label_styles(void)
-{
-    static const char source[] =
-        "\\style(num, color: (r: 255, g: 0, b: 0))\n"
-        "\\style(for: \\heading(level: 1), numbering: \"Chapter {n}\", label-style: num)\n"
-        "\\style(for: \\figure, label-style: num)\n"
-        "\\paginate(s){\\heading{Tides}\n"
-        "\n"
-        "A\\footnote(label-style: num){Twice.}\n"
-        "\n"
-        "\\figure{\\rectangle(width: 1in, height: 1in, fill: black)\\caption{Ford.}}\n"
-        "\n"
-        "\\list(kind: numbered, label-style: num){\\item{One}}\n"
-        "\n"
-        "\\equation(numbering: arabic, label-style: num){x = 1}\n"
-        "}\n";
-    fixture f;
-    litryn_publishing_report graph;
-    litryn_document_report report;
-    CHECK(story_report(&f, source, &graph, &report));
-    CHECK(report.result);
-    litryn_text_itemization_view view;
-    CHECK(litryn_text_itemization_get(
-              litryn_content_realization_items(litryn_document_realization(report.result)),
-              &view) == LITRYN_OK);
-
-    /* Each label's first byte and its text's, by the paragraph that starts with it. */
-    static const struct
-    {
-        const char *label, *text;
-    } labelled[] = {{"Chapter 1 ", "Tides"}, {"Figure 1. ", "Ford."}};
-
-    size_t found = 0;
-    for (size_t p = 0; p < view.paragraph_count; ++p)
-    {
-        const litryn_text_paragraph *q = &view.paragraphs[p];
-        const char *text = (const char *)view.utf8 + q->logical_start;
-        for (size_t k = 0; k < sizeof(labelled) / sizeof(*labelled); ++k)
-        {
-            const size_t n = strlen(labelled[k].label);
-            litryn_typography_values v;
-            if (q->logical_length < n || memcmp(text, labelled[k].label, n))
-            {
-                continue;
-            }
-            CHECK(values_at(report.result, q->logical_start, &v) &&
-                  (v.color & 0xffffffu) == 0xff0000u);
-            const char *body = strstr(text, labelled[k].text);
-            CHECK(body && values_at(report.result, (size_t)(body - (const char *)view.utf8), &v) &&
-                  (v.color & 0xffffffu) != 0xff0000u);
-            ++found;
-        }
-    }
-    CHECK(found == 2);
-    /* The footnote's mark in the text is not its label; its label where its body is set is. */
-    const char *mark = memchr(view.utf8, 'A', view.utf8_length);
-    litryn_typography_values v;
-    CHECK(mark && values_at(report.result, (size_t)(mark - (const char *)view.utf8) + 1, &v) &&
-          (v.color & 0xffffffu) != 0xff0000u);
-    /* Its hanging labels: the footnote's where its body is set, the numbered item's. */
-    size_t markers = 0;
-    for (size_t p = 0; p < view.paragraph_count; ++p)
-    {
-        if (view.paragraphs[p].list_marker)
-        {
-            CHECK(values_at(report.result, view.paragraphs[p].logical_start, &v) &&
-                  (v.color & 0xffffffu) == 0xff0000u);
-            ++markers;
-        }
-    }
-    CHECK(markers == 2);
-    /* The equation's number, at its line's end, and not its maths. */
-    const char *number = strstr((const char *)view.utf8, "(1)");
-    CHECK(number && values_at(report.result, (size_t)(number - (const char *)view.utf8), &v) &&
-          (v.color & 0xffffffu) == 0xff0000u);
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
-    destroy(&f);
-    puts(
-        "PASS a numbered element's label takes its label style, its text and a note's mark do not");
-    return true;
-}
-
-/* Endnotes (LANGUAGE §8): each mark is its note's label, generated in the text where the note
+/* Endnotes (LANGUAGE_12 §8): each mark is its note's label, generated in the text where the note
  * is written, with `mark-style:` over the surrounding text; \\endnotes sets each body after its
  * label, hanging in an item's step, in the `for: \\endnote` style and never in the mark's own
  * formatting. Every body byte is shown once, where it is collected. */
@@ -4426,7 +2885,7 @@ static bool endnote_collection(void)
             fprintf(stderr, "endnote paragraph %zu: [%.*s]\n", p, (int)q->logical_length,
                     (const char *)view.utf8 + q->logical_start);
         CHECK(same && q->list_marker == (p == 1 || p == 3));
-        const litryn_quantity_length indent = q->paragraph_defaults->start_indent;
+        const litryn_quantity_length indent = q->paragraph_defaults.start_indent;
         CHECK(p == 0 || p == 1 || p == 3 ||
               (indent.absolute.numerator == 1 && indent.absolute.denominator == 4));
     }
@@ -4452,14 +2911,13 @@ static bool endnote_collection(void)
     }
     CHECK(authored == 1);
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS endnotes: generated marks in the text, bodies collected after their labels");
     return true;
 }
 
-/* Indents (LANGUAGE §4) through the cascade: a style's first and end indents reach its
+/* Indents (LANGUAGE_12 §4) through the cascade: a style's first and end indents reach its
  * block's paragraphs, `base:` supplies what a style leaves unset, and a list's items take a `for:`
  * style's; a first indent more negative than the start indent it hangs into (none, or an item's
  * 0.25in step) is refused by typography at the paragraph that has it. */
@@ -4486,7 +2944,7 @@ static bool indent_cascade(void)
     size_t seen = 0;
     for (size_t p = 0; p < view.paragraph_count; ++p)
     {
-        const litryn_publishing_paragraph *d = view.paragraphs[p].paragraph_defaults;
+        const litryn_publishing_paragraph *d = &view.paragraphs[p].paragraph_defaults;
         if (view.paragraphs[p].list_marker)
             continue;
         const litryn_quantity_length first = d->first_indent, end = d->end_indent;
@@ -4504,8 +2962,7 @@ static bool indent_cascade(void)
     }
     CHECK(seen == 3);
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     static const char *const refused[] = {
         "\\style(hang, first-indent: -6mm)\n\\paginate(s){First.\n\n\\block(hang){Hang.}}\n",
@@ -4513,20 +2970,22 @@ static bool indent_cascade(void)
     for (size_t i = 0; i < 2; ++i)
     {
         CHECK(story_report(&f, refused[i], &graph, &report));
-        /* Its paragraph's call stands as its bytes (LANGUAGE "Problems and their stand-ins"). */
-        const char *at = strstr(refused[i], i ? "\\item" : "\\block(hang)");
-        CHECK(problem_says(&report, (size_t)(at - refused[i]), "start before its start edge"));
-        litryn_document_destroy(report.result);
-        litryn_document_report_release(&report);
-        litryn_publishing_report_destroy(&graph);
+        if (report.outcome != LITRYN_DOCUMENT_REALIZATION ||
+            report.realization.typography_outcome != LITRYN_TYPOGRAPHY_INDENT_PAST_EDGE)
+            fprintf(stderr, "indent refusal %zu: outcome %d typography %d\n", i,
+                    (int)report.outcome, (int)report.realization.typography_outcome);
+        CHECK(!report.result && report.outcome == LITRYN_DOCUMENT_REALIZATION &&
+              report.realization.typography_outcome == LITRYN_TYPOGRAPHY_INDENT_PAST_EDGE &&
+              litryn_authored_handle_is_valid(report.realization.authored_subject));
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     puts("PASS indents through the cascade: styles, base and for: styles supply them; a first "
-         "indent past the start edge a problem at its paragraph");
+         "indent past the start edge refused at its paragraph");
     return true;
 }
 
-/* `takes:` and `returns:` (LANGUAGE §9): a blocks command stands on its own lines and an
+/* `takes:` and `returns:` (LANGUAGE_12 §9a): a blocks command stands on its own lines and an
  * inline body is one paragraph, decided before any Lua; an inline command whose result holds a
  * block is refused at the call after it runs. */
 static bool call_kinds(void)
@@ -4586,14 +3045,13 @@ static bool call_kinds(void)
         litryn_document_report r;
         CHECK(document_success(&f, &r));
         litryn_document_destroy(r.result);
-        litryn_document_report_release(&r);
         destroy(&f);
     }
     puts("PASS takes: and returns: decide where a call stands and what its body and result hold");
     return true;
 }
 
-/* Before trust (LANGUAGE §9) no Lua runs, neither helpers nor a command's body: each call of a
+/* Before trust (LANGUAGE_12 §9a) no Lua runs, neither helpers nor a command's body: each call of a
  * Lua command shows as "Needs trust" and its source exactly, of the kind it declares, while the
  * native checks of its place and name stand as trusted. */
 static bool needs_trust(void)
@@ -4628,7 +3086,6 @@ static bool needs_trust(void)
         CHECK(litryn_document_call_count(r.result) == 0);
         CHECK(document_text(r.result, shown[i].paragraphs, shown[i].count));
         litryn_document_destroy(r.result);
-        litryn_document_report_release(&r);
         destroy(&f);
     }
 
@@ -4638,6 +3095,7 @@ static bool needs_trust(void)
         litryn_document_outcome outcome;
     } refused[] = {
         {"A \\big here.", LITRYN_DOCUMENT_CALL},
+        {"A \\nobody here.", LITRYN_DOCUMENT_UNKNOWN_COMMAND},
     };
 
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
@@ -4664,13 +3122,8 @@ static bool needs_trust(void)
     litryn_document_report r;
     CHECK(litryn_document_evaluate(test_allocator_make(&state), &q, &r) == LITRYN_OK &&
           r.outcome == LITRYN_DOCUMENT_EVALUATED);
-    /* A needs-trust stand-in is no problem's: the page marks none. */
-    CHECK(litryn_document_answer_count(r.result) >= 1 &&
-          litryn_document_answered_by_stand_in(r.result, 0) &&
-          !litryn_document_answered_by_problem(r.result, 0));
     const size_t attempts = state.attempts;
     litryn_document_destroy(r.result);
-    litryn_document_report_release(&r);
     CHECK(state.live_count == 0 && !state.metadata_error);
     for (size_t fail = 1; fail <= attempts; ++fail)
     {
@@ -4715,8 +3168,7 @@ static bool space_kinds(void)
     }
     CHECK(explicit_spaces == 1); /* Only `\\space{}`; the kinds are text. */
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
     puts("PASS \\space(kind) is its fixed-width character; \\space{} the explicit space");
     return true;
@@ -4732,13 +3184,13 @@ static bool located_refusals(void)
     } cases[] = {
         {"\\list(sort: numbered){\\item{A}}", "sort:", "no option of this name"},
         {"\\format(nosuch: 3pt){a}", "nosuch:", "no option of this name"},
-        {"\\format(font-size: true){a}", "true", "does not take this value"},
-        /* Paragraph and composition properties belong to \\block. */
+        {"\\format(font-size: true){a}", "true", "wrong type"},
+        /* Paragraph and composition properties belong to \\block (amendment 12). */
         {"\\format(leading: 12pt){a}", "leading:", "no option of this name"},
         {"\\format(hyphenate: false){a}", "hyphenate:", "no option of this name"},
-        {"\\link(3){x}", "3", "does not take this value"},
-        {"\\heading(2){T}", "2", "does not take this value"},
-        {"\\list(2){\\item{a}}", "2", "only a command's subject"},
+        {"\\link(3){x}", "3", "wrong type"},
+        {"\\heading(2){T}", "2", "wrong type"},
+        {"\\list(2){\\item{a}}", "2", "written first"},
         /* An address names its scheme, so a string target is never an id. */
         {"\\link(\"page.html\"){a}", "\"page.html\"", "out of range"},
     };
@@ -4750,21 +3202,22 @@ static bool located_refusals(void)
         const litryn_document_request q = document_request(&f);
         litryn_document_report r;
         CHECK(litryn_document_evaluate(litryn_allocator_system(), &q, &r) == LITRYN_OK);
+        char said[257] = {0};
+        memcpy(said, r.diagnostic, r.runtime.diagnostic_length);
         const size_t at = (size_t)(strstr(cases[i].text, cases[i].at) - cases[i].text);
-        if (!problem_says(&r, at, cases[i].says))
-            fprintf(stderr, "case %zu\n", i);
-        CHECK(problem_says(&r, at, cases[i].says));
-        litryn_document_destroy(r.result);
-        litryn_document_report_release(&r);
+        if (!r.has_origin || r.origin.start != at || !strstr(said, cases[i].says))
+            fprintf(stderr, "case %zu: outcome %d origin %d at %zu (want %zu): %s\n", i,
+                    (int)r.outcome, (int)r.has_origin, r.origin.start, at, said);
+        CHECK(r.outcome == LITRYN_DOCUMENT_REALIZATION && r.result == NULL && r.has_origin &&
+              r.origin.start == at && strstr(said, cases[i].says));
         destroy(&f);
     }
     puts("PASS a refused option or value is located at itself with its cause");
     return true;
 }
 
-/* Tables (LANGUAGE §8): each problem located at what is wrong, with its cause, the table standing
- * as its bytes where its text holds it; the options of a later table slice are problems where
- * written; a table with every kind of cell resolves, its cells
+/* Tables (LANGUAGE_12 §8): each refusal located at what is wrong, with its cause; the options of a
+ * later table slice refuse where written; a table with every kind of cell resolves, its cells
  * carrying their row, written cell and ordinal, `fr` read only from column-widths. */
 static bool table_refusals(void)
 {
@@ -4778,19 +3231,19 @@ static bool table_refusals(void)
         /* One width a column; `fr` is a unit only there. */
         {"\\table(column-widths: [1fr]){\\row{a | b}}", "[1fr]", "out of range"},
         {"\\table(width: 1fr){\\row{a}}", "1fr", "out of range"},
-        {"\\table(width: 150%){\\row{a}}", "150%", "does not take this value"},
+        {"\\table(width: 150%){\\row{a}}", "150%", "wrong type"},
         {"\\table(header-rows: 2){\\row{a}}", "2)", "out of range"},
         {"\\table(align: left){\\row{a}}", "left", "out of range"},
         {"\\table{\\row{\\cell(vertical-align: middle){a}}}", "middle", "out of range"},
         {"\\table{\\row{\\cell(span: 0){a}}}", "0)", "out of range"},
         /* An alternate fill is a fill. */
-        {"\\table(alternate-fill: 3pt){\\row{a}}", "3pt", "does not take this value"},
-        /* A span is all of the columns or 2 or more of them. */
+        {"\\table(alternate-fill: 3pt){\\row{a}}", "3pt", "wrong type"},
+        /* A span is all of the columns or 2 to 16 of them. */
         {"\\table(span: 1){\\row{a}}", "1)", "out of range"},
-        {"\\table(span: 4294967295){\\row{a}}", "4294967295)", "out of range"},
+        {"\\table(span: 17){\\row{a}}", "17)", "out of range"},
         {"\\table(span: some){\\row{a}}", "some", "out of range"},
         /* Not yet set: refused where written. */
-        {"\\table(anchor: top){\\row{a}}", "top", "this anchor does not place this object"},
+        {"\\table(anchor: top){\\row{a}}", "top", "this anchor is not placed yet"},
         /* Rows spanned: within the table and its header, body or footer rows; a row's cells
          * beside those spanning into it. */
         {"\\table{\\row{\\cell(row-span: 2){a}}}", "2)", "out of range"},
@@ -4803,7 +3256,7 @@ static bool table_refusals(void)
         {"\\table{\\row{\\cell(rotation: 360deg){a}}}", "360deg", "out of range"},
         {"\\table{\\row{\\cell(rotation: -180deg){a}}}", "-180deg", "out of range"},
         {"\\table{\\row{\\cell(rotation: 180.5deg){a}}}", "180.5deg", "out of range"},
-        {"\\table{\\row{\\cell(rotation: \"up\"){a}}}", "\"up\"", "does not take this value"},
+        {"\\table{\\row{\\cell(rotation: \"up\"){a}}}", "\"up\"", "wrong type"},
         {"\\table{\\row(nosuch: 1){a}}", "nosuch:", "no option of this name"},
         /* A written cell is its part's whole content; a table holds rows and one caption. */
         {"\\table{\\row{x \\cell{a} | b}}", "\\cell{a}", "does not belong here"},
@@ -4821,22 +3274,23 @@ static bool table_refusals(void)
         litryn_publishing_report graph;
         litryn_document_report r;
         CHECK(story_report(&f, text, &graph, &r));
+        char said[257] = {0};
+        memcpy(said, r.diagnostic, r.runtime.diagnostic_length);
         const char *found = strstr(strstr(text, cases[i].text), cases[i].at);
         CHECK(found);
-        /* Standing as its bytes, the table's problem is listed with its code's wording. */
-        if (!problem_says(&r, (size_t)(found - text), cases[i].says))
-            fprintf(stderr, "table case %zu\n", i);
-        CHECK(problem_says(&r, (size_t)(found - text), cases[i].says));
-        litryn_document_destroy(r.result);
-        litryn_document_report_release(&r);
-        litryn_publishing_report_destroy(&graph);
+        const size_t at = (size_t)(found - text);
+        if (r.result || !r.has_origin || r.origin.start != at || !strstr(said, cases[i].says))
+            fprintf(stderr, "table case %zu: outcome %d origin %d at %zu (want %zu): %s\n", i,
+                    (int)r.outcome, (int)r.has_origin, r.origin.start, at, said);
+        CHECK(!r.result && r.has_origin && r.origin.start == at && strstr(said, cases[i].says));
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
-    puts("PASS a table's problems are located at what is wrong, with its cause");
+    puts("PASS a table's refusals are located at what is wrong, with its cause");
     return true;
 }
 
-/* The paragraph box (LANGUAGE §6): a style, a `for:` style or a \block's own options set each
+/* The paragraph box (LANGUAGE_12 §6): a style, a `for:` style or a \block's own options set each
  * of its properties, the block's own first, then its style, then its `for:` styles; it never
  * inherits, but a block's box is drawn around every paragraph inside it, so its scopes share it.
  * The document style sets none. */
@@ -4880,14 +3334,14 @@ static bool paragraph_boxes(void)
     size_t boxes[8] = {0};
     size_t distinct = 0, last = 0;
     CHECK(view.paragraph_count >= 7);
-    CHECK(!view.paragraphs[0].paragraph_defaults->box &&
-          !view.paragraphs[view.paragraph_count - 1].paragraph_defaults->box);
+    CHECK(!view.paragraphs[0].paragraph_defaults.box &&
+          !view.paragraphs[view.paragraph_count - 1].paragraph_defaults.box);
     for (size_t p = 0; p < view.paragraph_count; ++p)
     {
         /* A list's generated marker is no scope of its own: layout hangs it in its item's box. */
         if (view.paragraphs[p].list_marker)
             continue;
-        const size_t box = view.paragraphs[p].paragraph_defaults->box;
+        const size_t box = view.paragraphs[p].paragraph_defaults.box;
         if (box && box != last)
         {
             CHECK(distinct < 8);
@@ -4908,8 +3362,7 @@ static bool paragraph_boxes(void)
           callout->inset[0].absolute.numerator == 15 &&
           callout->inset[0].absolute.denominator == 127 &&
           callout->inset[3].absolute.numerator == 15 &&
-          callout->parts.corner.corner.radius[2].absolute.denominator == 127 &&
-          !callout->width_kind);
+          callout->paint.corner.radius[2].absolute.denominator == 127 && !callout->width_kind);
     /* Its own options before its style's, property by property. */
     CHECK(own->paint.paints == 2u && own->inset[1].absolute.numerator == 15 &&
           own->width_kind == 1 && !litryn_paragraph_box_equal(own, callout));
@@ -4922,8 +3375,7 @@ static bool paragraph_boxes(void)
           plain->width.absolute.numerator == 200 && plain->width.absolute.denominator == 127 &&
           plain->inset[3].absolute.denominator == 72 && !plain->inset[1].absolute.numerator);
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
 
     /* Two blocks of one style have the same box, so the paragraphs share one. */
@@ -4940,24 +3392,22 @@ static bool paragraph_boxes(void)
               &view) == LITRYN_OK);
     CHECK(view.paragraph_count == 3);
     const litryn_paragraph_box *a =
-        litryn_typography_box_at(view.typography, view.paragraphs[0].paragraph_defaults->box);
+        litryn_typography_box_at(view.typography, view.paragraphs[0].paragraph_defaults.box);
     const litryn_paragraph_box *b =
-        litryn_typography_box_at(view.typography, view.paragraphs[1].paragraph_defaults->box);
+        litryn_typography_box_at(view.typography, view.paragraphs[1].paragraph_defaults.box);
     const litryn_paragraph_box *c =
-        litryn_typography_box_at(view.typography, view.paragraphs[2].paragraph_defaults->box);
+        litryn_typography_box_at(view.typography, view.paragraphs[2].paragraph_defaults.box);
     CHECK(a && b && c && litryn_paragraph_box_equal(a, b) && litryn_paragraph_box_equal(b, c));
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
 
-    /* Records named with \\let (LANGUAGE §3) read exactly as written in place: a style's and a
+    /* Records named with \\let (LANGUAGE_12 §3) read exactly as written in place: a style's and a
      * block's own corner, edges (each edge a \\let line) and insets, and a cell's, each box equal
      * to the one written out. */
     static const char named[] =
-        "\\let(ink:(r:30,g:60,b:90),fine-rule:(paint:ink,width:0.5pt),soft:(top-left:6pt,"
-        "bottom-right:3pt),ruled:(top:fine-rule,bottom:(paint:ink,width:2pt)),pad:(left:6pt,top:"
-        "4pt))\n"
+        "\\let(ink:(r:30,g:60,b:90),hair:(paint:ink,width:0.5pt),soft:(top-left:6pt,"
+        "bottom-right:3pt),ruled:(top:hair,bottom:(paint:ink,width:2pt)),pad:(left:6pt,top:4pt))\n"
         "\\style(named,fill:ink,corner:soft,stroke:ruled,inset:pad)\n"
         "\\style(spelled,fill:ink,corner:(top-left:6pt,bottom-right:3pt),stroke:(top:"
         "(paint:ink,width:0.5pt),bottom:(paint:ink,width:2pt)),inset:(left:6pt,top:4pt))\n"
@@ -4967,7 +3417,7 @@ static bool paragraph_boxes(void)
         "\n"
         "\\block(corner:soft,stroke:ruled){C}\n"
         "\n"
-        "\\block(corner:(top-left:6pt,bottom-right:3pt),stroke:(top:fine-rule,bottom:(paint:ink,"
+        "\\block(corner:(top-left:6pt,bottom-right:3pt),stroke:(top:hair,bottom:(paint:ink,"
         "width:2pt))){D}}\n";
     CHECK(story_report(&f, named, &graph, &report));
     CHECK(report.result);
@@ -4979,16 +3429,15 @@ static bool paragraph_boxes(void)
     for (size_t p = 0; p < 4; ++p)
     {
         named_box[p] =
-            litryn_typography_box_at(view.typography, view.paragraphs[p].paragraph_defaults->box);
+            litryn_typography_box_at(view.typography, view.paragraphs[p].paragraph_defaults.box);
         CHECK(named_box[p] && named_box[p]->edged &&
-              named_box[p]->parts.corner.corner.radius[0].absolute.numerator);
+              named_box[p]->paint.corner.radius[0].absolute.numerator);
     }
     CHECK(litryn_paragraph_box_equal(named_box[0], named_box[1]) &&
           named_box[0]->inset[3].absolute.numerator &&
           litryn_paragraph_box_equal(named_box[2], named_box[3]));
     litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
+    litryn_publishing_destroy(graph.result);
     destroy(&f);
 
     /* Refusals, located at what is wrong. */
@@ -4997,12 +3446,14 @@ static bool paragraph_boxes(void)
         const char *text, *at, *says;
     } refused[] = {
         {"\\format(fill:black){a}", "fill:", "no option of this name"},
-        {"\\block(fill:3pt){a}", "3pt", "does not take this value"},
+        {"\\block(fill:3pt){a}", "3pt", "wrong type"},
         {"\\block(corner:-1pt){a}", "-1pt", "out of range"},
         {"\\block(inset:(middle:1pt)){a}", "middle:", "out of range"},
         {"\\block(box-width:wide){a}", "wide", "out of range"},
         {"\\block(box-width:0pt){a}", "0pt", "out of range"},
         {"\\block(stroke:(top:black,width:1pt)){a}", "width:", "out of range"},
+        {"\\block(stroke:(top:\\linear-gradient([black,white]))){a}", "\\linear-gradient",
+         "out of range"},
         /* A box inside a box is not yet drawn. */
         {"\\block(fill:black){\\block(fill:white){a}}", "\\block(fill:white)", "does not belong"},
     };
@@ -5013,12 +3464,14 @@ static bool paragraph_boxes(void)
         const litryn_document_request q = document_request(&f);
         litryn_document_report r;
         CHECK(litryn_document_evaluate(litryn_allocator_system(), &q, &r) == LITRYN_OK);
+        char said[257] = {0};
+        memcpy(said, r.diagnostic, r.runtime.diagnostic_length);
         const size_t at = (size_t)(strstr(refused[i].text, refused[i].at) - refused[i].text);
-        if (!problem_says(&r, at, refused[i].says))
-            fprintf(stderr, "box case %zu\n", i);
-        CHECK(problem_says(&r, at, refused[i].says));
-        litryn_document_destroy(r.result);
-        litryn_document_report_release(&r);
+        if (!r.has_origin || r.origin.start != at || !strstr(said, refused[i].says))
+            fprintf(stderr, "box case %zu: outcome %d origin %d at %zu (want %zu): %s\n", i,
+                    (int)r.outcome, (int)r.has_origin, r.origin.start, at, said);
+        CHECK(r.outcome == LITRYN_DOCUMENT_REALIZATION && r.result == NULL && r.has_origin &&
+              r.origin.start == at && strstr(said, refused[i].says));
         destroy(&f);
     }
     puts("PASS the paragraph box: own options, style, for: styles; shared by equal boxes");
@@ -5036,268 +3489,6 @@ static bool same_length_value(litryn_quantity_length a, litryn_quantity_length b
 }
 
 /* Every field of two tables and of their rows and cells that layout and paint read. */
-/* Each shared record of a story's typography is held exactly by the contexts and text paragraphs
- * pointing at it: none is released while pointed at (its place reused under its holders), and
- * none is held by no one. */
-/* Two stores' paragraph records alike: their style names equal by their bytes (each store holds
- * its own), every other field byte for byte. */
-static bool same_block(const litryn_publishing_paragraph *x, const litryn_publishing_paragraph *y)
-{
-    litryn_publishing_paragraph block[2] = {*x, *y};
-    const char *names[2][2] = {{x->drop_cap_style, y->drop_cap_style},
-                               {x->first_line_style, y->first_line_style}};
-    for (int n = 0; n < 2; ++n)
-    {
-        if (!names[n][0] != !names[n][1] || (names[n][0] && strcmp(names[n][0], names[n][1])))
-        {
-            return false;
-        }
-    }
-    for (int k = 0; k < 2; ++k)
-    {
-        block[k].drop_cap_style = block[k].first_line_style = NULL;
-    }
-    return !memcmp(&block[0], &block[1], sizeof(block[0]));
-}
-
-static bool holders_exact(const litryn_typography_context *contexts, size_t count,
-                          const litryn_text_itemization_view *text)
-{
-    const size_t records = 3 * count + text->paragraph_count;
-    const void **all = calloc(records, sizeof(*all));
-    CHECK(all != NULL);
-    size_t n = 0;
-    for (size_t i = 0; i < count; ++i)
-    {
-        all[n++] = contexts[i].properties;
-        all[n++] = contexts[i].values;
-        all[n++] = contexts[i].paragraph_defaults;
-    }
-    for (size_t i = 0; i < text->paragraph_count; ++i)
-    {
-        CHECK(text->paragraphs[i].paragraph_defaults != NULL);
-        all[n++] = text->paragraphs[i].paragraph_defaults;
-    }
-    bool exact = true;
-    for (size_t i = 0; i < n && exact; ++i)
-    {
-        if (all[i] == NULL || all[i] == &litryn_typography_no_paragraph)
-        {
-            continue;
-        }
-        size_t pointing = 0;
-        for (size_t j = 0; j < n; ++j)
-        {
-            pointing += all[j] == all[i];
-        }
-        if (pointing != litryn_typography_store_holders(all[i]))
-        {
-            fprintf(stderr, "record %zu: %zu point at it, %zu hold it\n", i, pointing,
-                    litryn_typography_store_holders(all[i]));
-            exact = false;
-        }
-    }
-    free(all);
-    return exact;
-}
-
-/* The contexts of a story's text, from its realization's store. */
-/* The distinct shared records a store holds: provenance arrays, paragraph blocks and values. */
-static void store_records(const litryn_typography_store *s, size_t *provenance, size_t *paragraphs,
-                          size_t *values)
-{
-    *provenance = s ? s->properties.live : 0;
-    *paragraphs = s ? s->paragraphs.live : 0;
-    *values = s ? s->values.live : 0;
-}
-
-static const litryn_typography_context *story_contexts(const litryn_document_result *r,
-                                                       const litryn_typography_store **store,
-                                                       size_t *count)
-{
-    litryn_text_itemization_view view;
-    if (litryn_text_itemization_get(
-            litryn_content_realization_items(litryn_document_realization(r)), &view) != LITRYN_OK)
-    {
-        return NULL;
-    }
-    *store = litryn_typography_store_of(view.typography);
-    return litryn_typography_store_contexts(*store, count);
-}
-
-/* Contexts share equal provenance arrays and paragraph blocks (litryn_typography_store, DEVELOPMENT
- * "No artificial limits"). The control that shares none must give every context the same record,
- * field for field (its own fields with the shared parts' pointers set aside, and the shared parts
- * by value), in text with every kind of context: nested lists, headings, inline styles, notes,
- * tables, boxes, and paragraphs with a first-line style and a drop cap, whose blocks name their own
- * twin and cap. And the records of N equal paragraphs do not grow with N. */
-#define STYLED_SETUP \
-    "\\style(basic, font-size: 11pt, leading: 1.3em, align: justify, start-indent: 1.5em, " \
-    "space-before: 4pt, tab-stops: [18mm, 40mm], word-spacing: (min: 80%, desired: 90%, max: " \
-    "133%))\n" \
-    "\\style(quote, font-size: 0.9em, leading: 1.2em, start-indent: 2em, end-indent: 1.5em)\n" \
-    "\\document(style: basic)\n"
-
-static bool shared_contexts(void)
-{
-    static const char *const documents[] = {
-        "\\paginate(s){a\n\nb\n\nc}\n",
-        "\\style(smallcaps, caps: small, tracking: 0.04em)\n"
-        "\\style(capital, color: (r: 150, g: 40, b: 30))\n"
-        "\\style(opening, first-line-style: smallcaps)\n"
-        "\\style(chapter, drop-cap: 2, drop-cap-style: capital, first-line-style: smallcaps)\n"
-        "\\paginate(s){\\block(chapter){One \\emph{two} three.}\n\n"
-        "\\block(opening){Four \\strong{five}.}\n\n\\block(chapter){Six seven.}\n\nEight.}\n",
-        "\\style(for: \\list(level: 2), font-size: 11pt)\n"
-        "\\paginate(s){\\heading{Title}\n\nText\\footnote{A note \\emph{here}.} and "
-        "\\link(\"https://e.org\"){a link}.\n\n"
-        "\\list{\\item{A\n\n\\list(kind: numbered){\\item{B}\\item{C \\emph{c}}}}\\item{D}}\n\n"
-        "\\table{\\row{a | b}\n\\row{c | \\emph{d}}}\n\nAfter.}\n",
-        "\\style(callout,fill:(r:222,g:203,b:164),inset:3mm)\n"
-        "\\paginate(s){Before.\n\n\\block(callout){Inside one.\n\nInside \\format(font-size: 2em)"
-        "{two}.}\n\n\\heading(level: 2){Ruled}\n\nAfter.}\n",
-        /* Text paragraphs whose blocks differ from their context's: a paragraph going on after a
-         * list written in it (no drop cap or first-line style), a caption written first (keeping
-         * with its object) and a spanning figure's paragraphs. */
-        "\\artwork(chart){\\rectangle(x: 0in, y: 0in, width: 2in, height: 0.75in, "
-        "fill: (r: 40, g: 70, b: 120))}\n"
-        "\\style(capital, color: (r: 150, g: 40, b: 30))\n"
-        "\\style(chapter, drop-cap: 2, drop-cap-style: capital, first-line-style: capital)\n"
-        "\\paginate(s){\\heading{Title}\n\n"
-        "\\block(chapter){Before \\list{\\item{inner}} after the list.}\n\n"
-        "\\figure(span: all){\\group(width: 2in, height: 0.75in){\\chart}\\caption{A chart.}}\n\n"
-        "\\figure{\\caption{Caption first.}\\group(width: 2in, height: 0.75in){\\chart}}\n\n"
-        "Tail.}\n",
-        /* Paragraph properties resolved from em and percentages (leading, indents, tab stops,
-         * spacing), so blocks hold computed rationals. */
-        STYLED_SETUP "\\paginate(s){One.\n\n\\block(quote){Two \\emph{two}.}\n\nThree.\n\n"
-                     "\\block(quote){Four.}}\n",
-    };
-    for (size_t d = 0; d < sizeof(documents) / sizeof(*documents); ++d)
-    {
-        fixture f[2];
-        litryn_publishing_report graph[2];
-        litryn_document_report report[2];
-        const litryn_typography_context *contexts[2];
-        const litryn_typography_store *store[2];
-        size_t count[2];
-        for (int distinct = 0; distinct < 2; ++distinct)
-        {
-            CHECK(create(&f[distinct], documents[d], 0));
-            CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f[distinct].source,
-                                                    source_id, f[distinct].authored, NULL, NULL,
-                                                    &graph[distinct]) == LITRYN_OK &&
-                  graph[distinct].result);
-            litryn_document_request request = document_request(&f[distinct]);
-            request.document.publishing = graph[distinct].result;
-            request.document.story = 0;
-            request.document.distinct_contexts = distinct;
-            CHECK(litryn_document_evaluate(litryn_allocator_system(), &request,
-                                           &report[distinct]) == LITRYN_OK &&
-                  report[distinct].result);
-            contexts[distinct] =
-                story_contexts(report[distinct].result, &store[distinct], &count[distinct]);
-            CHECK(contexts[distinct] != NULL);
-        }
-        CHECK(count[0] == count[1] && count[0] > 2);
-        size_t records[2][3];
-        for (int k = 0; k < 2; ++k)
-        {
-            store_records(store[k], &records[k][0], &records[k][1], &records[k][2]);
-        }
-        /* Distinct: one of each per context (and blocks for text paragraphs whose blocks differ
-         * from their context's); shared: fewer. */
-        CHECK(records[1][0] == count[1] && records[1][1] >= count[1] && records[1][2] == count[1]);
-        CHECK(records[0][0] < count[0] && records[0][1] < count[0] && records[0][2] < count[0]);
-        for (size_t i = 0; i < count[0]; ++i)
-        {
-            /* Each store holds its own names: equal by their bytes. */
-            litryn_typography_context own[2];
-            CHECK(!strcmp(contexts[0][i].paragraph_style, contexts[1][i].paragraph_style));
-            for (int k = 0; k < 2; ++k)
-            {
-                memcpy(&own[k], &contexts[k][i], sizeof(own[k]));
-                own[k].properties = NULL;
-                own[k].paragraph_defaults = NULL;
-                own[k].values = NULL;
-                own[k].paragraph_style = NULL;
-            }
-            CHECK(!memcmp(&own[0], &own[1], sizeof(own[0])));
-            CHECK(same_block(contexts[0][i].paragraph_defaults, contexts[1][i].paragraph_defaults));
-            CHECK(!memcmp(contexts[0][i].values, contexts[1][i].values,
-                          sizeof(litryn_typography_values)));
-            CHECK(!memcmp(contexts[0][i].properties, contexts[1][i].properties,
-                          LITRYN_TYPOGRAPHY_PROPERTY_COUNT * sizeof(litryn_typography_provenance)));
-        }
-        litryn_text_itemization_view text[2];
-        for (int k = 0; k < 2; ++k)
-        {
-            CHECK(litryn_text_itemization_get(litryn_content_realization_items(
-                                                  litryn_document_realization(report[k].result)),
-                                              &text[k]) == LITRYN_OK);
-        }
-        CHECK(text[0].paragraph_count == text[1].paragraph_count);
-        for (int k = 0; k < 2; ++k)
-        {
-            CHECK(holders_exact(contexts[k], count[k], &text[k]));
-        }
-        for (size_t i = 0; i < text[0].paragraph_count; ++i)
-        {
-            CHECK(same_block(text[0].paragraphs[i].paragraph_defaults,
-                             text[1].paragraphs[i].paragraph_defaults));
-        }
-        for (int k = 0; k < 2; ++k)
-        {
-            litryn_document_destroy(report[k].result);
-            litryn_publishing_report_destroy(&graph[k]);
-            destroy(&f[k]);
-        }
-    }
-    /* Plain paragraphs, and styled ones alternating with a block of em-resolved properties. */
-    for (int styled = 0; styled < 2; ++styled)
-    {
-        size_t first[3] = {0};
-        for (size_t n = 1; n <= 64; n *= 4)
-        {
-            char text[4096];
-            size_t at = (size_t)snprintf(text, sizeof(text), "%s\\paginate(s){x",
-                                         styled ? STYLED_SETUP : "");
-            for (size_t i = 1; i < n; ++i)
-            {
-                at += (size_t)snprintf(text + at, sizeof(text) - at,
-                                       styled && i % 2 ? "\n\n\\block(quote){x}" : "\n\nx");
-            }
-            (void)snprintf(text + at, sizeof(text) - at, "}\n");
-            fixture f;
-            litryn_publishing_report graph;
-            litryn_document_report report;
-            CHECK(story_report(&f, text, &graph, &report) && report.result);
-            const litryn_typography_store *store = NULL;
-            size_t count = 0, records[3];
-            CHECK(story_contexts(report.result, &store, &count) != NULL);
-            store_records(store, &records[0], &records[1], &records[2]);
-            printf(
-                "shared contexts styled=%d paragraphs=%zu contexts=%zu provenance=%zu blocks=%zu "
-                "values=%zu\n",
-                styled, n, count, records[0], records[1], records[2]);
-            /* Blocks and values are fixed; provenance too, but for a `\\block` occurrence's own
-             * (its two contexts' local routes name it as their owner). */
-            CHECK(n < (styled ? 16u : 4u) ||
-                  (records[0] == first[0] + (styled ? 2 * (n / 2 - n / 8) : 0) &&
-                   records[1] == first[1] && records[2] == first[2]));
-            first[0] = records[0];
-            first[1] = records[1];
-            first[2] = records[2];
-            litryn_document_destroy(report.result);
-            litryn_document_report_release(&report);
-            litryn_publishing_report_destroy(&graph);
-            destroy(&f);
-        }
-    }
-    puts("PASS contexts share equal records, field for field as a context of its own");
-    return true;
-}
-
 static bool same_tables(const litryn_typography_result *a, const litryn_typography_result *b)
 {
     size_t k = 0;
@@ -5318,13 +3509,11 @@ static bool same_tables(const litryn_typography_result *a, const litryn_typograp
               x->column_rule == y->column_rule && x->alternating == y->alternating &&
               litryn_paragraph_box_equal(&x->box, &y->box) &&
               litryn_paragraph_box_equal(&x->alternate, &y->alternate));
-        const litryn_table_width *xw = litryn_typography_table_widths(a, x);
-        const litryn_table_width *yw = litryn_typography_table_widths(b, y);
-        CHECK(!xw == !yw && x->widths_written == !!xw);
-        for (unsigned c = 0; xw && c < x->columns; ++c)
+        for (unsigned c = 0; c < x->columns; ++c)
         {
-            CHECK(xw[c].kind == yw[c].kind && same_length_value(xw[c].length, yw[c].length) &&
-                  same_rational(xw[c].share, yw[c].share));
+            CHECK(x->column_widths[c].kind == y->column_widths[c].kind &&
+                  same_length_value(x->column_widths[c].length, y->column_widths[c].length) &&
+                  same_rational(x->column_widths[c].share, y->column_widths[c].share));
         }
         for (unsigned c = 0; c < 4; ++c)
         {
@@ -5349,18 +3538,14 @@ static bool same_tables(const litryn_typography_result *a, const litryn_typograp
             return true;
         }
         CHECK(x->table == y->table && x->row == y->row && x->ordinal == y->ordinal &&
-              x->cells == y->cells && x->covered == y->covered && x->cell == y->cell &&
-              x->header == y->header && x->footer == y->footer && x->inset == y->inset &&
-              x->vertical_align == y->vertical_align && x->row_span == y->row_span &&
-              x->turn == y->turn && same_length_value(x->min_height, y->min_height) &&
-              litryn_paragraph_box_equal(&x->box, &y->box));
-        const litryn_table_cell *xc = x->cell ? NULL : litryn_typography_row_cells(a, x);
-        const litryn_table_cell *yc = x->cell ? NULL : litryn_typography_row_cells(b, y);
-        for (unsigned c = 0; xc && c < x->cells; ++c)
-        {
-            CHECK(xc[c].column == yc[c].column && xc[c].span == yc[c].span &&
-                  xc[c].row_span == yc[c].row_span && xc[c].empty == yc[c].empty);
-        }
+              x->cells == y->cells && x->empty == y->empty && x->covered == y->covered &&
+              x->cell == y->cell && x->header == y->header && x->footer == y->footer &&
+              x->inset == y->inset && x->vertical_align == y->vertical_align &&
+              x->row_span == y->row_span && x->turn == y->turn &&
+              same_length_value(x->min_height, y->min_height) &&
+              litryn_paragraph_box_equal(&x->box, &y->box) &&
+              !memcmp(x->spans, y->spans, sizeof(x->spans)) &&
+              !memcmp(x->row_spans, y->row_spans, sizeof(x->row_spans)));
     }
 }
 
@@ -5376,9 +3561,8 @@ typedef struct evaluated
 static bool evaluate_document(const char *source, evaluated *out)
 {
     CHECK(create(&out->f, source, 0));
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), out->f.source, source_id,
-                                            out->f.authored, NULL, NULL,
-                                            &out->graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build(litryn_allocator_system(), out->f.source, source_id,
+                                  out->f.authored, &out->graph) == LITRYN_OK &&
           out->graph.result);
     litryn_document_request request = document_request(&out->f);
     request.document.publishing = out->graph.result;
@@ -5404,49 +3588,17 @@ static bool evaluate_document(const char *source, evaluated *out)
 static void release_document(evaluated *e)
 {
     litryn_document_destroy(e->report.result);
-    litryn_document_report_release(&e->report);
     if (e->semantics)
     {
         litryn_document_semantics_release(e->semantics);
     }
-    litryn_publishing_report_destroy(&e->graph);
+    litryn_publishing_destroy(e->graph.result);
     destroy(&e->f);
 }
 
-/* Two evaluated documents, `x` a table written in source and `y` the same table built in Lua,
- * realize alike: the same paragraphs and text, each in the same table, row, cell and ordinal, and
- * the same table, row and cell records. */
-static bool same_realized_tables(const evaluated *x, const evaluated *y, const char *label)
-{
-    if (!x->report.result || !y->report.result)
-        fprintf(stderr, "%s: document %d and %d, typography %d and %d\n", label, x->report.outcome,
-                y->report.outcome, x->report.realization.typography_outcome,
-                y->report.realization.typography_outcome);
-    CHECK(x->report.result && y->report.result);
-    CHECK(x->items.paragraph_count == y->items.paragraph_count);
-    for (size_t p = 0; p < x->items.paragraph_count; ++p)
-    {
-        const litryn_text_paragraph *a = &x->items.paragraphs[p], *b = &y->items.paragraphs[p];
-        const litryn_typography_table_place at = litryn_typography_context_table(
-            x->items.typography, litryn_typography_context_at(x->items.typography, a->context));
-        const litryn_typography_table_place bt = litryn_typography_context_table(
-            y->items.typography, litryn_typography_context_at(y->items.typography, b->context));
-        if (a->logical_length != b->logical_length)
-            fprintf(stderr, "%s paragraph %zu: '%.*s' and '%.*s'\n", label, p,
-                    (int)a->logical_length, x->items.utf8 + a->logical_start,
-                    (int)b->logical_length, y->items.utf8 + b->logical_start);
-        CHECK(a->logical_length == b->logical_length &&
-              !memcmp(x->items.utf8 + a->logical_start, y->items.utf8 + b->logical_start,
-                      a->logical_length));
-        CHECK(at.table == bt.table && at.row == bt.row && at.cell == bt.cell &&
-              at.ordinal == bt.ordinal);
-    }
-    CHECK(same_tables(x->items.typography, y->items.typography));
-    return true;
-}
-
-/* A table built in Lua realizes as the table written in source (same_realized_tables). This runs
- * on both Lua engines; tests/test_generated_tables.c compares the PDFs. */
+/* A table built in Lua realizes as the table written in source: the same paragraphs and text,
+ * each in the same table, row, cell and ordinal, and the same table, row and cell records. This
+ * runs on both Lua engines; tests/test_generated_tables.c compares the PDFs. */
 static bool generated_tables(void)
 {
     static const char frame[] =
@@ -5507,9 +3659,30 @@ static bool generated_tables(void)
         CHECK(snprintf(lua, sizeof(lua), frame, pairs[i].lua, "\\gen{typed}") > 0);
         evaluated x, y;
         CHECK(evaluate_document(source, &x) && evaluate_document(lua, &y));
-        char label[32];
-        snprintf(label, sizeof(label), "generated table %zu", i);
-        CHECK(same_realized_tables(&x, &y, label));
+        if (!x.report.result || !y.report.result)
+            fprintf(stderr, "generated table %zu: document %d and %d, typography %d and %d\n", i,
+                    x.report.outcome, y.report.outcome, x.report.realization.typography_outcome,
+                    y.report.realization.typography_outcome);
+        CHECK(x.report.result && y.report.result);
+        CHECK(x.items.paragraph_count == y.items.paragraph_count);
+        for (size_t p = 0; p < x.items.paragraph_count; ++p)
+        {
+            const litryn_text_paragraph *a = &x.items.paragraphs[p], *b = &y.items.paragraphs[p];
+            const litryn_typography_table_place at = litryn_typography_context_table(
+                x.items.typography, litryn_typography_context_at(x.items.typography, a->context));
+            const litryn_typography_table_place bt = litryn_typography_context_table(
+                y.items.typography, litryn_typography_context_at(y.items.typography, b->context));
+            if (a->logical_length != b->logical_length)
+                fprintf(stderr, "generated table %zu paragraph %zu: '%.*s' and '%.*s'\n", i, p,
+                        (int)a->logical_length, x.items.utf8 + a->logical_start,
+                        (int)b->logical_length, y.items.utf8 + b->logical_start);
+            CHECK(a->logical_length == b->logical_length &&
+                  !memcmp(x.items.utf8 + a->logical_start, y.items.utf8 + b->logical_start,
+                          a->logical_length));
+            CHECK(at.table == bt.table && at.row == bt.row && at.cell == bt.cell &&
+                  at.ordinal == bt.ordinal);
+        }
+        CHECK(same_tables(x.items.typography, y.items.typography));
         release_document(&x);
         release_document(&y);
     }
@@ -5625,266 +3798,17 @@ static bool generated_tables(void)
         CHECK(snprintf(source, sizeof(source), frame, unresolved[i], "\\gen{typed}") > 0);
         evaluated x;
         CHECK(evaluate_document(source, &x));
-        const bool stands_in = generated_stands_in(&x.report, source);
-        if (!stands_in && x.report.outcome != LITRYN_DOCUMENT_REALIZATION)
+        if (x.report.outcome != LITRYN_DOCUMENT_REALIZATION)
             fprintf(stderr, "unresolved table %zu: document %d\n", i, x.report.outcome);
-        CHECK(stands_in || (!x.report.result && x.report.outcome == LITRYN_DOCUMENT_REALIZATION));
+        CHECK(!x.report.result && x.report.outcome == LITRYN_DOCUMENT_REALIZATION);
         release_document(&x);
     }
     puts("PASS generated tables realize as the same tables written in source and refuse what "
-         "source refuses, or stand in where their call does");
+         "source refuses");
     return true;
 }
 
-/* A spelling grown in a heap buffer as large as a test's table needs. */
-typedef struct spelled
-{
-    char *text;
-    size_t length, capacity;
-} spelled;
-
-__attribute__((format(printf, 2, 3))) static bool spell(spelled *s, const char *format, ...)
-{
-    va_list args;
-    va_start(args, format);
-    va_list again;
-    va_copy(again, args);
-    const int n = vsnprintf(NULL, 0, format, args);
-    va_end(args);
-    bool fits = n >= 0;
-    if (fits && s->length + (size_t)n + 1 > s->capacity)
-    {
-        const size_t capacity = 2 * (s->length + (size_t)n + 1);
-        char *grown = realloc(s->text, capacity);
-        fits = grown != NULL;
-        s->text = fits ? grown : s->text;
-        s->capacity = fits ? capacity : s->capacity;
-    }
-    if (fits)
-    {
-        vsnprintf(s->text + s->length, s->capacity - s->length, format, again);
-        s->length += (size_t)n;
-    }
-    va_end(again);
-    return fits;
-}
-
-/* The row part of table 0's `k`th row. */
-static const litryn_table_part *table_row(const litryn_typography_result *r, unsigned k)
-{
-    const litryn_table *t = litryn_typography_table_at(r, 0);
-    return t && k < t->rows ? litryn_typography_table_part_at(r, t->first_row + k + 1) : NULL;
-}
-
-/* A refused table: its problem at the bytes `at` of `source`, out of range, the table standing as
- * its bytes (LANGUAGE "Problems and their stand-ins"). */
-static bool refused_at(const char *source, const char *at)
-{
-    fixture f;
-    litryn_publishing_report graph = {0};
-    litryn_document_report report;
-    CHECK(story_report(&f, source, &graph, &report));
-    CHECK(problem_says(&report, (size_t)(strstr(source, at) - source), "out of range"));
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&graph);
-    destroy(&f);
-    return true;
-}
-
-/* A table has any number of columns (LANGUAGE §8): tables of 1, 63, 64, 65, 100 and 300 columns,
- * a cell spanning all of them and, past 70, one spanning 70, read in source and built in Lua
- * alike, each cell in its column and each paragraph in its cell; a cell spanning 300 rows stands
- * in its column of each, the others' cells beside it; a span or row span is any count from 1 an
- * unsigned word holds, refused past it at its value; and a failed allocation anywhere in reading a
- * wide table leaves nothing behind. */
-static bool wide_tables(void)
-{
-    static const char frame[] = "\\command(gen, takes: inline, returns: blocks){ return %s }\n"
-                                "\\paginate(s){Before.\n\n%s\n\nAfter.}\n";
-    static const unsigned counts[] = {1, 63, 64, 65, 100, 300};
-    for (size_t w = 0; w < sizeof(counts) / sizeof(counts[0]); ++w)
-    {
-        const unsigned n = counts[w];
-        spelled table = {0}, lua = {0}, source = {0}, generated = {0};
-        CHECK(spell(&table, "\\table{\n\\row{"));
-        for (unsigned k = 0; k < n; ++k)
-        {
-            CHECK(spell(&table, "%s%s", k ? " | " : "", k % 10 ? "" : "c"));
-        }
-        CHECK(spell(&table, "}\n\\row{\\cell(span: %u){whole}}\n", n));
-        if (n > 70)
-        {
-            CHECK(spell(&table, "\\row{\\cell(span: 70){wide}"));
-            for (unsigned k = 70; k < n; ++k)
-            {
-                CHECK(spell(&table, " | x"));
-            }
-            CHECK(spell(&table, "}\n"));
-        }
-        CHECK(spell(&table, "}"));
-        CHECK(spell(&lua,
-                    "(function() local first, last = {}, {doc.cell{span = 70, body = 'wide'}} "
-                    "for k = 1, %u do first[k] = (k - 1) %% 10 == 0 and 'c' or '' end "
-                    "for k = 71, %u do last[#last + 1] = 'x' end "
-                    "local rows = {doc.row{body = first}, doc.row{body = {doc.cell{span = %u, "
-                    "body = 'whole'}}}} if %u > 70 then rows[3] = doc.row{body = last} end "
-                    "return doc.table{body = rows} end)()",
-                    n, n, n, n));
-        CHECK(spell(&source, frame, "doc.text('unused')", table.text));
-        CHECK(spell(&generated, frame, lua.text, "\\gen{typed}"));
-        evaluated x, y;
-        CHECK(evaluate_document(source.text, &x) && evaluate_document(generated.text, &y));
-        char label[48];
-        snprintf(label, sizeof(label), "a table of %u columns", n);
-        CHECK(same_realized_tables(&x, &y, label));
-        const litryn_typography_result *r = x.items.typography;
-        const litryn_table *t = litryn_typography_table_at(r, 0);
-        CHECK(t && t->columns == n && t->rows == (n > 70 ? 3u : 2u) && !t->widths_written &&
-              !litryn_typography_table_widths(r, t));
-        const litryn_table_part *first = table_row(r, 0), *whole = table_row(r, 1);
-        CHECK(first && first->cells == n && !first->covered && whole && whole->cells == 1);
-        const litryn_table_cell *cells = litryn_typography_row_cells(r, first);
-        for (unsigned k = 0; k < n; ++k)
-        {
-            CHECK(cells[k].column == k && cells[k].span == 1 && cells[k].row_span == 1 &&
-                  cells[k].empty == (k % 10 != 0));
-        }
-        CHECK(litryn_typography_row_cells(r, whole)[0].span == n);
-        if (n > 70)
-        {
-            const litryn_table_part *wide = table_row(r, 2);
-            CHECK(wide && wide->cells == n - 69);
-            const litryn_table_cell *own = litryn_typography_row_cells(r, wide);
-            CHECK(own[0].column == 0 && own[0].span == 70 && own[1].column == 70 &&
-                  own[n - 70].column == n - 1);
-        }
-        /* The first row's paragraphs: one a cell, in order, the last the row's last cell. */
-        unsigned next = 0;
-        for (size_t p = 0; p < x.items.paragraph_count; ++p)
-        {
-            const litryn_typography_table_place at = litryn_typography_context_table(
-                r, litryn_typography_context_at(r, x.items.paragraphs[p].context));
-            if (at.row == t->first_row + 1)
-            {
-                CHECK(at.ordinal == next++);
-            }
-        }
-        CHECK(next == n);
-        release_document(&x);
-        release_document(&y);
-        free(table.text);
-        free(lua.text);
-        free(source.text);
-        free(generated.text);
-    }
-
-    /* A cell spanning 300 rows, its column covered in each of the others. */
-    {
-        spelled table = {0}, source = {0}, generated = {0};
-        CHECK(spell(&table, "\\table{\n\\row{\\cell(row-span: 300){R} | b}\n"));
-        for (unsigned k = 1; k < 300; ++k)
-        {
-            CHECK(spell(&table, "\\row{c}\n"));
-        }
-        CHECK(spell(&table, "}"));
-        CHECK(spell(&source, frame, "doc.text('unused')", table.text));
-        CHECK(spell(&generated, frame,
-                    "(function() local rows = {doc.row{body = {doc.cell{row_span = 300, body = "
-                    "'R'}, 'b'}}} for k = 2, 300 do rows[k] = doc.row{body = {'c'}} end return "
-                    "doc.table{body = rows} end)()",
-                    "\\gen{typed}"));
-        evaluated x, y;
-        CHECK(evaluate_document(source.text, &x) && evaluate_document(generated.text, &y));
-        CHECK(same_realized_tables(&x, &y, "a cell spanning 300 rows"));
-        const litryn_typography_result *r = x.items.typography;
-        const litryn_table *t = litryn_typography_table_at(r, 0);
-        CHECK(t && t->columns == 2 && t->rows == 300);
-        CHECK(litryn_typography_row_cells(r, table_row(r, 0))[0].row_span == 300);
-        for (unsigned k = 1; k < 300; ++k)
-        {
-            const litryn_table_part *row = table_row(r, k);
-            CHECK(row->covered == 1 && row->cells == 1 &&
-                  litryn_typography_row_cells(r, row)[0].column == 1);
-        }
-        bool spanning = false;
-        for (size_t part = 1; litryn_typography_table_part_at(r, part); ++part)
-        {
-            const litryn_table_part *cell = litryn_typography_table_part_at(r, part);
-            spanning |= cell->cell && cell->row_span == 300;
-        }
-        CHECK(spanning);
-        release_document(&x);
-        release_document(&y);
-        free(table.text);
-        free(source.text);
-        free(generated.text);
-    }
-
-    /* Counts past an unsigned word, or past the table, are refused at their value. */
-    CHECK(refused_at("\\paginate(s){\\table{\\row{\\cell(span: 4294967296){a}}}}\n", "4294967296"));
-    CHECK(refused_at("\\paginate(s){\\table{\\row{\\cell(row-span: 4294967296){a}}}}\n",
-                     "4294967296"));
-    CHECK(
-        refused_at("\\paginate(s){\\table{\\row{\\cell(row-span: 4294967295){a} | b}\n\\row{c}}}\n",
-                   "4294967295"));
-    CHECK(refused_at("\\paginate(s){\\table{\\row{\\cell(span: 0){a}}}}\n", "0){a}"));
-
-    /* A failed allocation anywhere in reading a table of 65 columns, one spanning two rows and
-     * one 64 columns, leaves nothing behind. */
-    {
-        spelled source = {0};
-        CHECK(spell(&source, "\\paginate(s){\\table{\\row{\\cell(row-span: 2){R}"));
-        for (unsigned k = 1; k < 65; ++k)
-        {
-            CHECK(spell(&source, " | x"));
-        }
-        CHECK(spell(&source, "}\n\\row{\\cell(span: 64){w}}}}\n"));
-        fixture f;
-        CHECK(create(&f, source.text, 0));
-        litryn_publishing_report graph = {0};
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                                f.authored, NULL, NULL, &graph) == LITRYN_OK &&
-              graph.result);
-        litryn_document_request request = document_request(&f);
-        request.document.publishing = graph.result;
-        request.document.story = 0;
-        test_allocator_state memory = {0};
-        litryn_document_report report;
-        CHECK(litryn_document_evaluate(test_allocator_make(&memory), &request, &report) ==
-                  LITRYN_OK &&
-              report.outcome == LITRYN_DOCUMENT_EVALUATED);
-        litryn_text_itemization_view view;
-        CHECK(litryn_text_itemization_get(
-                  litryn_content_realization_items(litryn_document_realization(report.result)),
-                  &view) == LITRYN_OK);
-        const litryn_table *t = litryn_typography_table_at(view.typography, 0);
-        CHECK(t && t->columns == 65);
-        const size_t attempts = memory.attempts;
-        litryn_document_destroy(report.result);
-        litryn_document_report_release(&report);
-        CHECK(!memory.live_count && !memory.metadata_error);
-        for (size_t fail = 1; fail <= attempts; ++fail)
-        {
-            memory = (test_allocator_state){.fail_on_attempt = fail};
-            const litryn_document_report untouched = {.outcome = LITRYN_DOCUMENT_SETUP};
-            report = untouched;
-            CHECK(litryn_document_evaluate(test_allocator_make(&memory), &request, &report) ==
-                  LITRYN_ERROR_OUT_OF_MEMORY);
-            CHECK(!memcmp(&report, &untouched, sizeof(report)) && !memory.live_count &&
-                  !memory.metadata_error);
-        }
-        litryn_publishing_report_destroy(&graph);
-        destroy(&f);
-        free(source.text);
-    }
-    puts("PASS a table takes any number of columns and its cells any span and row span, written "
-         "or built in Lua; past an unsigned word refused at the value; a failed allocation "
-         "leaves nothing");
-    return true;
-}
-
-/* Colour, paint, outline, list and angle inputs (LANGUAGE §12 "Inputs"): what each argument is
+/* Colour, paint, outline, list and angle inputs (LANGUAGE_12 §12 "Inputs"): what each argument is
  * in the calling document, what reaches Lua, and what is refused at the call. */
 static bool input_kinds(void)
 {
@@ -5941,8 +3865,8 @@ static bool input_kinds(void)
         fixture f;
         CHECK(create(&f, source, 0));
         litryn_publishing_report graph;
-        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                                f.authored, NULL, NULL, &graph) == LITRYN_OK);
+        CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
+                                      &graph) == LITRYN_OK);
         if (!graph.result)
             fprintf(stderr, "input kinds %zu: graph %d hint %d\n", i, graph.outcome, graph.hint);
         CHECK(graph.result);
@@ -5979,8 +3903,7 @@ static bool input_kinds(void)
                   report.runtime.outcome == LITRYN_LUAJIT_COMMAND_ERROR &&
                   report.runtime.diagnostic_length != 0);
         }
-        litryn_document_report_release(&report);
-        litryn_publishing_report_destroy(&graph);
+        litryn_publishing_destroy(graph.result);
         destroy(&f);
     }
     /* A value or visual result stands where its kind does, refused in text before any Lua. */
@@ -6008,60 +3931,6 @@ static bool input_kinds(void)
     return true;
 }
 
-/* A visual Lua sets in text is drawn by the graph read again with what that Lua made
- * (litryn_document_semantics_pictures). Composed by a graph that does not draw it, as when a
- * second Lua answer differs from the first, it is a problem at its call (3313), which stands as
- * its bytes, never drawn; the graph drawing it composes it. */
-static bool generated_pictures(void)
-{
-    const char *source =
-        "\\command(mark){ return doc.content{'x ', doc.rectangle{width = 4 * mm, height = 3 * mm, "
-        "fill = 'black'}} }\n"
-        "\\paginate(s){A \\mark{} B}\n";
-    fixture f;
-    CHECK(create(&f, source, 0));
-    litryn_publishing_report graph = {0};
-    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
-                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
-          graph.result);
-    litryn_document_request request = document_request(&f);
-    request.document.publishing = graph.result;
-    request.document.story = 0;
-    litryn_document_semantics *semantics = NULL;
-    CHECK(litryn_document_semantics_collect(litryn_allocator_system(), &request, &semantics) ==
-              LITRYN_OK &&
-          semantics);
-    const litryn_publishing_pictures *pictures = litryn_document_semantics_pictures(semantics);
-    CHECK(pictures && pictures->count == 1 && pictures->items[0].in_text &&
-          pictures->items[0].length ==
-              strlen("\\rectangle(fill: black, height: 3mm, width: 4mm)") &&
-          !memcmp(pictures->items[0].spelling, "\\rectangle(fill: black, height: 3mm, width: 4mm)",
-                  pictures->items[0].length));
-    const char *call = strstr(source, "\\mark{}");
-    CHECK(pictures->items[0].call.start == (size_t)(call - source));
-    litryn_document_report report;
-    CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK);
-    CHECK(problem_says(&report, (size_t)(call - source), "drew something other"));
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report drawn = {0};
-    CHECK(litryn_publishing_build_values(litryn_allocator_system(), f.source, source_id, f.authored,
-                                         NULL, NULL, NULL, pictures, &drawn) == LITRYN_OK &&
-          drawn.result);
-    request.document.publishing = drawn.result;
-    request.document.pictures = pictures;
-    CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK &&
-          report.result);
-    litryn_document_destroy(report.result);
-    litryn_document_report_release(&report);
-    litryn_publishing_report_destroy(&drawn);
-    litryn_document_semantics_release(semantics);
-    litryn_publishing_report_destroy(&graph);
-    destroy(&f);
-    puts("PASS a visual Lua sets in text is drawn by the graph read again, refused by one before");
-    return true;
-}
-
 int main(int argc, char **argv)
 {
     if (argc == 2 && strcmp(argv[1], "--error-retry") == 0)
@@ -6075,22 +3944,16 @@ int main(int argc, char **argv)
     }
     if (argc != 1)
         return 2;
-    if (!declared_commands() || !generated_vocabulary() || !generated_tables() || !wide_tables() ||
-        !generated_semantics() || !evaluated_references_outlive_graph() ||
-        !long_numbering_formats() || !publishing_page_numbers() || !publishing_paragraph_styles() ||
+    if (!declared_commands() || !generated_vocabulary() || !generated_tables() ||
+        !generated_semantics() || !publishing_page_numbers() || !publishing_paragraph_styles() ||
         !publishing_named_styles() || !publishing_stories() || !native_headings() ||
-        !literal_groups() || !literal_commands() || !heading_styles() || !paragraph_composers() ||
-        !lua_block_scopes() || !table_inheritance() || !cell_paragraph_options() ||
-        !nested_composition_order() || !source_preamble() || !whole_source() ||
-        !demand_and_isolation() || !problem_stand_ins() || !refusals() ||
-        !presentation_provenance() || !limits() || !source_updates() || !work_axes() ||
-        !construction_axes() || !failures() || !located_refusals() || !table_refusals() ||
-        !short_formats() || !for_styles() || !own_styles() || !many_for_styles() || !text_lines() ||
+        !literal_groups() || !literal_commands() || !heading_styles() || !source_preamble() ||
+        !braced_content_fields_refused() || !whole_source() || !demand_and_isolation() ||
+        !refusals() || !presentation_provenance() || !limits() || !source_updates() ||
+        !work_axes() || !construction_axes() || !failures() || !located_refusals() ||
+        !table_refusals() || !short_formats() || !for_styles() || !own_styles() || !text_lines() ||
         !text_strokes() || !space_kinds() || !call_kinds() || !needs_trust() || !quote_blocks() ||
-        !endnote_collection() || !label_styles() || !indent_after_paragraphs() ||
-        !unknown_label_style_at_its_name() || !caption_separators() || !nobreak_note_marks() ||
-        !indent_cascade() || !paragraph_boxes() || !input_kinds() || !shared_contexts() ||
-        !generated_pictures())
+        !endnote_collection() || !indent_cascade() || !paragraph_boxes() || !input_kinds())
         return 1;
     puts("PASS explicit source document evaluation");
     return 0;

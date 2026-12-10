@@ -2,27 +2,19 @@
 -- apart: a plate is \figure(kind: plate), labelled "Plate {n}" unless its style says otherwise,
 -- and \contents(\figure(kind: plate)) lists the plates with their pages. reset-at: says where a
 -- counter restarts by itself: here figures restart at each chapter, plates and sections count
--- on across chapters. A figure's own style: comes before the for: styles, so the quay's chart,
--- style: chart-label, reads "Chart 2.1". The list's first step opens with a heading: block
--- content stands in an item as anywhere, and the heading is in the outline and the bookmarks.
--- label-style: styles a label alone, never the text after it: "Chapter 1", "Figure 1.1" and
--- "Plate I" (for: \figure is every kind's) are in the label style, bold and dark red. {tab} in
--- the chapters' format sets each title at the heading's next tab stop, and {{ and }} would write
--- a brace. The captions' label-separator: puts a colon between label and text ("Figure 1.1:
--- Depths at the weir."); the contents lists show the label alone.
-\document(font-size: 11pt, leading: 15pt, space-after: 6pt)
+-- on across chapters.
+\style(body, font-size: 11pt, leading: 15pt, space-after: 6pt)
+\document(style: body)
 
-\style(label, font-weight: 700, color: (r: 140, g: 30, b: 30))
-\style(for: \heading(level: 1), numbering: "Chapter {n}{tab}", label-style: label, break-before: page)
+\style(for: \heading(level: 1), numbering: "Chapter {n}", break-before: page)
 \style(for: \heading(level: 2), numbering: arabic, reset-at: none)
-\style(for: \figure, numbering: "Figure {1}.{n}", reset-at: \heading(level: 1), label-style: label)
+\style(for: \figure, numbering: "Figure {1}.{n}", reset-at: \heading(level: 1))
 \style(for: \figure(kind: plate), numbering: "Plate {n:I}", reset-at: none)
-\style(chart-label, numbering: "Chart {1}.{n}")
-\style(for: \caption, font-size: 9pt, italic: true, label-separator: ": ")
+\style(for: \caption, font-size: 9pt, italic: true)
 
-\artwork(chart){\rectangle(width: 2in, height: 0.75in,
+\artwork(chart){\rectangle(x: 0in, y: 0in, width: 2in, height: 0.75in,
   fill: (r: 40, g: 70, b: 120))}
-\artwork(shore){\ellipse(width: 2in, height: 0.75in,
+\artwork(shore){\ellipse(x: 0in, y: 0in, width: 2in, height: 0.75in,
   fill: (r: 200, g: 150, b: 90))}
 
 \paginate(text){
@@ -30,7 +22,7 @@
 
 \contents(\figure, page-numbers: true)
 
-\heading{The river}
+\heading(level: 1){The river}
 
 \heading(level: 2){Soundings}
 
@@ -41,17 +33,16 @@
 The steps below number this list with its own numbering:
 
 \list(kind: numbered){
-\item{\heading(level: 3){The gauge}
-Read the gauge.}
+\item{Read the gauge.}
 \item{Write the depth down.}
 \item{Compare it with last week's.}
 }
 
-\heading{The estuary}
+\heading(level: 1){The estuary}
 
 \heading(level: 2){Tides}
 
-\figure(style: chart-label){\group(width: 2in, height: 0.75in){\chart}\caption{High water at the quay.}}
+\figure{\group(width: 2in, height: 0.75in){\chart}\caption{High water at the quay.}}
 
 \figure(kind: plate){\group(width: 2in, height: 0.75in){\shore}\caption{The sands at low water.}}
 }

@@ -17,7 +17,8 @@
   hairline: (paint: ink, width: 0.75pt))
 \let(leaf: (top-left: 12mm, bottom-right: 12mm), ruled: (top: hairline, bottom: hairline))
 
-\document(font-size: 11pt)
+\style(basic, font-size: 11pt)
+\document(style: basic)
 
 \page(plate, size: a6){
   \rectangle(x: 12mm, y: 12mm, width: 36mm, height: 24mm, corner: 4mm, fill: sand,
@@ -25,11 +26,11 @@
   \rectangle(x: 58mm, y: 12mm, width: 36mm, height: 24mm,
     corner: (top-left: 12mm, bottom-right: 12mm), fill: rust)
   \group(x: 12mm, y: 44mm, clip: card){
-    \rectangle(width: 36mm, height: 12mm, fill: ink)
+    \rectangle(x: 0mm, y: 0mm, width: 36mm, height: 12mm, fill: ink)
     \rectangle(x: 0mm, y: 12mm, width: 36mm, height: 12mm, fill: sand)
   }
   \rectangle(x: 58mm, y: 44mm, width: 36mm, height: 24mm, corner: 30mm,
-    stroke: (paint: ink, width: 2pt, position: inside))
+    stroke: (paint: ink, width: 2pt, align: inside))
   \frame(note, x: 12mm, y: 78mm, width: 81mm, height: 52mm, inset: 4mm, fill: paper-tone,
     stroke: (paint: rust, width: 1pt), corner: 3mm){A boxed note. The frame's fill and
 stroke paint behind its text, with rounded corners; the inset keeps the words off the edge.
@@ -44,8 +45,8 @@ a frame's stroke by edge. Select it, choose Edge Left, then Edge stroke rust.}
   \rectangle(x: 12mm, y: 52mm, width: 36mm, height: 24mm, fill: paper-tone,
     stroke: (bottom: (paint: rust, width: 1.5pt, dash: [3pt, 2pt])))
   \rectangle(x: 58mm, y: 52mm, width: 36mm, height: 24mm, fill: sand,
-    stroke: (top: (paint: rust, width: 2pt, position: inside), right: (paint: rust, width: 2pt,
-    position: inside), bottom: (paint: rust, width: 2pt, position: inside)))
+    stroke: (top: (paint: rust, width: 2pt, align: inside), right: (paint: rust, width: 2pt,
+    align: inside), bottom: (paint: rust, width: 2pt, align: inside)))
   \rectangle(x: 12mm, y: 86mm, width: 36mm, height: 24mm, fill: sand, corner: leaf)
   \rectangle(x: 58mm, y: 86mm, width: 36mm, height: 24mm, fill: paper-tone, stroke: ruled)
 }

@@ -13,7 +13,7 @@ static int deferred_index(litryn_allocator a, const litryn_native_edit_descripto
     CHECK(litryn_native_edit_create(a, d, deferred, &lazy) == LITRYN_OK);
     litryn_native_edit_hit h;
     CHECK(litryn_native_edit_move(lazy, id, 0, LITRYN_NATIVE_EDIT_RIGHT, 0, &h) != LITRYN_OK &&
-          litryn_native_edit_frame_point(lazy, id, 0, SIZE_MAX, 0, 0, 0, &h) != LITRYN_OK);
+          litryn_native_edit_point(lazy, id, 0, 0, 0, 0, &h) != LITRYN_OK);
     for (size_t fail = 1;; ++fail)
     {
         test_allocator_state fm = {0};

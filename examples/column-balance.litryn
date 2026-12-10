@@ -3,12 +3,13 @@
 -- does the same when that frame holds the end of its text. Balancing keeps the lines as they were
 -- broken and only moves where each column ends, keeping orphans, widows and keep-with-next.
 -- column-rule: draws a line down each gutter: a paint, a \let line or a line record.
-\document(font-size: 10pt, leading: 13pt, space-after: 4pt, orphans: 2,
-  widows: 2, size: a5, margin: 18mm)
+\style(basic, font-family: "Tinos", font-size: 10pt, leading: 13pt, space-after: 4pt, orphans: 2,
+  widows: 2)
+\document(style: basic, size: a5, margin: 18mm)
 \let(hairline: (paint: (r: 150, g: 150, b: 150), width: 0.5pt))
 
 \paginate(notes, columns: 2, gutter: 6mm, column-balance: true, column-rule: hairline){
-\heading{Notes from the harbour}
+\heading(level: 1){Notes from the harbour}
 
 The harbour wakes before the town does. By five the first trawlers are nosing out past the
 breakwater, their lights still on, and the gulls that slept on the warehouse roofs lift off in
