@@ -821,8 +821,13 @@ holds all. The Language lists offer every language of the release by name and ta
 tags](TEXT_COMPOSITION.md#language-tags)), marked `hyphenation` or `no hyphenation`,
 `lines break between words` and `held offline`. A new release installs as a new worker that fetches
 all its files first and takes over when no page of the old one is open. A page starting from a held
-release first asks the host for a newer one (`registration.update()`; offline or unreachable, the
-held release starts). When there is one and the page is the only one open, it says *Updating
+release first asks the host for a newer one: it fetches the host's `manifest.json` past its worker
+and compares it with the held release's, which names every file of the release and, by its SHA-256,
+the worker's own code (`serviceWorkerSha256`), so a release that changes only the worker changes the
+manifest too. Only when the two differ does it ask the registration (`registration.update()`), whose
+check a browser holds back a second or more; offline or unreachable, the held release starts. A
+page the worker does not control (a reload that bypassed it) asks the registration at once. When
+there is a newer release and the page is the only one open, it says *Updating
 Litryn…* while the new worker fetches its files, and starts again from the new release, never from
 the held one: one reload after a deploy is enough, whether or not the host kept the old release.
 With other pages open (a window another opened counts; frames do not) it starts the held release,
@@ -1019,8 +1024,9 @@ it concerns (under a field or panel; a command's by the caret, the selected obje
 caret, else the message line), or a **document problem** (Problems and its count). The status bar
 never changes height; a message stays until the person acts or another replaces it
 (`apps/editor/src/ui/shell/notice.ts`); an alert is linked to its controls; unchanged messages are
-not rewritten. An unanswered request is a lost connection (`editor.connection-lost`); only faults
-reach the console.
+not rewritten. An unanswered request is a lost connection (`editor.connection-lost`), and one the
+host refuses because its document or revision has changed since (409) was overtaken
+(`editor.changed-meanwhile`); only faults reach the console.
 
 Texts live in the messages section of the one catalogue, `apps/editor/messages/*.txt`;
 `tools/catalogue.py` writes `apps/editor/src/messages/catalogue.ts`, read by `say(key, values)`
@@ -1098,7 +1104,9 @@ on the browser-engine route not at all until `browser/start.mjs` keeps the page)
 one frame (`apps/editor/src/core/shell_reveal.ts`, the `litryn-revealed` mark) with the first
 publication shown, or with the session or its pages saying why they could not be. A start that fails
 before then says why in the mark's place, with **Reload**. On the browser-engine route the app loads
-while the engine starts. A part a first view does not show loads when first opened (the Examples and
+while the engine starts; an engine that cannot start (a damaged release) is the app's to say once its
+code has loaded, as its session's refusal in the shown shell, and the mark says only what keeps the
+app's code from loading. A part a first view does not show loads when first opened (the Examples and
 New lists, the gallery, Edit Style, Dependencies, Properties' sections for an unseen scope, Layers
 and the Outline's tree until their tabs show (Layers too at the Object menu's first verb, its part
 inert until then), the objects in text, read and listed once Layers first shows or one is first
