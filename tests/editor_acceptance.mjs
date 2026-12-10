@@ -1,12 +1,10 @@
 // Production app acceptance. OS lanes run serially and are never silently skipped.
+import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { requireDesktopIme } from './ime_platform_driver.mjs';
-import { journeyArgv, journeyRuns, loadJourneys } from './journeys.mjs';
 const worker =
     process.argv.find((a) => a.startsWith('--worker='))?.slice(9) ||
     'build-native-edit/litryn_editor_worker';
-// The CLI the journeys that compile take; by default the one built beside the worker.
-const cli = process.argv.find((a) => a.startsWith('--cli='))?.slice(6);
 const osIme = process.argv.includes('--os-ime');
 const suite = process.argv.find((a) => a.startsWith('--suite='))?.slice(8) ?? 'full';
 const selectedBrowser = process.argv.find((a) => a.startsWith('--browser='))?.slice(10) ?? 'both';
@@ -41,18 +39,14 @@ function finish(result) {
 await run('npm', ['--prefix', 'apps/editor', 'run', 'check']);
 await run('npm', ['--prefix', 'apps/editor', 'run', 'format:check']);
 await run('python3', ['tools/editor_protocol.py', '--check']);
-await run('python3', ['tools/catalogue.py', '--check']);
 for (const name of [
     'editor_browser_diagnostics_test',
-    'editor_test_hooks',
-    'editor_architecture',
-    'editor_units',
+    'editor_problem_names',
     'native_hex',
     'native_packet',
     'native_paint_reuse',
     'ime_platform_guard',
     'editor_assets',
-    'editor_served_form',
     'editor_wire',
     'editor_assembly',
     'editor_recovery_store',
@@ -62,6 +56,7 @@ for (const name of [
     'editor_vocabulary_source',
     'editor_adoption',
     'editor_transport',
+    'editor_settings',
     'editor_publishing',
     'editor_source_queue',
     'editor_render_schedule',
@@ -86,21 +81,67 @@ for (const name of [
 ]) {
     await run(process.execPath, [`tests/${name}.mjs`, worker]);
 }
-// Smoke runs the smoke lane's journeys; full adds the acceptance lane's (tests/journeys.json), each
-// on the native route in each browser it lists, and the host tests listed with no browser once.
-const browsers = selectedBrowser === 'both' ? ['google-chrome', 'firefox'] : [selectedBrowser];
-const lanes = suite === 'full' ? ['smoke', 'acceptance'] : ['smoke'];
-for (const journey of suite === 'unit' ? [] : journeyRuns({ lanes, route: 'native' }))
-    if (!journey.browser || browsers.includes(journey.browser))
+if (suite !== 'full') {
+    if (suite === 'smoke')
+        for (const browser of selectedBrowser === 'both'
+            ? ['google-chrome', 'firefox']
+            : [selectedBrowser]) {
+            for (const name of ['source', 'authoring', 'pages', 'vocabulary'])
+                await run(process.execPath, [`tests/editor_${name}_browser.mjs`, worker, browser]);
+        }
+    finish({ osIme: 'UNRUN', releaseMatrix: 'UNRUN' });
+}
+// The Firefox driver's own navigation and dropped-command diagnostics.
+await run(process.execPath, ['tests/editor_navigation_browser.mjs', 'firefox']);
+for (const browser of ['google-chrome', 'firefox'])
+    await run(process.execPath, ['tests/editor_settings_readiness_browser.mjs', worker, browser]);
+for (const browser of ['google-chrome', 'firefox'])
+    for (const name of [
+        'paragraph_controls',
+        'publishing',
+        'authoring',
+        'pages',
+        'workspace',
+        'interaction',
+        'source',
+        'format',
+        'repair',
+        'recovery',
+        'network',
+        'files',
+        'queue',
+        'continuation',
+        'refresh',
+        'viewport',
+        'repeat',
+        'search',
+        'shell',
+        'history',
+        'clipboard',
+        'typography',
+        'scoring',
+        'typography_queue',
+        'typography_recovery',
+        'profiles',
+        'prose',
+        'prose_capacity',
+        'publication_reuse',
+        'readiness',
+        'transfer_drain',
+    ])
+        await run(process.execPath, [`tests/editor_${name}_browser.mjs`, worker, browser]);
+await run(process.execPath, ['tests/editor_paint_differences.mjs', worker]);
+await run(process.execPath, ['tests/editor_save_controls.mjs', worker]);
+for (const browser of ['google-chrome', 'firefox'])
+    for (const policy of [[], ['--fit-aware']])
         await run(process.execPath, [
-            `tests/${journey.name}.mjs`,
-            ...journeyArgv(journey, { worker, cli }),
+            'tests/editor_hyphenation_browser.mjs',
+            worker,
+            browser,
+            process.env.LITRYN_EDITOR_ASSETS || 'build-editor-app',
+            process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
+            ...policy,
         ]);
-if (suite !== 'full') finish({ osIme: 'UNRUN', releaseMatrix: 'UNRUN' });
-// Journeys no lane runs, each with the list's reason.
-for (const { name, lane, reason } of loadJourneys())
-    if (['measurement', 'manual'].includes(lane) && !(osIme && name === 'editor_ime_browser'))
-        console.log(`UNRUN: ${name} (${lane}): ${reason}`);
 if (osIme)
     for (const browser of ['chrome', 'firefox'])
         await run(process.execPath, [

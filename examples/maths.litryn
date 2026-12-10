@@ -11,8 +11,9 @@
 -- the PDF each maths is a Formula whose alternative text is its TeX, and copying it copies that
 -- TeX. math-font names the face maths is set in, a family with an OpenType MATH table: here the
 -- release's own.
+\style(plain, font-family: "Tinos", font-size: 12pt, math-font: "STIX Two Math")
 \style(for: \equation, numbering: arabic)
-\document(math-font: "STIX Two Math")
+\document(style: plain)
 
 \paginate(notes, size: a5, margin: 18mm){
 \contents(depth: 1)

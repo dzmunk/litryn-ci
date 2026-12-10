@@ -2,13 +2,10 @@
 #define LITRYN_TEST_PDF_SAMPLES_H
 /* An image XObject as PDF output writes it, read back independently of the writer: its stream
  * found by its /Length object, inflated by core's inflater (pdf.h, held to zlib by its own
- * differential test) when it is /FlateDecode (an expanded PDF's, pdf_streams.h, is not), and its
- * PNG predictors (/Predictor 15), when it has them, undone by PNG's rules, then shown as straight
- * 8-bit RGBA by PDF's rules for its space: DeviceGray, DeviceRGB, one or three components of an ICC
- * or calibrated space, or /Indexed over RGB; 16 bits rounded to 8 as v * 255 / 65535, lower depths
- * scaled. Its /SMask, when it names one, gives the alpha; as each fills the unit square (PDF
- * 32000-1 11.6.5.3), an image of other dimensions than its mask is shown on the mask's grid, each
- * pixel the image's sample whose square holds the pixel's centre. */
+ * differential test) and its PNG predictors (/Predictor 15) undone by PNG's rules, then shown as
+ * straight 8-bit RGBA by PDF's rules for its space: DeviceGray, DeviceRGB, one or three
+ * components of an ICC or calibrated space, or /Indexed over RGB; 16 bits rounded to 8 as
+ * v * 255 / 65535, lower depths scaled. Its /SMask, when it names one, gives the alpha. */
 #include "pdf.h"
 #include <stdbool.h>
 #include <stdint.h>
@@ -46,23 +43,6 @@ static unsigned long pdf_samples_number(const unsigned char *at, const unsigned 
     return k ? strtoul((const char *)k + strlen(key), NULL, 10) : otherwise;
 }
 
-/* The components of a pixel: its /DecodeParms' /Colors, else its colour space's (an
- * /ICCBased profile's /N). */
-static unsigned long pdf_samples_colours(const unsigned char *pdf, size_t length,
-                                         const unsigned char *dictionary, const unsigned char *open)
-{
-    const unsigned char *icc = pdf_samples_find(dictionary, open, "/ColorSpace [/ICCBased ");
-    const unsigned char *profile =
-        icc ? pdf_samples_object(pdf, length, strtoul((const char *)icc + 23, NULL, 10)) : NULL;
-    return pdf_samples_find(dictionary, open, "/Colors ")
-               ? pdf_samples_number(dictionary, open, "/Colors ", 1)
-           : profile ? pdf_samples_number(profile, profile + 40, "/N ", 0)
-           : pdf_samples_find(dictionary, open, "/ColorSpace /DeviceRGB") ||
-                   pdf_samples_find(dictionary, open, "/ColorSpace [/CalRGB")
-               ? 3
-               : 1;
-}
-
 /* The stream of the dictionary at `dictionary`, inflated and unpredicted into *rows (malloc'd,
  * height rows of *row_bytes each); its dictionary ends at *dictionary_end. */
 static bool pdf_samples_rows(const unsigned char *pdf, size_t length,
@@ -83,9 +63,8 @@ static bool pdf_samples_rows(const unsigned char *pdf, size_t length,
     }
     const unsigned char *body =
         key ? pdf_samples_object(pdf, length, strtoul((const char *)key + 8, NULL, 10)) : NULL;
-    const bool predictor = pdf_samples_find(dictionary, open, "/Predictor 15 ") != NULL;
-    const bool flate = pdf_samples_find(dictionary, open, "/Filter /FlateDecode") != NULL;
-    if (!body || (predictor && !flate))
+    if (!body || !pdf_samples_find(dictionary, open, "/Filter /FlateDecode") ||
+        !pdf_samples_find(dictionary, open, "/Predictor 15 "))
     {
         return false;
     }
@@ -97,27 +76,20 @@ static bool pdf_samples_rows(const unsigned char *pdf, size_t length,
     }
     const unsigned long width = pdf_samples_number(dictionary, open, "/Width ", 0);
     const unsigned long height = pdf_samples_number(dictionary, open, "/Height ", 0);
-    const unsigned long colours = pdf_samples_colours(pdf, length, dictionary, open);
+    const unsigned long colours = pdf_samples_number(dictionary, open, "/Colors ", 1);
     const unsigned long depth = pdf_samples_number(dictionary, open, "/BitsPerComponent ", 8);
-    if ((predictor && pdf_samples_number(dictionary, open, "/Columns ", 0) != width) || !width ||
-        !height)
+    if (pdf_samples_number(dictionary, open, "/Columns ", 0) != width || !width || !height)
     {
         return false;
     }
     const size_t bits = (size_t)width * colours * depth;
     *row_bytes = (bits + 7) / 8;
     const size_t bpp = colours * depth >= 8 ? colours * depth / 8 : 1;
-    const size_t filtered = (*row_bytes + predictor) * height;
+    const size_t filtered = (*row_bytes + 1) * height;
     unsigned char *raw = malloc(filtered + 1);
     size_t written = 0;
-    if (raw && !flate && stream_length <= filtered)
-    {
-        memcpy(raw, stream, stream_length); /* Expanded (pdf_streams.h): its samples as they are. */
-        written = stream_length;
-    }
     if (!raw ||
-        (flate &&
-         litryn_pdf_inflate(stream, stream_length, raw, filtered + 1, &written) != LITRYN_OK) ||
+        litryn_pdf_inflate(stream, stream_length, raw, filtered + 1, &written) != LITRYN_OK ||
         written != filtered)
     {
         free(raw);
@@ -131,9 +103,8 @@ static bool pdf_samples_rows(const unsigned char *pdf, size_t length,
     }
     for (size_t y = 0; y < height; ++y)
     {
-        /* Unpredicted rows are the samples as they are (type 0). */
-        const unsigned char type = predictor ? raw[y * (*row_bytes + 1)] : 0;
-        const unsigned char *in = raw + y * (*row_bytes + predictor) + predictor;
+        const unsigned char type = raw[y * (*row_bytes + 1)];
+        const unsigned char *in = raw + y * (*row_bytes + 1) + 1;
         unsigned char *row = out + y * *row_bytes;
         const unsigned char *above = y ? row - *row_bytes : NULL;
         if (type > 4)
@@ -191,10 +162,10 @@ static bool pdf_samples_rgba(const unsigned char *pdf, size_t length,
     {
         return false;
     }
-    unsigned long width = pdf_samples_number(dictionary, open, "/Width ", 0);
-    unsigned long height = pdf_samples_number(dictionary, open, "/Height ", 0);
+    const unsigned long width = pdf_samples_number(dictionary, open, "/Width ", 0);
+    const unsigned long height = pdf_samples_number(dictionary, open, "/Height ", 0);
     const unsigned depth = (unsigned)pdf_samples_number(dictionary, open, "/BitsPerComponent ", 8);
-    const unsigned colours = (unsigned)pdf_samples_colours(pdf, length, dictionary, open);
+    const unsigned colours = (unsigned)pdf_samples_number(dictionary, open, "/Colors ", 1);
     const unsigned char *indexed = pdf_samples_find(dictionary, open, "[/Indexed ");
     const unsigned char *palette = indexed ? pdf_samples_find(indexed, open, " <") : NULL;
     unsigned char *out = malloc((size_t)width * height * 4);
@@ -240,30 +211,12 @@ static bool pdf_samples_rgba(const unsigned char *pdf, size_t length,
         unsigned char *alpha = NULL;
         uint32_t w = 0, h = 0;
         ok = body && pdf_samples_find(body, body + 160, "/ColorSpace /DeviceGray") &&
-             pdf_samples_rgba(pdf, length, body, &alpha, &w, &h);
-        unsigned char *shown = ok && (w != width || h != height) ? malloc((size_t)w * h * 4) : out;
-        ok = ok && shown;
-        for (size_t y = 0; ok && shown != out && y < h; ++y)
-        {
-            for (size_t x = 0; x < w; ++x)
-            {
-                const size_t from =
-                    ((2 * y + 1) * height / (2 * h)) * width + (2 * x + 1) * width / (2 * w);
-                memcpy(shown + (y * w + x) * 4, out + from * 4, 4);
-            }
-        }
-        if (shown != out)
-        {
-            free(out);
-            out = shown;
-        }
-        for (size_t i = 0; ok && i < (size_t)w * h; ++i)
+             pdf_samples_rgba(pdf, length, body, &alpha, &w, &h) && w == width && h == height;
+        for (size_t i = 0; ok && i < (size_t)width * height; ++i)
         {
             out[i * 4 + 3] = alpha[i * 4];
         }
         free(alpha);
-        width = w;
-        height = h;
     }
     if (!ok)
     {

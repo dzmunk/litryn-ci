@@ -1,22 +1,23 @@
 -- Named text and paragraph defaults, with source-owned scope boundaries.
-\document(align: justify)
+\style(basic,align:justify)
+\document(style:basic)
 
-\style(body, font-size: 12pt,
- leading: 16pt, space-before: 0pt, space-after: 6pt, composer: paragraph)
-\style(caption, for: \caption, base: body, font-size: 18pt, italic: true,
- leading: 26pt, space-before: 3pt, space-after: 7pt, composer: line)
+\style(body, font-size:12pt,
+ leading:16pt,space-before:0pt,space-after:6pt,composer:paragraph)
+\style(caption, for: \caption, base:body,font-size:18pt,italic:true,
+ leading:26pt,space-before:3pt,space-after:7pt,composer:line)
 
-\page(page, width: 8in, height: 10in){
-  \frame(text, x: 1in, y: 1in, width: 6in, height: 2in, columns: 2)
-  \frame(lower, x: 1in, y: 4in, width: 6in, height: 2in)
+\page(page,width:8in,height:10in){
+  \frame(text,x:1in,y:1in,width:6in,height:2in,columns:2)
+  \frame(lower,x:1in,y:4in,width:6in,height:2in)
 }
-\page(second, width: 8in, height: 10in){
-  \frame(last, x: 1in, y: 1in, width: 6in, height: 8in)
+\page(second,width:8in,height:10in){
+  \frame(last,x:1in,y:1in,width:6in,height:8in)
 }
 
-\story(story, through: [text, lower, last], text-style: body){Body paragraph.
+\story(story,through:[text,lower,last]){\block(body){Body paragraph.
 
 \block(caption){Styled paragraph.}
 
-Body again.}
+Body again.}}
 

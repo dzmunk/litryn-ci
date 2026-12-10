@@ -15,11 +15,7 @@
 -- around everything its artwork shows there.
 -- A wrap inside an artwork wraps wherever the artwork is placed, by a use or as a decoration (the
 -- compass's needle on the tide notes' first page), and a decoration's own wrap goes around what
--- its artwork shows on every page it decorates (the tide tab on the later pages). The needle's
--- side is the compass's choice input, wrap-side: side with side: \choice([left, right]): left
--- unless a use or a decoration written as a call gives right, \compass(side: right). The
--- needle's group turns by the compass's angle input, rotation: heading with heading: 0deg: the
--- tide notes give heading: 30deg, and the needle's wrap goes around its turned box.
+-- its artwork shows on every page it decorates (the tide tab on the later pages).
 -- wrap: outline follows the object's own outline instead of its box (the breakwater, a triangle
 -- at the second column's left edge): each line keeps beside the outline across its own height,
 -- so the lines lengthen as the outline narrows toward its tip. On a PNG with transparency it
@@ -33,27 +29,46 @@
 -- gauge's figure on the quay page, at its column's top, moves only the lines above the gauge
 -- house); a move that would take lines into a wrap, or lines set beside one, is refused at it.
 \let(sand: (r: 238, g: 228, b: 205), rust: (r: 180, g: 80, b: 40), weed: (r: 40, g: 120, b: 70))
-\document(font-size: 10pt, leading: 13pt, space-after: 5pt)
+\style(basic, font-family: "Tinos", font-size: 10pt, leading: 13pt, space-after: 5pt)
+\document(style: basic)
 \artwork(bollard){
-  \ellipse(width: 8mm, height: 4mm, fill: rust)
+  \ellipse(x: 0mm, y: 0mm, width: 8mm, height: 4mm, fill: rust)
   \rectangle(x: 2mm, y: 2mm, width: 4mm, height: 10mm, fill: rust)
 }
-\artwork(compass, inputs: (side: \choice([left, right]), heading: 0deg)){
+\artwork(compass){
   \ellipse(x: 92mm, y: 22mm, width: 20mm, height: 20mm, stroke: rust)
-  \group(rotation: heading, origin: (x: 102mm, y: 32mm)){
-    \rectangle(x: 101mm, y: 18mm, width: 2mm, height: 28mm, fill: rust, wrap: bounds,
-               wrap-gap: 2mm, wrap-side: side)
-  }
+  \rectangle(x: 101mm, y: 18mm, width: 2mm, height: 28mm, fill: rust, wrap: bounds,
+             wrap-gap: 2mm)
 }
 \artwork(gauge){
-  \rectangle(width: 40mm, height: 14mm, fill: sand)
+  \rectangle(x: 0mm, y: 0mm, width: 40mm, height: 14mm, fill: sand)
   \rectangle(x: 18mm, y: 1mm, width: 4mm, height: 12mm, fill: rust)
 }
 \artwork(tide){
   \rectangle(x: 112mm, y: 26mm, width: 18mm, height: 40mm, fill: sand)
 }
 \page(harbour, size: a5){
-  \frame(text, x: 18mm, y: 18mm, width: 112mm, height: 174mm, columns: 2, gutter: 6mm){
+  \frame(text, x: 18mm, y: 18mm, width: 112mm, height: 174mm, columns: 2, gutter: 6mm)
+  \rectangle(x: 60mm, y: 40mm, width: 35mm, height: 30mm, fill: sand, wrap: bounds,
+             wrap-gap: 3mm)
+  \ellipse(x: 18mm, y: 110mm, width: 25mm, height: 25mm, fill: weed, wrap: bounds,
+           wrap-side: right, wrap-gap: 2mm)
+  \group{\rectangle(x: 18mm, y: 150mm, width: 50mm, height: 10mm, fill: rust, wrap: jump)}
+  \ellipse(x: 44mm, y: 23mm, width: 9mm, height: 12mm, fill: sand, wrap: bounds,
+           wrap-side: both, wrap-gap: 1.5mm)
+  \group(x: 98mm, y: 80mm, width: 32mm, height: 18mm, clip: bounds){
+    \image("resources/harbour.jpg", x: -30mm, y: -8mm, width: 62mm, wrap: bounds, wrap-gap: 2mm,
+      sha256: "b50ba3afbf995626f1e2ed2a0cf78d6933eb50adaab944cec8779da0954d3111")
+  }
+  \group(wrap: bounds, wrap-gap: 2mm){
+    \ellipse(x: 113mm, y: 118mm, width: 14mm, height: 10mm, fill: sand)
+    \rectangle(x: 116mm, y: 126mm, width: 8mm, height: 22mm, fill: rust)
+  }
+  \bollard(x: 20mm, y: 172mm, wrap: bounds, wrap-side: right, wrap-gap: 1.5mm)
+  \path(x: 77mm, y: 103mm, fill: weed, wrap: outline, wrap-gap: 1.5mm){\to(x: 0mm, y: 16mm)
+    \to(x: 18mm, y: 16mm) \close}
+}
+\story(harbour-text, through: [text]){
 The harbour is sheltered by two breakwaters, the north one running out from the lighthouse
 and the south one from the old customs house. Between their heads the fairway is buoyed on
 both sides, red cans to port and green cones to starboard going in, and the pilots keep to it
@@ -76,27 +91,8 @@ The photograph of the quay is cropped by its group: the text keeps clear of the 
 not of the whole picture. The lighthouse is a group with one wrap around its lamp and tower; the
 bollard, a use of an artwork, has a wrap of its own.
 }
-  \rectangle(x: 60mm, y: 40mm, width: 35mm, height: 30mm, fill: sand, wrap: bounds,
-             wrap-gap: 3mm)
-  \ellipse(x: 18mm, y: 110mm, width: 25mm, height: 25mm, fill: weed, wrap: bounds,
-           wrap-side: right, wrap-gap: 2mm)
-  \group{\rectangle(x: 18mm, y: 150mm, width: 50mm, height: 10mm, fill: rust, wrap: jump)}
-  \ellipse(x: 44mm, y: 23mm, width: 9mm, height: 12mm, fill: sand, wrap: bounds,
-           wrap-side: both, wrap-gap: 1.5mm)
-  \group(x: 98mm, y: 80mm, width: 32mm, height: 18mm, clip: bounds){
-    \image("resources/harbour.jpg", x: -30mm, y: -8mm, width: 62mm, wrap: bounds, wrap-gap: 2mm,
-      sha256: "b50ba3afbf995626f1e2ed2a0cf78d6933eb50adaab944cec8779da0954d3111")
-  }
-  \group(wrap: bounds, wrap-gap: 2mm){
-    \ellipse(x: 113mm, y: 118mm, width: 14mm, height: 10mm, fill: sand)
-    \rectangle(x: 116mm, y: 126mm, width: 8mm, height: 22mm, fill: rust)
-  }
-  \bollard(x: 20mm, y: 172mm, wrap: bounds, wrap-side: right, wrap-gap: 1.5mm)
-  \path(x: 77mm, y: 103mm, fill: weed, wrap: outline, wrap-gap: 1.5mm){\to(x: 0mm, y: 16mm)
-    \to(x: 18mm, y: 16mm) \close}
-}
 \paginate(tide-notes, size: a5, margin: 18mm,
-          decorations: (first: [\compass(heading: 30deg)], rest: [\tide(wrap: bounds, wrap-gap: 3mm)])){
+          decorations: (first: [compass], rest: [\tide(wrap: bounds, wrap-gap: 3mm)])){
 The tide notes run on from the harbour page. On this first page the compass stands at the top
 right: only its needle has a wrap, written inside the artwork, so the lines beside the needle
 keep to its left while the ring is drawn over the margin and wraps nothing. A wrap inside an
@@ -146,7 +142,10 @@ shed is full of hulls turned over on trestles, their seams being caulked and the
 tarred against the coming season.
 }
 \page(quay, size: a5){
-  \frame(quay-text, x: 18mm, y: 18mm, width: 112mm, height: 174mm){
+  \frame(quay-text, x: 18mm, y: 18mm, width: 112mm, height: 174mm)
+  \rectangle(x: 88mm, y: 118mm, width: 42mm, height: 32mm, fill: sand, wrap: bounds, wrap-gap: 3mm)
+}
+\story(quay-notes, through: [quay-text]){
 The quay runs from the lifeboat house to the fort, its granite facing laid in courses that step
 back a little at every tide mark. The gauge stands at its far end, where the water is deepest at
 low tide, and the figure of it is anchored at the top of this column: it is written after this
@@ -171,10 +170,12 @@ The quay's steps and rings are numbered from the lifeboat house, so that a boat 
 to lie by number, and the harbour master keeps a book of which boats use which rings through the
 season.
 }
-  \rectangle(x: 88mm, y: 118mm, width: 42mm, height: 32mm, fill: sand, wrap: bounds, wrap-gap: 3mm)
-}
 \page(beacon, size: a5){
-  \frame(beacon-text, x: 18mm, y: 18mm, width: 112mm, height: 174mm){
+  \frame(beacon-text, x: 18mm, y: 18mm, width: 112mm, height: 174mm)
+  \image("resources/star.png", x: 56mm, y: 34mm, width: 36mm, wrap: outline, wrap-side: both,
+         wrap-gap: 1.5mm)
+}
+\story(beacon-notes, through: [beacon-text]){
 The star on the beacon at the end of the north breakwater is painted on its daymark, and its
 picture here is a PNG with transparent corners. Its wrap is its outline: the text keeps clear of
 the pixels that show, row by row from the first to the last, not of the picture's square. The
@@ -186,7 +187,4 @@ a fog the bell beside it is rung by hand from the end of the breakwater, two str
 minute, and the boats feeling their way in steer by it until they can see the lamp on the north
 head. When the star was last repainted the yard used the old stencil, cut from a sheet of copper
 in the year the beacon was built, and the points came out as sharp as they were then.
-}
-  \image("resources/star.png", x: 56mm, y: 34mm, width: 36mm, wrap: outline, wrap-side: both,
-         wrap-gap: 1.5mm)
 }

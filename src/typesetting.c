@@ -13,23 +13,12 @@ struct litryn_typesetting_result
 {
     litryn_allocator allocator;
     const litryn_text_itemization *itemization;
-    litryn_vector paragraphs, runs;
-    /* While shaping, the records shaped; once published, a chunk's (publish). */
-    litryn_vector scalars, graphemes, glyphs, clusters;
-    /* The pieces its records are read through, the chunks they read, each held once, and the
-     * records' counts. */
-    litryn_vector pieces, chunks;
-    size_t total[LITRYN_TYPESETTING_KINDS];
+    litryn_vector paragraphs, scalars, graphemes, runs, glyphs, clusters;
     /* With request->retain, each paragraph's exact shaping inputs (sign) and where they end. */
     litryn_vector signatures, marks;
     /* Each paragraph's chunk when keepable (else NULL), held while its signature is: a chunk
      * compared by address (sign_all) is then never another's. */
     litryn_vector held;
-    /* With request->retain, its request's environment, which `previous` must equal. */
-    litryn_vector environment;
-    /* The tab stop lists its tabs' runs name (litryn_typesetting_run.tab_stops). It only grows: a
-     * kept run's handle stays good, and a middle shaped to join it names its lists. */
-    litryn_tab_table tab_lists;
     litryn_typesetting_direction direction;
     litryn_u64 generation;
     bool retained;
@@ -52,8 +41,6 @@ typedef struct builder
     size_t item_at, mapping_at; /* Chunk cursors (litryn_text_item_at). */
     size_t key_item_at;         /* key_at's own: it runs between the other walks. */
     litryn_typesetting_result *result;
-    /* Where its tabs' lists go: the result's, or the one its paragraphs join (join). */
-    litryn_tab_table *tab_lists;
     litryn_typesetting_report report;
     litryn_vector codepoints;
     litryn_shape_output output;
@@ -61,34 +48,18 @@ typedef struct builder
     litryn_typesetting_face cap_text_face;
     litryn_quantity_length cap_text_size;
     /* The paragraph being shaped: where its first line's styled text ends (SIZE_MAX: none), and
-     * whether key_at reads its items' first-line twins (LANGUAGE §4). */
+     * whether key_at reads its items' first-line twins (LANGUAGE_12 §4). */
     size_t first_line_end;
     bool twin;
-    /* A first-line probe's: whether every letter of its styled text resolves the face its plain
-     * text resolves (litryn_typesetting_paragraph.first_line_face_kept). */
-    bool face_kept;
     /* The last prose script decided (script_glyphs): its owner, text and face, and the feature its
      * glyphs take, FEATURE_COUNT when synthesized. */
     litryn_authored_handle script_owner;
     size_t script_start, script_end;
     litryn_typesetting_face script_face;
     unsigned script_feature;
-
-    /* The last small-capital decisions (small_capital): face, query, scalar and its answer, a
-     * cache of a pure function of the three, so it never changes what is decided. */
-    struct
-    {
-        litryn_u64 face;
-        litryn_u32 scalar;
-        unsigned query, feature;
-    } small[16];
-
     /* The inline maths object being shaped, laid out once for all its pieces' runs. */
     litryn_math_layout math;
     size_t math_object; /* Its logical start; SIZE_MAX for none. */
-
-    /* A run's text and the margin notes it joins, as its shaper reads them (finish_joined). */
-    litryn_shape_joined joined;
 } builder;
 
 #define TRY(expression) \
@@ -126,41 +97,28 @@ static bool script_equal(litryn_typesetting_script a, litryn_typesetting_script 
     return memcmp(a.tag, c.tag, 4) == 0;
 }
 
-static litryn_result nested_script(builder *b, size_t at, litryn_typesetting_key *key);
-
 static litryn_result key_at(builder *b, size_t item, litryn_typesetting_key *out)
 {
-    size_t at = litryn_text_item_at(&b->input, &b->key_item_at, item).context;
-    const litryn_typography_context *context =
-        litryn_typography_context_at(b->input.typography, at);
+    const litryn_typography_context *context = litryn_typography_context_at(
+        b->input.typography, litryn_text_item_at(&b->input, &b->key_item_at, item).context);
     if (context && b->twin && context->first_line)
     {
-        at = context->first_line - 1;
-        context = litryn_typography_context_at(b->input.typography, at);
+        context = litryn_typography_context_at(b->input.typography, context->first_line - 1);
     }
     if (!context)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *out = (litryn_typesetting_key){.family = context->values->font_family,
-                                    .language = context->values->language,
-                                    .size = context->values->font_size,
-                                    .weight = context->values->weight,
-                                    .width = context->values->width,
-                                    .style = context->values->style,
-                                    .features_on = context->values->features_on,
-                                    .features_off = context->values->features_off,
-                                    .features = context->values->features,
-                                    .tracking = context->values->tracking,
-                                    .position = context->values->position,
-                                    .baseline_shift = context->values->baseline_shift,
-                                    .horizontal_scale = context->values->horizontal_scale,
-                                    .vertical_scale = context->values->vertical_scale,
-                                    .slant = context->values->slant,
-                                    .slant_tangent = context->values->slant_tangent};
-    /* A nested script's size and shift are known before shaping, which is in design units: the
-     * only LITRYN_ERROR_LIMIT here is one leaving the exact range (script_size). */
-    return context->script_depth > 1 ? nested_script(b, at, out) : LITRYN_OK;
+    *out = (litryn_typesetting_key){.family = context->values.font_family,
+                                    .language = context->values.language,
+                                    .size = context->values.font_size,
+                                    .weight = context->values.weight,
+                                    .style = context->values.style,
+                                    .features_on = context->values.features_on,
+                                    .features_off = context->values.features_off,
+                                    .tracking = context->values.tracking,
+                                    .position = context->values.position};
+    return LITRYN_OK;
 }
 
 static litryn_result key_text(builder *b, litryn_typesetting_key key, const char **family,
@@ -174,11 +132,10 @@ static litryn_result key_equal(builder *b, litryn_typesetting_key a, litryn_type
                                bool *out)
 {
     *out = false;
-    if (a.weight != c.weight || a.width != c.width || a.style != c.style ||
-        a.family.length != c.family.length || a.language.length != c.language.length ||
-        a.features_on != c.features_on || a.features_off != c.features_off ||
-        a.features.length != c.features.length || !litryn_typesetting_same_tracking(&a, &c) ||
-        !litryn_typesetting_same_position(&a, &c) || !litryn_typesetting_same_transform(&a, &c))
+    if (a.weight != c.weight || a.style != c.style || a.family.length != c.family.length ||
+        a.language.length != c.language.length || a.features_on != c.features_on ||
+        a.features_off != c.features_off || !litryn_typesetting_same_tracking(&a, &c) ||
+        !litryn_typesetting_same_position(&a, &c))
     {
         return LITRYN_OK;
     }
@@ -197,14 +154,6 @@ static litryn_result key_equal(builder *b, litryn_typesetting_key a, litryn_type
     TRY(key_text(b, a, &af, &al));
     TRY(key_text(b, c, &cf, &cl));
     *out = memcmp(af, cf, a.family.length) == 0 && memcmp(al, cl, a.language.length) == 0;
-    if (*out && a.features.length)
-    {
-        const char *x;
-        const char *y;
-        TRY(litryn_typography_get_text(b->input.typography, a.features, &x));
-        TRY(litryn_typography_get_text(b->input.typography, c.features, &y));
-        *out = memcmp(x, y, a.features.length) == 0;
-    }
     return LITRYN_OK;
 }
 
@@ -262,7 +211,7 @@ static litryn_result decode(builder *b, const litryn_text_paragraph *input,
                 .logical_start = (litryn_u32)start,
                 .first_scalar = (litryn_u32)r->scalars.length,
                 .hard_break = current.kind == LITRYN_TEXT_ITEM_HARD_BREAK};
-            TRY(litryn_vector_push(&r->graphemes, &record, sizeof(record)));
+            TRY(litryn_vector_append(&r->graphemes, &record, 1));
         }
         litryn_typesetting_grapheme *g =
             &((litryn_typesetting_grapheme *)r->graphemes.data)[grapheme];
@@ -276,9 +225,9 @@ static litryn_result decode(builder *b, const litryn_text_paragraph *input,
                                                   .item = (litryn_u32)item,
                                                   .grapheme = (litryn_u32)grapheme,
                                                   .kind = current.kind};
-        TRY(litryn_vector_push(&r->scalars, &scalar, sizeof(scalar)));
+        TRY(litryn_vector_append(&r->scalars, &scalar, 1));
         const uint32_t bidi = scalar.kind == LITRYN_TEXT_ITEM_HARD_BREAK ? UINT32_C(0x2028) : value;
-        TRY(litryn_vector_push(&b->codepoints, &bidi, sizeof(bidi)));
+        TRY(litryn_vector_append(&b->codepoints, &bidi, 1));
         start = offset + 1;
     }
     if (decoder.have != 0)
@@ -300,7 +249,7 @@ static litryn_result decode(builder *b, const litryn_text_paragraph *input,
 static litryn_result analyze(builder *b, litryn_typesetting_paragraph *paragraph)
 {
     const size_t count = paragraph->scalar_count;
-    paragraph->base_level = paragraph->policy == LITRYN_TYPESETTING_RTL ? 1 : 0;
+    paragraph->base_level = b->request->direction == LITRYN_TYPESETTING_RTL ? 1 : 0;
     if (count == 0)
     {
         return LITRYN_OK;
@@ -331,8 +280,9 @@ static litryn_result analyze(builder *b, litryn_typesetting_paragraph *paragraph
                           scalars[i].logical_start, scalars[i].logical_length);
         }
     }
-    const SBLevel requested =
-        paragraph->policy == LITRYN_TYPESETTING_AUTO ? SBLevelDefaultLTR : paragraph->base_level;
+    const SBLevel requested = b->request->direction == LITRYN_TYPESETTING_AUTO
+                                  ? SBLevelDefaultLTR
+                                  : paragraph->base_level;
     SBParagraphRef bidi = SBAlgorithmCreateParagraph(algorithm, 0, (SBUInteger)count, requested);
     if (bidi == NULL)
     {
@@ -406,11 +356,9 @@ typedef struct pending_run
     size_t first_scalar, scalar_count;
     size_t context;    /* The typography context its key was read from. */
     bool first_line;   /* Read from its twin (builder.twin). */
-    bool tab;          /* A tab, always a run of its own (LANGUAGE §4). */
-    bool object;       /* An inline object, always a run of its own (LANGUAGE §5). */
+    bool tab;          /* A tab, always a run of its own (LANGUAGE_12 §4). */
+    bool object;       /* An inline object, always a run of its own (LANGUAGE_12 §5). */
     unsigned char cap; /* A drop cap's letters, never with others: the lines it drops. */
-    bool small;        /* Synthesized small capitals (small_capital), never with others. */
-    size_t notes;      /* The margin notes its text joins (note_joins), shaped with it. */
 } pending_run;
 
 /* left op right, exactly, or LITRYN_ERROR_LIMIT. */
@@ -426,93 +374,6 @@ static litryn_result exact(litryn_quantity left, litryn_quantity right,
     }
     *out = value;
     return LITRYN_OK;
-}
-
-/* A script in a script (LANGUAGE §12), synthesized from the one holding it: each level 7/12 of
- * the size of the text outside it, its baseline raised 1/3 or lowered 1/6 of that size from that
- * text's. `key` holds its text's size; it takes the innermost level's size and its shift, as a
- * coefficient of that size: the sum over the levels of each one's step times (12/7)^k, k counting
- * from 1 at the innermost. One level is synthesized_script's. The `skip` innermost levels are
- * not read: the level outside them is the innermost. LITRYN_ERROR_LIMIT when a value needed
- * leaves the exact range; `*levels` counts the levels read. */
-static litryn_result script_levels(const litryn_typography_result *typography, size_t at,
-                                   size_t skip, litryn_typesetting_key *key, size_t *levels)
-{
-    litryn_quantity_outcome outcome;
-    litryn_quantity scale, grow, up, down, shift, multiplier;
-    TRY_PLAIN(litryn_quantity_scalar(7, 12, false, &outcome, &scale));
-    TRY_PLAIN(litryn_quantity_scalar(12, 7, false, &outcome, &grow));
-    TRY_PLAIN(litryn_quantity_scalar(1, 3, false, &outcome, &up));
-    TRY_PLAIN(litryn_quantity_scalar(1, 6, true, &outcome, &down));
-    TRY_PLAIN(litryn_quantity_scalar(0, 1, false, &outcome, &shift));
-    multiplier = grow;
-    *levels = 0;
-    bool outer = false; /* A level outside the innermost: (12/7)^k, k > 1. */
-    litryn_quantity size = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = key->size};
-    for (const litryn_typography_context *c = litryn_typography_context_at(typography, at);
-         c && c->script_depth;)
-    {
-        const litryn_typography_context *parent =
-            c->parent < at ? litryn_typography_context_at(typography, c->parent) : NULL;
-        if ((!parent || c->script_depth > parent->script_depth) && skip)
-        {
-            --skip;
-        }
-        else if (!parent || c->script_depth > parent->script_depth)
-        {
-            litryn_quantity step;
-            if (outer)
-            {
-                TRY_PLAIN(exact(multiplier, grow, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &multiplier));
-            }
-            outer = true;
-            ++*levels;
-            TRY_PLAIN(
-                exact(c->values->position == LITRYN_TYPOGRAPHY_POSITION_SUPERSCRIPT ? up : down,
-                      multiplier, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &step));
-            TRY_PLAIN(exact(shift, step, LITRYN_AUTHORED_OPERATOR_ADD, &shift));
-            TRY_PLAIN(exact(size, scale, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &size));
-        }
-        if (!parent)
-        {
-            break;
-        }
-        at = c->parent;
-        c = parent;
-    }
-    if (size.kind != LITRYN_QUANTITY_LENGTH || shift.kind != LITRYN_QUANTITY_SCALAR ||
-        !shift.as.scalar.numerator)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    key->size = size.as.length;
-    key->shift = shift.as.scalar;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_typesetting_script_key(const litryn_typography_result *typography, size_t at,
-                                            litryn_typesetting_key *key, bool *capped)
-{
-    *capped = false;
-    for (size_t skip = 0;; ++skip)
-    {
-        litryn_typesetting_key read = *key;
-        size_t levels = 0;
-        const litryn_result r = script_levels(typography, at, skip, &read, &levels);
-        if (r != LITRYN_ERROR_LIMIT || levels <= 1)
-        {
-            /* One level stands for itself, exact or not: none is outside it to hold its size. */
-            *capped = skip != 0 && r == LITRYN_OK;
-            *key = r == LITRYN_OK ? read : *key;
-            return r;
-        }
-    }
-}
-
-static litryn_result nested_script(builder *b, size_t at, litryn_typesetting_key *key)
-{
-    bool capped = false;
-    return litryn_typesetting_script_key(b->input.typography, at, key, &capped);
 }
 
 /* A face's metrics, or none (zero) without the callback. */
@@ -559,7 +420,7 @@ static litryn_result larger(litryn_quantity a, litryn_quantity c, litryn_quantit
     return LITRYN_OK;
 }
 
-/* A drop cap's size (LANGUAGE §4), exactly: its cap height, in its own face, runs from its
+/* A drop cap's size (LANGUAGE_12 §4), exactly: its cap height, in its own face, runs from its
  * text's cap height on the first line to the baseline `lines` - 1 pitches below, a pitch being the
  * height of a line of its text: its strut, or its text's font where that reaches further. A face
  * without a cap height is taken as 0.7 em. */
@@ -606,9 +467,8 @@ static litryn_result cap_size(builder *b, unsigned lines, litryn_typesetting_fac
     return LITRYN_OK;
 }
 
-/* A tab's stops: its paragraph's `tab-size` and `tab-stops`, leaders included, its list one of
- * the result's. */
-static litryn_result tab_stops_of(builder *b, size_t context, litryn_tab_held *out)
+/* A tab's stops: its paragraph's `tab-size` and `tab-stops`, leaders included. */
+static litryn_result tab_stops_of(builder *b, size_t context, litryn_tab_stops *out)
 {
     const litryn_typography_context *own =
         litryn_typography_context_at(b->input.typography, context);
@@ -618,13 +478,8 @@ static litryn_result tab_stops_of(builder *b, size_t context, litryn_tab_held *o
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *out = litryn_publishing_tab_stops(scope->paragraph_defaults);
-    litryn_tab_stops stops;
-    if (!litryn_tab_table_stops(litryn_typography_tab_lists(b->input.typography), *out, &stops))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    return litryn_tab_table_intern(b->tab_lists, &stops, &out->list);
+    litryn_publishing_tab_stops(&scope->paragraph_defaults, out);
+    return LITRYN_OK;
 }
 
 /* The owner of the prose script holding `context` (its outermost context with a position), or a
@@ -635,7 +490,7 @@ static litryn_authored_handle script_owner(const builder *b, size_t context)
     for (size_t at = context;;)
     {
         const litryn_typography_context *c = litryn_typography_context_at(b->input.typography, at);
-        if (!c || c->values->position == LITRYN_TYPOGRAPHY_POSITION_NORMAL)
+        if (!c || c->values.position == LITRYN_TYPOGRAPHY_POSITION_NORMAL)
         {
             return owner;
         }
@@ -648,14 +503,7 @@ static litryn_authored_handle script_owner(const builder *b, size_t context)
     }
 }
 
-/* Whether `context` lies in a script in a script. */
-static bool deeper(const builder *b, size_t context)
-{
-    const litryn_typography_context *c = litryn_typography_context_at(b->input.typography, context);
-    return c && c->script_depth > 1;
-}
-
-/* A prose script's glyphs (LANGUAGE §12), decided once for its whole text and the run's face
+/* A prose script's glyphs (LANGUAGE_12 §12), decided once for its whole text and the run's face
  * before any line is broken: the feature whose glyphs every character has, or FEATURE_COUNT, which
  * synthesizes it (synthesized_script). Its text is every item of its paragraph's contiguous text
  * that the same script holds. */
@@ -674,8 +522,6 @@ static litryn_result script_glyphs(builder *b, const pending_run *pending, unsig
     const litryn_authored_handle owner =
         script_owner(b, litryn_text_item_at(&b->input, &cursor, first).context);
     size_t start = q->logical_start, end = q->logical_start + q->logical_length;
-    /* A script holding another is synthesized, as the one inside it is (nested_script). */
-    bool nested = false;
     for (size_t i = first; i-- > 0;)
     {
         const litryn_text_item item = litryn_text_item_at(&b->input, &cursor, i);
@@ -685,7 +531,6 @@ static litryn_result script_glyphs(builder *b, const pending_run *pending, unsig
             break;
         }
         start = item.logical_start;
-        nested = nested || deeper(b, item.context);
     }
     for (size_t i = last + 1; i < b->input.item_count; ++i)
     {
@@ -696,7 +541,6 @@ static litryn_result script_glyphs(builder *b, const pending_run *pending, unsig
             break;
         }
         end = item.logical_start + item.logical_length;
-        nested = nested || deeper(b, item.context);
     }
     if (litryn_authored_handle_equal(b->script_owner, owner) && b->script_start == start &&
         b->script_end == end && b->script_face.value == q->face.value)
@@ -704,20 +548,9 @@ static litryn_result script_glyphs(builder *b, const pending_run *pending, unsig
         *out = b->script_feature;
         return LITRYN_OK;
     }
-    /* A script holding inline maths is synthesized whole: the face's superior and inferior
-     * glyphs set no maths, which takes the script's size and baseline as its text does. */
-    bool synthesize = nested;
-    for (size_t i = litryn_text_object_from(&b->input, start);
-         !synthesize && i < b->input.object_count && b->input.objects[i].logical_start < end; ++i)
-    {
-        synthesize = b->input.objects[i].math;
-    }
     unsigned feature = LITRYN_TYPOGRAPHY_FEATURE_COUNT;
-    if (!synthesize)
-    {
-        TRY(b->request->script_glyphs(b->request->script_glyphs_user, q->face, q->key.position,
-                                      b->input.utf8 + start, end - start, &feature));
-    }
+    TRY(b->request->script_glyphs(b->request->script_glyphs_user, q->face, q->key.position,
+                                  b->input.utf8 + start, end - start, &feature));
     const bool superscript = q->key.position == LITRYN_TYPOGRAPHY_POSITION_SUPERSCRIPT;
     if (feature != LITRYN_TYPOGRAPHY_FEATURE_COUNT &&
         (superscript ? feature != LITRYN_TYPOGRAPHY_FEATURE_SUPS
@@ -735,7 +568,7 @@ static litryn_result script_glyphs(builder *b, const pending_run *pending, unsig
     return LITRYN_OK;
 }
 
-/* A synthesized prose script (LANGUAGE §12): 7/12 of its text's size, a superscript's baseline
+/* A synthesized prose script (LANGUAGE_12 §12): 7/12 of its text's size, a superscript's baseline
  * raised 1/3 of that size (4/7 of its own) and a subscript's lowered 1/6 (2/7 of its own). */
 static litryn_result synthesized_script(litryn_typesetting_key *key)
 {
@@ -779,7 +612,7 @@ static litryn_result math_length(litryn_quantity_length size, int64_t grid, litr
     return LITRYN_OK;
 }
 
-/* An inline maths object's run (LANGUAGE §12): its notation laid out in its run's maths face
+/* An inline maths object's run (LANGUAGE_12 §12): its notation laid out in its run's maths face
  * (math_layout.h), once per object, and the run's piece of it (or the space between two pieces):
  * its glyphs after its space's in its one cluster, each advancing nothing, its place on the whole
  * box's grid as its offsets and its level and size in its flags; each rule as two glyph records of
@@ -933,91 +766,33 @@ static litryn_result math_run(builder *b, const litryn_text_object *box,
     run->math = true;
     run->math_gap = gap;
     run->math_penalty = gap ? piece->penalty : 0;
-    s = math_length(run->key.size, start, run->units_per_em, &run->math_start);
-    s = s == LITRYN_OK ? math_length(run->key.size, end, run->units_per_em, &run->math_end) : s;
-    s = s == LITRYN_OK
-            ? math_length(run->key.size, end - start, run->units_per_em, &run->object_width)
-            : s;
+    TRY(math_length(run->key.size, start, run->units_per_em, &run->math_start));
+    TRY(math_length(run->key.size, end, run->units_per_em, &run->math_end));
+    TRY(math_length(run->key.size, end - start, run->units_per_em, &run->object_width));
     run->object_height = run->object_depth = (litryn_quantity_length){0};
     if (!gap)
     {
-        s = s == LITRYN_OK
-                ? math_length(run->key.size, piece->height, run->units_per_em, &run->object_height)
-                : s;
-        s = s == LITRYN_OK
-                ? math_length(run->key.size, piece->depth, run->units_per_em, &run->object_depth)
-                : s;
+        TRY(math_length(run->key.size, piece->height, run->units_per_em, &run->object_height));
+        TRY(math_length(run->key.size, piece->depth, run->units_per_em, &run->object_depth));
     }
-    if (s == LITRYN_ERROR_LIMIT && run->key.position != LITRYN_TYPOGRAPHY_POSITION_NORMAL)
-    {
-        /* Maths in a script so deep that its lengths leave the exact range (LANGUAGE §12). */
-        return refuse(b, LITRYN_TYPESETTING_SCRIPT_SIZE, box->logical_start,
-                      litryn_text_object_length(box));
-    }
-    TRY(s);
     return LITRYN_OK;
 }
 
-/* Whether logical byte `byte` starts a grapheme cluster of the text read so far, searching its
- * scalars from `from`; a byte past them (its paragraph's end) is a boundary. */
-static bool grapheme_starts(const builder *b, size_t from, size_t byte)
+static litryn_result finish_run(builder *b, pending_run *pending)
 {
-    const litryn_typesetting_scalar *s = b->result->scalars.data;
-    size_t low = from, high = b->result->scalars.length;
-    while (low < high)
+    if (!pending->active)
     {
-        const size_t mid = low + (high - low) / 2;
-        if (s[mid].logical_start < byte)
-        {
-            low = mid + 1;
-        }
-        else
-        {
-            high = mid;
-        }
+        return LITRYN_OK;
     }
-    if (low == b->result->scalars.length || s[low].logical_start != byte)
-    {
-        return true;
-    }
-    const litryn_typesetting_grapheme *g = b->result->graphemes.data;
-    return g[s[low].grapheme].first_scalar == low;
-}
-
-/* The run `pending` names, shaped into b->output.wire; refused where it stands when its shaper
- * fails it. */
-static litryn_result shape_pending(builder *b, pending_run *pending, bool *synthesized_out)
-{
     /* A prose script takes its face's glyphs, shaped with their feature, or is synthesized from
-     * its shaped text. A tab, an object or a drop cap in one is set as text around it is; inline
-     * maths in one is set at the script's size on its baseline (the script synthesized). */
+     * its shaped text. A tab, an object or a drop cap in one is set as text around it is. */
     bool synthesized = false;
-    const litryn_text_object *held =
-        pending->object ? litryn_text_object_holding(&b->input, pending->request.logical_start)
-                        : NULL;
     if (pending->request.key.position != LITRYN_TYPOGRAPHY_POSITION_NORMAL &&
-        (pending->tab || (pending->object && !(held && held->math)) || pending->cap))
+        (pending->tab || pending->object || pending->cap))
     {
         pending->request.key.position = LITRYN_TYPOGRAPHY_POSITION_NORMAL;
-        if (pending->request.key.shift.numerator)
-        {
-            /* In a nested script: its text's own size, unshifted (nested_script). */
-            const litryn_typography_context *c =
-                litryn_typography_context_at(b->input.typography, pending->context);
-            if (c && pending->first_line && c->first_line)
-            {
-                c = litryn_typography_context_at(b->input.typography, c->first_line - 1);
-            }
-            if (!c)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            pending->request.key.size = c->values->font_size;
-            pending->request.key.shift = (litryn_quantity_rational){0};
-        }
     }
-    if (pending->request.key.position != LITRYN_TYPOGRAPHY_POSITION_NORMAL &&
-        !pending->request.key.shift.numerator)
+    if (pending->request.key.position != LITRYN_TYPOGRAPHY_POSITION_NORMAL)
     {
         unsigned feature;
         TRY(script_glyphs(b, pending, &feature));
@@ -1032,7 +807,7 @@ static litryn_result shape_pending(builder *b, pending_run *pending, bool *synth
     litryn_typesetting_outcome outcome;
     ++b->report.work.shaper_calls;
     /* An inline object is shaped as one space of its text's font: a glyph the font has, which
-     * advances nothing (LANGUAGE §5). */
+     * advances nothing (LANGUAGE_12 §5). */
     static const unsigned char space[] = " ";
     const litryn_typesetting_scalar blank = {.value = ' ', .logical_length = 1};
     litryn_typesetting_shape_request object = *q;
@@ -1056,16 +831,6 @@ static litryn_result shape_pending(builder *b, pending_run *pending, bool *synth
     {
         return refuse(b, outcome, q->logical_start, q->logical_length);
     }
-    *synthesized_out = synthesized;
-    return LITRYN_OK;
-}
-
-/* The run `pending` names, published from its shaped glyphs (`count` of `wire`, cluster starts
- * from its start). */
-static litryn_result publish_pending(builder *b, const pending_run *pending, bool synthesized,
-                                     const litryn_typesetting_shaper_glyph *wire, size_t count)
-{
-    const litryn_typesetting_shape_request *q = &pending->request;
     litryn_typesetting_run run = {.paragraph = b->report.paragraph,
                                   .logical_start = q->logical_start,
                                   .logical_length = q->logical_length,
@@ -1093,8 +858,8 @@ static litryn_result publish_pending(builder *b, const pending_run *pending, boo
         run.cap_text_units_per_em = text.units_per_em;
         run.cap_text_size = b->cap_text_size;
     }
-    TRY(litryn_shape_publish(wire, count, b->result->runs.length, &run, &b->result->glyphs,
-                             &b->result->clusters));
+    TRY(litryn_shape_publish(b->output.wire.data, b->output.wire.length, b->result->runs.length,
+                             &run, &b->result->glyphs, &b->result->clusters));
     {
         litryn_typesetting_cluster *clusters = b->result->clusters.data;
         for (size_t i = run.first_cluster; i < run.first_cluster + run.cluster_count; ++i)
@@ -1102,12 +867,6 @@ static litryn_result publish_pending(builder *b, const pending_run *pending, boo
             if (clusters[i].logical_length == 1 && b->input.utf8[clusters[i].logical_start] == '.')
             {
                 clusters[i].flags |= LITRYN_TYPESETTING_CLUSTER_DECIMAL;
-            }
-            if (!pending->object &&
-                !grapheme_starts(b, pending->first_scalar,
-                                 (size_t)clusters[i].logical_start + clusters[i].logical_length))
-            {
-                clusters[i].flags |= LITRYN_TYPESETTING_CLUSTER_JOINED;
             }
         }
     }
@@ -1135,23 +894,16 @@ static litryn_result publish_pending(builder *b, const pending_run *pending, boo
         }
         litryn_typesetting_cluster *cluster =
             &((litryn_typesetting_cluster *)b->result->clusters.data)[run.first_cluster];
-        /* A margin note shaped with the text either side (finish_joined) keeps what its shaper
-         * says of a splice at its start, as text does: a pair across it is unsafe to cut there.
-         * Shaped alone, its space says nothing. */
-        const litryn_u32 unsafe =
-            LITRYN_TYPESETTING_UNSAFE_TO_BREAK | LITRYN_TYPESETTING_UNSAFE_TO_CONCAT;
-        cluster->flags = LITRYN_TYPESETTING_CLUSTER_OBJECT | (cluster->flags & unsafe);
+        cluster->flags = LITRYN_TYPESETTING_CLUSTER_OBJECT;
         litryn_typesetting_glyph *glyphs = b->result->glyphs.data;
         for (size_t i = run.first_glyph; i < run.first_glyph + run.glyph_count; ++i)
         {
             glyphs[i].x_advance = glyphs[i].y_advance = glyphs[i].x_offset = glyphs[i].y_offset = 0;
-            glyphs[i].flags &= unsafe;
+            glyphs[i].flags = 0;
         }
         run.object = true;
-        /* A margin note's cell and box in its line are empty: it moves no text (LANGUAGE §5). */
-        run.object_margin = box->margin != 0;
-        run.object_width = run.object_margin ? (litryn_quantity_length){0} : box->width;
-        run.object_height = run.object_margin ? (litryn_quantity_length){0} : box->height;
+        run.object_width = box->width;
+        run.object_height = box->height;
         if (box->math)
         {
             TRY(math_run(b, box, &run));
@@ -1161,321 +913,8 @@ static litryn_result publish_pending(builder *b, const pending_run *pending, boo
     b->report.work.clusters += run.cluster_count;
     TRY(litryn_vector_append(&b->result->runs, &run, 1));
     ++b->report.work.shape_runs;
-    return LITRYN_OK;
-}
-
-static litryn_result finish_run(builder *b, pending_run *pending);
-
-/* A run joining margin notes (pending->notes), shaped as one buffer, each note as U+2060, and
- * published as a run per piece: its text before each note, the note (an object's run, as
- * shaping it alone gives), the text after. Where the shaper does not set each piece apart, as
- * when a ligature reaches across a note or the face removes U+2060, each piece is shaped on its
- * own instead, as text a note does not join is. */
-static litryn_result finish_joined(builder *b, pending_run *pending)
-{
-    const litryn_typesetting_scalar *scalars =
-        (const litryn_typesetting_scalar *)b->result->scalars.data + pending->first_scalar;
-    const size_t count = pending->scalar_count;
-    const size_t start = pending->request.logical_start;
-    const size_t end = start + pending->request.logical_length;
-    litryn_typesetting_shape_request q = pending->request;
-    TRY(litryn_shape_joined_request(&b->joined, scalars, count, start, end, &q));
-    litryn_typesetting_outcome outcome;
-    ++b->report.work.shaper_calls;
-    TRY(litryn_shape_collect(&b->output, &q, b->joined.starts.data, b->joined.starts.length,
-                             sizeof(litryn_u32), 0, sizeof(litryn_u32), b->request->shape,
-                             b->request->shape_user, &outcome));
-    if (outcome != LITRYN_TYPESETTING_SHAPED)
-    {
-        return refuse(b, outcome, start, end - start);
-    }
-    /* Each piece starts a cluster of its own, a note's holding the note alone. */
-    litryn_typesetting_shaper_glyph *wire = b->output.wire.data;
-    const size_t glyphs = b->output.wire.length;
-    bool apart = false;
-    for (size_t i = 0, g = 0; i < count && !apart;)
-    {
-        const size_t from = i;
-        if (scalars[i].kind == LITRYN_TEXT_ITEM_OBJECT)
-        {
-            ++i;
-        }
-        while (i < count && scalars[i].kind != LITRYN_TEXT_ITEM_OBJECT &&
-               scalars[from].kind != LITRYN_TEXT_ITEM_OBJECT)
-        {
-            ++i;
-        }
-        const size_t piece = scalars[from].logical_start - start;
-        const size_t after = (i < count ? scalars[i].logical_start : end) - start;
-        apart = g == glyphs || wire[g].cluster_start != piece;
-        while (g < glyphs && wire[g].cluster_start < after)
-        {
-            ++g;
-        }
-    }
-    const size_t first_run = b->result->runs.length;
-    for (size_t i = 0, g = 0; i < count;)
-    {
-        const size_t from = i;
-        const bool note = scalars[i].kind == LITRYN_TEXT_ITEM_OBJECT;
-        i += note;
-        while (!note && i < count && scalars[i].kind != LITRYN_TEXT_ITEM_OBJECT)
-        {
-            ++i;
-        }
-        const size_t piece = scalars[from].logical_start;
-        const size_t after = i < count ? scalars[i].logical_start : end;
-        pending_run part = *pending;
-        part.notes = 0;
-        part.object = note;
-        part.first_scalar = pending->first_scalar + from;
-        part.scalar_count = i - from;
-        part.request.logical_start = piece;
-        part.request.logical_length = after - piece;
-        part.request.beginning = pending->request.beginning && piece == start;
-        part.request.ending = pending->request.ending && after == end;
-        if (apart)
-        {
-            TRY(finish_run(b, &part));
-            continue;
-        }
-        const size_t h0 = g;
-        while (g < glyphs && wire[g].cluster_start < after - start)
-        {
-            wire[g].cluster_start -= piece - start;
-            ++g;
-        }
-        TRY(publish_pending(b, &part, false, wire + h0, g - h0));
-    }
-    if (!apart)
-    {
-        litryn_typesetting_run *runs = b->result->runs.data;
-        for (size_t r = first_run; r + 1 < b->result->runs.length; ++r)
-        {
-            runs[r].joins_next = true;
-        }
-        ++b->report.work.joined_notes;
-    }
     pending->active = false;
     return LITRYN_OK;
-}
-
-static litryn_result finish_run(builder *b, pending_run *pending)
-{
-    if (!pending->active)
-    {
-        return LITRYN_OK;
-    }
-    if (pending->notes)
-    {
-        return finish_joined(b, pending);
-    }
-    bool synthesized = false;
-    TRY(shape_pending(b, pending, &synthesized));
-    TRY(publish_pending(b, pending, synthesized, b->output.wire.data, b->output.wire.length));
-    pending->active = false;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_typesetting_key_features(const litryn_typography_result *typography,
-                                              const litryn_typesetting_key *key,
-                                              const unsigned char **out)
-{
-    *out = NULL;
-    const char *bytes = NULL;
-    if (key->features.length)
-    {
-        TRY_PLAIN(litryn_typography_get_text(typography, key->features, &bytes));
-        *out = (const unsigned char *)bytes;
-    }
-    return LITRYN_OK;
-}
-
-litryn_result litryn_typesetting_grapheme_starts(const unsigned char *utf8, size_t length,
-                                                 bool *starts)
-{
-    if ((!utf8 || !starts) && length)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_utf8_decoder decoder = {.valid = true};
-    utf8proc_int32_t state = 0, previous = 0;
-    size_t start = 0;
-    for (size_t i = 0; i < length; ++i)
-    {
-        starts[i] = false;
-        if (!litryn_utf8_decode_byte(&decoder, utf8[i]))
-        {
-            if (!decoder.valid)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            continue;
-        }
-        const utf8proc_int32_t value = (utf8proc_int32_t)litryn_utf8_decoded_scalar(&decoder);
-        starts[start] = start == 0 || utf8proc_grapheme_break_stateful(previous, value, &state);
-        previous = value;
-        start = i + 1;
-    }
-    return start == length ? LITRYN_OK : LITRYN_ERROR_INVALID_ARGUMENT;
-}
-
-litryn_u32 litryn_typesetting_capital(litryn_u32 scalar)
-{
-    if (scalar > 0x10FFFF || (scalar >= 0xD800 && scalar <= 0xDFFF))
-    {
-        return scalar;
-    }
-    const utf8proc_int32_t upper = utf8proc_toupper((utf8proc_int32_t)scalar);
-    return upper > 0 ? (litryn_u32)upper : scalar;
-}
-
-/* Small capitals (LANGUAGE §6, InDesign's rule): a letter takes the face's small capital
- * (`smcp` for a lowercase letter, `c2sc` for a capital under `all-small`) where the face has one
- * for it, else is synthesized: its capital at 7/10 of its size, the features asked of it off and
- * FEATURE_CAPITALS on, an em baseline shift kept at the text's own em. A decision for the face and
- * the grapheme's first scalar alone, so every run, line and kept paragraph reaches the same one
- * (rekey). Without script_glyphs, nothing is synthesized. */
-static litryn_result small_capital(builder *b, const litryn_typesetting_grapheme *g,
-                                   litryn_typesetting_face face, litryn_typesetting_key *key,
-                                   bool *synthesized)
-{
-    *synthesized = false;
-    const litryn_u64 smcp = UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_SMCP;
-    const litryn_u64 c2sc = UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_C2SC;
-    if (!(key->features_on & (smcp | c2sc)) || !b->request->script_glyphs)
-    {
-        return LITRYN_OK;
-    }
-    const litryn_typesetting_scalar *first =
-        &((const litryn_typesetting_scalar *)b->result->scalars.data)[g->first_scalar];
-    const litryn_u32 scalar = first->value;
-    const bool lower = litryn_typesetting_capital(scalar) != scalar;
-    const bool capital =
-        !lower && utf8proc_tolower((utf8proc_int32_t)scalar) != (utf8proc_int32_t)scalar;
-    const unsigned query = lower && (key->features_on & smcp)     ? LITRYN_TYPESETTING_GLYPHS_SMCP
-                           : capital && (key->features_on & c2sc) ? LITRYN_TYPESETTING_GLYPHS_C2SC
-                                                                  : 0;
-    if (!query)
-    {
-        return LITRYN_OK;
-    }
-    const size_t slot = (scalar ^ (size_t)face.value * 7u) % 16u;
-    unsigned feature;
-    if (b->small[slot].face == face.value && b->small[slot].scalar == scalar &&
-        b->small[slot].query == query)
-    {
-        feature = b->small[slot].feature;
-    }
-    else
-    {
-        TRY(b->request->script_glyphs(b->request->script_glyphs_user, face, query,
-                                      b->input.utf8 + first->logical_start, first->logical_length,
-                                      &feature));
-        b->small[slot].face = face.value;
-        b->small[slot].scalar = scalar;
-        b->small[slot].query = query;
-        b->small[slot].feature = feature;
-    }
-    if (feature != LITRYN_TYPOGRAPHY_FEATURE_COUNT)
-    {
-        return LITRYN_OK;
-    }
-    litryn_quantity ratio, size;
-    litryn_quantity_outcome outcome;
-    TRY_PLAIN(litryn_quantity_scalar(7, 10, false, &outcome, &ratio));
-    TRY_PLAIN(exact((litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = key->size},
-                    ratio, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &size));
-    if (size.kind != LITRYN_QUANTITY_LENGTH)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    key->size = size.as.length;
-    if (key->baseline_shift.em.numerator)
-    {
-        /* The shift's em part stays the text's own em, not the letters' smaller one. */
-        litryn_quantity back, shift;
-        TRY_PLAIN(litryn_quantity_scalar(10, 7, false, &outcome, &back));
-        TRY_PLAIN(exact((litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH,
-                                          .as.length = {.absolute = {0, 1, false},
-                                                        .em = key->baseline_shift.em}},
-                        back, LITRYN_AUTHORED_OPERATOR_MULTIPLY, &shift));
-        if (shift.kind != LITRYN_QUANTITY_LENGTH)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        key->baseline_shift.em = shift.as.length.em;
-    }
-    key->features_on =
-        (key->features_on & ~(smcp | c2sc)) | (UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_CAPITALS);
-    key->features_off &= ~(smcp | c2sc);
-    *synthesized = true;
-    return LITRYN_OK;
-}
-
-/* A grapheme's key as read (key_at): one leaving the exact range is its script that cannot be
- * sized (LANGUAGE §12: each level 7/12 of the one holding it), refused at that grapheme, the
- * run so far finished. */
-static litryn_result script_size(builder *b, litryn_result read,
-                                 const litryn_typesetting_grapheme *g, pending_run *pending,
-                                 bool *refused)
-{
-    *refused = read == LITRYN_ERROR_LIMIT;
-    if (!*refused)
-    {
-        return read;
-    }
-    TRY(finish_run(b, pending));
-    return refuse(b, LITRYN_TYPESETTING_SCRIPT_SIZE, g->logical_start, g->logical_length);
-}
-
-/* Finishes `pending`, then the margin note it was to join (`note`), as a run of its own. */
-static litryn_result finish_both(builder *b, pending_run *pending, pending_run *note)
-{
-    TRY(finish_run(b, pending));
-    return finish_run(b, note);
-}
-
-/* A letter or digit set one to a cell, as the line breaker reads alphabetic and numeric text
- * (UAX #14 AL, HL, NU), never between ideographs, kana or Hangul, which break apart. */
-static bool alphanumeric(litryn_u32 scalar)
-{
-    const utf8proc_category_t c = utf8proc_category((utf8proc_int32_t)scalar);
-    return c >= UTF8PROC_CATEGORY_LU && c <= UTF8PROC_CATEGORY_LO
-               ? utf8proc_charwidth((utf8proc_int32_t)scalar) == 1
-               : (c >= UTF8PROC_CATEGORY_ND && c <= UTF8PROC_CATEGORY_NO) &&
-                     utf8proc_charwidth((utf8proc_int32_t)scalar) == 1;
-}
-
-static bool opening(litryn_u32 scalar)
-{
-    return scalar == '(' || scalar == '[' || scalar == '{';
-}
-
-/* A margin note in its line joins the text either side of it into one shaping (LANGUAGE §5;
- * litryn_typesetting_run.joins_next) only where no line can break at either of its edges, so a
- * reshape never starts or ends at one: the line breaker reads it as a combining mark (UAX #14
- * LB9), which no break precedes after a letter, a digit or an opening bracket (note_before), and
- * none follows where its text goes on with a letter or digit after a letter or digit (LB23, LB28),
- * after an opening bracket (LB14), or with a closing bracket, an exclamation or question mark, a
- * comma, full stop, colon, semicolon, slash or quotation mark (LB13, LB19: note_after). */
-static bool note_before(litryn_u32 before)
-{
-    return alphanumeric(before) || opening(before);
-}
-
-static bool note_after(litryn_u32 before, litryn_u32 after)
-{
-    static const litryn_u32 closing[] = {')', ']', '}', '!', '?',  ',',    '.',
-                                         ':', ';', '/', '"', '\'', 0x2019, 0x201D};
-    for (size_t i = 0; i < sizeof(closing) / sizeof(closing[0]); ++i)
-    {
-        if (after == closing[i])
-        {
-            return true;
-        }
-    }
-    return opening(before) || (alphanumeric(before) && alphanumeric(after));
 }
 
 static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragraph *paragraph)
@@ -1484,15 +923,14 @@ static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragr
     litryn_typesetting_scalar *scalars = r->scalars.data;
     litryn_typesetting_grapheme *graphemes = r->graphemes.data;
     pending_run pending = {0};
-    pending_run note = {0}; /* A margin note the pending run's text may join (note_joins). */
     size_t context_start = paragraph->logical_start;
     size_t context_end = context_start;
     size_t scan = paragraph->first_scalar;
-    /* Its drop cap (LANGUAGE §4): up to drop-cap-letters grapheme clusters of text from its
+    /* Its drop cap (LANGUAGE_12 §4): up to drop-cap-letters grapheme clusters of text from its
      * start (past suppressed spaces), before any space, tab, break or other item. */
     const size_t end = paragraph->first_grapheme + paragraph->grapheme_count;
     const litryn_publishing_paragraph *defaults =
-        b->input.paragraphs[paragraph->input_paragraph].paragraph_defaults;
+        &b->input.paragraphs[paragraph->input_paragraph].paragraph_defaults;
     size_t cap_first = end, cap_end = end;
     unsigned cap_lines = 0;
     const litryn_typography_context *cap_context = NULL;
@@ -1519,9 +957,9 @@ static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragr
         {
             cap_first = cap_end = end;
         }
-        else if (!b->request->strut)
+        else if ((paragraph->base_level & 1u) || !b->request->strut)
         {
-            /* A cap is sized by its paragraph's strut: without one, refused where it stands. */
+            /* Right-to-left caps are not built yet: refused where they stand. */
             return refuse(b, LITRYN_TYPESETTING_UNSUPPORTED_CLUSTER_BOUNDARY,
                           graphemes[cap_first].logical_start,
                           graphemes[cap_end - 1].logical_start +
@@ -1548,7 +986,7 @@ static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragr
         const bool cap = i >= cap_first && i < cap_end;
         if (g->hard_break)
         {
-            TRY(finish_both(b, &pending, &note));
+            TRY(finish_run(b, &pending));
             context_start = g->logical_start + g->logical_length;
             scan = g->first_scalar + g->scalar_count;
             context_end = context_start;
@@ -1566,52 +1004,37 @@ static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragr
                               ? paragraph->logical_start + paragraph->logical_length
                               : scalars[scan].logical_start;
         }
-        /* Its first line's text takes its contexts' twins (LANGUAGE §4). */
+        /* Its first line's text takes its contexts' twins (LANGUAGE_12 §4). */
         b->twin = b->first_line_end != SIZE_MAX && g->logical_start < b->first_line_end;
-        /* A soft hyphen (U+00AD) is set in the style of the text before it, its word's left part,
-         * so the hyphen it shows at a line's end takes that part's face (LANGUAGE §6): past a
-         * tab, an object, a cap, a script, raised or lowered text or the paragraph's start, its
-         * own, so the hyphen stands on the line's baseline at the text's size. */
-        size_t item = first.item;
-        if (first.value == 0xad && g->scalar_count == 1 && first.kind == LITRYN_TEXT_ITEM_TEXT &&
-            i > paragraph->first_grapheme && !(i - 1 >= cap_first && i - 1 < cap_end))
-        {
-            const litryn_typesetting_grapheme *left = &graphemes[i - 1];
-            const litryn_typesetting_scalar before = scalars[left->first_scalar];
-            if (!left->hard_break && before.kind == LITRYN_TEXT_ITEM_TEXT &&
-                b->input.utf8[left->logical_start] != '\t')
-            {
-                litryn_typesetting_key left_key;
-                TRY(key_at(b, before.item, &left_key));
-                const litryn_quantity_length raised = left_key.baseline_shift;
-                if (left_key.position == LITRYN_TYPOGRAPHY_POSITION_NORMAL &&
-                    !left_key.shift.numerator && !raised.absolute.numerator && !raised.em.numerator)
-                {
-                    item = before.item;
-                }
-            }
-        }
         /* One context gives one key: only a different context is compared by value. */
-        const size_t context = litryn_text_item_at(&b->input, &b->item_at, item).context;
+        const size_t context = litryn_text_item_at(&b->input, &b->item_at, first.item).context;
         litryn_typesetting_key key;
-        bool refused;
-        TRY(script_size(b, key_at(b, item, &key), g, &pending, &refused));
-        if (refused)
-        {
-            return LITRYN_OK;
-        }
-        /* A grapheme is set whole in its first scalar's key: a mark whose style differs from its
-         * base's (a span whose text opens with it) is shaped with its base, in the base's face and
-         * size, so the face's mark attachment keeps the two together (TEXT_COMPOSITION "Paragraph
-         * analysis"). */
+        TRY(key_at(b, first.item, &key));
+        size_t same_item = first.item; /* An item whose context is this one. */
         for (size_t j = 1; j < g->scalar_count; ++j)
         {
             const litryn_typesetting_scalar current = scalars[g->first_scalar + j];
-            if (current.level != first.level || !script_equal(current.script, first.script))
+            bool equal = true;
+            if (current.item != same_item &&
+                litryn_text_item_at(&b->input, &b->item_at, current.item).context == context)
             {
-                TRY(finish_both(b, &pending, &note));
-                return refuse(b, LITRYN_TYPESETTING_UNSUPPORTED_CLUSTER_BOUNDARY, g->logical_start,
-                              g->logical_length);
+                same_item = current.item;
+            }
+            if (current.item != same_item)
+            {
+                litryn_typesetting_key other;
+                TRY(key_at(b, current.item, &other));
+                TRY(key_equal(b, key, other, &equal));
+            }
+            litryn_typesetting_outcome outcome =
+                !equal ? LITRYN_TYPESETTING_MIXED_STYLE_GRAPHEME
+                : current.level != first.level || !script_equal(current.script, first.script)
+                    ? LITRYN_TYPESETTING_UNSUPPORTED_CLUSTER_BOUNDARY
+                    : LITRYN_TYPESETTING_SHAPED;
+            if (outcome != LITRYN_TYPESETTING_SHAPED)
+            {
+                TRY(finish_run(b, &pending));
+                return refuse(b, outcome, g->logical_start, g->logical_length);
             }
         }
         if (cap && i == cap_first)
@@ -1633,7 +1056,7 @@ static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragr
             TRY(b->request->resolve_font(b->request->font_user, &own, &text_font));
             if (!text_font.found)
             {
-                TRY(finish_both(b, &pending, &note));
+                TRY(finish_run(b, &pending));
                 return refuse(b, LITRYN_TYPESETTING_FONT_UNAVAILABLE, g->logical_start,
                               g->logical_length);
             }
@@ -1643,48 +1066,19 @@ static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragr
         if (cap && cap_context)
         {
             /* Its style's text over the paragraph's; its size is the cap's own. */
-            const litryn_typography_values *v = cap_context->values;
+            const litryn_typography_values *v = &cap_context->values;
             key = (litryn_typesetting_key){.family = v->font_family,
                                            .language = v->language,
                                            .size = key.size,
                                            .weight = v->weight,
-                                           .width = v->width,
                                            .style = v->style,
                                            .features_on = v->features_on,
-                                           .features_off = v->features_off,
-                                           .features = v->features};
-        }
-        /* Small capitals the face lacks are synthesized letter by letter (small_capital). */
-        bool small = false;
-        if (!cap && first.kind == LITRYN_TEXT_ITEM_TEXT && g->logical_length &&
-            b->input.utf8[g->logical_start] != '\t' &&
-            (key.features_on & ((UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_SMCP) |
-                                (UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_C2SC))))
-        {
-            const char *own_family;
-            const char *own_language;
-            TRY(key_text(b, key, &own_family, &own_language));
-            const litryn_typesetting_font_request own = {.key = key,
-                                                         .family = own_family,
-                                                         .language = own_language,
-                                                         .utf8 = b->input.utf8 + g->logical_start,
-                                                         .logical_start = g->logical_start,
-                                                         .logical_length = g->logical_length,
-                                                         .scalars = scalars + g->first_scalar,
-                                                         .scalar_count = g->scalar_count};
-            litryn_typesetting_font own_font = {0};
-            ++b->report.work.fallback_calls;
-            TRY(b->request->resolve_font(b->request->font_user, &own, &own_font));
-            if (own_font.found)
-            {
-                TRY(small_capital(b, g, own_font.face, &key, &small));
-            }
+                                           .features_off = v->features_off};
         }
         bool equal = false;
         if (pending.active)
         {
-            equal = pending.context == context && pending.first_line == b->twin &&
-                    pending.small == small;
+            equal = pending.context == context && pending.first_line == b->twin;
             if (!equal)
             {
                 TRY(key_equal(b, pending.request.key, key, &equal));
@@ -1694,39 +1088,23 @@ static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragr
          * object, whose advance is its width. */
         const bool tab = g->logical_length == 1 && b->input.utf8[g->logical_start] == '\t';
         const bool object = first.kind == LITRYN_TEXT_ITEM_OBJECT;
-        if ((cap && (first.level ^ paragraph->base_level) % 2) || (object && first.level % 2) ||
-            (object && g->scalar_count != 1))
+        if (((tab || cap || object) && first.level % 2) || (object && g->scalar_count != 1))
         {
-            /* A cap stands at its paragraph's start edge, its first letters there only at the
-             * paragraph's own direction: a cap against it (Latin opening a right-to-left
-             * paragraph, Hebrew a left-to-right one) is refused where it stands; so are
-             * right-to-left objects, not built yet, and an object a mark joins. */
-            TRY(finish_both(b, &pending, &note));
+            /* Right-to-left tabs, caps and objects are not built yet, nor an object a mark
+             * joins: refused where they stand. */
+            TRY(finish_run(b, &pending));
             return refuse(b, LITRYN_TYPESETTING_UNSUPPORTED_CLUSTER_BOUNDARY, g->logical_start,
                           g->logical_length);
         }
-        /* A margin note in its line between letters of one run's text joins it (note_joins). */
-        const litryn_text_object *held =
-            object ? litryn_text_object_holding(&b->input, g->logical_start) : NULL;
-        const bool joining =
-            held && held->margin && pending.active && !note.active && equal && !cap && !small &&
-            !pending.tab && !pending.object && !pending.cap && !pending.small &&
-            first.level == pending.request.level && first.level % 2 == 0 &&
-            script_equal(first.script, pending.request.script) &&
-            pending.request.key.position == LITRYN_TYPOGRAPHY_POSITION_NORMAL &&
-            g->logical_length == 3 && note_before(scalars[g->first_scalar - 1].value);
-        if (pending.active &&
-            (!equal || tab || pending.tab || (object && !joining) || pending.object ||
-             (pending.cap != 0) != cap || first.level != pending.request.level ||
-             !script_equal(first.script, pending.request.script)))
+        if (pending.active && (!equal || tab || pending.tab || object || pending.object ||
+                               (pending.cap != 0) != cap || first.level != pending.request.level ||
+                               !script_equal(first.script, pending.request.script)))
         {
-            TRY(finish_both(b, &pending, &note));
+            TRY(finish_run(b, &pending));
         }
         const char *family;
         const char *language;
-        const unsigned char *features;
         TRY(key_text(b, key, &family, &language));
-        TRY(litryn_typesetting_key_features(b->input.typography, &key, &features));
         /* An object's font is its text's for a space (finish_run shapes it as one). */
         litryn_typesetting_scalar blank = scalars[g->first_scalar];
         blank.value = ' ';
@@ -1740,26 +1118,19 @@ static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragr
             .logical_start = g->logical_start,
             .logical_length = object ? 1 : g->logical_length,
             .scalars = object ? &blank : scalars + g->first_scalar,
-            .scalar_count = g->scalar_count,
-            /* Common and Inherited characters stay in the family of the cluster before them in
-             * their run (LANGUAGE "Selection"). */
-            .prefer = pending.active && equal && !tab && !object && !pending.tab &&
-                              !pending.object && first.level == pending.request.level &&
-                              script_equal(first.script, pending.request.script)
-                          ? pending.request.face
-                          : (litryn_typesetting_face){0}};
-        /* Maths is set in the maths face (LANGUAGE §12), its space too. */
+            .scalar_count = g->scalar_count};
+        /* Maths is set in the maths face (LANGUAGE_12 §12), its space too. */
         const litryn_text_object *math_object =
             object ? litryn_text_object_holding(&b->input, g->logical_start) : NULL;
         const bool math = math_object && math_object->math;
         litryn_typesetting_font_request math_request = font_request;
         if (math)
         {
-            /* Its `math-font`, a declared family, else the release's (LANGUAGE §6). */
+            /* Its `math-font`, a declared family, else the release's (LANGUAGE_12 §6). */
             const bool declared = math_object->math_family_length != 0;
             if ((!declared && !b->request->math_family_length) || !b->request->math_face)
             {
-                TRY(finish_both(b, &pending, &note));
+                TRY(finish_run(b, &pending));
                 return refuse(b, LITRYN_TYPESETTING_MATH_UNAVAILABLE, g->logical_start,
                               g->logical_length);
             }
@@ -1769,9 +1140,7 @@ static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragr
             math_request.key.family.length =
                 declared ? math_object->math_family_length : b->request->math_family_length;
             math_request.key.weight = LITRYN_TYPOGRAPHY_NORMAL_WEIGHT;
-            math_request.key.width = LITRYN_TYPOGRAPHY_NORMAL_WIDTH;
             math_request.key.style = LITRYN_TYPOGRAPHY_NORMAL_STYLE;
-            math_request.prefer = (litryn_typesetting_face){0};
         }
         litryn_typesetting_font font = {0};
         ++b->report.work.fallback_calls;
@@ -1779,7 +1148,7 @@ static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragr
                                      &font));
         if (!font.found)
         {
-            TRY(finish_both(b, &pending, &note));
+            TRY(finish_run(b, &pending));
             return refuse(b,
                           !math                             ? LITRYN_TYPESETTING_FONT_UNAVAILABLE
                           : math_object->math_family_length ? LITRYN_TYPESETTING_MATH_FONT
@@ -1787,92 +1156,49 @@ static litryn_result shape_paragraph(builder *b, const litryn_typesetting_paragr
                           g->logical_start, g->logical_length);
         }
         g->face = font.face;
-        if (paragraph->first_line_probe && b->twin && b->face_kept && !object && !cap && !math &&
-            first.kind == LITRYN_TEXT_ITEM_TEXT)
-        {
-            /* The face its plain text would take: an automatic hyphen at the first line's end
-             * joins the two (the prose policy hyphenates within one face). */
-            b->twin = false;
-            litryn_typesetting_key plain;
-            const litryn_result keyed = key_at(b, item, &plain);
-            b->twin = true;
-            TRY(keyed);
-            litryn_typesetting_font_request request = font_request;
-            request.key = plain;
-            TRY(key_text(b, plain, &request.family, &request.language));
-            litryn_typesetting_font own = {0};
-            ++b->report.work.fallback_calls;
-            TRY(b->request->resolve_font(b->request->font_user, &request, &own));
-            b->face_kept = own.found && own.face.value == font.face.value;
-        }
         if (pending.active && font.face.value != pending.request.face.value)
         {
-            TRY(finish_both(b, &pending, &note));
-        }
-        const pending_run fresh =
-            (pending_run){.active = true,
-                          .first_line = b->twin,
-                          .tab = tab,
-                          .object = object,
-                          .cap = cap ? (unsigned char)cap_lines : 0,
-                          .small = small,
-                          .context = context,
-                          .first_scalar = g->first_scalar,
-                          .request = {.utf8 = b->input.utf8,
-                                      .logical_start = g->logical_start,
-                                      .context_start = context_start,
-                                      .context_length = context_end - context_start,
-                                      .beginning = g->logical_start == context_start,
-                                      .key = key,
-                                      .family = family,
-                                      .language = language,
-                                      .features = features,
-                                      .face = font.face,
-                                      .font_token = font.token,
-                                      .level = first.level,
-                                      .direction = first.level % 2 == 0 ? LITRYN_TYPESETTING_LTR
-                                                                        : LITRYN_TYPESETTING_RTL,
-                                      .script = first.script}};
-        if (joining && pending.active)
-        {
-            /* Held until the text after it shows whether it joins (note_after). */
-            note = fresh;
-            note.scalar_count = g->scalar_count;
-            note.request.logical_length = g->logical_length;
-            note.request.ending = g->logical_start + g->logical_length == context_end;
-            continue;
-        }
-        if (note.active)
-        {
-            if (note_after(scalars[note.first_scalar - 1].value, first.value))
-            {
-                ++pending.notes;
-                pending.scalar_count += note.scalar_count;
-                note.active = false;
-            }
-            else
-            {
-                TRY(finish_both(b, &pending, &note));
-            }
+            TRY(finish_run(b, &pending));
         }
         if (!pending.active)
         {
-            pending = fresh;
+            pending = (pending_run){.active = true,
+                                    .first_line = b->twin,
+                                    .tab = tab,
+                                    .object = object,
+                                    .cap = cap ? (unsigned char)cap_lines : 0,
+                                    .context = context,
+                                    .first_scalar = g->first_scalar,
+                                    .request = {.utf8 = b->input.utf8,
+                                                .logical_start = g->logical_start,
+                                                .context_start = context_start,
+                                                .context_length = context_end - context_start,
+                                                .beginning = g->logical_start == context_start,
+                                                .key = key,
+                                                .family = family,
+                                                .language = language,
+                                                .face = font.face,
+                                                .font_token = font.token,
+                                                .level = first.level,
+                                                .direction = first.level % 2 == 0
+                                                                 ? LITRYN_TYPESETTING_LTR
+                                                                 : LITRYN_TYPESETTING_RTL,
+                                                .script = first.script}};
         }
         pending.scalar_count += g->scalar_count;
         pending.request.logical_length =
             g->logical_start + g->logical_length - pending.request.logical_start;
         pending.request.ending = g->logical_start + g->logical_length == context_end;
     }
-    return finish_both(b, &pending, &note);
+    return finish_run(b, &pending);
 }
 
-/* Whether paragraph i sets its first line in a style (LANGUAGE §4): text in a scope with one,
+/* Whether paragraph i sets its first line in a style (LANGUAGE_12 §4): text in a scope with one,
  * not a list's marker, an object or an empty line. */
 static bool first_lined(const builder *b, size_t i)
 {
     const litryn_text_paragraph *p = &b->input.paragraphs[i];
-    return p->paragraph_defaults->first_line_context && p->kind == LITRYN_TEXT_PARAGRAPH_TEXT &&
+    return p->paragraph_defaults.first_line_context && p->kind == LITRYN_TEXT_PARAGRAPH_TEXT &&
            !p->list_marker && !p->object && !p->transient;
 }
 
@@ -1902,19 +1228,6 @@ static size_t first_segment_end(const builder *b, const litryn_typesetting_parag
     return p->logical_start + p->logical_length;
 }
 
-/* A paragraph's direction (LANGUAGE §6): its composition's `direction` where one is written,
- * else the request's. */
-static litryn_typesetting_direction paragraph_direction(const builder *b,
-                                                        const litryn_text_paragraph *input)
-{
-    const litryn_composition_spec *c = &input->paragraph_composition;
-    if (!c->present || c->direction == LITRYN_COMPOSITION_FROM_TEXT)
-    {
-        return b->request->direction;
-    }
-    return c->direction == LITRYN_COMPOSITION_RTL ? LITRYN_TYPESETTING_RTL : LITRYN_TYPESETTING_LTR;
-}
-
 static litryn_result shape_range(builder *b, size_t from, size_t to)
 {
     for (size_t i = from; i < to; ++i)
@@ -1924,7 +1237,7 @@ static litryn_result shape_range(builder *b, size_t from, size_t to)
         litryn_typesetting_paragraph paragraph = {.input_paragraph = i,
                                                   .logical_start = input->logical_start,
                                                   .logical_length = input->logical_length,
-                                                  .policy = paragraph_direction(b, input),
+                                                  .policy = b->request->direction,
                                                   .first_scalar = b->result->scalars.length,
                                                   .first_grapheme = b->result->graphemes.length,
                                                   .first_run = b->result->runs.length,
@@ -1948,7 +1261,6 @@ static litryn_result shape_range(builder *b, size_t from, size_t to)
                 /* A probe: its whole first segment styled, never kept as its final shaping. */
                 styled = segment - paragraph.logical_start;
                 paragraph.first_line_probe = true;
-                b->face_kept = true;
                 ++b->report.work.first_line_probes;
                 if (b->request->retain)
                 {
@@ -1968,8 +1280,6 @@ static litryn_result shape_range(builder *b, size_t from, size_t to)
             b->first_line_end = paragraph.logical_start + styled;
         }
         litryn_result shaped = shape_paragraph(b, &paragraph);
-        paragraph.first_line_face_kept = paragraph.first_line_probe && b->face_kept;
-        b->face_kept = false;
         b->twin = false;
         b->first_line_end = SIZE_MAX;
         TRY(shaped);
@@ -2054,7 +1364,7 @@ static litryn_result put_u64(signer *w, litryn_u64 value)
 static litryn_result put_context(const builder *b, signer *out,
                                  const litryn_typography_context *context)
 {
-    const litryn_typography_values *v = context->values;
+    const litryn_typography_values *v = &context->values;
     const char *family;
     const char *language;
     PUT(litryn_typography_get_text(b->input.typography, v->font_family, &family));
@@ -2071,7 +1381,6 @@ static litryn_result put_context(const builder *b, signer *out,
         PUT(put_u64(out, size[k].negative));
     }
     PUT(put_u64(out, (litryn_u64)v->weight));
-    PUT(put_u64(out, (litryn_u64)v->width));
     PUT(put_u64(out, (litryn_u64)v->style));
     PUT(put_u64(out, v->features_on));
     PUT(put_u64(out, v->features_off));
@@ -2081,34 +1390,20 @@ static litryn_result put_context(const builder *b, signer *out,
     PUT(put_u64(out, v->tracking.negative));
     /* A prose script's position sets its glyphs or its size and shift. */
     PUT(put_u64(out, v->position));
-    /* The character transforms: a horizontal scale every width reads, the rest paint. */
-    const litryn_quantity_rational transforms[] = {v->baseline_shift.absolute, v->baseline_shift.em,
-                                                   v->horizontal_scale, v->vertical_scale,
-                                                   v->slant};
-    for (size_t k = 0; k < sizeof(transforms) / sizeof(*transforms); ++k)
-    {
-        PUT(put_u64(out, transforms[k].numerator));
-        PUT(put_u64(out, transforms[k].denominator));
-        PUT(put_u64(out, transforms[k].negative));
-    }
     /* Not a shaping input, but line breaking reads it: a paragraph kept here keeps its breaks. */
     PUT(put_u64(out, context->nobreak));
     /* Nor its paragraph's tab stops, which its tabs carry (tab_stops_of), leaders included. */
     const litryn_typography_context *scope =
         litryn_typography_context_at(b->input.typography, context->paragraph_scope);
     litryn_tab_stops stops = {0};
-    if (scope &&
-        !litryn_tab_table_stops(litryn_typography_tab_lists(b->input.typography),
-                                litryn_publishing_tab_stops(scope->paragraph_defaults), &stops))
+    if (scope)
     {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
+        litryn_publishing_tab_stops(&scope->paragraph_defaults, &stops);
     }
+    litryn_u64 words[LITRYN_TAB_STOP_WORDS];
+    const unsigned count = litryn_tab_stops_words(&stops, words);
     PUT(put_u64(out, scope != NULL));
-    litryn_tab_words words = {0};
-    for (litryn_u64 word = 0; litryn_tab_stops_word(&stops, &words, &word);)
-    {
-        PUT(put_u64(out, word));
-    }
+    PUT(put_u64s(out, words, count));
     /* Maths' face family (`math-font`), signed only where set so other contexts sign as before. */
     if (v->math_font.length)
     {
@@ -2117,15 +1412,6 @@ static litryn_result put_context(const builder *b, signer *out,
         PUT(put_u64(out, UINT64_C(0x6d617468)));
         PUT(put_u64(out, v->math_font.length));
         PUT(put(out, math, v->math_font.length));
-    }
-    /* The other OpenType features (`features`), a shaping input, signed only where set. */
-    if (v->features.length)
-    {
-        const char *features = NULL;
-        PUT(litryn_typography_get_text(b->input.typography, v->features, &features));
-        PUT(put_u64(out, UINT64_C(0x66656174)));
-        PUT(put_u64(out, v->features.length));
-        PUT(put(out, features, v->features.length));
     }
     return LITRYN_OK;
 }
@@ -2138,11 +1424,12 @@ static litryn_result sign_plan(signer *out, const litryn_text_paragraph *input)
     PUT(put_u64(out, c->present));
     if (c->present)
     {
-        const litryn_u64 fields[] = {c->optimized,
+        const litryn_u64 fields[] = {c->objective,
+                                     c->optimized,
                                      c->justify,
                                      (litryn_u64)c->placement,
                                      c->hyphenation,
-                                     (litryn_u64)c->protrusion | (c->protrusion_amounts ? 2u : 0u),
+                                     c->protrusion,
                                      LITRYN_RANGE_STRETCH(c->word_spacing),
                                      LITRYN_RANGE_SHRINK(c->word_spacing),
                                      LITRYN_RANGE_STRETCH(c->glyph_scaling),
@@ -2150,8 +1437,7 @@ static litryn_result sign_plan(signer *out, const litryn_text_paragraph *input)
                                      LITRYN_RANGE_STRETCH(c->letter_spacing),
                                      LITRYN_RANGE_SHRINK(c->letter_spacing),
                                      c->scoring[0],
-                                     c->scoring[1],
-                                     (litryn_u64)c->direction};
+                                     c->scoring[1]};
         PUT(put_u64s(out, fields, sizeof(fields) / sizeof(fields[0])));
         /* Desired values other than the defaults; a key without them is as it always was. */
         if (litryn_composition_desired(c))
@@ -2162,20 +1448,15 @@ static litryn_result sign_plan(signer *out, const litryn_text_paragraph *input)
                 (litryn_u64)(litryn_i64)c->letter_spacing[LITRYN_RANGE_DESIRED]};
             PUT(put_u64s(out, desired, sizeof(desired) / sizeof(desired[0])));
         }
-        /* Its `protrusion-amounts` table by its content digest. */
-        if (c->protrusion_amounts)
-        {
-            PUT(put_u64(out, c->protrusion_amounts));
-        }
     }
     return LITRYN_OK;
 }
 
-/* Its drop cap (LANGUAGE §4): its lines, letters and style, and its strut, which with its
+/* Its drop cap (LANGUAGE_12 §4): its lines, letters and style, and its strut, which with its
  * fonts set the cap's size. */
 static litryn_result sign_cap(const builder *b, const litryn_text_paragraph *input, signer *out)
 {
-    const litryn_publishing_paragraph *p = input->paragraph_defaults;
+    const litryn_publishing_paragraph *p = &input->paragraph_defaults;
     const bool capped = (p->specified & (1u << LITRYN_PUBLISHING_DROP_CAP)) && p->drop_cap;
     PUT(put_u64(out, capped));
     if (!capped)
@@ -2245,7 +1526,7 @@ static litryn_result sign_records(const builder *b, const litryn_text_paragraph 
     return LITRYN_OK;
 }
 
-/* Its inline objects (LANGUAGE §5), whose items are one U+FFFC each (inline maths with breaks,
+/* Its inline objects (LANGUAGE_12 §5), whose items are one U+FFFC each (inline maths with breaks,
  * one per piece and space, all fixed by its notation, signed here): each one's place, box and
  * picture. */
 static litryn_result sign_objects(const builder *b, const litryn_text_paragraph *input, signer *out)
@@ -2263,16 +1544,9 @@ static litryn_result sign_objects(const builder *b, const litryn_text_paragraph 
             const litryn_u64 words[] = {r[k].numerator, r[k].denominator, r[k].negative};
             PUT(put_u64s(out, words, 3));
         }
-        const size_t resource_length = o->resource ? strlen(o->resource) : 0;
-        PUT(put_u64(out, resource_length));
-        PUT(put(out, o->resource, resource_length));
-        if (!o->artwork)
-        {
-            /* An image is named by its bytes' digest, its resource name empty. */
-            PUT(put(out, o->digest, sizeof(o->digest)));
-        }
-        const litryn_u64 picture[] = {o->artwork, o->fit, o->align, o->clip, o->margin};
-        PUT(put_u64s(out, picture, 5));
+        PUT(put(out, o->resource, sizeof(o->resource)));
+        const litryn_u64 picture[] = {o->artwork, o->fit, o->align, o->clip};
+        PUT(put_u64s(out, picture, 4));
         if (o->math)
         {
             /* Maths: its style, exact notation and the family of the face it is laid out in. */
@@ -2288,7 +1562,7 @@ static litryn_result sign_objects(const builder *b, const litryn_text_paragraph 
     return put_u64(out, 0);
 }
 
-/* Its first line's style (LANGUAGE §4): each of its suppliers' contexts' twin by value, what
+/* Its first line's style (LANGUAGE_12 §4): each of its suppliers' contexts' twin by value, what
  * the caller says chooses its break, and last its form byte, zero (paragraph_mark.form). */
 static litryn_result sign_first_line(const builder *b, const litryn_text_paragraph *input,
                                      const litryn_text_chunk_place *place, signer *out)
@@ -2351,7 +1625,7 @@ static litryn_result sign_suppliers(const builder *b, const litryn_text_paragrap
         PUT(put_u64(out, context != NULL));
         if (context)
         {
-            PUT(put_u64(out, context->values->decoration));
+            PUT(put_u64(out, context->values.decoration));
             PUT(put_context(b, out, context));
         }
     }
@@ -2436,180 +1710,39 @@ static bool same_signature(const litryn_typesetting_result *a, size_t i,
                   (const unsigned char *)c->signatures.data + c_start, am[i].end - a_start) == 0;
 }
 
-/* A shaping's scalars, graphemes, glyphs and clusters, numbered as it numbered them: the records
- * results read as pieces (litryn_typesetting_piece), shared by reference. One allocation holds
- * the chunk and its four arrays, which never change. */
-typedef struct chunk
-{
-    litryn_allocator allocator;
-    size_t references;
-    size_t size; /* Of the allocation. */
-    litryn_typesetting_scalar *scalars;
-    litryn_typesetting_grapheme *graphemes;
-    litryn_typesetting_glyph *glyphs;
-    litryn_typesetting_cluster *clusters;
-    bool listed; /* While a join lists the chunks its pieces read. */
-} chunk;
-
-/* The largest alignment of the chunk and its records. */
-#define LARGER(a, b) ((a) > (b) ? (a) : (b))
-#define CHUNK_ALIGN \
-    LARGER( \
-        LARGER(_Alignof(chunk), _Alignof(litryn_typesetting_scalar)), \
-        LARGER(LARGER(_Alignof(litryn_typesetting_grapheme), _Alignof(litryn_typesetting_glyph)), \
-               _Alignof(litryn_typesetting_cluster)))
-
-static void chunk_drop(chunk *c)
-{
-    if (c && !--c->references)
-    {
-        litryn_deallocate(c->allocator, c, c->size, CHUNK_ALIGN);
-    }
-}
-
-/* Room for `count` records of `size` bytes aligned to `align`, after `*at` bytes. */
-static bool chunk_room(size_t *at, size_t count, size_t size, size_t align, size_t *place)
-{
-    const size_t start = (*at + align - 1) / align * align;
-    if (start < *at || (size && count > (SIZE_MAX - start) / size))
-    {
-        return false;
-    }
-    *place = start;
-    *at = start + count * size;
-    return true;
-}
-
-/* A chunk for lengths[k] records of each kind, its records to be written. */
-static litryn_result chunk_make(litryn_allocator allocator,
-                                const size_t lengths[LITRYN_TYPESETTING_KINDS], chunk **out)
-{
-    size_t at = sizeof(chunk);
-    size_t place[LITRYN_TYPESETTING_KINDS];
-    if (!chunk_room(&at, lengths[LITRYN_TYPESETTING_SCALARS], sizeof(litryn_typesetting_scalar),
-                    _Alignof(litryn_typesetting_scalar), &place[LITRYN_TYPESETTING_SCALARS]) ||
-        !chunk_room(&at, lengths[LITRYN_TYPESETTING_GRAPHEMES], sizeof(litryn_typesetting_grapheme),
-                    _Alignof(litryn_typesetting_grapheme), &place[LITRYN_TYPESETTING_GRAPHEMES]) ||
-        !chunk_room(&at, lengths[LITRYN_TYPESETTING_GLYPHS], sizeof(litryn_typesetting_glyph),
-                    _Alignof(litryn_typesetting_glyph), &place[LITRYN_TYPESETTING_GLYPHS]) ||
-        !chunk_room(&at, lengths[LITRYN_TYPESETTING_CLUSTERS], sizeof(litryn_typesetting_cluster),
-                    _Alignof(litryn_typesetting_cluster), &place[LITRYN_TYPESETTING_CLUSTERS]))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    void *block = NULL;
-    PUT(litryn_allocate(allocator, at, CHUNK_ALIGN, &block));
-    unsigned char *bytes = block;
-    chunk *c = block;
-    *c = (chunk){
-        .allocator = allocator,
-        .references = 1,
-        .size = at,
-        .scalars = (litryn_typesetting_scalar *)(void *)(bytes + place[LITRYN_TYPESETTING_SCALARS]),
-        .graphemes =
-            (litryn_typesetting_grapheme *)(void *)(bytes + place[LITRYN_TYPESETTING_GRAPHEMES]),
-        .glyphs = (litryn_typesetting_glyph *)(void *)(bytes + place[LITRYN_TYPESETTING_GLYPHS]),
-        .clusters =
-            (litryn_typesetting_cluster *)(void *)(bytes + place[LITRYN_TYPESETTING_CLUSTERS])};
-    *out = c;
-    return LITRYN_OK;
-}
-
-static litryn_typesetting_piece piece_of(const chunk *c, size_t paragraph, size_t paragraph_end)
-{
-    return (litryn_typesetting_piece){.scalars = c->scalars,
-                                      .graphemes = c->graphemes,
-                                      .glyphs = c->glyphs,
-                                      .clusters = c->clusters,
-                                      .chunk = c,
-                                      .paragraph = paragraph,
-                                      .paragraph_end = paragraph_end};
-}
-
-/* The records shaped become a chunk of their own, the result's one piece; the vectors they were
- * shaped into are freed. */
-static litryn_result publish(litryn_typesetting_result *r)
-{
-    PUT(litryn_vector_reserve_exact(&r->pieces, 1));
-    PUT(litryn_vector_reserve_exact(&r->chunks, 1));
-    litryn_vector *shaped[] = {&r->scalars, &r->graphemes, &r->glyphs, &r->clusters};
-    const size_t lengths[] = {r->scalars.length, r->graphemes.length, r->glyphs.length,
-                              r->clusters.length};
-    chunk *c = NULL;
-    PUT(chunk_make(r->allocator, lengths, &c));
-    void *const to[] = {c->scalars, c->graphemes, c->glyphs, c->clusters};
-    for (size_t k = 0; k < LITRYN_TYPESETTING_KINDS; ++k)
-    {
-        if (lengths[k])
-        {
-            memcpy(to[k], shaped[k]->data, lengths[k] * shaped[k]->element_size);
-        }
-        r->total[k] = lengths[k];
-        litryn_vector_destroy(shaped[k]);
-        *shaped[k] = (litryn_vector){0};
-    }
-    const litryn_typesetting_piece piece = piece_of(c, 0, r->paragraphs.length);
-    PUT(litryn_vector_append(&r->chunks, &c, 1)); /* Reserved: cannot fail. */
-    PUT(litryn_vector_append(&r->pieces, &piece, 1));
-    return LITRYN_OK;
-}
-
-static litryn_typesetting_view view_of(const litryn_typesetting_result *r)
-{
-    return (litryn_typesetting_view){.itemization = r->itemization,
-                                     .paragraphs = r->paragraphs.data,
-                                     .paragraph_count = r->paragraphs.length,
-                                     .runs = r->runs.data,
-                                     .run_count = r->runs.length,
-                                     .scalar_count = r->total[LITRYN_TYPESETTING_SCALARS],
-                                     .grapheme_count = r->total[LITRYN_TYPESETTING_GRAPHEMES],
-                                     .glyph_count = r->total[LITRYN_TYPESETTING_GLYPHS],
-                                     .cluster_count = r->total[LITRYN_TYPESETTING_CLUSTERS],
-                                     .pieces = r->pieces.data,
-                                     .piece_count = r->pieces.length,
-                                     .tab_lists = &r->tab_lists};
-}
-
 /* Record counts before paragraph `at` (runs, and so glyphs and clusters, are in paragraph
- * order), of paragraphs and runs with these totals. Index deltas between results are applied
- * modulo the field width: every final value is within the 32 bits checked. */
+ * order). Index deltas between results, applied modulo the field width: every final value is
+ * within the 32 bits checked. */
 typedef struct counts
 {
     size_t scalar, grapheme, run, glyph, cluster;
 } counts;
 
-static counts counts_before(const litryn_vector *paragraphs, const litryn_vector *runs,
-                            const size_t total[LITRYN_TYPESETTING_KINDS], size_t at)
+static counts before(const litryn_typesetting_result *r, size_t at)
 {
     counts c;
-    if (at < paragraphs->length)
+    if (at < r->paragraphs.length)
     {
         const litryn_typesetting_paragraph *p =
-            &((const litryn_typesetting_paragraph *)paragraphs->data)[at];
+            &((const litryn_typesetting_paragraph *)r->paragraphs.data)[at];
         c = (counts){p->first_scalar, p->first_grapheme, p->first_run, 0, 0};
     }
     else
     {
-        c = (counts){total[LITRYN_TYPESETTING_SCALARS], total[LITRYN_TYPESETTING_GRAPHEMES],
-                     runs->length, 0, 0};
+        c = (counts){r->scalars.length, r->graphemes.length, r->runs.length, 0, 0};
     }
-    if (c.run < runs->length)
+    if (c.run < r->runs.length)
     {
-        const litryn_typesetting_run *run = &((const litryn_typesetting_run *)runs->data)[c.run];
+        const litryn_typesetting_run *run = &((const litryn_typesetting_run *)r->runs.data)[c.run];
         c.glyph = run->first_glyph;
         c.cluster = run->first_cluster;
     }
     else
     {
-        c.glyph = total[LITRYN_TYPESETTING_GLYPHS];
-        c.cluster = total[LITRYN_TYPESETTING_CLUSTERS];
+        c.glyph = r->glyphs.length;
+        c.cluster = r->clusters.length;
     }
     return c;
-}
-
-static counts before(const litryn_typesetting_result *r, size_t at)
-{
-    return counts_before(&r->paragraphs, &r->runs, r->total, at);
 }
 
 typedef struct shift
@@ -2618,21 +1751,73 @@ typedef struct shift
     counts index;
 } shift;
 
+static litryn_u32 add32(litryn_u32 value, size_t delta)
+{
+    return (litryn_u32)(value + delta); /* Modulo: the result is within 32 bits. */
+}
+
+/* A paragraph's records, already at their place, renumbered: paragraph `at`, its bytes and items
+ * by `d.byte` and `d.item`, its indexes by `d.index`. */
+static void rebase(litryn_typesetting_result *r, size_t at, const shift *d)
+{
+    litryn_typesetting_paragraph *p = &((litryn_typesetting_paragraph *)r->paragraphs.data)[at];
+    p->input_paragraph = at;
+    p->logical_start += d->byte;
+    p->first_scalar += d->index.scalar;
+    p->first_grapheme += d->index.grapheme;
+    p->first_run += d->index.run;
+    litryn_typesetting_scalar *scalars = r->scalars.data;
+    for (size_t i = p->first_scalar; i < p->first_scalar + p->scalar_count; ++i)
+    {
+        scalars[i].logical_start = add32(scalars[i].logical_start, d->byte);
+        scalars[i].item = add32(scalars[i].item, d->item);
+        scalars[i].grapheme = add32(scalars[i].grapheme, d->index.grapheme);
+    }
+    litryn_typesetting_grapheme *graphemes = r->graphemes.data;
+    for (size_t i = p->first_grapheme; i < p->first_grapheme + p->grapheme_count; ++i)
+    {
+        graphemes[i].logical_start = add32(graphemes[i].logical_start, d->byte);
+        graphemes[i].first_scalar = add32(graphemes[i].first_scalar, d->index.scalar);
+    }
+    litryn_typesetting_run *runs = r->runs.data;
+    litryn_typesetting_glyph *glyphs = r->glyphs.data;
+    litryn_typesetting_cluster *clusters = r->clusters.data;
+    for (size_t i = p->first_run; i < p->first_run + p->run_count; ++i)
+    {
+        litryn_typesetting_run *run = &runs[i];
+        run->paragraph = at;
+        run->logical_start += d->byte;
+        run->context_start += d->byte;
+        run->first_glyph += d->index.glyph;
+        run->first_cluster += d->index.cluster;
+        for (size_t k = run->first_cluster; k < run->first_cluster + run->cluster_count; ++k)
+        {
+            clusters[k].run = add32(clusters[k].run, d->index.run);
+            clusters[k].logical_start = add32(clusters[k].logical_start, d->byte);
+            clusters[k].first_glyph = add32(clusters[k].first_glyph, d->index.glyph);
+        }
+        for (size_t k = run->first_glyph; k < run->first_glyph + run->glyph_count; ++k)
+        {
+            glyphs[k].cluster = add32(glyphs[k].cluster, d->index.cluster);
+        }
+    }
+}
+
 /* A kept paragraph's run keys, read again from each run's first scalar's item (its record's item
- * plus `item`): the key's strings are ranges of the new typography pool. Paragraph `at` of `v`;
- * with `keys` NULL, only whether every key can be read. */
-static litryn_result rekey(builder *b, const litryn_typesetting_view *v, size_t at, size_t item,
+ * plus `item`): the key's strings are ranges of the new typography pool. With `keys` NULL, only
+ * whether every key can be read. */
+static litryn_result rekey(builder *b, const litryn_typesetting_result *r, size_t at, size_t item,
                            litryn_typesetting_run *keys)
 {
-    const litryn_typesetting_paragraph *p = &v->paragraphs[at];
-    const litryn_typesetting_run *runs = v->runs;
+    const litryn_typesetting_paragraph *p =
+        &((const litryn_typesetting_paragraph *)r->paragraphs.data)[at];
+    const litryn_typesetting_scalar *scalars = r->scalars.data;
+    const litryn_typesetting_run *runs = r->runs.data;
     size_t scalar = p->first_scalar;
     for (size_t i = p->first_run; i < p->first_run + p->run_count; ++i)
     {
-        litryn_typesetting_scalar found = {0};
         while (scalar < p->first_scalar + p->scalar_count &&
-               (found = litryn_typesetting_scalar_at(v, scalar)).logical_start !=
-                   runs[i].logical_start)
+               scalars[scalar].logical_start != runs[i].logical_start)
         {
             ++scalar;
         }
@@ -2641,23 +1826,24 @@ static litryn_result rekey(builder *b, const litryn_typesetting_view *v, size_t 
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         litryn_typesetting_key key;
-        /* A run of its first line's text reads its contexts' twins (LANGUAGE §4). */
+        /* A run of its first line's text reads its contexts' twins (LANGUAGE_12 §4). */
         b->twin = p->first_line != LITRYN_TYPESETTING_FIRST_LINE_NONE &&
                   runs[i].logical_start - p->logical_start < p->first_line;
-        const litryn_result read = key_at(b, found.item + item, &key);
+        const litryn_result read = key_at(b, scalars[scalar].item + item, &key);
         b->twin = false;
         PUT(read);
         if (runs[i].drop_cap)
         {
-            /* A drop cap's: its paragraph's cap style over its letters' (LANGUAGE §4), at the
+            /* A drop cap's: its paragraph's cap style over its letters' (LANGUAGE_12 §4), at the
              * size it was set at (its signature holds every input of that). */
             const litryn_typography_context *own = litryn_typography_context_at(
                 b->input.typography,
-                litryn_text_item_at(&b->input, &b->key_item_at, found.item + item).context);
+                litryn_text_item_at(&b->input, &b->key_item_at, scalars[scalar].item + item)
+                    .context);
             const litryn_typography_context *scope =
                 own ? litryn_typography_context_at(b->input.typography, own->paragraph_scope)
                     : NULL;
-            const size_t style = scope ? scope->paragraph_defaults->drop_cap_context : 0;
+            const size_t style = scope ? scope->paragraph_defaults.drop_cap_context : 0;
             const litryn_typography_context *cap =
                 style ? litryn_typography_context_at(b->input.typography, style - 1) : NULL;
             if (!scope || (style && !cap))
@@ -2666,14 +1852,12 @@ static litryn_result rekey(builder *b, const litryn_typesetting_view *v, size_t 
             }
             if (cap)
             {
-                key = (litryn_typesetting_key){.family = cap->values->font_family,
-                                               .language = cap->values->language,
-                                               .weight = cap->values->weight,
-                                               .width = cap->values->width,
-                                               .style = cap->values->style,
-                                               .features_on = cap->values->features_on,
-                                               .features_off = cap->values->features_off,
-                                               .features = cap->values->features};
+                key = (litryn_typesetting_key){.family = cap->values.font_family,
+                                               .language = cap->values.language,
+                                               .weight = cap->values.weight,
+                                               .style = cap->values.style,
+                                               .features_on = cap->values.features_on,
+                                               .features_off = cap->values.features_off};
             }
             key.size = runs[i].key.size;
         }
@@ -2683,150 +1867,47 @@ static litryn_result rekey(builder *b, const litryn_typesetting_view *v, size_t 
             const litryn_u64 glyphs = (UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_SUPS) |
                                       (UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_SUBS) |
                                       (UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_SINF);
-            /* A nested script's key is synthesized already (nested_script); a tab or object in
-             * one was set at its text's own size, which its run holds. */
-            const bool nested = key.shift.numerator != 0;
             key.position = runs[i].key.position;
             key.features_on |= runs[i].key.features_on & glyphs;
             key.features_off &= ~(runs[i].key.features_on & glyphs);
-            key.size = runs[i].key.shift.numerator || nested ? runs[i].key.size : key.size;
             key.shift = runs[i].key.shift;
+            key.size = runs[i].key.shift.numerator ? runs[i].key.size : key.size;
         }
-        if ((key.features_on & ((UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_SMCP) |
-                                (UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_C2SC))) &&
-            litryn_typesetting_capitals(&runs[i].key))
+        if (keys)
         {
-            /* Synthesized small capitals: a decision of its face and letters (small_capital),
-             * which its paragraph's signature holds every input of. */
-            key.size = runs[i].key.size;
-            key.baseline_shift = runs[i].key.baseline_shift;
-            key.features_on = runs[i].key.features_on;
-            key.features_off = runs[i].key.features_off;
+            keys[i - p->first_run].key = key;
         }
-        keys[i - p->first_run].key = key;
     }
     return LITRYN_OK;
 }
 
-/* Paragraph `from` of `v` placed as paragraph `at`, its runs appended to `runs`, every number
- * moved by `d`. */
-static litryn_result place(const litryn_typesetting_view *v, size_t from, size_t at, const shift *d,
-                           litryn_vector *paragraphs, litryn_vector *runs)
+static litryn_result room(litryn_vector *v, size_t length)
 {
-    litryn_typesetting_paragraph p = v->paragraphs[from];
-    const size_t first_run = p.first_run;
-    p.input_paragraph = at;
-    p.logical_start += d->byte;
-    p.first_scalar += d->index.scalar;
-    p.first_grapheme += d->index.grapheme;
-    p.first_run = runs->length;
-    PUT(litryn_vector_append(paragraphs, &p, 1));
-    for (size_t i = first_run; i < first_run + p.run_count; ++i)
-    {
-        litryn_typesetting_run run = v->runs[i];
-        run.paragraph = at;
-        run.logical_start += d->byte;
-        run.context_start += d->byte;
-        run.first_glyph += d->index.glyph;
-        run.first_cluster += d->index.cluster;
-        PUT(litryn_vector_append(runs, &run, 1));
-    }
-    return LITRYN_OK;
+    /* A little headroom, not doubling: the vectors hold the whole story. */
+    return length <= v->capacity ? LITRYN_OK
+                                 : litryn_vector_reserve_exact(v, length + length / 64 + 16);
 }
 
-static bool piece_same(const litryn_typesetting_piece *a, const litryn_typesetting_piece *c)
+/* into: [0, keep) stays, [from, length) moves to follow `middle`, copied in at `keep`. */
+static void splice(litryn_vector *into, size_t keep, size_t from, const litryn_vector *middle)
 {
-    for (size_t k = 0; k < LITRYN_TYPESETTING_KINDS; ++k)
+    const size_t size = into->element_size;
+    unsigned char *data = into->data;
+    const size_t tail = into->length - from;
+    if (tail != 0 && keep + middle->length != from)
     {
-        if (a->delta[k] != c->delta[k])
-        {
-            return false;
-        }
+        memmove(data + (keep + middle->length) * size, data + from * size, tail * size);
     }
-    return a->chunk == c->chunk && a->runs == c->runs && a->logical == c->logical &&
-           a->items == c->items;
+    if (middle->length != 0)
+    {
+        memcpy(data + keep * size, middle->data, middle->length * size);
+    }
+    into->length = keep + middle->length + tail;
 }
 
-/* Paragraph `at` as a piece of `from`'s piece, its numbers moved by `d`, merged into the last
- * piece when that one reads the same records the same way. */
-static litryn_result add_piece(litryn_vector *pieces, const litryn_typesetting_piece *from,
-                               size_t at, const shift *d)
-{
-    litryn_typesetting_piece p = *from;
-    p.delta[LITRYN_TYPESETTING_SCALARS] += d->index.scalar;
-    p.delta[LITRYN_TYPESETTING_GRAPHEMES] += d->index.grapheme;
-    p.delta[LITRYN_TYPESETTING_GLYPHS] += d->index.glyph;
-    p.delta[LITRYN_TYPESETTING_CLUSTERS] += d->index.cluster;
-    p.runs += d->index.run;
-    p.logical += d->byte;
-    p.items += d->item;
-    p.paragraph = at;
-    p.paragraph_end = at + 1;
-    litryn_typesetting_piece *last =
-        pieces->length ? (litryn_typesetting_piece *)pieces->data + pieces->length - 1 : NULL;
-    if (last && last->paragraph_end == at && piece_same(last, &p))
-    {
-        last->paragraph_end = at + 1;
-        return LITRYN_OK;
-    }
-    return litryn_vector_append(pieces, &p, 1);
-}
-
-/* The piece of `v` holding paragraph q's records. */
-static const litryn_typesetting_piece *piece_at(const litryn_typesetting_view *v, size_t q)
-{
-    size_t lo = 0;
-    size_t hi = v->piece_count;
-    while (hi - lo > 1)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (v->pieces[mid].paragraph <= q)
-        {
-            lo = mid;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    return &v->pieces[lo];
-}
-
-/* Past this many pieces a join copies its records into one chunk, so that reading a record
- * stays a short search however many paragraphs were changed one at a time. */
-#define FLAT_PIECES 64u
-
-/* The records `v` reads, copied with the view's numbers into one chunk. */
-static litryn_result flatten(litryn_allocator allocator, const litryn_typesetting_view *v,
-                             chunk **out)
-{
-    const size_t lengths[] = {v->scalar_count, v->grapheme_count, v->glyph_count, v->cluster_count};
-    chunk *c = NULL;
-    PUT(chunk_make(allocator, lengths, &c));
-    for (size_t i = 0; i < v->scalar_count; ++i)
-    {
-        c->scalars[i] = litryn_typesetting_scalar_at(v, i);
-    }
-    for (size_t i = 0; i < v->grapheme_count; ++i)
-    {
-        c->graphemes[i] = litryn_typesetting_grapheme_at(v, i);
-    }
-    for (size_t i = 0; i < v->glyph_count; ++i)
-    {
-        c->glyphs[i] = litryn_typesetting_glyph_at(v, i);
-    }
-    for (size_t i = 0; i < v->cluster_count; ++i)
-    {
-        c->clusters[i] = litryn_typesetting_cluster_at(v, i);
-    }
-    *out = c;
-    return LITRYN_OK;
-}
-
-/* `old`'s paragraphs [0, front) and its last `back` stay, renumbered for the new input, as pieces
- * of the chunks holding their records; the middle's records, shaped into `middle` from zero, are
- * a piece between them. Paragraphs and runs are copied with their numbers moved. Everything is
- * built beside `old`, which changes only once nothing can fail: an error leaves it as it was. */
+/* `old`'s paragraphs [0, front) and its last `back` stay, renumbered for the new input; the
+ * middle's records, shaped into `middle` from zero, go between them. Everything that can fail
+ * (room, keys) is done before anything moves: an error leaves `old` as it was. */
 static litryn_result join(builder *b, litryn_typesetting_result *old,
                           const litryn_typesetting_result *middle, size_t front, size_t back)
 {
@@ -2834,11 +1915,10 @@ static litryn_result join(builder *b, litryn_typesetting_result *old,
     const size_t now = b->input.paragraph_count;
     const counts head = before(old, front);
     const counts tail = before(old, was - back);
-    const counts mid = {middle->total[LITRYN_TYPESETTING_SCALARS],
-                        middle->total[LITRYN_TYPESETTING_GRAPHEMES], middle->runs.length,
-                        middle->total[LITRYN_TYPESETTING_GLYPHS],
-                        middle->total[LITRYN_TYPESETTING_CLUSTERS]};
-    const counts end = before(old, was);
+    const counts mid = {middle->scalars.length, middle->graphemes.length, middle->runs.length,
+                        middle->glyphs.length, middle->clusters.length};
+    const counts end = {old->scalars.length, old->graphemes.length, old->runs.length,
+                        old->glyphs.length, old->clusters.length};
     const size_t lengths[] = {head.scalar + mid.scalar + (end.scalar - tail.scalar),
                               head.grapheme + mid.grapheme + (end.grapheme - tail.grapheme),
                               head.run + mid.run + (end.run - tail.run),
@@ -2851,143 +1931,70 @@ static litryn_result join(builder *b, litryn_typesetting_result *old,
             return LITRYN_ERROR_LIMIT;
         }
     }
-    const litryn_typesetting_view seen = view_of(old);
-    const litryn_typesetting_view made = view_of(middle);
+    /* Every kept run's key can be read again (rekey cannot fail after the move): each run's first
+     * scalar's, which is all rekey reads. */
     const paragraph_mark *was_marks = old->marks.data;
-    const counts moved = {head.scalar + mid.scalar - tail.scalar,
-                          head.grapheme + mid.grapheme - tail.grapheme,
-                          head.run + mid.run - tail.run, head.glyph + mid.glyph - tail.glyph,
-                          head.cluster + mid.cluster - tail.cluster};
-    litryn_vector paragraphs = {0}, runs = {0}, pieces = {0}, chunks = {0};
-    litryn_result s =
-        litryn_vector_init(&paragraphs, old->allocator, sizeof(litryn_typesetting_paragraph),
-                           _Alignof(litryn_typesetting_paragraph));
-    s = s == LITRYN_OK ? litryn_vector_init(&runs, old->allocator, sizeof(litryn_typesetting_run),
-                                            _Alignof(litryn_typesetting_run))
-                       : s;
-    s = s == LITRYN_OK
-            ? litryn_vector_init(&pieces, old->allocator, sizeof(litryn_typesetting_piece),
-                                 _Alignof(litryn_typesetting_piece))
-            : s;
-    s = s == LITRYN_OK
-            ? litryn_vector_init(&chunks, old->allocator, sizeof(chunk *), _Alignof(chunk *))
-            : s;
-    s = s == LITRYN_OK ? litryn_vector_reserve_exact(&paragraphs, now) : s;
-    s = s == LITRYN_OK ? litryn_vector_reserve_exact(&runs, lengths[2]) : s;
-    for (size_t at = 0; s == LITRYN_OK && at < now; ++at)
+    for (size_t at = 0; at < now; ++at)
+    {
+        if (at >= front && at < now - back)
+        {
+            continue;
+        }
+        const size_t from = at < front ? at : at - now + was;
+        const size_t item = b->input.paragraphs[at].first_item - was_marks[from].first_item;
+        PUT(rekey(b, old, from, item, NULL));
+    }
+    PUT(room(&old->paragraphs, now));
+    PUT(room(&old->scalars, lengths[0]));
+    PUT(room(&old->graphemes, lengths[1]));
+    PUT(room(&old->runs, lengths[2]));
+    PUT(room(&old->glyphs, lengths[3]));
+    PUT(room(&old->clusters, lengths[4]));
+    const paragraph_mark *marks = old->marks.data;
+    splice(&old->paragraphs, front, was - back, &middle->paragraphs);
+    splice(&old->scalars, head.scalar, tail.scalar, &middle->scalars);
+    splice(&old->graphemes, head.grapheme, tail.grapheme, &middle->graphemes);
+    splice(&old->runs, head.run, tail.run, &middle->runs);
+    splice(&old->glyphs, head.glyph, tail.glyph, &middle->glyphs);
+    splice(&old->clusters, head.cluster, tail.cluster, &middle->clusters);
+    const litryn_typesetting_paragraph *records = old->paragraphs.data;
+    for (size_t at = 0; at < now; ++at)
     {
         const bool kept = at < front || at >= now - back;
         const size_t from = at < front ? at : at - now + was; /* Its old paragraph, when kept. */
-        shift d = {.index = head};
-        if (kept)
+        shift d = {0};
+        if (!kept)
         {
-            const litryn_text_paragraph *input = &b->input.paragraphs[at];
-            d.byte = input->logical_start - seen.paragraphs[from].logical_start;
-            d.item = input->first_item - was_marks[from].first_item;
-            d.index = at < front ? (counts){0} : moved;
-            s = place(&seen, from, at, &d, &paragraphs, &runs);
-            s = s == LITRYN_OK ? add_piece(&pieces, piece_at(&seen, from), at, &d) : s;
-            if (s == LITRYN_OK)
-            {
-                /* Every kept run's key read again: each run's first scalar's. */
-                const litryn_typesetting_paragraph *p =
-                    (const litryn_typesetting_paragraph *)paragraphs.data + at;
-                s = rekey(b, &seen, from, d.item,
-                          (litryn_typesetting_run *)runs.data + p->first_run);
-            }
+            d.index = head;
         }
         else
         {
-            s = place(&made, at - front, at, &d, &paragraphs, &runs);
-            s = s == LITRYN_OK ? add_piece(&pieces, piece_at(&made, at - front), at, &d) : s;
+            const litryn_text_paragraph *input = &b->input.paragraphs[at];
+            d.byte = input->logical_start - records[at].logical_start;
+            d.item = input->first_item - marks[from].first_item;
+            if (at >= front)
+            {
+                d.index = (counts){
+                    head.scalar + mid.scalar - tail.scalar,
+                    head.grapheme + mid.grapheme - tail.grapheme, head.run + mid.run - tail.run,
+                    head.glyph + mid.glyph - tail.glyph, head.cluster + mid.cluster - tail.cluster};
+            }
         }
-    }
-    /* Each piece's first records, now that every paragraph and run has its number. */
-    litryn_typesetting_piece *ps = pieces.data;
-    for (size_t i = 0; s == LITRYN_OK && i < pieces.length; ++i)
-    {
-        const counts c = counts_before(
-            &paragraphs, &runs, (const size_t[]){lengths[0], lengths[1], lengths[3], lengths[4]},
-            ps[i].paragraph);
-        ps[i].first[LITRYN_TYPESETTING_SCALARS] = c.scalar;
-        ps[i].first[LITRYN_TYPESETTING_GRAPHEMES] = c.grapheme;
-        ps[i].first[LITRYN_TYPESETTING_GLYPHS] = c.glyph;
-        ps[i].first[LITRYN_TYPESETTING_CLUSTERS] = c.cluster;
-    }
-    chunk *flat = NULL;
-    if (s == LITRYN_OK && pieces.length > FLAT_PIECES)
-    {
-        const litryn_typesetting_view joined = {.paragraphs = paragraphs.data,
-                                                .paragraph_count = paragraphs.length,
-                                                .runs = runs.data,
-                                                .run_count = runs.length,
-                                                .scalar_count = lengths[0],
-                                                .grapheme_count = lengths[1],
-                                                .glyph_count = lengths[3],
-                                                .cluster_count = lengths[4],
-                                                .pieces = pieces.data,
-                                                .piece_count = pieces.length};
-        s = flatten(old->allocator, &joined, &flat);
-        if (s == LITRYN_OK)
+        if (d.byte || d.item || d.index.scalar || d.index.grapheme || d.index.run ||
+            d.index.glyph || d.index.cluster || records[at].input_paragraph != at)
         {
-            pieces.length = 1;
-            ps[0] = piece_of(flat, 0, now);
+            rebase(old, at, &d);
         }
-    }
-    s = s == LITRYN_OK ? litryn_vector_reserve_exact(&chunks, pieces.length) : s;
-    if (s != LITRYN_OK)
-    {
-        chunk_drop(flat);
-        litryn_vector_destroy(&paragraphs);
-        litryn_vector_destroy(&runs);
-        litryn_vector_destroy(&pieces);
-        litryn_vector_destroy(&chunks);
-        return s;
-    }
-    /* Nothing fails from here: the chunks the pieces read are held, the old ones dropped. */
-    for (size_t i = 0; i < pieces.length; ++i)
-    {
-        chunk *c = (chunk *)ps[i].chunk;
-        if (!c->listed)
+        const litryn_typesetting_paragraph *moved =
+            &((const litryn_typesetting_paragraph *)old->paragraphs.data)[at];
+        if (kept && rekey(b, old, at, 0,
+                          (litryn_typesetting_run *)old->runs.data + moved->first_run) != LITRYN_OK)
         {
-            c->listed = true;
-            c->references += c != flat;
-            (void)litryn_vector_append(&chunks, &c, 1);
+            return LITRYN_ERROR_INVALID_ARGUMENT; /* Not reached: checked above. */
         }
     }
-    chunk **held = chunks.data;
-    for (size_t i = 0; i < chunks.length; ++i)
-    {
-        held[i]->listed = false;
-    }
-    chunk **dropped = old->chunks.data;
-    for (size_t i = 0; i < old->chunks.length; ++i)
-    {
-        chunk_drop(dropped[i]);
-    }
-    litryn_vector_destroy(&old->paragraphs);
-    litryn_vector_destroy(&old->runs);
-    litryn_vector_destroy(&old->pieces);
-    litryn_vector_destroy(&old->chunks);
-    old->paragraphs = paragraphs;
-    old->runs = runs;
-    old->pieces = pieces;
-    old->chunks = chunks;
-    old->total[LITRYN_TYPESETTING_SCALARS] = lengths[0];
-    old->total[LITRYN_TYPESETTING_GRAPHEMES] = lengths[1];
-    old->total[LITRYN_TYPESETTING_GLYPHS] = lengths[3];
-    old->total[LITRYN_TYPESETTING_CLUSTERS] = lengths[4];
     old->itemization = b->request->itemization;
     return LITRYN_OK;
-}
-
-void litryn_typesetting_rebind(litryn_typesetting_result *r,
-                               const litryn_text_itemization *itemization)
-{
-    if (r && itemization)
-    {
-        r->itemization = itemization;
-    }
 }
 
 static litryn_result init_result(litryn_allocator allocator, const litryn_typesetting_request *q,
@@ -3011,9 +2018,7 @@ static litryn_result init_result(litryn_allocator allocator, const litryn_typese
                             sizeof(litryn_typesetting_cluster),
                             1,
                             sizeof(paragraph_mark),
-                            sizeof(const litryn_text_chunk *),
-                            sizeof(litryn_typesetting_piece),
-                            sizeof(chunk *)};
+                            sizeof(const litryn_text_chunk *)};
     const size_t aligns[] = {_Alignof(litryn_typesetting_paragraph),
                              _Alignof(litryn_typesetting_scalar),
                              _Alignof(litryn_typesetting_grapheme),
@@ -3022,29 +2027,14 @@ static litryn_result init_result(litryn_allocator allocator, const litryn_typese
                              _Alignof(litryn_typesetting_cluster),
                              1,
                              _Alignof(paragraph_mark),
-                             _Alignof(const litryn_text_chunk *),
-                             _Alignof(litryn_typesetting_piece),
-                             _Alignof(chunk *)};
+                             _Alignof(const litryn_text_chunk *)};
     litryn_vector *vectors[] = {&result->paragraphs, &result->scalars, &result->graphemes,
                                 &result->runs,       &result->glyphs,  &result->clusters,
-                                &result->signatures, &result->marks,   &result->held,
-                                &result->pieces,     &result->chunks};
+                                &result->signatures, &result->marks,   &result->held};
     litryn_result status = LITRYN_OK;
     for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]) && status == LITRYN_OK; ++i)
     {
         status = litryn_vector_init(vectors[i], allocator, sizes[i], aligns[i]);
-    }
-    if (status == LITRYN_OK)
-    {
-        status = litryn_vector_init(&result->environment, allocator, 1, 1);
-    }
-    if (status == LITRYN_OK)
-    {
-        status = litryn_tab_table_init(&result->tab_lists, allocator);
-    }
-    if (status == LITRYN_OK && q->retain && q->environment_length)
-    {
-        status = litryn_vector_append(&result->environment, q->environment, q->environment_length);
     }
     if (status != LITRYN_OK)
     {
@@ -3083,10 +2073,7 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
     }
     if (previous &&
         (!request->retain || !previous->retained || previous->direction != request->direction ||
-         !same_allocator(previous->allocator, allocator) ||
-         previous->environment.length != request->environment_length ||
-         (request->environment_length &&
-          memcmp(previous->environment.data, request->environment, request->environment_length))))
+         !same_allocator(previous->allocator, allocator)))
     {
         previous = NULL;
     }
@@ -3106,10 +2093,6 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
         .report = {.outcome = LITRYN_TYPESETTING_SHAPED, .paragraph = LITRYN_TYPESETTING_NONE},
         .math_object = SIZE_MAX};
     status = litryn_vector_init(&b.codepoints, allocator, sizeof(uint32_t), _Alignof(uint32_t));
-    if (status == LITRYN_OK)
-    {
-        status = litryn_shape_joined_init(&b.joined, allocator);
-    }
     if (status == LITRYN_OK)
     {
         status =
@@ -3167,20 +2150,13 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
             status = litryn_vector_reserve_exact(per_scalar[i], scalar_count);
         }
     }
-    /* A middle joining `previous` names its lists: a failure only adds lists none names. */
-    b.tab_lists = previous ? &previous->tab_lists : &result->tab_lists;
     if (status == LITRYN_OK)
     {
         status = shape_range(&b, front, input.paragraph_count - back);
     }
     litryn_vector_destroy(&b.codepoints);
     litryn_vector_destroy(&b.output.wire);
-    litryn_shape_joined_destroy(&b.joined);
     litryn_math_layout_destroy(&b.math);
-    if (status == LITRYN_OK && b.report.outcome == LITRYN_TYPESETTING_SHAPED)
-    {
-        status = publish(result);
-    }
     if (status == LITRYN_OK && b.report.outcome == LITRYN_TYPESETTING_SHAPED && previous)
     {
         /* The middle joins the kept paragraphs; the new signatures replace the old. */
@@ -3225,6 +2201,20 @@ litryn_result litryn_typesetting_shape(litryn_allocator allocator,
     return status;
 }
 
+bool litryn_typesetting_signature(const litryn_typesetting_result *result, size_t i,
+                                  const unsigned char **bytes, size_t *length)
+{
+    if (!result || !result->retained || !bytes || !length || i >= result->marks.length)
+    {
+        return false;
+    }
+    const paragraph_mark *m = result->marks.data;
+    const size_t start = i ? m[i - 1].end : 0;
+    *bytes = (const unsigned char *)result->signatures.data + start;
+    *length = m[i].end - start;
+    return true;
+}
+
 litryn_u64 litryn_typesetting_generation(const litryn_typesetting_result *result)
 {
     return result ? result->generation : 0;
@@ -3236,20 +2226,12 @@ void litryn_typesetting_destroy(litryn_typesetting_result *result)
     {
         return;
     }
-    litryn_tab_table_destroy(&result->tab_lists);
     litryn_vector_destroy(&result->paragraphs);
     litryn_vector_destroy(&result->scalars);
     litryn_vector_destroy(&result->graphemes);
     litryn_vector_destroy(&result->runs);
     litryn_vector_destroy(&result->glyphs);
     litryn_vector_destroy(&result->clusters);
-    chunk **chunks = result->chunks.data;
-    for (size_t i = 0; i < result->chunks.length; ++i)
-    {
-        chunk_drop(chunks[i]);
-    }
-    litryn_vector_destroy(&result->chunks);
-    litryn_vector_destroy(&result->pieces);
     litryn_vector_destroy(&result->signatures);
     litryn_vector_destroy(&result->marks);
     const litryn_text_chunk *const *held = result->held.data;
@@ -3258,7 +2240,6 @@ void litryn_typesetting_destroy(litryn_typesetting_result *result)
         litryn_text_chunk_drop(held[i]);
     }
     litryn_vector_destroy(&result->held);
-    litryn_vector_destroy(&result->environment);
     litryn_deallocate(result->allocator, result, sizeof(*result),
                       _Alignof(litryn_typesetting_result));
 }
@@ -3270,26 +2251,19 @@ litryn_result litryn_typesetting_get(const litryn_typesetting_result *result,
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    *out = view_of(result);
-    return LITRYN_OK;
-}
-
-litryn_result litryn_typesetting_scalars_read(const litryn_typesetting_view *view, size_t first,
-                                              size_t count, litryn_vector *out)
-{
-    if (!view || !out || out->element_size != sizeof(litryn_typesetting_scalar) ||
-        first > view->scalar_count || count > view->scalar_count - first)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    out->length = 0;
-    PUT(litryn_vector_reserve(out, count));
-    litryn_typesetting_scalar *to = out->data;
-    for (size_t i = 0; i < count; ++i)
-    {
-        to[i] = litryn_typesetting_scalar_at(view, first + i);
-    }
-    out->length = count;
+    *out = (litryn_typesetting_view){.itemization = result->itemization,
+                                     .paragraphs = result->paragraphs.data,
+                                     .paragraph_count = result->paragraphs.length,
+                                     .scalars = result->scalars.data,
+                                     .scalar_count = result->scalars.length,
+                                     .graphemes = result->graphemes.data,
+                                     .grapheme_count = result->graphemes.length,
+                                     .runs = result->runs.data,
+                                     .run_count = result->runs.length,
+                                     .glyphs = result->glyphs.data,
+                                     .glyph_count = result->glyphs.length,
+                                     .clusters = result->clusters.data,
+                                     .cluster_count = result->clusters.length};
     return LITRYN_OK;
 }
 
@@ -3307,30 +2281,27 @@ static bool key_same(const litryn_typesetting_key *a, const litryn_typesetting_k
     }
     return a->family.offset == c->family.offset && a->family.length == c->family.length &&
            a->language.offset == c->language.offset && a->language.length == c->language.length &&
-           a->weight == c->weight && a->width == c->width && a->style == c->style &&
-           litryn_typesetting_same_features(a, c) && litryn_typesetting_same_tracking(a, c) &&
-           litryn_typesetting_same_position(a, c) && litryn_typesetting_same_transform(a, c);
+           a->weight == c->weight && a->style == c->style && a->features_on == c->features_on &&
+           a->features_off == c->features_off && litryn_typesetting_same_tracking(a, c) &&
+           litryn_typesetting_same_position(a, c);
 }
 
 bool litryn_typesetting_equal(const litryn_typesetting_result *a,
                               const litryn_typesetting_result *c)
 {
-    if (!a || !c)
+    if (!a || !c || a->paragraphs.length != c->paragraphs.length ||
+        a->scalars.length != c->scalars.length || a->graphemes.length != c->graphemes.length ||
+        a->runs.length != c->runs.length || a->glyphs.length != c->glyphs.length ||
+        a->clusters.length != c->clusters.length)
     {
         return false;
     }
-    const litryn_typesetting_view va = view_of(a);
-    const litryn_typesetting_view vc = view_of(c);
-    if (va.paragraph_count != vc.paragraph_count || va.scalar_count != vc.scalar_count ||
-        va.grapheme_count != vc.grapheme_count || va.run_count != vc.run_count ||
-        va.glyph_count != vc.glyph_count || va.cluster_count != vc.cluster_count)
+    for (size_t i = 0; i < a->paragraphs.length; ++i)
     {
-        return false;
-    }
-    for (size_t i = 0; i < va.paragraph_count; ++i)
-    {
-        const litryn_typesetting_paragraph *x = &va.paragraphs[i];
-        const litryn_typesetting_paragraph *y = &vc.paragraphs[i];
+        const litryn_typesetting_paragraph *x =
+            &((const litryn_typesetting_paragraph *)a->paragraphs.data)[i];
+        const litryn_typesetting_paragraph *y =
+            &((const litryn_typesetting_paragraph *)c->paragraphs.data)[i];
         if (x->input_paragraph != y->input_paragraph || x->logical_start != y->logical_start ||
             x->logical_length != y->logical_length || x->policy != y->policy ||
             x->base_level != y->base_level || x->first_scalar != y->first_scalar ||
@@ -3342,12 +2313,12 @@ bool litryn_typesetting_equal(const litryn_typesetting_result *a,
             return false;
         }
     }
-    for (size_t i = 0; i < va.scalar_count; ++i)
+    for (size_t i = 0; i < a->scalars.length; ++i)
     {
-        const litryn_typesetting_scalar xs = litryn_typesetting_scalar_at(&va, i);
-        const litryn_typesetting_scalar ys = litryn_typesetting_scalar_at(&vc, i);
-        const litryn_typesetting_scalar *x = &xs;
-        const litryn_typesetting_scalar *y = &ys;
+        const litryn_typesetting_scalar *x =
+            &((const litryn_typesetting_scalar *)a->scalars.data)[i];
+        const litryn_typesetting_scalar *y =
+            &((const litryn_typesetting_scalar *)c->scalars.data)[i];
         if (x->value != y->value || x->logical_start != y->logical_start ||
             x->logical_length != y->logical_length || x->item != y->item ||
             x->grapheme != y->grapheme || x->kind != y->kind || x->level != y->level ||
@@ -3356,12 +2327,12 @@ bool litryn_typesetting_equal(const litryn_typesetting_result *a,
             return false;
         }
     }
-    for (size_t i = 0; i < va.grapheme_count; ++i)
+    for (size_t i = 0; i < a->graphemes.length; ++i)
     {
-        const litryn_typesetting_grapheme xs = litryn_typesetting_grapheme_at(&va, i);
-        const litryn_typesetting_grapheme ys = litryn_typesetting_grapheme_at(&vc, i);
-        const litryn_typesetting_grapheme *x = &xs;
-        const litryn_typesetting_grapheme *y = &ys;
+        const litryn_typesetting_grapheme *x =
+            &((const litryn_typesetting_grapheme *)a->graphemes.data)[i];
+        const litryn_typesetting_grapheme *y =
+            &((const litryn_typesetting_grapheme *)c->graphemes.data)[i];
         if (x->logical_start != y->logical_start || x->logical_length != y->logical_length ||
             x->first_scalar != y->first_scalar || x->scalar_count != y->scalar_count ||
             x->hard_break != y->hard_break || (!x->hard_break && x->face.value != y->face.value))
@@ -3369,10 +2340,10 @@ bool litryn_typesetting_equal(const litryn_typesetting_result *a,
             return false;
         }
     }
-    for (size_t i = 0; i < va.run_count; ++i)
+    for (size_t i = 0; i < a->runs.length; ++i)
     {
-        const litryn_typesetting_run *x = &va.runs[i];
-        const litryn_typesetting_run *y = &vc.runs[i];
+        const litryn_typesetting_run *x = &((const litryn_typesetting_run *)a->runs.data)[i];
+        const litryn_typesetting_run *y = &((const litryn_typesetting_run *)c->runs.data)[i];
         if (x->paragraph != y->paragraph || x->logical_start != y->logical_start ||
             x->logical_length != y->logical_length || x->context_start != y->context_start ||
             x->context_length != y->context_length || !key_same(&x->key, &y->key) ||
@@ -3385,7 +2356,7 @@ bool litryn_typesetting_equal(const litryn_typesetting_result *a,
             x->cap_text_units_per_em != y->cap_text_units_per_em ||
             !key_same(&(litryn_typesetting_key){.size = x->cap_text_size},
                       &(litryn_typesetting_key){.size = y->cap_text_size}) ||
-            x->object != y->object || x->math != y->math || x->object_margin != y->object_margin ||
+            x->object != y->object || x->math != y->math ||
             !key_same(&(litryn_typesetting_key){.size = x->object_width},
                       &(litryn_typesetting_key){.size = y->object_width}) ||
             !key_same(&(litryn_typesetting_key){.size = x->object_height},
@@ -3396,18 +2367,15 @@ bool litryn_typesetting_equal(const litryn_typesetting_result *a,
                       &(litryn_typesetting_key){.size = y->math_start}) ||
             !key_same(&(litryn_typesetting_key){.size = x->math_end},
                       &(litryn_typesetting_key){.size = y->math_end}) ||
-            x->math_gap != y->math_gap || x->math_penalty != y->math_penalty ||
-            x->joins_next != y->joins_next)
+            x->math_gap != y->math_gap || x->math_penalty != y->math_penalty)
         {
             return false;
         }
     }
-    for (size_t i = 0; i < va.glyph_count; ++i)
+    for (size_t i = 0; i < a->glyphs.length; ++i)
     {
-        const litryn_typesetting_glyph xs = litryn_typesetting_glyph_at(&va, i);
-        const litryn_typesetting_glyph ys = litryn_typesetting_glyph_at(&vc, i);
-        const litryn_typesetting_glyph *x = &xs;
-        const litryn_typesetting_glyph *y = &ys;
+        const litryn_typesetting_glyph *x = &((const litryn_typesetting_glyph *)a->glyphs.data)[i];
+        const litryn_typesetting_glyph *y = &((const litryn_typesetting_glyph *)c->glyphs.data)[i];
         if (x->glyph != y->glyph || x->x_advance != y->x_advance || x->y_advance != y->y_advance ||
             x->x_offset != y->x_offset || x->y_offset != y->y_offset || x->flags != y->flags ||
             x->cluster != y->cluster)
@@ -3415,12 +2383,12 @@ bool litryn_typesetting_equal(const litryn_typesetting_result *a,
             return false;
         }
     }
-    for (size_t i = 0; i < va.cluster_count; ++i)
+    for (size_t i = 0; i < a->clusters.length; ++i)
     {
-        const litryn_typesetting_cluster xs = litryn_typesetting_cluster_at(&va, i);
-        const litryn_typesetting_cluster ys = litryn_typesetting_cluster_at(&vc, i);
-        const litryn_typesetting_cluster *x = &xs;
-        const litryn_typesetting_cluster *y = &ys;
+        const litryn_typesetting_cluster *x =
+            &((const litryn_typesetting_cluster *)a->clusters.data)[i];
+        const litryn_typesetting_cluster *y =
+            &((const litryn_typesetting_cluster *)c->clusters.data)[i];
         if (x->run != y->run || x->logical_start != y->logical_start ||
             x->logical_length != y->logical_length || x->first_glyph != y->first_glyph ||
             x->glyph_count != y->glyph_count || x->flags != y->flags)
@@ -3429,77 +2397,4 @@ bool litryn_typesetting_equal(const litryn_typesetting_result *a,
         }
     }
     return true;
-}
-
-litryn_result litryn_typesetting_line_script(const litryn_u32 *scalars, size_t count,
-                                             litryn_typesetting_script *out, bool *single)
-{
-    if ((count && !scalars) || !out || !single)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *single = false;
-    *out = (litryn_typesetting_script){{'Z', 'y', 'y', 'y'}};
-    if (!count)
-    {
-        *single = true;
-        return LITRYN_OK;
-    }
-    if (count > UINT32_MAX)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    SBCodepointSequence sequence = {.stringEncoding = SBStringEncodingUTF32,
-                                    .stringBuffer = (void *)scalars,
-                                    .stringLength = (SBUInteger)count};
-    SBAlgorithmRef algorithm = SBAlgorithmCreate(&sequence);
-    if (algorithm == NULL)
-    {
-        return LITRYN_ERROR_OUT_OF_MEMORY;
-    }
-    bool ltr = true;
-    const SBBidiType *types = SBAlgorithmGetBidiTypesPtr(algorithm);
-    for (size_t i = 0; i < count && ltr; ++i)
-    {
-        ltr = types[i] != SBBidiTypeB;
-    }
-    SBParagraphRef paragraph =
-        ltr ? SBAlgorithmCreateParagraph(algorithm, 0, (SBUInteger)count, 0) : NULL;
-    if (ltr && paragraph == NULL)
-    {
-        SBAlgorithmRelease(algorithm);
-        return LITRYN_ERROR_OUT_OF_MEMORY;
-    }
-    if (paragraph)
-    {
-        const SBLevel *levels = SBParagraphGetLevelsPtr(paragraph);
-        ltr = SBParagraphGetLength(paragraph) == count;
-        for (size_t i = 0; i < count && ltr; ++i)
-        {
-            ltr = levels[i] == 0;
-        }
-        SBParagraphRelease(paragraph);
-    }
-    SBAlgorithmRelease(algorithm);
-    if (!ltr)
-    {
-        return LITRYN_OK;
-    }
-    SBScriptLocatorRef locator = SBScriptLocatorCreate();
-    if (locator == NULL)
-    {
-        return LITRYN_ERROR_OUT_OF_MEMORY;
-    }
-    SBScriptLocatorLoadCodepoints(locator, &sequence);
-    size_t runs = 0;
-    while (SBScriptLocatorMoveNext(locator))
-    {
-        const uint32_t tag = SBScriptGetUnicodeTag(SBScriptLocatorGetAgent(locator)->script);
-        *out = (litryn_typesetting_script){{(unsigned char)(tag >> 24), (unsigned char)(tag >> 16),
-                                            (unsigned char)(tag >> 8), (unsigned char)tag}};
-        ++runs;
-    }
-    SBScriptLocatorRelease(locator);
-    *single = runs == 1;
-    return LITRYN_OK;
 }

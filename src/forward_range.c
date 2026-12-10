@@ -1,15 +1,15 @@
 #include "forward_range.h"
 
-static litryn_result
-range_plan(litryn_allocator allocator, const litryn_forward_targets *targets,
-           const litryn_evaluated_view *view, const litryn_source *source,
-           const litryn_syntax_tree *syntax, const litryn_authored_result *authored, size_t first,
-           size_t last, litryn_authored_edit_selection selection, unsigned action,
-           litryn_authored_edit_line_ending ending, const void *bytes, size_t length,
-           litryn_forward_limits limits, litryn_authored_text_edit_plan **out_plan,
-           litryn_authored_edit_disposition *out_disposition,
-           litryn_authored_edit_capability *out_capability,
-           litryn_authored_edit_measurement *out_work, litryn_editor_range_measurement *out_unicode)
+litryn_result litryn_forward_range_plan(
+    litryn_allocator allocator, const litryn_forward_targets *targets,
+    const litryn_evaluated_view *view, const litryn_source *source,
+    const litryn_syntax_tree *syntax, const litryn_authored_result *authored, size_t first,
+    size_t last, litryn_authored_edit_selection selection, unsigned action,
+    litryn_authored_edit_line_ending ending, const void *bytes, size_t length,
+    litryn_forward_limits limits, litryn_authored_text_edit_plan **out_plan,
+    litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability, litryn_authored_edit_measurement *out_work,
+    litryn_editor_range_measurement *out_unicode)
 {
     if (!litryn_allocator_is_valid(allocator) || !out_plan || !out_disposition || !out_capability ||
         !out_work || !out_unicode || !selection.length || action > 1 || (action && length) ||
@@ -70,18 +70,14 @@ range_plan(litryn_allocator allocator, const litryn_forward_targets *targets,
         goto done;
     }
     {
-        /* A range holding a whole inline object (LANGUAGE §5) is deleted by the anchored
+        /* A range holding a whole inline object (LANGUAGE_12 §5) is deleted by the anchored
          * planner, never replaced or broken; one ending at an object's own stop holds it. */
         bool anchored = false;
-        status =
-            action && !length
-                ? litryn_authored_anchored_break_plan(allocator, &request, scope, ending, &anchored,
-                                                      &plan, &disposition, &capability, &acquired)
-                : litryn_authored_anchored_delete_plan(allocator, &request, scope, &anchored, &plan,
-                                                       &disposition, &capability, &acquired);
+        status = litryn_authored_anchored_delete_plan(allocator, &request, scope, &anchored, &plan,
+                                                      &disposition, &capability, &acquired);
         if (status == LITRYN_OK && anchored)
         {
-            if (length)
+            if (action || length)
             {
                 litryn_authored_text_edit_plan_destroy(plan);
                 plan = NULL;
@@ -97,32 +93,6 @@ range_plan(litryn_allocator allocator, const litryn_forward_targets *targets,
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
         }
         if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
-        {
-            goto done;
-        }
-    }
-    if (!action)
-    {
-        /* Only the space a comment line's line endings read as, deleted or typed over: the texts
-         * join and the comment's lines move aside (litryn_authored_comment_space_plan). */
-        litryn_edit_comment_cover cover;
-        status = litryn_edit_comment_cover_of(source, snapshot.identity.revision, syntax,
-                                              selection.start, selection.start + selection.length,
-                                              true, &cover, &work);
-        if (status == LITRYN_OK && cover == LITRYN_EDIT_COMMENTS_SPACE)
-        {
-            litryn_authored_text_edit_request spaced = request;
-            spaced.replacement = bytes;
-            spaced.replacement_length = length;
-            status = litryn_authored_comment_space_plan(allocator, &spaced, &scope, &plan,
-                                                        &disposition, &capability, &acquired);
-            if (status == LITRYN_OK)
-            {
-                status = litryn_edit_include_edit_measurement(&work, acquired);
-            }
-            goto planned;
-        }
-        if (status != LITRYN_OK)
         {
             goto done;
         }
@@ -216,23 +186,6 @@ range_plan(litryn_allocator allocator, const litryn_forward_targets *targets,
          * cross-owner splice policy is intentionally more restrictive. */
         status = litryn_authored_content_text_plan_create(allocator, &request, scope, &plan,
                                                           &disposition, &capability, &acquired);
-        /* A whole Text owner beside other text of its paragraph (`d` in `a\strong{bc}d`): the
-         * same-Text planner keeps no empty Text, so the range planner deletes it, and with it a
-         * wrapper left with no text (`bc` there leaves `ad`; EDITING "Inside fixed
-         * formatting"). */
-        if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_EMPTY_BLOCK)
-        {
-            litryn_authored_text_edit_plan_destroy(plan);
-            plan = NULL;
-            capability = LITRYN_AUTHORED_EDIT_CAPABLE;
-            status = litryn_edit_include_edit_measurement(&work, acquired);
-            acquired = (litryn_authored_edit_measurement){0};
-            if (status == LITRYN_OK)
-            {
-                status = litryn_authored_range_delete_plan(allocator, range, &plan, &disposition,
-                                                           &capability, &acquired);
-            }
-        }
     }
     else
     {
@@ -306,23 +259,4 @@ done:
     }
     litryn_authored_text_edit_plan_destroy(plan);
     return status;
-}
-
-litryn_result litryn_forward_range_plan(
-    litryn_allocator allocator, const litryn_forward_targets *targets,
-    const litryn_evaluated_view *view, const litryn_source *source,
-    const litryn_syntax_tree *syntax, const litryn_authored_result *authored, size_t first,
-    size_t last, litryn_authored_edit_selection selection, unsigned action,
-    litryn_authored_edit_line_ending ending, const void *bytes, size_t length,
-    litryn_forward_limits limits, litryn_authored_text_edit_plan **out_plan,
-    litryn_authored_edit_disposition *out_disposition,
-    litryn_authored_edit_capability *out_capability, litryn_authored_edit_measurement *out_work,
-    litryn_editor_range_measurement *out_unicode)
-{
-    const litryn_result s = range_plan(
-        allocator, targets, view, source, syntax, authored, first, last, selection, action, ending,
-        bytes, length, limits, out_plan, out_disposition, out_capability, out_work, out_unicode);
-    return s == LITRYN_OK ? litryn_forward_comments_kept(source, syntax, out_plan, out_disposition,
-                                                         out_capability)
-                          : s;
 }

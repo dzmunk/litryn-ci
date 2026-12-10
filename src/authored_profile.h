@@ -4,6 +4,7 @@
 #include "litryn/authored.h"
 #include "litryn/syntax.h"
 
+#define LITRYN_AUTHORED_PROFILE_VERSION UINT32_C(16)
 #define LITRYN_AUTHORED_PROFILE_INDEX_NONE SIZE_MAX
 
 typedef enum litryn_authored_profile_disposition
@@ -46,7 +47,6 @@ typedef enum litryn_authored_profile_context_kind
     LITRYN_AUTHORED_PROFILE_CONTEXT_STRONG,
     LITRYN_AUTHORED_PROFILE_CONTEXT_EMPHASIS,
     LITRYN_AUTHORED_PROFILE_CONTEXT_STRIKE,
-    LITRYN_AUTHORED_PROFILE_CONTEXT_UNDERLINE,
     /* A prose script, `^{…}` or `_{…}`: a wrapper with no mark of its own; the planner reads it
      * from the context path. */
     LITRYN_AUTHORED_PROFILE_CONTEXT_SUPERSCRIPT,
@@ -78,11 +78,9 @@ typedef struct litryn_authored_profile_context
     litryn_authored_profile_mark local_strong;
     litryn_authored_profile_mark local_emphasis;
     litryn_authored_profile_mark local_strike;
-    litryn_authored_profile_mark local_underline;
     litryn_authored_profile_mark effective_strong;
     litryn_authored_profile_mark effective_emphasis;
     litryn_authored_profile_mark effective_strike;
-    litryn_authored_profile_mark effective_underline;
     /* The prose script holding it, `^{…}` or `_{…}`, inherited as the marks are; a script holds no
      * other, so at most one is TRUE. */
     litryn_authored_profile_mark effective_superscript;
@@ -101,7 +99,7 @@ typedef enum litryn_authored_profile_event_kind
     LITRYN_AUTHORED_PROFILE_TEXT_FRAGMENT,
     LITRYN_AUTHORED_PROFILE_CONTEXT_END,
     LITRYN_AUTHORED_PROFILE_PARAGRAPH_SEPARATOR,
-    /* An inline object (LANGUAGE §5) in a windowed projection: one opaque atom of its
+    /* An inline object (LANGUAGE_12 §5) in a windowed projection: one opaque atom of its
      * paragraph's flow, its owner the construct and fragment_length its whole extent. Visible,
      * never text: a range wholly over it, with text around or none, is the anchored planner's. */
     LITRYN_AUTHORED_PROFILE_ATOM
@@ -138,6 +136,14 @@ typedef struct litryn_authored_profile_block
     litryn_authored_origin empty_insertion;
 } litryn_authored_profile_block;
 
+typedef struct litryn_authored_profile_diagnostic
+{
+    litryn_authored_profile_reason reason;
+    litryn_authored_handle owner;
+    bool has_origin;
+    litryn_authored_origin origin;
+} litryn_authored_profile_diagnostic;
+
 typedef struct litryn_authored_profile_measurement
 {
     size_t authored_records_inspected;
@@ -153,7 +159,7 @@ typedef struct litryn_authored_profile_measurement
 } litryn_authored_profile_measurement;
 
 /* Whether the publication realized a construct as one object of its line: an artwork's use
- * written in text (LANGUAGE §5), which source alone cannot tell from a call. Operation-local;
+ * written in text (LANGUAGE_12 §5), which source alone cannot tell from a call. Operation-local;
  * unset, none is. */
 typedef struct litryn_authored_realized
 {
@@ -186,15 +192,30 @@ typedef struct litryn_authored_profile_request
 
 typedef struct litryn_authored_profile_projection litryn_authored_profile_projection;
 
+/* Shared private association helpers for consumers of the current profile. */
+litryn_result litryn_authored_profile_validate_association(const litryn_source *source,
+                                                           const litryn_syntax_tree *syntax,
+                                                           const litryn_authored_result *result,
+                                                           litryn_source_id source_id,
+                                                           litryn_u64 expected_revision,
+                                                           size_t expected_length);
 litryn_result litryn_authored_profile_root_content(const litryn_authored_result *result,
                                                    litryn_authored_handle *out_body,
                                                    litryn_authored_origin *out_origin);
 
+/* Private built-in profile v4. Construction borrows inputs only for the call.
+ * The projection borrows result through destruction and every query; it retains
+ * no source, CST, token, or source-span pointer. Rejection is a successful,
+ * immutable report. Operational failure preserves *out_projection. */
+litryn_result litryn_authored_profile_project(litryn_allocator allocator,
+                                              const litryn_authored_profile_request *request,
+                                              litryn_authored_profile_projection **out_projection);
 void litryn_authored_profile_projection_destroy(litryn_authored_profile_projection *projection);
 
+litryn_u32
+litryn_authored_profile_projection_version(const litryn_authored_profile_projection *projection);
 litryn_authored_profile_disposition litryn_authored_profile_projection_disposition(
     const litryn_authored_profile_projection *projection);
-/* Test hook: why a projection was refused, which the refusal tests check. */
 litryn_authored_profile_reason
 litryn_authored_profile_projection_reason(const litryn_authored_profile_projection *projection);
 size_t litryn_authored_profile_projection_block_count(
@@ -202,6 +223,8 @@ size_t litryn_authored_profile_projection_block_count(
 size_t litryn_authored_profile_projection_context_count(
     const litryn_authored_profile_projection *projection);
 size_t litryn_authored_profile_projection_event_count(
+    const litryn_authored_profile_projection *projection);
+size_t litryn_authored_profile_projection_diagnostic_count(
     const litryn_authored_profile_projection *projection);
 
 litryn_result
@@ -218,14 +241,15 @@ litryn_result
 litryn_authored_profile_projection_fragment(const litryn_authored_profile_projection *projection,
                                             size_t event,
                                             litryn_authored_text_fragment *out_fragment);
+litryn_result
+litryn_authored_profile_projection_diagnostic(const litryn_authored_profile_projection *projection,
+                                              size_t index,
+                                              litryn_authored_profile_diagnostic *out_diagnostic);
 litryn_authored_profile_measurement litryn_authored_profile_projection_measurement(
     const litryn_authored_profile_projection *projection);
 
-/* The private built-in profile under a current Content owner (the null handle for none).
- * Construction borrows inputs only for the call. The projection borrows result through
- * destruction and every query; it retains no source, CST, token, or source-span pointer.
- * Rejection is a successful, immutable report. Operational failure preserves the output. No
- * forward permission. root == content projects its transparent inline flow, not a fabricated CST
+/* Same profile under an explicit current Content owner. No forward permission.
+ * root == content projects its transparent inline flow, not a fabricated CST
  * Paragraph. Consumers must check every separator, including empty flows. */
 litryn_result litryn_authored_profile_project_content(litryn_allocator, litryn_authored_handle,
                                                       const litryn_authored_profile_request *,

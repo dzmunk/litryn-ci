@@ -1,10 +1,11 @@
-\document(align: justify, hyphenate: true)
-\paginate(text, margin: (top: 0in, right: 1.75in, bottom: 0in, left: 1.75in)){
+\style(basic, align:justify, hyphenate:true)
+\document(style: basic)
+\paginate(text,margin:(top:0in,right:1.75in,bottom:0in,left:1.75in)){
 \block(Headline){One story, different typography}
 
 \block(Body){Typography begins with words and spaces. The native composer resolves the declared paragraph style before choosing line breaks. A shared declaration supplies values to every use.}
 
-\block(Body, hyphenate: false){This paragraph deliberately overrides automatic hyphenation. Its original text and its local declaration remain in the same source and history as the shared style.}
+\block(Body,hyphenate:false){This paragraph deliberately overrides automatic hyphenation. Its original text and its local declaration remain in the same source and history as the shared style.}
 
 \block(Caption){A caption has its own size, leading, spacing bounds and hyphenation setting.}
 
@@ -12,12 +13,12 @@
 
 \generated-style
 }
-\style(Body, leading: 16pt, space-after: 8pt,
- scoring: (auto-hyphen-penalty: 50))
-\style(Headline, font-size: 24pt, font-weight: 700,
- leading: 28pt, composer: line, align: start, hyphenate: false)
-\style(Caption, base: Body, font-size: 10pt, leading: 13pt,
- hyphenate: false, word-spacing: (min: 90%, max: 120%))
+\style(Body, leading:16pt,space-after:8pt,
+ scoring:(auto-hyphen-penalty:50))
+\style(Headline, font-size:24pt,font-weight:700,
+ leading:28pt,composer:line,align:start,hyphenate:false)
+\style(Caption, base:Body,font-size:10pt,leading:13pt,
+ hyphenate:false,word-spacing:(min:90%,max:120%))
 
 \command(body-style, takes: inline, returns: blocks){ return doc.block({style='Body',body=doc.forward(body)}) }
 \command(generated-style, returns: blocks){ return doc.block({style='Caption',body=doc.text('Generated caption: inspect its generating source; there is no inverse text edit.')}) }

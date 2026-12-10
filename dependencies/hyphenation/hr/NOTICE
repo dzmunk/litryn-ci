@@ -1,9 +1,0 @@
-Hyphenation patterns for Croatian (hr).
-Copyright (C) 1994, 1996, 2011, 2015 Igor Marinović
-Authors: Igor Marinović.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-hr.tex is the original source, and upstream/hyph-hr.pat.txt its plain patterns, copied unchanged.
-Litryn's packs/hr.hyph is generated from hyph-hr.pat.txt by tools/compile_hyphenation.py.
-
-Licence: LicenseRef-hyph-hr, chosen among those the file offers (its own terms, LPPL-1.3c); see LICENSE.

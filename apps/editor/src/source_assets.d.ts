@@ -37,9 +37,3 @@ declare module '*.ttf' {
     const base64: string;
     export default base64;
 }
-declare module '*.ttc' {
-    const base64: string;
-    export default base64;
-}
-// A stylesheet import: esbuild bundles it into the one style.css the app ships.
-declare module '*.css';

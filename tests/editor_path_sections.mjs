@@ -1,4 +1,4 @@
-// Text on a path through the worker's section transport: the Text on a
+// Text on a path through the worker's section transport (STATUS "Text on a path"): the Text on a
 // path example prepared as sections, then each path frame's side flipped by a source edit and its
 // sections prepared again, retained stories on the same page beside it. Every response arrives
 // (the worker stays: the transport once refused a page whose path lines had no region), and its
@@ -12,7 +12,7 @@ import { fullPublication, shell, verifySections } from '../apps/editor/host/sect
 
 const executable = process.argv[2];
 const fonts = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-    (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
+    (f) => `tests/fonts/tinos/Tinos-${f}.ttf`,
 );
 const example = await fs.readFile('examples/text-on-a-path.litryn', 'utf8');
 // An empty frame on the basin's path too: its line holds no glyph.
@@ -25,7 +25,7 @@ const flips = [
     'along: harbour-arc, path-align: descender, stroke: rust',
     'along: quay-line, path-effect: skew, stroke: sea',
 ];
-const worker = new EditorWorker(executable, ['Tinos', ...fonts]);
+const worker = new EditorWorker(executable, ['--evaluate', 'Tinos', ...fonts]);
 try {
     assert.equal((await worker.request(1, 1, 0, 0, Buffer.from(source))).status, 0);
     assert.equal((await worker.request(8, 1, 1, 1)).status, 0);
@@ -49,7 +49,7 @@ try {
         const update = await worker.request(19, 1, 0, revision);
         assert.equal(update.renderStatus, 0, `sections after flip ${k}`);
         assert(update.sections, `sections after flip ${k}`);
-        const fresh = new EditorWorker(executable, ['Tinos', ...fonts]);
+        const fresh = new EditorWorker(executable, ['--evaluate', 'Tinos', ...fonts]);
         try {
             assert.equal((await fresh.request(1, 1, 0, 0, Buffer.from(current))).status, 0);
             assert.equal((await fresh.request(8, 1, 1, 1)).status, 0);

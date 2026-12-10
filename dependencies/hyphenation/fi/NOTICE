@@ -1,9 +1,0 @@
-Hyphenation patterns for Finnish (fi), version 2.2.
-Copyright (C) 1986, 1988, 1989 Kauko Saarinen
-Authors: Kauko Saarinen.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-fi.tex is the original source, and upstream/hyph-fi.pat.txt its plain patterns, copied unchanged.
-Litryn's packs/fi.hyph is generated from hyph-fi.pat.txt by tools/compile_hyphenation.py.
-
-Licence: LicenseRef-hyph-fi; see LICENSE.

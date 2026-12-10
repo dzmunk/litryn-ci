@@ -489,8 +489,7 @@ static litryn_result scripts_box(layout *L, size_t node, int style, box *out)
     const bool operator_like =
         nucleus_n && nucleus_n->atom == LITRYN_MATH_OP &&
         (nucleus_n->kind == LITRYN_MATH_LARGE || nucleus_n->kind == LITRYN_MATH_TEXT);
-    const bool limits =
-        operator_like && nucleus_n->limits && (display_style(style) || nucleus_n->always_limits);
+    const bool limits = operator_like && nucleus_n->limits && display_style(style);
     box nucleus;
     TRY(child_box(L, nucleus_node, style, &nucleus));
     box sup = empty_box(L);

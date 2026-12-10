@@ -1,4 +1,5 @@
-\document(align: justify, hyphenate: true)
+\style(basic, objective: score-only, align: justify, hyphenate: true)
+\document(style: basic)
 \paginate(text, width: 2.5in, height: 5in, margin: (top: 0.5in, bottom: 0.5in)){
 Some hyphenation
 

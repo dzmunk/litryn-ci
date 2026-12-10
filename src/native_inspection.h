@@ -80,36 +80,21 @@ typedef struct litryn_inspection_view
     bool framed;
     const litryn_line_box *line_boxes;
     size_t segment_count;
-    /* The regions read and checked one by one when it was made; the others were in segments
-     * proved by their extents (litryn_native_inspection_assemble). */
-    size_t checked_regions;
 } litryn_inspection_view;
 
-/* One page's regions and contributors, relative to that page (PUBLISHING
- * "Proportionate updates"): immutable once built, freed with its last reference. Every number is
- * relative to a base its segment holds: line and cluster to the page's, a contributor to its first
- * component, an edit target to the page's first. 32 bits, a representation width the chunk refuses
- * past. */
+/* One page's regions and contributors, relative to that page (LIVE_PUBLISHING, native records by
+ * page): immutable once built, freed with its last reference. Every number is relative to a base
+ * its segment holds: line and cluster to the page's, a contributor to its first component, an edit
+ * target to the page's first. 32 bits, a representation width the chunk refuses past. */
 typedef struct litryn_inspection_chunk litryn_inspection_chunk;
-
-/* 40 bytes. A region's left and top are 40-bit signed numbers (high byte and low word), its width
- * and height 32-bit (a width of WIDE marks a wide region): exact for any region within 128 inches
- * of its page's origin and under an inch (2^32 units) across, which is every outline and almost
- * every cell. Any other region (a blank,
- * which spans its line; a cell an inch wide; a number out of range) is wide: width WIDE, its box
- * kept whole beside the chunk's records (litryn_inspection_chunk_box). */
-#define LITRYN_INSPECTION_CHUNK_WIDE UINT32_MAX
 
 typedef struct litryn_inspection_chunk_region
 {
-    litryn_u32 left, top; /* Low 32 bits. */
-    litryn_u32 width, height;
+    litryn_i64 left, top, right, bottom;
     litryn_u32 line, cluster; /* cluster UINT32_MAX: none. */
     litryn_u32 first_contributor, contributor_count;
     litryn_u32 edit_target;
-    signed char left_high, top_high;
-    unsigned char kind;  /* kind | edit_state << 3 */
-    unsigned char flags; /* ordinary 1, layout_generated 2, direct 4. */
+    unsigned char kind, edit_state, flags; /* flags: ordinary 1, layout_generated 2, direct 4. */
 } litryn_inspection_chunk_region;
 
 /* What a run of a chunk's regions spans: its smallest and largest line, its first and last
@@ -122,16 +107,12 @@ typedef struct litryn_inspection_chunk_extent
     bool has_clusters, has_targets, has_components;
     bool placed; /* Holds a blank or gap region, whose position the page's body bounds. */
     litryn_i64 left, top, right, bottom;
-    /* The top of its highest cell and the bottom of its lowest (has_cells): a cell lies within its
-     * line box's height, an outline need not. */
-    bool has_cells;
-    litryn_i64 cell_top, cell_bottom;
 } litryn_inspection_chunk_extent;
 
 /* Where a run of one chunk's regions stands in an inspection: its page, the global numbers of its
  * first region and contributor, the bases its relative numbers are added to and the offsets its
  * positions are. A segment is a whole chunk or, for lines moved from another page, the run of a
- * chunk's regions on some of its lines (PUBLISHING "Proportionate updates"): regions and
+ * chunk's regions on some of its lines (LIVE_PUBLISHING, line records by reference): regions and
  * contributors then point into the chunk, a region's contributors are numbered from the chunk's
  * first less contributor_shift, and extent is the run's (a whole chunk's is the chunk's). */
 typedef struct litryn_inspection_segment
@@ -147,61 +128,31 @@ typedef struct litryn_inspection_segment
     litryn_inspection_chunk_extent extent;
 } litryn_inspection_segment;
 
-/* The box of a wide region of chunk c (left, top, right, bottom). */
-void litryn_inspection_chunk_box(const litryn_inspection_chunk *c,
-                                 const litryn_inspection_chunk_region *r, litryn_i64 box[4]);
-
-/* A chunk region's box as built (before its segment's offsets). */
-static inline void litryn_inspection_chunk_region_box(const litryn_inspection_chunk *chunk,
-                                                      const litryn_inspection_chunk_region *c,
-                                                      litryn_i64 box[4])
-{
-    if (c->width == LITRYN_INSPECTION_CHUNK_WIDE)
-    {
-        litryn_inspection_chunk_box(chunk, c, box);
-        return;
-    }
-    /* High byte times 2^32 plus the low word: a 40-bit signed number, exact. */
-    box[0] = (litryn_i64)c->left_high * INT64_C(4294967296) + (litryn_i64)c->left;
-    box[1] = (litryn_i64)c->top_high * INT64_C(4294967296) + (litryn_i64)c->top;
-    box[2] = box[0] + (litryn_i64)c->width;
-    box[3] = box[1] + (litryn_i64)c->height;
-}
-
 /* Region i of a segment with every number made global. Inline: a caller reading two fields of
  * it pays for two. */
 static inline litryn_inspection_region
 litryn_inspection_segment_region(const litryn_inspection_segment *s, size_t i)
 {
     const litryn_inspection_chunk_region *c = &s->regions[i];
-    const unsigned edit_state = (unsigned)c->kind >> 3;
-    const bool targeted = edit_state == (unsigned)LITRYN_INSPECTION_EDIT_TARGET;
-    litryn_i64 box[4];
-    litryn_inspection_chunk_region_box(s->chunk, c, box);
+    const bool targeted = c->edit_state == (unsigned char)LITRYN_INSPECTION_EDIT_TARGET;
     /* Each sum is a number the chunk was built from, so each fits its field again. */
     return (litryn_inspection_region){
-        .left = box[0] + s->x,
-        .top = box[1] + s->y,
-        .right = box[2] + s->x,
-        .bottom = box[3] + s->y,
+        .left = c->left + s->x,
+        .top = c->top + s->y,
+        .right = c->right + s->x,
+        .bottom = c->bottom + s->y,
         .cluster = c->cluster == UINT32_MAX ? SIZE_MAX : s->cluster + c->cluster,
         .page = (litryn_u32)s->page,
         .line = (litryn_u32)(s->line + c->line),
         .first_contributor =
             (litryn_u32)(s->first_contributor + c->first_contributor - s->contributor_shift),
         .contributor_count = c->contributor_count,
-        .kind = (litryn_inspection_region_kind)(c->kind & 7u),
+        .kind = (litryn_inspection_region_kind)c->kind,
         .ordinary = (c->flags & 1u) != 0,
         .layout_generated = (c->flags & 2u) != 0,
         .direct_source = (c->flags & 4u) != 0,
-        .edit_state = (litryn_inspection_edit_state)edit_state,
+        .edit_state = (litryn_inspection_edit_state)c->edit_state,
         .edit_target = targeted ? s->target + c->edit_target : 0};
-}
-
-/* The global line of region i of a segment: litryn_inspection_segment_region's, unboxed. */
-static inline size_t litryn_inspection_segment_line(const litryn_inspection_segment *s, size_t i)
-{
-    return s->line + s->regions[i].line;
 }
 
 typedef struct litryn_inspection_limits
@@ -216,10 +167,6 @@ typedef struct litryn_inspection_limits
      * (litryn_native_inspection_prepare). A decoded packet's edit index is then made without
      * points and movement too (litryn_native_edit_prepare). */
     bool deferred;
-    /* Capture only (litryn_inspection_capture_bands): a page's regions are staged at most this many
-     * at a time (a run of moved lines' may add up to as many again) before they become a chunk, so
-     * a page of a million regions stages a bounded part, not the page. Zero: 65536. */
-    size_t part_regions;
 } litryn_inspection_limits;
 
 typedef struct litryn_inspection_work
@@ -259,13 +206,27 @@ litryn_result litryn_native_inspection_create(litryn_allocator,
                                               litryn_inspection_limits,
                                               litryn_native_inspection **);
 
+/* The capacities, in elements, of the components, regions and contributors arrays handed over. */
+typedef struct litryn_inspection_capacities
+{
+    size_t components, regions, contributors;
+} litryn_inspection_capacities;
+
+/* litryn_native_inspection_create that takes the descriptors' components, regions and
+ * contributors arrays instead of copying them. Each was allocated with the allocator for its
+ * capacity (at least its count). On success the inspection owns and frees them; on any failure
+ * the caller still does. The other arrays are copied as by create. */
+litryn_result litryn_native_inspection_adopt(litryn_allocator,
+                                             const litryn_inspection_descriptors *,
+                                             litryn_inspection_capacities, litryn_inspection_limits,
+                                             litryn_native_inspection **);
 /* An inspection from page chunks instead of record arrays: the descriptors give every count and
- * no regions or contributors; the segments partition them in order (pages not decreasing).
- * Validated as create validates; on success the inspection holds its own reference on each chunk,
- * so the caller keeps (and releases) its references either way. With sources (and from), segment k
- * that is segment from[k] of inspection sources[k] (or NULL), or a range of it moved with its line
- * boxes, is checked by its extent, page box and line boxes instead of region by region, as when
- * that inspection was made, when those still hold. */
+ * no regions or contributors; the segments partition them in order (one per page with regions,
+ * pages increasing). Validated as create validates; on success the inspection holds its own
+ * reference on each chunk, so the caller keeps (and releases) its references either way. With
+ * sources (and from), segment k whose chunk is segment from[k] of inspection sources[k] (or NULL)
+ * is checked by its extent, page box and line boxes instead of region by region, as when that
+ * inspection was made, when those still hold. */
 litryn_result litryn_native_inspection_assemble(
     litryn_allocator, const litryn_inspection_descriptors *, const litryn_inspection_segment *,
     const litryn_native_inspection *const *sources, const size_t *from, size_t,
@@ -278,31 +239,9 @@ litryn_result litryn_inspection_chunk_build(litryn_allocator, const litryn_inspe
                                             size_t first_contributor, litryn_inspection_segment *);
 void litryn_inspection_chunk_release(const litryn_inspection_chunk *);
 
+litryn_inspection_chunk_extent litryn_inspection_chunk_extent_get(const litryn_inspection_chunk *);
 /* How many regions a chunk holds. */
 size_t litryn_inspection_chunk_regions(const litryn_inspection_chunk *);
-
-/* One line's regions in a segment, from the chunk's line table: they end at `end` (relative to
- * the segment), the kinds they hold (bit 1 << kind), and whether any is an edit target or has
- * contributors. */
-typedef struct litryn_inspection_line_run
-{
-    size_t end;
-    unsigned kinds;
-    bool targets, contributors;
-    /* Every number global: the first region's first contributor and the line's contributor count,
-     * whether each region's contributors follow the last's (tiled), the bounds of its regions and
-     * their smallest cluster, edit target and component (has_: some region has one). */
-    size_t first_contributor, contributor_count;
-    bool tiled;
-    litryn_i64 left, top, right, bottom;
-    size_t min_cluster, min_target, min_component;
-    bool has_cluster, has_target, has_component;
-} litryn_inspection_line_run;
-
-/* The line whose regions start at region `at` of g, when g's chunk keeps a line table, a line
- * starts there and its regions lie within g: false otherwise (nothing written). */
-bool litryn_inspection_segment_line_run(const litryn_inspection_segment *g, size_t at,
-                                        litryn_inspection_line_run *out);
 /* Regions [first, end) of segment g on their own, as a segment of the same chunk: its bases,
  * offsets and global numbers g's (first_region and first_contributor the caller's to set), its
  * extent theirs. */
@@ -384,20 +323,23 @@ litryn_result litryn_native_inspection_coverage(const litryn_native_inspection *
                                                 litryn_inspection_identity, size_t component,
                                                 litryn_inspection_scratch, size_t *regions,
                                                 size_t capacity, size_t *count, size_t *work);
-/* litryn_native_inspection_hit, and the nearest query below, over one graph frame's lines
- * (`frame`, SIZE_MAX for all of them), at a point in that frame's local coordinates. Frames whose
- * local boxes overlap on a page stay distinct, so a caret is never placed by geometry alone in
- * another frame painting elsewhere. */
-litryn_result litryn_native_inspection_frame_hit(const litryn_native_inspection *,
-                                                 litryn_inspection_identity, size_t frame,
-                                                 size_t page, litryn_i64 x, litryn_i64 y,
-                                                 litryn_inspection_scratch, size_t *components,
-                                                 size_t capacity, litryn_inspection_hit *);
 /* Project a blank-page click onto the nearest native region, preferring the
  * containing column, then vertical/horizontal distance. Includes read-only regions:
  * callers must run the complete hit union and native caret query at the returned
  * point. Equal-distance different owners refuse; no permission comes from proximity.
  * Outputs are unchanged on failure. Work is bounded by query_visits. */
+litryn_result litryn_native_inspection_nearest(const litryn_native_inspection *,
+                                               litryn_inspection_identity, size_t page,
+                                               litryn_i64 x, litryn_i64 y, litryn_i64 *near_x,
+                                               litryn_i64 *near_y, bool *found, size_t *work);
+/* The same two queries over one graph frame's lines (`frame`, SIZE_MAX for all of them), at a point
+ * in that frame's local coordinates. Frames whose local boxes overlap on a page stay distinct, so
+ * a caret is never placed by geometry alone in another frame painting elsewhere. */
+litryn_result litryn_native_inspection_frame_hit(const litryn_native_inspection *,
+                                                 litryn_inspection_identity, size_t frame,
+                                                 size_t page, litryn_i64 x, litryn_i64 y,
+                                                 litryn_inspection_scratch, size_t *components,
+                                                 size_t capacity, litryn_inspection_hit *);
 litryn_result litryn_native_inspection_frame_nearest(const litryn_native_inspection *,
                                                      litryn_inspection_identity, size_t frame,
                                                      size_t page, litryn_i64 x, litryn_i64 y,

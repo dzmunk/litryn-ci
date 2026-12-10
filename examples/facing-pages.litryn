@@ -9,14 +9,14 @@
 }
 
 \artwork(folio-right){
-  \frame(number, x: 94mm, y: 195mm, width: 40mm, height: 8mm, text-style: folio-end){\page-number}
+  \frame(number, x: 94mm, y: 195mm, width: 40mm, height: 8mm){\block(folio-end){\page-number}}
 }
 
 \style(folio-end, align: end)
 \style(chapter, for: \heading(level: 1), break-before: right, space-before: 30mm)
 
 \paginate(book, decorations: (first: [])){
-\heading{Sides}
+\heading(level: 1){Sides}
 
 A bound book has sides. Page one is a right page, the next a left, and so on, and the spine runs between the two pages of every spread. The margins of this book are written for that: twenty-two millimetres at the spine, fourteen at the outer edge.
 
@@ -24,7 +24,7 @@ Inside and outside are not left and right. On a right page the inside edge is th
 
 The folios stand at the outer corner of each page: the left pages and the right pages name different artworks in the decorations, each placed for its own side.
 
-\heading{Spreads}
+\heading(level: 1){Spreads}
 
 A bound book has sides. Page one is a right page, the next a left, and so on, and the spine runs between the two pages of every spread. The margins of this book are written for that: twenty-two millimetres at the spine, fourteen at the outer edge.
 

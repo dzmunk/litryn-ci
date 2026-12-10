@@ -71,6 +71,12 @@ static bool space_continuation_plans(void)
             CHECK(apply_owned_plan(&f, plan, after, m, NULL));
             if (rows[i].removed != 0)
             {
+                litryn_text_transition transition;
+                bool literal = true;
+                CHECK(litryn_authored_text_edit_plan_transition(plan, &transition) == LITRYN_OK);
+                CHECK(litryn_authored_text_edit_plan_literal_proof(
+                          plan, request.result, f.source, &transition, &literal) == LITRYN_OK &&
+                      !literal);
                 CHECK(find_text_at(&f, base + rows[i].start, &text));
                 size_t count;
                 CHECK(litryn_authored_result_text_fragment_count(f.authored, text, &count) ==
@@ -160,8 +166,9 @@ static bool space_continuation_work(void)
             litryn_authored_edit_disposition disposition;
             litryn_authored_edit_capability capability;
             litryn_authored_edit_measurement work;
-            CHECK(test_text_plan_create(litryn_allocator_system(), &request, &plan, &disposition,
-                                        &capability, &work) == LITRYN_OK);
+            CHECK(litryn_authored_text_edit_plan_create(litryn_allocator_system(), &request, &plan,
+                                                        &disposition, &capability,
+                                                        &work) == LITRYN_OK);
             CHECK(disposition == LITRYN_AUTHORED_EDIT_PREPARED && work.allocation_calls == 4 &&
                   /* With the byte before the edit, read by the `\\-` and comment checks. */
                   work.source_bytes_copied == width + 10 && work.emitted_insert_bytes == 2);
@@ -200,8 +207,9 @@ static bool space_continuation_failures(void)
     litryn_authored_text_edit_plan *sentinel = (litryn_authored_text_edit_plan *)(uintptr_t)1;
     litryn_authored_edit_disposition unchanged = LITRYN_AUTHORED_EDIT_NOOP;
     litryn_authored_edit_capability reason = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
-    CHECK(test_text_plan_create(litryn_allocator_system(), &invalid, &sentinel, &unchanged, &reason,
-                                NULL) == LITRYN_ERROR_REVISION_MISMATCH);
+    CHECK(litryn_authored_text_edit_plan_create(litryn_allocator_system(), &invalid, &sentinel,
+                                                &unchanged, &reason,
+                                                NULL) == LITRYN_ERROR_REVISION_MISMATCH);
     CHECK(sentinel == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
           unchanged == LITRYN_AUTHORED_EDIT_NOOP &&
           reason == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY);
@@ -210,8 +218,9 @@ static bool space_continuation_failures(void)
           LITRYN_OK);
     invalid = request;
     invalid.source_id.value++;
-    CHECK(test_text_plan_create(litryn_allocator_system(), &invalid, &sentinel, &unchanged, &reason,
-                                NULL) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_authored_text_edit_plan_create(litryn_allocator_system(), &invalid, &sentinel,
+                                                &unchanged, &reason,
+                                                NULL) == LITRYN_ERROR_INVALID_ARGUMENT);
     CHECK(sentinel == (litryn_authored_text_edit_plan *)(uintptr_t)1);
     invalid = request;
     invalid.selection.start = 6;
@@ -224,8 +233,9 @@ static bool space_continuation_failures(void)
     litryn_authored_edit_disposition disposition;
     litryn_authored_edit_capability capability;
     litryn_authored_edit_measurement work;
-    CHECK(test_text_plan_create(failing_allocator_make(&successful), &request, &plan, &disposition,
-                                &capability, &work) == LITRYN_OK);
+    CHECK(litryn_authored_text_edit_plan_create(failing_allocator_make(&successful), &request,
+                                                &plan, &disposition, &capability,
+                                                &work) == LITRYN_OK);
     const size_t count = successful.attempts;
     printf("space planner allocations=%zu bytes=%zu copied=%zu inspected=%zu fragments=%zu "
            "payload=%zu\n",
@@ -240,15 +250,16 @@ static bool space_continuation_failures(void)
         disposition = LITRYN_AUTHORED_EDIT_NOOP;
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
         work.text_fragments_inspected = SIZE_MAX;
-        CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
-                                    &capability, &work) == LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(litryn_authored_text_edit_plan_create(failing_allocator_make(&state), &request, &plan,
+                                                    &disposition, &capability,
+                                                    &work) == LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
               disposition == LITRYN_AUTHORED_EDIT_NOOP &&
               capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY &&
               work.text_fragments_inspected == SIZE_MAX && allocator_balanced(&state));
         state.fail_on_attempt = 0;
-        CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
-                                    &capability, NULL) == LITRYN_OK);
+        CHECK(litryn_authored_text_edit_plan_create(failing_allocator_make(&state), &request, &plan,
+                                                    &disposition, &capability, NULL) == LITRYN_OK);
         litryn_authored_text_edit_plan_destroy(plan);
         CHECK(allocator_balanced(&state));
     }

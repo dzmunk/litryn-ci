@@ -9,16 +9,16 @@
 \style(furniture, font-size: 8pt, composer: line)
 
 \artwork(head){
-  \frame(chapter, x: 12mm, y: 7mm, width: 40mm, height: 6mm, text-style: furniture){\ref(\heading(level: 1), show: title)}
-  \frame(section, x: 53mm, y: 7mm, width: 40mm, height: 6mm, text-style: furniture){\ref(\heading(level: 2), which: first, show: label-title)}
+  \frame(chapter, x: 12mm, y: 7mm, width: 40mm, height: 6mm, style: furniture){\ref(\heading(level: 1), show: title)}
+  \frame(section, x: 53mm, y: 7mm, width: 40mm, height: 6mm, style: furniture){\ref(\heading(level: 2), which: first) \ref(\heading(level: 2), which: first, show: title)}
 }
 
 \artwork(folio){
-  \frame(number, x: 12mm, y: 136mm, width: 81mm, height: 6mm, text-style: furniture){Page \page-number of \page-count}
+  \frame(number, x: 12mm, y: 136mm, width: 81mm, height: 6mm, style: furniture){Page \page-number of \page-count}
 }
 
 \paginate(river){
-\heading{The river}
+\heading(level: 1){The river}
 
 \heading(level: 2){Below the weir}
 
@@ -45,7 +45,7 @@ it is dry for half its width, and the stones show the wear of carts that no long
 }
 
 \paginate(banks){
-\heading{The banks}
+\heading(level: 1){The banks}
 
 \heading(level: 2){Pasture}
 
@@ -66,7 +66,7 @@ mend them before the winter tides.
 }
 
 \paginate(tide){
-\heading{The tide}
+\heading(level: 1){The tide}
 
 \heading(level: 2){The second sluice}
 

@@ -7,12 +7,11 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, cli] = process.argv.slice(2).map((p) => path.resolve(p));
 const assets = process.env.LITRYN_EDITOR_ASSETS;
-const root = temporaryDirectory('litryn-page-tree-');
-const fonts = ['--font-dir', 'dependencies/fonts/tinos'];
+const root = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-page-tree-'));
+const fonts = ['--font-dir', 'tests/fonts/tinos'];
 let counter = 0;
 const scratch = async (name, bytes) => {
     const directory = path.join(root, String(++counter));
@@ -49,7 +48,7 @@ async function run(source, commands, committed = commands.length) {
             '--assets',
             assets,
             '--fonts',
-            'dependencies/fonts/tinos',
+            'tests/fonts/tinos',
             '--input',
             input,
             '--output',
@@ -83,7 +82,7 @@ async function proof(source) {
     assert.equal(done.status, 0, done.stderr);
     return (await fs.readFile(out)).toString('latin1');
 }
-// A drawn shape has no id (LANGUAGE §3): its fill tells it here, and the SDK names it `#N`.
+// A drawn shape has no id (LANGUAGE_12 §3): its fill tells it here, and the SDK names it `#N`.
 const rect = (r) => `\\rectangle(x:1in,y:1in,width:2in,height:2in,fill:(r:${r},g:0,b:0))`;
 const tree = (action, ids, more = {}) => ({ kind: 'page-tree', action, ids, ...more });
 
@@ -152,16 +151,9 @@ try {
             dy: { numerator: '1', denominator: '4', negative: true },
         }),
     ]);
-    // A worked-out length is written in points; the edges moving leaves keep their spelling.
-    assert(
-        done.output.includes('\\rectangle(x:108pt,y:54pt,width:2in,height:2in,fill:(r:10,'),
-        done.output,
-    );
-    assert(done.output.includes('\\frame(t,x:108pt,y:54pt,width:2in'), done.output);
-    assert(
-        done.output.includes('\\rectangle(x:1in,y:1in,width:2in,height:2in,fill:(r:20,'),
-        done.output,
-    );
+    assert(done.output.includes('\\rectangle(x:1.5in,y:0.75in,width:2in,height:2in,fill:(r:10,'));
+    assert(done.output.includes('\\frame(t,x:1.5in,y:0.75in'), done.output);
+    assert(done.output.includes('\\rectangle(x:1in,y:1in,width:2in,height:2in,fill:(r:20,'));
     done = await run(
         flat,
         [
@@ -176,19 +168,16 @@ try {
     done = await run(flat, [
         tree('translate', [a], { dx: { numerator: '2', denominator: '1', negative: true } }),
     ]);
-    assert(
-        done.output.includes('\\rectangle(x:-72pt,y:1in,width:2in,height:2in,fill:(r:10,'),
-        done.output,
-    );
+    assert(done.output.includes('\\rectangle(x:-1in,y:1in,width:2in,height:2in,fill:(r:10,'));
     const lined = flat.replace(rect(20), '\\line(x:1in,y:1in,to:(x:2in,y:1in))');
     done = await run(lined, [
         tree('translate', [b], { dx: { numerator: '1', denominator: '2', negative: true } }),
     ]);
-    assert(done.output.includes('\\line(x:36pt,y:1in,to:(x:2in,y:1in))'), done.output);
+    assert(done.output.includes('\\line(x:0.5in,y:1in,to:(x:2in,y:1in))'), done.output);
 
     // Composition fields, one at a time, through the checked action; null removes one.
     const composed = [
-        '\\let(lens: \\ellipse(width: 2in, height: 2in))',
+        '\\let(lens:\\ellipse(width:2in,height:2in))',
         '\\artwork(fade){\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:(r:0,g:0,b:0))}',
         '\\page(p,width:6in,height:9in){',
         '  \\group{',
@@ -207,17 +196,17 @@ try {
         negative,
     });
     for (const [field, value, spelled] of [
-        ['position', [whole(1, 2), whole(1, 4, true)], 'x: 36pt, y: -18pt'],
+        ['position', [whole(1, 2), whole(1, 4, true)], 'x: 0.5in, y: -0.25in'],
         // A turn is the source's own: counter-clockwise degrees.
         ['rotation', whole(15, 1, true), 'rotation: -15deg'],
         ['scale', [whole(3, 2), whole(3, 2)], 'scale: 150%'],
         ['scale', [whole(1, 2), whole(2)], 'scale: (x: 50%, y: 200%)'],
-        ['origin', [whole(1), whole(2)], 'origin: (x: 72pt, y: 144pt)'],
+        ['origin', [whole(1), whole(2)], 'origin: (x: 1in, y: 2in)'],
         ['clip', 'lens', 'clip: lens'],
         [
             'clip',
             { rect: [whole(0), whole(1, 2, true), whole(1), whole(2)] },
-            'clip: \\rectangle(x: 0pt, y: -36pt, width: 72pt, height: 144pt)',
+            'clip: \\rectangle(x: 0in, y: -0.5in, width: 1in, height: 2in)',
         ],
         ['mask', 'fade', 'mask: fade'],
         ['opacity', whole(4, 5), 'opacity: 80%'],
@@ -258,7 +247,7 @@ try {
     done = await run(composed.replace('\\group{', '\\group(rotation:10deg){'), [
         tree('translate', [g], { dx: whole(1), dy: whole(0) }),
     ]);
-    assert(done.output.includes('\\group(x: 72pt, y: 0pt, rotation:10deg)'), done.output);
+    assert(done.output.includes('\\group(x: 1in, y: 0in, rotation:10deg)'), done.output);
     done = await run(
         composed.replace('\\group{', '\\group(rotation:10deg){'),
         [tree('ungroup', [g])],
@@ -283,7 +272,7 @@ try {
         }),
     ]);
     assert.equal(done.status, 0);
-    assert(done.output.includes('\\art(x:108pt,y:90pt)'), done.output);
+    assert(done.output.includes('\\art(x:1.5in,y:1.25in)'), done.output);
     // There is no override of a use's parts: the action is not one the SDK knows.
     done = await run(used, [tree('instance-override', ['#1'], { name: 'wash' })], 0);
     assert.notEqual(done.status, 0);
@@ -336,7 +325,7 @@ try {
     // Convert to path writes plain rings as the outline's value; the result stays what paints.
     const boolean = [
         '\\let(ring:\\subtract{',
-        '  \\rectangle(width: 2in, height: 2in)',
+        '  \\rectangle(width:2in,height:2in)',
         '  \\rectangle(x:0.5in,y:0.5in,width:1in,height:1in)',
         '})',
         '\\page(p,width:6in,height:9in){',
@@ -388,12 +377,12 @@ try {
         '',
     ].join('\n');
     done = await run(threaded, [tree('front', ['one'])]);
-    assert(done.output.includes('through:[one,two]'), done.output);
+    assert(done.output.includes('through:[one,two]'));
     assert(done.output.indexOf('\\frame(two') < done.output.indexOf('\\frame(one'));
     assert(done.output.indexOf('\\page(first') < done.output.indexOf('\\page(second'));
     // Deleting the head leaves the rest of the list and keeps the text.
     done = await run(threaded, [tree('delete', ['one'])]);
-    assert(done.output.includes('\\story(s,through:[two]){Thread.}'), done.output);
+    assert(done.output.includes('\\story(s,through:[two]){Thread.}'));
 
     // Generated pages with decorations and text, and a page written in that text, reopen with no
     // GUI.
@@ -401,12 +390,9 @@ try {
     const first = await facts(example);
     assert.equal(await facts(example), first, 'facts come from source alone');
     done = await run(example, [tree('rename', ['note-frame'], { name: 'pin' })]);
-    assert(
-        done.output.includes('\\frame(pin,') && !done.output.includes('note-frame'),
-        done.output,
-    );
+    assert(done.output.includes('\\frame(pin,') && done.output.includes('through:[pin]'));
     assert.equal(await proof(done.output), await proof(example), 'a rename paints the same');
-    // A frame that no story lists has no text owner: a located problem.
+    // A frame that no story lists has no text owner: a located refusal.
     const input = await scratch(
         'broken.litryn',
         example +
@@ -415,7 +401,7 @@ try {
     );
     const broken = spawnSync(cli, ['compile', input, '--check', ...fonts], { encoding: 'utf8' });
     assert.equal(broken.status, 3, broken.stderr);
-    assert.match(broken.stderr, /each frame takes its text from one place/);
+    assert.match(broken.stderr, /each frame has one text owner/);
     console.log('PASS page tree in the SDK and standalone publisher');
 } finally {
     await fs.rm(root, { recursive: true, force: true });

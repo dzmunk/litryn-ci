@@ -12,28 +12,14 @@
             return status_; \
     } while (0)
 
-/* One allocation of `size` bytes: this record, then its arrays. */
 struct litryn_line_discretionary_result
 {
     litryn_allocator allocator;
-    size_t size;
     const litryn_linebreak_result *input;
     size_t paragraph, line_start, boundary;
     litryn_line_discretionary_patch patches[2];
-    const unsigned char *bytes;
-    const litryn_line_discretionary_mapping *mappings;
-    const litryn_line_discretionary_run *runs;
-    const litryn_typesetting_glyph *glyphs;
-    const litryn_line_discretionary_cluster *clusters;
-    size_t byte_count, mapping_count, run_count, glyph_count, cluster_count;
-};
-
-/* The result as a build stages it, in the scratch's vectors. */
-typedef struct staged
-{
-    litryn_line_discretionary_patch patches[2];
     litryn_vector bytes, mappings, runs, glyphs, clusters;
-} staged;
+};
 
 typedef struct display_egc
 {
@@ -47,7 +33,7 @@ typedef struct builder
     litryn_linebreak_view breaks;
     litryn_typesetting_view text;
     litryn_text_itemization_view input;
-    staged *result;
+    litryn_line_discretionary_result *result;
     litryn_line_discretionary_report report;
     litryn_line_discretionary_transform transform;
     size_t left, right, shy, floor, true_floor, ceiling;
@@ -56,14 +42,6 @@ typedef struct builder
     bool ceiling_edge;
     litryn_vector generated, bytes, scalars, egcs;
     litryn_shape_output output;
-    /* The first run shaped in one buffer with the left side's (litryn_typesetting_run.joins_next):
-     * the left side reads back across its margin notes to it (side). */
-    size_t chain;
-    /* The display bytes of the margin notes a probe reads across, each as U+2060, ascending; and
-     * how many display bytes a left side's probe sets before its own run, read back across a note
-     * and dropped once they equal the original shaping (prefix_equal), from logical byte `from`. */
-    litryn_vector notes;
-    size_t skip, from;
 } builder;
 
 static litryn_result refuse(builder *b, litryn_line_discretionary_outcome outcome)
@@ -79,7 +57,7 @@ static size_t scalar_lower(const builder *b, size_t byte)
     while (lo < hi)
     {
         size_t m = lo + (hi - lo) / 2;
-        if (litryn_typesetting_scalar_at(&b->text, m).logical_start < byte)
+        if (b->text.scalars[m].logical_start < byte)
         {
             lo = m + 1;
         }
@@ -98,10 +76,8 @@ static bool egc_boundary(const builder *b, size_t byte)
     {
         return byte == b->input.utf8_length;
     }
-    return litryn_typesetting_scalar_at(&b->text, i).logical_start == byte &&
-           litryn_typesetting_grapheme_at(&b->text,
-                                          litryn_typesetting_scalar_at(&b->text, i).grapheme)
-                   .logical_start == byte;
+    return b->text.scalars[i].logical_start == byte &&
+           b->text.graphemes[b->text.scalars[i].grapheme].logical_start == byte;
 }
 
 static size_t run_lower(const builder *b, size_t byte)
@@ -149,7 +125,7 @@ static size_t cluster_lower(const builder *b, const litryn_typesetting_run *r, s
     while (lo < hi)
     {
         size_t m = lo + (hi - lo) / 2;
-        if (litryn_typesetting_cluster_at(&b->text, m).logical_start < byte)
+        if (b->text.clusters[m].logical_start < byte)
         {
             lo = m + 1;
         }
@@ -159,20 +135,6 @@ static size_t cluster_lower(const builder *b, const litryn_typesetting_run *r, s
         }
     }
     return lo;
-}
-
-/* Whether display byte `at` is a margin note a probe reads across. */
-static bool note_at(const builder *b, size_t at)
-{
-    const size_t *notes = b->notes.data;
-    for (size_t i = 0; i < b->notes.length; ++i)
-    {
-        if (notes[i] == at)
-        {
-            return true;
-        }
-    }
-    return false;
 }
 
 static litryn_result admission(builder *b)
@@ -198,14 +160,12 @@ static litryn_result admission(builder *b)
         return refuse(b, LITRYN_LINE_DISCRETIONARY_INVALID_BOUNDARY);
     }
     size_t si = scalar_lower(b, h->boundary);
-    if (si == 0 ||
-        (!b->automatic && litryn_typesetting_scalar_at(&b->text, si - 1).value != 0xad) ||
-        litryn_typesetting_scalar_at(&b->text, si - 1).logical_start < p->logical_start)
+    if (si == 0 || (!b->automatic && b->text.scalars[si - 1].value != 0xad) ||
+        b->text.scalars[si - 1].logical_start < p->logical_start)
     {
         return refuse(b, LITRYN_LINE_DISCRETIONARY_INVALID_BOUNDARY);
     }
-    b->shy =
-        b->automatic ? h->boundary : litryn_typesetting_scalar_at(&b->text, si - 1).logical_start;
+    b->shy = b->automatic ? h->boundary : b->text.scalars[si - 1].logical_start;
     if (b->automatic &&
         (b->word_start < p->logical_start || b->word_start >= h->boundary ||
          b->word_length > p->logical_start + p->logical_length - b->word_start ||
@@ -222,17 +182,15 @@ static litryn_result admission(builder *b)
     {
         return refuse(b, LITRYN_LINE_DISCRETIONARY_INVALID_BOUNDARY);
     }
-    /* No mandatory break after the line's start and before the boundary: the last one before
-     * the boundary, if any, is the latest, and boundaries rise. */
-    const size_t through =
-        oi > p->first_opportunity ? b->breaks.opportunities[oi - 1].mandatory_through : 0;
-    if (through && p->first_opportunity + through - 1 >= start &&
-        b->breaks.opportunities[p->first_opportunity + through - 1].logical_boundary >
-            h->line_start)
+    for (size_t i = start; i < oi; ++i)
     {
-        return refuse(b, LITRYN_LINE_DISCRETIONARY_INVALID_BOUNDARY);
+        if (b->breaks.opportunities[i].logical_boundary > h->line_start &&
+            b->breaks.opportunities[i].kind == LITRYN_LINEBREAK_MANDATORY)
+        {
+            return refuse(b, LITRYN_LINE_DISCRETIONARY_INVALID_BOUNDARY);
+        }
     }
-    b->left = run_lower(b, litryn_typesetting_scalar_at(&b->text, si - 1).logical_start);
+    b->left = run_lower(b, b->text.scalars[si - 1].logical_start);
     if (b->left >= b->text.run_count)
     {
         return refuse(b, LITRYN_LINE_DISCRETIONARY_INVALID_BOUNDARY);
@@ -243,19 +201,7 @@ static litryn_result admission(builder *b)
     {
         return refuse(b, LITRYN_LINE_DISCRETIONARY_INVALID_BOUNDARY);
     }
-    /* A run a margin note joins starts no shaping: the left side reads back across the note into
-     * the text before it, within the line (notes join left-to-right text alone). */
-    b->chain = b->left;
-    while (b->chain != 0 && b->text.runs[b->chain - 1].joins_next &&
-           l->direction != LITRYN_TYPESETTING_RTL &&
-           b->text.runs[b->chain - 1].context_start == l->context_start &&
-           b->text.runs[b->chain - 1].logical_start + b->text.runs[b->chain - 1].logical_length >
-               h->line_start)
-    {
-        --b->chain;
-    }
-    const size_t chain_start = b->text.runs[b->chain].logical_start;
-    b->floor = h->line_start > chain_start ? h->line_start : chain_start;
+    b->floor = h->line_start > l->logical_start ? h->line_start : l->logical_start;
     b->true_floor = b->floor;
     if (b->request->has_left_splice_floor)
     {
@@ -266,13 +212,11 @@ static litryn_result admission(builder *b)
         }
         if (floor > b->floor)
         {
-            const litryn_typesetting_run *fl = &b->text.runs[run_lower(b, floor)];
-            size_t ci = cluster_lower(b, fl, floor);
-            if (!(fl->capabilities & LITRYN_TYPESETTING_CONCAT_SAFETY_VALID) ||
-                (fl->object && fl != l) || ci == fl->first_cluster + fl->cluster_count ||
-                litryn_typesetting_cluster_at(&b->text, ci).logical_start != floor ||
-                (litryn_typesetting_cluster_at(&b->text, ci).flags &
-                 LITRYN_TYPESETTING_UNSAFE_TO_CONCAT))
+            size_t ci = cluster_lower(b, l, floor);
+            if (!(l->capabilities & LITRYN_TYPESETTING_CONCAT_SAFETY_VALID) ||
+                ci == l->first_cluster + l->cluster_count ||
+                b->text.clusters[ci].logical_start != floor ||
+                (b->text.clusters[ci].flags & LITRYN_TYPESETTING_UNSAFE_TO_CONCAT))
             {
                 return refuse(b, LITRYN_LINE_DISCRETIONARY_SPLICE_UNSUPPORTED);
             }
@@ -294,15 +238,15 @@ static litryn_result admission(builder *b)
         const litryn_typesetting_run *r = &b->text.runs[b->right];
         b->ceiling = r->logical_start + r->logical_length;
         b->ceiling_edge = b->ceiling == r->context_start + r->context_length;
-        /* The first separator after the boundary, if it starts before the ceiling (separator
-         * starts never fall from one opportunity to the next). */
-        const size_t from = oi + (b->automatic ? 0U : 1U);
-        const size_t separator =
-            from < end ? p->first_opportunity + b->breaks.opportunities[from].separator_from : end;
-        if (separator < end && b->breaks.opportunities[separator].separator_start < b->ceiling)
+        for (size_t i = oi + (b->automatic ? 0U : 1U);
+             i < end && b->breaks.opportunities[i].separator_start < b->ceiling; ++i)
         {
-            b->ceiling = b->breaks.opportunities[separator].separator_start;
-            b->ceiling_edge = true;
+            if (b->breaks.opportunities[i].separator_length != 0)
+            {
+                b->ceiling = b->breaks.opportunities[i].separator_start;
+                b->ceiling_edge = true;
+                break;
+            }
         }
     }
     ++b->report.work.boundaries;
@@ -513,41 +457,11 @@ static bool certificate(const litryn_shape_output *output, size_t byte)
 }
 
 /* Append only a proven whole-cluster prefix. Backend glyph order and display
- * cluster order are independent. Scratch probe bytes never reach the result. A left side's glyphs
- * before its own run (b->skip, read back across a margin note: prefix_equal) are dropped. */
+ * cluster order are independent. Scratch probe bytes never reach the result. */
 static litryn_result publish_run(builder *b, bool side, const litryn_typesetting_run *old,
-                                 const litryn_typesetting_shape_request *shaped, size_t keep,
+                                 const litryn_typesetting_shape_request *q, size_t keep,
                                  litryn_layout_unit *advance)
 {
-    litryn_typesetting_shape_request own = *shaped;
-    const litryn_typesetting_shape_request *q = &own;
-    const size_t skip = side == 0 ? b->skip : 0;
-    if (skip > own.logical_start)
-    {
-        const size_t lead = skip - own.logical_start;
-        if (lead >= own.logical_length)
-        {
-            return LITRYN_OK;
-        }
-        if (own.direction == LITRYN_TYPESETTING_RTL)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT; /* Notes join left-to-right text alone. */
-        }
-        litryn_typesetting_shaper_glyph *all = b->output.wire.data;
-        size_t first = 0;
-        while (first < b->output.wire.length && all[first].cluster_start < lead)
-        {
-            ++first;
-        }
-        for (size_t i = first; i < b->output.wire.length; ++i)
-        {
-            all[i - first] = all[i];
-            all[i - first].cluster_start -= lead;
-        }
-        b->output.wire.length -= first;
-        own.logical_start += lead;
-        own.logical_length -= lead;
-    }
     if (q->logical_start >= keep)
     {
         return LITRYN_OK;
@@ -580,7 +494,7 @@ static litryn_result publish_run(builder *b, bool side, const litryn_typesetting
     wire = count == 0 ? NULL : wire + first;
     size_t base = b->result->bytes.length;
     litryn_line_discretionary_run run = {.patch = side,
-                                         .display_start = base + q->logical_start - skip,
+                                         .display_start = base + q->logical_start,
                                          .display_length = length,
                                          .key = old->key,
                                          .face = q->face,
@@ -622,11 +536,6 @@ static litryn_result publish_run(builder *b, bool side, const litryn_typesetting
                                                     .glyph_count = c.glyph_count,
                                                     .flags = c.flags,
                                                     .first_mapping = b->result->mappings.length};
-        /* As typesetting flags it: a cluster ending inside a grapheme cluster. */
-        if (!display_boundary(b, q->logical_start + c.byte_start + c.byte_length))
-        {
-            record.flags |= LITRYN_TYPESETTING_CLUSTER_JOINED;
-        }
         const litryn_line_discretionary_patch *p = &b->result->patches[side];
         const litryn_line_discretionary_mapping *maps = b->result->mappings.data;
         for (size_t m = p->first_mapping; m < b->result->mappings.length; ++m)
@@ -679,44 +588,6 @@ static litryn_result publish_run(builder *b, bool side, const litryn_typesetting
     return litryn_vector_append(&b->result->runs, &run, 1);
 }
 
-/* Whether a left side's probe set its glyphs before its own run (b->skip display bytes, read back
- * across a margin note) as typesetting set them there: glyph for glyph, cluster for cluster, a
- * note's glyph alone, its metrics being the note's. The display bytes there are the original's,
- * byte for byte, but for each note's U+2060. */
-static bool prefix_equal(const builder *b, const litryn_typesetting_shape_request *q)
-{
-    const size_t end = q->logical_start + q->logical_length < b->skip
-                           ? q->logical_start + q->logical_length
-                           : b->skip;
-    const litryn_typesetting_shaper_glyph *wire = b->output.wire.data;
-    size_t w = 0;
-    const size_t from = b->from + q->logical_start;
-    const litryn_typesetting_run *run = &b->text.runs[run_lower(b, from)];
-    for (size_t c = cluster_lower(b, run, from);
-         c < b->text.cluster_count &&
-         litryn_typesetting_cluster_at(&b->text, c).logical_start < b->from + end;
-         ++c)
-    {
-        const litryn_typesetting_cluster x_value = litryn_typesetting_cluster_at(&b->text, c);
-        const litryn_typesetting_cluster *x = &x_value;
-        const bool object = (x->flags & LITRYN_TYPESETTING_CLUSTER_OBJECT) != 0;
-        for (size_t g = x->first_glyph; g < x->first_glyph + x->glyph_count; ++g, ++w)
-        {
-            const litryn_typesetting_glyph o_value = litryn_typesetting_glyph_at(&b->text, g);
-            const litryn_typesetting_glyph *o = &o_value;
-            if (w == b->output.wire.length || wire[w].cluster_start != x->logical_start - from ||
-                wire[w].glyph != o->glyph ||
-                (!object &&
-                 (wire[w].x_advance != o->x_advance || wire[w].y_advance != o->y_advance ||
-                  wire[w].x_offset != o->x_offset || wire[w].y_offset != o->y_offset)))
-            {
-                return false;
-            }
-        }
-    }
-    return w == b->output.wire.length || wire[w].cluster_start >= end - q->logical_start;
-}
-
 static litryn_result finish_run(builder *b, bool side, const litryn_typesetting_run *old,
                                 litryn_typesetting_shape_request *q, size_t first, size_t count,
                                 size_t keep, bool interior, bool *safe, litryn_layout_unit *advance)
@@ -754,17 +625,6 @@ static litryn_result finish_run(builder *b, bool side, const litryn_typesetting_
     {
         return LITRYN_OK; /* Failed probe; caller discards staging and extends. */
     }
-    if (side == 0 && q->logical_start < b->skip && !prefix_equal(b, q))
-    {
-        /* What it set before its own run is not what typesetting set there: a probe from
-         * further back may be, one from its chain's or line's start is not. */
-        if (interior)
-        {
-            *safe = false;
-            return LITRYN_OK;
-        }
-        return refuse(b, LITRYN_LINE_DISCRETIONARY_SPLICE_UNSUPPORTED);
-    }
     return publish_run(b, side, old, q, keep, advance);
 }
 
@@ -798,8 +658,6 @@ static litryn_result shape_side(builder *b, bool side, const litryn_typesetting_
     const char *language;
     TRY(litryn_typography_get_text(b->input.typography, old->key.family, &family));
     TRY(litryn_typography_get_text(b->input.typography, old->key.language, &language));
-    const unsigned char *features;
-    TRY(litryn_typesetting_key_features(b->input.typography, &old->key, &features));
     const display_egc *egcs = b->egcs.data;
     const litryn_typesetting_display_scalar *scalars = b->scalars.data;
     size_t first = 0;
@@ -808,20 +666,16 @@ static litryn_result shape_side(builder *b, bool side, const litryn_typesetting_
     for (size_t i = 0; i < b->egcs.length; ++i)
     {
         const display_egc *g = &egcs[i];
-        /* The margin note read across, in its text's font for a space, as typesetting has it. */
-        const bool note = note_at(b, g->start);
-        const litryn_typesetting_display_scalar blank = {.value = ' ', .byte_length = 1};
-        litryn_typesetting_font_request f = {
-            .key = old->key,
-            .family = family,
-            .language = language,
-            .utf8 =
-                note ? (const unsigned char *)" " : (const unsigned char *)b->bytes.data + g->start,
-            .logical_start = g->start,
-            .logical_length = note ? 1 : g->length,
-            .display_scalars = note ? &blank : scalars + g->first_scalar,
-            .domain = LITRYN_TYPESETTING_DISPLAY,
-            .scalar_count = note ? 1 : g->scalar_count};
+        litryn_typesetting_font_request f = {.key = old->key,
+                                             .family = family,
+                                             .language = language,
+                                             .utf8 =
+                                                 (const unsigned char *)b->bytes.data + g->start,
+                                             .logical_start = g->start,
+                                             .logical_length = g->length,
+                                             .display_scalars = scalars + g->first_scalar,
+                                             .domain = LITRYN_TYPESETTING_DISPLAY,
+                                             .scalar_count = g->scalar_count};
         litryn_typesetting_font font = {0};
         ++b->report.work.resolver_calls;
         TRY(b->request->resolve_font(b->request->font_user, &f, &font));
@@ -853,7 +707,6 @@ static litryn_result shape_side(builder *b, bool side, const litryn_typesetting_
                 .key = old->key,
                 .family = family,
                 .language = language,
-                .features = features,
                 .face = font.face,
                 .font_token = font.token,
                 .level = old->level,
@@ -884,49 +737,15 @@ static litryn_result attempt(builder *b, bool side, size_t run_index, size_t sta
     {
         return LITRYN_ERROR_OVERFLOW;
     }
-    static const unsigned char joiner[3] = {0xE2, 0x81, 0xA0};
     litryn_vector_clear(&b->bytes);
-    litryn_vector_clear(&b->notes);
-    b->skip = 0;
-    b->from = start;
     if (side == 0)
     {
         TRY(litryn_vector_append(&b->bytes, b->input.utf8 + start, original));
-        /* Read back across the margin notes before its run, as typesetting shaped them. */
-        for (size_t j = run_lower(b, start); start < old->logical_start && j < run_index; ++j)
-        {
-            const litryn_typesetting_run *n = &b->text.runs[j];
-            if (n->object)
-            {
-                const size_t at = n->logical_start - start;
-                if (n->logical_length != sizeof(joiner) || at + sizeof(joiner) > original)
-                {
-                    return LITRYN_ERROR_INVALID_ARGUMENT;
-                }
-                memcpy((unsigned char *)b->bytes.data + at, joiner, sizeof(joiner));
-                TRY(litryn_vector_append(&b->notes, &at, 1));
-            }
-        }
-        b->skip = start < old->logical_start ? old->logical_start - start : 0;
     }
     TRY(litryn_vector_append(&b->bytes, t->utf8, t->length));
     if (side == 1)
     {
         TRY(litryn_vector_append(&b->bytes, b->input.utf8 + consumed_end, original));
-        const litryn_typesetting_run *run = &b->text.runs[run_index];
-        const size_t own = run->logical_start + run->logical_length;
-        if (probe > own && run->joins_next && own >= consumed_end)
-        {
-            /* Read across the margin note its run joins, as typesetting shaped it. */
-            const size_t at = t->length + (own - consumed_end);
-            if (b->text.runs[run_index + 1].logical_length != sizeof(joiner) ||
-                at + sizeof(joiner) > b->bytes.length)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            memcpy((unsigned char *)b->bytes.data + at, joiner, sizeof(joiner));
-            TRY(litryn_vector_append(&b->notes, &at, 1));
-        }
     }
     b->report.work.original_bytes += original;
     b->report.work.generated_bytes += t->length;
@@ -940,20 +759,19 @@ static litryn_result attempt(builder *b, bool side, size_t run_index, size_t sta
     litryn_line_discretionary_patch *p = &b->result->patches[side];
     *p = (litryn_line_discretionary_patch){.side = (litryn_line_discretionary_side)side,
                                            .original_run = run_index,
-                                           .logical_start = start + b->skip,
-                                           .logical_length = end - start - b->skip,
+                                           .logical_start = start,
+                                           .logical_length = end - start,
                                            .display_start = base,
-                                           .display_length = keep - b->skip,
+                                           .display_length = keep,
                                            .first_mapping = b->result->mappings.length,
                                            .first_run = b->result->runs.length,
                                            .first_cluster = b->result->clusters.length};
     size_t old_glyphs = b->result->glyphs.length;
     if (side == 0)
     {
-        TRY(mapping(b, side, base, original - b->skip, LITRYN_LINE_DISCRETIONARY_ORIGINAL,
-                    start + b->skip, original - b->skip));
+        TRY(mapping(b, side, base, original, LITRYN_LINE_DISCRETIONARY_ORIGINAL, start, original));
     }
-    TRY(mapping(b, side, base + (side == 0 ? original - b->skip : 0), t->length,
+    TRY(mapping(b, side, base + (side == 0 ? original : 0), t->length,
                 t->logical_length == 0 ? LITRYN_LINE_DISCRETIONARY_INSERTION
                                        : LITRYN_LINE_DISCRETIONARY_REPLACEMENT,
                 t->logical_start, t->logical_length));
@@ -972,8 +790,7 @@ static litryn_result attempt(builder *b, bool side, size_t run_index, size_t sta
         b->result->glyphs.length = old_glyphs;
         return LITRYN_OK;
     }
-    TRY(litryn_vector_append(&b->result->bytes, (const unsigned char *)b->bytes.data + b->skip,
-                             keep - b->skip));
+    TRY(litryn_vector_append(&b->result->bytes, b->bytes.data, keep));
     p->run_count = b->result->runs.length - p->first_run;
     p->cluster_count = b->result->clusters.length - p->first_cluster;
     p->mapping_count = b->result->mappings.length - p->first_mapping;
@@ -998,21 +815,16 @@ static litryn_result side(builder *b, bool which)
         size_t probe = end;
         if (which == 0)
         {
-            /* Back through its chain's runs, whose clusters are consecutive; a margin note there
-             * starts no probe. */
-            while (concat && cursor > b->text.runs[b->chain].first_cluster)
+            while (concat && cursor > r->first_cluster)
             {
-                const litryn_typesetting_cluster c_value =
-                    litryn_typesetting_cluster_at(&b->text, --cursor);
-                const litryn_typesetting_cluster *c = &c_value;
+                const litryn_typesetting_cluster *c = &b->text.clusters[--cursor];
                 ++b->report.work.clusters_walked;
                 if (c->logical_start <= b->floor)
                 {
                     break;
                 }
                 if (edge - c->logical_start >= minimum &&
-                    !(c->flags &
-                      (LITRYN_TYPESETTING_UNSAFE_TO_CONCAT | LITRYN_TYPESETTING_CLUSTER_OBJECT)) &&
+                    !(c->flags & LITRYN_TYPESETTING_UNSAFE_TO_CONCAT) &&
                     egc_boundary(b, c->logical_start))
                 {
                     start = c->logical_start;
@@ -1024,9 +836,7 @@ static litryn_result side(builder *b, bool which)
         {
             while (concat && cursor < r->first_cluster + r->cluster_count)
             {
-                const litryn_typesetting_cluster c_value =
-                    litryn_typesetting_cluster_at(&b->text, cursor++);
-                const litryn_typesetting_cluster *c = &c_value;
+                const litryn_typesetting_cluster *c = &b->text.clusters[cursor++];
                 ++b->report.work.clusters_walked;
                 if (c->logical_start >= b->ceiling)
                 {
@@ -1042,30 +852,14 @@ static litryn_result side(builder *b, bool which)
                 {
                     end = c->logical_start;
                     size_t si = scalar_lower(b, c->logical_start + c->logical_length) - 1;
-                    const litryn_typesetting_grapheme g_value = litryn_typesetting_grapheme_at(
-                        &b->text, litryn_typesetting_scalar_at(&b->text, si).grapheme);
-                    const litryn_typesetting_grapheme *g = &g_value;
+                    const litryn_typesetting_grapheme *g =
+                        &b->text.graphemes[b->text.scalars[si].grapheme];
                     probe = g->logical_start + g->logical_length;
                     if (probe > b->ceiling)
                     {
                         end = probe = b->ceiling;
                     }
                     break;
-                }
-            }
-            if (end == r->logical_start + r->logical_length && r->joins_next)
-            {
-                /* Its run ends at a margin note it joins (litryn_typesetting_run.joins_next): the
-                 * probe reads across the note to the grapheme after it, so a pair across the
-                 * note applies as typesetting shaped it; what it sets past the run is dropped. */
-                const litryn_typesetting_run *n = &b->text.runs[ri + 1];
-                const size_t si = scalar_lower(b, n->logical_start + n->logical_length);
-                if (si < b->text.scalar_count)
-                {
-                    const litryn_typesetting_grapheme g_value = litryn_typesetting_grapheme_at(
-                        &b->text, litryn_typesetting_scalar_at(&b->text, si).grapheme);
-                    const litryn_typesetting_grapheme *g = &g_value;
-                    probe = g->logical_start + g->logical_length;
                 }
             }
         }
@@ -1088,68 +882,6 @@ static litryn_result side(builder *b, bool which)
             concat = false;
         }
     }
-}
-
-/* The staged result copied into one allocation: its record, then each array at its alignment. */
-static litryn_result publish(litryn_allocator allocator, builder *b, const staged *in)
-{
-    const litryn_vector *arrays[] = {&in->bytes, &in->mappings, &in->runs, &in->glyphs,
-                                     &in->clusters};
-    size_t offsets[5];
-    size_t size = sizeof(litryn_line_discretionary_result);
-    for (size_t i = 0; i < 5; ++i)
-    {
-        const litryn_vector *v = arrays[i];
-        size = (size + v->alignment - 1) / v->alignment * v->alignment;
-        if (v->length > (SIZE_MAX - size) / v->element_size)
-        {
-            return LITRYN_ERROR_OVERFLOW;
-        }
-        offsets[i] = size;
-        size += v->length * v->element_size;
-    }
-    unsigned char *block = NULL;
-    TRY(litryn_allocate(allocator, size, _Alignof(max_align_t), (void **)&block));
-    for (size_t i = 0; i < 5; ++i)
-    {
-        if (arrays[i]->length)
-        {
-            memcpy(block + offsets[i], arrays[i]->data,
-                   arrays[i]->length * arrays[i]->element_size);
-        }
-    }
-    litryn_line_discretionary_result *r = (litryn_line_discretionary_result *)(void *)block;
-    *r = (litryn_line_discretionary_result){
-        .allocator = allocator,
-        .size = size,
-        .input = b->request->linebreak,
-        .paragraph = b->report.paragraph,
-        .line_start = b->report.line_start,
-        .boundary = b->report.boundary,
-        .patches = {in->patches[0], in->patches[1]},
-        .bytes = in->bytes.length ? block + offsets[0] : NULL,
-        .mappings = in->mappings.length
-                        ? (const litryn_line_discretionary_mapping *)(void *)(block + offsets[1])
-                        : NULL,
-        .runs = in->runs.length
-                    ? (const litryn_line_discretionary_run *)(void *)(block + offsets[2])
-                    : NULL,
-        .glyphs = in->glyphs.length ? (const litryn_typesetting_glyph *)(void *)(block + offsets[3])
-                                    : NULL,
-        .clusters = in->clusters.length
-                        ? (const litryn_line_discretionary_cluster *)(void *)(block + offsets[4])
-                        : NULL,
-        .byte_count = in->bytes.length,
-        .mapping_count = in->mappings.length,
-        .run_count = in->runs.length,
-        .glyph_count = in->glyphs.length,
-        .cluster_count = in->clusters.length};
-    b->report.result = r;
-    b->report.work.runs = r->run_count;
-    b->report.work.glyphs = r->glyph_count;
-    b->report.work.clusters = r->cluster_count;
-    b->report.work.mappings = r->mapping_count;
-    return LITRYN_OK;
 }
 
 static litryn_result build_trigger(litryn_allocator allocator,
@@ -1186,34 +918,45 @@ static litryn_result build_trigger(litryn_allocator allocator,
         *out = b->report;
         return LITRYN_OK;
     }
-    litryn_line_discretionary_scratch own = {0};
-    litryn_line_discretionary_scratch *scratch = request->scratch;
-    if (!scratch)
+    TRY(litryn_allocate(allocator, sizeof(*b->result), _Alignof(litryn_line_discretionary_result),
+                        (void **)&b->result));
+    *b->result = (litryn_line_discretionary_result){.allocator = allocator,
+                                                    .input = request->linebreak,
+                                                    .paragraph = b->report.paragraph,
+                                                    .line_start = b->report.line_start,
+                                                    .boundary = b->report.boundary};
+    litryn_vector *vectors[] = {&b->result->bytes,  &b->result->mappings, &b->result->runs,
+                                &b->result->glyphs, &b->result->clusters, &b->generated,
+                                &b->bytes,          &b->scalars,          &b->egcs,
+                                &b->output.wire};
+    const size_t sizes[] = {1,
+                            sizeof(litryn_line_discretionary_mapping),
+                            sizeof(litryn_line_discretionary_run),
+                            sizeof(litryn_typesetting_glyph),
+                            sizeof(litryn_line_discretionary_cluster),
+                            1,
+                            1,
+                            sizeof(litryn_typesetting_display_scalar),
+                            sizeof(display_egc),
+                            sizeof(litryn_typesetting_shaper_glyph)};
+    const size_t alignments[] = {1,
+                                 _Alignof(litryn_line_discretionary_mapping),
+                                 _Alignof(litryn_line_discretionary_run),
+                                 _Alignof(litryn_typesetting_glyph),
+                                 _Alignof(litryn_line_discretionary_cluster),
+                                 1,
+                                 1,
+                                 _Alignof(litryn_typesetting_display_scalar),
+                                 _Alignof(display_egc),
+                                 _Alignof(litryn_typesetting_shaper_glyph)};
+    for (size_t i = 0; i < 10 && status == LITRYN_OK; ++i)
     {
-        TRY(litryn_line_discretionary_scratch_init(&own, allocator));
-        scratch = &own;
+        status = litryn_vector_init(vectors[i], allocator, sizes[i], alignments[i]);
     }
-    /* The scratch's storage, taken for this build and given back after it. */
-    staged result = {.bytes = scratch->display,
-                     .mappings = scratch->mappings,
-                     .runs = scratch->runs,
-                     .glyphs = scratch->glyphs,
-                     .clusters = scratch->clusters};
-    b->result = &result;
-    b->generated = scratch->generated;
-    b->bytes = scratch->bytes;
-    b->scalars = scratch->scalars;
-    b->egcs = scratch->egcs;
-    b->output.wire = scratch->wire;
-    b->notes = scratch->notes;
-    litryn_vector *vectors[] = {&result.bytes,    &result.mappings, &result.runs, &result.glyphs,
-                                &result.clusters, &b->generated,    &b->bytes,    &b->scalars,
-                                &b->egcs,         &b->output.wire,  &b->notes};
-    for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); ++i)
+    if (status == LITRYN_OK)
     {
-        litryn_vector_clear(vectors[i]);
+        status = policy(b, supplied);
     }
-    status = policy(b, supplied);
     if (status == LITRYN_OK && b->report.outcome == LITRYN_LINE_DISCRETIONARY_READY)
     {
         status = side(b, 0);
@@ -1222,22 +965,22 @@ static litryn_result build_trigger(litryn_allocator allocator,
     {
         status = side(b, 1);
     }
-    if (status == LITRYN_OK && b->report.outcome == LITRYN_LINE_DISCRETIONARY_READY)
+    for (size_t i = 5; i < 10; ++i)
     {
-        status = publish(allocator, b, &result);
+        litryn_vector_destroy(vectors[i]);
     }
-    scratch->display = result.bytes;
-    scratch->mappings = result.mappings;
-    scratch->runs = result.runs;
-    scratch->glyphs = result.glyphs;
-    scratch->clusters = result.clusters;
-    scratch->generated = b->generated;
-    scratch->bytes = b->bytes;
-    scratch->scalars = b->scalars;
-    scratch->egcs = b->egcs;
-    scratch->wire = b->output.wire;
-    scratch->notes = b->notes;
-    litryn_line_discretionary_scratch_destroy(&own);
+    if (status != LITRYN_OK || b->report.outcome != LITRYN_LINE_DISCRETIONARY_READY)
+    {
+        litryn_line_discretionary_destroy(b->result);
+    }
+    else
+    {
+        b->report.result = b->result;
+        b->report.work.runs = b->result->runs.length;
+        b->report.work.glyphs = b->result->glyphs.length;
+        b->report.work.clusters = b->result->clusters.length;
+        b->report.work.mappings = b->result->mappings.length;
+    }
     if (status == LITRYN_OK)
     {
         *out = b->report;
@@ -1251,67 +994,12 @@ void litryn_line_discretionary_destroy(litryn_line_discretionary_result *r)
     {
         return;
     }
-    litryn_deallocate(r->allocator, r, r->size, _Alignof(max_align_t));
-}
-
-litryn_result litryn_line_discretionary_scratch_init(litryn_line_discretionary_scratch *s,
-                                                     litryn_allocator allocator)
-{
-    if (s == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *s = (litryn_line_discretionary_scratch){0};
-    litryn_vector *vectors[] = {&s->display,  &s->mappings,  &s->runs,  &s->glyphs,
-                                &s->clusters, &s->generated, &s->bytes, &s->scalars,
-                                &s->egcs,     &s->wire,      &s->notes};
-    const size_t sizes[] = {1,
-                            sizeof(litryn_line_discretionary_mapping),
-                            sizeof(litryn_line_discretionary_run),
-                            sizeof(litryn_typesetting_glyph),
-                            sizeof(litryn_line_discretionary_cluster),
-                            1,
-                            1,
-                            sizeof(litryn_typesetting_display_scalar),
-                            sizeof(display_egc),
-                            sizeof(litryn_typesetting_shaper_glyph),
-                            sizeof(size_t)};
-    const size_t alignments[] = {1,
-                                 _Alignof(litryn_line_discretionary_mapping),
-                                 _Alignof(litryn_line_discretionary_run),
-                                 _Alignof(litryn_typesetting_glyph),
-                                 _Alignof(litryn_line_discretionary_cluster),
-                                 1,
-                                 1,
-                                 _Alignof(litryn_typesetting_display_scalar),
-                                 _Alignof(display_egc),
-                                 _Alignof(litryn_typesetting_shaper_glyph),
-                                 _Alignof(size_t)};
-    for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); ++i)
-    {
-        const litryn_result status =
-            litryn_vector_init(vectors[i], allocator, sizes[i], alignments[i]);
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-    }
-    return LITRYN_OK;
-}
-
-void litryn_line_discretionary_scratch_destroy(litryn_line_discretionary_scratch *s)
-{
-    if (s == NULL)
-    {
-        return;
-    }
-    litryn_vector *vectors[] = {&s->display,  &s->mappings,  &s->runs,  &s->glyphs,
-                                &s->clusters, &s->generated, &s->bytes, &s->scalars,
-                                &s->egcs,     &s->wire,      &s->notes};
-    for (size_t i = 0; i < sizeof(vectors) / sizeof(vectors[0]); ++i)
-    {
-        litryn_vector_destroy(vectors[i]);
-    }
+    litryn_vector_destroy(&r->bytes);
+    litryn_vector_destroy(&r->mappings);
+    litryn_vector_destroy(&r->runs);
+    litryn_vector_destroy(&r->glyphs);
+    litryn_vector_destroy(&r->clusters);
+    litryn_deallocate(r->allocator, r, sizeof(*r), _Alignof(litryn_line_discretionary_result));
 }
 
 litryn_result litryn_line_discretionary_get(const litryn_line_discretionary_result *r,
@@ -1325,18 +1013,18 @@ litryn_result litryn_line_discretionary_get(const litryn_line_discretionary_resu
                                             .paragraph = r->paragraph,
                                             .line_start = r->line_start,
                                             .boundary = r->boundary,
-                                            .display_utf8 = r->bytes,
-                                            .display_length = r->byte_count,
+                                            .display_utf8 = r->bytes.data,
+                                            .display_length = r->bytes.length,
                                             .patches = r->patches,
                                             .patch_count = 2,
-                                            .mappings = r->mappings,
-                                            .mapping_count = r->mapping_count,
-                                            .runs = r->runs,
-                                            .run_count = r->run_count,
-                                            .glyphs = r->glyphs,
-                                            .glyph_count = r->glyph_count,
-                                            .clusters = r->clusters,
-                                            .cluster_count = r->cluster_count};
+                                            .mappings = r->mappings.data,
+                                            .mapping_count = r->mappings.length,
+                                            .runs = r->runs.data,
+                                            .run_count = r->runs.length,
+                                            .glyphs = r->glyphs.data,
+                                            .glyph_count = r->glyphs.length,
+                                            .clusters = r->clusters.data,
+                                            .cluster_count = r->clusters.length};
     return LITRYN_OK;
 }
 
@@ -1428,11 +1116,37 @@ litryn_discretionary_validate_transform(const litryn_discretionary_context *cont
     return status;
 }
 
-/* The leader's scalars shaped in its run's face (litryn_discretionary_shape_leader). */
-static litryn_result shape_leader(const litryn_discretionary_leader *q,
-                                  const litryn_typesetting_display_scalar *scalars, size_t count,
-                                  litryn_vector *wire, litryn_u32 *units_per_em, bool *found)
+litryn_result litryn_discretionary_shape_leader(const litryn_discretionary_leader *q,
+                                                litryn_vector *wire, litryn_u32 *units_per_em,
+                                                bool *found)
 {
+    *found = false;
+    litryn_vector_clear(wire);
+    if (!q->resolve_font || !q->shape || !q->length || q->length > LITRYN_TAB_LEADER_BYTES)
+    {
+        return LITRYN_OK;
+    }
+    litryn_typesetting_display_scalar scalars[LITRYN_TAB_LEADER_BYTES];
+    size_t count = 0;
+    litryn_utf8_decoder decoder = {.valid = true};
+    size_t begin = 0;
+    for (size_t i = 0; i < q->length; ++i)
+    {
+        if (litryn_utf8_decode_byte(&decoder, q->utf8[i]))
+        {
+            scalars[count++] = (litryn_typesetting_display_scalar){
+                litryn_utf8_decoded_scalar(&decoder), begin, i + 1 - begin};
+            begin = i + 1;
+        }
+        else if (!decoder.valid)
+        {
+            return LITRYN_OK;
+        }
+    }
+    if (!count || decoder.have)
+    {
+        return LITRYN_OK;
+    }
     litryn_typesetting_font_request f = {.key = q->key,
                                          .family = q->family,
                                          .language = q->language,
@@ -1456,7 +1170,6 @@ static litryn_result shape_leader(const litryn_discretionary_leader *q,
                                                       .key = q->key,
                                                       .family = q->family,
                                                       .language = q->language,
-                                                      .features = q->features,
                                                       .face = font.face,
                                                       .font_token = font.token,
                                                       .direction = LITRYN_TYPESETTING_LTR,
@@ -1482,44 +1195,4 @@ static litryn_result shape_leader(const litryn_discretionary_leader *q,
     *units_per_em = output.units_per_em;
     *found = true;
     return LITRYN_OK;
-}
-
-litryn_result litryn_discretionary_shape_leader(const litryn_discretionary_leader *q,
-                                                litryn_vector *wire, litryn_u32 *units_per_em,
-                                                bool *found)
-{
-    *found = false;
-    litryn_vector_clear(wire);
-    if (!q->resolve_font || !q->shape || !q->length)
-    {
-        return LITRYN_OK;
-    }
-    /* Its scalars, at most one a byte, however long it is. */
-    litryn_vector held;
-    litryn_result status =
-        litryn_vector_init(&held, wire->allocator, sizeof(litryn_typesetting_display_scalar),
-                           _Alignof(litryn_typesetting_display_scalar));
-    if (status == LITRYN_OK)
-    {
-        status = litryn_vector_reserve_exact(&held, q->length);
-    }
-    litryn_typesetting_display_scalar *scalars = held.data;
-    size_t count = 0;
-    litryn_utf8_decoder decoder = {.valid = true};
-    size_t begin = 0;
-    for (size_t i = 0; status == LITRYN_OK && decoder.valid && i < q->length; ++i)
-    {
-        if (litryn_utf8_decode_byte(&decoder, q->utf8[i]))
-        {
-            scalars[count++] = (litryn_typesetting_display_scalar){
-                litryn_utf8_decoded_scalar(&decoder), begin, i + 1 - begin};
-            begin = i + 1;
-        }
-    }
-    if (status == LITRYN_OK && decoder.valid && count && !decoder.have)
-    {
-        status = shape_leader(q, scalars, count, wire, units_per_em, found);
-    }
-    litryn_vector_destroy(&held);
-    return status;
 }
