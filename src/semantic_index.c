@@ -2,7 +2,6 @@
 #include "authored_value.h"
 #include "command_names.h"
 #include "litryn/source.h"
-#include "utf8.h"
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -524,37 +523,6 @@ static char title_last(const litryn_vector *title)
     return title->length ? ((const char *)title->data)[title->length - 1] : '\0';
 }
 
-/* A title's bytes from `at` on as the text they show: each run no UTF-8 holds one U+FFFD, as the
- * heading's own text shows it (LANGUAGE "Problems and their stand-ins"). */
-static litryn_result title_shown(litryn_vector *title, size_t at)
-{
-    const unsigned char *bytes = (const unsigned char *)title->data;
-    size_t first = at;
-    while (first < title->length && litryn_utf8_scalar_at(bytes + first, title->length - first))
-    {
-        first += litryn_utf8_scalar_at(bytes + first, title->length - first);
-    }
-    if (first == title->length)
-    {
-        return LITRYN_OK;
-    }
-    litryn_vector rest;
-    TRY(litryn_vector_init(&rest, title->allocator, 1, 1));
-    litryn_result r = litryn_vector_append(&rest, bytes + first, title->length - first);
-    title->length = first;
-    const unsigned char *from = rest.data;
-    for (size_t i = 0; r == LITRYN_OK && i < rest.length;)
-    {
-        const size_t scalar = litryn_utf8_scalar_at(from + i, rest.length - i);
-        static const unsigned char replacement[3] = {0xefu, 0xbfu, 0xbdu};
-        r = scalar ? litryn_vector_append(title, from + i, scalar)
-                   : litryn_vector_append(title, replacement, sizeof(replacement));
-        i += scalar ? scalar : litryn_utf8_malformed_at(from + i, rest.length - i);
-    }
-    litryn_vector_destroy(&rest);
-    return r;
-}
-
 /* Appends `origin`'s bytes to a title, any maths mark among them made control text as
  * litryn_semantic_title_append makes it; *blank whether they are space alone, which is not
  * appended. */
@@ -582,7 +550,6 @@ static litryn_result title_origin(const walker *w, litryn_authored_origin origin
     if (!*blank)
     {
         title->length = at + origin.length;
-        TRY(title_shown(title, at));
     }
     return LITRYN_OK;
 }

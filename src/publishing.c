@@ -2675,15 +2675,6 @@ bool litryn_publish_holds(litryn_authored_origin outer, litryn_authored_origin i
  * argument or field of a call or record, or item of a list, holding it; a declaration, the root
  * statement holding it; an object, the innermost call of a page tree's body holding it, else that
  * root statement. Null when nothing holds it. */
-/* What stands in for a problem the graph finds: its class's, but bytes no UTF-8 holds, which in a
- * value are that value's error, its option left out (LANGUAGE "Problems and their stand-ins"). */
-static litryn_problem_class graph_problem_class(litryn_publishing_hint hint)
-{
-    return hint == LITRYN_PUBLISHING_HINT_MALFORMED_TEXT
-               ? LITRYN_PROBLEM_CLASS_OPTION
-               : litryn_problem_class_of(LITRYN_PUBLISHING_HINT_PROBLEM_BASE + (unsigned)hint);
-}
-
 static litryn_result left_out_unit(const litryn_authored_result *a, litryn_problem_class kind,
                                    litryn_authored_origin at, bool statements,
                                    litryn_authored_handle stop, litryn_authored_handle *out)
@@ -3060,7 +3051,9 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
         const bool unplaced =
             out->hint == LITRYN_PUBLISHING_HINT_NONE || out->hint == LITRYN_PUBLISHING_HINT_FORM;
         const litryn_problem_class kind =
-            unplaced ? LITRYN_PROBLEM_CLASS_OPTION : graph_problem_class(out->hint);
+            unplaced ? LITRYN_PROBLEM_CLASS_OPTION
+                     : litryn_problem_class_of(LITRYN_PUBLISHING_HINT_PROBLEM_BASE +
+                                               (unsigned)out->hint);
         if (kind != LITRYN_PROBLEM_CLASS_OPTION && kind != LITRYN_PROBLEM_CLASS_DECLARATION &&
             kind != LITRYN_PROBLEM_CLASS_OBJECT && kind != LITRYN_PROBLEM_CLASS_FILE)
         {
@@ -3142,11 +3135,13 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
             const litryn_publishing_problem *earlier =
                 (const litryn_publishing_problem *)set.problems.data + k;
             /* A call not in its form left out as an option of what holds it is that option. */
-            within = (graph_problem_class(earlier->hint) == LITRYN_PROBLEM_CLASS_OPTION ||
-                      earlier->hint == LITRYN_PUBLISHING_HINT_FORM) &&
-                             litryn_publish_holds(problem.left_out, earlier->left_out)
-                         ? k
-                         : within;
+            within =
+                (litryn_problem_class_of(LITRYN_PUBLISHING_HINT_PROBLEM_BASE +
+                                         (unsigned)earlier->hint) == LITRYN_PROBLEM_CLASS_OPTION ||
+                 earlier->hint == LITRYN_PUBLISHING_HINT_FORM) &&
+                        litryn_publish_holds(problem.left_out, earlier->left_out)
+                    ? k
+                    : within;
         }
         if (r == LITRYN_OK)
         {

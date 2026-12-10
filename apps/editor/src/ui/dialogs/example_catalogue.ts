@@ -37,8 +37,6 @@ import runningHeads from '../../../../../examples/running-heads.litryn';
 import pageReferences from '../../../../../examples/page-references.litryn';
 import problems from '../../../../../examples/problems.litryn';
 import tabs from '../../../../../examples/tabs.litryn';
-// Its bytes exactly: a text import would turn the bytes that are not UTF-8 into U+FFFD.
-import keptBytes from '../../../../../examples/kept-bytes.litryn' with { type: 'bytes' };
 import dropCaps from '../../../../../examples/drop-caps.litryn';
 import columnBalance from '../../../../../examples/column-balance.litryn';
 import tracking from '../../../../../examples/tracking.litryn';
@@ -148,8 +146,7 @@ import houseLibrary from '../../../../../examples/house-style/styles/house.litry
 export interface Example {
     name: string;
     filename: string;
-    /** Its text, or its exact bytes where they are not all UTF-8. */
-    source: string | Uint8Array;
+    source: string;
     tryThis: string;
     libraries?: { path: string; source: string }[];
     assets?: { path: string; bytes: string }[];
@@ -449,13 +446,6 @@ export const examples: Example[] = [
         source: problems,
         tryThis:
             'Click the mark on \\hilight and choose Remove the command and keep its text: the mark goes, one Undo step. Under File → Export…, Download PDF proof asks first: Show problems opens the list, and Export anyway writes the PDF as the page composes. In Source delete \\hilight{ and its }, and close the \\emph after “markets”: the problems go.',
-    },
-    {
-        name: 'Kept bytes',
-        filename: 'Kept bytes.litryn',
-        source: keptBytes as unknown as Uint8Array,
-        tryThis:
-            'The menu was saved in Latin-1: each “é” is the one byte E9, which the page shows as a replacement character and Problems lists, and Source as a box reading E9. Put the page’s caret after one and press Backspace, then type é: the problem goes. A NUL byte after “6.50” stays a box in Source. Saving keeps every other byte as it was.',
     },
     {
         name: 'Tabs',

@@ -46,33 +46,6 @@ function sharedEnds(a, b, at) {
 const byte = (bytes, i) => bytes[i];
 const unit = (text, i) => text.charCodeAt(i);
 
-// Of two atom lists (three numbers each), how many atoms they share at the start and, each moved
-// by the change in units and bytes, at the end.
-function sharedAtoms(was, now, units, length) {
-    const limit = Math.min(was.length, now.length) / 3;
-    let start = 0;
-    while (
-        start < limit &&
-        was[3 * start] === now[3 * start] &&
-        was[3 * start + 1] === now[3 * start + 1] &&
-        was[3 * start + 2] === now[3 * start + 2]
-    )
-        start++;
-    let end = 0;
-    while (end < limit - start) {
-        const a = was.length - 3 * (end + 1),
-            b = now.length - 3 * (end + 1);
-        if (
-            was[a] + units !== now[b] ||
-            was[a + 1] + length !== now[b + 1] ||
-            was[a + 2] !== now[b + 2]
-        )
-            break;
-        end++;
-    }
-    return { start, end };
-}
-
 // `whole` is the same-build control (`LITRYN_SOURCE_DELTA=off` on the native host): every reply
 // carries its whole source.
 export function createSourceDeltas({ whole = false, instance = crypto.randomUUID() } = {}) {
@@ -84,7 +57,7 @@ export function createSourceDeltas({ whole = false, instance = crypto.randomUUID
         reply(snapshot, base) {
             const source = snapshot?.[SOURCE_PIECES];
             if (!source) return snapshot;
-            const { bytes, projection, atoms } = source;
+            const { bytes, projection } = source;
             const name = key(snapshot.document, snapshot.revision);
             const held = remembered.find((r) => r.name === base);
             // The pieces are the reply's own and never written: held by reference.
@@ -95,7 +68,6 @@ export function createSourceDeltas({ whole = false, instance = crypto.randomUUID
                     revision: snapshot.revision,
                     bytes,
                     projection,
-                    atoms,
                 });
                 if (remembered.length > REMEMBERED) remembered.shift();
             }
@@ -119,17 +91,7 @@ export function createSourceDeltas({ whole = false, instance = crypto.randomUUID
                     : sharedEnds(held.projection.whole(), projection.whole(), unit);
             delete reply.source;
             delete reply.projection;
-            delete reply.atoms;
-            const a = sharedAtoms(
-                held.atoms,
-                atoms,
-                projection.length - held.projection.length,
-                bytes.length - held.bytes.length,
-            );
             reply.sourceDelta = {
-                atomsKeptStart: a.start,
-                atomsKeptEnd: a.end,
-                atoms: atoms.slice(3 * a.start, atoms.length - 3 * a.end),
                 base: held.name,
                 from: b.start,
                 to: held.bytes.length - b.end,

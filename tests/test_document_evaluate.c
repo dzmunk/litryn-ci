@@ -208,20 +208,19 @@ static bool source_preamble(void)
                 litryn_document_destroy(r.result);
                 litryn_document_report_release(&r);
             }
-    /* These are Text holding bytes no UTF-8 holds, not incomplete preambles to discard: realized
-     * as their bytes, each run standing as one U+FFFD where the text is set. */
+    /* These are invalid UTF-8 Text, not incomplete preambles to discard. */
     const char *invalid[] = {"\xef", "\xef\xbb", "\xef\xbbX", "\xef\xbb\xbeX"};
-    const char *shown[] = {"\xef\xbf\xbd", "\xef\xbf\xbd", "\xef\xbf\xbdX"};
     for (unsigned mode = 0; mode < 3; ++mode)
         for (size_t i = 0; i < 3; ++i)
         {
             fixture f;
             CHECK(create(&f, invalid[i], mode));
+            litryn_document_request q = document_request(&f);
             litryn_document_report r;
-            CHECK(document_success(&f, &r) &&
-                  realization_text(litryn_document_realization(r.result), shown[i], NULL));
-            litryn_document_destroy(r.result);
-            litryn_document_report_release(&r);
+            CHECK(litryn_document_evaluate(litryn_allocator_system(), &q, &r) == LITRYN_OK);
+            CHECK(r.outcome == LITRYN_DOCUMENT_REALIZATION &&
+                  r.realization.outcome == LITRYN_CONTENT_REALIZE_UNSUPPORTED_TEXT &&
+                  r.result == NULL);
             destroy(&f);
         }
     fixture valid;
@@ -233,7 +232,7 @@ static bool source_preamble(void)
     litryn_document_report_release(&result);
     destroy(&valid);
     puts("PASS document preamble: exact root BOM, empty/plain/configured/setup/late calls, "
-         "interior generated/String/reference FEFF, partial bytes kept as text");
+         "interior generated/String/reference FEFF, partial-byte refusal");
     return true;
 }
 

@@ -126,13 +126,3 @@ size_t litryn_utf8_scalar_at(const unsigned char *bytes, size_t length)
     const size_t need = length ? sequence_length(bytes[0]) : 0;
     return need && need <= length && sequence_valid(bytes, need) ? need : 0;
 }
-
-size_t litryn_utf8_malformed_at(const unsigned char *bytes, size_t length)
-{
-    size_t run = 0;
-    while (run < length && !litryn_utf8_scalar_at(bytes + run, length - run))
-    {
-        ++run;
-    }
-    return run;
-}

@@ -5058,66 +5058,6 @@ static litryn_result stand_in_problems(litryn_allocator a, const litryn_evaluate
     return s;
 }
 
-/* Each run of authored bytes no UTF-8 holds, standing as one U+FFFD (LANGUAGE "Problems and their
- * stand-ins", 3380), as the problem it is, at the run's bytes, into p->stand_ins: marked where its
- * U+FFFD is set, unmarked where it is set in no frame. Only paragraphs holding one are read. */
-static litryn_result malformed_problems(const litryn_text_itemization_view *placed,
-                                        const litryn_text_display *display,
-                                        litryn_native_presentation *p)
-{
-    litryn_text_display_view shown;
-    TRY(litryn_text_display_get(display, &shown));
-    size_t chunk = 0;
-    for (size_t q = 0; q < placed->paragraph_count; ++q)
-    {
-        const litryn_text_paragraph *paragraph = &placed->paragraphs[q];
-        for (size_t i = paragraph->first_mapping;
-             paragraph->malformed && i < paragraph->first_mapping + paragraph->mapping_count; ++i)
-        {
-            const litryn_text_mapping m = litryn_text_mapping_at(placed, &chunk, i);
-            if (m.role != LITRYN_TEXT_ITEM_MALFORMED)
-            {
-                continue;
-            }
-            litryn_publishing_problem problem = {.outcome = LITRYN_PUBLISHING_UNSUPPORTED,
-                                                 .hint = LITRYN_PUBLISHING_HINT_MALFORMED_TEXT,
-                                                 .origin = m.origin};
-            for (size_t l = 0; shown.framed && l < shown.line_count && !problem.marked; ++l)
-            {
-                const litryn_glyph_geometry_line *line = &shown.lines[l];
-                if (m.logical_start < line->logical_start ||
-                    m.logical_start - line->logical_start >= line->logical_length)
-                {
-                    continue;
-                }
-                for (size_t k = line->first_cluster;
-                     k < line->first_cluster + line->cluster_count && !problem.marked; ++k)
-                {
-                    const litryn_text_display_cluster c = litryn_text_display_cluster_at(&shown, k);
-                    if (m.logical_start < c.logical_start ||
-                        m.logical_start - c.logical_start >= c.logical_length)
-                    {
-                        continue;
-                    }
-                    const litryn_glyph_geometry_cluster *g = &c.geometry;
-                    const litryn_i64 box[4] = {
-                        g->inline_start < g->inline_end ? g->inline_start : g->inline_end,
-                        line->block_start,
-                        g->inline_start < g->inline_end ? g->inline_end : g->inline_start,
-                        line->block_end};
-                    problem.marked = true;
-                    problem.mark_owner = SIZE_MAX;
-                    problem.mark_page = shown.line_boxes[l].page;
-                    problem.mark_frame = shown.line_boxes[l].frame;
-                    memcpy(problem.mark, box, sizeof(box));
-                }
-            }
-            TRY(litryn_vector_append(&p->stand_ins, &problem, 1));
-        }
-    }
-    return LITRYN_OK;
-}
-
 /* A paginate's text that fits at the top of no column, however many pages are added (LANGUAGE §7),
  * left out from its paragraph starting at logical `start` (LANGUAGE "Problems and their
  * stand-ins"): the problem at that paragraph, or at the object at a column's edge it is, which goes
@@ -6612,7 +6552,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                 litryn_content_realization_items(litryn_document_realization(document)), &placed);
             s = s == LITRYN_OK ? stand_in_problems(a, &view, &placed, layout.display, &stood, &p)
                                : s;
-            s = s == LITRYN_OK ? malformed_problems(&placed, layout.display, &p) : s;
             if (s == LITRYN_OK && layout.overset_start != SIZE_MAX && policy->publishing &&
                 model.stories[policy->story].paginated)
             {

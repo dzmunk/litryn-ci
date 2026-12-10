@@ -6,7 +6,6 @@ import type { Exchange } from '../transport';
 import type { Events } from '../state/events';
 import type { SourceFormat } from '../state/slices';
 import type { PublicationService } from './publication';
-import type { SourceAtoms } from './source_atoms';
 import { RenderSchedule } from './render_schedule';
 import { type SessionPhase, sessionPhase } from './session_phase';
 import type { StageTiming } from './stage_timing';
@@ -44,8 +43,6 @@ export interface SessionSource {
     /** The main selection's range. */
     selection(): { from: number; to: number };
     showProblems(problems: Problem[]): void;
-    /** Draws the acknowledged source's atoms, the text now being that source's projection. */
-    showAtoms(atoms: SourceAtoms): void;
     /** Scrolls the source to `from`. */
     reveal(from: number): void;
     focus(): void;

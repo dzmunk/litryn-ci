@@ -41,9 +41,6 @@ interface ProblemMarksDeps {
     upToDate(): boolean;
     source: {
         text(): string;
-        /** The text's atoms, three numbers each (unit, first byte, length): each a unit standing
-         * for its bytes. */
-        atoms(): readonly number[];
         selection(): { from: number; to: number };
         edit(changes: ChangeSpec, caret: number | undefined, userEvent: string): void;
         show(from: number, to: number): void;
@@ -66,15 +63,14 @@ export interface ProblemMarks {
     open(invocation: readonly [number, number], x: number, y: number): void;
 }
 
-/** The problems a mark over the source's byte range `invocation` offers, with their fixes. */
+/** The problems a mark over `text`'s UTF-8 range `invocation` offers, with their fixes. */
 function offered(
     deps: ProblemMarksDeps,
     text: string,
     invocation: readonly [number, number],
 ): OfferedProblem[] {
-    const atoms = deps.source.atoms(),
-        from = utf16Offset(text, invocation[0], atoms),
-        to = utf16Offset(text, invocation[0] + invocation[1], atoms);
+    const from = utf16Offset(text, invocation[0]),
+        to = from + utf16Offset(text.slice(from), invocation[1]);
     const names = deps.declared().catch(() => [] as readonly DeclaredCommand[]);
     return deps
         .problems()
@@ -107,29 +103,16 @@ function offered(
 /** The UTF-8 offset of each UTF-16 offset in `offsets` within `text`, as encoding `text` up to it
  * gives, in one pass over `text` in the offsets' order: a surrogate pair counts its four bytes three
  * at its first unit and one at its second, so an offset between them counts the lone first unit's
- * replacement character, and a lone surrogate counts three. The unit of each of `atoms` (unit,
- * first byte, length; core/source_atoms.ts) counts its own bytes. An offset past the end is the
- * end. */
-export function utf8Offsets(
-    text: string,
-    offsets: readonly number[],
-    atoms: readonly number[] = [],
-): Map<number, number> {
+ * replacement character, and a lone surrogate counts three. An offset past the end is the end. */
+export function utf8Offsets(text: string, offsets: readonly number[]): Map<number, number> {
     const sorted = [...new Set(offsets)].sort((a, b) => a - b),
         out = new Map<number, number>();
     let i = 0,
-        bytes = 0,
-        atom = 0;
+        bytes = 0;
     for (const at of sorted) {
         const end = Math.min(at, text.length);
         for (; i < end; i++) {
             const unit = text.charCodeAt(i);
-            // An atom's unit stands for its own bytes.
-            if (atom < atoms.length && atoms[atom] === i) {
-                bytes += atoms[atom + 2];
-                atom += 3;
-                continue;
-            }
             bytes +=
                 unit < 0x80
                     ? 1
@@ -146,20 +129,11 @@ export function utf8Offsets(
 
 const isHigh = (unit: number) => unit >= 0xd800 && unit < 0xdc00;
 
-/** The UTF-16 offset in `text` of the byte offset `byte` (the page's source ranges), as `utf8Offsets`
- * counts. */
-export function utf16Offset(text: string, byte: number, atoms: readonly number[] = []) {
+/** The UTF-16 offset in `text` of the UTF-8 byte offset `byte` (the page's source ranges). */
+export function utf16Offset(text: string, byte: number) {
     let bytes = 0,
-        i = 0,
-        atom = 0;
+        i = 0;
     while (i < text.length && bytes < byte) {
-        // An atom's unit stands for its own bytes.
-        if (atom < atoms.length && atoms[atom] === i) {
-            bytes += atoms[atom + 2];
-            atom += 3;
-            i++;
-            continue;
-        }
         const point = text.codePointAt(i)!;
         bytes += point < 0x80 ? 1 : point < 0x800 ? 2 : point < 0x10000 ? 3 : 4;
         i += point > 0xffff ? 2 : 1;
@@ -167,18 +141,12 @@ export function utf16Offset(text: string, byte: number, atoms: readonly number[]
     return i;
 }
 
-/** The boxes of `problems` no text stands in for, each with its source's byte range: `text`'s
- * UTF-8, each of its `atoms` (core/source_atoms.ts) its own bytes. */
-export function markBoxes(
-    problems: readonly Problem[],
-    text: string,
-    atoms: readonly number[] = [],
-): MarkBox[] {
+/** The boxes of `problems` no text stands in for, each with its source's UTF-8 range in `text`. */
+export function markBoxes(problems: readonly Problem[], text: string): MarkBox[] {
     const marked = problems.filter((p) => p.mark && p.code < 4000),
         utf8 = utf8Offsets(
             text,
             marked.flatMap((p) => [p.from, p.to]),
-            atoms,
         );
     return marked.map((p) => {
         const start = utf8.get(p.from)!;
@@ -209,12 +177,12 @@ export function createProblemMarks(deps: ProblemMarksDeps): ProblemMarks {
         if (deps.offer.open && !deps.offer.contains(event.target as Node | null))
             deps.offer.close();
     };
-    // Source's caret as a byte offset, which the page's ranges use: only while Source has the
+    // Source's caret as a UTF-8 offset, which the page's ranges use: only while Source has the
     // keyboard, and asked only when a mark could touch it.
     const sourceCaret = () => {
         if (!deps.sourceFocused()) return null;
         const head = deps.source.selection().to;
-        return utf8Offsets(deps.source.text(), [head], deps.source.atoms()).get(head)!;
+        return new TextEncoder().encode(deps.source.text().slice(0, head)).length;
     };
     // A publication's marks are drawn once, again once its problems are the current ones (whose
     // boxes it then draws), and again when typing rests.
@@ -231,7 +199,7 @@ export function createProblemMarks(deps: ProblemMarksDeps): ProblemMarks {
         if (!again && !fresh && !known) return;
         if (fresh) boxes = [];
         if (known) {
-            boxes = markBoxes(deps.problems(), deps.source.text(), deps.source.atoms());
+            boxes = markBoxes(deps.problems(), deps.source.text());
             boxesFor = publication;
         }
         drawn = publication;

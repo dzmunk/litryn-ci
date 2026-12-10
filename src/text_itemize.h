@@ -13,10 +13,7 @@ typedef enum litryn_text_item_kind
     LITRYN_TEXT_ITEM_SUPPRESSED_ORDINARY,
     /* An inline object (LANGUAGE §5): one U+FFFC standing for an anchored visual set in its
      * line, of the size and picture its litryn_text_object holds. Never text a font sets. */
-    LITRYN_TEXT_ITEM_OBJECT,
-    /* A mapping's role only, its item TEXT: a run of authored bytes no UTF-8 holds, standing as
-     * one U+FFFD mapped to the whole run (LANGUAGE "Problems and their stand-ins", 3380). */
-    LITRYN_TEXT_ITEM_MALFORMED
+    LITRYN_TEXT_ITEM_OBJECT
 } litryn_text_item_kind;
 
 typedef enum litryn_text_suppression
@@ -118,9 +115,6 @@ typedef struct litryn_text_paragraph
     litryn_authored_origin marker_origin; /* PERSISTENT_EMPTY only; never a Text mapping. */
     bool list_marker; /* Generated marker hanging in the next paragraph's indent; no extent. */
     bool object;      /* Block object: a PERSISTENT_EMPTY record with no caret or text. */
-    /* Its text holds a run of bytes no UTF-8 holds (a mapping of role LITRYN_TEXT_ITEM_MALFORMED),
-     * which the page lists as a problem. */
-    bool malformed;
     /* The text after a block written inside its paragraph (LANGUAGE §12): the paragraph goes
      * on, so this part takes no first indent and no space before. */
     bool continues;
@@ -240,6 +234,10 @@ typedef struct litryn_text_itemize_report
     litryn_text_itemize_outcome outcome;
     litryn_text_itemization *result; /* NULL on semantic refusal. */
     litryn_text_itemize_work work;
+    /* INVALID_UTF8 in authored text: the malformed bytes, from the byte its sequence starts at
+     * to the last one read into it; has_malformed false for a scalar no bytes spell. */
+    bool has_malformed;
+    litryn_authored_origin malformed;
 } litryn_text_itemize_report;
 
 typedef struct litryn_text_boundary
