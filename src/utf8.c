@@ -120,3 +120,9 @@ size_t litryn_utf8_encode_scalar(litryn_u32 scalar, unsigned char bytes[4])
     bytes[0] = (unsigned char)((length == 2 ? 0xc0u : length == 3 ? 0xe0u : 0xf0u) | scalar);
     return length;
 }
+
+size_t litryn_utf8_scalar_at(const unsigned char *bytes, size_t length)
+{
+    const size_t need = length ? sequence_length(bytes[0]) : 0;
+    return need && need <= length && sequence_valid(bytes, need) ? need : 0;
+}

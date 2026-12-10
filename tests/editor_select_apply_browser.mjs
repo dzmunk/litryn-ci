@@ -74,8 +74,12 @@ try {
             await ready();
         };
         // A format button's pressed state: "true", "false" or "mixed".
+        const BUTTONS = {
+            'format.strong': jsHook('format.strong'),
+            'format.emphasis': jsHook('format.emphasis'),
+        };
         const pressed = (test) =>
-            b.evaluate(`document.querySelector(${jsHook(test)})?.getAttribute('aria-pressed')`);
+            b.evaluate(`document.querySelector(${BUTTONS[test]})?.getAttribute('aria-pressed')`);
         const showsPressed = async (test, expected) => {
             try {
                 await b.wait(async () => (await pressed(test)) === expected);
