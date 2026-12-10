@@ -708,10 +708,7 @@ static bool warm_equals_cold(litryn_editor_session *s, const char *chapter,
  * story has edit targets and the chapter's has none. */
 static bool main_file_edits_in_book(void)
 {
-    /* Its session and a cold one at once hold more blocks than the default table. */
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(open_book(edit_main, edit_chapter, NULL, &memory, &s) == LITRYN_OK);
     /* The same text in one file has a target at the start of each of the three stories. */
@@ -1285,10 +1282,7 @@ static void kind_command(const kind_row *row, bool chapter, const char *target, 
 
 static bool kinds_both_ways(bool within)
 {
-    /* Two books' sessions at once (warm and cold) hold more blocks than the default table. */
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(kinds_session(within, &memory, &s) == LITRYN_OK);
     {
@@ -1506,9 +1500,7 @@ static bool font_added_in_own_file(void)
         CHECK(lengths[i] > 0 && lengths[i] < sizeof(bytes[i]));
         fonts[i] = bytes[i];
     }
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     for (int within = 0; within < 2; ++within)
     {
         litryn_editor_session *s = NULL;
@@ -1585,9 +1577,7 @@ static bool generated_page(litryn_editor_session *s, bool own, char *out)
  * equal to cold. */
 static bool new_objects_both_ways(void)
 {
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     const litryn_quantity_length inch = {.absolute = {1, 1, false}, .em = {0, 1, false}};
     for (int within = 0; within < 2; ++within)
     {
@@ -1671,9 +1661,7 @@ static bool new_objects_both_ways(void)
  * reference page's paper whichever file holds it: only the own file changes, warm equal to cold. */
 static bool new_pages_both_ways(void)
 {
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     for (int within = 0; within < 2; ++within)
     {
         litryn_editor_session *s = NULL;
@@ -1783,9 +1771,7 @@ static bool page_order_both_ways(void)
     static const char *const written[2] = {
         "\\page(z, size: a6){}\n\\include(\"ch/one.litryn\")\n\\page(a, size: a6){}\n",
         "\\paginate(river){Below.}\n\\page(c1, size: a6){}\n"};
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     for (int within = 0; within < 2; ++within)
     {
         litryn_editor_session *s = NULL;
@@ -1850,9 +1836,7 @@ static bool fit_both_ways(void)
         "\\frame(c2, x: 10mm, y: 60mm, width: 60mm, height: 8mm)}\n"
         "\\story(saga, through: [c1]){One two three four five six seven eight nine ten eleven "
         "twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty.}\n";
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     for (int within = 0; within < 2; ++within)
     {
         for (unsigned action = 0; action < 2; ++action)
@@ -2033,9 +2017,7 @@ static bool page_tree_both_ways(void)
         {LITRYN_PUBLISHING_TREE_RENAME, {"?9"}, NULL, "\\let(renamed: \\path{"},
         {LITRYN_PUBLISHING_TREE_RENAME, {"!9"}, NULL, NULL},
     };
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     for (int within = 0; within < 2; ++within)
     {
         litryn_editor_session *s = NULL;
@@ -2416,9 +2398,7 @@ static tools_request tools_tree(litryn_publishing_tree_action_kind action, const
  * `referenced`. Both ways. */
 static bool page_tree_tools_both_ways(void)
 {
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
     const litryn_quantity_length inch = {.absolute = {1, 1, false}, .em = {0, 1, false}};
     const litryn_publishing_tree_refusal included = LITRYN_PUBLISHING_TREE_INCLUDED;
@@ -2753,10 +2733,7 @@ static bool rename_warm_equals_cold(litryn_editor_session *s, bool within,
 
 static bool rename_both_ways(bool within)
 {
-    /* Two book sessions live at once, warm and cold: more allocations than the default table. */
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(rename_session(within, &memory, &s));
     const char *own_label = within ? "weir" : "intro";
@@ -3060,11 +3037,7 @@ static bool delete_both_ways(bool within, bool reuse)
     }
     litryn_live_policy policy = session_policy();
     policy.native = &native;
-    /* Kept plans and pages hold more allocations at once than the default bookkeeping. */
-    static test_allocation tracking[1 << 16];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking,
-                                   .tracking_capacity = sizeof(tracking) / sizeof(*tracking)};
+    test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(delete_session(within, &policy, &memory, &s));
     CHECK(kinds_warm_equals_cold(s, within, &memory)); /* Trusts and prepares. */
@@ -3181,10 +3154,7 @@ static bool frame_delete_across_files(void)
  * including it, and a problem in the main file, stand at its start naming that file. */
 static bool within_its_book(void)
 {
-    /* A book session and its cold twins live at once: more allocations than the default table. */
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(open_within(main_file, chapter_one, &memory, &s) == LITRYN_OK);
     /* The same paths again change nothing; others refuse. */
@@ -4105,10 +4075,7 @@ static bool library_session_artworks(void)
         "\\let(rust: (r: 160, g: 70, b: 40), edition: \"Winter\")\n"
         "\\artwork(mark){\\rectangle(width: 3in, height: 1in, fill: rust)\n"
         "  \\frame(x: 0.1in, y: 0.1in, width: 2.5in, height: 0.6in){\\edition: \\body}}\n";
-    /* Three sessions at once, plans kept, hold more blocks than the default table. */
-    static test_allocation tracking[1 << 16];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 1 << 16};
+    test_allocator_state memory = {0};
     for (int reuse = 0; reuse < 2; ++reuse)
     {
         litryn_live_native_policy native = session_native;

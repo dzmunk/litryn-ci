@@ -2059,8 +2059,6 @@ static const char *default_probe(const litryn_value_row *row)
  * out, its phrase no value the row admits, and an inherited one's row inherits. */
 static bool defaults_proved(void)
 {
-    test_allocation *tracking = calloc(1u << 16, sizeof(*tracking));
-    CHECK(tracking != NULL);
     size_t proved = 0;
     bool consistent = true;
     for (size_t i = 0; i < litryn_value_matrix_count(); ++i)
@@ -2072,7 +2070,7 @@ static bool defaults_proved(void)
         CHECK(admitted(row, d->text, &admits));
         const char *probe = default_probe(row);
         char source[2048];
-        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 1u << 16};
+        test_allocator_state memory = {0};
         lowered omitted;
         CHECK(probe_source(probe, NULL, source, sizeof(source)));
         CHECK(lower(source, &memory, &omitted));
@@ -2114,7 +2112,6 @@ static bool defaults_proved(void)
             consistent = false;
         }
     }
-    free(tracking);
     CHECK(consistent);
     printf("PASS every row's default is lowering's, %zu written ones lowered alike left out\n",
            proved);

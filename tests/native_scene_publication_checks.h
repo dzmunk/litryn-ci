@@ -1148,8 +1148,7 @@ static bool publication_producer_checks(const fixture *f, const litryn_publishin
                                         litryn_font_opentype *fonts,
                                         const litryn_native_scene *independent)
 {
-    test_allocation tracking[1024] = {0};
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 1024};
+    test_allocator_state memory = {0};
     litryn_native_publication_request q = {.document = document_request(f),
                                            .syntax = f->syntax,
                                            .publication = 91,
