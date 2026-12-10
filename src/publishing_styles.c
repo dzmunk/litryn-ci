@@ -758,6 +758,10 @@ litryn_result litryn_publish_paragraph_style(collector *c, const litryn_authored
             }
             litryn_vector_destroy(&text);
             TRY(r);
+            if (!decoded)
+            {
+                TRY(malformed_value(c, value));
+            }
         }
         if (!valid)
         {
@@ -1490,6 +1494,10 @@ litryn_result litryn_publish_style_row(collector *c, litryn_authored_handle h, b
                 const bool format = r == LITRYN_OK && decoded && !valid;
                 litryn_vector_destroy(&text);
                 TRY(r);
+                if (!decoded)
+                {
+                    TRY(malformed_value(c, value));
+                }
                 if (format)
                 {
                     return hinted(c, place,

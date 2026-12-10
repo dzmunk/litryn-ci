@@ -4,10 +4,7 @@ This is the one specification of the Litryn source language. Sections 1 to 12 st
 language; the subsections under them give each part's exact behaviour in the engine and the
 editor. An item the engine does not build is marked **not implemented** where it is stated,
 and [STATUS](STATUS.md) lists it; such source is refused with a located diagnostic, never
-reinterpreted. Each such mark carries, in a comment, a sample its refusal is proved on
-(`tests/language_claims.mjs`); each refusal row names its problem's code, a stated range is the
-[VALUE_MATRIX](VALUE_MATRIX.md)'s and a form row lists every option its command takes and no
-other (`tools/spec_checks.py`). Other contracts own their parts: [FRONTEND](FRONTEND.md) the exact tokens, the grammar,
+reinterpreted. Other contracts own their parts: [FRONTEND](FRONTEND.md) the exact tokens, the grammar,
 the syntax tree, lowering and the authored model, [PUBLISHING](PUBLISHING.md#values-and-quantities) exact
 values, [VALUE_MATRIX](VALUE_MATRIX.md) which value each property admits, and
 [PUBLISHING](PUBLISHING.md#document-model) the document model of pages, frames and stories.
@@ -120,8 +117,7 @@ says so.
 
 **Lists.** Where an option takes a list, one item may be written alone: `through: column` is
 `through: [column]`, `decorations: folio` is `decorations: [folio]`, as `font-family: "Tinos"` is a
-list of one family. `[]` is the empty list, and two or more items need brackets. A group's
-`matrix` and a gradient's stops always take brackets, since one value is never enough there; the
+list of one family. `[]` is the empty list, and two or more items need brackets; the
 [value matrix](VALUE_MATRIX.md#one-item-lists) records each option. The rule is an option's: a
 `\let` value is the list or the single value written. The editor writes one item alone wherever
 it writes a list of one, and leaves a list it does not change as it is written.
@@ -173,7 +169,7 @@ is
 
 - `id` for an element: `\frame(col-1, …)`, `\heading(method, level: 2){…}`;
 - `name` for a declaration: `\style(body, …)`, `\artwork(header)`, `\command(measured, …)`;
-- `to` for a reference: `\ref(wall)`, `\link("https://…")`;
+- `target` for a reference: `\ref(wall)`, `\link("https://…")`;
 - the value's own name where a command applies one value: `file` (`\image("wall.jpg")`,
   `\include("chapters/one.litryn")`), `family` (`\font("House Serif", …)`), `library`
   (`\use(house, …)`), `of` (`\contents(\heading, …)`), `style` (`\format(smallcaps)`,
@@ -346,13 +342,13 @@ block whatever it names, refused where a block cannot stand.
 | `path-end` | a positive absolute Length along its path, after path-start and within its length; its length when omitted; with along | the path's length | — | no |
 | `wrap-ignore` | a Boolean; false when omitted; true lets every wrap pass its text | `false` | — | no |
 | `area` | page, bleed or margins: that box of its page | its box from x, y, width and height | — | no |
-| `x` | a signed absolute Length from the page's top left, as every object's; 0in when omitted | `0in` | — | no |
-| `y` | a signed absolute Length from the page's top left, as every object's; 0in when omitted | `0in` | — | no |
+| `x` | a signed absolute Length, in the parent's coordinates, as every object's; 0in when omitted | `0in` | — | no |
+| `y` | a signed absolute Length, in the parent's coordinates, as every object's; 0in when omitted | `0in` | — | no |
 | `width` | a positive absolute Length | required | — | no |
 | `height` | a positive absolute Length; omitted on a rectangular frame holding its own text or ending its story's route, derived from its text (auto-size) | its text's height | — | no |
 | `inset` | a nonnegative absolute Length the frame can hold | `0in` | — | its object style: its `style:` chain, then `for:` styles |
 | `gutter` | a nonnegative absolute Length | `0in` | — | its object style: its `style:` chain, then `for:` styles |
-| `columns` | a whole number from 1 to 4294967294 | `1` | — | its object style: its `style:` chain, then `for:` styles |
+| `columns` | a whole number from 1 | `1` | — | its object style: its `style:` chain, then `for:` styles |
 | `column-balance` | a Boolean; false when omitted; true sets its columns to an even height when it holds its text's last line | `false` | — | no |
 | `vertical-align` | top, center, bottom or justify: where its composed text stands in its box, its lines moved down together by the least room its columns leave (center half of it) or spread down to its foot (justify); top when omitted; not with along, and only top with shape | `top` | — | no |
 | `grow` | down or up: with no height written, `y` is its top edge (down) or its bottom edge (up) as it grows with its text; down when omitted; not with shape, along, area or height | `down` | — | no |
@@ -377,7 +373,7 @@ an artwork; it is a rectangle, an outline (`shape:`) or a path (`along:`).
 #### Exact behaviour
 
 - Its `fill`, `stroke` and `corner` paint its box behind its text and reach nothing of the text
-  ([PUBLISHING](PUBLISHING.md#a-frames-own-paint)). An `inset` for each side is not implemented. <!-- refused 3032: \page(p, width: 4in, height: 4in){\frame(x: 0in, y: 0in, width: 2in, height: 1in, inset: (top: 1pt)){x}} -->
+  ([PUBLISHING](PUBLISHING.md#a-frames-own-paint)). An `inset` for each side is not implemented.
 - Its `style:` is its object style and passes no text property to its text ([\style](#style));
   `text-style:` names the style its own text starts in, as on a story and a paginate.
 - **Text in one frame**: `\frame(x: …, y: …){text}` is a story of its own routed through that
@@ -455,7 +451,7 @@ lowest line's end below its column's top, its footnotes' room and its insets (an
 insets tall). Such a frame never oversets, and neither its page nor its bleed bounds it; one grown
 past its page's bleed is warned of, since output trims it away. Everything else works as in any
 frame (an aligned grown frame has no room left to move its lines). A width fitted to the longest
-line and columns that grow are not implemented. <!-- refused 3176: \page(p, width: 4in, height: 4in){\frame(x: 0in, y: 0in, grow: down){x}} --> <!-- refused 3176: \page(p, width: 4in, height: 4in){\frame(x: 0in, y: 0in, width: 2in, columns: 2){x}} --> A wrap below where the frame ends reaches nothing.
+line and columns that grow are not implemented. A wrap below where the frame ends reaches nothing.
 
 ##### Text wrap
 
@@ -537,11 +533,11 @@ where no wrap meets a moved line, where it was set or where it moves to.
 | Not plain paragraphs | 3122 | in a shaped frame or on a path: footnotes (at the first mark), tables, lists, split or spanning paragraphs, the baseline grid, drop caps, first-line styles, objects at a column's top or bottom; beside a wrap: tables, split or spanning paragraphs, the baseline grid; at that text |
 | `vertical-align` that cannot move its lines | 3165 | another word; other than `top` with `shape`, with a wrap reaching a column, on the baseline grid, with an object at a column's top or bottom or a spanning paragraph's line; `justify` also beside a table's, a split paragraph's or a drop cap's line (`wrap-ignore: true` lets a frame align beside a wrap) |
 | `first-baseline` that cannot place its line | 3166 | another word or a negative length; other than `ascent` with `shape`, in a story a wrap reaches, or with an object at a column's top or bottom |
-| An auto-size frame written wrongly | 3176 | at the option: `grow` with `shape`, `along`, `area` or `height`, or another word; at the frame: an omitted height on a frame its story runs on from; in an artwork, `grow` and an omitted width or height; not implemented: an omitted `width`, more than one column, `column-balance`; a wrap reaching its column or an object at its column's bottom, at `grow` or else the frame <!-- refused 3176: \page(p, width: 4in, height: 4in){\frame(x: 0in, y: 0in, grow: down){x}} --> |
+| An auto-size frame written wrongly | 3176 | at the option: `grow` with `shape`, `along`, `area` or `height`, or another word; at the frame: an omitted height on a frame its story runs on from; in an artwork, `grow` and an omitted width or height; not implemented: an omitted `width`, more than one column, `column-balance`; a wrap reaching its column or an object at its column's bottom, at `grow` or else the frame |
 | A frame grown past its page's bleed (warning) | 4006 | |
 | A wrap written wrongly | 3119 | a word its row lacks, a `wrap-gap` below zero, `wrap-gap` or `wrap-side` without `wrap` |
-| A wrap of a geometry (not implemented) | 3121 | <!-- refused 3121: \page(p, width: 4in, height: 4in){\rectangle(x: 0in, y: 0in, width: 1in, height: 1in, wrap: \ellipse(width: 1in, height: 1in))} --> |
-| `wrap: outline` it cannot follow (not implemented) | 3158 | a PDF's or SVG's drawing, a line, an artwork's use, a decoration, an object written in text, under or holding a clip or a mask, inside an artwork <!-- refused 3158: \page(p, width: 4in, height: 4in){\line(x: 0in, y: 0in, to: (x: 1in, y: 1in), wrap: outline)} --> |
+| A wrap of a geometry (not implemented) | 3121 | |
+| `wrap: outline` it cannot follow (not implemented) | 3158 | a PDF's or SVG's drawing, a line, an artwork's use, a decoration, an object written in text, under or holding a clip or a mask, inside an artwork |
 | A wrap on an object in its line | 3308 | |
 | A wrap on a figure or a table | 3351 | |
 | A wrapping object last in its text | 3352 | it stands in |
@@ -554,7 +550,7 @@ where no wrap meets a moved line, where it was set or where it moves to.
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\image` | subject `file`, `pdf-page, pdf-box, sha256, width` or `height, alt, x, y, anchor`, wrap options, `style` | Placed art (PNG, JPEG, TIFF, PDF, SVG; PSD and AI not implemented) at its natural size or scaled. <!-- refused 3021: \page(p, width: 4in, height: 4in){\image("a.psd", x: 0in, y: 0in)} --> |
+| `\image` | subject `file`, `pdf-page, pdf-box, sha256, width` or `height, alt, x, y, anchor`, wrap options, `style` | Placed art (PNG, JPEG, TIFF, PDF, SVG; PSD and AI not implemented) at its natural size or scaled. |
 
 <!-- options: image -->
 | Option | Takes | Default | Basis | Inherits |
@@ -707,7 +703,7 @@ It takes a [rectangle's](#rectangle) options but `corner`, and a stroke of one l
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\line` | `x, y`, `to` (required), `stroke` (black; arrowheads `stroke.start`, `stroke.end`), `overprint, style`, wrap options | Draws a straight line. |
+| `\line` | `x, y`, `to` (required), `stroke` (black; with arrowheads `start`, `end`), `overprint, style` | Draws a straight line. |
 
 <!-- options: line -->
 | Option | Takes | Default | Basis | Inherits |
@@ -737,7 +733,7 @@ line part but `position`; it has no `fill` or `area`.
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\move`, `\to`, `\close` | `\move`: `x, y`; `\to`: `x, y, via`; `\close`: none | Path segments, only inside `\path`; `\to(x:, y:, via:)` is straight, or curved through `via`. |
+| `\move`, `\to`, `\close` | `x, y`; `\to` also `via` | Path segments, only inside `\path`; `\to(x:, y:, via:)` is straight, or curved through `via`. |
 
 <!-- options: path, move, to -->
 | Context | Option | Takes | Default | Basis | Inherits |
@@ -919,6 +915,7 @@ leaf does not.
 | --- | --- | --- |
 | Groups nested too deep | 3011 | more than 15 groups, what they hold the 16th level |
 | A transform written twice | 3415 | `matrix` beside `x`, `y`, `rotation`, `scale`, `skew` or `origin`: the map left out, the named ones kept |
+| A matrix of another form | 3424 | a `matrix` that is no list of six values |
 | A box written wrongly | 3062 | `width` without `height`; `fit` or `clip: bounds` without a box; `content-align` without `fit` or `arrange` |
 | Children without exact bounds | 3063 | in a fitted or arranged group: an empty one, `area:` leaves or decorations |
 | An arrangement written wrongly | 3185 | another word; a count on a row or column; both counts, or a grid with neither; `gap` without `arrange` |
@@ -1074,7 +1071,7 @@ The properties a style sets, by the element that reads them ([value matrix](VALU
 | Option | Takes | Default | Basis | Inherits |
 | --- | --- | --- | --- | --- |
 | `composer` | the Symbol paragraph or line | `paragraph` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
-| `align` | the Symbol start, justify (start-justify), center, end, center-justify (a justified paragraph's last line centred) or full-justify (every line justified, the last too) | `start` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
+| `align` | the Symbol start, justify (a justified paragraph's last line at the start), center, end, center-justify (its last line centred), end-justify (its last line at the end) or full-justify (every line justified, the last too) | `start` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `direction` | the Symbol ltr or rtl: the paragraph's writing direction, from its text when none is written | from its text: its first strong letter | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `hyphenate` | a Boolean | `true` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
 | `word-spacing` | a record of min, desired and max, each merging by name | `(min: 80%, desired: 100%, max: 133%)` | — | local (an element's own), named style chain, for: styles, nearest enclosing element, document |
@@ -1134,7 +1131,7 @@ Every option is one of three classes:
 - *identifying*: written on the element and named in `for:` to select it: a heading's `level`, a
   list's `kind` and `level`, a figure's `kind`;
 - *element-only*: the element's identity, structure, placement and content (`id`, `x`, `width`,
-  `area`, `through`, `anchor`, `alt`, `layer`, `file`, `style`, `to`, `show`, `which`, `from`,
+  `area`, `through`, `anchor`, `alt`, `layer`, `file`, `style`, `target`, `show`, `which`, `from`,
   `contents`, `page-numbers`, …), written on the
   element alone.
 
@@ -1206,8 +1203,7 @@ that element's own `for:` styles still win: `\block(small){\table{…}}` sets th
 inherits except `first-line-style`, a list's `marker` and the paragraph box; visual properties never
 inherit. A table's start and end indents, its own or
 inherited (a list item's among them), place the table in its measure, and its cells' paragraphs
-measure from the cell's inset. A heading's, item's, caption's, cell's or quote's composition comes
-from its most specific style's chain, with its own composition options over it.
+measure from the cell's inset.
 
 ##### Relative values
 
@@ -1228,8 +1224,8 @@ its own text) names the style its text starts in with `text-style: name`, as if 
 The `style:` of a frame, a drawn shape, a group, and in a page's or an artwork's tree an image and
 an artwork's use names its object style; `for: \frame` (likewise a drawn shape, `\group`, `\image`)
 styles every one. Per property an object takes its own option, then its `style:` chain, then its
-`for:` styles, a later declaration first; one built on another refines it, and two others setting
-one property on one object are refused at the object. An object style holds the properties whose
+`for:` styles; one built on another refines it, and two others setting one property on one
+object are refused at the object (3169). An object style holds the properties whose
 rows say "its object style" (an image's and a use's only ones are the wrap options), each value
 refused at the style's value where the object reads it. A styled wrap applies as its rows say; the
 object's own `wrap: none` turns it off. An image or use written in text
@@ -1238,8 +1234,8 @@ nothing there; a figure's style gives its counter options before the `for: \figu
 library's style gives an object every object property it has, read in the library's names, below
 the object's own option. A library refuses at the style's name a stroke by edges on anything but a
 rectangle, an inset by side on a frame, `fill` on a line and a side wrap towards or away from the
-spine without a binding, and refuses itself for a value no object could take (`columns: 40`). Not
-implemented: `for:` an artwork's name, `for: \cell` on a cell written bare, a frame's
+spine without a binding, and refuses itself for a value no object could take (`columns: 0`). Not
+implemented: `for:` an artwork's name, a frame's
 `vertical-align`, `first-baseline` and column rules from a style, and inset records on frames.
 
 ##### Built-in looks
@@ -1260,10 +1256,10 @@ property comes from the text the element stands in.
 | `\endnote` | its mark raised as a prose superscript; its label hanging in a 0.25in step | `for: \endnote`, `mark-style:` |
 | `\equation` | display maths centred in its column; its number at the column's end, centred on the equation | `for: \equation`, its `align` |
 | `\verbatim` | never justified, hyphenated, expanded, tracked or protruded | `for: \verbatim` sets its other properties |
-| `\table`, `\cell` | each cell inset 2pt above and below and 4pt at the sides | the table's `cell-inset`, a cell's `inset`, `for: \cell` on a cell written `\cell(…)` |
+| `\table`, `\cell` | each cell inset 2pt above and below and 4pt at the sides | the table's `cell-inset`, a cell's `inset`, `for: \cell` |
 | A margin note | one `gutter` of its text area (4mm unless written) from the text | the text area's `gutter` |
 
-Counters' default labels are listed under **Counters** in §8.
+Counters' default labels are listed under [Numbered elements](#8-writing-details) in §8.
 
 ##### Justification
 
@@ -1280,7 +1276,7 @@ and such a paragraph spreads what it cannot fill over several loose lines rather
 nearly empty ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#integer-scoring)).
 
 `center-justify` centres each line the justification leaves unjustified (the last, and each before
-a `\newline`). `full-justify` justifies those lines too, so the line search chooses breaks that let
+a `\newline`), and `end-justify` sets it at the end. `full-justify` justifies those lines too, so the line search chooses breaks that let
 the last line fill the measure; one the ranges cannot fill takes what they allow and stays at the
 start ([PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md#justified-last-lines)). `direction` is
 inherited as `align` is; unwritten, a paragraph reads as its first strong letter does
@@ -1317,7 +1313,7 @@ warning, and is hyphenated once they arrive.
 
 **Hyphenation rules.** Where a paragraph hyphenates automatically, the `hyphenate-…` properties
 narrow where a word may break; they change no authored `\-`. `hyphenate-capitalized: false` keeps
-whole every word starting with a capital (A to Z and the Latin-1 capitals). An automatic hyphen
+whole every word whose first letter is a capital, Unicode Lu or Lt (`É`, `Ω`, `Ж`, `ǅ`). An automatic hyphen
 that would lengthen a run past `hyphenate-limit` is not a break the line search takes; a line
 ending at an authored `\-` counts in the run, and any other line ending (a `\newline` and the
 paragraph's end included) ends it. `hyphenate-zone` applies at every alignment, only where the word
@@ -1449,13 +1445,12 @@ narrows the cap and the indent its lines leave. A first line's style may set the
 | A first line's style sets what it cannot | 3087 | a `first-line-style` setting `language`, a text line, `overprint` or `text-stroke` |
 | A style sets properties only | 3167 | a style setting an identifying or element-only option, at the option |
 | Declarations share one namespace | 3168 | a style named like another declaration, at the later one |
-| Two styles set one property of an object | 3169 | two `for:` or object styles, neither built on the other, at the object |
+| Two styles set one property | 3169 | two `for:` or object styles of one specificity and origin, neither built on the other, setting one property: at the element or object |
 | No style has this name | 3170 | `style:`, `text-style:`, `\format(name)`, `\block(name)` or `base:` naming no style |
 | A side break needs a binding | 3175 | `break-before: left` or `right` without `\document(binding:)` |
 | Hyphenation exceptions' form | 3260 | an exception that is not letters with single hyphens between them, or listed twice |
 | A hyphenation rule out of range | 3261 | a `hyphenate-…` rule of another kind or outside its range, at the value |
 | A style applies nothing here | 3280 | at the style's name in the call, or a `for:` style's selector |
-| Two styles of one specificity set one property | 3300 | two unrelated `for:` styles of equal specificity and origin setting one property on one element |
 | A feature tag no property sets | 3312 | a `features` entry a property or prose script sets, an entry that is not a tag, a tag twice |
 | A text owner's options on a story's frame | 3368 | `text-style:`, `footnote-rule:` or `footnote-space:` on a frame a story runs through |
 | Overset by a keep | 3091 | a `keep-with-next`, a drop cap's lines, an anchored object or notes' first lines no column can hold, in a paginate, at the paragraph holding the first unplaced line |
@@ -1480,7 +1475,7 @@ narrows the cap and the indent its lines leave. A first line's style may set the
 | `italic` | a Boolean; false when omitted | `false` | — | no |
 | `font-width` | a Ratio from 1% to 1000% in tenths of a percent, as text's `font-width`: the face's width; omitted, 100% for a static face and every width its axis covers for a variable one | the face's: 100% for a static face, its axis's widths for a variable one | — | no |
 | `file` | a String: a relative project path ending in .ttf or .otf, or .ttc or .otc for a collection | required | the project | no |
-| `sha256` | a String of 64 lowercase hexadecimal digits, checked against the bytes at `path` | unpinned: the bytes the file holds | — | no |
+| `sha256` | a String of 64 lowercase hexadecimal digits, checked against the bytes of its file | unpinned: the bytes the file holds | — | no |
 | `index` | a whole number from 0: the face of a collection its file holds, counting from 0; 0 for a single face's file | `0` | — | no |
 <!-- options:end -->
 
@@ -1566,7 +1561,7 @@ between families:
 
 A cluster no listed family and no fallback family holds is a located `missing font`, exit 5. There
 is no search of the system and no synthesis. Colour emoji (which needs colour-font output) and
-vertical CJK are not implemented. <!-- refused 3434: \paginate(a){Smile 😀 here} --> <!-- refused 3035: \paginate(a){\block(direction: ttb){x}} -->
+vertical CJK are not implemented.
 
 **The release fallback** is the release's Noto families, one per script (Noto Serif where the script
 has one and Noto Sans otherwise; Noto Serif CJK for Han, kana, Hangul and Bopomofo, by region; and
@@ -1634,7 +1629,7 @@ the faces its document names, and the maths face when it holds maths
 | A face's weight out of range | 3252 | `font-weight:` not a whole number from 100 to 900 |
 | A licence forbids embedding | 3360 | a restricted face drawn in PDF or SVG output, exit 7 |
 | No such face in the file | 3361 | `index:` past a collection's last face, or not 0 on a single face's file |
-| `missing font` | 3434 | a family the document lacks, a face its family lacks, or a cluster no family holds; exit 5 |
+| `missing font` | 3421 | a family the document lacks, a face its family lacks, or a cluster no family holds; exit 5 |
 | Embedding for preview and print only | 4065 | warning, at a font file a written project carries |
 | Han text names no region | 4067 | warning, where it stands |
 
@@ -1666,7 +1661,7 @@ and source ownership.
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\document` | `size, width, height, margin, bleed, slug, binding, first-page, columns, gutter, footnote-rule, footnote-space, numbering, decorations, layers, default-layer, non-printing, style, reading-order, baseline-grid, baseline-grid-start, paper, cmyk-profile, hyphenate-exceptions, title, author, description, keywords`, text, paragraph and composition properties | Document defaults for every page producer, the document's style (the root of text inheritance, built on `style:`), and the document's identity. Creates nothing. |
+| `\document` | `size, width, height, margin, bleed, slug, binding, first-page, columns, gutter, column-rule, footnote-rule, footnote-space, numbering, decorations, layers, default-layer, non-printing, style, reading-order, baseline-grid, baseline-grid-start, paper, cmyk-profile, hyphenate-exceptions, title, author, description, keywords`, text, paragraph and composition properties | Document defaults for every page producer, the document's style (the root of text inheritance, built on `style:`), and the document's identity. Creates nothing. |
 
 <!-- options: document -->
 | Option | Takes | Default | Basis | Inherits |
@@ -1707,7 +1702,7 @@ every paginate and story starts from them, below its own `text-style:`. `style:`
 declared style, a library's included (`\document(style: house.body, font-size: 11pt)`). Its
 `columns`, `gutter` and `numbering` are its pages', as a frame's or an element's are its own.
 
-**Page defaults.** `size`, `width`, `height`, `margin`, `bleed`, `columns`, `gutter`,
+**Page defaults.** `size`, `width`, `height`, `margin`, `bleed`, `columns`, `gutter`, `column-rule`,
 `numbering`, `decorations`, `footnote-rule` and `footnote-space` are defaults for every page
 producer and text owner ([\paginate](#paginate)), reaching each nearest first, records merging by
 edge and decorations by key. `slug` is every page's, and `paper` the document's alone.
@@ -1774,7 +1769,7 @@ The river widens below the weir.
 
 #### Exact behaviour
 
-**Paper.** `size:` names a paper, or `width:` and `height:` give it; `columns` is 1 to 16. `bleed`
+**Paper.** `size:` names a paper, or `width:` and `height:` give it; `columns` is 1 or more. `bleed`
 and the document's `slug` are insets beyond the trim, the slug page content area beyond the bleed.
 
 **Decorations** are whole artworks painted on pages, InDesign's parent-page items. A list sets
@@ -1789,8 +1784,8 @@ clears the other pages and keeps the first. An entry may be a use with inputs,
 `\ref(\heading(level: 1), show: title)`).
 
 **Page numbering.** `numbering:` is a counter style, `none`, or a format with text only before the
-number (`"A-{n}"`, `"{n:i}"`, `"{{A}}-{n}"` for `{A}-1`), exactly a PDF page label (§8
-**Counters**); any other placeholder, or text after the number, is problem 3602 at those bytes, and
+number (`"A-{n}"`, `"{n:i}"`, `"{{A}}-{n}"` for `{A}-1`), exactly a PDF page label ([§8
+Numbering](#numbering-logical-order-and-the-outline)); any other placeholder, or text after the number, is problem 3602 at those bytes, and
 the page's inherited numbering stands in. `start:` starts the count again. Words such as "Page 3 of 12" belong in a decoration. Every page counts, printed or not.
 `layer:` and `text-style:` are as [Layers and output](#layers-and-output) and [Frames](#frames) say.
 
@@ -1833,7 +1828,7 @@ or not holding the last line is unchanged, and the page count never changes
 | --- | --- | --- | --- | --- |
 | `width` | a positive absolute Length | `210mm` | — | its paginate, then the document |
 | `height` | a positive absolute Length | `297mm` | — | its paginate, then the document |
-| `bleed` | a nonnegative absolute Length, or a record of top, right, bottom and left (inside and outside with a binding), each edge merged with its paginate's and the document's; none on an edge shared with another page of its spread | `0in` | — | no |
+| `bleed` | a nonnegative absolute Length, or a record of top, right, bottom and left (inside and outside with a binding), each edge merged with its paginate's and the document's; none on an edge shared with another page of its spread | `0in` | — | its paginate, then the document |
 <!-- options:end -->
 
 `\page` is one designed page: its body is a page tree of frames, images, shapes and groups, painted
@@ -2006,7 +2001,7 @@ source.
 | A colour's form | 3059 | the document's colour naming a library's spot ink with another fallback |
 | Declarations share one namespace | 3168 | a `\use` named like another declaration, a `\let` value among them |
 | A spot ink's two fallbacks | 3195 | a library's spot named like an earlier library's with another fallback, at its `\use` |
-| A library cannot use another | 3004 | a `\use` in a library: the library is refused, at the document's `\use` |
+| A library cannot use another | 3004 | a `\use` in a library |
 | One file under two names | 3409 | a library or path a `\use` already names: the later `\use` left out |
 | A pin's form | 3414 | a `sha256:` that is not 64 hexadecimal digits `0` to `9` and `a` to `f` |
 
@@ -2098,36 +2093,10 @@ Text is written as paragraphs, formatted inline, and given structure by headings
 links and references. Styles reach text by [the inheritance rule](#style): a style
 `for: \heading(level: 2)` styles every level-2 heading.
 
-- **Counters**: every numbered thing (pages, headings, figures, tables, equations,
-  footnotes, numbered lists) takes the same options:
-  - `numbering`: a style, `arabic | roman | upper-roman | alpha | upper-alpha | symbols |
-    none` (`symbols`: *, †, ‡, §, ‖, ¶, then doubled; `none` turns the counter off), which
-    gives the kind's default label; or a format string, the label itself, with placeholders:
-    `{n}` this counter (arabic, or `{n:i}`, `{n:I}`, `{n:a}`, `{n:A}`, `{n:*}`), `{1}`…`{6}`
-    the current heading numbers of those levels in their own styles, `{p}` the parent list
-    item's label, `{tab}` a tab, and `{{` and `}}` a literal brace: `"Chapter {n}"`, `"Appendix
-    {n:A}"`, `"{1}.{n}"`, `"Figure {1}.{n}"`, `"{p}{n}."`, `"{{{n}}}"`;
-  - `label-style`: a declared style's name, whose text properties the element's label takes over
-    its own text's, and nothing else of it: a heading's number, a caption's "Figure 3", an
-    equation's number, a numbered list's item labels, a note's number before its text. It comes
-    from the element (a caption's from its figure or table, an item's from its list), its `style:`
-    chain, else its kind's `for:` styles; an element a command builds takes it from the last two.
-    A note's mark in the text is styled by `mark-style:` ("Notes");
-  - `label-separator`: a caption's, the text between its label and its text, a String of at most
-    15 bytes with no control character, `". "` unless set ("Figure 3. The river"): on the
-    `\caption`, in its `style:` chain or in a `for: \caption` style, so a document writes it
-    once (`\style(for: \caption, label-separator: ": ")` gives "Abbildung 1: …"); a value out of
-    range or of another kind is problem 3603 at it, the default standing in. `\ref` and the
-    contents lists show the label alone;
-  - `reset-at: \heading(level: k) | page | none`: where the counter restarts by itself
-    (`page` not implemented); <!-- refused 3171: \style(for: \footnote, numbering: arabic, reset-at: page)\n\paginate(a){x\footnote{n}} -->
-  - `start: <n>`: a whole number from 1 to 4294967295, element-only, written on the element and
-    never in a style: the counter restarts here at `n` (`\heading(start: 1, style:
-    appendix){Tide tables}`).
-
-  A heading's counter restarts at any heading of a smaller level number (a level-2 counter at
-  each level-1 heading), and a format containing `{k}` restarts at level-k headings unless
-  `reset-at` says otherwise.
+- **Counters**: every numbered thing (pages, headings, figures, tables, equations, footnotes,
+  numbered lists) takes the same options, `numbering`, `label-style`, `reset-at` and `start`, and
+  a caption `label-separator`, as [Numbering, logical order and the
+  outline](#numbering-logical-order-and-the-outline) states.
 - **Numbered elements.** An element is numbered by default exactly when its number is part of
   how it is presented: a caption's label, a note's marker, a page's number, a numbered list's
   item labels. A heading or an equation is presented by its text alone, so it is numbered
@@ -2254,15 +2223,15 @@ The places refused, each with its reason:
 | Block in inline text | 3320 | the same, for any other block |
 | Part out of place | 3321 | `\item` outside `\list`, `\row` outside `\table`, `\cell` outside `\row`, `\caption` outside `\figure` or `\table`; a note in a note, whose mark would stand in its own note |
 | Root misused | 3005, 3006, 3316 | text or a group at the root, `\document` away from it: the root holds declarations (§2) |
-| Unknown command | 2005 | `\page` or `\spread` in an item, a cell, a note or inline text: a page cannot stand inside part of a paragraph |
+| A page out of place | 3422 | `\page` or `\spread` in an item, a cell, a note or inline text: a page cannot stand inside part of a paragraph |
 | Artwork in itself | 3401 | an artwork using itself, directly or through others, at the artwork, which is left out |
-| **Not implemented**: table in a table | 3320 | <!-- refused 3320: \paginate(a){\table{\row{\table{\row{a | b}} | c}}} --> the paragraph search sets one level of rows |
-| **Not implemented**: box in a box | 3301 | <!-- refused 3301: \paginate(a){\block(stroke: black){\block(stroke: black){x}}} --> a paragraph box in another box or in a cell turned a quarter, at its block: a box surrounds one upright measure |
+| **Not implemented**: table in a table | 3301 | the paragraph search sets one level of rows |
+| **Not implemented**: box in a box | 3301 | a paragraph box in another box or in a cell turned a quarter, at its block: a box surrounds one upright measure |
 | Note out of its area | 3090 | a break or span in a footnote, set without it: a note runs on from its column's area to the next |
-| **Not implemented**: table in a footnote | 3418 | <!-- refused 3418: \paginate(a){x\footnote{\table{\row{a | b}}}} --> its cells set as the note's paragraphs, one under another, each where its cell starts: a note's area sets its lines one under another |
+| **Not implemented**: table in a footnote | 3418 | its cells set as the note's paragraphs, one under another, each where its cell starts: a note's area sets its lines one under another |
 | Split paragraph | 3083 | lanes in a turned table cell, set without them |
 | Anchor site | 3305 | an object anchored at its column's `top` or `bottom` in a footnote, set at its anchor line |
-| **Not implemented**: top or bottom in a cell | 3419 | <!-- refused 3419: \paginate(a){\table{\row{\cell{a\n\n\rectangle(width: 1in, height: 1in, fill: black, anchor: top)\n\nb} | c}}} --> an object anchored at its column's `top` or `bottom` in a table's cell, set at its anchor line: a row's cells are set side by side from its top |
+| **Not implemented**: top or bottom in a cell | 3419 | an object anchored at its column's `top` or `bottom` in a table's cell, set at its anchor line: a row's cells are set side by side from its top |
 
 #### Scripts in prose
 
@@ -2408,7 +2377,7 @@ paragraph's its lane, a spanning one's its span, a cell's the cell.
 #### Baseline grid
 
 `\document(baseline-grid: 12pt)` lays grid lines down every frame from its columns' top (after its
-inset); neither grid option reads a shared value. A paragraph with `baseline-grid-align: true`
+inset); either option may name a shared value (`\let(grid: 12pt)`). A paragraph with `baseline-grid-align: true`
 moves each line down until its baseline is on the next grid line
 ([PUBLISHING](PUBLISHING.md#paragraph-flow)). A frame's columns share one grid, so lines stand level
 across the gutter. An unaligned paragraph keeps its leading from where it starts, and the aligned
@@ -2450,9 +2419,10 @@ until after trust. Generated structure grants no edit authority; its only source
 
 ### Numbering, logical order and the outline
 
-Every numbered thing takes the counter options of §8. `numbering:` is a style,
-`arabic`, `roman`, `upper-roman`, `alpha`, `upper-alpha`, `symbols` or `none` (the counter is
-off), or a format string, the label itself: `{n}` is this counter (`{n:i}`, `{n:I}`, `{n:a}`,
+Every numbered thing (pages, headings, figures, tables, equations, footnotes, numbered lists)
+takes these counter options. `numbering:` is a style, `arabic`, `roman`, `upper-roman`, `alpha`,
+`upper-alpha`, `symbols` (*, †, ‡, §, ‖, ¶, then doubled) or `none` (the counter is off), which
+gives the kind's default label, or a format string, the label itself: `{n}` is this counter (`{n:i}`, `{n:I}`, `{n:a}`,
 `{n:A}`, `{n:*}` in another style), `{1}` to `{6}` the current heading numbers, each in its own
 level's style, `{p}` a list item's parent label, `{tab}` a tab, and `{{` and `}}` a literal
 brace, as in Python: `"Chapter {n}"`, `"Appendix {n:A}"`, `"Fig. {1}.{n}"`, `"{p}{n}."`,
@@ -2462,13 +2432,23 @@ before its text, a tab is the gap from the label to the text (`marker-gap`), and
 a tab at either end of a label as nothing and one inside it as a space. It is written on the element, or in a style the element names
 (`style:`, through `base`), or in a `for:` style of its kind (`\style(for: \heading(level: 1),
 numbering: "Chapter {n}")`, `for: \figure`, `for: \list(kind: numbered)`; one of the exact level
-wins over one of any level); `start: n` on any numbered element, never in a style, sets the
-counter there. Headings are unnumbered unless a numbering says otherwise; a numbered heading's default
+wins over one of any level); `start: n`, a whole number from 1 to 4294967295 on any numbered
+element and never in a style, restarts the counter there at `n` (`\heading(start: 1, style:
+appendix){Tide tables}`). `label-style:` names a declared style whose text properties the
+element's label takes over its own text's, and nothing else of it: a heading's number, a caption's
+"Figure 3", an equation's number, a numbered list's item labels, a note's number before its text.
+It comes from the element (a caption's from its figure or table, an item's from its list), its
+`style:` chain, else its kind's `for:` styles; an element a command builds takes it from the last
+two. A note's mark in the text is styled by `mark-style:` ("Notes"). Headings are unnumbered unless a numbering says otherwise; a numbered heading's default
 label is the numbers of its level and those above it joined by dots (`1.2`), and its counter
 restarts at any heading of a smaller level number. Figures are numbered by default, `Figure {n}`, and
 restart at level-k headings when their `for:` style's format reads `{k}`. Numbered list items
 default to `{n}.`. The label prefixes a heading, a caption takes it with its `label-separator`, a full stop and a space unless set (`Figure
-3.`), `\ref` and the outline show it. Misuse is located: a heading, figure or list's own value
+3.`), and `\ref` and the outline show it alone. `label-separator` is a String of at most 15 bytes
+with no control character, written on the `\caption`, in its `style:` chain or in a
+`for: \caption` style, so a document writes it once (`\style(for: \caption, label-separator:
+": ")` gives "Abbildung 1: …"); a value out of range or of another kind is problem 3603 at it, the
+default standing in. Misuse is located: a heading, figure or list's own value
 in typography, a style's as problem 3057; a placeholder the element does not take (`{p}` outside a
 list), an unclosed `{` or a lone `}` is problem 3600 (a list's 3601) at those bytes, its default
 label standing in. In the Outline, a selected heading or figure offers
@@ -2489,7 +2469,7 @@ of figures is `\contents(\figure)` or `\contents(\figure(kind: plate))`, each nu
 of that kind with its caption and, with `page-numbers: true`, its page; Outline → **List of
 figures** writes one on an empty line, and **List numbering** writes `numbering:` into the
 `\list` whose header holds the Source caret, one Undo step. Not implemented: `reset-at: page` (a note's number would depend on the page it is set on), and the numbering of
-lists a command builds. <!-- refused 3171: \style(for: \footnote, numbering: arabic, reset-at: page)\n\paginate(a){x\footnote{n}} --> A label is as long as its format and numbers make it. Counters
+lists a command builds. A label is as long as its format and numbers make it. Counters
 follow logical order, never paint order or coordinates: page order, a paginate's text at its
 first page and a story at its first frame (frames on one page in source order), with the
 stories named by `\document(reading-order: [cover, article, colophon])` moved to the front. A
@@ -2511,7 +2491,7 @@ vocabulary and does not change.
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\heading` | subject `id`, `level, numbering, start, contents, label-style, style, indent-after`, paragraph properties | A heading; level defaults to 1. |
+| `\heading` | subject `id`, `level, numbering, start, contents, label-style, style, indent-after` | A heading; level defaults to 1. |
 
 <!-- options: heading -->
 | Option | Takes | Default | Basis | Inherits |
@@ -2548,7 +2528,7 @@ never changes its level, id or place in the outline. Lua's `doc.heading`
 | Problem | Code | When |
 | --- | --- | --- |
 | Heading in inline text | 3318 | inside a formatting command or another heading |
-| Heading out of form | 1, 3018, 3035, 3300, 3301 | an unknown, duplicate or mistyped option, a level outside 1 to 6, an empty body or a blank line in it: the problem of its kind, at the heading, which stands as its bytes |
+| Heading out of form | 3018, 3035, 3301 | an unknown, duplicate or mistyped option, a level outside 1 to 6, an empty body or a blank line in it: the problem of its kind, at the heading, which stands as its bytes |
 
 ### \emph, \strong, \strike, \underline, \color, \format
 
@@ -2590,7 +2570,7 @@ stays bold; libraries and Lua's `doc.format` take `toggle` too.
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\block` | subject `style`, `indent-after`, paragraph properties | Applies a style and paragraph properties to whole paragraphs, and is the paragraph box of callouts and sidebars. |
+| `\block` | subject `style`, paragraph properties | Applies a style and paragraph properties to whole paragraphs, and is the paragraph box of callouts and sidebars. |
 
 <!-- options: block -->
 | Option | Takes | Default | Basis | Inherits |
@@ -2624,7 +2604,7 @@ Adding or removing an option never changes structure.
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\quote` | paragraph properties, `style, indent-after` | A block quotation. |
+| `\quote` | text, paragraph and composition properties, `style, indent-after` | A block quotation. |
 
 <!-- options: quote -->
 | Option | Takes | Default | Basis | Inherits |
@@ -2650,7 +2630,7 @@ content](#where-blocks-stand); in PDF it is a `BlockQuote` ([OUTPUT](OUTPUT.md#t
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\list` + `\item` | `\list`: `kind, start, numbering, label-style, style, indent-after`, paragraph properties; `\item`: subject `id`, paragraph properties | Lists, `kind: bulleted` (default) or `numbered`; `kind` and `level` (the nesting depth) are identifying for `for:`. |
+| `\list` + `\item` | `\list`: `kind, start, numbering, label-style, style`; `\item`: subject `id` | Lists, `kind: bulleted` (default) or `numbered`; `kind` and `level` (the nesting depth) are identifying for `for:`. |
 
 <!-- options: list -->
 | Option | Takes | Default | Basis | Inherits |
@@ -2707,7 +2687,7 @@ list, its style or its `for:` styles: `\style(for: \list(kind: bulleted), marker
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\link`, `\ref` | subject `to`; `\link` also character properties; `\ref` also `show, which, from` | Links and generated cross-references; any element with an id is a target, and a heading kind, `\ref(\heading(level: 1))`, is the current one on the page (running heads). |
+| `\link`, `\ref` | subject `target`; `\ref` also `show, which, from` | Links and generated cross-references; any element with an id is a target, and a heading kind, `\ref(\heading(level: 1))`, is the current one on the page (running heads). |
 
 <!-- options: ref -->
 | Option | Takes | Default | Basis | Inherits |
@@ -2772,7 +2752,7 @@ nothing. It is resolved from where each heading's first line was set.
 | Page references unsettled | 3077 | not settled after four compositions, at the first in source order; blocks output |
 | No such part | 3035 | `show: number`, `title` or `label-title` on a page, frame, story or paginate, at the option |
 | Not a running head | 3035 | `which:` or `from:` on a reference to an id, at the option |
-| **Not implemented**: running head in its own text | 3035 | <!-- refused 3035: \paginate(a){\heading{H}\n\n\ref(\heading, show: title)} --> in a text owner's own text, whose pages would depend on it: at the heading kind |
+| **Not implemented**: running head in its own text | 3035 | in a text owner's own text, whose pages would depend on it: at the heading kind |
 
 ### \verb, \verbatim
 
@@ -2843,7 +2823,7 @@ only spaces and tabs with the line ending before it; those bytes stay in the sou
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\equation` | subject `id`, `numbering, start, label-style, anchor, align, span, style, indent-after` | Displayed mathematics, placed as a table is; inline maths is `\( … \)`. |
+| `\equation` | subject `id`, `numbering, start, label-style, anchor, align, span, style` | Displayed mathematics, placed as a table is; inline maths is `\( … \)`. |
 
 <!-- options: equation -->
 | Option | Takes | Default | Basis | Inherits |
@@ -2962,7 +2942,7 @@ bytes while the rest composes ([Problems and their stand-ins](#problems-and-thei
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\figure` + `\caption` | subject `id`, `kind, numbering, start, label-style, contents, anchor, span, align, x, y, style, indent-after`; a caption `label-separator, style`, paragraph properties | A picture anchored in its text, with a caption above or below; each `kind` has its own counter. |
+| `\figure` + `\caption` | subject `id`, `kind, numbering, start, label-style, contents, anchor, span, align, x, y, style`; a caption `label-separator, style` | A picture anchored in its text, with a caption above or below; each `kind` has its own counter. |
 
 <!-- options: figure, figure picture, caption -->
 | Context | Option | Takes | Default | Basis | Inherits |
@@ -3013,14 +2993,14 @@ implemented. The picture is never a page object; it is one of:
   figure's size, both or neither;
 - a drawn shape or a `returns: visual` call, drawn as [in text](#anchored-objects).
 
-What an artwork draws left of or above its origin overhangs. `alt:`, a fit and an image's `sha256:`
-are the picture's only options. PDF output gives `alt:` to readers; `alt: ""` marks decoration
+What an artwork draws left of or above its origin overhangs. A bare image or use takes `alt:`, its
+size (`width` or `height`) and an image's `sha256:`; a group takes its box, `alt:` and a fit. PDF output gives `alt:` to readers; `alt: ""` marks decoration
 ([tagged profile](OUTPUT.md#tagged-pdf-profile)).
 
 **The caption** is set and tagged above the picture when written before it and below when written
 after, is kept with the picture, takes `for: \caption` styles, and its label and separator
 (`Figure 3. `, [built-in looks](#built-in-looks)) are read-only; `label-separator` (`": "`) is
-written on the caption, its `style:` or a `for: \caption` style ([counters](#8-writing-details)). A figure too tall for any region is overset, visibly.
+written on the caption, its `style:` or a `for: \caption` style ([counters](#numbering-logical-order-and-the-outline)). A figure too tall for any region is overset, visibly.
 
 ##### Anchored objects
 
@@ -3136,8 +3116,8 @@ Each is refused where written, at the option or value unless the table says othe
 | A block out of its site | 3320 | an object anchored off its line inside a formatting command |
 | A wrap where none stands | 3308, 3351 | on an object in its line, a figure or a table: [Text wrap](#text-wrap) lists every wrap refusal |
 | At a column's edge from a note | 3305 | `top` or `bottom` written in a footnote: set at its anchor line |
-| **Not implemented**: at a column's edge from a cell | 3419 | <!-- refused 3419: \paginate(a){\table{\row{\cell{a\n\n\rectangle(width: 1in, height: 1in, fill: black, anchor: top)\n\nb} | c}}} --> `top` or `bottom` written in a table's cell: set at its anchor line |
-| **Not implemented**: top or bottom here | 3096 | <!-- refused 3096: \paginate(a){x\footnote{n}\n\n\rectangle(width: 1in, height: 1in, fill: black, anchor: top)\n\ny} --> in text with footnotes, a table's header or footer rows, split or spanning paragraphs or the baseline grid, or in balanced columns: at the object, set at its anchor line |
+| **Not implemented**: at a column's edge from a cell | 3419 | `top` or `bottom` written in a table's cell: set at its anchor line |
+| **Not implemented**: top or bottom here | 3096 | in text with footnotes, a table's header or footer rows, split or spanning paragraphs or the baseline grid, or in balanced columns: at the object, set at its anchor line |
 | A margin figure's caption | 3306 | a caption on a figure anchored `outside` or `inside` |
 | A margin note off its page | 3107 | one that would leave its page across or reach below its bottom margin: left out, marked where it would stand |
 | `align` or `span` that applies nowhere | 3035 | on an object in its line, a margin note or a free object; a `span` out of range |
@@ -3147,7 +3127,7 @@ Each is refused where written, at the option or value unless the table says othe
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\table` + `\row` + `\cell` | `\table`: subject `id`, `column-widths, width, header-rows, footer-rows, cell-inset, fill, stroke, corner, alternate-fill, row-rule, column-rule, header-style, align, span, anchor, x, y, numbering, start, label-style, contents, style, indent-after`; `\row`: `fill, stroke, min-height, style`; `\cell`: `span, row-span, fill, stroke, corner, inset, vertical-align, rotation, style`, text, paragraph and composition properties | Tables, numbered by themselves and captioned with `\caption`. |
+| `\table` + `\row` + `\cell` | `\table`: subject `id`, `column-widths, width, header-rows, footer-rows, cell-inset, fill, stroke, corner, alternate-fill, row-rule, column-rule, header-style, align, span, anchor, x, y, numbering, start, label-style, contents, style`; `\row`: `fill, stroke, min-height, style`; `\cell`: `span, row-span, fill, stroke, corner, inset, vertical-align, rotation, style`, text, paragraph and composition properties | Tables, numbered by themselves and captioned with `\caption`. |
 
 <!-- options: table, row, cell -->
 | Context | Option | Takes | Default | Basis | Inherits |
@@ -3243,13 +3223,13 @@ Editing a table is [EDITOR_APP's](EDITOR_APP.md#structure-on-the-page).
 | --- | --- | --- |
 | A blank line in a bare cell | 3322 | a cell of paragraphs is a `\cell` |
 | Part out of place | 3321 | `\row` outside `\table`, `\cell` outside `\row`, `\caption` outside `\figure` or `\table` |
-| Rows that do not agree | 3035 | a row whose cells, and the cells spanning into it, make another count, at the row |
+| Rows that do not agree | 3423 | a row whose cells, and the cells spanning into it, make another count, at the row |
 | A span too large | 3035 | past an unsigned 32-bit count, or past its table or its header, body or footer rows, at the value |
 | A wrong column width | 3035 | at the width, or at the name of a list holding one |
 | Too wide | 1005 | wider than its column, or in a thread whose frames' columns differ in width, at its first cell's text |
 | Another rotation | 3035 | not 0deg, 90deg, 180deg or 270deg, at the value |
 | A wrap on a table | 3351 | |
-| **Not implemented**: a table in a table | 3320 | <!-- refused 3320: \paginate(a){\table{\row{\table{\row{a | b}} | c}}} --> [where blocks stand](#where-blocks-stand) |
+| **Not implemented**: a table in a table | 3301 | [where blocks stand](#where-blocks-stand) |
 | Repeated rows leave no room | 3089 | header rows taller than a column, or header and footer rows leaving no room for a row where it continues, at its first row: set with them standing once |
 | Turned text it cannot turn | 3155 | a list in a turned cell (at its item), or a margin note or free object first in a turned cell's paragraph (at the text after it); a quarter-turned cell holding a footnote's mark, in a spanning table or beside an object at a column's top or bottom (at its text); lines that do not fit across it: set upright |
 | Lanes in a turned cell | 3083 | a split paragraph there, set as a plain paragraph |
@@ -3258,7 +3238,7 @@ Editing a table is [EDITOR_APP's](EDITOR_APP.md#structure-on-the-page).
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\contents` | subject `of`, `depth, page-numbers, style, indent-after` | A generated table of contents, or a list of figures or tables; per-level `entry-style` not implemented. <!-- refused 3018: \paginate(a){\contents(\heading, entry-style: [a, b])} --> |
+| `\contents` | subject `of`, `depth, page-numbers, style, indent-after` | A generated table of contents, or a list of figures or tables; per-level `entry-style` not implemented. |
 
 <!-- options: contents -->
 | Option | Takes | Default | Basis | Inherits |
@@ -3297,8 +3277,7 @@ entries' one stop is `(at: end, align: end)` unless a style sets `tab-stops`.
 
 | Command | Options | Meaning |
 | --- | --- | --- |
-| `\footnote`, `\endnote` | subject `id`, `numbering, start, mark-style, label-style, style` | Notes at the bottom of the column, or collected where `\endnotes` stands. |
-| `\endnotes` | — | Where the endnotes are collected. |
+| `\footnote`, `\endnote`; `\endnotes` | subject `id`, `numbering, start, mark-style, label-style, style`; none | Notes at the bottom of the column, or collected where `\endnotes` stands. |
 
 <!-- options: footnote, endnote -->
 | Context | Option | Takes | Default | Basis | Inherits |
@@ -3366,7 +3345,7 @@ shorter than its cap takes the cap's lines. An empty note holds one line as deep
 Editing notes is [EDITOR_APP's](EDITOR_APP.md#structure-on-the-page).
 
 Not implemented: numbering by the page a mark is set on (`reset-at: page`, 3171), and endnotes
-collected from another text. <!-- refused 3171: \style(for: \footnote, numbering: arabic, reset-at: page)\n\paginate(a){x\footnote{n}} -->
+collected from another text.
 
 #### Refusals
 
@@ -3378,7 +3357,7 @@ collected from another text. <!-- refused 3171: \style(for: \footnote, numbering
 | A box on a note | 3367 | a `fill`, `stroke`, `corner`, `inset` or `box-width` reaching a note, at that option |
 | A note in a note | 3321 | where it stands |
 | A note out of its area | 3090 | a break or span in a footnote, at the paragraph: set as a plain paragraph |
-| **Not implemented**: a table in a footnote | 3418 | <!-- refused 3418: \paginate(a){x\footnote{\table{\row{a | b}}}} --> at the paragraph: its cells set as plain paragraphs of the note, one under another |
+| **Not implemented**: a table in a footnote | 3418 | at the paragraph: its cells set as plain paragraphs of the note, one under another |
 | Keeps that fit no column | 3091 | a paragraph whose keeps and notes' first lines fit no fresh column top, in a paginate ([PUBLISHING](PUBLISHING.md#continuation)): left out from there |
 | A footnote in repeated text | 3301 | in a page's repeated text, at the note |
 | Block in inline text | 3320 | `\endnotes` inside a formatting command |
@@ -3540,7 +3519,7 @@ a colour or paint field; any kind in a `\let` and an artwork's input, read as wh
 written there (a string a quoted string, a word or a name, so a list or outline by its `\let` name,
 `return 'beat'`; a table an RGB colour). Its arguments are values no Lua computes. Not implemented:
 another kind than a number's in a Content option, a style or a field other than a colour or paint
-field. <!-- refused 3035: \command(side, returns: symbol){return "center"}\n\paginate(a){\block(align: \side){x}} --> [SCRIPTING](SCRIPTING.md#lua-valued-options) says when each runs.
+field. [SCRIPTING](SCRIPTING.md#lua-valued-options) says when each runs.
 
 **Where scripts live.** `\command` declarations stand in the document or a `.litryn` library
 (`\tide.round`); one root `\lua{…}` holds shared helper functions.
@@ -3585,10 +3564,7 @@ Each is at the call unless the table says otherwise.
 | Arguments Lua would compute | 3197 | an argument of a Lua-valued call that is no value known before layout |
 | A library's value from Lua | 3200 | in a library's own value |
 | Needs trust | 3198, 4010 | a Lua value before trust: refused by `litryn compile`, a stand-in with a warning in the editor |
-| A reserved name in a declaration | 3430 | an input named like a Lua keyword, `body`, `doc` or a unit, or a `\command` named like a built-in or planned command: at the declaration |
-| Given twice in a declaration | 3431 | an input, a `\command` option or the command itself given twice: at the declaration |
-| A declaration past its limits | 3432 | more than 128 inputs: at the declaration |
-| A declaration out of form | 3433 | a `\command` not written as its form: at the declaration |
+| A bad declaration | 3420 | an input named like a Lua keyword, `body`, `doc` or a unit, two inputs alike with hyphens as underscores, more than 128 inputs, or a `\command` with a reserved name: at the declaration |
 | A reserved name | 3048 | an `\artwork` or outline `\let` named from the reserved list |
 | A name taken | 3168 | a `\command` named like another declaration |
 
@@ -3646,13 +3622,13 @@ value, and a document has at most one.
 | Non-rectangular text frames | `\frame(shape:)` |
 | Type on a path, its options, threaded | `\frame(along:)`, `path-…` options |
 | Frame columns, inset, fill and stroke, vertical justification, column rules, first baseline | `columns`, `inset`, `fill`, `stroke`, `vertical-align`, `column-rule`, `first-baseline` |
-| Auto-size frames (a width fitted to the text not implemented) | <!-- refused 3176: \page(p, width: 4in, height: 4in){\frame(x: 0in, y: 0in, grow: down){x}} --> omitted `height`, `grow` |
+| Auto-size frames (a width fitted to the text not implemented) | omitted `height`, `grow` |
 | Baseline grid | `baseline-grid`, `baseline-grid-align` |
 | Anchored objects (inline, above line, custom), margin notes, objects spanning columns | [`anchor`, `span`, `align`](#anchored-objects) |
 | Span and split columns | `span`, `split` |
 | Text wrap: bounding box, contour, sides, jump object, jump column | `wrap`, `wrap-gap`, `wrap-side` |
 | Graphic frames, crop, fit content | `\group(width, height, fit, clip)` |
-| Placed PDF and SVG (AI and PSD not implemented); page and crop box | <!-- refused 3021: \page(p, width: 4in, height: 4in){\image("a.psd", x: 0in, y: 0in)} --> `\image(pdf-page:, pdf-box:)` |
+| Placed PDF and SVG (AI and PSD not implemented); page and crop box | `\image(pdf-page:, pdf-box:)` |
 | Pen tool paths, compound paths, pathfinder | `\path` segments, `\union`/`\intersect`/`\subtract` |
 | Strokes and stroke styles: dashes, caps, joins, alignment, arrowheads | line values, `stroke: (paint:, width:, dash:, cap:, join:, position:, start:, end:)`, named with `\let` |
 | Gradients, tints, overprint | `\linear-gradient`, `\radial-gradient`, `\tint`, `overprint` |
@@ -3670,7 +3646,7 @@ value, and a document has at most one.
 | Books | `\include` |
 | Bookmarks, tags, metadata | headings, structure, `alt`, `\document` metadata |
 | PDF/X, marks, bleed, compression | export presets of the editor and `litryn compile` (tool settings) |
-| Index, citations, conditional text, GREP and nested styles, data merge, live captions; separate fill/stroke/text opacity, inner shadow, bevel, directional feather, gradient midpoints, colourising greyscale images | **Not implemented** | <!-- refused 2005: \paginate(a){\index{term}} -->
+| Index, citations, conditional text, GREP and nested styles, data merge, live captions; separate fill/stroke/text opacity, inner shadow, bevel, directional feather, gradient midpoints, colourising greyscale images | **Not implemented** |
 
 Beyond InDesign and Affinity, deliberately: maths (`\( … \)`, `\equation`), automatic numbering
 formats, `\verb` and `\verbatim`.
@@ -3713,15 +3689,15 @@ Visual objects and tables may also appear in text, where they are anchored: a vi
 
 **Anchored objects.** An object at `top`, `bottom` or `above` that does not fit in the column where its anchor falls forces a column break before its anchor line, leaving that column short; one taller than a column is overset, an error. A short frame anchored `outside` or `inside` sits in that margin, one `gutter` of the text area (4 mm by default) away from it, its top at the anchor line. `outside` and `inside` objects take no room in the column and move no text.
 
-**Wrap.** A wrap affects text on every page its outline overlaps (spread children reach both pages): frames and paginate text areas, whatever the paint order, except frames inside the wrapping object itself; `wrap-ignore: true` on a frame opts out. Decorations' wraps apply to their pages. An object anchored in text off its line takes a wrap, though not `wrap: outline` (3158); one in its line (3308) and a figure or table (3351) take none. Wraps add up: text avoids every outline that has one. `wrap: bounds` is the object's visible box after clipping; `wrap: outline` is its shape or the union of its children's ([Text wrap](#text-wrap) lists its limits). An auto-size frame whose size depends on a wrap that depends on it is an error.
+**Wrap.** A wrap affects text on every page its outline overlaps (spread children reach both pages): frames and paginate text areas, whatever the paint order, except frames inside the wrapping object itself; `wrap-ignore: true` on a frame opts out. Decorations' wraps apply to their pages. An object anchored in text off its line takes a wrap, though not `wrap: outline` (3158); one in its line (3308) and a figure or table (3351) take none. Wraps add up: text avoids every outline that has one. `wrap: bounds` is the object's visible box after clipping; `wrap: outline` is its shape or the union of its children's ([Text wrap](#text-wrap), which lists what is not implemented). An auto-size frame whose size depends on a wrap that depends on it is an error.
 
 **Names.** A bare name is the word of the option it stands in when that option takes it, else a declared name; a declaration is refused only where an option reading names of its kind takes the same word, and the namespaces are declarations, element ids and qualified names (`house.name`, `name.field`), each with what may collide, as [Names](#names) in §3 lists them. Declarations may come in any order; cycles are errors. Identical `\use` declarations (same id and file) are one; `\document` is allowed only in the main file.
 
 **Inputs.** An `inputs:` entry is a value (the default; its type is the input's type, and a whole number written without a fraction is an `integer`, any other number a `number`), a type name (the input is required) or `\choice([a, b, …])` (one of those values, all different and of one kind; the first is the default). A plain list is a list-valued default. Type names are a closed set: `length`, `percentage`, `angle`, `number`, `integer`, `string`, `boolean`, `symbol`, `color`, `paint`, `geometry`, `list`; rich text goes in the one `\body`, short text in a `string` input. An artwork's inputs may not use the options of a use: `x`, `y`, `anchor`, `layer`, `style`, `alt`, `rotation` and the wrap options are reserved.
 
-Inside an artwork an input's name stands for a value of its type wherever such a value is read, as a `\let` name does: `\group(rotation: turn, opacity: see)`, `width: size * 2`, `clip: cut`, a stroke's `cap: ends`, an option of a use inside it, and a `string` input's name written in a frame's text. Each use draws the artwork with the values it gives, read where the use is written (the calling document's names, or the inputs of the artwork the use stands in), and the defaults for the rest; uses giving equal values draw one instance, and a use giving every default draws the artwork as declared. A value of another kind than its input's, or a word its `\choice` lacks, is an error at the use (problem 3049). Where the artwork cannot use a value (a negative width, a word the option does not take), the error is the one that value written there would be, located at the value the use gave, or at the name when it reads the default. A required input reads, in the artwork as declared (a mask by name, the artwork's own extent), 1pt, 0deg, 100%, 1, an empty string, `[]`, black or `false`; a required `geometry` has none and is an error at the input, and so is `symbol`, as a word alone is no default: an artwork lists its words in a `\choice`. An element's own id is never an input. A command's inputs are Lua locals: a Lua keyword, `body`, `doc`, or a unit constant (`mm`, `pt`, `cm`, `pc`, `em`, `inch`) is an error (3430), and a command has at most 128 inputs (3432).
+Inside an artwork an input's name stands for a value of its type wherever such a value is read, as a `\let` name does: `\group(rotation: turn, opacity: see)`, `width: size * 2`, `clip: cut`, a stroke's `cap: ends`, an option of a use inside it, and a `string` input's name written in a frame's text. Each use draws the artwork with the values it gives, read where the use is written (the calling document's names, or the inputs of the artwork the use stands in), and the defaults for the rest; uses giving equal values draw one instance, and a use giving every default draws the artwork as declared. A value of another kind than its input's, or a word its `\choice` lacks, is an error at the use (problem 3049). Where the artwork cannot use a value (a negative width, a word the option does not take), the error is the one that value written there would be, located at the value the use gave, or at the name when it reads the default. A required input reads, in the artwork as declared (a mask by name, the artwork's own extent), 1pt, 0deg, 100%, 1, an empty string, `[]`, black or `false`; a required `geometry` has none and is an error at the input, and so is `symbol`, as a word alone is no default: an artwork lists its words in a `\choice`. An element's own id is never an input. A command's inputs are Lua locals: a Lua keyword, `body`, `doc`, a unit constant (`mm`, `pt`, `cm`, `pc`, `em`, `inch`) or a second name equal once hyphens read as underscores is an error, and a command has at most 128 inputs.
 
-**Counters.** `numbering` is a style name, which gives the kind's default label, or a format string, the label itself. In a format, `{n}` is this counter in arabic figures, or in a style it names: `{n:i}`, `{n:I}`, `{n:a}`, `{n:A}`, `{n:*}` (symbols); `{1}`…`{6}` are the current heading numbers, each in its own counter's style; `{p}` is the parent list item's label, `{tab}` a tab, and `{{` and `}}` a literal brace. A page format may put text only before the number. Tables number themselves; each figure kind has its own counter.
+**Counters.** §8 [Numbering, logical order and the outline](#numbering-logical-order-and-the-outline) states the counter options and a format's placeholders. A page format may put text only before the number. Tables number themselves; each figure kind has its own counter.
 
 **Maths.** Inside `\( … \)` and `\equation` the notation is Litryn's closed maths notation (§8 "Maths"): letters and digits, operators and relations, `^` and `_` (one character or a `{…}` group), `\frac`, `\sqrt`, `\binom`, sums, products and integrals with limits, Greek letters, `\text{…}`, `\operatorname{…}`, `\mathrm`, `\mathbf`, the accents `\hat`, `\bar`, `\vec`, `\dot` and `\tilde`, `\left` and `\right` delimiters, and the `pmatrix` and `bmatrix` environments written `\begin{…}` … `\end{…}`, inside maths only. Litryn commands do not apply inside. In an `\equation`, `\\` breaks lines and `&` aligns them; the equation has one number, at the right and vertically centred, which its lines share. The face comes from `math-font`.
 
@@ -3755,7 +3731,7 @@ problem code's stand-in is its class in the problem catalogue (`protocol/problem
 | Class | The problem | What stands in its place |
 | --- | --- | --- |
 | `closed` | an incomplete group: a closing brace, bracket, parenthesis, `]]` or `\)` is missing | the group closes at its recovery point, and the problem is marked there. An inline body (`\emph`, `\strong`, `\strike`, `\underline`, `\color`, `\format`, `\link`, `\nobreak`, `\heading`, `\caption`, a prose script) recovers at the end of its paragraph, so an unclosed `\strong{` changes that paragraph only; any other body recovers at its enclosing closer, or at the end of the source |
-| `text` | a construct in text that cannot be set: syntax that fits nowhere, an unknown command, a call of the wrong kind for its place, a heading or block inside a formatting command, a misplaced part, maths that does not read, a Lua call that fails | its exact source bytes, set as read-only text in a problem mark: inline where it stands, or as a literal paragraph when it stands on its own lines. An incomplete inline body stands in this way too, its bytes up to its recovery point |
+| `text` | a construct in text that cannot be set: syntax that fits nowhere, an unknown command, a call of the wrong kind for its place, a heading or block inside a formatting command, a misplaced part, maths that does not read, a Lua call that fails; bytes no UTF-8 holds | its exact source bytes, set as read-only text in a problem mark: inline where it stands, or as a literal paragraph when it stands on its own lines. An incomplete inline body stands in this way too, its bytes up to its recovery point. Each maximal run of bytes no UTF-8 holds (3380) is one U+FFFD in a problem mark, one caret stop that Backspace and Delete remove whole, its bytes kept exactly until then; in a value (a String) the run is that value's error, its option left out, the problem at the run |
 | `option` | an option or a value in error: an unknown option, a value of the wrong kind or out of range (a length without its unit among them), a conflict, an option given twice (the later one), an unknown name in a value | the option is left out, its default in force (or what the cascade gives), and the option is marked; an item in error in a list (a frame no `through:` can run through) is left out of its list; an object or declaration it leaves without what it needs (a rectangle's height) is left out with it, the one problem |
 | `declaration` | a declaration in error: a style, shared value, font, library, artwork, command, story or include that cannot be read; anything at the root but a declaration | the declaration is left out: its name is unknown to its users, and each use is a problem of its own with its own stand-in; root text, Content or a call is left out |
 | `object` | a page-tree object, shape or group that cannot be drawn as written | it is not drawn, and the box it gives (or a point at its `x` and `y`) is marked on its page |
@@ -3784,7 +3760,7 @@ in, with no mark. `litryn compile` refuses it, naming the problems (exit 3); wit
 stand-in never makes a document valid: writing a library or a portable project keeps its own
 refusals, and the editor always shows how many problems there are.
 
-Not implemented: a stand-in for a problem this paragraph does not list, which refuses the whole document <!-- refused 1005: \paginate(a){\block(drop-cap: 1, direction: rtl){Latin text here}} -->. The stand-ins are built for problems in text: syntax, an unknown command, and a
+Not implemented: the stand-ins are built for problems in text: syntax, an unknown command, and a
 problem lowering or evaluation finds at a command in text, which stands in as its bytes whatever
 its class (an option or value in error there marks the whole call, listed with that option's or
 value's problem), in a body a command forwards too, and one whose bytes cannot stand where it is
@@ -3851,7 +3827,7 @@ A value of a style or of `\document` that only evaluation checks (`font-weight`,
 value and listed once however many texts read it; a dotted name there naming no library or shared
 value is left out with its property (3029).
 A problem whose stand-in would leave the rest unbuildable still refuses the publication (at the
-first problem), as do text whose bytes are not UTF-8 (3380, at the bytes), a library with problems
+first problem), as does a library with problems
 of its own (3004, a value in error in its styles among them), an
 included file that is missing, a face whose declared weight or width its variable axis lacks (3251),
 maths in a script so deep that its lengths have no exact value (3201, which shaping a use of an artwork whose copies' places do not settle (3273, a guard no known document
@@ -3876,7 +3852,7 @@ it (STATUS). Each is refused where written, with the problem named.
 | `hyphenate-min-word`; `hyphenate-before`, `hyphenate-after` | 1 to 32; 1 to 16 letters (3261) | the patterns' own word rules |
 | `drop-cap`; `drop-cap-letters` | 1 to 10 lines; 1 to 8 letters (3079) | a drop cap is a paragraph's opening |
 | `split`; `span` | 2 or more lanes; 2 or more columns (3081, 3084) | none: an unsigned 32-bit count, each lane and column wide enough for its text |
-| A frame's or paginate's `columns` | 1 to 4294967294 | none: an unsigned 32-bit count, each column wide enough for its text |
+| A frame's or paginate's `columns` | 1 or more | none: an unsigned 32-bit count, each column wide enough for its text |
 | `font-weight` of text; of a `\font` | 1 to 1000; 100 to 900 (3024, 3252) | OpenType's weight axis; a face's weight class |
 | A table's columns; a cell's `span` and `row-span` | 1 or more | none: an unsigned 32-bit count, each column wide enough for its text |
 | List nesting | eight levels (2002) | *bound*: the marker and indent records |
@@ -3886,7 +3862,7 @@ it (STATUS). Each is refused where written, with the problem named.
 | A boolean shape (`\union`, …) | 16 operands, depth 8 | *bound*: the outline clipper |
 | Syntax nesting | 64 levels of brackets and bodies (a call in an argument takes about four) | *bound*: the parser's recursion |
 | Calls in arguments | none of their own: as deep as the syntax lets them (fourteen) | memory: a value's evaluation is held within the graph's depth quota, 128 |
-| A command's inputs | at most 128 | Lua's: each input is a Lua local, of which a function holds 200, leaving the code room for its own |
+| A command's inputs | at most 128 (3420) | Lua's: each input is a Lua local, of which a function holds 200, leaving the code room for its own |
 | `\include` | 16 below the main file (3156); files, any number | *bound*: the book walk's chain of open files |
 | A gradient | 2 or more colours (3061) | none: each distinct list of stops held once, which every paint naming it shares |
 | A line's `dash` | 1 or more lengths | none: each distinct list held once, which every line naming it shares |

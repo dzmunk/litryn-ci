@@ -82,15 +82,6 @@ cite current contracts by section, never a retired iteration document, a ROADMAP
 task or slice id, or a gate name. Git history keeps those. STATUS alone may mark a capability
 line with its gate marker until a gate passes it ([STATUS](STATUS.md#reading-this-file)).
 
-`check_docs.py` also keeps LANGUAGE from drifting from the engine (`tools/spec_checks.py`, its
-negative controls `tools/test_spec_checks.py`): every refusal row names catalogued problem codes,
-every **not implemented** mark carries a `<!-- refused CODE: SOURCE -->` sample, a range the
-Limits table states is the value matrix's and each matrix range refuses its neighbours, and a
-command's form row lists every option the matrix gives it. `litryn.language_claims`
-(`tests/language_claims.mjs`) compiles each sample, which must be refused with its code, and
-writes each option a form row names on its command, which must be no unknown option; both fail
-a control that is accepted or reads as another code.
-
 `modules` also finds code nothing uses (`tools/dead_code.py`): editor sources nothing imports,
 exports no other module, test or tool imports (an export its own file alone uses loses `export`),
 classes the editor's stylesheets define that no source, page or test names, and response fields,
@@ -409,8 +400,8 @@ nothing suggests the closest one in scope: compile a document with `\strng{x}` i
 "did you mean `\strong`?", the name the Problems list offers as a quick fix; `\paginate(font-weight:
 700){x}` names the commands that take `font-weight` instead, a value its option refuses says what
 the option takes (`\style(s, space-before: -1pt)`: "`space-before` takes a nonnegative Length, …"),
-and a file saved as Latin-1 is refused at
-its first byte that is not UTF-8, saying what that byte reads as ("did you mean `é`?"). `--verbose` adds what the run used, such as
+and a file saved as Latin-1 names each run of bytes that are not UTF-8 at its first byte, saying
+what it reads as ("did you mean `é`?"), each run standing as U+FFFD with `--allow-problems`. `--verbose` adds what the run used, such as
 `litryn compile: exit=0 family=Tinos baseline=12pt language=en-US evaluate=off page=595.276x841.89pt composer=paragraph pages=1 stories=1 blocked=0`,
 and the notes naming each release fallback family it set. `--json` prints that report, digests and
 located diagnostics on stdout. To see a refusal, compile a document whose text overflows its story's last frame: the story
@@ -572,6 +563,13 @@ lanes run locally as the fallback: each lane's command below, the journey list t
 | push to `gate/**`, or `workflow_dispatch` with scope `full` | every lane below |
 | push to `agent/**`, or `workflow_dispatch` with scope `auto` | what the change from the commit's parent (the agent's base) can affect: nothing for documents alone; `editor-gcc` when no C, header or build file changed; else also `editor-clang`, `product`, `sanitizer` and `editor-sanitizer` (`tools/ci_lanes.py scope`) |
 | `workflow_dispatch` with `lanes` | those, space-separated (`tools/ci_lanes.py` `LANES`), with the lanes their jobs need: `assets` for `journeys` and `windows`, `assets` and `wasm` for `browser-journeys` |
+
+A CTest labelled `release_only` runs in the full matrix alone: an agent's push and an `auto`
+dispatch leave it out, through the workflow's `LITRYN_CI_EXCLUDE`, which every `ctest` there,
+`tools/validate.py` and `tools/ci_lanes.py` pass to CTest's `-LE`. They are the paragraph
+optimizer's 1024-word comparisons of its interactive search against the reference search
+(`paragraph_tracking_reference`, `paragraph_expansion_reference`), which composes every pair of a
+paragraph's breaks afresh; every push compares the two at 256 words.
 
 | Lane | What it runs |
 | --- | --- |

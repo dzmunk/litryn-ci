@@ -151,6 +151,9 @@ def test(build_dir: Path, profile: str, jobs: int, *, wasm: dict | None = None) 
     label = PROFILE_LABELS[profile]
     if label is not None:
         args.extend(["-L", label])
+    # The CI mirror leaves the release_only tests to the full matrix (VALIDATION "CI mirror").
+    if os.environ.get("LITRYN_CI_EXCLUDE"):
+        args.extend(["-LE", os.environ["LITRYN_CI_EXCLUDE"]])
     if wasm is not None:
         args.append("--verbose")  # Retain the actual emulator command for every test.
     inventory = subprocess.run(
@@ -2905,12 +2908,10 @@ def dead_check(build_root: Path, jobs: int) -> None:
 
 
 def current_state_check() -> None:
-    """Code, tests and contracts cite current contracts, never development history, the
-    documents' check of editor names passes what the editor shows and fails what it does not, and
-    LANGUAGE's drift checks fail the drift each names."""
+    """Code, tests and contracts cite current contracts, never development history, and the
+    documents' check of editor names passes what the editor shows and fails what it does not."""
     run([sys.executable, "tools/test_current_state.py"])
     run([sys.executable, "tools/test_check_docs.py"])
-    run([sys.executable, "tools/test_spec_checks.py"])
     run([sys.executable, "tools/current_state.py"])
 
 

@@ -2847,10 +2847,6 @@ static int document_refusal(job *j, const litryn_document_report *d)
             }
             report_in(j, at, "command evaluation refused: %s", text);
             break;
-        case LITRYN_DOCUMENT_MANIFEST:
-            /* A \\command declaration refused before Lua runs, at its part in error. */
-            report_in(j, d->origin, "%s", located_said(j, d, text));
-            break;
         case LITRYN_DOCUMENT_ASSEMBLY:
             if (d->has_origin)
             {
@@ -2951,8 +2947,9 @@ static int route_refusal(job *j, litryn_result r)
     }
     if (native->layout.shaping.outcome == LITRYN_TYPESETTING_FONT_UNAVAILABLE)
     {
-        report_in(j, native->has_origin ? native->origin : (litryn_authored_origin){.start = story},
-                  "%s", litryn_publishing_hint_message(LITRYN_PUBLISHING_HINT_MISSING_FONT));
+        const litryn_authored_origin at =
+            native->has_origin ? native->origin : (litryn_authored_origin){.start = story};
+        report_in(j, at, "%s", hint_said(j, LITRYN_PUBLISHING_HINT_MISSING_FONT, at));
         return EXIT_DEPENDENCY;
     }
     if (produced && native->phase == LITRYN_NATIVE_INSPECTION &&

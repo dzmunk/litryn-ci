@@ -18,10 +18,4 @@ litryn_result litryn_font_expansion_visit_view(const litryn_line_compose_view *,
                                                litryn_expansion_visit_fn, void *,
                                                litryn_font_expansion_line *,
                                                litryn_font_expansion_report *);
-/* Exact transient candidate distribution, shared with the ordinary builder. */
-litryn_result litryn_font_expansion_build_view(litryn_allocator,
-                                               const litryn_font_expansion_request *,
-                                               const litryn_line_compose_view *,
-                                               const litryn_justification_view *,
-                                               litryn_font_expansion_report *);
 #endif

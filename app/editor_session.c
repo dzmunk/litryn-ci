@@ -735,11 +735,6 @@ litryn_result litryn_editor_session_create_with_files(litryn_allocator allocator
     litryn_vector_init(&s->languages, allocator, 1, 1);
     r = litryn_source_projection_create(allocator, bytes, length, 1, LITRYN_EDITOR_PROJECTION_BYTES,
                                         &s->projection);
-    if (r == LITRYN_OK && litryn_source_projection_get(s->projection).atoms)
-    {
-        /* A file holding bytes no text holds (malformed UTF-8, NUL) does not open here. */
-        r = LITRYN_ERROR_INVALID_ARGUMENT;
-    }
     if (r == LITRYN_OK)
     {
         s->eol = litryn_source_projection_get(s->projection).first_eol;
@@ -2204,6 +2199,14 @@ litryn_source_history_info litryn_editor_session_history(const litryn_editor_ses
 litryn_source_projection_info litryn_editor_session_projection(const litryn_editor_session *s)
 {
     return litryn_source_projection_get(s ? s->projection : NULL);
+}
+
+litryn_result litryn_editor_session_atoms(const litryn_editor_session *s, size_t first,
+                                          size_t count, litryn_source_projection_atom *out)
+{
+    const litryn_source_projection_info info = litryn_editor_session_projection(s);
+    return s ? litryn_source_projection_atoms(s->projection, info.revision, first, count, out)
+             : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
 litryn_source_eol litryn_editor_session_eol(const litryn_editor_session *s)

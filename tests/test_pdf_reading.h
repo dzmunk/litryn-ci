@@ -5158,8 +5158,8 @@ static bool element_references(void)
     bytes_free(&text);
     /* Lua's doc.ref reads the same pages (parity with the source form). */
     static const char lua[] =
-        "\\command(see,returns:inline){ return doc.ref{to = 'cover'} }\n"
-        "\\command(seebox,returns:inline){ return doc.ref{to = 'box'} }\n"
+        "\\command(see,returns:inline){ return doc.ref{target = 'cover'} }\n"
+        "\\command(seebox,returns:inline){ return doc.ref{target = 'box'} }\n"
         "\\page(cover,width:5in,height:4in){\\frame(box,x:1in,y:1in,width:3in,height:2in)}\n"
         "\\story(aside,through:[box]){Lua p\\see, box p\\seebox, main p\\ref(main).}\n"
         "\\paginate(main,width:5in,height:4in){First.\n\n\\block(break-before:page){Second.}}\n";
@@ -5265,7 +5265,8 @@ static bool element_links(void)
         "\\page(cover,width:4in,height:3in,margin:0.5in){\\frame(colophon,area:margins){Area.}}\n"
         "\\page(round,width:4in,height:3in){\\frame(pond,x:1in,y:1in,width:2in,height:1in){Pond.}}"
         "\n"
-        "\\command(home,returns:inline){ return doc.link{to = 'round', body = doc.text('Lua')} }\n"
+        "\\command(home,returns:inline){ return doc.link{target = 'round', body = doc.text('Lua')} "
+        "}\n"
         "\\paginate(main,width:4in,height:3in,decorations:[head]){To \\link(colophon){it}, "
         "\\ref(pond), \\home.}\n";
     CHECK(compile_as(more, "element-links-more", ".pdf", "--evaluate") == 0);

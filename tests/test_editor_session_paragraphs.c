@@ -805,10 +805,10 @@ static bool crossing_paragraph_editing(void)
     return true;
 }
 
-/* `center-justify` and `full-justify` (LANGUAGE §6) as Source edits: a justified paragraph's
- * last line moves to the centre and back, the justified lines unchanged, and is justified with the
- * paragraph's breaks searched again; each layout, with and without plan reuse and its
- * verification, equals composing the same bytes cold. */
+/* `center-justify`, `end-justify` and `full-justify` (LANGUAGE §6) as Source edits: a justified
+ * paragraph's last line moves to the centre or the end and back, the justified lines unchanged, and
+ * is justified with the paragraph's breaks searched again; each layout, with and without plan reuse
+ * and its verification, equals composing the same bytes cold. */
 static bool center_justify_editing(void)
 {
     static const char source[] =
@@ -838,10 +838,12 @@ static bool center_justify_editing(void)
             const char *from, *to;
             bool moves;
         } edits[] = {{"align:justify", "align:center-justify", true},
-                     {"align:center-justify", "align:start-justify", true},
-                     {"align:start-justify", "align:justify", false},
+                     {"align:center-justify", "align:justify", true},
                      {"align:justify", "align:full-justify", true},
-                     {"align:full-justify", "align:justify", true}};
+                     {"align:full-justify", "align:justify", true},
+                     {"align:justify", "align:end-justify", true},
+                     {"align:end-justify", "align:center-justify", true},
+                     {"align:center-justify", "align:justify", true}};
 
         for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
         {
@@ -879,8 +881,8 @@ static bool center_justify_editing(void)
         CHECK(!memory.live_count);
     }
     session_native = saved;
-    puts("PASS center-justify centres a justified paragraph's last line and full-justify "
-         "justifies it, equal to cold");
+    puts("PASS center-justify centres a justified paragraph's last line, end-justify ends it and "
+         "full-justify justifies it, equal to cold");
     return true;
 }
 

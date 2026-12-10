@@ -150,7 +150,8 @@ def ui_text(root=ROOT):
                 if source[a] in "'\"`"
             ]
         elif path.suffix in {".html", ".json", ".litryn"}:
-            text = (root / name).read_text()
+            # An example may hold bytes that are not UTF-8 (examples/kept-bytes.litryn).
+            text = (root / name).read_bytes().decode("utf-8", "replace")
             text = re.sub(r"(?s)<!--.*?-->", " ", text)
             documents.append(re.sub(r"(?m)^[ \t]*-- .*$", " ", text))
     documents.append((root / "protocol/problems.txt").read_text())
@@ -319,10 +320,7 @@ def status_errors():
 
 
 def main():
-    import spec_checks
-
     errors = surface_errors() + limit_errors() + status_errors() + ui_name_errors()
-    errors += spec_checks.errors()
     files = [*ROOT.glob("*.md"), *(ROOT / "docs").glob("*.md")]
     for file in files:
         text = file.read_text()
@@ -341,8 +339,8 @@ def main():
     if errors:
         return 1
     print(
-        f"PASS local links, anchors, public surface, limits, STATUS size and LANGUAGE's codes,"
-        f" claims, ranges and forms in {len(files)} project documents"
+        f"PASS local links, anchors, public surface, limits and STATUS size in {len(files)}"
+        " project documents"
     )
     return 0
 

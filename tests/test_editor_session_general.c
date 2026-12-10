@@ -2,13 +2,23 @@
  * blocks, quotes, lists, formatting and comments, written so the source stays well formed, each
  * one transaction equal to a cold session over its bytes, and one Undo step. */
 #include "test_editor_session.h"
+#include "utf8.h"
 
-/* The native target of the stop at source byte `at`, as Show on Page finds it. */
+/* The native target of the stop at source byte `at`, as Show on Page finds it from the Source
+ * view's UTF-16 position: a scalar past U+FFFF is two units, a run of bytes no UTF-8 holds one. */
 static bool source_stop(litryn_editor_session *session, size_t at, litryn_live_edit_target *out)
 {
+    size_t length = 0, unit = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+    for (size_t i = 0; i < at && i < length; ++unit)
+    {
+        const size_t scalar = litryn_utf8_scalar_at(bytes + i, length - i);
+        unit += scalar == 4;
+        i += scalar ? scalar : litryn_utf8_malformed_at(bytes + i, length - i);
+    }
     litryn_editor_receipt receipt;
     litryn_editor_command q = {
-        .revision = litryn_editor_session_state(session).revision, .from = at, .to = at};
+        .revision = litryn_editor_session_state(session).revision, .from = unit, .to = unit};
     if (litryn_editor_session_reveal(session, &q, &receipt) != LITRYN_OK ||
         receipt.status != LITRYN_OK)
     {
@@ -591,6 +601,93 @@ static bool escapes_are_atoms(void)
     return true;
 }
 
+/* A file holding bytes no UTF-8 holds opens and edits (LANGUAGE "Problems and their stand-ins"):
+ * each maximal run stands as one U+FFFD, one caret stop, a problem at its first byte; Backspace
+ * after it and Delete before it take its bytes whole; typing beside it and a selection over it
+ * edit as any text, every other byte kept exactly. A NUL is text, one stop. */
+static bool malformed_runs_are_atoms(void)
+{
+    static const general_row rows[] = {
+        {"\\paginate(s){ab\xff\xfe"
+         "[cd}\n",
+         GENERAL_BACKSPACE, "", "\\paginate(s){abcd}\n"},
+        {"\\paginate(s){ab[\xff\xfe"
+         "cd}\n",
+         GENERAL_FORWARD, "", "\\paginate(s){abcd}\n"},
+        {"\\paginate(s){\\strong{a\xe9[}b}\n", GENERAL_BACKSPACE, "",
+         "\\paginate(s){\\strong{a}b}\n"},
+        {"\\paginate(s){ab\xe9[cd}\n", GENERAL_TYPE, "X", "\\paginate(s){ab\xe9Xcd}\n"},
+        {"\\paginate(s){ab[\xe9"
+         "cd}\n",
+         GENERAL_TYPE, "X",
+         "\\paginate(s){abX\xe9"
+         "cd}\n"},
+        {"\\paginate(s){a[b\xe9"
+         "c]d}\n",
+         GENERAL_DELETE, "", "\\paginate(s){ad}\n"},
+        {"\\paginate(s){Caf\xe9[ and \\emph{na\xef"
+         "ve}}\n",
+         GENERAL_BACKSPACE, "",
+         "\\paginate(s){Caf and \\emph{na\xef"
+         "ve}}\n"},
+    };
+    CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "malformed"));
+
+    /* Each run is listed once, at its first byte, its range one UTF-16 unit, and marked. */
+    static const char latin[] = "\\paginate(s){Caf\xe9 and \\emph{na\xef"
+                                "ve \xff\xfe}}\n";
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2088, &policy, latin,
+                                                  strlen(latin), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    litryn_editor_problem listed[8];
+    const size_t count = litryn_editor_session_problems_from(session, &report, 0, listed, 8);
+    CHECK(count == 3);
+    static const size_t starts[3] = {16, 30, 34};
+    for (size_t i = 0; i < count; ++i)
+    {
+        CHECK(listed[i].code == 3380 && listed[i].source_start == starts[i] && listed[i].marked &&
+              listed[i].from == starts[i] && listed[i].to == starts[i] + 1);
+    }
+    litryn_editor_session_destroy(session);
+
+    /* A NUL is text: one stop, Backspace after it takes it, one Undo gives it back. */
+    static const char nul[] = "\\paginate(s){ab\0cd}\n";
+    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2089, &policy, nul,
+                                                  sizeof(nul) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(litryn_editor_session_problems_from(session, &report, 0, listed, 8) == 0);
+    litryn_live_edit_target target;
+    CHECK(source_stop(session, 16, &target));
+    litryn_editor_command c = {.sequence = 1,
+                               .revision = litryn_editor_session_state(session).revision,
+                               .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                               .target = target,
+                               .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    CHECK(bytes_are(session, "\\paginate(s){abcd}\n"));
+    c = (litryn_editor_command){.sequence = 2,
+                                .revision = litryn_editor_session_state(session).revision,
+                                .kind = LITRYN_EDITOR_UNDO};
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    size_t written = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(session, &written);
+    CHECK(written == sizeof(nul) - 1 && !memcmp(bytes, nul, written));
+    litryn_editor_session_destroy(session);
+    puts("PASS bytes no UTF-8 holds open: each run one stop and one problem at its first byte, "
+         "Backspace and Delete take it whole, a NUL is text, equal to cold, one Undo");
+    return true;
+}
+
 static bool session_cases(case_selection *selection)
 {
     bool passed = true;
@@ -604,6 +701,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(literal_joins());
     SESSION_CASE(cells_to_text());
     SESSION_CASE(escapes_are_atoms());
+    SESSION_CASE(malformed_runs_are_atoms());
     return passed;
 }
 
