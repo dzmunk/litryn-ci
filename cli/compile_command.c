@@ -2947,9 +2947,9 @@ static int route_refusal(job *j, litryn_result r)
     }
     if (native->layout.shaping.outcome == LITRYN_TYPESETTING_FONT_UNAVAILABLE)
     {
-        report_in(j, native->has_origin ? native->origin : (litryn_authored_origin){.start = story},
-                  "missing font: the text needs a family or face this document does not provide; "
-                  "declare it with \\font");
+        const litryn_authored_origin at =
+            native->has_origin ? native->origin : (litryn_authored_origin){.start = story};
+        report_in(j, at, "%s", hint_said(j, LITRYN_PUBLISHING_HINT_MISSING_FONT, at));
         return EXIT_DEPENDENCY;
     }
     if (produced && native->phase == LITRYN_NATIVE_INSPECTION &&

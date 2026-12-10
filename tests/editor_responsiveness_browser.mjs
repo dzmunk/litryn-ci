@@ -109,7 +109,12 @@ const editorial = caseName === 'field-notes',
     frozenFlow = ['uniform-report', 'long-paragraph'].includes(caseName),
     // One story of N numbered corpus paragraphs, edited at its middle one: on A4, 872 is 57 pages
     // and 1545 is 100, the document sizes the browser's per-page costs are measured at.
-    numberedCount = Number(/^numbered-prose-([0-9]{1,4})$/.exec(caseName)?.[1] ?? 0),
+    // `headed-prose-N` puts a level-2 heading before every tenth paragraph, styled by a `for:
+    // \heading` style and a `for: \heading(level: 2)` one, so each heading resolves its
+    // composition through two matched styles.
+    numberedCase = /^(numbered|headed)-prose-([0-9]{1,4})$/.exec(caseName),
+    numberedCount = Number(numberedCase?.[2] ?? 0),
+    headed = numberedCase?.[1] === 'headed',
     numbered = numberedCount > 0;
 const numberedAt = `Paragraph ${Math.floor(numberedCount / 2)}. `;
 const live = editorial || simpleLive || mixedTypography || frozenFlow || numbered;
@@ -129,10 +134,17 @@ const samples = Number(count),
             : frozenFlow
               ? await fs.readFile(`tests/fixtures/flow/${caseName}.litryn`, 'utf8')
               : numbered
-                ? documentSource(
+                ? (headed
+                      ? '\\style(for: \\heading, align: center)\n' +
+                        '\\style(for: \\heading(level: 2), hyphenate: false)\n'
+                      : '') +
+                  documentSource(
                       Array.from(
                           { length: numberedCount },
-                          (_, i) => `Paragraph ${i}. ${paragraph}`,
+                          (_, i) =>
+                              (headed && i % 10 === 0
+                                  ? `\\heading(level: 2){Section ${i / 10}}\n\n`
+                                  : '') + `Paragraph ${i}. ${paragraph}`,
                       ).join('\n\n'),
                   )
                 : null;

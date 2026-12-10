@@ -4,6 +4,7 @@
 #include "test.h"
 #include "test_profile_check.h"
 #include "text_itemize.h"
+#include "utf8.h"
 
 #include <stdint.h>
 #include <string.h>
@@ -512,32 +513,74 @@ static bool exact_maps(void)
 
 /* SourceId binding is caller-owned, not a retained source-object pointer. This
  * deliberately violated binding exercises the itemizer's independent decoder;
- * it is not permission to rebind a live semantic snapshot to different bytes. */
+ * it is not permission to rebind a live semantic snapshot to different bytes. Each maximal run of
+ * bytes no UTF-8 holds stands as one U+FFFD (LANGUAGE "Problems and their stand-ins"), a mapping of
+ * its own of role MALFORMED over the whole run; the text around it is mapped byte for byte. */
 static bool invalid_utf8(void)
 {
     fixture f;
     CHECK(create(&f, "abcd", 0));
     litryn_typography_result *typography;
     CHECK(resolve(&f, &typography));
-    const unsigned char cases[][4] = {{0xc0, 0xaf, 'x', 'x'},
-                                      {0xed, 0xa0, 0x80, 'x'},
-                                      {0xf4, 0x90, 0x80, 0x80},
-                                      {'x', 'x', 'x', 0xc2},
-                                      {0x80, 'x', 'x', 'x'}};
-    /* The malformed bytes each is refused at: from the byte its sequence starts at, through the
-     * byte that breaks it when that byte belongs to it, to the end for one cut short. */
-    const size_t at[][2] = {{0, 1}, {0, 3}, {0, 4}, {3, 1}, {0, 1}};
+
+    static const struct
+    {
+        unsigned char bytes[4];
+        const char *text;
+        size_t runs[2][2]; /* Start and length of each run; a zero length ends them. */
+    } cases[] = {
+        {{0xc0, 0xaf, 'x', 'x'}, "\xef\xbf\xbdxx", {{0, 2}}},
+        {{0xed, 0xa0, 0x80, 'x'}, "\xef\xbf\xbdx", {{0, 3}}},
+        {{0xf4, 0x90, 0x80, 0x80}, "\xef\xbf\xbd", {{0, 4}}},
+        {{'x', 'x', 'x', 0xc2}, "xxx\xef\xbf\xbd", {{3, 1}}},
+        {{0x80, 'x', 'x', 'x'}, "\xef\xbf\xbdxxx", {{0, 1}}},
+        {{0xe9, 'x', 0xe9, 0xe9}, "\xef\xbf\xbdx\xef\xbf\xbd", {{0, 1}, {2, 2}}},
+        {{0xc3, 0xa9, 0xe2, 0x82}, "\xc3\xa9\xef\xbf\xbd", {{2, 2}}},
+    };
+
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
     {
         litryn_source *invalid;
-        CHECK(litryn_source_create(litryn_allocator_system(), cases[i], 4, &invalid) == LITRYN_OK);
+        CHECK(litryn_source_create(litryn_allocator_system(), cases[i].bytes, 4, &invalid) ==
+              LITRYN_OK);
         test_allocator_state state = {0};
         litryn_text_itemize_report report;
         CHECK(litryn_text_itemize(test_allocator_make(&state), invalid, source_id, typography,
                                   &report) == LITRYN_OK);
-        CHECK(report.outcome == LITRYN_TEXT_ITEMIZE_INVALID_UTF8 && report.result == NULL);
-        CHECK(report.has_malformed && report.malformed.start == at[i][0] &&
-              report.malformed.length == at[i][1]);
+        CHECK(report.outcome == LITRYN_TEXT_ITEMIZED && report.result != NULL);
+        litryn_text_itemization_view v;
+        CHECK(litryn_text_itemization_get(report.result, &v) == LITRYN_OK);
+        CHECK(v.utf8_length == strlen(cases[i].text) &&
+              !memcmp(v.utf8, cases[i].text, v.utf8_length));
+        CHECK(v.paragraph_count == 1 && v.paragraphs[0].malformed);
+        size_t runs = 0, mapped = 0;
+        for (size_t m = 0; m < v.mapping_count; ++m)
+        {
+            const litryn_text_mapping map = litryn_text_mapping_get(&v, m);
+            CHECK(map.origin.start == mapped);
+            mapped += map.origin.length;
+            if (map.role != LITRYN_TEXT_ITEM_MALFORMED)
+            {
+                CHECK(map.role == LITRYN_TEXT_ITEM_TEXT &&
+                      map.logical_length == map.origin.length &&
+                      !memcmp(v.utf8 + map.logical_start, cases[i].bytes + map.origin.start,
+                              map.origin.length));
+                continue;
+            }
+            CHECK(runs < 2 && map.origin.start == cases[i].runs[runs][0] &&
+                  map.origin.length == cases[i].runs[runs][1] && map.logical_length == 3 &&
+                  !memcmp(v.utf8 + map.logical_start, "\xef\xbf\xbd", 3));
+            ++runs;
+        }
+        CHECK(mapped == 4 && (runs == 2 || !cases[i].runs[runs][1]));
+        /* The run the source projection and the edit planners step over is the same one. */
+        for (size_t r = 0; r < runs; ++r)
+        {
+            const size_t at = cases[i].runs[r][0];
+            CHECK(litryn_utf8_scalar_at(cases[i].bytes + at, 4 - at) == 0 &&
+                  litryn_utf8_malformed_at(cases[i].bytes + at, 4 - at) == cases[i].runs[r][1]);
+        }
+        litryn_text_itemization_destroy(report.result);
         CHECK(state.live_count == 0 && !state.metadata_error);
         litryn_source_destroy(invalid);
     }

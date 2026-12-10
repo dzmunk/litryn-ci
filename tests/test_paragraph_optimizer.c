@@ -7202,17 +7202,23 @@ int main(int argc, char **argv)
                        tracking_work(256, true, false)
                    ? 0
                    : 1;
+    if (argc == 2 && !strcmp(argv[1], "--tracking-allocations"))
+        return tracking_reference_allocations() ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--tracking-long"))
-        return tracking_work(1024, false, true) && tracking_work(64, true, true) &&
+        return tracking_work(256, false, true) && tracking_work(64, true, true) &&
                        tracking_work(256, true, true)
                    ? 0
                    : 1;
+    if (argc == 2 && !strcmp(argv[1], "--tracking-long-reference"))
+        return tracking_work(1024, false, true) ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--expansion"))
         return expansion_aware_suite() ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--expansion-long"))
-        return expansion_work(1024, false) ? 0 : 1;
+        return expansion_work(1024, false, false) && expansion_work(256, false, true) ? 0 : 1;
+    if (argc == 2 && !strcmp(argv[1], "--expansion-long-reference"))
+        return expansion_work(1024, false, true) ? 0 : 1;
     if (argc == 2 && !strcmp(argv[1], "--expansion-long-liang"))
-        return expansion_work(64, true) && expansion_work(256, true) ? 0 : 1;
+        return expansion_work(64, true, true) && expansion_work(256, true, true) ? 0 : 1;
 #ifdef LITRYN_TEST_EXPANSION
     if (argc == 2 && !strcmp(argv[1], "--expansion-immutability"))
         return expansion_immutability() ? 0 : 1;

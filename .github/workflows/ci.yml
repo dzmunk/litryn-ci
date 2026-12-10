@@ -30,6 +30,12 @@ defaults:
   run:
     shell: bash
 
+# An agent's push and an auto dispatch leave out the release_only CTests, which the full matrix
+# runs (docs/VALIDATION.md "CI mirror"): every ctest here, tools/validate.py and
+# tools/ci_lanes.py exclude this label when it is set.
+env:
+  LITRYN_CI_EXCLUDE: ${{ (github.event_name == 'push' && startsWith(github.ref, 'refs/heads/agent/') || inputs.scope == 'auto') && 'release_only' || '' }}
+
 jobs:
   plan:
     if: github.repository == 'dzmunk/litryn-ci'
@@ -904,7 +910,7 @@ jobs:
             cmake -S . -B "$B/editor" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=editor -DLITRYN_LUA_PROVIDER=lua51 \
               -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE > "$LOGS/configure.log" 2>&1 || { tail -40 "$LOGS/configure.log"; exit 1; }
             cmake --build "$B/editor" -j4 > "$LOGS/build.log" 2>&1 || { grep -E 'error|FAILED' "$LOGS/build.log" | head -40; exit 1; }
-            ctest --test-dir "$B/editor" -j4 -LE browser --timeout 1500 --output-on-failure > "$LOGS/ctest.log" 2>&1 ||
+            ctest --test-dir "$B/editor" -j4 -LE "browser${LITRYN_CI_EXCLUDE:+|$LITRYN_CI_EXCLUDE}" --timeout 1500 --output-on-failure > "$LOGS/ctest.log" 2>&1 ||
               { grep -E '\*\*\*|tests passed' "$LOGS/ctest.log"; exit 1; }
             grep -E 'tests passed' "$LOGS/ctest.log"
             # The programs alone with Clang and ThinLTO: every bundled example they typeset is the
@@ -980,7 +986,7 @@ jobs:
               grep -E 'error|Error|\*\*\*|tests passed|refuse' "$LOGS/$name.log" | head -25; fi; }
           phase native-configure cmake -S . -B "$B/native" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=native
           phase native-build cmake --build "$B/native" -j4 -- -k 0
-          phase native-ctest ctest --test-dir "$B/native" -j4 --timeout 900 --output-on-failure
+          phase native-ctest ctest --test-dir "$B/native" -j4 ${LITRYN_CI_EXCLUDE:+-LE "$LITRYN_CI_EXCLUDE"} --timeout 900 --output-on-failure
           # LuaJIT is admitted on Linux x86-64 only (cmake/LuaJIT.cmake): here its configure must
           # refuse, with that message.
           refused() { if "$@" > "$LOGS/refusal.out" 2>&1; then cat "$LOGS/refusal.out"; return 1; fi
@@ -991,7 +997,7 @@ jobs:
           phase editor-lua51-configure cmake -S . -B "$B/editor" -DCMAKE_BUILD_TYPE=Release \
             -DLITRYN_PROFILE=editor -DLITRYN_LUA_PROVIDER=lua51 -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE
           phase editor-lua51-build cmake --build "$B/editor" -j4 -- -k 0
-          phase editor-lua51-ctest ctest --test-dir "$B/editor" -j4 -LE browser --timeout 1500 --output-on-failure
+          phase editor-lua51-ctest ctest --test-dir "$B/editor" -j4 -LE "browser${LITRYN_CI_EXCLUDE:+|$LITRYN_CI_EXCLUDE}" --timeout 1500 --output-on-failure
           # The programs alone with Apple Clang take ThinLTO and typeset every example as the tests'
           # tree does.
           phase programs-configure cmake -S . -B "$B/programs" -DCMAKE_BUILD_TYPE=Release \
@@ -1079,8 +1085,7 @@ jobs:
           export CC=clang CXX=clang++
           phase native-configure cmake -S . -B "$B/native" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=native
           phase native-build cmake --build "$B/native" -j4 -- -k 0
-          # paragraph_tracking_work takes about 1100 s here under -j4, in both trees.
-          phase native-ctest ctest --test-dir "$B/native" -j4 --timeout 1800 --output-on-failure
+          phase native-ctest ctest --test-dir "$B/native" -j4 ${LITRYN_CI_EXCLUDE:+-LE "$LITRYN_CI_EXCLUDE"} --timeout 900 --output-on-failure
           # LuaJIT is admitted on Linux x86-64 only (cmake/LuaJIT.cmake): here its configure must
           # refuse, with that message.
           refused() { if "$@" > "$LOGS/refusal.out" 2>&1; then cat "$LOGS/refusal.out"; return 1; fi
@@ -1091,7 +1096,7 @@ jobs:
           phase editor-lua51-configure cmake -S . -B "$B/editor" -DCMAKE_BUILD_TYPE=Release \
             -DLITRYN_PROFILE=editor -DLITRYN_LUA_PROVIDER=lua51 -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE
           phase editor-lua51-build cmake --build "$B/editor" -j4 -- -k 0
-          phase editor-lua51-ctest ctest --test-dir "$B/editor" -j4 -LE browser --timeout 1800 --output-on-failure
+          phase editor-lua51-ctest ctest --test-dir "$B/editor" -j4 -LE "browser${LITRYN_CI_EXCLUDE:+|$LITRYN_CI_EXCLUDE}" --timeout 1500 --output-on-failure
           # The programs alone with ThinLTO typeset every example as the tests' tree does.
           phase programs-configure cmake -S . -B "$B/programs" -DCMAKE_BUILD_TYPE=Release \
             -DLITRYN_PROFILE=editor -DLITRYN_LUA_PROVIDER=lua51 -DLITRYN_BUILD_TESTS=OFF \

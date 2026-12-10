@@ -1266,7 +1266,8 @@ static bool subject_written_by_name(void)
          "\\page(width: 1in, id: p){\\frame(x: 0in, id: f){x}}"},
         {"\\story(s, through: [f]){x}", "\\story(through: [f], id: s){x}"},
         {"\\paginate{\\heading(h, level: 2){H}\n\nSee \\ref(h, show: page) \\link(h){x}.}",
-         "\\paginate{\\heading(level: 2, id: h){H}\n\nSee \\ref(show: page, to: h) \\link(to: "
+         "\\paginate{\\heading(level: 2, id: h){H}\n\nSee \\ref(show: page, target: h) "
+         "\\link(target: "
          "h){x}.}"},
         {"\\paginate{\\contents(\\heading, depth: 2)}",
          "\\paginate{\\contents(depth: 2, of: \\heading)}"},
