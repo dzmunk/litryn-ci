@@ -17,7 +17,6 @@ import {
     installationEnded,
     frameTiming,
     markEditable,
-    placeNewDocumentCaret,
     type Publication,
 } from './publication_state';
 
@@ -206,7 +205,7 @@ function commit(
             focused && !(deps.continuation.active && deps.continuation.pending),
             true,
         );
-        placeNewDocumentCaret(p, win);
+        p.deps.loadCaret.place(win);
     } finally {
         state.adoptingFrame = false;
     }

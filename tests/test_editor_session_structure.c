@@ -15,12 +15,12 @@ static bool enter_at_paragraph_edge_caret(void)
         const char *source, *at, *expected;
         bool end;
     } rows[] = {
-        {EC_HEAD "Hello}\n", "Hello", EC_HEAD "\\blankline{}\n\nXHello}\n", false},
-        {EC_HEAD "A\n\nHello}\n", "Hello", EC_HEAD "A\n\n\\blankline{}\n\nXHello}\n", false},
+        {EC_HEAD "Hello}\n", "Hello", EC_HEAD "\\blankline\n\nXHello}\n", false},
+        {EC_HEAD "A\n\nHello}\n", "Hello", EC_HEAD "A\n\n\\blankline\n\nXHello}\n", false},
         {EC_HEAD "A\n\n\\block(b){Hello}}\n", "Hello",
-         EC_HEAD "A\n\n\\block(b){\\blankline{}\n\nXHello}}\n", false},
+         EC_HEAD "A\n\n\\block(b){\\blankline\n\nXHello}}\n", false},
         {EC_HEAD "\\page-number lead}\n", "\\page-number",
-         EC_HEAD "\\blankline{}\n\nX\\page-number lead}\n", false},
+         EC_HEAD "\\blankline\n\nX\\page-number lead}\n", false},
         {EC_HEAD "Hello}\n", "}\n", EC_HEAD "Hello\n\nX}\n", true},
     };
 
@@ -1187,7 +1187,7 @@ static bool typing_beside_edge_objects(void)
          NULL},
         /* Enter there outside a cell writes a paragraph after the object's. */
         {TO_LAST, TO_END, 0, false, true, NULL,
-         TO_HEAD "Lead tail " TO_PICTURE "\n\n\\blankline{}}\n", NULL},
+         TO_HEAD "Lead tail " TO_PICTURE "\n\n\\blankline}\n", NULL},
     };
 
     litryn_vector stix;
@@ -2620,7 +2620,7 @@ static bool enter_beside_heading_lines(void)
         {EH "\\heading{Title}\nOne two.\n}\n", 2,
          EH "\\heading{Ti}\n\n\\heading{tle}\nOne two.\n}\n"},
         {EH "\\heading{Title}\nOne two.\n}\n", 5,
-         EH "\\heading{Title}\n\\blankline{}\n\nOne two.\n}\n"},
+         EH "\\heading{Title}\n\\blankline\n\nOne two.\n}\n"},
         {EH "\\heading{Title}\nOne two.\n}\n", 0,
          EH "\\blankline{}\n\n\\heading{Title}\nOne two.\n}\n"},
         /* "One two." 0-7, "Title" 8-12. */
@@ -2637,7 +2637,7 @@ static bool enter_beside_heading_lines(void)
         {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 5,
          EH "Zero.\n\n\\blankline{}\n\n\\heading{Title}\nOne.\n}\n"},
         {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 10,
-         EH "Zero.\n\\heading{Title}\n\\blankline{}\n\nOne.\n}\n"},
+         EH "Zero.\n\\heading{Title}\n\\blankline\n\nOne.\n}\n"},
         {EH "\\heading(level: 2){Head}\nText here.\n\n\\heading(level: 3){Next}\nMore.\n}\n",
          SIZE_MAX, NULL},
         {EH "\\heading(level: 4){Head}\nText.\n\\heading(level: 5){Next}\nMore.\n"

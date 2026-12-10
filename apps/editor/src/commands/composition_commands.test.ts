@@ -55,7 +55,6 @@ function setup(options: { onPage?: boolean; reading?: CompositionState | null } 
         session: session as never,
         page: { target: () => null, idle: () => true, typedAt: () => 0 },
         model: writers.model,
-        chosen: { key: () => null, follow: () => {} },
     });
     const shown: unknown[] = [];
     const context = servicesOver({ flags, session, queries, shown, onPage: !!options.onPage });

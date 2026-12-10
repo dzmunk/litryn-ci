@@ -188,7 +188,13 @@ edit leaves at a line's start is written `\--`. Other punctuation, at a line's s
 commands may begin intraword (`pre\format(font-weight: 700){fix}es`). An edit that would change
 whether text opens a line comment refuses. Spellings are never normalized on load, save or
 unrelated edits. Malformed UTF-8, CR, NUL and controls refuse; a tab is one intended space; LF
-becomes `\newline{}`; spaces follow the [literal encoder](#literal-spaces). Typing over a selection
+becomes `\newline`; spaces follow the [literal encoder](#literal-spaces). An atom the planners write
+(`\newline`, `\blankline`) is bare, its name ended by `{}` only where what follows would continue
+it (a letter or digit, or a hyphen or dot before one) or attach to it (`(`, `{`, `[`): one rule,
+`litryn_edit_name_needs_end`, with the terminator one constant (`LITRYN_EDIT_NAME_END`); the
+Source commands' `atomSource` (`\tab`, an empty paragraph's `\blankline`) keeps the same. The
+range planner still writes `\newline{}`, `\blankline{}` and every planner `\space{}` with the
+terminator always. Typing over a selection
 what it already shows (a space over `\space{}` or a run of spaces) keeps bytes, revision and
 publication. Only necessary bytes change; newly exposed punctuation may need a shield or wider
 footprint, and line endings, BOM and stored bytes are never repaired.
@@ -264,15 +270,15 @@ place has no stop, stands at the first stop after it.
 | --- | --- | --- |
 | MIDDLE `Hel\|lo` | `Hel⏎⏎lo` | right Text start, BEFORE_NEXT |
 | beside spaces `Hello\| world` | `Hello⏎⏎ world`: a space/tab run stays where it is written, ending the paragraph before or starting the one after, where it shows nothing | right Text start |
-| END `Hello\|` | `Hello⏎⏎\blankline{}`; before another paragraph, after the line endings written between them (`for\|⏎⏎⏎each` → `for⏎⏎⏎\blankline{}⏎⏎each`) | the new marker |
-| START `\|Hello` | `\blankline{}⏎⏎Hello` | the text's start |
-| END `Hello\|⏎\quote{…}`, a block in the same source paragraph | `Hello⏎⏎\blankline{}⏎\quote{…}`: the line ending written before the block stays the marker's | the new marker |
-| START `\quote{…}⏎\|Hello` | `\quote{…}⏎\blankline{}⏎⏎Hello` | the text's start |
+| END `Hello\|` | `Hello⏎⏎\blankline`; before another paragraph, after the line endings written between them (`for\|⏎⏎⏎each` → `for⏎⏎⏎\blankline⏎⏎each`) | the new marker |
+| START `\|Hello` | `\blankline⏎⏎Hello` | the text's start |
+| END `Hello\|⏎\quote{…}`, a block in the same source paragraph | `Hello⏎⏎\blankline⏎\quote{…}`: the line ending written before the block stays the marker's | the new marker |
+| START `\quote{…}⏎\|Hello` | `\quote{…}⏎\blankline⏎⏎Hello` | the text's start |
 | END of a heading or a caption | an empty plain paragraph after it, in the body style ([below](#enter-in-a-heading-or-a-list-item)) | the new marker |
 | END of a list item | a new empty item; on an empty item the list ends there | the new item |
 | END in a `\block` (a named block style) or a `\quote` | an empty paragraph in the block, its style continued | the new marker |
 | a marker | one following marker | the new marker |
-| an empty supplied Content's GAP | `\blankline{}` | the new marker |
+| an empty supplied Content's GAP | `\blankline` | the new marker |
 
 In a `\block`'s or `\quote`'s body Enter splits the paragraph within it, and both halves keep its
 style, as Word continues a paragraph's style. A body's paragraphs, parted by blank lines, share one
@@ -288,8 +294,10 @@ it).
 START and END write inside the innermost `\block` holding that edge, outside suppressed edge
 whitespace and comment lines. Explicit `\space` and hard breaks at the caret are
 UNSUPPORTED_BOUNDARY_TRIVIA; declarations, malformed shells and
-unsupported neighbours are barriers. Shift+Enter and modified Enter refuse; there is no newline
-fallback.
+unsupported neighbours are barriers. Enter with Ctrl, Alt or Cmd is no paragraph intention.
+Shift+Enter is none either: it is a typed line break, which the literal planner writes
+`\newline` at the caret or over the selection, `\newline{}` only where what follows would continue
+or attach to the name (LANGUAGE "Tokens").
 
 A fixed scope's or span's body is inline text (LANGUAGE §12), so Enter inside one closes every
 scope and span up to the paragraph or a `\block`'s body and reopens them outer first, a span with
@@ -382,7 +390,7 @@ caption's Text stands beside its picture: Format retries once with a deletion's 
 container (row, cell, item, caption) is a boundary. This serves wrappers and named formats only
 (`litryn_authored_content_scope.containers`), each after the plain attempt refused; paragraph styles
 and composition in a container refuse. A `\quote` is a block. A row or item on its own lines is
-transparent to the edge scan, so a line break typed there is `\newline{}`.
+transparent to the edge scan, so a line break typed there is `\newline`.
 
 In a cell, Enter with both ends in it is a typed line break; one into another cell refuses.
 Emptying a written `\cell(…){…}` leaves `{}`, a bare cell `\cell{}` taking the caret; a deletion
@@ -391,7 +399,7 @@ refuses (`litryn_authored_container_delete_plan`).
 A cell turned by `rotation` (LANGUAGE §8) edits as upright; its source-break cell has no stops; the
 empty line a final break opens is bent as the nearest earlier line (`turned_cell_breaks`). An empty
 line's hard-line stop starts a deletion as a cluster's does (`litryn_native_edit_adjacent`), so
-Backspace or Delete there takes that `\newline{}`; on an empty first or last line they go collapsed
+Backspace or Delete there takes that `\newline`; on an empty first or last line they go collapsed
 (`cell_empty_line_backspace`). The session tests `quote_editing`, `container_text_editing`,
 `table_cell_deletion`, `turned_cell_deletion`, `cell_enter_and_empty` and `cell_edges_and_formats`
 hold each placement to the bytes of the construct written inside a Paragraph.
@@ -587,8 +595,13 @@ intervals never enter margins.
 `litryn_native_edit_move` queries only the detached owner. Left/Right move in physical x order on a
 line, then to the adjacent line holding the target, across pages; the two affinities of one
 boundary (`same_boundary`) are one position, the `after` member when co-located, and each step
-strictly changes rank. At a target's end a Text caret continues into the adjacent Text of its
-navigation group (a read-only publication-local partition), skipping the shared boundary;
+strictly changes rank. Where they stand on two lines (a soft wrap, or a word hyphenated there) the
+position is the next line's start, where typing appears, as Word's caret is: Right onto it stands
+there (downstream), Left onto it from that line stays there and the next Left leaves it, Home on
+that line gives it; only End (`litryn_native_edit_line_edge`) or a click there gives the line
+end's own place (upstream), the caret staying on the line clicked. At a target's end a Text caret
+continues into the adjacent Text of its navigation group (a read-only publication-local
+partition), skipping the shared boundary;
 fallback inspects only the immediate neighbour, through a blank, or line ±1. Up/Down pick the
 nearest x on the adjacent line of the group. A line with no cell (a list marker's) is crossed
 (`lines_adjacent` in `src/native_edit.c`). Adjacency is reading order through columns, lanes and
@@ -710,9 +723,10 @@ break contribute nothing (`a\space\newline\space{}b` shows `a ⏎ b`). In `a\new
 in `a   \newline{}   b` the sides are 1 and 17; between breaks it belongs to the earlier; true edge
 formatting stays outside (`   \newline{}   ` exposes 3 and 13); coverage never crosses owners.
 
-A typed line break (an LF payload, as paste sends it) is `\newline{}`: `ab` at 1 gives
-`a\newline{}b`, 11/AFTER_PREVIOUS. At either boundary of one visible same-Text separator it survives
-on its side: in `a b`, [1,2) becomes `\newline{}\space{}` (11) or `\space{}\newline{}` (19). Hidden
+A typed line break (an LF payload, as paste sends it) is `\newline`: `ab` at 1 gives
+`a\newline{}b`, 11/AFTER_PREVIOUS, and at 2 `ab\newline`. At either boundary of one visible
+same-Text separator it survives on its side: in `a b`, [1,2) becomes `\newline\space{}` (9) or
+`\space{}\newline{}` (19). Hidden
 indentation is not materialized, nor the line break after a heading, `\block`, `\contents` or
 `\endnotes`, nor a separator merged into a tab or `\space(kind)` (`a\space(thin) \newline{}b`,
 `a\newline{} \tab b`). Partial edits beside retained same-Text horizontal break formatting are

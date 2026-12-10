@@ -138,16 +138,13 @@ const appOptions = {
 // first load. Every lazy part therefore also imports what main.ts imports (loaded first in any
 // case), which keeps the first view in one chunk; a first pass finds the parts and those imports.
 const firstPass = (await build({ ...appOptions, write: false, sourcemap: false })).metafile;
-// esbuild's metafile names a file relative to the working directory with forward slashes on every
-// system; this build names it as an absolute path in the system's own form.
 const input = (name) => path.resolve(process.cwd(), name);
-const metafileKey = (file) => path.relative(process.cwd(), file).split(path.sep).join('/');
 const lazyParts = new Set(
     Object.values(firstPass.outputs)
         .map((output) => output.entryPoint && input(output.entryPoint))
         .filter((entry) => entry && entry !== mainModule),
 );
-const firstView = firstPass.inputs[metafileKey(mainModule)].imports
+const firstView = firstPass.inputs[path.relative(process.cwd(), mainModule)].imports
     .filter((imported) => imported.kind === 'import-statement')
     .map((imported) => input(imported.path));
 const app = await build({

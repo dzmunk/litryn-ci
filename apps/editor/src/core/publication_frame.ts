@@ -10,7 +10,6 @@ import {
     frameTiming,
     installationEnded,
     markEditable,
-    placeNewDocumentCaret,
     type Publication,
 } from './publication_state';
 
@@ -140,7 +139,7 @@ function replaceFrame(
         // The replaced frame took its input field with it: the new page's takes the keyboard in
         // this same task, typing meanwhile going on to the continuation through it.
         win.litrynPreview?.adopted(win.litrynPreview.publication, focused, true);
-        placeNewDocumentCaret(p, win);
+        p.deps.loadCaret.place(win);
     } finally {
         state.adoptingFrame = false;
     }
