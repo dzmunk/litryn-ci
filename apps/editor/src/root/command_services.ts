@@ -19,6 +19,7 @@ export function commandServices(
     owners: Owners,
     root: {
         readonly hosts: Hosts;
+        caretOnNewDocument(): void;
         showFormats(formats: Formats): void;
         selectInText(subject: InTextSubject | null): void;
     },
@@ -48,6 +49,7 @@ export function commandServices(
         usePane: (pane) => (ui().activePane = pane),
         showSource: (focus) => ui().showSource(true, focus),
         hideSource: () => ui().showSource(false),
+        caretOnNewDocument: () => root.caretOnNewDocument(),
         sourceOpen: () => ui().sourceOpen(),
         revealSubject: () => owners.publishing.revealSubject(),
         focusEditor: () => ui().focusEditor(),

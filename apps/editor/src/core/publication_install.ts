@@ -17,6 +17,7 @@ import {
     installationEnded,
     frameTiming,
     markEditable,
+    placeNewDocumentCaret,
     type Publication,
 } from './publication_state';
 import { revealShell } from './shell_reveal';
@@ -206,7 +207,7 @@ function commit(
             focused && !(deps.continuation.active && deps.continuation.pending),
             true,
         );
-        p.deps.loadCaret.place(win);
+        placeNewDocumentCaret(p, win);
     } finally {
         state.adoptingFrame = false;
     }

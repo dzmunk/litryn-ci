@@ -70,6 +70,8 @@ let sourcePane: ReturnType<typeof createSourcePane> | null = null;
 const parts = {} as Parts;
 const owners = {} as Owners;
 const stageTiming: StageTiming = {};
+// A document New made takes its caret on its first adoption.
+let newDocumentCaret = false;
 
 // The elements the services and owners render into, looked up here only (when first asked for).
 const element = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -175,6 +177,7 @@ function wirePageButtons(commands: Registry, events: Events) {
 function createCommands(): Registry {
     const services = commandServices(parts, owners, {
         hosts,
+        caretOnNewDocument: () => (newDocumentCaret = true),
         showFormats: selection.formats,
         selectInText: (subject) => selection.inText(subject, true),
     });
@@ -241,6 +244,12 @@ function createRoot(): RootPorts {
         },
         showPage: selection.page,
         showView: (view) => writers.workspace.set(view),
+        get newDocumentCaret() {
+            return newDocumentCaret;
+        },
+        set newDocumentCaret(wanted) {
+            newDocumentCaret = wanted;
+        },
     };
 }
 
@@ -299,6 +308,7 @@ function composeServices(root: RootPorts) {
             stageTiming,
             model: writers.model,
             sourceViews: sourceViews(),
+            caret: { wanted: () => newDocumentCaret, placed: () => (newDocumentCaret = false) },
             ui: () => owners.ui,
             commands: () => root.commands,
             declarations: () => store.get().workspace.declarations,

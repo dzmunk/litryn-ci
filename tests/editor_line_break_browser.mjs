@@ -179,10 +179,6 @@ try {
         await b.evaluate('window.confirm=()=>true');
         await b.files(hook('file.open-input'), [file]);
         await until(original);
-        await ready();
-        // The document opens with its caret at its text's start, where the first stage places
-        // it: the caret moves to the line's end first, so that placing it is seen.
-        await key('End');
         await openSourcePane(b);
         await ready();
 
