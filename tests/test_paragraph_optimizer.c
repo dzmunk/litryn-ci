@@ -41,6 +41,7 @@ static litryn_result geometry_strut(void *user, const litryn_line_geometry_strut
 #include "litryn/syntax.h"
 #include "paragraph_optimizer.h"
 #include "paragraph_score.h"
+#include "shaping_records.h"
 #include "test.h"
 #include "text_itemize.h"
 #include "utf8.h"
@@ -1829,22 +1830,29 @@ static uint64_t lower_snapshot(const setup *s, const litryn_hyphenation_result *
     litryn_hyphenation_view hv;
     if (litryn_hyphenation_get(h, &hv) != LITRYN_OK)
         return 0;
-    const void *arrays[] = {s->text.utf8, s->tv.pieces->scalars,  s->tv.pieces->graphemes,
-                            s->tv.runs,   s->tv.pieces->clusters, s->bv.opportunities,
-                            hv.spans,     hv.candidates};
-    const size_t sizes[] = {s->text.utf8_length,
-                            s->tv.scalar_count * sizeof(*s->tv.pieces->scalars),
-                            s->tv.grapheme_count * sizeof(*s->tv.pieces->graphemes),
-                            s->tv.run_count * sizeof(*s->tv.runs),
-                            s->tv.cluster_count * sizeof(*s->tv.pieces->clusters),
+    const void *arrays[] = {s->text.utf8, s->tv.runs, s->bv.opportunities, hv.spans, hv.candidates};
+    const size_t sizes[] = {s->text.utf8_length, s->tv.run_count * sizeof(*s->tv.runs),
                             s->bv.opportunity_count * sizeof(*s->bv.opportunities),
                             hv.span_count * sizeof(*hv.spans),
                             hv.candidate_count * sizeof(*hv.candidates)};
-    for (size_t i = 0; i < 8; ++i)
+    for (size_t i = 0; i < 5; ++i)
     {
         const unsigned char *bytes = arrays[i];
         for (size_t j = 0; j < sizes[i]; ++j)
             value = hash_value(value, bytes[j]);
+    }
+    /* Each paragraph's scalars, graphemes and clusters, in its piece. */
+    static const unsigned kinds[] = {LITRYN_TYPESETTING_SCALARS, LITRYN_TYPESETTING_GRAPHEMES,
+                                     LITRYN_TYPESETTING_CLUSTERS};
+    for (size_t i = 0; i < s->tv.piece_count; ++i)
+    {
+        for (size_t k = 0; k < 3; ++k)
+        {
+            size_t length;
+            const unsigned char *bytes = shaping_piece_records(&s->tv, i, kinds[k], &length);
+            for (size_t j = 0; j < length; ++j)
+                value = hash_value(value, bytes[j]);
+        }
     }
     return value;
 }
