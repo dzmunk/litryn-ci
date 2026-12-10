@@ -459,7 +459,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     firefox: true,
                     activate: async () => {
                         await call('browsingContext.activate', { context });
-                        browser.focus(await evaluate('document.title'));
+                        await browser.focus(await evaluate('document.title'));
                     },
                     navigate: async (url) => {
                         await browser.navigate(url);
@@ -468,7 +468,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                         // title. Retry only window discovery; never change the keyboard engine.
                         for (let attempt = 0; ; attempt++) {
                             try {
-                                browser.focus(await evaluate('document.title'));
+                                await browser.focus(await evaluate('document.title'));
                                 break;
                             } catch (error) {
                                 if (
