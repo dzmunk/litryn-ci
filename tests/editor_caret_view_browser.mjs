@@ -1,0 +1,252 @@
+// The view follows the caret the person moves, as Word's does (EDITOR_APP "The caret"): arrows
+// past the bottom and the top of the view, Ctrl+End and Ctrl+Home, PageDown and PageUp, and
+// typing and Enter at the view's bottom edge, with caret keys pressed while those edits land, each
+// leave the caret inside the view, across pages; a wheel scroll and no key leaves the view where
+// the wheel put it, and the next caret key brings the caret back into view. Undo and Redo of an
+// edit pages away from the view put the caret where the change was and bring it into view.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { launchEditor } from '../tools/editor.mjs';
+import { launchBrowserEditor } from '../tools/editor_browser.mjs';
+import { pause, withEditorBrowser } from './editor_browser_driver.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+
+const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
+const app =
+    route === 'wasm'
+        ? await launchBrowserEditor(process.env.LITRYN_BROWSER_ASSETS)
+        : await launchEditor({
+              worker,
+              editorAssets: process.env.LITRYN_EDITOR_ASSETS,
+              inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
+              family: 'Tinos',
+              fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((n) =>
+                  path.resolve(`dependencies/fonts/tinos/Tinos-${n}.ttf`),
+              ),
+          });
+// Ninety one-line paragraphs over several pages.
+const paragraphs = Array.from({ length: 90 }, (_, i) => `Paragraph ${i + 1} holds a line.`);
+const source = String.raw`\document(width: 6in, height: 4in, margin: 0.5in, font-size: 14pt, hyphenate: false)
+\paginate(story){${paragraphs.join('\n\n')}}
+`;
+let stage = 'start';
+try {
+    await withEditorBrowser(browser, async (b) => {
+        const frame = `document.querySelector(${jsHook('preview.frame')})`;
+        const state = () =>
+            b.evaluate(
+                `(async()=>{const r=await fetch('state');if(!r.ok)throw Error(await r.text());return r.json()})()`,
+            );
+        const bytes = async () => Buffer.from((await state()).source, 'base64').toString();
+        const ready = () =>
+            b.wait(async () => {
+                try {
+                    return await b.evaluate(
+                        `(async()=>{const s=await(await fetch('state')).json(),p=${frame}?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
+                    );
+                } catch {
+                    return false;
+                }
+            });
+        // The page window's scroll and height, and the caret line's top and bottom in it.
+        const view = () =>
+            b.evaluate(
+                `(()=>{const f=${frame},w=f.contentWindow,s=w.litrynPreview.selectionState().nativeSelection,c=f.contentDocument.querySelector('[data-native-edit=caret]')?.getBoundingClientRect();return{scroll:w.scrollY,height:w.document.documentElement.clientHeight,end:w.document.documentElement.scrollHeight-w.document.documentElement.clientHeight,focus:s?.focus??null,collapsed:s?.collapsed??null,top:c?c.top:null,bottom:c?c.bottom:null}})()`,
+            );
+        const inside = (v) => v.top !== null && v.top >= -0.5 && v.bottom <= v.height + 0.5;
+        // After a key: the caret moved from `before` and stands inside the view.
+        const followed = async (before, what) => {
+            let v = null;
+            try {
+                await b.wait(async () => {
+                    v = await view();
+                    return v.focus !== null && v.focus !== before.focus && inside(v);
+                });
+            } catch {
+                assert.fail(
+                    `${stage}: ${what}: the caret moved inside the view: ${JSON.stringify(v)}`,
+                );
+            }
+            return v;
+        };
+        const key = async (name, modifiers = [], what = name) => {
+            const before = await view();
+            await b.key(name, modifiers);
+            return followed(before, what);
+        };
+        // The page's inked glyphs inside the view, top to bottom, at their screen points.
+        const visible = () =>
+            b.evaluate(
+                `(()=>{const f=${frame},w=f.contentWindow,r=f.getBoundingClientRect(),h=w.document.documentElement.clientHeight,svgs=w.document.querySelectorAll('svg.page');return w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).filter(g=>g.ink).map(g=>{const q=new w.DOMPoint((g.ink[0]+g.ink[2])/2,(g.ink[1]+g.ink[3])/2).matrixTransform(svgs[g.page].getScreenCTM());return{x:r.x+q.x,y:r.y+q.y,inner:q.y}}).filter(p=>p.inner>20&&p.inner<h-20).sort((a,b)=>a.inner-b.inner||a.x-b.x)})()`,
+            );
+
+        await b.viewport(1440, 1000);
+        await b.navigate(app.url);
+        await b.wait(async () => {
+            try {
+                return await b.evaluate(`!!${frame}?.contentWindow?.litrynPreview`);
+            } catch {
+                return false;
+            }
+        });
+        await ready();
+        const file = path.join(b.downloadDir, 'caret-view.litryn');
+        await fs.writeFile(file, source);
+        await b.evaluate('window.confirm=()=>true');
+        await b.files(hook('file.open-input'), [file]);
+        await b.wait(async () => (await bytes()) === source);
+        await ready();
+        const ctrl = process.platform === 'darwin' ? 'Meta' : 'Control';
+        const top = (await view()).height;
+        assert((await view()).end > 2 * top, 'the pages are taller than two views');
+
+        stage = 'a click at the first line';
+        const [first] = await visible();
+        await b.click(first.x, first.y);
+        await b.wait(async () => (await view()).collapsed === true);
+        const start = await view();
+
+        stage = 'ArrowDown past the bottom of the view';
+        let v = start;
+        for (let i = 0; i < 45; ++i) v = await key('ArrowDown', [], `ArrowDown ${i + 1}`);
+        assert(v.scroll > start.scroll + v.height / 2, `${stage}: the view scrolled down`);
+
+        stage = 'ArrowUp past the top of the view';
+        const low = v;
+        for (let i = 0; i < 30; ++i) v = await key('ArrowUp', [], `ArrowUp ${i + 1}`);
+        assert(v.scroll < low.scroll, `${stage}: the view scrolled up`);
+
+        stage = 'Ctrl+End then Ctrl+Home';
+        v = await key('End', [ctrl], 'Ctrl+End');
+        assert(
+            v.scroll >= v.end - v.height,
+            `${stage}: Ctrl+End shows the story's end: ${JSON.stringify(v)}`,
+        );
+        v = await key('Home', [ctrl], 'Ctrl+Home');
+        assert(
+            Math.abs(v.top + v.scroll - start.top - start.scroll) < 1,
+            `${stage}: Ctrl+Home goes to the story's first line`,
+        );
+        // The least scroll that shows the first line with its margin: within a view of the start.
+        assert(v.scroll < start.scroll + v.height / 2, `${stage}: the view is back at the start`);
+
+        stage = 'PageDown and PageUp';
+        const before = await view();
+        v = await key('PageDown', [], 'PageDown');
+        const moved = v.top + v.scroll - (before.top + before.scroll);
+        assert(
+            moved > before.height / 2 && moved <= before.height + 1,
+            `${stage}: PageDown moves the caret about a view: ${moved} of ${before.height}`,
+        );
+        assert(v.scroll > before.scroll + before.height / 2, `${stage}: the view goes with it`);
+        v = await key('PageDown', ['Shift'], 'Shift+PageDown');
+        assert.equal(v.collapsed, false, `${stage}: Shift+PageDown extends the selection`);
+        v = await key('PageUp', [], 'PageUp');
+        assert.equal(v.collapsed, true);
+
+        stage = 'a wheel scroll and no key';
+        const wheelAt = await b.evaluate(
+            `(()=>{const r=${frame}.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`,
+        );
+        const still = await view();
+        await b.wheel(wheelAt.x, wheelAt.y, 1500);
+        await b.wait(async () => (await view()).scroll > still.scroll + 500);
+        // The scroll settles; then nothing moves it.
+        let settled = (await view()).scroll;
+        for (let i = 0; i < 20; ++i) {
+            await pause(100);
+            const now = (await view()).scroll;
+            if (now === settled) break;
+            settled = now;
+        }
+        await pause(1500);
+        v = await view();
+        assert.equal(v.scroll, settled, `${stage}: the view stays where the wheel put it`);
+        assert(!inside(v), `${stage}: the caret is out of the view`);
+        v = await key('ArrowRight', [], 'ArrowRight after the wheel');
+
+        stage = 'typing and Enter at the bottom of the view';
+        const lines = await visible();
+        const bottom = lines.at(-1);
+        await b.click(bottom.x, bottom.y);
+        await b.wait(async () => (await view()).collapsed === true);
+        await b.key('End');
+        for (let i = 0; i < 4; ++i) {
+            const typed = await bytes();
+            await b.key('Enter');
+            await b.type('New');
+            // Caret keys pressed while the edit lands are carried, and the view follows them.
+            await b.key('ArrowDown');
+            await b.key('ArrowUp');
+            await b.wait(async () => (await bytes()) !== typed);
+            await ready();
+            try {
+                await b.wait(async () => inside((v = await view())));
+            } catch {
+                assert.fail(
+                    `${stage}: Enter ${i + 1}: the caret is inside the view: ${JSON.stringify(v)}`,
+                );
+            }
+        }
+        assert((await bytes()).includes('New'), `${stage}: the typing landed`);
+
+        // Undo and Redo pages away from the view: the caret stands where the change was
+        // (EDITING "Undo and Redo") and the view goes there.
+        stage = 'Undo and Redo of an edit pages away';
+        const origin = await key('Home', [ctrl], 'Ctrl+Home');
+        const word = await key('ArrowRight', [ctrl, 'Shift'], 'Ctrl+Shift+Right');
+        assert.equal(word.collapsed, false, `${stage}: a word is selected`);
+        const unchanged = await bytes();
+        await b.type('Z');
+        await b.wait(async () => (await bytes()) !== unchanged);
+        await ready();
+        const changed = await bytes();
+        const awayFrom = async () => {
+            for (let i = 0; i < 40; ++i) {
+                const now = await view();
+                if (now.scroll >= now.end - 1) return now;
+                await b.wheel(wheelAt.x, wheelAt.y, 2000);
+                await b.wait(async () => (await view()).scroll > now.scroll).catch(() => {});
+            }
+            return view();
+        };
+        // Where the change was, inside the view.
+        const there = async (what, collapsed) => {
+            let at = null;
+            try {
+                await b.wait(async () => {
+                    at = await view();
+                    return (
+                        at.collapsed === collapsed &&
+                        inside(at) &&
+                        Math.abs(at.top + at.scroll - (origin.top + origin.scroll)) < 1
+                    );
+                });
+            } catch {
+                assert.fail(`${stage}: ${what}: ${JSON.stringify({ origin, at })}`);
+            }
+        };
+        let far = await awayFrom();
+        assert(!inside(far), `${stage}: the change is out of the view`);
+        await b.key('z', [ctrl]);
+        await b.wait(async () => (await bytes()) === unchanged);
+        await ready();
+        await there('Undo puts the caret at the restored word’s end, in view', true);
+        far = await awayFrom();
+        assert(!inside(far), `${stage}: the change is out of the view again`);
+        await b.key('y', [ctrl]);
+        await b.wait(async () => (await bytes()) === changed);
+        await ready();
+        await there('Redo puts the caret after the typing, in view', true);
+        console.log(`PASS ${stage}`);
+        console.log(
+            `PASS the view follows the caret moved by arrows, Ctrl+End and Ctrl+Home, PageDown and PageUp, typing and Enter, Undo and Redo, and stays after a wheel scroll (${route}, ${browser})`,
+        );
+    });
+} catch (error) {
+    console.error(`FAIL at ${stage}`);
+    throw error;
+} finally {
+    await app.close();
+}

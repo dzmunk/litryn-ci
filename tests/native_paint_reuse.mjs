@@ -1080,23 +1080,17 @@ for (const change of [
         retained,
     );
 }
-// A figure's scope names its figure, and an object in text its story and index among the story's
-// figures, with how Select takes it when it stands free (the editor's handles over it).
-for (const named of [
-    '<g data-scope="1" data-figure="text 0" data-object="text 42" data-free="size">',
-    '<g data-scope="1" data-object="text 42" data-free="move">',
-    '<g data-scope="1" data-object="text 42">',
-])
-    assert.equal(
-        mixed(named + use + '</g>').draws.length,
-        mixed('<g data-scope="1">' + use + '</g>').draws.length,
-    );
+// A figure's scope names its figure, and a free shape's its story and logical byte (the editor's
+// handle over it).
+assert.equal(
+    mixed('<g data-scope="1" data-figure="text 0" data-free="text 42">' + use + '</g>').draws
+        .length,
+    mixed('<g data-scope="1">' + use + '</g>').draws.length,
+);
 for (const bad of [
     '<g>' + use + '</g>',
-    '<g data-scope="1" data-object="text x">' + use + '</g>',
-    '<g data-scope="1" data-object="text 4" data-figure="text 0">' + use + '</g>',
-    '<g data-scope="1" data-free="size">' + use + '</g>',
-    '<g data-scope="1" data-object="text 4" data-free="any">' + use + '</g>',
+    '<g data-scope="1" data-free="text x">' + use + '</g>',
+    '<g data-scope="1" data-free="text 4" data-figure="text 0">' + use + '</g>',
     '<g data-scope="1">' + use,
     use + '</g>',
     '<g data-scope="2">' + use + '</g>',

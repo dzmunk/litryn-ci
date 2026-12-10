@@ -772,7 +772,7 @@ static litryn_result litryn_edit_position_plan(
     litryn_authored_edit_measurement measurement, litryn_authored_text_edit_plan **out_plan,
     litryn_authored_edit_disposition *out_disposition,
     litryn_authored_edit_capability *out_capability,
-    litryn_authored_edit_measurement *out_measurement)
+    litryn_authored_edit_measurement *out_measurement, size_t *out_payload_length)
 {
     size_t prefix;
     size_t suffix;
@@ -890,6 +890,20 @@ static litryn_result litryn_edit_position_plan(
     {
         memcpy(bytes + n, ending, ending_length);
         n += ending_length;
+    }
+    /* An atom written ends its name by itself before what follows it. */
+    const size_t written = n;
+    status =
+        litryn_edit_end_atoms_at(request->source, request->expected_revision,
+                                 request->expected_length, end, bytes, &n, &caret, &measurement);
+    if (status != LITRYN_OK)
+    {
+        litryn_deallocate(allocator, bytes, capacity, 1);
+        return status;
+    }
+    if (out_payload_length != NULL)
+    {
+        *out_payload_length = payload_length - (written - n);
     }
     if (following == FOLLOWING_GAP)
     {
@@ -1019,15 +1033,16 @@ static litryn_result marker_plan(litryn_allocator allocator,
                                  litryn_authored_edit_capability *out_capability,
                                  litryn_authored_edit_measurement *out_work)
 {
-    static const unsigned char marker[] = "\\blankline{}";
-    litryn_result status = litryn_edit_position_plan(allocator, request, position, position, marker,
-                                                     sizeof(marker) - 1, following, work, out_plan,
-                                                     out_disposition, out_capability, out_work);
+    static const unsigned char marker[] = "\\blankline" LITRYN_EDIT_NAME_END;
+    size_t written = 0;
+    litryn_result status = litryn_edit_position_plan(
+        allocator, request, position, position, marker, sizeof(marker) - 1, following, work,
+        out_plan, out_disposition, out_capability, out_work, &written);
     if (status == LITRYN_OK && *out_plan)
     {
         litryn_authored_edit_post_selection *post =
             &litryn_authored_plan_draft_get(*out_plan)->post_selection;
-        post->start -= sizeof(marker) - 1;
+        post->start -= written;
         post->kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
         post->start_affinity = post->end_affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
     }
@@ -1144,7 +1159,7 @@ static litryn_result litryn_edit_plan_blankline(litryn_allocator allocator,
     measurement.replacement_bytes_inspected = request->replacement_length;
     status = litryn_edit_position_plan(allocator, request, context.whole_origin.start, marker_end,
                                        encoded, length, FOLLOWING_NEEDED, measurement, out_plan,
-                                       out_disposition, out_capability, out_measurement);
+                                       out_disposition, out_capability, out_measurement, NULL);
 done:
     litryn_deallocate(allocator, encoded, capacity, 1);
     litryn_authored_profile_projection_destroy(projection);
@@ -1220,10 +1235,10 @@ litryn_result litryn_authored_paragraph_position_plan_create(
     }
     if (enter)
     {
-        static const unsigned char marker[] = "\\blankline{}";
+        static const unsigned char marker[] = "\\blankline" LITRYN_EDIT_NAME_END;
         return litryn_edit_position_plan(allocator, request, gap.position, gap.position, marker,
                                          sizeof(marker) - 1, FOLLOWING_GAP, measurement, out_plan,
-                                         out_disposition, out_capability, out_measurement);
+                                         out_disposition, out_capability, out_measurement, NULL);
     }
     size_t capacity = 0;
     size_t length = 0;
@@ -1236,7 +1251,7 @@ litryn_result litryn_authored_paragraph_position_plan_create(
     measurement.replacement_bytes_inspected = request->replacement_length;
     status = litryn_edit_position_plan(allocator, request, gap.position, gap.position, encoded,
                                        length, FOLLOWING_NEEDED, measurement, out_plan,
-                                       out_disposition, out_capability, out_measurement);
+                                       out_disposition, out_capability, out_measurement, NULL);
     litryn_deallocate(allocator, encoded, capacity, 1);
     return status;
 }

@@ -746,7 +746,7 @@ static bool quote_editing(void)
         {"\\@{ab cd}", STRUCTURE_ENTER, 1, 1, "\\@{a\n\nb cd}"},
         {"\\@{ab cd}", STRUCTURE_ENTER_RANGE, 1, 2, "\\@{a\n\n\\space{}cd}"},
         {"\\@{ab cd}", STRUCTURE_STRONG, 0, 2, "\\@{\\strong{ab} cd}"},
-        {"\\@{ab cd}", STRUCTURE_LINE_BREAK, 1, 2, "\\@{a\\newline{}\\space{}cd}"},
+        {"\\@{ab cd}", STRUCTURE_LINE_BREAK, 1, 2, "\\@{a\\newline\\space{}cd}"},
         {"\\@{ab cd}", STRUCTURE_DELETE, 0, 5, NULL},
         {"\\@{ab cd\n\nef}", STRUCTURE_DELETE, 1, 2, "\\@{a cd\n\nef}"},
         {"\\@{ab cd\n\nef}", STRUCTURE_DELETE, 0, 5, "\\@{\\blankline{}\n\nef}"},
@@ -854,7 +854,7 @@ static bool container_text_editing(void)
         {STRUCTURE_STRONG, 0, 2, "\\strong{ab} cd"},
         {STRUCTURE_EMPHASIS, 3, 5, "ab \\emph{cd}"},
         {STRUCTURE_STRIKE, 0, 2, "\\strike{ab} cd"},
-        {STRUCTURE_LINE_BREAK, 1, 2, "a\\newline{}\\space{}cd"},
+        {STRUCTURE_LINE_BREAK, 1, 2, "a\\newline\\space{}cd"},
     };
 
     static const char *const shapes[2] = {"\\paginate(s){", "\\paginate(s){Before.\n\n"};
@@ -989,7 +989,7 @@ static bool cell_enter_and_empty(void)
             size_t from;
             const char *expected;
         } carets[] = {
-            {2, CELLS2("ab\\newline{}\\space{}cd", "ef", "gh", "p")},
+            {2, CELLS2("ab\\newline\\space{}cd", "ef", "gh", "p")},
             {8, CELLS2("ab cd", "ef", "g\\newline{}h", "p")},
         };
 
@@ -1097,7 +1097,7 @@ static bool table_cell_deletion(void)
         /* Enter over a selection in a bare cell and in a written one writes a line break, as one
          * typed there; the last letter of a bare cell deleted writes it `\cell{}`. */
         {1, 2, false, NULL,
-         CELLS("a\\newline{}\\space{}cd", "ef", "gh", "i\\strong{jk}l", "m\n\nno", "p")},
+         CELLS("a\\newline\\space{}cd", "ef", "gh", "i\\strong{jk}l", "m\n\nno", "p")},
         {7, 8, false, NULL, CELLS("ab cd", "ef", "\\newline{}h", "i\\strong{jk}l", "m\n\nno", "p")},
         {16, 17, false, "", CELLS("ab cd", "ef", "gh", "i\\strong{jk}l", "m\n\nno", "\\cell{}")},
     };
@@ -1377,7 +1377,7 @@ static bool turned_cell_breaks(void)
         CHECK(litryn_editor_session_execute(session, &enter, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK && receipt.update.committed);
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "{ab\\newline{}\\space{}cd}"));
+        CHECK(strstr(bytes, "{ab\\newline\\space{}cd}"));
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
         CHECK(table_packet_round_trip(session));
@@ -1395,12 +1395,14 @@ static bool turned_cell_breaks(void)
               receipt.status == LITRYN_OK && receipt.update.committed);
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
         CHECK(strstr(bytes, "{ab\\newline{}K\\space{}cd}") ||
-              strstr(bytes, "{ab\\newline{}\\space{}Kcd}"));
+              strstr(bytes, "{ab\\newline\\space{}Kcd}"));
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
         CHECK(structure_edit(session, STRUCTURE_BACKSPACE, 4, 4, 3, &committed) && committed);
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "{ab\\newline{}\\space{}cd}"));
+        /* A K typed straight after the break brought the `{}` that ends its name; it stays. */
+        CHECK(strstr(bytes, "{ab\\newline{}\\space{}cd}") ||
+              strstr(bytes, "{ab\\newline\\space{}cd}"));
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
         /* Backspace before the next line's space takes the break back. */
@@ -1434,7 +1436,7 @@ static bool turned_cell_breaks(void)
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
         bytes = (const char *)litryn_editor_session_bytes(session, &length);
-        CHECK(strstr(bytes, "cd\\newline{}}"));
+        CHECK(strstr(bytes, "cd\\newline}"));
         CHECK(table_packet_round_trip(session));
         /* The empty turned line it opens holds the caret that edit left, turned as the line
          * before it is (its hard-line cell bent), and the next key lands there. */
@@ -1631,8 +1633,8 @@ static bool cell_empty_line_backspace(void)
                  cells[run % 5]);
         snprintf(broken, sizeof(broken), "%s", source);
         char *end = strstr(broken, "cd") + 2;
-        memmove(end + 10, end, strlen(end) + 1);
-        memcpy(end, "\\newline{}", 10);
+        memmove(end + 8, end, strlen(end) + 1);
+        memcpy(end, "\\newline", 8);
         snprintf(shortened, sizeof(shortened), "%s", source);
         end = strstr(shortened, "cd") + 1;
         memmove(end, end + 1, strlen(end + 1) + 1);
@@ -2087,9 +2089,9 @@ static bool table_row_lines_deletion(void)
         {1, 2, 0, "", ROWS("a cd", "gh")},
         {7, 8, 0, "", ROWS("ab cd", "h")},
         {1, 3, 0, "X", ROWS("aXcd", "gh")},
-        {1, 2, 1, "", ROWS("a\\newline{}\\space{}cd", "gh")},
+        {1, 2, 1, "", ROWS("a\\newline\\space{}cd", "gh")},
         {7, 8, 1, "", ROWS("ab cd", "\\newline{}h")},
-        {1, 2, 0, "x\n\ny", ROWS("ax\\newline{}\\newline{}y cd", "gh")},
+        {1, 2, 0, "x\n\ny", ROWS("ax\\newline\\newline{}y cd", "gh")},
         {1, 2, 0, "x\ny", ROWS("ax\\newline{}y cd", "gh")},
         {4, 6, 0, "", NULL},
         {10, 21, 0, "", NULL},

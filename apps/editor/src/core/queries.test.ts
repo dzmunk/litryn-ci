@@ -15,18 +15,12 @@ function setup() {
         queryPublishing: async () => ({}),
         queryComposition: (_document: string, revision: string) =>
             new Promise((release) => asked.push({ revision, release })),
-        objectsAsked: 0,
-        queryTextObjects() {
-            this.objectsAsked++;
-            return Promise.resolve({ status: 0, objects: '{"objects":[]}' });
-        },
     };
     const { store, writers } = createStore(initialState());
     const queries = createQueriesService({
         session: session as never,
         page: { target: () => null, idle: () => true, typedAt: () => 0 },
         model: writers.model,
-        chosen: { key: () => null, follow: () => {} },
     });
     return { session, store, queries, asked };
 }
@@ -69,17 +63,4 @@ test('a refused or failed reading says why and is held until the publication cha
     asked[1]!.release({ status: 3, composition: null });
     assert.equal(await failed, null);
     assert.match(store.get().model.composition!.refused, /could not be read/);
-});
-
-test('the objects in text are read once wanted, then again at each paint', async () => {
-    const { session, store, queries } = setup();
-    await queries.textObjects(true);
-    assert.equal(session.objectsAsked, 0, 'a paint before they are wanted reads nothing');
-    assert.equal(store.get().model.textObjects, null);
-    await queries.textObjects();
-    assert.equal(session.objectsAsked, 1, 'wanted: the reader loads and reads');
-    session.current = { ...session.current, artifact: { publication: 'p2' } };
-    await queries.textObjects(true);
-    assert.equal(session.objectsAsked, 2, 'then each paint reads its publication');
-    assert.equal(store.get().model.textObjects?.key.publication, 'p2');
 });
