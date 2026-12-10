@@ -1,0 +1,21 @@
+# Typing: on the page and in Source, while the document takes in what was typed.
+
+input.compose-again This character was not taken: compose it again in the text.
+input.retype The document is still updating, so that was not typed: type it again.
+input.paste-again The document is still updating, so that was not pasted: paste it again.
+input.place-caret Click in the text to place the caret: that key had no caret to act at.
+input.move-again Too many keys were pressed while the document updated: move the caret again.
+input.text-kept Some of what you typed could not be placed. It is kept: download it from Problems → Download recovery bundle.
+
+# Copy and Cut on the page.
+
+input.select-to-copy Select text to copy or cut.
+input.copy-failed This selection could not be copied.
+input.selection-changed The selection changed meanwhile: select the text again.
+input.clipboard-denied The browser did not let the editor use the clipboard.
+input.copied-not-cut The text was copied but not cut: cut it again.
+input.copied Copied to the clipboard.
+input.cut Cut to the clipboard.
+input.atom-byte invalid byte {bytes}
+input.atom-bytes invalid bytes {bytes}
+input.atom-kept These bytes are not UTF-8, so no character shows them: the file keeps them exactly as they are. Delete them, or type the character they stand for.

@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="3in" height="2in" viewBox="0 0 300 200">
+  <!-- An original Litryn drawing: a walking route in black line work, for the PDF/X-4 example. -->
+  <path d="M10 150 C60 120 90 170 140 140 S230 90 290 110" fill="none" stroke="#000" stroke-width="3"/>
+  <path d="M30 40 L120 60 L170 30 L260 55" fill="none" stroke="#000" stroke-width="1.5"
+    stroke-dasharray="6 4"/>
+  <circle cx="30" cy="40" r="6" fill="#000"/>
+  <circle cx="260" cy="55" r="6" fill="#fff" stroke="#000" stroke-width="2"/>
+  <rect x="160" y="150" width="40" height="24" fill="#000"/>
+  <path d="M270 160 L280 190 L270 182 L260 190 Z" fill="#000"/>
+  <path d="M10 185 L120 185" fill="none" stroke="#222" stroke-width="2"/>
+</svg>

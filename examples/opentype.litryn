@@ -1,0 +1,32 @@
+-- OpenType: properties ask the face for its alternate glyphs. Source Serif has small capitals,
+-- oldstyle and tabular figures, fractions and ligatures; each property sets only its own
+-- features, so a style can add one and inherit the rest. `features` lists any other tag, such as
+-- its slashed zero. The heading's `kerning: optical` spaces its letters by their outlines rather
+-- than by the face's kerning. Tinos has no small capitals: they are synthesized from its capitals.
+\font("Source Serif 4", file: "mixed-publication/fonts/SourceSerif4-Regular.ttf")
+\font("Tinos", file: "mixed-publication/fonts/Tinos-Regular.ttf")
+\document(font-family: "Source Serif 4")
+\style(prose, figures: oldstyle)
+\style(acronym, caps: all-small)
+\style(table, figures: lining, figure-spacing: tabular)
+\style(chart, figures: lining, features: "zero")
+\style(for: \heading, font-weight: 400, font-size: 16pt, kerning: optical)
+\style(notice, caps: all)
+\style(tinos-small, font-family: "Tinos", caps: small)
+
+\paginate(survey, size: a6, margin: 14mm, text-style: prose){
+\heading{The 1874 survey}
+
+In 1874 the \format(acronym){RNLI} sent two crews of 12 to sound the lower reach, from the weir to
+the bar. They found 3/4 of the channel shallower than the chart of 1838 had shown, and the office
+on the quay published the figures in a fortnight.
+
+Depths at the bar, in tabular figures: \format(table){1838: 14.25 ft; 1874: 9.50 ft.} On the
+chart the soundings read \format(chart){10.05 and 0.80 fathoms}, with slashed zeros.
+
+\format(fractions: true){3/4} of the channel, written as a fraction; \format(ligatures: false){office}
+without its ffi ligature.
+
+\format(notice){Notice to mariners}: set in capitals by caps: all, while search and copy read the
+words as written. \format(tinos-small){Tinos Has No Small Capitals}, so they are synthesized.
+}

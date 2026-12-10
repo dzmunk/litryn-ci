@@ -1,0 +1,206 @@
+#ifndef LITRYN_CONTENT_REALIZE_H
+#define LITRYN_CONTENT_REALIZE_H
+#include "content_value.h"
+#include "publishing.h"
+#include "text_itemize.h"
+
+typedef struct litryn_content_realization litryn_content_realization;
+typedef struct litryn_content_assembly litryn_content_assembly;
+
+typedef struct litryn_content_realize_limits
+{
+    size_t visits, inspected_bytes, records, logical_bytes, depth, storage_bytes, persistent_empty;
+} litryn_content_realize_limits;
+
+typedef struct litryn_content_document_context
+{
+    const litryn_source *source;
+    const litryn_authored_result *authored;
+    litryn_source_id source_id;
+    const litryn_publishing *publishing; /* Optional validated graph; borrowed during operation. */
+    size_t story; /* Graph-local selected story, only with publishing; never edit authority. */
+    /* Optional evaluated index replacing the graph's source-derived one: what reached calls
+     * produced, with its numbers. Borrowed during operation; never edit authority. */
+    const litryn_semantic_index *semantics;
+    /* Optional, entries of that index (else the graph's): where its headings were set, for the
+     * running heads of repeated text. NULL where layout has not placed the text owners. */
+    const litryn_semantic_placements *placements;
+    /* Optional: the pages page references read, where the last settle pass set their targets,
+     * and where what they read is recorded (LANGUAGE §12). NULL: every one is assumed. */
+    const litryn_semantic_pages *pages;
+    /* Optional: what Lua in text made, which every graph composing this document draws
+     * (litryn_document_semantics_pictures). Borrowed during operation. */
+    const litryn_publishing_pictures *pictures;
+    /* A control: typography shares no record between contexts (litryn_typography_request). */
+    bool distinct_contexts;
+    /* Optional, by authored node, what stands in for a problem evaluation found (LANGUAGE
+     * "Problems and their stand-ins"): LITRYN_CONTENT_STAND_IN_CALL, a call in text with an option
+     * or value in error, as its bytes; LITRYN_CONTENT_STAND_IN_EDGE, an `anchor: top` or `bottom`
+     * value where no object at a column's edge stands (a footnote, a table's cell), the object at
+     * its anchor line. */
+    const unsigned char *stand_in;
+    size_t stand_in_count;
+} litryn_content_document_context;
+
+#define LITRYN_CONTENT_STAND_IN_CALL 1u
+#define LITRYN_CONTENT_STAND_IN_EDGE LITRYN_TYPOGRAPHY_STAND_IN_EDGE
+
+typedef struct litryn_content_realize_request
+{
+    const litryn_content_value *value;
+    const litryn_content_assembly *assembly; /* Exactly one of value or completed assembly. */
+    litryn_content_handle root;
+    litryn_u64
+        identity; /* Caller identity for this immutable native value, not a global registry. */
+    litryn_typography_baseline baseline;
+    const litryn_content_document_context *document; /* Optional defaults, never inferred. */
+    const litryn_content_binding *bindings;
+    size_t binding_count;
+    bool inline_only;
+    litryn_content_realize_limits limits; /* Every limit is positive. */
+    litryn_text_reuse text; /* Optional: keep the previous itemization's paragraphs. */
+} litryn_content_realize_request;
+
+typedef struct litryn_content_occurrence
+{
+    litryn_flow_owner owner;
+    size_t parent, edge;
+    bool invocation; /* Explicit authored call-placement boundary, including empty output. */
+    bool forward;    /* Explicit permission declaration, never inferred from a reference. */
+    size_t call;     /* Assembly-local call; SIZE_MAX outside a call or standalone realization. */
+    litryn_u64 value_identity;
+    litryn_content_generator generator;
+    bool has_reference;
+    size_t reference_call; /* Assembly-local supplier namespace; SIZE_MAX for standalone. */
+    litryn_content_reference reference;
+    litryn_authored_handle authored; /* AUTHORED only, no retained snapshot. */
+    size_t context;
+    /* A generated note's body, entered again after its text or under an \\endnotes: 1 + its
+     * mark's occurrence, whose call it belongs to; zero otherwise. */
+    size_t note_mark;
+} litryn_content_occurrence;
+
+typedef enum litryn_content_realize_outcome
+{
+    LITRYN_CONTENT_REALIZED,
+    LITRYN_CONTENT_REALIZE_UNAVAILABLE_REFERENCE,
+    LITRYN_CONTENT_REALIZE_DOCUMENT_REQUIRED,
+    LITRYN_CONTENT_REALIZE_UNSUPPORTED_CONTENT,
+    LITRYN_CONTENT_REALIZE_INVALID_PRESENTATION,
+    LITRYN_CONTENT_REALIZE_UNSUPPORTED_TEXT,
+    LITRYN_CONTENT_REALIZE_INLINE_ONLY,
+    LITRYN_CONTENT_REALIZE_LIMIT
+} litryn_content_realize_outcome;
+
+typedef struct litryn_content_realize_work
+{
+    size_t bindings, native_visits, authored_visits, fragments, references;
+    size_t generated_bytes; /* Admitted generated Text bytes, including suppressed text. */
+    size_t source_bytes; /* Materialized authored fragment reads; property/quantity reads below. */
+    size_t depth;
+    size_t allocations, peak_bytes;
+    litryn_flow_budget flow;
+    litryn_typography_work typography;
+} litryn_content_realize_work;
+
+typedef struct litryn_content_realize_report
+{
+    litryn_content_realize_outcome outcome;
+    litryn_content_realization *result;
+    bool has_occurrence;
+    litryn_content_occurrence subject;       /* Copied diagnostic, valid without a partial graph. */
+    litryn_authored_handle authored_subject; /* Property/structure supplier on authored refusal. */
+    litryn_typography_outcome typography_outcome;
+    litryn_typography_property property;
+    litryn_quantity_outcome quantity_outcome;
+    litryn_flow_limit limit;
+    litryn_content_realize_work work;
+} litryn_content_realize_report;
+
+/* The call borrows immutable value/source/snapshot/bindings only while building.
+ * Output owns all materialized bytes, property strings, occurrences and mappings;
+ * no graph/source/VM pointer survives. Authored handles are metadata, not retained
+ * snapshots or writable targets. Embedded typography retains copied association
+ * metadata but no snapshot pointer; authored-only traversal APIs decline it.
+ * Typesetting borrows the returned itemization and must die first.
+ * Operational errors preserve *out. Semantic refusal publishes only the report.
+ * Caller allocator remains live through destruction; no callbacks may mutate inputs. */
+litryn_result litryn_content_realize(litryn_allocator allocator,
+                                     const litryn_content_realize_request *request,
+                                     litryn_content_realize_report *out);
+/* Validate baseline/root defaults without traversing source content. Successful
+ * report has no result; all temporary contexts are destroyed. */
+litryn_result litryn_content_context_validate(litryn_allocator allocator,
+                                              const litryn_content_document_context *document,
+                                              litryn_typography_baseline baseline,
+                                              litryn_content_realize_limits limits,
+                                              litryn_content_realize_report *out);
+
+/* The story's last realization as the view made from it holds it (litryn_evaluated_snapshot), for
+ * a realization that takes it but for one item of the story's text (PUBLISHING "The
+ * paragraph-local edit"). Borrowed during the call. */
+typedef struct litryn_content_realized
+{
+    /* Its itemization: bytes, paragraphs, boundaries, chunks and suppliers; no typography. */
+    litryn_text_itemization_view records;
+    const litryn_typography_store *store; /* Its contexts. */
+    /* Its occurrences, each `stride` bytes after the one before. */
+    const unsigned char *occurrences;
+    size_t occurrence_count, stride;
+    bool plain; /* litryn_content_realization_plain of the realization it holds. */
+} litryn_content_realized;
+
+/* How a realization took the last one (litryn_content_realize_splice), or the first reason it did
+ * not. */
+typedef enum litryn_content_splice_outcome
+{
+    LITRYN_CONTENT_SPLICE_NONE,  /* Not asked: no statement, or no last realization to take. */
+    LITRYN_CONTENT_SPLICE_TAKEN, /* Every other item's records taken from the last. */
+    LITRYN_CONTENT_SPLICE_STORY, /* The last realization is not a plain story's. */
+    LITRYN_CONTENT_SPLICE_ITEM,  /* The item is not a plain paragraph of the same nodes. */
+    LITRYN_CONTENT_SPLICE_TEXT,  /* Its text makes no paragraph of its own alone. */
+    LITRYN_CONTENT_SPLICE_OUTCOMES
+} litryn_content_splice_outcome;
+
+typedef struct litryn_content_splice_request
+{
+    const litryn_content_realized *last;
+    const litryn_source *source;
+    const litryn_authored_result *authored;
+    /* The story's text, the node of the last realization's first occurrence, and its body item
+     * replaced since by one item: every other node keeps its handle, and every source byte past
+     * the item moved by `source_difference`. */
+    litryn_authored_handle text;
+    size_t item;
+    litryn_i64 source_difference;
+    /* Every byte changed since is in [edited_start, edited_end) of the source, which was
+     * [edited_start, edited_end - source_difference) of the last realization's. */
+    size_t edited_start, edited_end;
+    litryn_text_reuse reuse; /* Its locate and chunks: how the item's chunk is made. */
+    litryn_content_realize_limits limits;
+} litryn_content_splice_request;
+
+/* A realization equal to a full one of the story when the request's statement holds: the last
+ * one's occurrences, contexts and every other paragraph's chunk taken, moved past the item, and
+ * the item's paragraph made from its Texts alone. NULL in *out with the reason when the last one
+ * or the item is not one it takes. The result is detached as litryn_content_realize's is. */
+litryn_result litryn_content_realize_splice(litryn_allocator allocator,
+                                            const litryn_content_splice_request *request,
+                                            litryn_content_splice_outcome *outcome,
+                                            litryn_content_realization **out);
+/* Whether nothing in a realization is made by a call or read across its paragraphs: every
+ * occurrence authored outside any call, every paragraph a text paragraph of its own chunk, and no
+ * inline object, maths, paragraph box, table or gradient. */
+bool litryn_content_realization_plain(const litryn_content_realization *result);
+/* For a realization that took the last one but for one paragraph (litryn_content_realize_splice):
+ * that paragraph's index, every other paragraph's chunk the last one's at its index, and how far
+ * every source byte past it moved. False for a realization made in full. */
+bool litryn_content_realization_spliced(const litryn_content_realization *result, size_t *paragraph,
+                                        litryn_i64 *source_difference);
+void litryn_content_realization_destroy(litryn_content_realization *result);
+const litryn_text_itemization *
+litryn_content_realization_items(const litryn_content_realization *result);
+size_t litryn_content_realization_occurrence_count(const litryn_content_realization *result);
+litryn_result litryn_content_realization_occurrence(const litryn_content_realization *result,
+                                                    size_t index, litryn_content_occurrence *out);
+#endif

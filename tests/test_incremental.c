@@ -1,0 +1,1358 @@
+#include "litryn/change.h"
+#include "test.h"
+#include "test_syntax_check.h"
+#include "token_store.h"
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+static litryn_u32 next_random(litryn_u32 *s)
+{
+    *s ^= *s << 13;
+    *s ^= *s >> 17;
+    *s ^= *s << 5;
+    return *s;
+}
+
+static bool same_tokens(const litryn_token_stream *a, const litryn_token_stream *b)
+{
+    CHECK(a->source_revision == b->source_revision && a->source_length == b->source_length);
+    CHECK(litryn_token_stream_count(a) == litryn_token_stream_count(b));
+    for (size_t i = 0; i < litryn_token_stream_count(a); ++i)
+    {
+        litryn_token x;
+        litryn_token y;
+        CHECK(litryn_token_stream_get(a, i, &x) == LITRYN_OK &&
+              litryn_token_stream_get(b, i, &y) == LITRYN_OK);
+        CHECK(x.kind == y.kind && x.start == y.start && x.length == y.length &&
+              x.punctuation == y.punctuation);
+    }
+    return true;
+}
+
+typedef struct pipeline
+{
+    litryn_source *source;
+    litryn_token_stream *full_tokens, *tokens;
+    litryn_syntax_tree *full_tree, *tree;
+} pipeline;
+
+static bool initialize(pipeline *p, const void *bytes, size_t length, bool fragmented)
+{
+    const litryn_allocator a = litryn_allocator_system();
+    *p = (pipeline){0};
+    CHECK(litryn_source_create(a, fragmented ? NULL : bytes, fragmented ? 0 : length, &p->source) ==
+          LITRYN_OK);
+    if (fragmented)
+    {
+        const unsigned char *input = bytes;
+        for (size_t i = length; i != 0; --i)
+        {
+            const litryn_source_edit e = {0, 0, input + i - 1, 1};
+            CHECK(litryn_source_apply(p->source, litryn_source_revision(p->source), &e, 1) ==
+                  LITRYN_OK);
+        }
+    }
+    CHECK(litryn_token_stream_create(a, &p->full_tokens) == LITRYN_OK);
+    CHECK(litryn_token_stream_create(a, &p->tokens) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(a, &p->full_tree) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(a, &p->tree) == LITRYN_OK);
+    CHECK(litryn_token_stream_lex(p->tokens, p->source, litryn_source_revision(p->source)) ==
+          LITRYN_OK);
+    CHECK(litryn_syntax_tree_parse(p->tree, p->source, p->tokens,
+                                   litryn_source_revision(p->source)) == LITRYN_OK);
+    return true;
+}
+
+static void destroy(pipeline *p)
+{
+    litryn_syntax_tree_destroy(p->tree);
+    litryn_syntax_tree_destroy(p->full_tree);
+    litryn_token_stream_destroy(p->tokens);
+    litryn_token_stream_destroy(p->full_tokens);
+    litryn_source_destroy(p->source);
+}
+
+static bool update_changes(pipeline *p, const litryn_source_edit *edits, size_t count,
+                           litryn_text_change *changes);
+
+static bool update(pipeline *p, const litryn_source_edit *edits, size_t count)
+{
+    void *changes = NULL;
+    const litryn_allocator allocator = litryn_allocator_system();
+    CHECK(count != 0 && count <= SIZE_MAX / sizeof(litryn_text_change));
+    CHECK(litryn_allocate(allocator, count * sizeof(litryn_text_change),
+                          _Alignof(litryn_text_change), &changes) == LITRYN_OK);
+    const bool done = update_changes(p, edits, count, changes);
+    litryn_deallocate(allocator, changes, count * sizeof(litryn_text_change),
+                      _Alignof(litryn_text_change));
+    return done;
+}
+
+static bool update_changes(pipeline *p, const litryn_source_edit *edits, size_t count,
+                           litryn_text_change *changes)
+{
+    void *bytes = NULL;
+    const litryn_allocator allocator = litryn_allocator_system();
+    litryn_text_transition t = {
+        litryn_source_revision(p->source), 0, litryn_source_length(p->source), 0, changes, count};
+    for (size_t i = 0; i < count; ++i)
+    {
+        changes[i] =
+            (litryn_text_change){edits[i].start, edits[i].delete_length, edits[i].insert_length};
+    }
+    CHECK(litryn_source_apply(p->source, t.old_revision, edits, count) == LITRYN_OK);
+    t.new_revision = litryn_source_revision(p->source);
+    t.new_length = litryn_source_length(p->source);
+    if (t.new_revision == t.old_revision)
+    {
+        return true;
+    }
+    CHECK(litryn_token_stream_lex(p->full_tokens, p->source, t.new_revision) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_parse(p->full_tree, p->source, p->full_tokens, t.new_revision) ==
+          LITRYN_OK);
+    CHECK(litryn_token_stream_update(p->tokens, p->source, &t) == LITRYN_OK);
+    if (!same_tokens(p->full_tokens, p->tokens))
+    {
+        if (p->tokens->latest_update != NULL)
+        {
+            fprintf(stderr, "lexical regions %zu\n", p->tokens->latest_update->region_count);
+            for (size_t i = 0; i < p->tokens->latest_update->region_count; ++i)
+            {
+                const litryn_lexical_region r =
+                    litryn_lexical_update_regions_const(p->tokens->latest_update)[i];
+                fprintf(stderr,
+                        "region %zu changes %zu+%zu old tokens %zu..%zu bytes %zu+%zu "
+                        "new tokens %zu..%zu bytes %zu+%zu\n",
+                        i, r.change_first, r.change_count, r.old_first, r.old_end, r.old_start,
+                        r.old_length, r.new_first, r.new_end, r.new_start, r.new_length);
+            }
+        }
+        for (size_t i = 0; i < count; ++i)
+        {
+            fprintf(stderr, "edit %zu -%zu +%zu\n", edits[i].start, edits[i].delete_length,
+                    edits[i].insert_length);
+        }
+        for (size_t k = 0; k < 2; ++k)
+        {
+            const litryn_token_stream *v = k == 0 ? p->full_tokens : p->tokens;
+            fprintf(stderr, "%s\n", k == 0 ? "full" : "incremental");
+            for (size_t i = 0; i < litryn_token_stream_count(v); ++i)
+            {
+                litryn_token token;
+                CHECK(litryn_token_stream_get(v, i, &token) == LITRYN_OK);
+                fprintf(stderr, "%zu %s %zu+%zu\n", i, litryn_token_kind_name(token.kind),
+                        token.start, token.length);
+            }
+        }
+        return false;
+    }
+    CHECK(litryn_syntax_tree_update(p->tree, p->source, p->tokens, &t) == LITRYN_OK);
+    CHECK(test_syntax_equal(p->full_tree, p->tree));
+    if (t.new_length != 0)
+    {
+        CHECK(litryn_allocate(allocator, t.new_length, 1, &bytes) == LITRYN_OK);
+    }
+    CHECK(litryn_source_copy(p->source, t.new_revision, 0, t.new_length, bytes) == LITRYN_OK);
+    CHECK(test_syntax_check(p->tree, p->source, p->tokens, bytes, t.new_length));
+    if (bytes != NULL)
+    {
+        litryn_deallocate(allocator, bytes, t.new_length, 1);
+    }
+    return true;
+}
+
+static bool transitions(void)
+{
+    const litryn_text_change changes[] = {{2, 2, 1}, {6, 0, 3}, {8, 1, 0}};
+    litryn_text_transition t = {1, 2, 10, 11, changes, 3};
+    size_t mapped = 999;
+    CHECK(litryn_text_transition_validate(&t) == LITRYN_OK);
+    CHECK(litryn_text_transition_map_old(&t, 4, 2, &mapped) == LITRYN_OK && mapped == 3);
+    CHECK(litryn_text_transition_map_old(&t, 6, 2, &mapped) == LITRYN_OK && mapped == 8);
+    CHECK(litryn_text_transition_map_old(&t, 9, 1, &mapped) == LITRYN_OK && mapped == 10);
+    CHECK(litryn_text_transition_map_new(&t, 10, 1, &mapped) == LITRYN_OK && mapped == 9);
+    mapped = 999;
+    CHECK(litryn_text_transition_map_old(&t, 3, 1, &mapped) == LITRYN_ERROR_INVALID_ARGUMENT &&
+          mapped == 999);
+    CHECK(litryn_text_transition_map_old(&t, 6, 0, &mapped) == LITRYN_ERROR_INVALID_ARGUMENT &&
+          mapped == 999);
+    CHECK(litryn_text_transition_map_old(&t, 1, 7, &mapped) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_text_transition_map_new(&t, 6, 1, &mapped) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_text_transition_map_old(&t, SIZE_MAX, 1, &mapped) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_text_transition_map_new(&t, 0, 1, NULL) == LITRYN_ERROR_INVALID_ARGUMENT);
+    t.new_revision = 3;
+    CHECK(litryn_text_transition_validate(&t) == LITRYN_ERROR_REVISION_MISMATCH);
+    t.old_revision = UINT64_MAX;
+    t.new_revision = 0;
+    CHECK(litryn_text_transition_validate(&t) == LITRYN_ERROR_REVISION_MISMATCH);
+    t = (litryn_text_transition){1, 2, 10, 12, changes, 3};
+    CHECK(litryn_text_transition_validate(&t) == LITRYN_ERROR_INVALID_ARGUMENT);
+    t.count = SIZE_MAX;
+    CHECK(litryn_text_transition_validate(&t) == LITRYN_ERROR_OVERFLOW);
+    {
+        const litryn_text_change huge = {1, 0, SIZE_MAX};
+        t = (litryn_text_transition){1, 2, 1, SIZE_MAX, &huge, 1};
+        CHECK(litryn_text_transition_validate(&t) == LITRYN_ERROR_OVERFLOW);
+    }
+    CHECK(litryn_text_transition_validate(NULL) == LITRYN_ERROR_INVALID_ARGUMENT);
+    return true;
+}
+
+static bool focused(void)
+{
+    const char *cases[] = {
+        "\\figure(width: 70%)\n\\later{x}\n",
+        "\\figure(width: \\lua{return page.width / 2})\n\\later{x}\n",
+        "\\thing(layout: (width: 70%, height: 10cm * 9 / 16,))\n\\later{x}\n",
+        "\\lua{function half(x) return x / 2 end}\n\\later{x}\n",
+        "\\warning(kind: notice){\\call(value: one)}\n\\later{x}\n",
+        "\\figure(\n width: half(\n height: 2cm,\n)\n\\later{x}\n",
+        "\\document\n\n\\figure(x: \"unterminated\n y: 2)\n\\later{x}\n}\n",
+        "\\a   \\b\n\\later{x}\n",
+        "\\identifier 01 :== -> == != <= >= ***\r\n",
+        "a/b / --candidate\r\n-- [closed]\n \"q\\\"x\" tail\n\\later{x}\n",
+        "--[[ unterminated\n@later[x]\n",
+        "\"unterminated\r\n\\later{x}\n",
+        "{\n\\a(x: \\lua{local x =\n x})\n\\later{x}\n}",
+        "",
+        "\xef\xbb\xbf\\x{x}",
+        "  -- note\n--[[ multi\nline ]]\nhttps://example.com\n",
+        "\\warning(kind: notice){\nParagraph\n\nParagraph \\call(value: one).\n}\n"};
+    const char *insertions[] = {"x", " ", "\"", "/", "*", ":", "=",  "-",  ">",  "(",
+                                ")", "[", "]",  "{", "}", ",", "\r", "\n", "\\", "\0"};
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+    {
+        const size_t length = strlen(cases[c]);
+        for (size_t i = 0; i <= length; ++i)
+        {
+            pipeline p;
+            const litryn_source_edit edit = {i, i < length ? 1u : 0u, insertions[i % 20], 1};
+            CHECK(initialize(&p, cases[c], length, c % 3 == 0));
+            if (!update(&p, &edit, 1))
+            {
+                fprintf(stderr, "focused case %zu offset %zu\n", c, i);
+                return false;
+            }
+            /* Repair by full replacement through incremental paths too. */
+            {
+                const litryn_source_edit repair = {0, litryn_source_length(p.source), cases[c],
+                                                   length};
+                if (!update(&p, &repair, 1))
+                {
+                    fprintf(stderr, "repair case %zu offset %zu\n", c, i);
+                    return false;
+                }
+            }
+            destroy(&p);
+        }
+    }
+    return true;
+}
+
+/* Comment status depends on the bytes since the line start, so edits before a
+ * -- on its line, line-ending insertions/deletions and BOM edits must agree
+ * with full reconstruction. */
+static bool comment_prefix_edits(void)
+{
+    const char *cases[] = {"x --y\n\\later{x}\n",
+                           "  --y\nx\n",
+                           "a\n-- [b]\n --c\nd\n",
+                           "Run tool --help\n-- note\nend",
+                           "\xef\xbb\xbf--a\nb --c\r\n\t-- d\re",
+                           "\\x(a: 1,\n -- n\n b: 2) --[[t\n]] e"};
+    const char *insertions[] = {"x", " ", "\t", "\n", "\r", "-", "\\", ""};
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+    {
+        const size_t length = strlen(cases[c]);
+        for (size_t i = 0; i <= length; ++i)
+            for (size_t k = 0; k < sizeof(insertions) / sizeof(insertions[0]); ++k)
+                for (size_t remove = 0; remove < 2; ++remove)
+                {
+                    if (remove && i == length)
+                        continue;
+                    pipeline p;
+                    const litryn_source_edit edit = {i, remove, insertions[k],
+                                                     strlen(insertions[k])};
+                    if (!remove && edit.insert_length == 0)
+                        continue;
+                    CHECK(initialize(&p, cases[c], length, (c + i) % 2 == 0));
+                    if (!update(&p, &edit, 1))
+                    {
+                        fprintf(stderr,
+                                "comment prefix case %zu offset %zu insert %zu remove %zu\n", c, i,
+                                k, remove);
+                        return false;
+                    }
+                    destroy(&p);
+                }
+    }
+    return true;
+}
+
+/* Literal groups are opaque and may own through EOF. Creating, closing,
+ * re-leveling or detaching a group at every offset must agree with full
+ * reconstruction, including groups reached through a header gap. */
+static bool literal_group_edits(void)
+{
+    const char *cases[] = {"a \\x[[b }]] c\n\nd\n", "\\x\n[=[\n-- e\n]] ]=]\nf {g}\n",
+                           "\\strong[[h]]{i}\n\\y(t: [[j)]], k: 1)\n",
+                           "\\x{\\y[[}]]} [l]] m\n\n\\z[[n\n"};
+    const char *insertions[] = {"[", "]", "=", "\n", "{", "}", "x", ""};
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+    {
+        const size_t length = strlen(cases[c]);
+        for (size_t i = 0; i <= length; ++i)
+            for (size_t k = 0; k < sizeof(insertions) / sizeof(insertions[0]); ++k)
+                for (size_t remove = 0; remove < 2; ++remove)
+                {
+                    if (remove && i == length)
+                        continue;
+                    pipeline p;
+                    const litryn_source_edit edit = {i, remove, insertions[k],
+                                                     strlen(insertions[k])};
+                    if (!remove && edit.insert_length == 0)
+                        continue;
+                    CHECK(initialize(&p, cases[c], length, (c + i) % 2 == 0));
+                    if (!update(&p, &edit, 1))
+                    {
+                        fprintf(stderr, "literal group case %zu offset %zu insert %zu remove %zu\n",
+                                c, i, k, remove);
+                        return false;
+                    }
+                    destroy(&p);
+                }
+    }
+    return true;
+}
+
+/* A row's `|` separators (LANGUAGE §8) reparse as a full parse does: added, removed, escaped,
+ * and the row's name changed so that its body is no longer a row's. */
+static bool table_cell_edits(void)
+{
+    const char *cases[] = {"\\p{\\table{\n  \\row{a | b}\n  \\row{\\cell{c} | d}\n}}\n",
+                           "\\p{x \\row{a\\|b} y\n\n\\row{|}}\n"};
+    const char *insertions[] = {"|", "\\", "w", "{", "}", "\n", ""};
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
+    {
+        const size_t length = strlen(cases[c]);
+        for (size_t i = 0; i <= length; ++i)
+            for (size_t k = 0; k < sizeof(insertions) / sizeof(insertions[0]); ++k)
+                for (size_t remove = 0; remove < 2; ++remove)
+                {
+                    if ((remove && i == length) || (!remove && !insertions[k][0]))
+                        continue;
+                    pipeline p;
+                    const litryn_source_edit edit = {i, remove, insertions[k],
+                                                     strlen(insertions[k])};
+                    CHECK(initialize(&p, cases[c], length, (c + i) % 2 == 0));
+                    if (!update(&p, &edit, 1))
+                    {
+                        fprintf(stderr, "table case %zu offset %zu insert %zu remove %zu\n", c, i,
+                                k, remove);
+                        return false;
+                    }
+                    destroy(&p);
+                }
+    }
+    return true;
+}
+
+static bool adjacent_changes(void)
+{
+    pipeline p;
+    const char input[] = "abcdef \\x{x}\n";
+    const litryn_source_edit edits[] = {{1, 2, "X", 1}, {3, 2, "YZ", 2}};
+    CHECK(initialize(&p, input, sizeof(input) - 1, true));
+    CHECK(update(&p, edits, 2));
+    destroy(&p);
+    return true;
+}
+
+static bool lexical_islands_and_metadata(void)
+{
+    enum
+    {
+        PARAGRAPHS = 512,
+        WIDTH = 8
+    };
+
+    unsigned char bytes[PARAGRAPHS * WIDTH];
+    pipeline p;
+    for (size_t i = 0; i < PARAGRAPHS; ++i)
+        memcpy(bytes + i * WIDTH, "Alpha.\n\n", WIDTH);
+    CHECK(initialize(&p, bytes, sizeof(bytes), true));
+    {
+        const litryn_source_edit edits[] = {{1, 1, "X", 1},
+                                            {(PARAGRAPHS - 2u) * WIDTH + 1u, 1, "Y", 1}};
+        CHECK(update(&p, edits, 2));
+        CHECK(p.tokens->latest_update != NULL && p.tokens->stats.lexical_regions == 2 &&
+              p.tokens->stats.lexical_merges == 0 && p.tokens->stats.bytes < 32 &&
+              p.tokens->stats.records < 16 && p.tokens->stats.change_entries < 24);
+        CHECK(p.tree->stats.secondary_publication.payload_records_copied < 16);
+        {
+            const litryn_lexical_region *regions =
+                litryn_lexical_update_regions_const(p.tokens->latest_update);
+            CHECK(regions[0].change_first == 0 && regions[0].change_count == 1 &&
+                  regions[1].change_first == 1 && regions[1].change_count == 1 &&
+                  regions[0].old_end <= regions[1].old_first &&
+                  regions[0].new_end <= regions[1].new_first);
+        }
+    }
+    destroy(&p);
+
+    CHECK(initialize(&p, "\\identifier(x)\n", 15, true));
+    {
+        const litryn_source_edit edits[] = {{3, 1, "X", 1}, {7, 1, "Y", 1}};
+        CHECK(update(&p, edits, 2));
+        CHECK(p.tokens->stats.lexical_regions == 1 && p.tokens->stats.lexical_merges >= 1 &&
+              p.tokens->latest_update->region_count == 1);
+    }
+    destroy(&p);
+
+    {
+        unsigned char quoted[260];
+        memset(quoted, 'a', sizeof(quoted));
+        quoted[0] = '"';
+        quoted[sizeof(quoted) - 3u] = '"';
+        quoted[sizeof(quoted) - 2u] = '.';
+        quoted[sizeof(quoted) - 1u] = '\n';
+        CHECK(initialize(&p, quoted, sizeof(quoted), true));
+        {
+            const litryn_source_edit edits[] = {{20, 1, "b", 1}, {220, 1, "c", 1}};
+            CHECK(update(&p, edits, 2));
+            CHECK(p.tokens->stats.lexical_regions == 1 && p.tokens->stats.lexical_merges >= 1 &&
+                  p.tokens->stats.bytes > 220);
+        }
+        destroy(&p);
+    }
+    {
+        unsigned char plain[260];
+        memset(plain, 'q', sizeof(plain));
+        plain[sizeof(plain) - 1u] = '\n';
+        CHECK(initialize(&p, plain, sizeof(plain), true));
+        {
+            const litryn_source_edit edits[] = {{0, 0, "\"", 1}, {sizeof(plain) - 1u, 0, "\"", 1}};
+            CHECK(update(&p, edits, 2));
+            CHECK(p.tokens->stats.lexical_regions == 1 && p.tokens->stats.lexical_merges >= 1 &&
+                  p.tokens->stats.bytes > 250);
+        }
+        {
+            const litryn_source_edit edits[] = {{0, 1, NULL, 0}, {sizeof(plain), 1, NULL, 0}};
+            CHECK(update(&p, edits, 2));
+            CHECK(p.tokens->stats.lexical_regions == 1 && p.tokens->stats.lexical_merges >= 1 &&
+                  p.tokens->stats.bytes >= sizeof(plain));
+        }
+        destroy(&p);
+    }
+    return true;
+}
+
+static bool lexical_metadata_lifecycle(void)
+{
+    const char old_bytes[] = "Alpha.\n\nBeta.\n\nGamma.\n";
+    const litryn_source_edit edits[] = {{1, 1, "X", 1}, {17, 1, "Y", 1}};
+    const litryn_text_change changes[] = {{1, 1, 1}, {17, 1, 1}};
+    const litryn_text_transition transition = {
+        1, 2, sizeof(old_bytes) - 1u, sizeof(old_bytes) - 1u, changes, 2};
+    litryn_source *source = NULL;
+    litryn_token_stream *tokens = NULL;
+    litryn_token_stream *oracle_tokens = NULL;
+    litryn_syntax_tree *tree = NULL;
+    litryn_syntax_tree *oracle_tree = NULL;
+    litryn_syntax_tree before;
+    CHECK(litryn_source_create(litryn_allocator_system(), old_bytes, sizeof(old_bytes) - 1u,
+                               &source) == LITRYN_OK);
+    CHECK(litryn_token_stream_create(litryn_allocator_system(), &tokens) == LITRYN_OK);
+    CHECK(litryn_token_stream_create(litryn_allocator_system(), &oracle_tokens) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &tree) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &oracle_tree) == LITRYN_OK);
+    CHECK(litryn_token_stream_lex(tokens, source, 1) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_parse(tree, source, tokens, 1) == LITRYN_OK);
+    CHECK(litryn_source_apply(source, 1, edits, 2) == LITRYN_OK);
+    CHECK(litryn_token_stream_update(tokens, source, &transition) == LITRYN_OK);
+    CHECK(tokens->latest_update != NULL && tokens->latest_update->region_count == 2);
+    CHECK(litryn_source_compact(source, 2) == LITRYN_OK);
+    memcpy(&before, tree, sizeof(before));
+    ++litryn_lexical_update_regions(tokens->latest_update)[1].new_end;
+    CHECK(litryn_syntax_tree_update(tree, source, tokens, &transition) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(memcmp(&before, tree, sizeof(before)) == 0);
+    --litryn_lexical_update_regions(tokens->latest_update)[1].new_end;
+    CHECK(litryn_syntax_tree_update(tree, source, tokens, &transition) == LITRYN_OK);
+    CHECK(litryn_token_stream_lex(oracle_tokens, source, 2) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_parse(oracle_tree, source, oracle_tokens, 2) == LITRYN_OK);
+    CHECK(test_syntax_equal(tree, oracle_tree));
+    litryn_syntax_tree_destroy(tree);
+    litryn_syntax_tree_destroy(oracle_tree);
+    litryn_token_stream_destroy(tokens);
+    litryn_token_stream_destroy(oracle_tokens);
+    litryn_source_destroy(source);
+
+    CHECK(litryn_source_create(litryn_allocator_system(), old_bytes, sizeof(old_bytes) - 1u,
+                               &source) == LITRYN_OK);
+    CHECK(litryn_token_stream_create(litryn_allocator_system(), &tokens) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &tree) == LITRYN_OK);
+    CHECK(litryn_token_stream_lex(tokens, source, 1) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_parse(tree, source, tokens, 1) == LITRYN_OK);
+    CHECK(litryn_source_apply(source, 1, edits, 2) == LITRYN_OK);
+    CHECK(litryn_token_stream_update(tokens, source, &transition) == LITRYN_OK &&
+          tokens->latest_update != NULL);
+    CHECK(litryn_token_stream_lex(tokens, source, 2) == LITRYN_OK && tokens->latest_update == NULL);
+    CHECK(litryn_syntax_tree_update(tree, source, tokens, &transition) == LITRYN_OK);
+    litryn_token_stream_destroy(tokens);
+    CHECK(litryn_syntax_tree_ledger_count(tree) != 0);
+    litryn_syntax_tree_destroy(tree);
+    litryn_source_destroy(source);
+
+    CHECK(litryn_source_create(litryn_allocator_system(), old_bytes, sizeof(old_bytes) - 1u,
+                               &source) == LITRYN_OK);
+    CHECK(litryn_token_stream_create(litryn_allocator_system(), &tokens) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &tree) == LITRYN_OK);
+    CHECK(litryn_token_stream_lex(tokens, source, 1) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_parse(tree, source, tokens, 1) == LITRYN_OK);
+    CHECK(litryn_source_apply(source, 1, edits, 2) == LITRYN_OK);
+    {
+        litryn_token_stream old_tokens = *tokens;
+        tokens->test_retain_failure = 1;
+        old_tokens.test_retain_failure = 1;
+        CHECK(litryn_token_stream_update(tokens, source, &transition) == LITRYN_ERROR_LIMIT);
+        CHECK(memcmp(&old_tokens, tokens, sizeof(old_tokens)) == 0);
+        tokens->test_retain_failure = 0;
+        CHECK(litryn_token_stream_update(tokens, source, &transition) == LITRYN_OK);
+    }
+    {
+        litryn_syntax_tree old_tree = *tree;
+        tree->test_ledger_retain_failure = 1;
+        old_tree.test_ledger_retain_failure = 1;
+        CHECK(litryn_syntax_tree_update(tree, source, tokens, &transition) == LITRYN_ERROR_LIMIT);
+        CHECK(memcmp(&old_tree, tree, sizeof(old_tree)) == 0);
+        tree->test_ledger_retain_failure = 0;
+        CHECK(litryn_syntax_tree_update(tree, source, tokens, &transition) == LITRYN_OK);
+    }
+    litryn_token_stream_destroy(tokens);
+    CHECK(litryn_syntax_tree_ledger_count(tree) != 0);
+    litryn_syntax_tree_destroy(tree);
+    litryn_source_destroy(source);
+    return true;
+}
+
+static bool replace_case(const char *before, const char *after)
+{
+    const size_t before_length = strlen(before);
+    const size_t after_length = strlen(after);
+    size_t prefix = 0;
+    size_t suffix = 0;
+    pipeline p;
+    litryn_source_edit edit;
+    while (prefix < before_length && prefix < after_length && before[prefix] == after[prefix])
+    {
+        ++prefix;
+    }
+    while (suffix < before_length - prefix && suffix < after_length - prefix &&
+           before[before_length - suffix - 1u] == after[after_length - suffix - 1u])
+    {
+        ++suffix;
+    }
+    edit = (litryn_source_edit){prefix, before_length - prefix - suffix, after + prefix,
+                                after_length - prefix - suffix};
+    CHECK(initialize(&p, before, before_length, true));
+    CHECK(update(&p, &edit, 1));
+    destroy(&p);
+    return true;
+}
+
+static bool block_transitions(void)
+{
+    static const char *pairs[][2] = {
+        {"before \\format{a\nb} after", "before \\format{a\n\nb} after"},
+        {"\\format{a\n\nb}", "before \\format{a\n\nb}"},
+        {"\\format(font-size: 9pt){x}", "\\scope(font-size: 9pt){x}"},
+        {"\\format{a}", "\\format{a}{b}"},
+        {"\\format{a}\n\n{b}", "\\format{a}\n-- [note] \n{b}"},
+        {"\\format(font-weight: 700){a}", "\\format(font-weight: 400){a}"},
+        {"\\document\n\\paragraph{Body} ", "\\paragraph{\\paragraph{Body}}"},
+        {"First.\nSecond.\n", "First.\n\nSecond.\n"},
+        {"ordinary text\n", "= ordinary text\n"},
+        {"-- note\nAfter\n", "/ note\nAfter\n"},
+        {"\\figure(x: 1)\n", "\\figure(x: 1) trailing\n"},
+        {"\\document\nBeforeAfter ", "\\document\nBefore\\paragraph{}After "}};
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i)
+    {
+        CHECK(replace_case(pairs[i][0], pairs[i][1]));
+        CHECK(replace_case(pairs[i][1], pairs[i][0]));
+    }
+    return true;
+}
+
+static bool inline_transitions(void)
+{
+    static const char *pairs[][2] = {
+        {"\\paragraph{before \\format{inside} after}",
+         "\\paragraph{before\n\\format{inside}\nafter}"},
+        {"\\paragraph{before \\format{inside} after}",
+         "\\paragraph{before\r\n\\format{inside}\r\nafter}"},
+        {"\\paragraph{before \\widget{inside} after}",
+         "\\paragraph{before\r\\widget{inside}\rafter}"},
+        {"\\paragraph{before\n\\format{inside}\nafter}",
+         "\\document\nbefore\n\\format{inside}\nafter "},
+        {"\\paragraph{before\n\\format{inside}\nafter}", "\\box{before\n\\format{inside}\nafter}"},
+        {"\\strong", "\\strong{body}"},
+        {"\\strong{body}", "\\strong(a: 1){body}"},
+        {"\\strong{body}", "\\stronger{body}"},
+        {"\\strong{body}", "\\vendor.strong{body}"},
+        {"\\strong{before \\emph{kept}}", "\\strong{before \\emph{kept}"},
+        {"\\strong{before \\paragraph{kept} after}", "\\strong{before \\paragraph{kept} after"},
+        {"\\strong{before\n\\format{inside}\nafter}",
+         "\\strong{before\n\\paragraph{inside}\nafter}"},
+        {"$ * ` text", "\\emph{$ * ` text}"},
+        {"plain text\n", "\\emph{plain text}\n"},
+        {"plain text\n", "\\strong{plain text}\n"},
+        {"plain text\n", "\\strong{plain text}\n"},
+        {"\\emph{plain text}\n", "\\emph{plain text\n"},
+        {"\\strong{outer inner outer}\n", "\\strong{outer \\emph{inner} outer}\n"},
+        {"\\emph{plain text}\n", "\\strong{plain text}\n"},
+        {"\\emph{plain text}\n", "\\strong{plain text}\n"},
+        {"\\strong{plain text}\n", "\\strong{\\emph{plain text}}\n"},
+        {"\\strong{plain text}\n", "\\strong{\\emph{plain text}\n"},
+        {"\\strong{\\emph{plain text}}\n", "\\strong{plain text}\n"},
+        {"\\strong{before after}", "\\strong{before \\paragraph{kept} after}"},
+        {"*plain text*\n", "* plain text*\n"},
+        {"a*plain text*\n", "a.*plain text*\n"},
+        {"This is one\ncontinued here.\n", "This is \\emph{one\ncontinued} here.\n"},
+        {"*plain text*\n", "\\*plain text*\n"},
+        {"\\box{\nraw } text\n]\n", "\\box{\n`raw ] text`\n}\n"},
+        {"\\box{\n$ x }\n", "\\box{\n$ x \\] y $\n}\n"}};
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i)
+    {
+        CHECK(replace_case(pairs[i][0], pairs[i][1]));
+        CHECK(replace_case(pairs[i][1], pairs[i][0]));
+    }
+    {
+        pipeline p;
+        const char text[] = "\\box{\n\\emph{inside}\n}\nAfter\n";
+        const litryn_source_edit edits[] = {{7, 2, "strong", 6}, {20, 1, "Z", 1}};
+        CHECK(initialize(&p, text, sizeof(text) - 1u, true));
+        CHECK(update(&p, edits, 2));
+        destroy(&p);
+    }
+    return true;
+}
+
+/* The trials randomized() checks at the sanitizer size: with the other tests here they reach every
+ * line and branch of src/ that all 40 do (docs/VALIDATION.md "Sanitizer sizes"). The others still
+ * draw their edits, so each listed trial is the one the full size checks. */
+static const size_t sanitizer_trials[] = {0, 2, 7, 10, 13, 14, 15, 21, 27, 33, 36};
+
+static bool sanitizer_trial(size_t trial)
+{
+    for (size_t k = 0; k < sizeof(sanitizer_trials) / sizeof(*sanitizer_trials); ++k)
+    {
+        if (sanitizer_trials[k] == trial)
+            return true;
+    }
+    return false;
+}
+
+static bool randomized(void)
+{
+    litryn_u32 random = UINT32_C(0x6d2b79f5);
+    const unsigned char alphabet[] = "\\abc-name012 .,:=+-*/%<>!(){}{}\"\\\r\n\t\0\xff\x80";
+    const char *seeds[] = {
+        "\\document\n\n\\figure(width: 70%)\n\\x(x: \\lua{if n > 2 then return 1 else return 2 "
+        "end})\n\\call(value: one) ",
+        "\\warning(kind: notice){\n\\box(width: \\lua{return "
+        "params.width}){\\call(value: one)}\n}\n\\later{x}",
+        "\\x(\n width: half(\n height: 2,\n text: \"unterminated\n y: 1)\n\\later{x}",
+        "\\x(x: \\lua{local a = (1 +\n 2)\n return a})\r\n-- [note]\n \\later{x}",
+        "\\a   \\b\r\n{{{{{{ \\vendor.call(x: (), y: [one], z: 1e3) }}}}}}",
+        "\\card(kind: notice){\nText\n\n\\call(value: one)\n}\n\\card{Text}\n"};
+    const bool reduced = test_size_reduced();
+    for (size_t trial = 0; trial < 40; ++trial)
+    {
+        const bool checked = !reduced || sanitizer_trial(trial);
+        pipeline p;
+        unsigned char raw[128];
+        for (size_t i = 0; i < sizeof(raw); ++i)
+        {
+            raw[i] = (unsigned char)next_random(&random);
+        }
+        const char *seed = seeds[trial % (sizeof(seeds) / sizeof(seeds[0]))];
+        /* The source's length, which is all a trial's draws depend on. */
+        size_t length = trial % 4 == 0 ? sizeof(raw) : strlen(seed);
+        if (checked && trial % 4 == 0)
+        {
+            CHECK(initialize(&p, raw, sizeof(raw), true));
+        }
+        else if (checked)
+        {
+            CHECK(initialize(&p, seed, length, trial % 3 == 0));
+        }
+        for (size_t step = 0; step < 100; ++step)
+        {
+            litryn_source_edit edits[3];
+            unsigned char insertion[3][8];
+            CHECK(!checked || length == litryn_source_length(p.source));
+            const size_t count = length >= 9 && step % 4 == 0 ? 3u : 1u;
+            size_t next_length = length;
+            for (size_t i = 0; i < count; ++i)
+            {
+                const size_t low = i * length / count;
+                const size_t high = count == 1 ? length : (i + 1) * length / count - 1;
+                const size_t start = low + (size_t)next_random(&random) % (high - low + 1);
+                const size_t available = high - start;
+                const size_t deleted =
+                    (size_t)next_random(&random) % ((available < 6 ? available : 6) + 1);
+                const size_t added = (size_t)next_random(&random) % 9;
+                for (size_t j = 0; j < added; ++j)
+                {
+                    insertion[i][j] = alphabet[next_random(&random) % (sizeof(alphabet) - 1)];
+                }
+                edits[i] = (litryn_source_edit){start, deleted, insertion[i], added};
+                next_length = next_length - deleted + added;
+            }
+            length = next_length;
+            if (checked && !update(&p, edits, count))
+            {
+                fprintf(stderr, "incremental seed 0x6d2b79f5 trial %zu step %zu\n", trial, step);
+                return false;
+            }
+        }
+        if (checked)
+        {
+            destroy(&p);
+        }
+    }
+    return true;
+}
+
+static bool mixed_input_randomized(void)
+{
+    litryn_u32 random = UINT32_C(0x42a9d17b);
+    const char *blocks[] = {"Paragraph alpha \\call(x) omega.\n",
+                            "First physical line\nsecond physical line.\n",
+                            "\\strong{bold \\emph{nested}} ordinary.\n",
+                            "-- comment\n",
+                            "--[=[ block\ncomment ]=]\n",
+                            "\\call(value: (size: 12pt,)){Content}{Second}\n",
+                            "\\lua{local x = [=[ } ]=]; return x}\n",
+                            "\\call(missing:, broken: (one))\n",
+                            "\n"};
+    const unsigned char insertions[] = "=\\-`$>/[](){}/* \t\r\nabc012.\0\xff";
+    for (size_t trial = 0; trial < 16; ++trial)
+    {
+        unsigned char source[8192];
+        size_t length = 0;
+        pipeline p;
+        const size_t blocks_count = 20u + next_random(&random) % 20u;
+        for (size_t i = 0; i < blocks_count; ++i)
+        {
+            const char *block = blocks[next_random(&random) % (sizeof(blocks) / sizeof(blocks[0]))];
+            const size_t block_length = strlen(block);
+            CHECK(block_length <= sizeof(source) - length);
+            memcpy(source + length, block, block_length);
+            length += block_length;
+        }
+        CHECK(initialize(&p, source, length, trial % 2u == 0));
+        for (size_t step = 0; step < 50; ++step)
+        {
+            litryn_source_edit edits[2];
+            unsigned char added[2][6];
+            const size_t current = litryn_source_length(p.source);
+            const size_t count = current >= 4 && step % 5u == 0 ? 2u : 1u;
+            for (size_t i = 0; i < count; ++i)
+            {
+                const size_t low = i * current / count;
+                const size_t high = count == 1 ? current : (i + 1u) * current / count - 1u;
+                const size_t start = low + next_random(&random) % (high - low + 1u);
+                const size_t available = high - start;
+                const size_t deleted =
+                    next_random(&random) % ((available < 4u ? available : 4u) + 1u);
+                const size_t inserted = next_random(&random) % 7u;
+                for (size_t j = 0; j < inserted; ++j)
+                {
+                    added[i][j] = insertions[next_random(&random) % (sizeof(insertions) - 1u)];
+                }
+                edits[i] = (litryn_source_edit){start, deleted, added[i], inserted};
+            }
+            if (!update(&p, edits, count))
+            {
+                fprintf(stderr, "mixed input seed 0x42a9d17b trial %zu step %zu\n", trial, step);
+                return false;
+            }
+        }
+        destroy(&p);
+    }
+    return true;
+}
+
+static bool inline_randomized(void)
+{
+    litryn_u32 random = UINT32_C(0x91e10da5);
+    const unsigned char alphabet[] = "\\`$ @[]**********()/\t\r\nabc012.,!\0\xff\x80";
+    const char seed[] = "\\box{\n"
+                        "Before \\strong{outer \\emph{inner} outer} and `[raw ] @ref(y)`.\n"
+                        "$  @ref(z) [opaque} \\] x  $\n"
+                        "\\emph{After {nested \\strong{Content}} and \\ref(real)}.\n"
+                        "}\n";
+    for (size_t trial = 0; trial < 8; ++trial)
+    {
+        pipeline p;
+        CHECK(initialize(&p, seed, sizeof(seed) - 1, trial % 2u == 0));
+        for (size_t step = 0; step < 40; ++step)
+        {
+            unsigned char inserted[8];
+            const size_t length = litryn_source_length(p.source);
+            const size_t start = next_random(&random) % (length + 1u);
+            const size_t available = length - start;
+            const size_t deleted = next_random(&random) % ((available < 6u ? available : 6u) + 1u);
+            const size_t added = next_random(&random) % 9u;
+            litryn_source_edit edit;
+            for (size_t i = 0; i < added; ++i)
+            {
+                inserted[i] = alphabet[next_random(&random) % (sizeof(alphabet) - 1u)];
+            }
+            edit = (litryn_source_edit){start, deleted, inserted, added};
+            if (!update(&p, &edit, 1))
+            {
+                fprintf(stderr, "inline incremental seed 0x91e10da5 trial %zu step %zu\n", trial,
+                        step);
+                return false;
+            }
+        }
+        destroy(&p);
+    }
+    return true;
+}
+
+static bool reuse_and_association(void)
+{
+    unsigned char bytes[32768];
+    const unsigned char pattern[] = "\\figure(width: 70%)\n";
+    const size_t n = sizeof(pattern) - 1;
+    pipeline p;
+    size_t length = 0;
+    memcpy(bytes, "\\document\n\n", 11);
+    length = 11;
+    for (size_t i = 0; i < 600; ++i)
+    {
+        memcpy(bytes + length, pattern, n);
+        length += n;
+    }
+    memcpy(bytes + length, "}\n", 2);
+    length += 2;
+    CHECK(initialize(&p, bytes, length, false));
+    for (size_t i = 0; i < 3; ++i)
+    {
+        const size_t at = 11 + (i == 0 ? 2 : i == 1 ? 300 : 595) * n + 15;
+        const litryn_source_edit e = {at, 1, "5", 1};
+        CHECK(update(&p, &e, 1));
+        CHECK(!p.tokens->stats.full_fallback && p.tokens->stats.bytes < length / 10);
+        CHECK(p.tokens->stats.reused_records > litryn_token_stream_count(p.tokens) / 2);
+        CHECK(p.tokens->stats.reused_views > 10);
+        CHECK(!p.tree->stats.full_fallback && p.tree->stats.bytes < length / 10);
+        CHECK(p.tree->stats.reused_records > litryn_syntax_tree_node_count(p.tree) / 2);
+        CHECK(p.tree->stats.reused_views > 10);
+    }
+    /* Length-changing early edit shifts every later query without rewriting
+     * later nodes, diagnostic origins or ledger entries. */
+    {
+        const litryn_source_edit e = {11 + 2 * n + 15, 1, "1234", 4};
+        CHECK(update(&p, &e, 1));
+        CHECK(!p.tree->stats.full_fallback && p.tree->stats.bytes < length / 10);
+    }
+    {
+        const litryn_source_edit e[] = {{11 + 10 * n + 15, 1, "6", 1},
+                                        {11 + 20 * n + 18, 1, "6", 1}};
+        CHECK(update(&p, e, 2));
+        CHECK(!p.tree->stats.full_fallback && p.tree->stats.reused_records > 100);
+    }
+    /* Intentionally worst-case lexical opening owns through EOF. */
+    {
+        const litryn_source_edit e = {0, 0, "\"", 1};
+        CHECK(update(&p, &e, 1));
+        CHECK(p.tokens->stats.bytes == litryn_source_length(p.source));
+    }
+    destroy(&p);
+    CHECK(initialize(&p, "\\a(x: 1)\n\\b{x}\n", 16, false));
+    {
+        const litryn_source_edit edit = {6, 1, "2", 1};
+        const litryn_text_change change = {6, 1, 1};
+        litryn_text_transition t = {1, 2, 16, 16, &change, 1};
+        CHECK(litryn_source_apply(p.source, 1, &edit, 1) == LITRYN_OK);
+        CHECK(litryn_syntax_tree_update(p.tree, p.source, p.tokens, &t) ==
+              LITRYN_ERROR_REVISION_MISMATCH);
+        CHECK(p.tree->source_revision == 1 && p.tokens->source_revision == 1);
+        t.old_length = 15;
+        CHECK(litryn_token_stream_update(p.tokens, p.source, &t) == LITRYN_ERROR_INVALID_ARGUMENT);
+        t.old_length = 16;
+        t.old_revision = 2;
+        t.new_revision = 3;
+        CHECK(litryn_token_stream_update(p.tokens, p.source, &t) == LITRYN_ERROR_REVISION_MISMATCH);
+        t.old_revision = 1;
+        t.new_revision = 2;
+        CHECK(litryn_token_stream_update(p.tokens, p.source, &t) == LITRYN_OK);
+        CHECK(litryn_syntax_tree_update(p.tree, p.source, p.tokens, &t) == LITRYN_OK);
+        CHECK(litryn_syntax_tree_update(p.tree, p.source, p.tokens, &t) ==
+              LITRYN_ERROR_REVISION_MISMATCH);
+        CHECK(litryn_token_stream_update(p.tokens, p.source, &t) == LITRYN_ERROR_REVISION_MISMATCH);
+    }
+    destroy(&p);
+    return true;
+}
+
+/* Formatting each of many adjacent paragraphs of a story wraps every one: each paragraph's island
+ * reaches into the next one's, so they make one island, parsed once and not again from its start
+ * for each paragraph it takes in. With a heading between each pair the islands stay apart. */
+static bool adjacent_paragraph_formats(void)
+{
+    const size_t count = test_size_reduced() ? 800 : 3200;
+    const litryn_allocator allocator = litryn_allocator_system();
+    const size_t capacity = 16 + count * 96;
+    void *memory = NULL;
+    void *edit_memory = NULL;
+    CHECK(litryn_allocate(allocator, capacity, 1, &memory) == LITRYN_OK);
+    CHECK(litryn_allocate(allocator, 2 * count * sizeof(litryn_source_edit),
+                          _Alignof(litryn_source_edit), &edit_memory) == LITRYN_OK);
+    char *bytes = memory;
+    litryn_source_edit *edits = edit_memory;
+    for (int headed = 0; headed < 2; ++headed)
+    {
+        size_t length = (size_t)snprintf(bytes, capacity, "\\story(s){\n");
+        for (size_t i = 0; i < count; ++i)
+        {
+            if (headed && i % 2 == 0)
+            {
+                length += (size_t)snprintf(bytes + length, capacity - length,
+                                           "\\heading{Part %zu}\n\n", i / 2);
+            }
+            const size_t start = length;
+            length += (size_t)snprintf(bytes + length, capacity - length,
+                                       "Paragraph %zu holds a few plain words.", i);
+            edits[2 * i] = (litryn_source_edit){start, 0, "\\strong{", 8};
+            edits[2 * i + 1] = (litryn_source_edit){length, 0, "}", 1};
+            length += (size_t)snprintf(bytes + length, capacity - length, "\n\n");
+        }
+        length += (size_t)snprintf(bytes + length, capacity - length, "}\n");
+        CHECK(length < capacity);
+        pipeline p;
+        CHECK(initialize(&p, bytes, length, false));
+        CHECK(update(&p, edits, 2 * count));
+        CHECK(!p.tree->stats.full_fallback && p.tree->stats.reparsed_bytes == 0 &&
+              p.tree->stats.bytes <= litryn_source_length(p.source));
+        destroy(&p);
+    }
+    litryn_deallocate(allocator, edit_memory, 2 * count * sizeof(litryn_source_edit),
+                      _Alignof(litryn_source_edit));
+    litryn_deallocate(allocator, memory, capacity, 1);
+    return true;
+}
+
+static bool block_reuse(void)
+{
+    const char pattern[] = "First paragraph alpha with ordinary words.\n"
+                           "Second physical line alpha beta gamma.\n"
+                           "Third physical line with more ordinary words.\n\n";
+    const size_t pattern_length = sizeof(pattern) - 1;
+    /* 2 MiB; at the sanitizer size, whose full parses for the oracle are most of this test's time,
+     * 256 KiB, which reaches the same lines and branches across as many blocks as the edits need
+     * (docs/VALIDATION.md "Sanitizer sizes"). */
+    const size_t size = test_size_reduced() ? 256u * 1024u : 2u * 1024u * 1024u;
+    const size_t repetitions = size / pattern_length + 1u;
+    const size_t length = repetitions * pattern_length;
+    const litryn_allocator allocator = litryn_allocator_system();
+    void *memory = NULL;
+    unsigned char *bytes = NULL;
+    pipeline p;
+    CHECK(litryn_allocate(allocator, length, 1, &memory) == LITRYN_OK);
+    bytes = memory;
+    for (size_t i = 0; i < repetitions; ++i)
+    {
+        memcpy(bytes + i * pattern_length, pattern, pattern_length);
+    }
+    CHECK(initialize(&p, bytes, length, false));
+    litryn_deallocate(allocator, bytes, length, 1);
+    {
+        const size_t clusters[] = {0, repetitions / 2u, repetitions - 2u};
+        const size_t offsets[] = {4, 27, 83};
+        for (size_t i = 0; i < 3; ++i)
+        {
+            const size_t at = clusters[i] * pattern_length + offsets[i];
+            const litryn_source_edit edit = {at, 1, "Z", 1};
+            CHECK(update(&p, &edit, 1));
+            CHECK(!p.tokens->stats.full_fallback && p.tokens->stats.bytes < length / 16u);
+            CHECK(!p.tree->stats.full_fallback && p.tree->stats.bytes < length / 16u);
+            CHECK(p.tree->stats.reused_records > litryn_syntax_tree_node_count(p.tree) * 3u / 4u);
+            CHECK(p.tree->stats.reused_views > 16);
+        }
+    }
+    destroy(&p);
+    {
+        const size_t raw_length = 65536;
+        const size_t total = raw_length + 20;
+        void *raw_memory = NULL;
+        unsigned char *raw = NULL;
+        size_t closer;
+        CHECK(litryn_allocate(allocator, total, 1, &raw_memory) == LITRYN_OK);
+        raw = raw_memory;
+        memcpy(raw, "```\n", 4);
+        memset(raw + 4, 'x', raw_length);
+        raw[4 + raw_length] = '\n';
+        closer = 5 + raw_length;
+        memcpy(raw + closer, "```\nAfter\n", 10);
+        CHECK(initialize(&p, raw, closer + 10, false));
+        litryn_deallocate(allocator, raw, total, 1);
+        {
+            const litryn_source_edit edit = {closer, 3, "``", 2};
+            CHECK(update(&p, &edit, 1));
+            CHECK(p.tree->stats.bytes > raw_length);
+        }
+        destroy(&p);
+    }
+    return true;
+}
+
+static bool inline_reuse(void)
+{
+    const char prefix[] =
+        "Paragraph *formatted\r\ntext* \\@ `code payload` $ math payload $ tail. ";
+    unsigned char pattern[4096];
+    const size_t pattern_length = sizeof(pattern);
+    const size_t repetitions = (2u * 1024u * 1024u) / pattern_length + 1u;
+    const size_t length = repetitions * pattern_length;
+    const litryn_allocator allocator = litryn_allocator_system();
+    void *memory = NULL;
+    unsigned char *bytes = NULL;
+    pipeline p;
+    const size_t offsets[] = {10u, 26u, 10u, 26u};
+    const size_t paragraphs[] = {2u, repetitions / 2u, repetitions - 3u, repetitions / 2u + 3u};
+    memset(pattern, 'x', sizeof(pattern));
+    memcpy(pattern, prefix, sizeof(prefix) - 1u);
+    pattern[sizeof(pattern) - 2u] = '\n';
+    pattern[sizeof(pattern) - 1u] = '\n';
+    CHECK(litryn_allocate(allocator, length, 1, &memory) == LITRYN_OK);
+    bytes = memory;
+    for (size_t i = 0; i < repetitions; ++i)
+    {
+        memcpy(bytes + i * pattern_length, pattern, pattern_length);
+    }
+    CHECK(initialize(&p, bytes, length, false));
+    litryn_deallocate(allocator, bytes, length, 1);
+    for (size_t i = 0; i < sizeof(offsets) / sizeof(offsets[0]); ++i)
+    {
+        const size_t at = paragraphs[i] * pattern_length + offsets[i];
+        const litryn_source_edit edit = {at, 1, "Z", 1};
+        CHECK(update(&p, &edit, 1));
+        CHECK(!p.tree->stats.full_fallback);
+        CHECK(p.tree->stats.bytes < length / 16u);
+        CHECK(p.tree->stats.reused_records > litryn_syntax_tree_node_count(p.tree) * 3u / 4u);
+        CHECK(p.tree->stats.reused_views > 16u);
+    }
+    destroy(&p);
+    return true;
+}
+
+static bool incremental_failures(void)
+{
+    unsigned char bytes[8192];
+    const char pattern[] = "Paragraph \\strong{outer \\emph{inner} outer} \\@ punctuation.\n"
+                           "-- note\n\\lua{local text = [=[ } ]=]; return text}\n"
+                           "\\call(value: [one, two]){Nested.}\n"
+                           "\\strong{unfinished.\n";
+    const size_t n = sizeof(pattern) - 1;
+    const size_t length = n * 4;
+    litryn_source *source = NULL;
+    litryn_source *old_source = NULL;
+    litryn_token_stream *baseline_tokens = NULL;
+    litryn_syntax_tree *baseline_tree = NULL;
+    const litryn_source_edit edits[] = {{n + 10, 1, ":= bad(\n", 8}, {n * 3 + 10, 1, "2", 1}};
+    const litryn_text_change changes[] = {{n + 10, 1, 8}, {n * 3 + 10, 1, 1}};
+    const litryn_text_transition t = {1, 2, length, length + 7, changes, 2};
+    for (size_t i = 0; i < length; ++i)
+    {
+        bytes[i] = (unsigned char)pattern[i % n];
+    }
+    CHECK(litryn_source_create(litryn_allocator_system(), bytes, length, &source) == LITRYN_OK);
+    CHECK(litryn_source_create(litryn_allocator_system(), bytes, length, &old_source) == LITRYN_OK);
+    CHECK(litryn_token_stream_create(litryn_allocator_system(), &baseline_tokens) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &baseline_tree) == LITRYN_OK);
+    CHECK(litryn_token_stream_lex(baseline_tokens, old_source, 1) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_parse(baseline_tree, old_source, baseline_tokens, 1) == LITRYN_OK);
+    CHECK(litryn_source_apply(source, 1, edits, 2) == LITRYN_OK);
+    for (size_t phase = 0; phase < 2; ++phase)
+    {
+        size_t failures = 0;
+        bool succeeded = false;
+        for (size_t nth = 1; nth < 512; ++nth)
+        {
+            test_allocator_state state = {0};
+            litryn_token_stream *tokens = NULL;
+            litryn_syntax_tree *tree = NULL;
+            litryn_syntax_tree before_tree;
+            litryn_token_stream before_tokens;
+            litryn_result result;
+            size_t live;
+            CHECK(litryn_token_stream_create(phase == 0 ? test_allocator_make(&state)
+                                                        : litryn_allocator_system(),
+                                             &tokens) == LITRYN_OK);
+            CHECK(litryn_syntax_tree_create(phase == 1 ? test_allocator_make(&state)
+                                                       : litryn_allocator_system(),
+                                            &tree) == LITRYN_OK);
+            CHECK(litryn_token_stream_lex(tokens, old_source, 1) == LITRYN_OK);
+            CHECK(litryn_syntax_tree_parse(tree, old_source, tokens, 1) == LITRYN_OK);
+            if (phase == 1)
+            {
+                CHECK(litryn_token_stream_update(tokens, source, &t) == LITRYN_OK);
+            }
+            memcpy(&before_tree, tree, sizeof(before_tree));
+            memcpy(&before_tokens, tokens, sizeof(before_tokens));
+            live = state.live_count;
+            state.fail_on_attempt = state.attempts + nth;
+            result = phase == 0 ? litryn_token_stream_update(tokens, source, &t)
+                                : litryn_syntax_tree_update(tree, source, tokens, &t);
+            state.fail_on_attempt = 0;
+            if (result == LITRYN_OK)
+            {
+                succeeded = true;
+            }
+            else
+            {
+                CHECK(result == LITRYN_ERROR_OUT_OF_MEMORY && state.live_count == live &&
+                      !state.metadata_error);
+                CHECK(memcmp(tree, &before_tree, sizeof(before_tree)) == 0);
+                CHECK(memcmp(tokens, &before_tokens, sizeof(before_tokens)) == 0);
+                CHECK(test_syntax_equal(tree, baseline_tree));
+                if (phase == 0)
+                {
+                    CHECK(same_tokens(tokens, baseline_tokens));
+                }
+                ++failures;
+                /* Alternate retry and destruction immediately after failure. */
+                if (nth % 2 == 0)
+                {
+                    CHECK((phase == 0
+                               ? litryn_token_stream_update(tokens, source, &t)
+                               : litryn_syntax_tree_update(tree, source, tokens, &t)) == LITRYN_OK);
+                }
+            }
+            /* Full replacement after partial sharing must release every block. */
+            if (nth % 3 == 0)
+            {
+                CHECK(litryn_token_stream_lex(tokens, source, 2) == LITRYN_OK);
+                CHECK(litryn_syntax_tree_parse(tree, source, tokens, 2) == LITRYN_OK);
+            }
+            litryn_token_stream_destroy(tokens); /* CST owns its own ledger. */
+            if (tree->source_revision != 0)
+            {
+                litryn_token token;
+                CHECK(litryn_syntax_tree_ledger_token(tree, 0, &token) == LITRYN_OK);
+            }
+            litryn_syntax_tree_destroy(tree);
+            CHECK(state.live_count == 0 && state.allocations == state.deallocations &&
+                  !state.metadata_error);
+            if (succeeded)
+            {
+                break;
+            }
+        }
+        CHECK(succeeded && failures > 3);
+    }
+    litryn_syntax_tree_destroy(baseline_tree);
+    litryn_token_stream_destroy(baseline_tokens);
+    litryn_source_destroy(source);
+    litryn_source_destroy(old_source);
+    return true;
+}
+
+static bool compaction_compatibility(void)
+{
+    const unsigned char malformed[] = {0xef, 0xbb, 0xbf, '\\', 'd',  'o',  'c',  'u', 'm',
+                                       'e',  'n',  't',  '{',  '\n', '"',  'u',  'n', 't',
+                                       'e',  'r',  'm',  'i',  'n',  'a',  't',  'e', 'd',
+                                       '\r', '\n', '`',  '`',  '`',  '\n', 0xff, 0,   '\n'};
+    pipeline p;
+    litryn_token_stream token_state;
+    litryn_syntax_tree tree_state;
+    litryn_u64 revision;
+    CHECK(initialize(&p, malformed, sizeof(malformed), true));
+    revision = litryn_source_revision(p.source);
+    memcpy(&token_state, p.tokens, sizeof(token_state));
+    memcpy(&tree_state, p.tree, sizeof(tree_state));
+    CHECK(test_syntax_check(p.tree, p.source, p.tokens, malformed, sizeof(malformed)));
+    CHECK(litryn_source_compact(p.source, revision) == LITRYN_OK);
+    CHECK(litryn_source_revision(p.source) == revision);
+    CHECK(memcmp(&token_state, p.tokens, sizeof(token_state)) == 0);
+    CHECK(memcmp(&tree_state, p.tree, sizeof(tree_state)) == 0);
+    CHECK(test_syntax_check(p.tree, p.source, p.tokens, malformed, sizeof(malformed)));
+    for (size_t round = 0; round < 8u; ++round)
+    {
+        const unsigned char byte = (unsigned char)(0x90u + round);
+        const size_t at = litryn_source_length(p.source) / 2u;
+        const litryn_source_edit edit = {at, round % 3u == 2u ? 1u : 0u, &byte, 1};
+        const litryn_u64 before = litryn_source_revision(p.source);
+        CHECK(update(&p, &edit, 1));
+        CHECK(litryn_source_revision(p.source) == before + 1u);
+        revision = litryn_source_revision(p.source);
+        CHECK(litryn_source_compact(p.source, revision) == LITRYN_OK);
+        CHECK(litryn_source_revision(p.source) == revision);
+        CHECK(p.tree->source_revision == revision && p.tokens->source_revision == revision);
+    }
+    {
+        void *bytes = NULL;
+        const size_t length = litryn_source_length(p.source);
+        CHECK(litryn_allocate(litryn_allocator_system(), length, 1, &bytes) == LITRYN_OK);
+        CHECK(litryn_source_copy(p.source, litryn_source_revision(p.source), 0, length, bytes) ==
+              LITRYN_OK);
+        CHECK(test_syntax_check(p.tree, p.source, p.tokens, bytes, length));
+        litryn_deallocate(litryn_allocator_system(), bytes, length, 1);
+    }
+    destroy(&p);
+    for (size_t fail = 1; fail <= 3u; ++fail)
+    {
+        test_allocator_state state = {0};
+        litryn_source *source = NULL;
+        litryn_token_stream *tokens = NULL;
+        litryn_syntax_tree *tree = NULL;
+        const litryn_source_edit edit = {0, 0, malformed, sizeof(malformed)};
+        litryn_u64 current;
+        CHECK(litryn_source_create(test_allocator_make(&state), NULL, 0, &source) == LITRYN_OK);
+        CHECK(litryn_source_apply(source, 1, &edit, 1) == LITRYN_OK);
+        current = litryn_source_revision(source);
+        CHECK(litryn_token_stream_create(litryn_allocator_system(), &tokens) == LITRYN_OK);
+        CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &tree) == LITRYN_OK);
+        CHECK(litryn_token_stream_lex(tokens, source, current) == LITRYN_OK);
+        CHECK(litryn_syntax_tree_parse(tree, source, tokens, current) == LITRYN_OK);
+        state.fail_on_attempt = state.attempts + fail;
+        CHECK(litryn_source_compact(source, current) == LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(test_syntax_check(tree, source, tokens, malformed, sizeof(malformed)));
+        state.fail_on_attempt = 0;
+        CHECK(litryn_source_compact(source, current) == LITRYN_OK);
+        CHECK(test_syntax_check(tree, source, tokens, malformed, sizeof(malformed)));
+        litryn_syntax_tree_destroy(tree);
+        litryn_token_stream_destroy(tokens);
+        litryn_source_destroy(source);
+        CHECK(state.live_count == 0 && state.allocations == state.deallocations &&
+              !state.metadata_error);
+    }
+    return true;
+}
+
+static bool retained_placement_dependency(void)
+{
+    const char source[] = "\\call words\n--before\n\\figure(x: 1)\n--after\nTail text.\n";
+    for (size_t fragmented = 0; fragmented < 2; ++fragmented)
+    {
+        pipeline p;
+        CHECK(initialize(&p, source, sizeof(source) - 1, fragmented != 0));
+        const litryn_source_edit tail = {(size_t)(strstr(source, "Tail") - source), 1, "N", 1};
+        CHECK(update(&p, &tail, 1));
+        const litryn_source_edit command = {(size_t)(strstr(source, "figure") - source), 6,
+                                            "word tail", 9};
+        CHECK(update(&p, &command, 1));
+        size_t paragraphs = 0;
+        size_t standalone = 0;
+        for (size_t i = 0; i < litryn_syntax_tree_node_count(p.tree); ++i)
+        {
+            litryn_syntax_node_info n;
+            CHECK(litryn_syntax_tree_node(p.tree, i, &n) == LITRYN_OK);
+            paragraphs += n.kind == LITRYN_SYNTAX_PARAGRAPH;
+            standalone += n.kind == LITRYN_SYNTAX_STANDALONE_CONSTRUCT;
+        }
+        CHECK(paragraphs == 1 && standalone == 0);
+        destroy(&p);
+    }
+    return true;
+}
+
+/* Minimized randomized witnesses. Each step must reproduce the full parse:
+ * edits inside nested Content or after a dependency owner must not leave a
+ * following checkpoint's relative lookahead distance stale or skip the
+ * predecessor that inspected the edited line. */
+static bool lookahead_dependency_spans(void)
+{
+    static const struct
+    {
+        const char *source;
+        size_t length;
+
+        struct
+        {
+            size_t start, removed;
+            const char *inserted;
+            size_t inserted_length;
+        } edits[5];
+
+        size_t steps[5]; /* Edits per step; zero ends the sequence. */
+    } cases[] = {
+        {"\0{a}\n--[=[\n]=]\n\\lua{[}\ngd ",
+         26,
+         {{2, 1, "(\0", 2},
+          {27, 0,
+           "(>\0"
+           "1",
+           4},
+          {25, 2, "b", 1},
+          {10, 1, "`", 1},
+          {21, 1, "`{*", 3}},
+         {1, 1, 1, 2, 0}},
+        {"\0{{}a\n\\l\n}\n--[=[\n]=]\n\\lua{[}\ngd ",
+         32,
+         {{4, 1, "(\0", 2},
+          {33, 0,
+           "(>\0"
+           "1",
+           4},
+          {31, 2, "b", 1},
+          {16, 1, "`", 1},
+          {27, 1, "`{*", 3}},
+         {1, 1, 1, 2, 0}},
+        {".\n\\a{}\n--/c}m", 13, {{9, 2, "\n{", 2}}, {1, 0}},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        pipeline p;
+        CHECK(initialize(&p, cases[i].source, cases[i].length, false));
+        size_t at = 0;
+        for (size_t step = 0; cases[i].steps[step] != 0; ++step)
+        {
+            litryn_source_edit edits[2];
+            for (size_t k = 0; k < cases[i].steps[step]; ++k, ++at)
+            {
+                edits[k] = (litryn_source_edit){
+                    cases[i].edits[at].start, cases[i].edits[at].removed,
+                    cases[i].edits[at].inserted, cases[i].edits[at].inserted_length};
+            }
+            CHECK(update(&p, edits, cases[i].steps[step]));
+        }
+        destroy(&p);
+    }
+    return true;
+}
+
+bool test_incremental(void)
+{
+    CHECK(retained_placement_dependency());
+    CHECK(transitions());
+    CHECK(focused());
+    CHECK(comment_prefix_edits());
+    CHECK(literal_group_edits());
+    CHECK(table_cell_edits());
+    CHECK(adjacent_changes());
+    CHECK(lexical_islands_and_metadata());
+    CHECK(lexical_metadata_lifecycle());
+    CHECK(block_transitions());
+    CHECK(inline_transitions());
+    CHECK(randomized());
+    CHECK(lookahead_dependency_spans());
+    CHECK(mixed_input_randomized());
+    CHECK(inline_randomized());
+    CHECK(reuse_and_association());
+    CHECK(block_reuse());
+    CHECK(adjacent_paragraph_formats());
+    CHECK(inline_reuse());
+    CHECK(incremental_failures());
+    CHECK(compaction_compatibility());
+    return true;
+}

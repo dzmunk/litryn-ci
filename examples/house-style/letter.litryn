@@ -1,0 +1,13 @@
+\use(office, file: "styles/house.litryn")
+
+-- The same library artwork as the report's, its tab given this letter's words.
+\paginate(letter, decorations: \office.page-mark(tag: "House letter"), text-style: office.body){
+\block(office.lead){To the reader}
+
+This letter chose a different qualifier for the same library file. Its names resolve
+to the same declarations and the same exact bytes.
+
+\office.note{Commands read the same here.}
+
+\office.signoff(who: "The editors")
+}
