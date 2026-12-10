@@ -2,7 +2,6 @@ import { assert, test } from '../../testing/browser_harness';
 import { origin, settings, settle, setup } from '../../testing/text_properties_fixture';
 import type { CountedReading } from '../../protocol';
 import { createTextProperties } from './text_properties';
-import type { KitChoice } from '../kit/dropdown';
 
 const PLATE: CountedReading = {
     element: 'figure',
@@ -56,9 +55,9 @@ test('in a numbered element, Numbering shows its kind’s options and its own', 
     assert.ok(field('mark-style').hidden, 'a mark style is a note’s');
     assert.ok(!field('label-style').hidden, 'every numbered kind has a label style');
     assert.ok(field('label-separator').hidden, 'a label separator is a caption’s');
-    const style = field('style').querySelector<KitChoice>('.kit-dropdown__trigger')!;
+    const style = field('style').querySelector('select')!;
     assert.equal(
-        style.choices.map((o) => o.label).join(', '),
+        [...style.options].map((o) => o.text).join(', '),
         'None, Body, Quote',
         'the document’s named styles',
     );
@@ -69,7 +68,7 @@ test('in a numbered element, Numbering shows its kind’s options and its own', 
 
 test('in a numbered element, Numbering writes each of its own options', async (root) => {
     const { text, ran, field, input } = await numbered(root);
-    const style = field('style').querySelector<KitChoice>('.kit-dropdown__trigger')!;
+    const style = field('style').querySelector('select')!;
     input('own-numbering').value = 'roman';
     input('own-numbering').dispatchEvent(new Event('change'));
     await settle();

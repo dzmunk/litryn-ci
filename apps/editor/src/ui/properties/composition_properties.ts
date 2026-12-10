@@ -5,12 +5,11 @@
 // Right-click the section for Show in Source.
 import { say } from '../../messages/say';
 import { make } from '../kit/dom';
-import { type KitField, type KitTextField, textField, typingIn } from '../kit/field';
+import { type KitField, type KitTextField, textField } from '../kit/field';
 import { contextMenu, menuButton } from '../kit/menu';
 import { numberField } from '../kit/number_field';
 import { panelSection } from '../kit/section';
-import type { KitChoice } from '../kit/dropdown';
-import { type KitSelectField, selectField } from '../kit/select_field';
+import { selectField } from '../kit/select_field';
 import { sliderNumber } from '../kit/slider_number';
 import { type UiContext, runCommand } from '../shell/context';
 import {
@@ -24,10 +23,7 @@ import type { ReleaseLanguage } from '../../edits/languages';
 import { languageList } from './language_list';
 import { amountsField } from './protrusion_amounts';
 
-type Field = KitField<HTMLInputElement | KitChoice> & {
-    value?: string;
-    setChoices?: KitSelectField['setChoices'];
-};
+type Field = KitField<HTMLInputElement | HTMLSelectElement> & { value?: string };
 type Bound = { name: CompositionField; field: Field };
 
 export const ALIGNMENTS = [
@@ -38,11 +34,6 @@ export const ALIGNMENTS = [
     'Justify, last line centred',
     'Justify all lines',
 ].map((label, i) => ({ value: String(i), label }));
-/** Hyphenation's choices; Auto is disabled where the language has no patterns. */
-const HYPHENATION = [
-    { value: '0', label: 'Off' },
-    { value: '1', label: 'Auto' },
-];
 export const OFF_ON = (on: string) => [
     { value: '0', label: 'Off' },
     { value: '1', label: on },
@@ -176,7 +167,7 @@ function createFields(
     const hyphenate = choice('hyphenate', {
         label: 'Hyphenation',
         test: 'typography.hyphenation',
-        choices: HYPHENATION,
+        choices: OFF_ON('Auto'),
     });
     return { bound, add, choice, align, language, hyphenate };
 }
@@ -292,7 +283,7 @@ function statusLines() {
 /** Writes the facts into the section; a field being edited keeps what is typed. */
 function show(
     view: { bound: Bound[]; lines: ReturnType<typeof statusLines>; glyphDesired: HTMLElement },
-    hyphenate: KitSelectField,
+    hyphenate: KitField<HTMLSelectElement>,
     facts: CompositionFacts | null,
 ) {
     const { refused, availability } = view.lines;
@@ -303,17 +294,12 @@ function show(
         field.setDisabled(!editable || (name === 'language' && facts!.languageLocked));
         const value = facts?.values[name] ?? '';
         if (field.value !== undefined) showValue(field as KitTextField, value);
-        else if (!typingIn(field.control)) field.control.value = value;
+        else if (document.activeElement !== field.control) field.control.value = value;
     }
     view.glyphDesired.textContent = facts?.glyphDesired ? `${facts.glyphDesired}%` : '';
-    const none = !!facts && !facts.hyphenation;
-    hyphenate.setChoices(
-        HYPHENATION.map((c) =>
-            c.value === '1' && none
-                ? { ...c, disabled: true, reason: say('properties.no-auto-hyphenation') }
-                : c,
-        ),
-    );
+    const auto = hyphenate.control.options[1]!;
+    auto.disabled = !!facts && !facts.hyphenation;
+    auto.title = auto.disabled ? say('properties.no-auto-hyphenation') : '';
     const missing = !facts?.refused && facts && !facts.optimizer;
     availability.textContent = missing ? say('properties.no-paragraph-composer') : '';
     availability.hidden = !missing;

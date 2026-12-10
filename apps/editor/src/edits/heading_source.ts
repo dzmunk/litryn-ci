@@ -169,6 +169,73 @@ export function elementStyleChanges(source: string, from: number, to: number, st
 }
 
 /**
+ * Sets or clears (`numbering` empty) the own `numbering:` of the list whose header holds the
+ * caret (LANGUAGE §8): `\list(kind: numbered){` becomes `\list(kind: numbered, numbering:
+ * roman){`. A style's name, or a format written as a string.
+ */
+export function listNumberingChanges(source: string, from: number, to: number, numbering: string) {
+    if (from < 0 || to < from || to > source.length) throw Error('Invalid source list selection.');
+    const spelled = /^(?:arabic|roman|upper-roman|alpha|upper-alpha|symbols|none)$/.test(numbering)
+        ? numbering
+        : numbering
+          ? JSON.stringify(numbering)
+          : '';
+    if (spelled.startsWith('"') && !/\{n(?::[iIaA*])?\}/.test(numbering))
+        throw refusal('edits.numbering-format', { n: '{n}', p: '{p}' });
+    return listOptionChanges(source, from, to, 'numbering', spelled);
+}
+
+/**
+ * Sets or clears (empty) a bulleted list's own `marker:` (a string of 1 to 15 bytes) or its
+ * `marker-gap:` (zero or more, points unless it ends in `em`) in the header holding the caret
+ * (LANGUAGE §6).
+ */
+export function listMarkerChanges(
+    source: string,
+    from: number,
+    to: number,
+    key: 'marker' | 'marker-gap',
+    value: string,
+) {
+    if (from < 0 || to < from || to > source.length) throw Error('Invalid source list selection.');
+    const trimmed = value.trim();
+    if (key === 'marker' && new TextEncoder().encode(value).length > 15)
+        throw refusal('edits.marker-length');
+    const gap = /^(\d+(?:\.\d+)?)\s*(pt|em)?$/.exec(trimmed);
+    if (key === 'marker-gap' && trimmed && !gap) throw refusal('edits.outline-marker-gap');
+    const spelled = !trimmed
+        ? ''
+        : key === 'marker'
+          ? JSON.stringify(value)
+          : `${gap![1]}${gap![2] ?? 'pt'}`;
+    return listOptionChanges(source, from, to, key, spelled);
+}
+
+function listOptionChanges(source: string, from: number, to: number, key: string, spelled: string) {
+    const header = listHeader(source, from, to);
+    // A list's kind says whether it is numbered (LANGUAGE "Lists"): numbering is a numbered
+    // list's look, a marker a bulleted one's.
+    const numbered = /(?:^|,)\s*kind\s*:\s*numbered\s*(?:,|$)/.test(header.options ?? '');
+    if (spelled && key === 'numbering' && !numbered) throw refusal('edits.list-numbering-bulleted');
+    if (spelled && key === 'marker' && numbered) throw refusal('edits.list-marker-numbered');
+    return optionChanges(header.at, header.options, spelled, key);
+}
+
+/** The `\list(…){` header holding the caret: where its options go, and those it writes. */
+function listHeader(source: string, from: number, to: number) {
+    const line = lineBounds(source, from, to);
+    const text = source.slice(line.start, line.end);
+    const headers = /\\list(?![A-Za-z0-9-])(?:\(((?:[^(){}"\\\r\n]|"[^"\r\n]*")*)\))?\{/g;
+    let header: RegExpExecArray | null = null;
+    for (let found = headers.exec(text); found; found = headers.exec(text)) {
+        const start = line.start + found.index;
+        if (from >= start && to < start + found[0].length) header = found;
+    }
+    if (!header || /--/.test(header[1] ?? '')) throw refusal('edits.list-caret');
+    return { at: line.start + header.index + '\\list'.length, options: header[1] };
+}
+
+/**
  * Sets or clears (`style` empty) the `style:` option of the object whose call starts at `at`
  * (its `\`): `\rectangle(x: 1in, …)` becomes `\rectangle(x: 1in, …, style: boxed)`. Its options
  * may span lines and hold records and calls; options holding a comment are edited in source.

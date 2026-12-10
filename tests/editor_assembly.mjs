@@ -89,20 +89,6 @@ const bundle = await build({
     loader: { '.css': 'empty' },
     plugins: [
         {
-            // A lazily loaded part's own stylesheet (`./x.css?text`): none here either.
-            name: 'stylesheet-text',
-            setup(builder) {
-                builder.onResolve({ filter: /\.css\?text$/ }, () => ({
-                    path: 'stylesheet',
-                    namespace: 'stylesheet-text',
-                }));
-                builder.onLoad({ filter: /.*/, namespace: 'stylesheet-text' }, () => ({
-                    contents: '',
-                    loader: 'text',
-                }));
-            },
-        },
-        {
             name: 'stand-ins',
             setup(builder) {
                 builder.onLoad({ filter: /\.ts$/ }, (args) => {

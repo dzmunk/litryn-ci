@@ -192,10 +192,8 @@ try {
         // In the margin above the harbour, so the whole picture is on the page.
         await placeAt(side, [0.3, 0.1]);
         await landed(sides);
-        // Each turned picture's box as painted: its own box's corners through its screen matrix
-        // (Firefox's client rectangle for a transformed <use> is not its painted one).
         const upright = await b.evaluate(
-            `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;return [...d.querySelectorAll('svg[data-image] > use')].filter(i=>i.getAttribute('transform')).map(i=>{const m=i.getScreenCTM(),x=+i.getAttribute('x'),y=+i.getAttribute('y'),w=+i.getAttribute('width'),h=+i.getAttribute('height'),p=[[x,y],[x+w,y],[x,y+h],[x+w,y+h]].map(([px,py])=>new DOMPoint(px,py).matrixTransform(m)),xs=p.map(q=>q.x),ys=p.map(q=>q.y);return [Math.max(...xs)-Math.min(...xs),Math.max(...ys)-Math.min(...ys)];});})()`,
+            `(()=>{const d=document.querySelector(${jsHook('preview.frame')}).contentDocument;const e=[...d.querySelectorAll('svg[data-image] > use')].filter(i=>i.getAttribute('transform')).map(i=>i.getBoundingClientRect());return e.map(r=>[r.width,r.height]);})()`,
         );
         // The example's and the user's: each shown wider than tall, 480 by 300 as shown.
         assert.equal(upright.length, 2, JSON.stringify(upright));

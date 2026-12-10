@@ -173,7 +173,6 @@ async function read(deps: ParagraphReadingDeps, held: Held, key: Key) {
             scopes: state ? (result.scopes ?? []) : [],
             list: state ? (result.list ?? null) : null,
             counted: state ? (result.counted ?? null) : null,
-            effective: (state && result.effective) || {},
             given,
             // A source caret has none when it is not in a paragraph's text the page shows.
             refused: state ? '' : say(source ? 'paragraph.source-caret' : 'paragraph.unread'),
@@ -187,7 +186,6 @@ async function read(deps: ParagraphReadingDeps, held: Held, key: Key) {
             scopes: [],
             list: null,
             counted: null,
-            effective: {},
             given: {},
             refused: shown(error),
         };

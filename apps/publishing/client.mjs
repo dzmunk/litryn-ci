@@ -1,12 +1,7 @@
 // Experimental SDK v1. The transport is private; source, receipts, composition
 // and edit authority stay in the existing engine session. No automatic retries.
 import { Buffer } from 'buffer';
-import {
-    base64Encode,
-    decodeProject,
-    requireProjectProfile,
-    PROJECT_LIMIT,
-} from '../editor/host/project.mjs';
+import { decodeProject, requireProjectProfile, PROJECT_LIMIT } from '../editor/host/project.mjs';
 import { COMPOSITION_FIELD } from '../editor/host/protocol_constants.mjs';
 import { compositionWireValue } from '../editor/host/composition_values.mjs';
 export const SDK_VERSION = 1;
@@ -421,19 +416,18 @@ export async function connectPublishing(adapter) {
                 requireProjectProfile(project, Buffer.from(current.projectProfile, 'base64'));
                 if (project.missing.length)
                     throw Error('Project dependencies missing: ' + project.missing.join(', '));
-                // A project's bytes are Uint8Arrays in a page: each is sent as base64 by base64Encode.
                 return state(
                     await post('open', {
                         ...token,
-                        bytes: base64Encode(project.entries.get('source.litryn')),
+                        bytes: project.entries.get('source.litryn').toString('base64'),
                         libraries: project.libraries.map(({ path, bytes: file }) => ({
                             path,
-                            bytes: base64Encode(file),
+                            bytes: file.toString('base64'),
                         })),
                         // The files images and fonts name, at their paths.
                         assets: project.assets.map(({ path, bytes: file }) => ({
                             path,
-                            bytes: base64Encode(file),
+                            bytes: file.toString('base64'),
                         })),
                         // The release's faces it carries, each with its family and version.
                         catalogue: project.catalogue.map(
@@ -441,7 +435,7 @@ export async function connectPublishing(adapter) {
                                 path,
                                 family,
                                 version,
-                                bytes: base64Encode(file),
+                                bytes: file.toString('base64'),
                             }),
                         ),
                         profile: current.projectProfile,

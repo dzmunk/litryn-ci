@@ -79,8 +79,7 @@ test('a select with no value is mixed until a choice', (root) => {
         value: null,
     });
     root.append(f.element);
-    assert.equal(f.control.value, '', 'nothing chosen');
-    assert.equal(f.control.textContent, 'Mixed', 'says Mixed');
+    assert.equal(f.control.selectedIndex, -1, 'nothing chosen');
     assert.ok(f.element.hasAttribute('data-mixed'), 'mixed');
 });
 

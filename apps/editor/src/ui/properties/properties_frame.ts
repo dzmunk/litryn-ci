@@ -4,7 +4,6 @@
 // A section's open state is remembered per kind of subject (the workspace's `collapsed`).
 import './properties_frame.css';
 import { make } from '../kit/dom';
-import { prependIcon } from '../kit/icons';
 import { type KitSection, sectionsIn } from '../kit/section';
 import { type UiContext, runCommand } from '../shell/context';
 import {
@@ -33,55 +32,28 @@ interface PropertiesFrame {
 /** The key a section's open state is remembered under: the subject's kind and its title. */
 const sectionKey = (kind: string, section: KitSection) => `${kind}:${section.heading}`;
 
-/** The icon before each kind's name; another kind takes the frame's. */
-const KIND_ICONS: Readonly<Record<string, string>> = {
-    Text: 'text',
-    'Text frame': 'frame',
-    Image: 'image',
-    Rectangle: 'rect',
-    Ellipse: 'ellipse',
-    Line: 'line',
-    Group: 'group',
-    Table: 'table',
-    Page: 'page',
-    Document: 'pages',
-};
-
 function frameHead() {
     const header = make('header', 'properties-frame__header');
     const subject = make('div', 'properties-frame__subject');
-    const icon = make('span', 'properties-frame__icon');
-    icon.setAttribute('aria-hidden', 'true');
     const kind = make('strong', 'properties-frame__kind');
     kind.dataset.test = 'properties.title';
     const where = make('span', 'properties-frame__where');
     where.dataset.test = 'properties.summary';
     where.setAttribute('role', 'status');
+    subject.append(kind, where);
     const find = make('input', 'properties-frame__find');
     find.type = 'search';
     find.placeholder = 'Find a property';
     find.setAttribute('aria-label', 'Find a property');
     find.dataset.test = 'properties.find';
-    const finder = make('label', 'properties-frame__finder');
-    prependIcon(finder, 'search');
-    finder.append(find);
-    subject.append(icon, kind, where, finder);
-    header.append(subject);
-    return { header, icon, kind, where, find };
-}
-
-/** The kind's name and icon, written only when the kind changes. */
-function showKind(head: ReturnType<typeof frameHead>, kind: string) {
-    if (head.kind.textContent === kind) return;
-    head.kind.textContent = kind;
-    head.icon.replaceChildren();
-    prependIcon(head.icon, KIND_ICONS[kind] ?? 'frame');
+    header.append(subject, find);
+    return { header, kind, where, find };
 }
 
 /** A row's label: a field's label, else its own text without a list's choices. */
 function rowLabel(row: HTMLElement) {
-    const labels = [...row.querySelectorAll('label, .properties__label')];
-    if (labels.length) return labels.map((label) => label.textContent ?? '').join(' ');
+    const label = row.querySelector('label, .properties__label');
+    if (label) return label.textContent ?? '';
     return [...row.childNodes]
         .filter((node) => !(node instanceof HTMLSelectElement))
         .map((node) => node.textContent ?? '')
@@ -159,7 +131,7 @@ export function createPropertiesFrame(
     };
     const showHeader = (next: FrameHeader) => {
         shown = next;
-        showKind(head, next.kind);
+        if (head.kind.textContent !== next.kind) head.kind.textContent = next.kind;
         if (head.where.textContent !== next.where) head.where.textContent = next.where;
         for (const entry of entries)
             entry.component.root.hidden = !entry.scopes.includes(next.scope);

@@ -135,7 +135,7 @@ export async function changePublishing(
     if (kind === 'frame-fit' && next?.status && next.fit) throw fitRefusal(next.fit.outcome);
     if (next?.status && next.treeRefusal) throw treeRefusal(next.treeRefusal);
     if (next?.status && next.refusalProblem)
-        throw refusedValue(intention, (await problemText(next.refusalProblem))!);
+        throw refusedValue(intention, problemText(next.refusalProblem)!);
     if (!next || next.status) throw new ChangeRefused(say('session.change-refused'));
 }
 

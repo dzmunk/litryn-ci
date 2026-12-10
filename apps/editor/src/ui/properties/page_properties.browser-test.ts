@@ -4,7 +4,6 @@ import { createStore } from '../../state/store';
 import { assert, test } from '../../testing/browser_harness';
 import type { UiContext } from '../shell/context';
 import { createPageProperties } from './page_properties';
-import type { KitChoice } from '../kit/dropdown';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const inches = (numerator: string, denominator = '1') => ({ numerator, denominator });
@@ -77,10 +76,10 @@ test("a paginate's page shows its page box; a designed page its numbering alone"
         control<HTMLInputElement>(paginate, `[data-test-key="${key}"] input`).value;
     assert.equal(length('width'), '8.5in', 'its width in inches');
     assert.equal(length('bleed.right'), '0.125in', 'a bleed edge');
-    assert.equal(control<KitChoice>(paginate, '.kit-dropdown__trigger').value, '6', 'Letter');
-    const style = control<KitChoice>(
+    assert.equal(control<HTMLSelectElement>(paginate, 'select').value, '6', 'Letter');
+    const style = control<HTMLSelectElement>(
         numbering,
-        '[data-test="page-numbering.style"] .kit-dropdown__trigger',
+        '[data-test="page-numbering.style"] select',
     );
     assert.equal(style.value, 'roman', 'its numbering');
     show('cover');
@@ -119,9 +118,9 @@ test('a length commits as typed; a refusal shows under its field', async (root) 
     const error = control(properties.root, '[data-test="paginate.error"]');
     assert.equal(error.textContent, 'No.', 'the reason');
     assert.equal(field('gutter').closest('.kit-field')!.nextElementSibling, error, 'under it');
-    const style = control<KitChoice>(
+    const style = control<HTMLSelectElement>(
         properties.root,
-        '[data-test="page-numbering.style"] .kit-dropdown__trigger',
+        '[data-test="page-numbering.style"] select',
     );
     style.value = 'alpha';
     style.dispatchEvent(new Event('change'));

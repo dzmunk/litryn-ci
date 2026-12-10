@@ -31,7 +31,6 @@ export function createStarterList(props: { open(starter: Starter): void }) {
     for (const starter of starters) {
         const button = document.createElement('button'),
             description = document.createElement('p');
-        button.className = 'kit-button';
         button.textContent = starter.name;
         button.dataset.starter = starter.id;
         button.dataset.test = 'new.starter';
