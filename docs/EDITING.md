@@ -288,8 +288,10 @@ it).
 START and END write inside the innermost `\block` holding that edge, outside suppressed edge
 whitespace and comment lines. Explicit `\space` and hard breaks at the caret are
 UNSUPPORTED_BOUNDARY_TRIVIA; declarations, malformed shells and
-unsupported neighbours are barriers. Shift+Enter and modified Enter refuse; there is no newline
-fallback.
+unsupported neighbours are barriers. Enter with Ctrl, Alt or Cmd is no paragraph intention.
+Shift+Enter is none either: it is a typed line break, which the literal planner writes
+`\newline{}` at the caret or over the selection, its empty body ending the name before whatever
+follows (LANGUAGE "Tokens").
 
 A fixed scope's or span's body is inline text (LANGUAGE §12), so Enter inside one closes every
 scope and span up to the paragraph or a `\block`'s body and reopens them outer first, a span with
@@ -360,7 +362,7 @@ Backspace at any other heading's start makes it a plain paragraph, with the line
 it apart from text written beside it. Deleting all of a heading's or caption's text refuses
 (UNSUPPORTED_EMPTY_BLOCK): the language has no empty heading (3301). Scopes stay as
 written; bytes the join would fuse refuse. The empty story's two-paragraph rewrite
-(`two_paragraphs` in `cli/live_session.c`) applies only to an insertion.
+(`two_paragraphs` in `app/live_session.c`) applies only to an insertion.
 
 ### Fixed-format leaves
 
@@ -448,7 +450,7 @@ paragraph leaving `\blankline{}` (never the story's only text). Typing over such
 range ending inside one, refuses. Enter at a caret whose whole projection refuses is planned again
 windowed and committed only where the window holds an ATOM (`atoms` in
 `litryn_edit_paragraph_context`). A paragraph style or composition change over such a paragraph is
-planned windowed at its start (`format_selection` in `cli/live_session.c`,
+planned windowed at its start (`format_selection` in `app/live_session.c`,
 `litryn_authored_format_range_atoms`) within the paragraph's or its scope's bytes; one refused for
 another reason, or a cell's or item's paragraph holding an object, stays refused. A paragraph's new
 scope closes before the whitespace ending its last line. A window in a note's body plans there.
@@ -494,11 +496,11 @@ BODY interior from current delimiter origins, never its braces, header, other ar
 prose. Collected endnote text keeps the story's authority but plans in the note's body
 (`litryn_forward_target.scope`); a range across notes, or a note and text, refuses. The page sends
 typed text as strict UTF-8 of at most 65,536 bytes without CR, LF or NUL (`payload` in
-`cli/native_input.js`).
+`app/native_input.js`).
 
 The coordinator stages a plan's edits within the session policy's edit and storage limits and calls
 `litryn_live_apply` once. Planning charges 100,000 records and a byte allowance of 1 MB or four
-times the source length, whichever is larger (`forward_limits` in `cli/live_session.c`). A session
+times the source length, whichever is larger (`forward_limits` in `app/live_session.c`). A session
 accepts 1,000,000 edit operations, no-ops included. Capture of targets, GAPs and stops has no fixed
 ceiling (`litryn_native_capture_default_limits`,
 [DEVELOPMENT](DEVELOPMENT.md#no-artificial-limits)): counts are bounded by the memory they take,
@@ -587,8 +589,13 @@ intervals never enter margins.
 `litryn_native_edit_move` queries only the detached owner. Left/Right move in physical x order on a
 line, then to the adjacent line holding the target, across pages; the two affinities of one
 boundary (`same_boundary`) are one position, the `after` member when co-located, and each step
-strictly changes rank. At a target's end a Text caret continues into the adjacent Text of its
-navigation group (a read-only publication-local partition), skipping the shared boundary;
+strictly changes rank. Where they stand on two lines (a soft wrap, or a word hyphenated there) the
+position is the next line's start, where typing appears, as Word's caret is: Right onto it stands
+there (downstream), Left onto it from that line stays there and the next Left leaves it, Home on
+that line gives it; only End (`litryn_native_edit_line_edge`) or a click there gives the line
+end's own place (upstream), the caret staying on the line clicked. At a target's end a Text caret
+continues into the adjacent Text of its navigation group (a read-only publication-local
+partition), skipping the shared boundary;
 fallback inspects only the immediate neighbour, through a blank, or line ±1. Up/Down pick the
 nearest x on the adjacent line of the group. A line with no cell (a list marker's) is crossed
 (`lines_adjacent` in `src/native_edit.c`). Adjacency is reading order through columns, lanes and

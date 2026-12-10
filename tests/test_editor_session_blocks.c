@@ -258,6 +258,66 @@ static bool blankline_in_block_typing(void)
     return true;
 }
 
+/* A letter deleted from a paragraph followed by a \blankline{} paragraph, and Enter then Backspace
+ * at its end, with plans reused and every reused stage verified: each prepare equals its cold
+ * build, the empty paragraph's bytes having moved though no chunk maps them. */
+static bool deletion_before_blankline(void)
+{
+    static const char source[] =
+        "\\style(b,leading:15pt,font-size:11pt)\n"
+        "\\artwork(mark){\\rectangle(x:0in,y:0in,width:0.25in,height:0.25in)}\n"
+        "\\paginate(s,width:3in,height:3in,margin:0.25in){Ztai\n\n\\blankline{}}\n";
+    test_allocator_state memory = {0};
+    litryn_live_native_policy worker = worker_policy(true);
+    litryn_live_policy policy = session_policy();
+    policy.native = &worker;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1981, &policy,
+                                                  source, strlen(source), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    litryn_live_edit_target caret;
+    CHECK(stop_target(session, 3, false, &caret));
+    bool committed = false;
+    CHECK(key_delete(session, caret, false, 1, &committed) && committed);
+    CHECK(bytes_are(session,
+                    "\\style(b,leading:15pt,font-size:11pt)\n"
+                    "\\artwork(mark){\\rectangle(x:0in,y:0in,width:0.25in,height:0.25in)}\n"
+                    "\\paginate(s,width:3in,height:3in,margin:0.25in){Zti\n\n\\blankline{}}\n"));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    /* Enter at the end of the text, then Backspace joining the empty paragraph it made. */
+    CHECK(stop_target(session, 3, true, &caret));
+    litryn_editor_command enter = {.sequence = 2,
+                                   .revision = litryn_editor_session_state(session).revision,
+                                   .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                   .target = caret,
+                                   .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &enter, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    CHECK(settled_caret(session, &caret));
+    CHECK(key_delete(session, caret, false, 3, &committed) && committed);
+    CHECK(bytes_are(session,
+                    "\\style(b,leading:15pt,font-size:11pt)\n"
+                    "\\artwork(mark){\\rectangle(x:0in,y:0in,width:0.25in,height:0.25in)}\n"
+                    "\\paginate(s,width:3in,height:3in,margin:0.25in){Zti\n\n\\blankline{}}\n"));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    puts("PASS a letter deleted, and Enter then Backspace, before a \\blankline{} paragraph, plans "
+         "reused and verified, each equal to cold");
+    return true;
+}
+
 /* A \quote's paragraphs are typed into like any block's. */
 static bool quote_typing(void)
 {
@@ -1633,6 +1693,7 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(lane_reading_order());
     SESSION_CASE(heading_keeps_with_list());
     SESSION_CASE(blankline_in_block_typing());
+    SESSION_CASE(deletion_before_blankline());
     SESSION_CASE(space_kind_editing());
     SESSION_CASE(note_editing(false));
     SESSION_CASE(note_editing(true));

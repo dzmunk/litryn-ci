@@ -1,6 +1,7 @@
-// The Local recovery panel: the choice to keep copies in this tab, its state line, and each kept
-// copy with Restore, Download and Discard. Local recovery itself is a core service the root
-// hands over as a `RecoveryPort`.
+// Local recovery's panel, under the workspace, which its status bar item opens
+// (ui/shell/recovery_item.ts) and loads when first opened: the choice to keep copies in this tab,
+// its state line, and each kept copy with Restore, Download and Discard. Local recovery itself is
+// a core service the root hands over as a `RecoveryPort`.
 import './recovery_panel.css';
 import { fault, say, shown } from '../../messages/say';
 import { button } from '../kit/button';
@@ -15,7 +16,7 @@ export interface RecoveryRow {
 }
 
 /** What the panel asks of local recovery. */
-interface RecoveryPort<Row extends RecoveryRow> {
+export interface RecoveryPort<Row extends RecoveryRow> {
     readonly enabled: boolean;
     enable(on: boolean): void;
     retry(): void;
@@ -50,9 +51,15 @@ function row<Row extends RecoveryRow>(
     return element;
 }
 
-export function createRecoveryPanel<Row extends RecoveryRow>(recovery: RecoveryPort<Row>) {
-    const root = make('details', 'recovery-panel');
+/** The panel; `item` is the status bar's, which says what the panel's state line says. */
+export function createRecoveryPanel<Row extends RecoveryRow>(
+    recovery: RecoveryPort<Row>,
+    item: { show(on: boolean, status: string): void },
+) {
+    const root = make('section', 'recovery-panel');
     root.dataset.test = 'recovery.panel';
+    root.setAttribute('aria-label', 'Local recovery');
+    root.hidden = true;
     const choice = make('input');
     choice.type = 'checkbox';
     choice.dataset.test = 'recovery.enabled';
@@ -67,10 +74,12 @@ export function createRecoveryPanel<Row extends RecoveryRow>(recovery: RecoveryP
     let generation = 0;
     const report = (text: string) => {
         if (status.textContent !== text) status.textContent = text;
+        item.show(recovery.enabled, text);
     };
     async function refresh() {
         const asked = ++generation;
         choice.checked = recovery.enabled;
+        item.show(recovery.enabled, status.textContent ?? '');
         try {
             const copies = await recovery.copies();
             if (asked !== generation) return;
@@ -87,12 +96,10 @@ export function createRecoveryPanel<Row extends RecoveryRow>(recovery: RecoveryP
         recovery.retry();
         void refresh();
     });
-    root.append(
-        make('summary', undefined, 'Local recovery'),
-        make('p', undefined, say('dialogs.recovery-about')),
-    );
+    root.append(make('p', undefined, say('dialogs.recovery-about')));
     root.append(label, status, again, rows);
     void refresh();
     // `report` shows the service's state line; `refresh` follows its choice and kept copies.
     return { root, report, refresh };
 }
+export type RecoveryPanel = ReturnType<typeof createRecoveryPanel>;

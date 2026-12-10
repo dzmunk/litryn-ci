@@ -1,27 +1,58 @@
-import { hashedName } from './hashed_name.mjs';
+import { contentNamed, hashedName } from './hashed_name.mjs';
 import { engineRoute } from './routes.mjs';
 import { engineResponse } from './engine_response.mjs';
 
-// What the start says before the app's own message line exists (the app mounts it): a line of its
-// own at the top of the page, calm while it waits, an alert when the start cannot complete. Returns
+// What the start says: in the page's start mark (index.html) until the app shows its shell, calm
+// while it waits, an alert when the start cannot complete; then in the app's message line. Returns
 // what it said before, to say again.
 function say(text, alert = false) {
-    let line = document.querySelector('#notice') ?? document.querySelector('#start-notice');
-    if (!line) {
-        line = document.createElement('p');
-        line.id = 'start-notice';
-        line.className = 'kit-notice';
-        line.dataset.test = 'start.notice';
-        document.body.prepend(line);
-    }
+    const starting = document.documentElement.hasAttribute('data-starting');
+    const place =
+        (!starting && document.querySelector('#notice')) || document.querySelector('#start');
+    const line = place.id === 'start' ? place.querySelector('span') : place;
     const before = [
-        line.hidden || !line.textContent ? null : line.textContent,
-        line.getAttribute('role') === 'alert',
+        place.hidden || !line.textContent ? null : line.textContent,
+        place.getAttribute('role') === 'alert',
     ];
-    line.hidden = text === null;
-    line.setAttribute('role', alert ? 'alert' : 'status');
-    line.textContent = text ?? '';
+    if (place.id !== 'start') place.hidden = text === null;
+    place.setAttribute('role', alert ? 'alert' : 'status');
+    line.textContent = text ?? (place.id === 'start' ? 'Starting Litryn…' : '');
     return before;
+}
+
+// A start that cannot complete says why where the page shows: in the start mark, with Reload, or in
+// the app's message line once its shell shows.
+function failed(text) {
+    const root = document.documentElement;
+    if (root.hasAttribute('data-starting')) {
+        root.dataset.starting = 'failed';
+        const reload = document.querySelector('#start button');
+        reload.hidden = false;
+        reload.onclick = () => location.reload();
+    }
+    say(text, true);
+}
+
+// The app's code by its release's name. A fetch that fails (a dropped connection, a host briefly
+// refusing) is tried again after a short wait, then once more at a fresh address, which a browser
+// that remembers a failed module for the page fetches anew (src/state/code_parts.ts does the same
+// for the app's parts); a release whose code still cannot load asks for a reload.
+class CodeUnavailable extends Error {}
+async function loadApp(url) {
+    const tries = [
+        [0, url],
+        [300, url],
+        [1000, `${url}?again`],
+    ];
+    for (const [wait, address] of tries) {
+        await new Promise((resolve) => setTimeout(resolve, wait));
+        try {
+            return await import(address);
+        } catch (error) {
+            if (!(error instanceof TypeError)) throw error;
+        }
+    }
+    throw new CodeUnavailable('Litryn could not load: reload to update');
 }
 
 // A newer release than the one this page's service worker holds: the page takes it, never starting
@@ -76,8 +107,11 @@ async function start() {
         location.replace(`/${token}/${serializationProfile ? '#serialization-profile=1' : ''}`);
         await new Promise(() => {});
     }
-    // This page stays: it shows (build.mjs hides it until here).
-    document.body.hidden = false;
+    // This page stays: its shell lays out, unseen behind the start mark until the app shows it
+    // (build.mjs holds it until here). No form submits it, before the app runs as after (createUi
+    // in src/ui.ts).
+    document.addEventListener('submit', (event) => event.preventDefault(), true);
+    document.documentElement.dataset.starting = '';
     const token = path[1];
     const base = new URL('./', location.href);
     // A page of a held release asks the host for a newer one first; the engine starts beside the
@@ -97,7 +131,11 @@ async function start() {
         .map((element) => new URL(element.src || element.href, location.href))
         .filter((url) => url.origin === location.origin)
         .map((url) => url.pathname)
-        .filter((name) => /\.[0-9a-f]{16}(\.[^./]+)?$/.test(name) && !listed.has(name));
+        .filter(
+            (name) =>
+                (/\.[0-9a-f]{16}(\.[^./]+)?$/.test(name) || contentNamed(name.slice(1))) &&
+                !listed.has(name),
+        );
     if (mixed.length) {
         if (!sessionStorage.getItem('litryn-mixed-release')) {
             sessionStorage.setItem('litryn-mixed-release', '1');
@@ -216,7 +254,7 @@ async function start() {
         held: () => ask({ kind: 'litryn-languages' }, 'litryn-languages'),
         keepAll: (on) => ask({ kind: 'litryn-keep-all-languages', on }, 'litryn-kept-languages'),
     };
-    const appLoaded = current.then(() => import(named('app.js').href));
+    const appLoaded = current.then(() => loadApp(named('app.js').href));
     navigator.serviceWorker.addEventListener('message', (event) => {
         if (
             event.source !== navigator.serviceWorker.controller ||
@@ -295,7 +333,10 @@ async function start() {
         }).observe({ type: 'mark' });
     }
 }
-await start().catch((error) => {
-    document.body.hidden = false;
-    say(`Local engine could not start: ${error.message}`, true);
-});
+await start().catch((error) =>
+    failed(
+        error instanceof CodeUnavailable
+            ? error.message
+            : `Litryn could not start: ${error.message}`,
+    ),
+);

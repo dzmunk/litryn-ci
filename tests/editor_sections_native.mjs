@@ -13,7 +13,7 @@ const incompatible = new EditorWorker(executable, [
         (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
     ),
 ]);
-// Deliberately send the previous wire version; the native worker must refuse it.
+// Deliberately send a version other than the wire's; the native worker must refuse it.
 incompatible.protocol = 5;
 try {
     await assert.rejects(
@@ -69,7 +69,7 @@ for (const row of rows) {
         );
         assert.deepEqual(parts.packet, Buffer.from(data.native.packet, 'base64'));
         // Each page names the resources the inspection packet does, which the preview checks
-        // before installing it (cli/native_geometry.js); the publication is named once, by the
+        // before installing it (app/native_geometry.js); the publication is named once, by the
         // snapshot, so a page kept from the last publication keeps its bytes.
         const pages = [...full.html.matchAll(/<section data-page="\d+" data-resource="(\d+)"/g)];
         assert(pages.length > 0, row.name);

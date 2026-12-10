@@ -91,6 +91,7 @@ test('the publishing graph is kept only with the revision it was read under', as
         session: session as never,
         page: { target: () => null, idle: () => true, typedAt: () => 0 },
         model: writers.model,
+        chosen: { key: () => null, follow: () => {} },
     });
     await queries.publishing();
     assert.deepEqual(store.get().model.publishing?.key, {

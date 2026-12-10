@@ -190,6 +190,8 @@ try {
 
         stage = 'Layers shows the shadow as merged over the defaults';
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
+        // Layers loads when its tab first shows.
+        await click(hook('left.layers'));
         await click(`${hook('pages.list')} button`);
         await pick('shadow');
         assert.equal(

@@ -18,6 +18,14 @@ const worker = path.resolve(
 );
 const inspector = path.resolve(process.argv[4] || path.join(root, 'build-native-inspection-wasm'));
 const browser = process.argv.includes('--browser');
+// `--compressed-cache DIR` (repeatable): a directory holding an earlier build's compressed copies
+// (a kept release, a CI cache), which the served form takes where they are of the same content.
+const compressedCaches = process.argv
+    .flatMap((arg, at) => (arg === '--compressed-cache' ? [process.argv[at + 1]] : []))
+    .map((dir) => {
+        if (!dir) throw Error('--compressed-cache needs a directory');
+        return path.resolve(dir);
+    });
 // The release's hyphenation packs (dependencies/hyphenation/manifest.json): the browser engine
 // fetches each the first time text in its language hyphenates, as the native worker reads it.
 const hyphenation = JSON.parse(
@@ -59,7 +67,7 @@ const workerModuleSha256 = browser
           .update(await fs.readFile(worker))
           .digest('hex')
     : null;
-// Capability markers are exact bytes of the Prettier-formatted cli/evaluated_preview.js.
+// Capability markers are exact bytes of the Prettier-formatted app/evaluated_preview.js.
 if (
     !workerBytes.includes(Buffer.from('visualMetadata: 1')) ||
     !workerBytes.includes(Buffer.from('window.litrynPreviewInstallation'))
@@ -92,8 +100,9 @@ await fs.mkdir(out, { recursive: true });
 // The production bundle: minified, split at its dynamic imports into content-named chunks
 // (parts a first view does not show load when first opened), with source maps written beside
 // the files but not referenced (docs/EDITOR_APP.md, Loading).
-const app = await build({
-    entryPoints: { app: path.join(root, 'apps/editor/src/main.ts') },
+const mainModule = path.join(root, 'apps/editor/src/main.ts');
+const appOptions = {
+    entryPoints: { app: mainModule },
     bundle: true,
     splitting: true,
     minify: true,
@@ -131,8 +140,69 @@ const app = await build({
             },
         },
     ],
+};
+// esbuild puts each module in the chunk of the entries that reach it, so the first view's code
+// would fall into one small chunk for each set of lazy parts sharing it, each a request of the
+// first load. Every lazy part therefore also imports what main.ts imports (loaded first in any
+// case), which keeps the first view in one chunk; a first pass finds the parts and those imports.
+const firstPass = (await build({ ...appOptions, write: false, sourcemap: false })).metafile;
+// esbuild's metafile names a file relative to the working directory with forward slashes on every
+// system; this build names it as an absolute path in the system's own form.
+const input = (name) => path.resolve(process.cwd(), name);
+const metafileKey = (file) => path.relative(process.cwd(), file).split(path.sep).join('/');
+const lazyParts = new Set(
+    Object.values(firstPass.outputs)
+        .map((output) => output.entryPoint && input(output.entryPoint))
+        .filter((entry) => entry && entry !== mainModule),
+);
+const firstView = firstPass.inputs[metafileKey(mainModule)].imports
+    .filter((imported) => imported.kind === 'import-statement')
+    .map((imported) => input(imported.path));
+const app = await build({
+    ...appOptions,
+    plugins: [
+        ...appOptions.plugins,
+        {
+            name: 'one-first-view-chunk',
+            setup(builder) {
+                builder.onResolve({ filter: /^litryn:first-view$/ }, () => ({
+                    path: 'first-view',
+                    namespace: 'litryn',
+                }));
+                builder.onLoad({ filter: /.*/, namespace: 'litryn' }, () => ({
+                    contents: firstView.map((file) => `import ${JSON.stringify(file)};`).join('\n'),
+                    loader: 'js',
+                    resolveDir: root,
+                }));
+                // Appended, so the part's own lines keep their numbers (imports are hoisted).
+                builder.onLoad({ filter: /\.[cm]?[jt]s$/ }, async (args) =>
+                    lazyParts.has(args.path)
+                        ? {
+                              contents:
+                                  (await fs.readFile(args.path, 'utf8')) +
+                                  "\nimport 'litryn:first-view';\n",
+                              loader: args.path.endsWith('.ts') ? 'ts' : 'js',
+                          }
+                        : undefined,
+                );
+            },
+        },
+    ],
 });
-await fs.copyFile(path.join(root, 'apps/editor/src/index.html'), path.join(out, 'index.html'));
+// The page fetches the first view's chunk with app.js, which would find it only once loaded.
+const appOutput = Object.entries(app.metafile.outputs).find(([name]) =>
+    /(^|\/)app\.js$/.test(name),
+)[1];
+const preloads = appOutput.imports
+    .filter((imported) => imported.kind === 'import-statement')
+    .map((imported) => `<link rel="modulepreload" href="${path.basename(imported.path)}" />`);
+const page = await fs.readFile(path.join(root, 'apps/editor/src/index.html'), 'utf8');
+const stylePreload = '<link rel="preload" href="style.css" as="style" />';
+if (!page.includes(stylePreload)) throw Error('index.html does not preload its stylesheet');
+await fs.writeFile(
+    path.join(out, 'index.html'),
+    page.replace(stylePreload, (line) => [line, ...preloads].join('\n    ')),
+);
 // The page's icon, named by the page (and the publishing page), so a browser asks for no other.
 await fs.copyFile(path.join(root, 'apps/editor/src/icon.svg'), path.join(out, 'icon.svg'));
 // The stylesheets main.ts imports (the legacy one, then each component's) bundle to app.css,
@@ -266,13 +336,21 @@ if (browser) {
             define: { LITRYN_ENGINE_SHA256: JSON.stringify(workerSha256) },
             legalComments: 'linked',
         });
-    // The page shows nothing until its start script keeps it (browser/start.mjs): one that starts
-    // again at its own address first never lays out, so it begins no load of an interface face
-    // that its navigation would abort.
+    // The page shows its start mark alone until its start script keeps it (browser/start.mjs): one
+    // that starts again at its own address first never lays out its shell, so it begins no load of
+    // an interface face that its navigation would abort.
     const index = await fs.readFile(path.join(out, 'index.html'), 'utf8');
+    if (!index.includes('<html lang="en" data-starting>'))
+        throw Error('index.html starts unmarked');
     await fs.writeFile(
         path.join(out, 'index.html'),
-        index.replace('src="app.js"', 'src="browser-start.js"').replace('<body>', '<body hidden>'),
+        // Here app.js loads under its release's name (browser/start.mjs), and the first view's
+        // chunk when app.js imports it: a page that starts again at its own address first would
+        // abort a preload of it.
+        index
+            .replace('src="app.js"', 'src="browser-start.js"')
+            .replace('<html lang="en" data-starting>', '<html lang="en" data-starting="held">')
+            .replace(/\n *<link rel="modulepreload"[^>]*>/g, ''),
     );
     for (const name of [
         'dependencies/lua-5.1.5/COPYRIGHT',
@@ -484,5 +562,17 @@ await fs.writeFile(
         2,
     ) + '\n',
 );
-if (browser) await writeServedForm(out, root, { files });
+if (browser) {
+    const started = performance.now();
+    const { compressed, reused } = await writeServedForm(
+        out,
+        root,
+        { files },
+        { earlier: compressedCaches },
+    );
+    const seconds = ((performance.now() - started) / 1000).toFixed(1);
+    console.log(
+        `Served form: ${compressed} files, ${reused} compressed copies reused, ${seconds} s`,
+    );
+}
 console.log(`Editor assets: ${out} (${commit}${dirty ? ' dirty' : ''})`);

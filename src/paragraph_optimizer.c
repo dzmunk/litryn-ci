@@ -1291,6 +1291,56 @@ static litryn_result inline_kept_add(const litryn_paragraph_flow *f, inline_kept
     return LITRYN_OK;
 }
 
+/* A line of a plan composed before, placed from *cursor as flow_evaluate places a one-line edge
+ * from there: `v` its vertical metrics, `measure` the measure it was composed at. *placed false,
+ * and the cursor as it was, where that placement would compose it again (a region of another
+ * measure) or decides what this one does not (a row, a wrap's band, footnotes). */
+litryn_result litryn_optimizer_place_kept_line(builder *b, size_t paragraph, size_t ordinal,
+                                               litryn_paragraph_vertical v,
+                                               litryn_layout_unit measure,
+                                               litryn_optimizer_cursor *cursor,
+                                               litryn_paragraph_flow_line *line, bool *placed)
+{
+    *placed = false;
+    const litryn_paragraph_flow *f = b->request->flow;
+    if (!f || f->wrap_count || f->note_count || b->limited || cursor->row_next ||
+        v.above > INT64_MAX - v.below)
+    {
+        return LITRYN_OK;
+    }
+    litryn_optimizer_cursor at = *cursor;
+    litryn_optimizer_cut_cursor(b, paragraph, ordinal, &at);
+    wrap_where where = {0};
+    for (;;)
+    {
+        litryn_optimizer_skip_full(b, &at);
+        if (region_measure(b, at.region, ordinal) != measure)
+        {
+            return LITRYN_OK;
+        }
+        litryn_layout_unit top = at.used;
+        TRY(litryn_optimizer_grid_top(b, paragraph, ordinal, at.region, at.used, v, &top));
+        TRY(where_line(b, &at, ordinal, top, v, measure, &where));
+        if (where.action != WHERE_PLACE || where.seat || where.count > 1)
+        {
+            return LITRYN_OK;
+        }
+        if (where.top > 0 && at.area > INT64_MAX - where.top)
+        {
+            return LITRYN_ERROR_LIMIT;
+        }
+        if (litryn_optimizer_fits(b, at.region, where.top + at.area, v.above + v.below))
+        {
+            break;
+        }
+        litryn_optimizer_next_region(b, &at);
+    }
+    TRY(place_line(b, &at, &where, v, line));
+    *cursor = at;
+    *placed = true;
+    return LITRYN_OK;
+}
+
 static litryn_result flow_evaluate(builder *b, candidate *c, size_t start, size_t segment_start,
                                    bool indexed, const state *previous, bool reuse_inline,
                                    inline_kept *kept, evaluated *out)
@@ -1629,12 +1679,36 @@ static litryn_result zone_barred(builder *b, size_t ci, size_t byte, size_t segm
 static bool flow_retirement_applies(const builder *b, size_t paragraph)
 {
     const litryn_paragraph_optimizer_request *q = b->request;
+    if (!q->flow || b->options.complete_traversal || b->forced.length || q->expansion_policy ||
+        q->tracking_policy || q->fitting || q->line_oriented || !litryn_optimizer_fast_widening(b))
+    {
+        return false;
+    }
     /* Beside a text wrap too: every line of one height has one band from its start, so one
-     * interval, which a longer line only overflows further. */
-    return q->flow && !b->options.complete_traversal && !b->forced.length && !q->expansion_policy &&
-           !q->tracking_policy && !q->fitting && !q->line_oriented &&
-           litryn_optimizer_fast_uniform_vertical(b, paragraph) &&
-           litryn_optimizer_fast_widening(b);
+     * interval, which a longer line only overflows further. Lines of other heights (inline
+     * objects) may fall elsewhere, at most as wide as the widest region (flow_widest), except in a
+     * shaped frame, whose room follows a line's height: those are left to the window of lines.
+     * Without either bound every start stays open to the paragraph's end and each pair of its
+     * breaks is composed. */
+    bool shaped = false;
+    for (size_t i = 0; q->flow->shaped && i < q->flow->region_count; ++i)
+    {
+        shaped |= q->flow->shaped[i];
+    }
+    return !shaped || litryn_optimizer_fast_uniform_vertical(b, paragraph);
+}
+
+/* The widest measure a line `ordinal` of the paragraph has in any region of the flow, beside a
+ * wrap or not: a line of another height than one that overflowed may fall anywhere past it. */
+static litryn_layout_unit flow_widest(const builder *b, size_t ordinal)
+{
+    const litryn_paragraph_flow *f = b->request->flow;
+    size_t widest = 0;
+    for (size_t i = 1; i < f->region_count; ++i)
+    {
+        widest = f->regions[i].measure > f->regions[widest].measure ? i : widest;
+    }
+    return region_measure(b, widest, ordinal);
 }
 
 /* Glyph scaling or letter spacing with lines of unequal measures (per-line measures, or a flow's
@@ -1865,6 +1939,8 @@ static litryn_result exact_search(builder *b, size_t first, size_t last, size_t 
     TRY(litryn_vector_append(&b->states, &root, 1));
     ++b->report.work.states;
     candidate *candidates = b->candidates.data;
+    const bool one_height =
+        retire && litryn_optimizer_fast_uniform_vertical(b, candidates[first].line.paragraph);
     size_t segment_first = first;
     size_t segment_last = first;
     size_t forced_at = 0;
@@ -2091,8 +2167,16 @@ static litryn_result exact_search(builder *b, size_t first, size_t last, size_t 
                 const bool overfull = retire && edge.count == 1 && next.records[0].overflow != 0;
                 if (overfull)
                 {
-                    /* It cannot be on a path with no overflow, and neither can a longer line. */
-                    ((state *)b->states.data)[j].retired = flow_retirement_point(b, c);
+                    /* It cannot be on a path with no overflow, and neither can a longer line: of
+                     * one height, where it fell; otherwise where it overflows even the widest
+                     * measure it could fall at. */
+                    const litryn_layout_unit set = next.records[0].fitting_target;
+                    const litryn_layout_unit widest =
+                        one_height ? set : flow_widest(b, previous.lines);
+                    ((state *)b->states.data)[j].retired =
+                        flow_retirement_point(b, c) &&
+                        (widest <= set ||
+                         next.records[0].overflow > (litryn_u64)widest - (litryn_u64)set);
                     continue;
                 }
                 if (status == LITRYN_OK && !litryn_optimizer_tolerated(b, &next))

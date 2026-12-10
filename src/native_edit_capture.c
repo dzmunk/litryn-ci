@@ -1384,9 +1384,10 @@ static litryn_result pass_page(const litryn_text_display_view *d, const litryn_i
         litryn_native_edit_segment g;
         TRY(litryn_native_edit_segment_get(u->interaction->geometry, k, &g));
         /* Its lines and clusters must be this page's, as copy_cells requires of each cell. */
-        const litryn_native_edit_chunk_extent e = litryn_native_edit_chunk_extent_get(g.chunk);
-        if (g.line < was->first_line || g.line - was->first_line > now->line_count ||
-            e.max_line >= now->line_count - (g.line - was->first_line) ||
+        const litryn_native_edit_extent e = g.extent;
+        const size_t line = g.line + e.min_line;
+        if (line < was->first_line || line - was->first_line >= now->line_count ||
+            e.max_line - e.min_line >= now->line_count - (line - was->first_line) ||
             (e.has_clusters &&
              (g.cluster + e.first_cluster < was->first_cluster ||
               g.cluster + e.last_cluster - was->first_cluster >= now->cluster_count)))
@@ -1466,8 +1467,7 @@ static litryn_result page_segments(litryn_allocator records, const litryn_inspec
 /* Whether each line a passed segment holds is clean. */
 static bool segment_clean(const bool *clean, const litryn_native_edit_segment *g)
 {
-    const size_t lines = litryn_native_edit_chunk_extent_get(g->chunk).max_line;
-    for (size_t l = 0; l <= lines; ++l)
+    for (size_t l = g->extent.min_line; l <= g->extent.max_line; ++l)
     {
         if (!clean[g->line + l])
         {
@@ -1477,8 +1477,9 @@ static bool segment_clean(const bool *clean, const litryn_native_edit_segment *g
     return true;
 }
 
-/* The index from new pages' cells [0, flat_end) and passed pages, in line order: a new page and a
- * passed page whose word edges changed get new chunks, any other passed page its chunk. */
+/* The index from new cells [0, flat_end) and passed segments (pages and moved lines' ranges), in
+ * line order: a new page's cells (until a passed segment) and a passed segment whose word edges
+ * changed get new chunks, any other passed segment its chunk. */
 static litryn_result
 assemble_passed(litryn_allocator a, litryn_allocator records, const litryn_inspection_reuse *reuse,
                 const litryn_native_edit_descriptors *flat, const litryn_native_edit_cell *cells,
@@ -1513,14 +1514,16 @@ assemble_passed(litryn_allocator a, litryn_allocator records, const litryn_inspe
     {
         litryn_native_edit_segment g = {0};
         size_t source = SIZE_MAX;
-        const bool take_new =
-            k == passed->length || (i < flat_end && cells[i].line < pages[k].placed.line);
+        /* The next passed segment's first line, and the new cells' until it on one page. */
+        const size_t next =
+            k == passed->length ? SIZE_MAX : pages[k].placed.line + pages[k].placed.extent.min_line;
+        const bool take_new = i < flat_end && cells[i].line < next;
         const litryn_native_edit_cell *run = NULL;
         size_t count = 0;
         if (take_new)
         {
             size_t end = i + 1;
-            while (end < flat_end && cells[end].page == cells[i].page)
+            while (end < flat_end && cells[end].page == cells[i].page && cells[end].line < next)
             {
                 ++end;
             }
@@ -1610,7 +1613,8 @@ static litryn_result passed_count(const litryn_inspection_reuse *u, size_t p, si
 
 static litryn_result pass_line(const litryn_text_display_view *d, const litryn_inspection_reuse *u,
                                size_t li, size_t *visits, size_t limit, litryn_vector *cells,
-                               source_builder *src, litryn_allocator share, bool *passed);
+                               litryn_vector *ranges, source_builder *src, litryn_allocator share,
+                               bool *passed);
 
 litryn_result litryn_native_edit_capture_create(
     litryn_allocator a, litryn_allocator records, const litryn_render_frame *frame,
@@ -1930,8 +1934,8 @@ litryn_result litryn_native_edit_capture_create(
         if (moving && reuse->lines[line_id].from != SIZE_MAX)
         {
             bool moved_line = false;
-            r = pass_line(&d, reuse, line_id, &visits, limits.construction_visits, &cells, &src,
-                          share, &moved_line);
+            r = pass_line(&d, reuse, line_id, &visits, limits.construction_visits, &cells,
+                          fast ? &passed : NULL, &src, share, &moved_line);
             if (r != LITRYN_OK)
             {
                 break;
@@ -2532,9 +2536,8 @@ litryn_result litryn_native_edit_capture_create(
         passed_page *pages = passed.data;
         for (size_t k = 0; r == LITRYN_OK && k < passed.length; ++k)
         {
-            const litryn_native_edit_chunk_extent e =
-                litryn_native_edit_chunk_extent_get(pages[k].placed.chunk);
-            if (!cells.length || pages[k].placed.target > high ||
+            const litryn_native_edit_extent e = pages[k].placed.extent;
+            if (!cells.length || pages[k].placed.target + e.min_target > high ||
                 pages[k].placed.target + e.max_target < low)
             {
                 continue;
@@ -2552,9 +2555,7 @@ litryn_result litryn_native_edit_capture_create(
                 }
                 r = litryn_vector_append(&cells, &c, 1);
             }
-            const size_t lines =
-                litryn_native_edit_chunk_extent_get(pages[k].placed.chunk).max_line;
-            for (size_t l = 0; l <= lines; ++l)
+            for (size_t l = e.min_line; l <= e.max_line; ++l)
             {
                 clean[pages[k].placed.line + l] = true;
             }
@@ -2741,7 +2742,20 @@ typedef struct page_items
 {
     size_t end, run_first, runs, lines;
     unsigned set;
+    size_t piece_first, pieces; /* Its pieces (page_piece), in the semantics' pieces. */
 } page_items;
+
+/* One line's piece of a page's items part: items [lo, hi) of its run `run`, signed with numbers
+ * relative to the piece (its logical start `origin`, and the first of each kind it reads:
+ * `base`, those `set` holds), at bytes [offset, offset + length). The page's bytes give before
+ * it the piece's origin and bases relative to the page's. `line`: its line on its page. */
+typedef struct page_piece
+{
+    size_t offset, length, lo, hi, run, line, origin;
+    size_t line_lo, line_hi; /* The items its line's own extent reads, as its move proves them. */
+    litryn_page_semantic_base base;
+    unsigned set;
+} page_piece;
 
 /* A run of a page's items: [lo, hi). */
 typedef struct page_run
@@ -2752,7 +2766,7 @@ typedef struct page_run
 /* A page's lines' logical extents, in order (sorting them, and the runs they make). */
 typedef struct page_extent
 {
-    size_t start, end;
+    size_t start, end, line;
 } page_extent;
 
 /* Sorts n values ascending, bottom-up merges through `scratch` (n values). */
@@ -2976,18 +2990,60 @@ static litryn_result sign_items(semantic_writer *w, const litryn_evaluated_snaps
 
 /* A page's items: the item ending just before `low` (a hard line's break coverage reads it)
  * through the last starting before `high`. */
+/* Where a walk forward through a snapshot's items stands (item_range_from): its chunk and the
+ * last range's end. */
+typedef struct item_walk
+{
+    size_t at, last;
+} item_walk;
+
+static void item_range_from(const litryn_evaluated_snapshot *s, item_walk *w, size_t low,
+                            size_t high, size_t *first, size_t *end)
+{
+    size_t probes = 0;
+    /* A range following the last starts at or just before the last's end item. */
+    const size_t lo =
+        litryn_text_item_search(&s->records, &w->at, LITRYN_TEXT_ITEM_ENDS_PAST, low,
+                                w->last != SIZE_MAX && w->last ? w->last - 1 : w->last, &probes);
+    *first = lo ? lo - 1 : 0;
+    /* The first starting at or past `high`, never before *first. Reaching holds for a suffix of
+     * the items, so when *first falls short the answer is past it: a line holds a few items, so
+     * they are galloped over from *first, then the last step searched. */
+    const litryn_text_itemization_view *v = &s->records;
+    size_t below = *first; /* Every item before it falls short, or *end is *first anyway. */
+    size_t hi = *first;
+    for (size_t step = 1; hi < v->item_count; step *= 2)
+    {
+        const litryn_text_item t = litryn_text_item_at(v, &w->at, hi);
+        if (litryn_text_item_reaches(&t, LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST, high))
+        {
+            break;
+        }
+        below = hi + 1;
+        hi = step < v->item_count - hi ? hi + step : v->item_count;
+    }
+    while (below < hi)
+    {
+        const size_t mid = below + (hi - below) / 2;
+        const litryn_text_item t = litryn_text_item_at(v, &w->at, mid);
+        if (litryn_text_item_reaches(&t, LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST, high))
+        {
+            hi = mid;
+        }
+        else
+        {
+            below = mid + 1;
+        }
+    }
+    *end = hi;
+    w->last = hi;
+}
+
 static void item_range(const litryn_evaluated_snapshot *s, size_t low, size_t high, size_t *first,
                        size_t *end)
 {
-    size_t at = 0;
-    size_t probes = 0;
-    const size_t lo = litryn_text_item_search(&s->records, &at, LITRYN_TEXT_ITEM_ENDS_PAST, low,
-                                              SIZE_MAX, &probes);
-    *first = lo ? lo - 1 : 0;
-    /* The first starting at or past `high`, never before *first. */
-    const size_t hi = litryn_text_item_search(&s->records, &at, LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST,
-                                              high, SIZE_MAX, &probes);
-    *end = hi > *first ? hi : *first;
+    item_walk w = {.at = 0, .last = SIZE_MAX};
+    item_range_from(s, &w, low, high, first, end);
 }
 
 enum
@@ -3242,12 +3298,11 @@ static bool same_signature(const litryn_text_display_view *d, size_t li,
 }
 
 /* The proof that line li reads line ml's items moved (from SIZE_MAX: it does not). */
-static litryn_line_move prove_line(const litryn_text_display_view *d,
-                                   const litryn_evaluated_snapshot *s,
-                                   const litryn_forward_targets *targets, size_t li,
-                                   const litryn_text_display_view *o,
-                                   const litryn_evaluated_snapshot *ps,
-                                   const litryn_forward_targets *previous_targets, size_t ml)
+static litryn_line_move
+prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s,
+           const litryn_forward_targets *targets, size_t li, const litryn_text_display_view *o,
+           const litryn_evaluated_snapshot *ps, const litryn_forward_targets *previous_targets,
+           size_t ml, item_walk *walks)
 {
     litryn_line_move m = {.from = SIZE_MAX};
     const litryn_glyph_geometry_line *line = &d->lines[li];
@@ -3263,8 +3318,10 @@ static litryn_line_move prove_line(const litryn_text_display_view *d,
         return m;
     }
     size_t lo = 0, hi = 0, plo = 0, phi = 0;
-    item_range(s, line->logical_start, line->logical_start + line->logical_length, &lo, &hi);
-    item_range(ps, was->logical_start, was->logical_start + was->logical_length, &plo, &phi);
+    item_range_from(s, &walks[0], line->logical_start, line->logical_start + line->logical_length,
+                    &lo, &hi);
+    item_range_from(ps, &walks[1], was->logical_start, was->logical_start + was->logical_length,
+                    &plo, &phi);
     deltas by = {0};
     if (!same_items(s, targets, lo, hi, line->logical_start, ps, previous_targets, plo, phi,
                     was->logical_start, &by))
@@ -3273,6 +3330,9 @@ static litryn_line_move prove_line(const litryn_text_display_view *d,
     }
     return (litryn_line_move){
         .from = ml,
+        .lo = lo,
+        .hi = hi,
+        .was_lo = plo,
         .component = by.by[0],
         .target = by.by[1],
         .authority = by.by[2],
@@ -3326,6 +3386,8 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
     const long long shift = (long long)d.line_count - (long long)o.line_count;
     long long proved = 0;
     bool have_proved = false;
+    /* Each snapshot's items, walked forward as lines are proved in order. */
+    item_walk walks[2] = {{.at = 0, .last = SIZE_MAX}, {.at = 0, .last = SIZE_MAX}};
     for (size_t li = 0; r == LITRYN_OK && li < d.line_count; ++li)
     {
         litryn_line_move m = {.from = SIZE_MAX};
@@ -3352,7 +3414,7 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
             {
                 continue;
             }
-            m = prove_line(&d, &s, targets, li, &o, &ps, previous_targets, ml);
+            m = prove_line(&d, &s, targets, li, &o, &ps, previous_targets, ml, walks);
         }
         if (m.from != SIZE_MAX)
         {
@@ -3375,9 +3437,16 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
  * lines' (logical start, cluster, line) and their origins', when every one is a text cluster or a
  * source break (no other kind reads only the line). *passed false: nothing appended, the line is
  * built. */
+/* Line li, proved moved from line m.from of the last display (litryn_line_move): its cells are
+ * that line's of the last index, each moved by the two lines' differences (cluster, line, start,
+ * positions) and the proof's (target, authority). With ranges (an index assembled from chunks),
+ * they stand as the range of the last index's segment holding them, joined to the range before
+ * when it continues it, unread but for their kinds; else they are copied into cells. Its stops'
+ * sources move with it. *passed false: nothing added, the line is built. */
 static litryn_result pass_line(const litryn_text_display_view *d, const litryn_inspection_reuse *u,
                                size_t li, size_t *visits, size_t limit, litryn_vector *cells,
-                               source_builder *src, litryn_allocator share, bool *passed)
+                               litryn_vector *ranges, source_builder *src, litryn_allocator share,
+                               bool *passed)
 {
     *passed = false;
     const litryn_line_move *m = &u->lines[li];
@@ -3397,8 +3466,12 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
     litryn_native_edit_segment g = {0};
     size_t at = 0;
     size_t count = 0;
+    size_t from = first;
+    unsigned kinds = 0;
+    bool ran = false; /* Its count and kinds from the chunk's line table. */
     for (size_t k = first; k < end && !count; ++k)
     {
+        from = k;
         TRY(litryn_native_edit_segment_get(u->interaction->geometry, k, &g));
         size_t lo = 0;
         size_t hi = g.count;
@@ -3415,7 +3488,12 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
             }
         }
         at = lo;
-        while (at + count < g.count && litryn_native_edit_segment_cell(&g, at + count).line == ml)
+        size_t stop = 0;
+        ran = at < g.count && litryn_native_edit_segment_cell(&g, at).line == ml &&
+              litryn_native_edit_segment_line_run(&g, at, &stop, &kinds);
+        count = ran ? stop - at : 0;
+        while (!ran && at + count < g.count &&
+               litryn_native_edit_segment_cell(&g, at + count).line == ml)
         {
             ++count;
         }
@@ -3429,6 +3507,43 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
         return LITRYN_ERROR_LIMIT;
     }
     *visits += count;
+    if (ranges && (m->have & 4u))
+    {
+        const unsigned passable =
+            1u << LITRYN_NATIVE_EDIT_TEXT_CLUSTER | 1u << LITRYN_NATIVE_EDIT_SOURCE_BREAK;
+        bool usable = li < UINT32_MAX && line->page < UINT32_MAX && (!ran || !(kinds & ~passable));
+        for (size_t i = 0; !ran && i < count && usable; ++i)
+        {
+            const unsigned char kind = g.cells[at + i].kind;
+            usable =
+                kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER || kind == LITRYN_NATIVE_EDIT_SOURCE_BREAK;
+        }
+        if (!usable)
+        {
+            return LITRYN_OK;
+        }
+        /* Unsigned wraparound is defined; each number a cell holds lands on its new one. */
+        litryn_native_edit_segment moved = litryn_native_edit_segment_range(&g, at, at + count);
+        moved.page = line->page;
+        moved.target = g.target + m->target;
+        moved.line = g.line + (li - ml);
+        moved.cluster = g.cluster - was->first_cluster + line->first_cluster;
+        moved.start = g.start - was->logical_start + line->logical_start;
+        moved.navigation_group = g.navigation_group + m->authority;
+        moved.x = g.x + m->inline_by;
+        moved.y = g.y + m->block_by;
+        TRY(source_pass(src, u->interaction, 2 * (g.first_cell + at), 2 * count,
+                        (m->have & 8u) ? m->source : 0, share));
+        passed_page *last =
+            ranges->length ? (passed_page *)ranges->data + ranges->length - 1 : NULL;
+        if (!last || last->from != from || !litryn_native_edit_segment_join(&last->placed, &moved))
+        {
+            const passed_page pass = {.placed = moved, .from = from};
+            TRY(litryn_vector_append(ranges, &pass, 1));
+        }
+        *passed = true;
+        return LITRYN_OK;
+    }
     const size_t base = cells->length;
     TRY(litryn_vector_reserve(cells, base + count));
     bool usable = li < UINT32_MAX && line->page < UINT32_MAX;
@@ -3472,12 +3587,305 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
     return LITRYN_OK;
 }
 
+/* Where the run of a page's lines starting at sorted extent l ends (its extents' end in *to):
+ * lines whose extents no other page's line starts between. */
+static size_t run_end(const litryn_text_display_view *d, const size_t *starts,
+                      const page_extent *extents, size_t n, size_t l, size_t *to)
+{
+    *to = extents[l].end;
+    size_t next = l + 1;
+    while (next < n && (extents[next].start <= *to ||
+                        !starts_within(starts, d->line_count, *to, extents[next].start)))
+    {
+        *to = extents[next].end > *to ? extents[next].end : *to;
+        ++next;
+    }
+    return next;
+}
+
+/* Whether every kind `set` holds a base for moves by a difference d found. */
+static bool set_moved(unsigned set, const deltas *d)
+{
+    const unsigned kinds[4] = {SET_COMPONENT, SET_TARGET, SET_AUTHORITY, SET_SOURCE};
+    for (size_t k = 0; k < 4; ++k)
+    {
+        if ((set & kinds[k]) && !d->have[k])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+static unsigned writer_set(const semantic_writer *w)
+{
+    return (w->component ? SET_COMPONENT : 0u) | (w->target ? SET_TARGET : 0u) |
+           (w->authority ? SET_AUTHORITY : 0u) | (w->source ? SET_SOURCE : 0u);
+}
+
+/* Piece p's origin and bases after its bytes, relative to the page's (the first piece reading a
+ * kind sets the page's base for it). */
+static void piece_trailer(semantic_writer *w, const page_piece *p, size_t from)
+{
+    sem_signed(w, (litryn_i64)(p->origin - from));
+    sem_relative(w, (p->set & SET_COMPONENT) ? p->base.component : SIZE_MAX, &w->component,
+                 &w->base.component);
+    sem_relative(w, (p->set & SET_TARGET) ? p->base.target : SIZE_MAX, &w->target, &w->base.target);
+    sem_relative(w, (p->set & SET_AUTHORITY) ? p->base.authority : SIZE_MAX, &w->authority,
+                 &w->base.authority);
+    sem_relative(w, (p->set & SET_SOURCE) ? p->base.source : SIZE_MAX, &w->source, &w->base.source);
+}
+
+/* The last capture's piece the line's move (litryn_line_move, proved over the line's own items)
+ * takes, its items either side proved too, with the move's differences (*by). NULL for none. */
+static const page_piece *piece_moved(const litryn_evaluated_snapshot *s,
+                                     const litryn_forward_targets *targets,
+                                     const litryn_page_semantics_previous *previous,
+                                     const page_piece *piece, size_t line, size_t *ml, deltas *by)
+{
+    *ml = SIZE_MAX;
+    if (!previous->moves || line >= previous->move_count ||
+        previous->moves[line].from >= previous->semantics->line_pieces.length)
+    {
+        return NULL;
+    }
+    const litryn_line_move *m = &previous->moves[line];
+    *ml = m->from;
+    const size_t at = ((const size_t *)previous->semantics->line_pieces.data)[m->from];
+    if (at == SIZE_MAX)
+    {
+        return NULL;
+    }
+    const page_piece *o = (const page_piece *)previous->semantics->pieces.data + at;
+    deltas t = {.have = {(m->have & 1u) != 0, (m->have & 2u) != 0, (m->have & 4u) != 0,
+                         (m->have & 8u) != 0},
+                .by = {m->component, m->target, m->authority, m->source}};
+    /* The move proved the line's own items, [line_lo, line_hi), against the last line's, which
+     * that line's piece recorded: of the piece only its items outside them need proving. */
+    const size_t before = piece->line_lo - piece->lo; /* The piece starts at or before them. */
+    const size_t after = piece->hi > piece->line_hi ? piece->hi - piece->line_hi : 0;
+    if (piece->line_lo != m->lo || o->line_lo != m->was_lo || piece->lo > piece->line_lo ||
+        o->lo > o->line_lo || o->line_lo - o->lo != before ||
+        o->hi - o->lo != piece->hi - piece->lo ||
+        o->line_hi - o->line_lo != piece->line_hi - piece->line_lo ||
+        (before && !same_items(s, targets, piece->lo, piece->line_lo, piece->origin, previous->view,
+                               previous->targets, o->lo, o->line_lo, o->origin, &t)) ||
+        (after && !same_items(s, targets, piece->line_hi, piece->hi, piece->origin, previous->view,
+                              previous->targets, o->line_hi, o->hi, o->origin, &t)) ||
+        !set_moved(o->set, &t))
+    {
+        return NULL;
+    }
+    *by = t;
+    return o;
+}
+
+/* The last capture's piece line `line` may take: its move's (piece_moved), else the display's
+ * match for it, else the line at the last taken piece's offset; it reads the same items moved
+ * (same_items, *by) and moves every base it sets. NULL for none. */
+static const page_piece *
+piece_taken(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s,
+            const litryn_forward_targets *targets, const litryn_page_semantics_previous *previous,
+            const page_piece *piece, size_t line, long long *offset, bool *have_offset, deltas *by)
+{
+    if (!previous)
+    {
+        return NULL;
+    }
+    size_t proved = SIZE_MAX;
+    const page_piece *was = piece_moved(s, targets, previous, piece, line, &proved, by);
+    if (was)
+    {
+        *offset = (long long)proved - (long long)line;
+        *have_offset = true;
+        return was;
+    }
+    const page_piece *old = previous->semantics->pieces.data;
+    const size_t *old_lines = previous->semantics->line_pieces.data;
+    const size_t count = previous->semantics->line_pieces.length;
+    const size_t candidates[2] = {d->line_matches ? d->line_matches[line] : SIZE_MAX,
+                                  *have_offset && (long long)line + *offset >= 0
+                                      ? (size_t)((long long)line + *offset)
+                                      : SIZE_MAX};
+    for (size_t c = 0; c < 2; ++c)
+    {
+        const size_t ml = candidates[c];
+        if (ml >= count || old_lines[ml] == SIZE_MAX || ml == proved || (c && ml == candidates[0]))
+        {
+            continue;
+        }
+        const page_piece *o = &old[old_lines[ml]];
+        deltas t = {0};
+        if (o->hi - o->lo == piece->hi - piece->lo &&
+            same_items(s, targets, piece->lo, piece->hi, piece->origin, previous->view,
+                       previous->targets, o->lo, o->hi, o->origin, &t) &&
+            set_moved(o->set, &t))
+        {
+            *by = t;
+            *offset = (long long)ml - (long long)line;
+            *have_offset = true;
+            return o;
+        }
+    }
+    return NULL;
+}
+
+/* The items line `line` (its extent e) reads itself: its move's, which proved them, else found. */
+static void line_items(const litryn_evaluated_snapshot *s,
+                       const litryn_page_semantics_previous *previous, size_t line,
+                       const page_extent *e, item_walk *walk, size_t *lo, size_t *hi)
+{
+    if (previous && previous->moves && line < previous->move_count &&
+        previous->moves[line].from != SIZE_MAX)
+    {
+        *lo = previous->moves[line].lo;
+        *hi = previous->moves[line].hi;
+        return;
+    }
+    item_range_from(s, walk, e->start, e->end, lo, hi);
+}
+
+/* The page's items part, a piece per line in each run (page_piece): a line the display took from
+ * the last display whose piece reads the same items moved takes that piece's bytes, its bases
+ * moved by the differences (under verify they are signed as well and must be equal); any other
+ * is signed. */
+static litryn_result
+sign_pieces(semantic_writer *w, const litryn_text_display_view *d,
+            const litryn_evaluated_snapshot *s, const litryn_forward_targets *targets,
+            const litryn_authored_result *authored, const litryn_page_semantics_previous *previous,
+            const litryn_glyph_geometry_page *page, size_t from, const size_t *starts,
+            const page_extent *extents, const page_run *made, page_items *mark,
+            litryn_vector *pieces, size_t *line_pieces, size_t *taken_pieces)
+{
+    long long offset = 0;
+    bool have_offset = false;
+    item_walk own = {.at = 0, .last = SIZE_MAX};
+    mark->piece_first = pieces->length;
+    size_t run = 0;
+    for (size_t l = 0; l < page->line_count; ++run)
+    {
+        size_t to = 0;
+        const size_t next = run_end(d, starts, extents, page->line_count, l, &to);
+        sem_put(w, next - l);
+        size_t own_lo = 0, own_hi = 0; /* Line l's own items, then each next line's. */
+        line_items(s, previous, page->first_line + extents[l].line, &extents[l], &own, &own_lo,
+                   &own_hi);
+        for (size_t k = l; k < next; ++k)
+        {
+            page_piece piece = {.run = run,
+                                .line = extents[k].line,
+                                .origin = extents[k].start,
+                                .line_lo = own_lo,
+                                .line_hi = own_hi};
+            /* From its own first item to the next line's: the run's pieces partition its items. */
+            piece.lo = k == l ? made[run].lo : own_lo;
+            if (k + 1 < next)
+            {
+                line_items(s, previous, page->first_line + extents[k + 1].line, &extents[k + 1],
+                           &own, &own_lo, &own_hi);
+            }
+            piece.hi = k + 1 < next ? own_lo : made[run].hi;
+            piece.hi = piece.hi > piece.lo ? piece.hi : piece.lo;
+            const size_t line = page->first_line + piece.line;
+            deltas by = {0};
+            const page_piece *was =
+                piece_taken(d, s, targets, previous, &piece, line, &offset, &have_offset, &by);
+            sem_flush(w);
+            TRY(w->status);
+            piece.offset = w->bytes->length;
+            if (was && !previous->verify)
+            {
+                TRY(litryn_vector_append(
+                    w->bytes, (const unsigned char *)previous->semantics->bytes.data + was->offset,
+                    was->length));
+                piece.set = was->set;
+                piece.base = was->base;
+                piece.base.component += by.by[0];
+                piece.base.target += by.by[1];
+                piece.base.authority += by.by[2];
+                piece.base.source += by.by[3];
+                ++*taken_pieces;
+            }
+            else
+            {
+                semantic_writer p = {.bytes = w->bytes};
+                TRY(sign_items(&p, s, targets, authored, piece.origin, piece.lo, piece.hi));
+                sem_flush(&p);
+                TRY(p.status);
+                piece.set = writer_set(&p);
+                piece.base = p.base;
+                if (was &&
+                    (piece.set != was->set || w->bytes->length - piece.offset != was->length ||
+                     memcmp((const unsigned char *)w->bytes->data + piece.offset,
+                            (const unsigned char *)previous->semantics->bytes.data + was->offset,
+                            was->length) ||
+                     ((piece.set & SET_COMPONENT) &&
+                      piece.base.component != was->base.component + by.by[0]) ||
+                     ((piece.set & SET_TARGET) &&
+                      piece.base.target != was->base.target + by.by[1]) ||
+                     ((piece.set & SET_AUTHORITY) &&
+                      piece.base.authority != was->base.authority + by.by[2]) ||
+                     ((piece.set & SET_SOURCE) &&
+                      piece.base.source != was->base.source + by.by[3])))
+                {
+                    return LITRYN_ERROR_INVALID_ARGUMENT; /* Verify: the taken piece differs. */
+                }
+                *taken_pieces += was != NULL; /* Verify counts what it would take. */
+            }
+            piece.length = w->bytes->length - piece.offset;
+            piece_trailer(w, &piece, from);
+            line_pieces[line] = pieces->length;
+            TRY(litryn_vector_append(pieces, &piece, 1));
+            ++mark->pieces;
+        }
+        l = next;
+    }
+    return w->status;
+}
+
+/* The pieces of page pm of the last capture, for this page copied from it (its bytes from
+ * was_start now at page_start, its runs `made` were `was_runs`, every kind moved by `by`). */
+static litryn_result pieces_copied(const litryn_page_semantics_previous *previous,
+                                   const page_items *pm, const page_run *was_runs,
+                                   const page_run *made, const litryn_glyph_geometry_page *page,
+                                   size_t was_start, size_t page_start, size_t logical_by,
+                                   const deltas *by, page_items *mark, litryn_vector *pieces,
+                                   size_t *line_pieces)
+{
+    const page_piece *old = (const page_piece *)previous->semantics->pieces.data + pm->piece_first;
+    mark->piece_first = pieces->length;
+    mark->pieces = pm->pieces;
+    TRY(litryn_vector_reserve(pieces, pieces->length + pm->pieces));
+    for (size_t k = 0; k < pm->pieces; ++k)
+    {
+        page_piece p = old[k];
+        if (p.run >= pm->runs || p.line >= page->line_count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        p.offset = p.offset - was_start + page_start;
+        p.lo = p.lo - was_runs[p.run].lo + made[p.run].lo;
+        p.hi = p.hi - was_runs[p.run].lo + made[p.run].lo;
+        p.line_lo = p.line_lo - was_runs[p.run].lo + made[p.run].lo;
+        p.line_hi = p.line_hi - was_runs[p.run].lo + made[p.run].lo;
+        p.origin += logical_by;
+        p.base.component += by->by[0];
+        p.base.target += by->by[1];
+        p.base.authority += by->by[2];
+        p.base.source += by->by[3];
+        line_pieces[page->first_line + p.line] = pieces->length;
+        TRY(litryn_vector_append(pieces, &p, 1));
+    }
+    return LITRYN_OK;
+}
+
 static litryn_result sign_semantics(
     semantic_writer *w, const litryn_text_display_view *d, const litryn_evaluated_snapshot *s,
     const litryn_forward_targets *targets, const litryn_native_gap_placements *gaps,
     size_t *gap_cursor, const litryn_authored_result *authored, size_t p,
     const litryn_page_semantics_previous *previous, size_t page_start, page_items *mark,
-    size_t *copied, size_t *taken, const size_t *starts, page_extent *extents, litryn_vector *runs)
+    size_t *copied, size_t *taken, const size_t *starts, page_extent *extents, litryn_vector *runs,
+    litryn_vector *pieces, size_t *line_pieces, size_t *taken_pieces)
 {
     const litryn_glyph_geometry_page *page = &d->pages[p];
     sem_put(w, page->line_count);
@@ -3499,7 +3907,7 @@ static litryn_result sign_semantics(
         const litryn_glyph_geometry_line *line = &d->lines[page->first_line + l];
         before = before && line->paragraph < local->paragraph;
         after = after && line->paragraph >= local->paragraph + local->count;
-        page_extent e = {line->logical_start, line->logical_start + line->logical_length};
+        page_extent e = {line->logical_start, line->logical_start + line->logical_length, l};
         size_t at = l;
         while (at > 0 && extents[at - 1].start > e.start)
         {
@@ -3513,15 +3921,8 @@ static litryn_result sign_semantics(
     sem_put(w, from ? 1u : 0u);
     for (size_t l = 0; l < page->line_count;)
     {
-        size_t to = extents[l].end;
-        size_t next = l + 1;
-        while (next < page->line_count &&
-               (extents[next].start <= to ||
-                !starts_within(starts, d->line_count, to, extents[next].start)))
-        {
-            to = extents[next].end > to ? extents[next].end : to;
-            ++next;
-        }
+        size_t to = 0;
+        const size_t next = run_end(d, starts, extents, page->line_count, l, &to);
         /* One byte either side: a hard break before the run's first cell, a generated
          * insertion after its last. */
         page_run run;
@@ -3611,13 +4012,15 @@ static litryn_result sign_semantics(
         w->base.authority = w->authority ? pb->authority + moved_by.by[2] : 0;
         w->base.source = w->source ? pb->source + moved_by.by[3] : 0;
         ++*copied;
+        TRY(w->status);
+        TRY(pieces_copied(
+            previous, was, (const page_run *)previous->semantics->runs.data + was->run_first, made,
+            page, was_start, page_start, from - pb->logical, &moved_by, mark, pieces, line_pieces));
     }
     else
     {
-        for (size_t k = 0; k < mark->runs; ++k)
-        {
-            TRY(sign_items(w, s, targets, authored, from, made[k].lo, made[k].hi));
-        }
+        TRY(sign_pieces(w, d, s, targets, authored, previous, page, from, starts, extents, made,
+                        mark, pieces, line_pieces, taken_pieces));
         sem_flush(w);
         if (was && w->status == LITRYN_OK)
         {
@@ -3697,6 +4100,8 @@ void litryn_page_semantics_destroy(litryn_page_semantics *v)
         litryn_vector_destroy(&v->bases);
         litryn_vector_destroy(&v->items);
         litryn_vector_destroy(&v->runs);
+        litryn_vector_destroy(&v->pieces);
+        litryn_vector_destroy(&v->line_pieces);
         *v = (litryn_page_semantics){0};
     }
 }
@@ -3753,6 +4158,27 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, const litryn_rend
     {
         r = litryn_vector_init(&v.runs, a, sizeof(page_run), _Alignof(page_run));
     }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_vector_init(&v.pieces, a, sizeof(page_piece), _Alignof(page_piece));
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_vector_init(&v.line_pieces, a, sizeof(size_t), _Alignof(size_t));
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_vector_reserve_exact(&v.line_pieces, d.line_count ? d.line_count : 1);
+    }
+    for (size_t l = 0; r == LITRYN_OK && l < d.line_count; ++l)
+    {
+        ((size_t *)v.line_pieces.data)[l] = SIZE_MAX;
+    }
+    if (r == LITRYN_OK)
+    {
+        v.line_pieces.length = d.line_count;
+        r = litryn_vector_reserve_exact(&v.pieces, d.line_count ? d.line_count : 1);
+    }
     /* The last capture's signature bytes and runs, and an eighth more, sized at once: an edit
      * changes them little, and growing to them by doubling copies them about once more. */
     if (r == LITRYN_OK && previous && previous->semantics)
@@ -3802,12 +4228,13 @@ litryn_result litryn_page_semantics_create(litryn_allocator a, const litryn_rend
         /* A pending page holds no items (PUBLISHING "Pending pages"). */
         r = p >= d.exact_pages
                 ? LITRYN_OK
-                : sign_semantics(
-                      &w, &d, &s, targets, gaps, &gap_cursor, authored, p,
-                      previous && previous->semantics && previous->view && previous->targets
-                          ? previous
-                          : NULL,
-                      v.bytes.length, &mark, &v.copied, &v.taken, starts, extents, &v.runs);
+                : sign_semantics(&w, &d, &s, targets, gaps, &gap_cursor, authored, p,
+                                 previous && previous->semantics && previous->view &&
+                                         previous->targets
+                                     ? previous
+                                     : NULL,
+                                 v.bytes.length, &mark, &v.copied, &v.taken, starts, extents,
+                                 &v.runs, &v.pieces, v.line_pieces.data, &v.taken_pieces);
         sem_flush(&w);
         r = r == LITRYN_OK ? w.status : r;
         if (r == LITRYN_OK)

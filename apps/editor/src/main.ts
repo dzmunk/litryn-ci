@@ -11,6 +11,7 @@ import './style.css';
 // Lazily loaded parts' stylesheets load with the shell's, so a part never paints unstyled.
 import './ui/gallery/gallery.css';
 import './ui/kit/dialog.css';
+import './ui/dialogs/recovery_panel.css';
 import { createPublishing } from './publishing';
 import { editorPorts, type Hosts, type RootPorts } from './editor_ports';
 import { createUi } from './ui';
@@ -24,13 +25,14 @@ import type { StageTiming } from './core/stage_timing';
 import { languagesKept } from './edits/languages';
 import { createStoreMirror } from './core/store_mirror';
 import { commandServices, type Owners } from './root/command_services';
+import { mountDialogs } from './root/dialogs';
 import { createServices, type Parts } from './root/services';
-import { createEvents, type DialogName, type Events, type ReferencePick } from './state/events';
+import { createEvents, type DialogName, type Events } from './state/events';
 import { initialState } from './state/slices';
 import { browserStorage, loadPreferences, savePreferences } from './state/preferences';
 import { createStore } from './state/store';
-import { createRecoveryPanel } from './ui/dialogs/recovery_panel';
 import { createDock } from './ui/dock/dock';
+import { createLeftPanel } from './ui/shell/left_panel';
 import { watchReleaseGone } from './ui/release_gone';
 import { problemTexts } from './problem_text';
 import { createCompositionProperties } from './ui/properties/composition_properties';
@@ -42,11 +44,14 @@ import { createPropertiesFrame, lazyComponent } from './ui/properties/properties
 import type { UiContext } from './ui/shell/context';
 import { createPageFind } from './ui/canvas/page_find';
 import { createShell, type Shell } from './ui/shell/shell';
+import { mountRecoveryItem } from './ui/shell/recovery_item';
 import { createCompletion } from './ui/source/completion';
 import { findBar, openReplace } from './ui/source/find_bar';
 import { sourceBlink, sourceHighlight, sourceTheme } from './ui/source/highlight';
 import { createSourcePane } from './ui/source/source_pane';
 import { createSplitter } from './ui/source/splitter';
+import { loadPart } from './state/code_parts';
+import { revealShell } from './core/shell_reveal';
 
 const { store, writers } = createStore(initialState());
 const storage = browserStorage();
@@ -120,9 +125,19 @@ function mountProperties(ui: UiContext) {
         { scopes: ['page'], component: createCompositionProperties(ui) },
         { scopes: ['page'], component: createLayerProperties(ui) },
         {
+            scopes: ['in-text'],
+            component: lazyComponent(() =>
+                loadPart(() => import('./ui/properties/in_text_properties')).then((m) =>
+                    m.createInTextProperties(ui),
+                ),
+            ),
+        },
+        {
             scopes: ['text'],
             component: lazyComponent(() =>
-                import('./ui/properties/text_properties').then((m) => m.createTextProperties(ui)),
+                loadPart(() => import('./ui/properties/text_properties')).then((m) =>
+                    m.createTextProperties(ui),
+                ),
             ),
         },
     ]);
@@ -132,44 +147,21 @@ function mountProperties(ui: UiContext) {
     element('dock-slot').replaceWith(createDock(ui).root);
 }
 
-// The Edit Style and New Style dialogs load when first wanted; the style Edit Style shows is read
-// at each revision while it is open.
-function mountStyleDialogs(ui: UiContext) {
-    let editor: Promise<unknown> | null = null;
+// The left panel's Pages, Layers and Outline stand in its tabs. Layers' In text list loads when
+// Layers is first shown.
+function mountLeftPanel(ui: UiContext) {
+    const [pages, layers, outline] = ['left-pages', 'layers', 'outline-panel'].map(element);
+    createLeftPanel(ui, element('pages-panel'), { pages, layers, outline });
+    let inText: Promise<void> | null = null;
     store.watch(
-        (s) => s.workspace.editingStyle,
-        (style) => {
-            if (style)
-                editor ??= import('./ui/dialogs/edit_style').then((m) => m.createEditStyle(ui));
+        (s) => s.workspace.leftTab === 'layers',
+        (shown) => {
+            if (!shown) return;
+            inText ??= loadPart(() => import('./ui/pages/in_text_list')).then((m) =>
+                element('layers-in-text-slot').replaceWith(m.createInTextList(ui).root),
+            );
         },
     );
-    store.watch(
-        (s) =>
-            [
-                s.workspace.editingStyle,
-                s.session.revision,
-                s.session.pending,
-                s.model.publishing?.key.revision,
-            ].join('\n'),
-        () => {
-            const style = store.get().workspace.editingStyle;
-            if (style) void parts.queries.style(style);
-        },
-    );
-    // Insert › Reference… and Page Reference… load their dialog when first wanted.
-    let references: Promise<{ open(pick: ReferencePick): void }> | null = null;
-    events.on('pick-reference', (pick) => {
-        references ??= import('./ui/dialogs/reference_picker').then((m) =>
-            m.createReferencePicker(),
-        );
-        void references.then((d) => d.open(pick));
-    });
-    let creator: Promise<{ open(fromSelection: boolean): void }> | null = null;
-    events.on('open-dialog', (name) => {
-        if (name !== 'new-style' && name !== 'new-style-from-selection') return;
-        creator ??= import('./ui/dialogs/new_style').then((m) => m.createNewStyle(ui));
-        void creator.then((d) => d.open(name === 'new-style-from-selection'));
-    });
 }
 
 // The page's own buttons run their commands; a dialog's Close or Cancel closes it.
@@ -187,6 +179,7 @@ function createCommands(): Registry {
         hosts,
         caretOnNewDocument: () => (newDocumentCaret = true),
         showFormats: selection.formats,
+        selectInText: (subject) => selection.inText(subject, true),
     });
     return createRegistry(
         commandSpecs,
@@ -195,6 +188,7 @@ function createCommands(): Registry {
             switchPane: () => owners.ui.switchPane(),
             sourcePane: (open) => owners.ui.showSource(open),
             zoom: (value) => owners.ui.setZoom(value),
+            stepPage: (by) => owners.ui.stepPage(by),
             workspace: writers.workspace,
             state: () => store.get(),
             events,
@@ -217,7 +211,8 @@ function createRoot(): RootPorts {
         // The page's find bar stands over the pages.
         element('document-pane').append(createPageFind(ui).root);
         mountProperties(ui);
-        mountStyleDialogs(ui);
+        mountLeftPanel(ui);
+        mountDialogs(ui, (style) => void parts.queries.style(style));
         wirePageButtons(commands, events);
     }
     const mirror = createStoreMirror(writers.session, writers.publication);
@@ -234,6 +229,7 @@ function createRoot(): RootPorts {
             close: () => shell?.menuBar.menus.close(),
         },
         mirror: () => mirror(parts.session, parts.publication, parts.source.composing),
+        mirrorCommit: () => mirror.commit(parts.session, parts.source.composing),
         showObject: selection.object,
         // The page's text holds a caret or a range: text is the subject, and the typography
         // Properties for text shows is read for it. The page's caret takes the text from Source
@@ -280,11 +276,12 @@ function sourceViews(): SourceViews {
     };
 }
 
-// Local recovery and its panel, in a tab whose page the browser owns.
+// Local recovery, its status bar item and its panel, in a tab whose page the browser owns. The
+// panel loads when the item first opens it: copies are kept only once it has turned them on.
 function createLocalRecovery(): Parts['recovery'] {
     const slot = hosts.recovery;
     if (!slot) return { checkpoint: () => {} };
-    let panel: ReturnType<typeof createRecoveryPanel> | null = null;
+    let item: ReturnType<typeof mountRecoveryItem> | null = null;
     const recovery = createRecoveryService({
         session: {
             current: () => parts.session.current,
@@ -294,13 +291,46 @@ function createLocalRecovery(): Parts['recovery'] {
         replaceDocument: (route, extra) => parts.files.replaceDocument(route, extra),
         download: (bytes, name) => parts.files.download(bytes, name),
         storage: openRecoveryStore,
-        report: (text) => panel?.report(text),
-        changed: () => void panel?.refresh(),
+        report: (text) => item?.report(text),
+        changed: () => item?.changed(),
         confirm: (question) => confirm(question),
     });
-    panel = createRecoveryPanel(recovery);
-    slot.replaceWith(panel.root);
+    if (shell) item = mountRecoveryItem(recovery, slot, shell.statusBar.recovery);
     return recovery;
+}
+
+/** The services, created in order with what the root gives them. */
+function composeServices(root: RootPorts) {
+    createServices(
+        {
+            hosts,
+            events,
+            stageTiming,
+            model: writers.model,
+            sourceViews: sourceViews(),
+            caret: { wanted: () => newDocumentCaret, placed: () => (newDocumentCaret = false) },
+            ui: () => owners.ui,
+            commands: () => root.commands,
+            declarations: () => store.get().workspace.declarations,
+            showFormats: selection.formats,
+            showSourceCaret() {
+                selection.source();
+                parts.queries.followParagraph();
+            },
+            sourceSubject: () => {
+                const { subject } = store.get().selection;
+                return subject.kind === 'text' && !subject.page;
+            },
+            inText: {
+                key: () => {
+                    const { subject } = store.get().selection;
+                    return subject.kind === 'in-text' ? subject.key : null;
+                },
+                follow: (o) => selection.inText(o),
+            },
+        },
+        parts,
+    );
 }
 
 /** Creates the root, the owners and the services in order, then connects the session. */
@@ -324,34 +354,14 @@ function compose(): Promise<void> {
         },
     });
     owners.ui = createUi(ports);
-    createServices(
-        {
-            hosts,
-            events,
-            stageTiming,
-            model: writers.model,
-            sourceViews: sourceViews(),
-            caret: { wanted: () => newDocumentCaret, placed: () => (newDocumentCaret = false) },
-            ui: () => owners.ui,
-            commands: () => root.commands,
-            declarations: () => store.get().workspace.declarations,
-            showFormats: selection.formats,
-            showSourceCaret() {
-                selection.source();
-                parts.queries.followParagraph();
-            },
-            sourceSubject: () => {
-                const { subject } = store.get().selection;
-                return subject.kind === 'text' && !subject.page;
-            },
-        },
-        parts,
-    );
+    composeServices(root);
     // File › Dependencies… loads its dialog when first opened.
     let dependencies: Promise<{ openDependencies(): void }> | null = null;
     owners.dependencies = {
         openDependencies() {
-            dependencies ??= import('./dependencies').then((m) => m.createDependencies(ports));
+            dependencies ??= loadPart(() => import('./dependencies')).then((m) =>
+                m.createDependencies(ports),
+            );
             void dependencies.then((d) => d.openDependencies());
         },
     };
@@ -375,5 +385,7 @@ function watchRelease(save: () => void, checkpoint: () => void) {
 }
 
 // The component kit's gallery is a development page at #kit; it opens no session.
-if (globalThis.location?.hash === '#kit') (await import('./ui/gallery/gallery')).showKitGallery();
-else await compose();
+if (globalThis.location?.hash === '#kit') {
+    (await import('./ui/gallery/gallery')).showKitGallery();
+    revealShell();
+} else await compose();

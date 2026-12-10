@@ -190,9 +190,12 @@ try {
         const table = await rows();
 
         stage = 'the Outline lists each table by its number and caption';
+        // Tables is a closed group under the headings: opened, its rows follow it a level down.
+        await click(hook('left.outline'));
+        await click(`${hook('outline.entry')}[data-test-key="tables"] .kit-tree__disclosure`);
         const listed = () =>
             b.evaluate(
-                `[...document.querySelectorAll((${jsHook('outline.list', ' li[data-kind=table] button:not(')}+${jsHook('outline.reference', ')')}))].map((e)=>e.textContent).join('|')`,
+                `(()=>{const rows=[...document.querySelectorAll(${jsHook('outline.entry')})],at=rows.findIndex((r)=>r.dataset.testKey==='tables'),out=[];for(const r of rows.slice(at+1)){if(r.getAttribute('aria-level')!=='2')break;out.push(r.querySelector('.kit-tree__label').textContent);}return out.join('|');})()`,
             );
         try {
             await b.wait(
@@ -475,7 +478,7 @@ try {
             await b.key('Enter');
             await b.key('Enter');
             await until(`${before.slice(0, closing)}\n\n${before.slice(closing)}`);
-            await click(hook('insert.table-contents'));
+            await click(hook('menu.table-contents'));
             const listed = `${before.slice(0, closing)}\n\n\\contents(\\table, page-numbers: true)${before.slice(closing)}`;
             await until(listed);
             for (let k = 0; k < 4 && (await source()) !== before; ++k) {
@@ -805,8 +808,10 @@ try {
             stage = 'Merge Table Cells merges the cells a page selection runs across';
             {
                 const row = '\\row{06:12 | 2.4 m | High water at the outer wall}';
+                // The first page from its top left: the view followed earlier carets, across a
+                // page wider than the pane as well as down it.
                 await b.evaluate(
-                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.document.querySelector('svg.page').scrollIntoView({block:'start'})`,
+                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.document.querySelector('svg.page').scrollIntoView({block:'start',inline:'start'})`,
                 );
                 await new Promise((resolve) => setTimeout(resolve, 300));
                 const cells = await rows();

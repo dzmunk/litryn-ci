@@ -9,17 +9,19 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { fixtures } from './editor_prose_fixtures.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
-const evaluate = (file) =>
+// `timeout`, in milliseconds: a case's time budget.
+const evaluate = (file, timeout) =>
     JSON.parse(
         execFileSync(process.argv[2], ['--evaluate-flow-capacity', file], {
             encoding: 'utf8',
             maxBuffer: 1048576,
+            timeout,
         }),
     );
 // At the sanitizer size (LITRYN_TEST_SIZE=reduced, docs/VALIDATION.md "Sanitizer sizes") only the
 // evaluations named here run, the long article three times over in place of four (still past the
-// diagnostics' line allowance): together they reach every line and branch of src/ and cli/ the
-// whole corpus does. Every generator still draws each of its stories, so those that run are those
+// diagnostics' line allowance): together they reach every line and branch of src/, app/ and cli/
+// the whole corpus does. Every generator still draws each of its stories, so those that run are those
 // of the full size.
 const reduced = process.env.LITRYN_TEST_SIZE === 'reduced';
 const sanitizerRuns = new Set([
@@ -36,6 +38,8 @@ const sanitizerRuns = new Set([
     ...[2, 3, 5].map((k) => `shaped-generated-${k}`),
     ...[1, 3].map((k) => `path-generated-${k}`),
     ...[3, 4, 7, 9, 11, 12, 13, 15].map((k) => `objects-generated-${k}`),
+    'objects-unplaced',
+    'objects-unequal',
     'formatting-leaves',
 ]);
 const runs = (name) => !reduced || sanitizerRuns.has(name);
@@ -660,6 +664,42 @@ try {
             assert.equal(result.final.status, 0, `objects ${k}: ${JSON.stringify(result)}`);
             assert(result.reference.equal, `objects ${k}`);
         }
+    }
+    // Text of lines of many heights (inline objects of many sizes), set in no frame or through
+    // frames of unequal measure: an overfull line closes its start where it overflows the widest
+    // measure, so the search composes a small share of the pairs of breaks the complete search
+    // does, the same lines, well within its time.
+    for (const [name, pages, frames] of [
+        ['objects-unplaced', 0, ''],
+        [
+            'objects-unequal',
+            1,
+            '\\page(p, width: 8in, height: 11in){\n  \\frame(a, x: 1in, y: 1in, width: 3in, ' +
+                'height: 9in)\n  \\frame(b, x: 4.5in, y: 1in, width: 2.5in, height: 9in)\n}\n',
+        ],
+    ]) {
+        if (!runs(name)) continue;
+        const sentence =
+            'The card casts the default shadow and the photograph turned casts a softer one ' +
+            'further away from its place on the page';
+        const groups = Array.from(
+            { length: 12 },
+            (_, i) =>
+                `${sentence} \\group(width: ${2 + (i % 5)}mm, height: ${2 + ((i * 3) % 7)}mm){\\dot}`,
+        );
+        const file = path.join(directory, `${name}.litryn`);
+        await fs.writeFile(
+            file,
+            '\\artwork(dot){\\ellipse(width: 2mm, height: 2mm, fill: (r: 220, g: 70, b: 50))}\n' +
+                frames +
+                `\\story(s, through: [${pages ? 'a, b' : 'nowhere'}]){${groups.join('\n')}}\n`,
+        );
+        const result = evaluate(file, 60000);
+        assert.equal(result.final.status, 0, JSON.stringify(result));
+        assert.equal(result.pages, pages, name);
+        assert(result.reference.equal, name);
+        assert(result.reference.edges > 3 * result.final.edges, JSON.stringify(result));
+        console.log(JSON.stringify({ name, ...result }));
     }
     for (const [name, text, stage] of hostile) {
         if (!runs(name)) continue;

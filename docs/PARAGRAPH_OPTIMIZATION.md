@@ -458,9 +458,15 @@ outgoing cursor likewise (`shifts` in `paragraph_reuse.c`). Every placement deci
 used height with its region's (spacing cut at a region's end, a full region skipped, a line
 that does not fit), so from both starts each decision is to stay, and the breaks' vertical metrics do not
 depend on the cursor. Otherwise the stored breaks become the forced path (candidate indices and
-selected lines) that the exact flow placement reproduces exactly as after the uniform search,
-which is skipped; the existing check that the placed plan equals the
-forced plan holds by construction. So a paragraph that gains a line leaves every later
+selected lines), placed without the fast index, which only the uniform search reads. Where the
+exact flow placement places each of its lines alone, one after another at the measure it was
+composed at (no wrap's band, row or footnotes, no balancing trial, a drop cap, lanes, span or
+forced first line), the kept lines are placed as that placement places each one
+(`litryn_optimizer_place_kept_line`: the same widow cut, full region skipped, first baseline and
+grid, fit), with no candidate composed, and the paragraph's demerits are its plan's
+(`reuse_restacked`); otherwise the exact flow placement reproduces the forced path as after the
+uniform search, which is skipped. Either way the check that the placed plan equals the forced
+plan holds by construction. So a paragraph that gains a line leaves every later
 paragraph's plan reusable: moved, and placed again only where a region boundary falls inside it
 (at 50 pages 37 of 218 later paragraphs, composition on such an edit 18-21 to 7-15 ms; the
 opening's final pass places 132 fewer).
@@ -568,8 +574,9 @@ reuse identity's promise that the callbacks are deterministic is what makes the 
 result; composing without the store still meets every callback. Allocation failure propagates
 without partial output; no silent greedy fallback.
 
-The product's diagnostic `planReuse` tuple is additive HTML metadata, version 2:
-`[version, hits, misses, keyBytes, comparisonBytes, probes]`. It carries no source or edit authority and adds no wire, packet or ABI field. `LITRYN_NATIVE_PLAN_REUSE=off` selects the identical
+The product's diagnostic `planReuse` tuple is additive HTML metadata, version 3:
+`[version, hits, misses, keyBytes, comparisonBytes, probes, restacked]`, restacked counting the
+plans found elsewhere that were placed without their search. It carries no source or edit authority and adds no wire, packet or ABI field. `LITRYN_NATIVE_PLAN_REUSE=off` selects the identical
 uncached worker pipeline for correctness/performance controls; only `on`/`off` are
 admitted. The editor manifest names `selected-plan-v1` and diagnostics remain bound
 to the activated publication.
@@ -1745,6 +1752,16 @@ reaches it, the retirements at it are withdrawn and their groups stay active
 
 Every pass, the last included, is bounded where width retirement applies, and by the window of
 lines where it does not (next section), so a paragraph's work grows with its length.
+
+In a flow, an overfull line retires its start's state (`flow_retirement_applies`): no path with
+no overflow goes through it, and none through a longer line from it, which is no narrower. Lines
+of one height fall where the overfull one fell, beside a wrap too, so its overflow decides. A
+paragraph whose lines have other heights (inline objects of other sizes) may set a longer line
+elsewhere, so its state retires only where the line overflows the widest measure any region gives
+it (`flow_widest`; a flow with no region gives every line the text's measure), except in a shaped
+frame, whose room follows a line's height. Without that bound every start would stay open to the
+paragraph's end and each pair of its breaks be composed; `tests/flow_capacity.mjs` holds it
+(`objects-unplaced`, `objects-unequal`), and the optimizer suite in a flow with no region.
 
 ## Window of lines
 

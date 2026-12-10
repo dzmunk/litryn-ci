@@ -69,8 +69,53 @@ const MEASURE = `(()=>{
         const kind = entry.entryType === 'navigation' ? ['html'] : ${KINDS}.find(([, pattern]) => pattern.test(name));
         if (kind) files.push([kind[0], entry.entryType === 'navigation' ? 'index.html' : name, entry.encodedBodySize]);
     }
-    return { files, paintMs: Math.round(paint ? paint.startTime : NaN), editableMs: Math.round(editable) };
+    const revealed = performance.getEntriesByName('litryn-revealed')[0].startTime;
+    return { files, paintMs: Math.round(paint ? paint.startTime : NaN), editableMs: Math.round(editable), revealedMs: Math.round(revealed), start: window.litrynStart };
 })()`;
+// The first frames (src/core/shell_reveal.ts), watched from before the page parses: each frame
+// until the shell shows, whether the start mark showed, which element of the shell was visible
+// before then (none may be), and the page's ground in the first frame with a body.
+const WATCH_START = `() => {
+    const seen = (window.litrynStart = { frames: 0, mark: false, shell: null, ground: null, dark: null });
+    const look = () => {
+        const root = document.documentElement;
+        if (root && !root.hasAttribute('data-starting')) return;
+        if (document.body) {
+            seen.frames++;
+            seen.ground ??= getComputedStyle(root).backgroundColor;
+            seen.dark ??= matchMedia('(prefers-color-scheme: dark)').matches;
+            for (const element of document.body.children) {
+                const style = getComputedStyle(element), box = element.getBoundingClientRect();
+                if (style.display === 'none' || box.width * box.height === 0) continue;
+                if (element.id === 'start') seen.mark ||= element.textContent.includes('Starting Litryn');
+                else if (style.opacity !== '0' && style.visibility !== 'hidden')
+                    seen.shell ??= element.id || element.tagName;
+            }
+        }
+        requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+}`;
+// The page's inline first frame paints the tokens' ground and mark colours (apps/editor/src/index.html).
+const tokens = fs.readFileSync('apps/editor/src/ui/styles/tokens.css', 'utf8');
+const token = (block, name) =>
+    new RegExp(`${name}: (#[0-9a-f]{6});`).exec(tokens.slice(tokens.indexOf(block)))[1];
+const page = fs.readFileSync('apps/editor/src/index.html', 'utf8');
+const inline = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
+const dark = inline.indexOf('prefers-color-scheme: dark');
+for (const [block, from] of [
+    [':root {', 0],
+    [":root[data-theme='dark']", dark],
+])
+    for (const [name, property] of [
+        ['--c-bar', 'background'],
+        ['--c-fg-3', 'color'],
+    ])
+        assert(
+            inline.slice(from).includes(`${property}: ${token(block, name)};`),
+            `The first frame's ${property} is ${name} of ${block}`,
+        );
+const rgb = (hex) => `rgb(${[1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16)).join(', ')})`;
 // The bytes of the files a visit loaded before it was editable. The native host serves each file
 // as it is, so the browser's encoded size is its size. The browser-engine app is served
 // compressed, but a response its service worker gives reports the body it decoded: there each
@@ -99,18 +144,39 @@ const FILLED = `new Promise((resolve) => {
     });
     navigator.serviceWorker.controller.postMessage({ kind: 'litryn-fill' });
 })`;
+// No form submits the page (its policy is `form-action 'none'`): a form the app has no handler
+// for, as a part's form is before the part loads, has its submission refused too.
+const NO_SUBMIT = `(() => {
+    const form = document.createElement('form');
+    document.body.append(form);
+    const sent = form.dispatchEvent(new SubmitEvent('submit', { bubbles: true, cancelable: true }));
+    form.remove();
+    return !sent;
+})()`;
 async function visit(b) {
     link?.take();
     await b.navigate(link?.url ?? app.url);
     await b.wait(async () => {
         try {
-            return await b.evaluate(`performance.getEntriesByName('litryn-editable').length > 0`);
+            return await b.evaluate(`performance.getEntriesByName('litryn-revealed').length > 0`);
         } catch {
             return false; // the browser route redirects once to its own page while loading
         }
     });
-    const { files, ...measure } = await b.evaluate(MEASURE);
+    const { files, start, ...measure } = await b.evaluate(MEASURE);
+    // One calm first frame: the start mark on the theme's ground, and no part of the shell before
+    // it shows whole.
+    assert(start.frames > 0 && start.mark, `The start mark shows first (${JSON.stringify(start)})`);
+    assert.equal(start.shell, null, 'No part of the shell shows before it is complete');
+    assert.equal(
+        start.ground,
+        rgb(token(start.dark ? ":root[data-theme='dark']" : ':root {', '--c-bar')),
+        "The first frame's ground is the theme's",
+    );
     measure.bytes = fileBytes(files);
+    // How many files of each kind: split code that fragments costs requests as well as bytes.
+    measure.requests = {};
+    for (const [kind] of files) measure.requests[kind] = (measure.requests[kind] ?? 0) + 1;
     if (link) measure.wireBytes = link.take().reduce((sum, transfer) => sum + transfer.bytes, 0);
     return measure;
 }
@@ -120,7 +186,14 @@ try {
     await withEditorBrowser(
         browser,
         async (b) => {
+            if (b.firefox)
+                await b.call('script.addPreloadScript', { functionDeclaration: WATCH_START });
+            else
+                await b.call('Page.addScriptToEvaluateOnNewDocument', {
+                    source: `(${WATCH_START})()`,
+                });
             const first = await visit(b);
+            assert.equal(await b.evaluate(NO_SUBMIT), true, 'no form submits the page');
             // A repeat visit comes later: on the browser-engine route the first has let the
             // service worker hold the whole release (what it fetches for that is not the
             // repeat visit's).
@@ -158,14 +231,20 @@ for (const [name, value] of Object.entries(numbers[lane]))
 assert(numbers.bytes.script > 0 && numbers.bytes.style > 0, 'the app assets measured');
 // Bytes depend on the build (and in Firefox on which faces it fetched in time); times on the lane.
 const bytesKey = `bytes-${route}`;
+// The first load's script requests, exactly: code split so that it fragments costs a request a
+// piece (the faces a browser fetches in time vary, so they have none).
+const requestsKey = `requests-${route}`;
 const checks = [
     ...Object.entries(numbers.bytes).map(([name, value]) => [bytesKey, name, value]),
+    [requestsKey, 'script', measured.first.requests.script],
     ...Object.entries(numbers[lane]).map(([name, value]) => [lane, name, value]),
 ];
 const headroom = (group, name, value) =>
-    group.startsWith('bytes') || name.endsWith('Bytes')
-        ? Math.max(1, Math.ceil((value * 1.02) / 1024)) * 1024
-        : Math.ceil(Math.max(value * 2, value + 1000) / 100) * 100;
+    group === requestsKey
+        ? value
+        : group.startsWith('bytes') || name.endsWith('Bytes')
+          ? Math.max(1, Math.ceil((value * 1.02) / 1024)) * 1024
+          : Math.ceil(Math.max(value * 2, value + 1000) / 100) * 100;
 const failures = [];
 for (const [group, name, value] of checks) {
     const limit = budget[group]?.[name];

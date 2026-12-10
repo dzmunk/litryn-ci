@@ -52,6 +52,9 @@ typedef struct litryn_line_compose_request
     /* Optional, nonzero: names this result for consumers of the one it patches
      * (litryn_line_compose_patch). Unique in the caller's session. */
     litryn_u64 stamp;
+    /* Optional, with stamp: an earlier result's stamp, from which this one keeps a patch composed
+     * across every build between (litryn_line_compose_reach_get). */
+    litryn_u64 reach;
     /* Optional, borrowed for the build: an engine made of `linebreak` at `max_inline_advance`
      * (litryn_flow_serves; the search's evaluator has one), used instead of measuring the story
      * again. Any other is refused. */
@@ -441,6 +444,12 @@ litryn_result litryn_line_compose_patch_get(const litryn_line_compose_result *,
  * origin. */
 litryn_result litryn_line_compose_origin_patch_get(const litryn_line_compose_result *,
                                                    litryn_line_compose_patch *);
+/* The patch from the result the request's `reach` stamped to this one, composed across the builds
+ * between, each of which patched the one before it with the same reach (as the captures stopped
+ * after a whole one do, each reading that one, PUBLISHING "Pending pages"): what was made from
+ * that result fits this one's lines by it. Its `from` is zero when none is kept. */
+litryn_result litryn_line_compose_reach_get(const litryn_line_compose_result *,
+                                            litryn_line_compose_patch *);
 /* A result is reference counted: retain adds a holder, destroy removes one and frees the last. */
 void litryn_line_compose_retain(litryn_line_compose_result *result);
 bool litryn_line_compose_same_allocator(const litryn_line_compose_result *result,
