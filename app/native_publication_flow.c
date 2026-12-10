@@ -234,12 +234,14 @@ bool litryn_native_page_marks_equal(const litryn_publishing_page_mark *a, size_t
 }
 
 /* What breaks made of flow `sequence`'s occurrences in this layout (LANGUAGE §7): the one
- * holding the first line of a paragraph that breaks before a page (`page`, `left` or `right`) is
- * opened; one holding no line just before the page a side break opened is the blank page that
- * break inserted. They replace the flow's marks in `into`. */
+ * holding the first line of a paragraph whose `break-before:` breaks before a page (`page`, `left`
+ * or `right`) is opened, a `first` page, which a `\\break` alone (firsts[paragraph] false) does
+ * not make; one holding no line just before the page a side break opened, of either kind, is the
+ * blank page that break inserted. They replace the flow's marks in `into`. */
 static litryn_result flow_marks(const litryn_publishing_view *view, size_t sequence,
                                 const litryn_text_display *display, const unsigned char *breaks,
-                                size_t break_count, litryn_native_page_marks *into)
+                                const bool *firsts, size_t break_count,
+                                litryn_native_page_marks *into)
 {
     litryn_text_display_view d;
     TRY(litryn_text_display_get(display, &d));
@@ -266,7 +268,7 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
         if (paragraph < break_count && !seen[paragraph])
         {
             seen[paragraph] = 1;
-            flags[at] |= breaks[paragraph] >= 3 ? 2u : 0u;
+            flags[at] |= breaks[paragraph] >= 3 && firsts[paragraph] ? 2u : 0u;
             /* The side break left the page before empty: that page is its blank. */
             if (breaks[paragraph] >= 4 && at > 1)
             {
@@ -340,7 +342,7 @@ static litryn_result flow_marks(const litryn_publishing_view *view, size_t seque
 litryn_result litryn_native_publication_anchor_layout(void *user,
                                                       const litryn_text_display *display,
                                                       const unsigned char *breaks,
-                                                      size_t break_count)
+                                                      const bool *firsts, size_t break_count)
 {
     const anchoring *k = user;
     litryn_publishing_view view;
@@ -357,7 +359,7 @@ litryn_result litryn_native_publication_anchor_layout(void *user,
         }
         if (k->marks)
         {
-            TRY(flow_marks(&view, t, display, breaks, break_count, k->marks));
+            TRY(flow_marks(&view, t, display, breaks, firsts, break_count, k->marks));
         }
     }
     return LITRYN_OK;
@@ -570,7 +572,9 @@ static litryn_result size_flows(litryn_allocator a, const litryn_native_publicat
                 litryn_native_publication_search_work_take(&report->search, &layout);
                 const unsigned most = (unsigned)(LITRYN_PUBLISHING_PAGE_NUMBERS - view.page_count +
                                                  view.sequences[t].occurrences);
-                const bool stuck = layout.placed_lines == placed_before;
+                /* Only an overset pass can be stuck: a pass that settles the written pages' places
+                 * places as many lines as the one before because its text all fits. */
+                const bool stuck = layout.overset && layout.placed_lines == placed_before;
                 placed_before = layout.placed_lines;
                 if (r == LITRYN_OK && layout.overset && used >= capacity && capacity < most &&
                     !stuck)

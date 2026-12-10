@@ -1,0 +1,1568 @@
+/* The publishing graph's private state and the calls its files make into each other. */
+#ifndef LITRYN_PUBLISHING_INTERNAL_H
+#define LITRYN_PUBLISHING_INTERNAL_H
+
+#include "authored_value.h"
+#include "command_names.h"
+#include "command_value.h"
+#include "parser_cursor.h"
+#include "publishing.h"
+#include <string.h>
+
+#define TRY(x) \
+    do \
+    { \
+        litryn_result status_ = (x); \
+        if (status_ != LITRYN_OK) \
+        { \
+            return status_; \
+        } \
+    } while (0)
+
+/* What an artwork input's name reads as in one instance of its artwork (LANGUAGE §12 "Inputs"):
+ * a declared name or a word, as written where the value is given, or the
+ * id of a hidden value holding what is written there (`#N`, which no source spells). */
+typedef struct bound_input
+{
+    size_t input;                 /* The input's row among the graph's. */
+    const char *as;               /* Held in the graph's names. */
+    litryn_authored_origin given; /* The value a use gave it; empty for its default. */
+} bound_input;
+
+/* One instance of a declared artwork: drawn with the inputs `bound[first, first + count)`, as its
+ * owner `owner` holds it; the declared artwork's own owner is the instance of its defaults. */
+typedef struct artwork_instance
+{
+    size_t artwork, owner, first, count;
+    litryn_authored_handle body;
+    size_t unnamed_frames; /* Before its frames were read: each instance names them alike. */
+} artwork_instance;
+
+/* One entry of a `\\choice` input (LANGUAGE §12 "Inputs"), bound as a use giving it would be. */
+/* Where an instance read an input's name bound to a value its use gave (`bound`'s row). */
+typedef struct given_read
+{
+    size_t bound;
+    litryn_authored_origin at;
+} given_read;
+
+typedef struct choice_entry
+{
+    size_t input;
+    const char *as; /* Held in the graph's names. */
+    litryn_authored_origin at;
+} choice_entry;
+
+/* A value's state while the graph is collected (litryn_publishing_value `state`). */
+enum
+{
+    VALUE_UNVISITED,
+    VALUE_VISITING,
+    VALUE_RESOLVED
+};
+
+/* A document layer's name and its index (litryn_publishing.layer_names). */
+typedef struct layer_name
+{
+    const char *name;
+    size_t index;
+} layer_name;
+
+struct litryn_publishing
+{
+    litryn_allocator allocator;
+    /* Every name its records hold (ids, styles, layers, libraries), each once, whole, where it
+     * never moves (DEVELOPMENT "No artificial limits"). */
+    litryn_held_names names;
+    const litryn_source *source;            /* Association only, not ownership. */
+    const litryn_authored_result *authored; /* Association only, never dereferenced detached. */
+    litryn_source_id id;
+    litryn_u64 revision;
+    litryn_vector pages, stories, frames, styles, furniture, instances, graphics, frame_paints,
+        styled_paints, box_edges, style_objects, images, resources, sequences, declarations, uses,
+        owners, nodes, layers, shapes, path_segments, placements, placement_overrides, values,
+        value_uses, value_bindings, warnings, fonts, inputs, use_arguments, input_strings, strings,
+        occurrence_pages, identity, spots, element_paragraphs, outline_spans;
+    /* What was left out to build the rest (litryn_publishing_problem), in the order found, and
+     * per authored node whether it is left out (`left_out_count` bytes, NULL for none). */
+    litryn_vector problems;
+    unsigned char *left_out;
+    size_t left_out_count;
+    /* What it reads as left out besides, when it is litryn_publishing_leaving_out's view of
+     * another graph, whose everything else it borrows; null otherwise. */
+    const litryn_publishing *borrowed;
+    /* Each file named that the bank does not hold or that differs from its pin
+     * (litryn_publishing_dependency), once, in the order found (litryn_publishing_view.missing). */
+    litryn_vector missing;
+    /* Where an artwork's own body reads an input's name (origins): a relationship, like a name
+     * read as a `\\let` value, that a tool keeps rather than overwrites. */
+    litryn_vector input_reads;
+    /* Every frame's columns, materialized once (columns_build): column_first (size_t) is each
+     * frame's first row of column_edges (litryn_publishing_column_edges). */
+    litryn_vector column_first, column_edges;
+    /* The values of Lua-valued calls read after the graph, in source order of their calls. */
+    litryn_vector lua_readings;
+    /* The places of uses of an artwork with text written in text this graph was built with and
+     * kept (litryn_publishing_text_place), and how many such uses it draws. */
+    litryn_vector places;
+    size_t text_uses;
+    /* The places of objects in text with a wrap it was built with and kept
+     * (litryn_publishing_anchor_wrap). */
+    litryn_vector anchor_wraps;
+    /* The nodes' own effects and text wraps, which most nodes do not have
+     * (litryn_publishing_node.effect, .wrap). */
+    litryn_vector effects, wraps;
+    /* The tab stop lists of its paragraph records (litryn_publishing_paragraph.tab_stops). */
+    litryn_tab_table tab_lists;
+    /* The lists its lines' dashes and its gradients name (litryn_line_value.dash,
+     * litryn_gradient.stops). */
+    litryn_stop_table stop_lists;
+    /* The rare parts of graphics, frame paints and styled paints, which most do not write
+     * (litryn_publishing_graphic.gradients, .line_part, .corner_part). */
+    litryn_vector gradients, line_parts, corner_parts;
+    /* The last `field_count` values are records' fields (the view's `fields`). */
+    size_t field_count;
+    size_t identity_at[4], identity_length[4];
+    /* \\document(hyphenate-exceptions:), canonical (hyphenate_exceptions), and where it is. */
+    litryn_vector hyphenate_exceptions;
+    litryn_authored_origin hyphenate_exceptions_origin;
+    /* \\document(cmyk-profile:): the file, its digest and the option's value. */
+    const char *cmyk_profile; /* Held in its names; "" without one. */
+    unsigned char cmyk_profile_digest[32];
+    litryn_authored_origin cmyk_profile_origin;     /* Title, author, description, keywords. */
+    litryn_publishing_numbering document_numbering; /* \\document(numbering:), the default. */
+    /* \\document's option list and each identity field's value, for the planner; the whole
+     * declaration, for PDF/X-4's refusals. */
+    litryn_authored_origin document_record, identity_origin[4], document_whole;
+    /* \document(baseline-grid:, baseline-grid-start:) and their values' origins, for the
+     * planner (LANGUAGE §4). */
+    litryn_quantity_length baseline_grid, baseline_grid_start;
+    litryn_authored_origin baseline_grid_origin[2];
+    const litryn_library_bank *libraries;
+    /* The source's command declarations, read as data for value functions in fields; NULL when
+     * they refuse (document evaluation reports that). */
+    litryn_command_manifest *commands;
+    size_t frames_close, graphics_close, source_story_count, source_frame_count,
+        source_graphic_count, source_image_count;
+    size_t grown_count; /* Auto-size frames, each its ordinal in litryn_publishing_frame.grown. */
+    litryn_semantic_index semantics;
+    litryn_authored_handle reading_order; /* Sequence of story names; null means default. */
+    litryn_authored_handle configuration;
+    /* `\\document(style: name)`: the root of text inheritance, a declared style (SIZE_MAX if
+     * none). Its id is resolved with the styles, a library's qualified id included. */
+    size_t document_style;
+    const char *document_style_id;
+    litryn_authored_origin document_style_origin;
+    /* \\document(layers: [...], default-layer: ...): their names bottom first (`const char *`)
+     * and the default's index; none declared without them (LANGUAGE §7). `layer_names` holds each
+     * with its index (layer_name), sorted by name, which a name is found by. */
+    litryn_vector document_layers, layer_names;
+    size_t default_layer;
+    /* \\document(non-printing: [...]): a flag (bool) a document layer, set for one whose content
+     * lays out but is not painted in output, not tagged and no reference target; and its value's
+     * bytes. */
+    litryn_vector non_printing;
+    litryn_authored_origin non_printing_origin, non_printing_binding;
+    /* Each placement's document layers (`unsigned`, litryn_publishing_placement.first_layer). */
+    litryn_vector placement_layers;
+    /* \\document(binding: none | left | right, first-page: right | left): with a binding pages
+     * have sides; and \\document's `margin:` as written, for each page's side. */
+    unsigned binding;
+    bool first_page_left;
+    litryn_publishing_edges document_margin;
+    /* \document(bleed:, slug:) as written (LANGUAGE §7) and \document(paper:) (§5). */
+    litryn_publishing_edges document_bleed, document_slug;
+    /* The width and height a designed page that names none takes: \document's paper, else A4
+     * (LANGUAGE §7). */
+    litryn_quantity_length document_width, document_height;
+    bool paper_set;
+    litryn_u32 paper_rgb;
+    litryn_authored_origin paper_origin, slug_origin, paper_binding, slug_binding;
+    const char *paper_name;
+    /* \\document(footnote-rule:, footnote-space:) over the defaults (LANGUAGE "Notes"): what a
+     * text owner writing neither part takes. */
+    litryn_publishing_note_area document_notes;
+};
+
+/* The neutral parts: what a graphic writing none of them holds. */
+static const litryn_publishing_gradients no_gradients;
+static const litryn_publishing_line_part no_line_part;
+static const litryn_publishing_corner_part no_corner_part;
+
+/* A figure's picture, by where it is written (figure_images). */
+typedef struct figure_site
+{
+    size_t start;
+    litryn_authored_handle node;
+} figure_site;
+
+/* An element's own paragraph properties (litryn_publishing_element_paragraph), and its own
+ * paragraph box's fill, stroke and corner: one more than their row in the frame paints, as a
+ * style's `paint_box`, zero without (litryn_publishing_scope_box_edit). */
+typedef struct element_paragraph
+{
+    litryn_authored_handle node;
+    litryn_publishing_paragraph paragraph;
+    size_t paint_box;
+} element_paragraph;
+
+/* An object left out of a declared page's tree (LANGUAGE "Problems and their stand-ins"): where
+ * it stood, for its mark. */
+typedef struct left_out_place
+{
+    litryn_authored_handle object;
+    size_t owner, parent; /* Its page's tree owner; the node holding it, SIZE_MAX for none. */
+} left_out_place;
+
+typedef struct collector
+{
+    /* Every figure's picture, found by the one walk of all nodes (collect_names) and located once
+     * the declarations are read. */
+    litryn_vector figure_sites;
+    /* Every shape written in text or as a figure's picture (LANGUAGE §5, §8), and every call of
+     * a `returns: visual` command, found by the same walk and drawn as an unnamed artwork
+     * (drawn_pictures); and the calls a page's, group's or artwork's tree read (tree_visual),
+     * and the uses it or a decorations list read (tree_use, decoration_list), which are not
+     * pictures in text. */
+    litryn_vector drawn_sites, tree_calls;
+    /* Every other call by a simple name, found by the same walk: a use of an artwork written in
+     * text with inputs among them, drawn as an unnamed artwork holding it (text_uses). */
+    litryn_vector use_sites;
+    /* Where repeated text is written, so a use of an artwork holding text written there is
+     * refused (in_repeated): each declared artwork's whole and each use's and decoration's body,
+     * document bytes only, collected once by text_uses. */
+    litryn_vector repeated;
+    /* A Lua visual's spelling that placed an artwork (`doc.place`), kept until that use's inputs
+     * are read with its artwork known (use_inputs), and each such use (generated_use). */
+    litryn_vector fragments, generated_uses;
+    /* Lua-valued calls of another kind than a number's read so far, each answer's spelling
+     * parsed once among the `fragments` (spelled_read). */
+    litryn_vector spelled_reads;
+    const struct spelled_frame *spelling; /* The spelling being read, innermost; NULL for none. */
+    /* Every text element writing paragraph properties among its own options, found by the same
+     * walk and read once the values resolve (element_paragraphs). */
+    litryn_vector element_sites;
+    /* The style reads (LANGUAGE §6): per style, from style_offsets[style] in style_marks, a
+     * byte for each option of a document style's own call that some use applies, and in
+     * style_seen whether any use reaches it, itself or through a style built on it (style_applies,
+     * style_warnings). */
+    litryn_vector style_offsets, style_marks, style_seen;
+    /* A byte per authored node whose object style object_style read: an image written in text
+     * is read by typography, and its style is judged as one in text (element_style_uses). */
+    litryn_vector object_read;
+    /* What every page producer starts from: the language defaults, with \\document's (LANGUAGE
+     * §4 rule 6), its decorations, and whether it named the paper. */
+    litryn_publishing_sequence producer_defaults;
+    litryn_authored_handle document_decorations;
+    litryn_authored_handle inherited_decorations; /* For the next tree owner, then cleared. */
+    /* The next tree owner paints its paginate's decorations as its own: a page written in a
+     * paginate's text on other paper, whose decorations' `area:` boxes are its own (`first:`
+     * never applies to it). */
+    bool borrowed_decorations;
+
+    /* A spread being read (LANGUAGE §7): its own children are an artwork its pages each use,
+     * shifted by where the page stands in it; `skip_pages` while that artwork is read. */
+    bool skip_pages;
+
+    struct
+    {
+        bool active;
+        const char *artwork; /* Held in the graph's names. */
+        litryn_quantity_length at[2];
+        litryn_authored_handle call;
+    } spread_use;
+
+    size_t spreads;
+    size_t unnamed_frames;    /* Frames holding their own text without an id: `@frameN`. */
+    size_t unnamed_paginates; /* Paginates without an id: `@paginateN`. */
+    size_t unnamed_pages;     /* Pages without an id: `@pageN`. */
+    bool spread_free;         /* A page of a free spread takes `x` and `y`. */
+
+    /* The page of a spread being read: the edges it shares with another, and in a paginate's
+     * text the spread's call, which the text skips. */
+    struct
+    {
+        bool active;
+        unsigned char spine;
+        litryn_authored_handle call;
+    } spread_page;
+
+    /* The page whose body is being read, for `area:`; invalid in an artwork. */
+    struct
+    {
+        bool valid, sided; /* sided: its margins depend on a side not known yet. */
+        bool sided_bleed;  /* Its bleed does. */
+        litryn_quantity_length width, height, bleed[4], margins[4];
+    } box;
+
+    litryn_authored_handle paper_value; /* \\document(paper:), null without one. */
+    /* \\document(footnote-rule:, footnote-space:), null without them: read once the shared values
+     * are known. */
+    litryn_authored_handle document_note_rule, document_note_space;
+    /* \\document(style:), what the document's style builds on; null without one. */
+    litryn_authored_handle document_base;
+    /* Each artwork's instances (artwork_instance), what their inputs are bound to, and each
+     * `\\choice` input's entries; `scope` is the instance whose names are being read, SIZE_MAX
+     * outside every artwork. `own_ids` while an element's own id is read, which no input gives.
+     * `hidden` counts the hidden values made for given values (`#N`). `bound_read` is the input
+     * whose name was read last, with where; while an instance is read, `given_reads` holds where
+     * it read a value its use gave (given_read), so a refusal there stands at that value. */
+    litryn_vector instances, bound, choices, given_reads;
+    /* Each object left out of a declared page's tree, where it stood (left_out_place), whose
+     * box the page marks (LANGUAGE "Problems and their stand-ins"). */
+    litryn_vector left_out_places;
+    /* Problems whose stand-in leaves nothing out (litryn_publishing_problem), in the order found:
+     * listed after those left out. */
+    litryn_vector standing;
+    /* The files a face standing in names missing or differing from its pin
+     * (litryn_publishing_dependency), once each: listed after the left-out set's. */
+    litryn_vector missing;
+    size_t scope, hidden, bound_read;
+    bool own_ids;
+    litryn_authored_origin bound_read_at;
+    /* While a Lua-placed use's inputs are read in its spelling (generated_use_inputs): the
+     * document whose `\\let` values its names find, whose written lists are read there. */
+    const litryn_authored_result *home_authored;
+    const litryn_source *home_source;
+    litryn_source_id home_id;
+    /* `extent_depth` artworks are open in an artwork's measured extent (artwork_naturals). */
+    unsigned extent_depth;
+    litryn_publishing *model;
+    const litryn_authored_result *authored;
+    litryn_publishing_report report;
+    litryn_flow_budget budget;
+    const litryn_publishing_occurrences *occurrences;
+    size_t declared_pages; /* Source page declarations collected so far. */
+    /* The body being collected: objects take their page from containment alone. */
+    size_t tree_owner, tree_parent;
+    litryn_authored_handle decorations;   /* The next tree owner's `decorations:`, or null. */
+    litryn_publishing_effect leaf_effect; /* The leaf being read, until its node exists. */
+    unsigned tree_depth;
+    litryn_publishing_owner_kind tree_kind;
+    const char *tree_page;
+    unsigned tree_number;
+    size_t shape_depth;    /* Operands being collected. */
+    litryn_u64 shape_work; /* What the shape being resolved may still spend on booleans. */
+    bool module;           /* A library file: located files wait for the document using it. */
+    /* Per authored node, nonzero where it is left out (LANGUAGE "Problems and their stand-ins"),
+     * itself or with what holds it: the graph is built as if it were not written. NULL when nothing
+     * is left out. */
+    const unsigned char *left_out;
+    size_t left_out_count;
+    /* Composition spliced a used library's artworks in (litryn_publishing_use.artworks). */
+    size_t libraries;
+    size_t names_read; /* Shared values the last quantity read, for its refusal. */
+    size_t calls_open; /* Value function calls in progress, one in another's arguments. */
+    /* Lua-valued calls (LANGUAGE §9): the caller's table, NULL where no Lua may run; reads of
+     * such calls so far, directly or through a value; while a call's arguments bind, where the
+     * first of them read one; and the first call without a value. */
+    litryn_publishing_lua_values *lua;
+    size_t lua_reads;
+    bool lua_argument_set, lua_missed;
+    litryn_authored_origin lua_argument, lua_miss;
+    size_t first_name; /* The first of them. */
+    /* The record fields being read where they are written, innermost first (record_field_value),
+     * so a field that reads itself is a cycle, not a recursion without end. */
+    const struct field_read *field_reads;
+    /* Once collection ends, name lookups in these tables are hashed (see `cfind`). */
+    bool indexing;
+    /* A Lua visual's spelling is being read (tree_visual): it holds built-in visuals only. */
+    bool generating;
+    /* A shape written in text is being drawn (drawn_pictures): its `anchor`, `align` and `span`
+     * place it in its text, which typography reads; the graph reads past them. */
+    bool drawn_text;
+    /* A picture written in text or as a figure's is being drawn (draw_site): a group's or an
+     * image's `alt`, `anchor`, `align` and `span` are typography's, and its `x` and `y` its nudge
+     * there, so the graph reads past them and draws it at its artwork's origin. */
+    bool drawn_picture;
+    /* An artwork's use written in text is being read (use_inputs): it wraps nothing. */
+    bool use_in_text;
+    /* What Lua in text made, drawn after what source wrote (generated_pictures); NULL for none. */
+    const litryn_publishing_pictures *pictures;
+
+    struct id_index
+    {
+        size_t *slots; /* Row + 1; zero is empty. */
+        size_t capacity, indexed;
+    } ids[8];
+} collector;
+
+/* The values of Lua-valued calls (publishing.h): every key is held in `keys`, an entry's `answer`
+ * is PENDING until its miss is answered, and `slots` hash the entries (row + 1, zero empty). */
+enum
+{
+    LUA_PENDING = 0x100
+};
+
+typedef struct lua_entry
+{
+    size_t key, length;
+    litryn_u64 hash;
+    unsigned answer;
+    litryn_quantity value;
+    size_t text, text_length; /* A visual's spelling in `texts`. */
+} lua_entry;
+
+struct litryn_publishing_lua_values
+{
+    litryn_allocator allocator;
+    litryn_vector keys, entries, misses, texts;
+    litryn_held_names names; /* Its misses' library and command names, held once. */
+    size_t *slots;
+    size_t capacity;
+    bool stand_ins; /* Misses warn NEEDS_TRUST instead of refusing the graph. */
+};
+
+/* A Lua-valued call's answer of another kind than a number's (LANGUAGE §9 "Results"), read once
+ * per build: its entry in the caller's table, the fragment among the collector's `fragments`
+ * holding its spelling, and the value written there. */
+typedef struct spelled_read
+{
+    size_t entry, fragment;
+    litryn_authored_handle value;
+    bool stand_in; /* Lua has not given it yet. */
+} spelled_read;
+
+/* What reading under a spelling's own Source replaces, restored after it. */
+typedef struct spelled_frame
+{
+    const litryn_authored_result *authored, *association;
+    const litryn_source *source;
+    litryn_source_id id;
+    litryn_u64 revision;
+    size_t warnings;
+    const struct spelled_frame *outer;
+} spelled_frame;
+
+struct field_read
+{
+    litryn_authored_handle field;
+    const struct field_read *outer;
+};
+
+/* The line parts a box's stroke takes (LANGUAGE §5): a rectangle's, an ellipse's, a boolean's
+ * and a frame's; a line and a path take arrowheads besides. */
+enum
+{
+    BOX_LINE = LITRYN_LINE_PAINT | LITRYN_LINE_WIDTH | LITRYN_LINE_DASH | LITRYN_LINE_CAP |
+        LITRYN_LINE_JOIN | LITRYN_LINE_ALIGN
+};
+
+/* A style's properties are its own options, flat, and the registry class of each
+ * name selects the owner that reads it: text here and in typography, paragraph here, composition
+ * in the composition reader. */
+/* A style's paragraph properties by field: the registry and this table name the same fields. */
+static const char *const style_paragraph_names[] = {"leading",
+                                                    "space-before",
+                                                    "space-after",
+                                                    "break-before",
+                                                    "keep-with-next",
+                                                    "orphans",
+                                                    "widows",
+                                                    "start-indent",
+                                                    "tab-size",
+                                                    "tab-stops",
+                                                    "drop-cap",
+                                                    "drop-cap-letters",
+                                                    "drop-cap-style",
+                                                    "first-indent",
+                                                    "end-indent",
+                                                    "split",
+                                                    "split-gutter",
+                                                    "span",
+                                                    "first-line-style",
+                                                    "baseline-grid-align",
+                                                    "marker",
+                                                    "marker-gap",
+                                                    "hyphenate-min-word",
+                                                    "hyphenate-before",
+                                                    "hyphenate-after",
+                                                    "hyphenate-limit",
+                                                    "hyphenate-capitalized",
+                                                    "hyphenate-zone",
+                                                    "keep-together",
+                                                    "indent-after",
+                                                    "balance-lines",
+                                                    "hyphenate-across"};
+
+/* The object class's options (litryn_property_name), which a library's style_object reads. */
+#define LITRYN_STYLE_OBJECT_OPTIONS 10u
+
+/* Which litryn_publishing_object_part an object's option `name` is; PARTS for another. */
+static const char *const object_parts[LITRYN_PUBLISHING_OBJECT_PARTS] = {
+    "inset",  "gutter", "columns", "overprint", "opacity",  "blend",
+    "shadow", "glow",   "feather", "wrap",      "wrap-gap", "wrap-side"};
+
+/* `corner:` (LANGUAGE §5, §12): one length for every corner, or a record of the corners it
+ * names, written in place or named with \\let, merging by part with zero; anything else is
+ * located (problem 3070). `value` is the whole value as written here. */
+static const char *const corner_names[4] = {"top-left", "top-right", "bottom-right", "bottom-left"};
+
+/* An image's options; its subject is its file. The first 13 are a page image's; a figure's picture
+ * takes its anchor, align, span and alt too. */
+static const char *const image_options[] = {
+    "*file", "x",        "y",         "width", "height", "layer", "sha256", "pdf-page", "pdf-box",
+    "wrap",  "wrap-gap", "wrap-side", "style", "anchor", "align", "span",   "alt"};
+
+/* The effect a node with none of its own reads: the identity map, no clip, mask or paint scope,
+ * x and y zero but not written (as group_effect leaves them). `unset_effect` is the same before a
+ * node's map is derived (node_matrix), as a leaf's options leave it when it has none: a node whose
+ * options give exactly that keeps no row (effect_store). Static storage, so their padding is
+ * zero; an effect whose padding differs only costs a row. */
+#define ZERO_LENGTH \
+    { \
+        .absolute = {0, 1, false}, .em = {0, 1, false} \
+    }
+static const litryn_publishing_effect neutral_effect = {
+    .translate = {ZERO_LENGTH, ZERO_LENGTH},
+    .clip = SIZE_MAX,
+    .clip_id = "",
+    .mask = SIZE_MAX,
+    .mask_id = "",
+    .matrix = {.a = LITRYN_AFFINE_ONE, .d = LITRYN_AFFINE_ONE}};
+static const litryn_publishing_effect unset_effect = {.translate = {ZERO_LENGTH, ZERO_LENGTH},
+                                                      .clip = SIZE_MAX,
+                                                      .clip_id = "",
+                                                      .mask = SIZE_MAX,
+                                                      .mask_id = ""};
+/* A group's with none of its options: the same, with the content-align and gap it reads only when
+ * it fits or arranges (and a group that does has a row of its own). */
+static const litryn_publishing_effect unset_group_effect = {.translate = {ZERO_LENGTH, ZERO_LENGTH},
+                                                            .clip = SIZE_MAX,
+                                                            .clip_id = "",
+                                                            .mask = SIZE_MAX,
+                                                            .mask_id = "",
+                                                            .content_align = 4,
+                                                            .gap = ZERO_LENGTH};
+#undef ZERO_LENGTH
+
+/* A use a Lua visual's spelling placed (`doc.place`): its placement, the fragment its call stands
+ * in (collector `fragments`), read under `id`, and that call. */
+typedef struct generated_use
+{
+    size_t placement, fragment;
+    litryn_authored_handle call;
+    litryn_source_id id;
+} generated_use;
+
+typedef struct generated_marks
+{
+    size_t nodes, graphics, images, shapes, value_bindings, warnings, placements;
+} generated_marks;
+
+/* An axis-aligned rectangle of exact Lengths; `any` is false while it holds nothing. */
+typedef struct exact_box
+{
+    litryn_quantity lo[2], hi[2];
+    bool any;
+} exact_box;
+
+typedef struct comment_scan
+{
+    bool previous, found;
+} comment_scan;
+
+/* One option a new frame copies from the tail as written (Extend): `, name: value`, the value's
+ * whitespace runs one space (none beside brackets and, compact, beside `,` and `:`), quoted text
+ * kept. A comment in it, or a value in another file of the book, refuses. */
+typedef struct copied_value
+{
+    litryn_vector *out;
+    bool compact, space, quoted, escaped;
+    char last;
+} copied_value;
+
+/* A positive decimal number of points, at most four digits on each side of its point, as
+ * ten-thousandths of a point, exactly; it is written as given, with `pt`. */
+/* A points word's spelling with its unit, `9999.9999pt` at the longest, NUL-ended. */
+#define POINTS_BYTES sizeof("9999.9999pt")
+
+void litryn_publish_parts_held(const litryn_publishing *m, const litryn_publishing_graphic *g,
+                               litryn_publishing_parts *out);
+
+litryn_result litryn_publish_part_row(litryn_vector *rows, const void *part, const void *neutral,
+                                      size_t bytes, bool all, size_t *row);
+
+litryn_result litryn_publish_part_rows(litryn_publishing *m, const litryn_publishing_parts *parts,
+                                       litryn_publishing_graphic *g);
+
+int litryn_publish_layer_name_order(const void *a, const void *b);
+
+size_t litryn_publish_document_layer(const litryn_publishing *m, const char *named);
+
+int litryn_publish_length_text(char *out, size_t size, const char *prefix, bool negative,
+                               unsigned long long numerator, unsigned long long denominator,
+                               unsigned unit);
+
+int litryn_publish_inch_spelling(char *out, size_t size, const char *prefix, bool negative,
+                                 unsigned long long numerator, unsigned long long denominator);
+
+int litryn_publish_inches(char *out, size_t size, const char *prefix, bool negative,
+                          unsigned long long numerator, unsigned long long denominator);
+
+void litryn_publish_inherit_paragraph(litryn_publishing_paragraph *resolved,
+                                      const litryn_publishing_paragraph *declared);
+
+litryn_result litryn_publish_whole(collector *c, litryn_authored_handle h,
+                                   litryn_authored_origin *out);
+
+litryn_result litryn_publish_refuse_at(collector *c, litryn_publishing_outcome outcome,
+                                       litryn_authored_handle h, litryn_publishing_hint hint);
+
+litryn_result litryn_publish_lowering_issue_at(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_kind(collector *c, litryn_authored_handle h,
+                                  litryn_authored_kind expected, litryn_authored_node_info *out);
+
+/* A list option's value as a list (litryn_authored_list_read): a sequence as litryn_publish_kind
+ * reads it, or one item written without brackets, which its reader then admits. */
+litryn_result litryn_publish_list(collector *c, litryn_authored_handle h,
+                                  litryn_authored_list *out);
+
+litryn_result litryn_publish_held_join(litryn_publishing *m, const char *const *parts, size_t count,
+                                       const char **out);
+
+litryn_result litryn_publish_held_numbered(litryn_publishing *m, const char *prefix, size_t n,
+                                           const char **out);
+
+litryn_result litryn_publish_held_segments(collector *c, litryn_authored_name n, size_t count,
+                                           const char **out);
+
+litryn_result litryn_publish_library_declared(collector *c, litryn_authored_handle h,
+                                              const char **out);
+
+litryn_result litryn_publish_library_declares(const litryn_publishing *p, litryn_authored_origin at,
+                                              const char *spelled, bool *out);
+
+litryn_result litryn_publish_bound_word(collector *c, litryn_authored_handle h, const char **out,
+                                        bool *found);
+
+litryn_result litryn_publish_name(collector *c, litryn_authored_handle h, const char **out);
+
+litryn_result litryn_publish_symbol(collector *c, litryn_authored_handle h, const char **out);
+
+litryn_result litryn_publish_qualified_symbol(collector *c, litryn_authored_handle h,
+                                              const char **out);
+
+litryn_result litryn_publish_qualified_call(collector *c, litryn_authored_handle h,
+                                            const char **out, bool *qualified);
+
+litryn_result litryn_publish_paragraph_style_name(collector *c, litryn_authored_handle h,
+                                                  const char **into);
+
+litryn_result litryn_publish_binding_value(collector *c, litryn_authored_entry e,
+                                           litryn_authored_entry_kind expected,
+                                           litryn_authored_handle *out);
+
+litryn_result litryn_publish_declaration_origins(collector *c, litryn_authored_handle h,
+                                                 litryn_authored_origin *record,
+                                                 litryn_authored_origin *declaration);
+
+litryn_result litryn_publish_declaration_body(collector *c, litryn_authored_handle h,
+                                              litryn_authored_handle *body);
+
+bool litryn_publish_empty_group(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_fields(collector *c, litryn_authored_handle h,
+                                    const char *const *names, size_t count, size_t required,
+                                    litryn_authored_handle *values);
+
+bool litryn_publish_first_line_admits(const litryn_publishing_style *styles, size_t count,
+                                      size_t at);
+
+litryn_result litryn_publish_call_value(const litryn_publishing *graph, const litryn_source *source,
+                                        litryn_source_id id, const litryn_authored_result *authored,
+                                        litryn_authored_handle invocation,
+                                        const litryn_quantity_names *names,
+                                        litryn_flow_budget *budget, bool visual,
+                                        litryn_command_value_report *out);
+
+litryn_result litryn_publish_argument_name(void *user, litryn_authored_handle symbol,
+                                           litryn_quantity_outcome *outcome, litryn_quantity *value,
+                                           bool *contextual);
+
+litryn_result litryn_publish_argument_call(void *user, litryn_authored_handle invocation,
+                                           litryn_quantity_outcome *outcome, litryn_quantity *value,
+                                           bool *contextual);
+
+litryn_result litryn_publish_lua_lookup(collector *c, litryn_authored_handle invocation,
+                                        litryn_authored_origin here, litryn_command_binding *bound,
+                                        litryn_publishing_lua_miss shape, size_t *found);
+
+void litryn_publish_spelled_enter(collector *c, size_t fragment, spelled_frame *held);
+
+void litryn_publish_spelled_home(collector *c, spelled_frame *inner);
+
+void litryn_publish_spelled_inner(collector *c, const spelled_frame *inner);
+
+litryn_result litryn_publish_spelled_leave(collector *c, const spelled_frame *held,
+                                           litryn_result read, litryn_authored_origin at);
+
+litryn_result litryn_publish_lua_spelled(collector *c, litryn_authored_handle h, size_t *fragment,
+                                         litryn_authored_handle *value, bool *stand_in);
+
+litryn_result litryn_publish_collector_call(void *user, litryn_authored_handle invocation,
+                                            litryn_quantity_outcome *outcome,
+                                            litryn_quantity *value, bool *contextual);
+
+size_t litryn_publish_value_read(const collector *c, size_t at);
+
+size_t litryn_publish_record_prefix(collector *c, const char *spelled);
+
+litryn_result litryn_publish_collector_name(void *user, litryn_authored_handle symbol_node,
+                                            litryn_quantity_outcome *outcome,
+                                            litryn_quantity *value, bool *contextual);
+
+litryn_result litryn_publish_named_refusal(collector *c, const litryn_quantity_evaluation *q);
+
+litryn_result litryn_publish_value_bound(collector *c, const litryn_quantity_evaluation *q);
+
+litryn_result litryn_publish_paper_paint(bool set, litryn_u32 paper_rgb, const char *spelled,
+                                         litryn_u32 *rgb, litryn_ink *ink, bool *found);
+
+litryn_result litryn_publish_collector_color(void *user, litryn_authored_handle symbol_node,
+                                             litryn_u32 *rgb, litryn_ink *ink, bool *found);
+
+litryn_result litryn_publish_spot_lookup(const litryn_vector *spots, const char *name,
+                                         litryn_u32 *index, litryn_u16 fallback[4], bool *found);
+
+litryn_result litryn_publish_collector_spot(void *user, const char *name, litryn_u32 *index,
+                                            litryn_u16 fallback[4], bool *found);
+
+litryn_result litryn_publish_held_gradient(litryn_stop_table *into, const litryn_stop_table *from,
+                                           litryn_gradient *g);
+
+litryn_result litryn_publish_held_line(litryn_stop_table *into, const litryn_stop_table *from,
+                                       litryn_line_value *l);
+
+litryn_result litryn_publish_dash_of_library(const litryn_publishing *graph, const char *id,
+                                             const char *field, litryn_flow_budget *budget,
+                                             litryn_stop_table *stops, litryn_line_value *line,
+                                             bool *valid);
+
+litryn_result litryn_publish_library_field_dash(const litryn_publishing *graph, const char *spelled,
+                                                litryn_flow_budget *budget,
+                                                litryn_stop_table *stops, litryn_line_value *line,
+                                                bool *valid, size_t *owner_at);
+
+litryn_result litryn_publish_line_field(collector *c, litryn_authored_handle h, unsigned accepted,
+                                        litryn_line_value *line, litryn_line_evaluation *e);
+
+litryn_result litryn_publish_gradient_field(collector *c, litryn_authored_handle h,
+                                            litryn_gradient *g, litryn_color_evaluation *out);
+
+litryn_result litryn_publish_color_field(collector *c, litryn_authored_handle h,
+                                         litryn_color_evaluation *out);
+
+litryn_result litryn_publish_color_required(collector *c, litryn_authored_handle h,
+                                            litryn_color_evaluation *out);
+
+litryn_result litryn_publish_evaluate_field(collector *c, litryn_authored_handle h,
+                                            litryn_quantity_evaluation *q);
+
+litryn_result litryn_publish_quantity(collector *c, litryn_authored_handle h, litryn_quantity *out);
+
+litryn_result litryn_publish_relative_quantity(collector *c, litryn_authored_handle h,
+                                               litryn_quantity *out);
+
+litryn_result litryn_publish_not_length(collector *c, const litryn_quantity *q);
+
+litryn_result litryn_publish_integer(collector *c, litryn_authored_handle h, unsigned max,
+                                     unsigned *out);
+
+litryn_result litryn_publish_flag(collector *c, litryn_authored_handle h, bool *out);
+
+litryn_result litryn_publish_length(collector *c, litryn_authored_handle h,
+                                    litryn_quantity_length *out);
+
+litryn_result litryn_publish_tab_stops(collector *c, litryn_authored_handle h,
+                                       litryn_publishing_paragraph *out);
+
+litryn_result litryn_publish_signed_length(collector *c, litryn_authored_handle h,
+                                           litryn_quantity_length *out);
+
+litryn_result litryn_publish_ratio_value(collector *c, litryn_authored_handle h,
+                                         litryn_quantity_rational *out);
+
+bool litryn_publish_rational_within(litryn_quantity_rational value, litryn_u64 low_n,
+                                    litryn_u64 low_d, litryn_u64 high_n, litryn_u64 high_d);
+
+litryn_result litryn_publish_field_binding(collector *c, litryn_authored_handle h,
+                                           const char *field, litryn_authored_origin *value,
+                                           litryn_authored_origin *binding);
+
+bool litryn_publish_fits(litryn_quantity_length extent, litryn_quantity_length inset,
+                         litryn_quantity_length gutter, unsigned columns);
+
+bool litryn_publish_difference(litryn_quantity_length a, litryn_quantity_length b,
+                               litryn_quantity_length *out);
+
+bool litryn_publish_geometry(const litryn_publishing_frame *f);
+
+bool litryn_publish_area_rect(unsigned char kind, litryn_quantity_length width,
+                              litryn_quantity_length height, const litryn_quantity_length bleed[4],
+                              const litryn_quantity_length margins[4],
+                              litryn_quantity_length out[4]);
+
+litryn_result litryn_publish_area_geometry(collector *c, litryn_authored_handle area,
+                                           const litryn_authored_handle placed[4],
+                                           unsigned char *kind, litryn_quantity_length out[4]);
+
+litryn_result litryn_publish_frame_id(collector *c, litryn_authored_handle subject,
+                                      const char **out);
+
+litryn_result litryn_publish_frame_paint(collector *c, litryn_authored_handle h,
+                                         const litryn_authored_handle given[3],
+                                         const size_t library[3], size_t node, size_t *out);
+
+litryn_result litryn_publish_column_rule(collector *c, litryn_authored_handle value, size_t node,
+                                         size_t *out);
+
+void litryn_publish_outline_of(const litryn_publishing_frame *f,
+                               litryn_publishing_outline_fields *o);
+
+void litryn_publish_outline_to(const litryn_publishing_outline_fields *o,
+                               litryn_publishing_frame *f);
+
+litryn_result litryn_publish_furniture_record(collector *c, litryn_authored_handle h,
+                                              litryn_publishing_furniture *out);
+
+litryn_result litryn_publish_origin_blank(collector *c, litryn_authored_origin o, bool *blank);
+
+bool litryn_publish_geometry_name(const char *command);
+
+bool litryn_publish_boolean_name(const char *command, litryn_path_combine_kind *kind);
+
+litryn_result litryn_publish_call_name_origin(collector *c, litryn_authored_handle h,
+                                              litryn_authored_origin *out);
+
+litryn_result litryn_publish_boolean_row(collector *c, litryn_publishing_shape *row,
+                                         litryn_authored_handle body,
+                                         litryn_authored_origin spelled, size_t *out);
+
+litryn_result litryn_publish_outline_row(collector *c, litryn_authored_handle h, size_t parent,
+                                         const char *id, size_t *out);
+
+litryn_result litryn_publish_bound_kind(collector *c, const char *as, litryn_authored_origin at,
+                                        bool words, unsigned char *kind, bool *whole);
+
+litryn_result litryn_publish_bind_value(collector *c, litryn_authored_handle h, const char **as);
+
+litryn_result litryn_publish_bound_equal(collector *c, const char *a, const char *b, bool *out);
+
+bool litryn_publish_input_takes(unsigned char input, unsigned char given, bool whole);
+
+litryn_result litryn_publish_string_hold(litryn_publishing *m, const void *bytes, size_t length,
+                                         size_t *out);
+
+litryn_result litryn_publish_bound_string(collector *c, const char *as, size_t *out);
+
+litryn_result litryn_publish_artwork_declaration(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_label_separator(collector *c, litryn_authored_handle value,
+                                             litryn_authored_origin spelled, const char **out);
+
+litryn_result litryn_publish_numbering_value(collector *c, litryn_authored_handle h,
+                                             litryn_publishing_numbering *out);
+
+litryn_result litryn_publish_page_label(litryn_publishing *m, const litryn_publishing_numbering *n,
+                                        unsigned number, const char **out);
+
+litryn_result litryn_publish_page_record(collector *c, litryn_authored_handle h,
+                                         const litryn_publishing_sequence *flow, size_t index);
+
+litryn_result litryn_publish_page(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_paper(collector *c, litryn_authored_handle size,
+                                   litryn_authored_handle width, litryn_authored_handle height,
+                                   litryn_quantity_length *w, litryn_quantity_length *h,
+                                   litryn_authored_origin *spelled);
+
+litryn_result litryn_publish_insets(collector *c, litryn_authored_handle h,
+                                    litryn_publishing_edges *out, litryn_authored_origin origins[4],
+                                    bool *record);
+
+void litryn_publish_margins_for(const litryn_publishing_edges *const *levels, size_t count,
+                                unsigned side, litryn_quantity_length out[4]);
+
+void litryn_publish_edges_for(const litryn_publishing_edges *const *levels, size_t count,
+                              unsigned side, litryn_quantity_length fallback,
+                              litryn_quantity_length out[4]);
+
+bool litryn_publish_sequence_body(const litryn_publishing_sequence *t,
+                                  litryn_quantity_length *width, litryn_quantity_length *height);
+
+litryn_publishing_sequence litryn_publish_sequence_defaults(void);
+
+litryn_result litryn_publish_sequence_declaration(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_text_wrapper(collector *c, litryn_publishing_story *s);
+
+litryn_result litryn_publish_text_style_option(collector *c, litryn_authored_handle h,
+                                               litryn_authored_handle value,
+                                               litryn_publishing_story *s);
+
+litryn_publishing_note_area litryn_publish_note_defaults(void);
+
+void litryn_publish_note_area_over(litryn_publishing_note_area *under,
+                                   const litryn_publishing_note_area *over);
+
+litryn_publishing_note_area litryn_publish_note_area_of(const litryn_publishing *m,
+                                                        const litryn_publishing_note_area *own);
+
+litryn_result litryn_publish_note_area_field(collector *c, litryn_authored_handle rule,
+                                             litryn_authored_handle space,
+                                             litryn_publishing_note_area *out);
+
+litryn_result litryn_publish_story(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_paragraph_style(collector *c, const litryn_authored_handle *values,
+                                             litryn_publishing_style *style);
+
+litryn_result litryn_publish_option_comma(const litryn_source *source, litryn_u64 revision,
+                                          litryn_authored_origin list,
+                                          litryn_authored_origin binding, size_t *comma);
+
+litryn_result litryn_publish_option_key(collector *c, litryn_authored_handle binding,
+                                        const char **out);
+
+litryn_result litryn_publish_style_row(collector *c, litryn_authored_handle h, bool document,
+                                       litryn_authored_handle document_base);
+
+litryn_result litryn_publish_named_style(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_style_at(collector *c, litryn_authored_handle h,
+                                      litryn_authored_origin *at);
+
+litryn_result litryn_publish_path_options(collector *c, litryn_authored_handle h,
+                                          const litryn_authored_handle v[5],
+                                          litryn_publishing_frame *f);
+
+bool litryn_publish_object_property(const char *name);
+
+bool litryn_publish_wrap_family(const char *key);
+
+litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h,
+                                          const char *command, const char *const *names,
+                                          size_t count, size_t style_slot,
+                                          litryn_authored_handle *v, litryn_u64 *styled,
+                                          size_t library[3], size_t *objects);
+
+litryn_result litryn_publish_unstyle_graphic(collector *c, litryn_publishing_graphic *g);
+
+litryn_result litryn_publish_library_paint(collector *c, litryn_authored_handle h,
+                                           const size_t library[3], bool box,
+                                           litryn_publishing_graphic *g,
+                                           litryn_publishing_parts *parts);
+
+litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h);
+
+bool litryn_publish_drawn_name(const char *command);
+
+bool litryn_publish_segment_name(const char *command);
+
+litryn_result litryn_publish_graphic_geometry(const litryn_publishing_graphic *g);
+
+litryn_result litryn_publish_none_value(collector *c, litryn_authored_handle h, bool *out);
+
+litryn_result litryn_publish_overprint_field(collector *c, litryn_authored_handle h, bool line,
+                                             unsigned char *out);
+
+litryn_result litryn_publish_paint_value(collector *c, litryn_authored_handle h, bool *painted,
+                                         unsigned rgb[3], litryn_ink *ink,
+                                         litryn_gradient *gradient,
+                                         litryn_authored_origin channels[3]);
+
+litryn_result litryn_publish_path_body(collector *c, litryn_authored_handle body,
+                                       litryn_authored_origin spelled,
+                                       const litryn_quantity_length offset[2], size_t *first,
+                                       size_t *count);
+
+unsigned litryn_publish_stroke_ends_part(const litryn_publishing *m,
+                                         const litryn_publishing_graphic *g,
+                                         const litryn_line_value *l, bool outlined);
+
+litryn_result litryn_publish_named_record(collector *c, litryn_authored_handle h,
+                                          litryn_authored_handle *out);
+
+litryn_result litryn_publish_shape_paint(collector *c, litryn_authored_handle fill,
+                                         litryn_authored_handle stroke, unsigned accepted,
+                                         bool line, bool box, litryn_publishing_graphic *g,
+                                         litryn_publishing_parts *parts);
+
+litryn_result litryn_publish_corner_field(collector *c, litryn_authored_handle h,
+                                          litryn_publishing_corner_part *g);
+
+litryn_result litryn_publish_wrap_kind(collector *c, litryn_authored_handle wrap, bool admitted,
+                                       unsigned char *out);
+
+litryn_result litryn_publish_wrap_parts(collector *c, litryn_authored_handle gap,
+                                        litryn_authored_handle side, bool spine,
+                                        litryn_publishing_wrap *out);
+
+litryn_result litryn_publish_styled_wrap_options(collector *c, litryn_authored_handle h,
+                                                 litryn_authored_handle wrap,
+                                                 litryn_authored_handle gap,
+                                                 litryn_authored_handle side,
+                                                 const size_t objects[3], bool admitted,
+                                                 litryn_publishing_wrap *out);
+
+bool litryn_publish_wrap_reaches(const collector *c);
+
+litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, const char *command,
+                                     size_t outline);
+
+litryn_result litryn_publish_resource_identity(collector *c, litryn_authored_handle h,
+                                               unsigned char digest[32]);
+
+litryn_result litryn_publish_merge_library_fields(collector *c);
+
+litryn_result litryn_publish_use_declaration(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_clip_value(collector *c, litryn_authored_handle h, size_t *row,
+                                        const char **id);
+
+litryn_result litryn_publish_image(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_field_origin(collector *c, litryn_authored_handle h, const char *field,
+                                          litryn_authored_origin *out);
+
+litryn_result litryn_publish_field_value(collector *c, litryn_authored_handle h, const char *field,
+                                         litryn_authored_handle *out);
+
+litryn_result litryn_publish_node_layer(collector *c, litryn_authored_handle h, unsigned *out);
+
+const litryn_publishing_effect *litryn_publish_effect_of(const litryn_publishing *m,
+                                                         const litryn_publishing_node *n);
+
+const litryn_publishing_wrap *litryn_publish_wrap_of(const litryn_publishing *m,
+                                                     const litryn_publishing_node *n);
+
+const litryn_publishing_wrap *litryn_publish_shape_wrap_of(const litryn_publishing *m,
+                                                           const litryn_publishing_graphic *g);
+
+litryn_result litryn_publish_wrap_row(litryn_publishing *m, const litryn_publishing_wrap *w,
+                                      size_t *row);
+
+litryn_publishing_effect *litryn_publish_effect_mut(litryn_publishing *m, size_t at);
+
+litryn_result litryn_publish_effect_own(litryn_publishing *m, size_t at,
+                                        litryn_publishing_effect **out);
+
+litryn_result litryn_publish_wrap_store(litryn_publishing *m, size_t at,
+                                        const litryn_publishing_wrap *w);
+
+const char *litryn_publish_litryn_publishing_blend_name(unsigned blend);
+
+litryn_result litryn_publish_leaf_effect(collector *c, litryn_authored_handle h);
+
+litryn_result
+litryn_publish_style_object(collector *c, litryn_authored_handle h,
+                            const litryn_authored_handle object[LITRYN_STYLE_OBJECT_OPTIONS],
+                            litryn_authored_handle overprint, litryn_authored_handle inset,
+                            litryn_publishing_style *s);
+
+size_t litryn_publish_outline_value(const litryn_publishing *m, const char *name);
+
+generated_marks litryn_publish_generated_mark(const litryn_publishing *m);
+
+litryn_result litryn_publish_generated_rows(collector *c, generated_marks from,
+                                            litryn_authored_origin call);
+
+litryn_result litryn_publish_visual_entry(collector *c, const char *name,
+                                          litryn_command_manifest_entry *entry, bool *visual);
+
+litryn_result litryn_publish_tree_child(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_source_blank(void *user, const unsigned char *bytes, size_t count);
+
+litryn_result litryn_publish_tree_owner(collector *c, litryn_publishing_owner owner, const char *id,
+                                        unsigned number, litryn_authored_handle body);
+
+litryn_result litryn_publish_frame_trivia(litryn_parser_cursor *cursor);
+
+size_t litryn_publish_find_prefix(const litryn_vector *v, const char *spelled, size_t length);
+
+size_t litryn_publish_cfind(collector *c, const litryn_vector *v, const char *id);
+
+bool litryn_publish_furniture_geometry(const litryn_publishing_furniture *item);
+
+bool litryn_publish_decoration_on(const litryn_publishing_node *row,
+                                  const litryn_publishing_page *page);
+
+bool litryn_publish_node_on_page(const litryn_publishing *m, size_t node, size_t page);
+
+litryn_result litryn_publish_text_places(collector *c);
+
+litryn_result litryn_publish_anchor_wraps(collector *c);
+
+litryn_result litryn_publish_page_instances(collector *c);
+
+litryn_result litryn_publish_instance_rows(collector *c);
+
+litryn_result litryn_publish_page_reference(collector *c, const char *id, size_t *page,
+                                            size_t *sequence);
+
+bool litryn_publish_in_artwork(const litryn_publishing *m, size_t row);
+
+size_t litryn_publish_shape_named(const litryn_publishing *m, const char *id);
+
+size_t litryn_publish_artwork_named(const litryn_publishing *m, const char *id);
+
+size_t litryn_publish_declared_artwork(const litryn_publishing *m, size_t owner);
+
+litryn_result litryn_publish_signed_units(litryn_quantity_length value, int64_t *out);
+
+litryn_result litryn_publish_fixed_ratio(litryn_quantity_rational value, int64_t *out);
+
+litryn_result litryn_publish_resolve_shape(collector *c, size_t at, unsigned depth, bool *active,
+                                           bool *done);
+
+litryn_result litryn_publish_outline_wraps(collector *c);
+
+litryn_result litryn_publish_frame_shapes(collector *c);
+
+bool litryn_publish_artwork_reaches(const litryn_publishing *m, size_t from, size_t target,
+                                    unsigned depth);
+
+litryn_result litryn_publish_exact_step(litryn_quantity a, litryn_quantity b,
+                                        litryn_authored_operator op, litryn_quantity *out);
+
+litryn_result litryn_publish_exact_less(litryn_quantity a, litryn_quantity b, bool *out);
+
+litryn_result litryn_publish_grown_box(litryn_publishing_frame *f, int64_t extent);
+
+litryn_result litryn_publish_leaf_extent(collector *c, const litryn_publishing_node *nodes,
+                                         size_t k, exact_box *out);
+
+litryn_result litryn_publish_use_scales(collector *c);
+
+litryn_result litryn_publish_artwork_naturals(collector *c);
+
+litryn_result litryn_publish_group_outline(collector *c, litryn_publishing_node *nodes, size_t i);
+
+litryn_result litryn_publish_node_matrix(collector *c, litryn_publishing_node *nodes, size_t i);
+
+litryn_result litryn_publish_draw_site(collector *c, litryn_authored_handle site, bool called,
+                                       bool in_text, size_t *at);
+
+litryn_result litryn_publish_composed_picture(collector *c, litryn_authored_handle h, bool group,
+                                              bool *out);
+
+litryn_result litryn_publish_drawn_pictures(collector *c);
+
+litryn_result litryn_publish_text_input_use(collector *c, litryn_authored_handle h, bool *out,
+                                            bool *text);
+
+litryn_result litryn_publish_input_use(collector *c, litryn_authored_handle h, bool *out);
+
+bool litryn_publish_in_repeated(const collector *c, litryn_authored_origin at);
+
+litryn_result litryn_publish_draw_use(collector *c, litryn_authored_handle h, bool in_text);
+
+litryn_result litryn_publish_text_uses(collector *c);
+
+litryn_result litryn_publish_inline_masks(collector *c);
+
+size_t litryn_publish_owner_scope(const collector *c, size_t owner);
+
+litryn_result litryn_publish_use_inputs(collector *c, size_t p);
+
+litryn_result litryn_publish_use_instance(collector *c, size_t p, size_t from, size_t values_from);
+
+litryn_result litryn_publish_generated_use_inputs(collector *c, size_t p, generated_use use);
+
+litryn_result litryn_publish_group_areas(collector *c);
+
+litryn_result litryn_publish_area_rows(collector *c, size_t p);
+
+litryn_result litryn_publish_decoration_layer(collector *c, size_t p);
+
+litryn_result litryn_publish_bind_owners(litryn_publishing *m);
+
+bool litryn_publish_resource_pixels(const litryn_publishing_resource *row);
+
+bool litryn_publish_resource_drawing(const litryn_publishing_resource *row);
+
+bool litryn_publish_stroke_reach(const litryn_publishing *m, const litryn_publishing_graphic *g,
+                                 int64_t *reach);
+
+litryn_result litryn_publish_shade_rows(collector *c);
+
+litryn_result litryn_publish_warn(collector *c, litryn_publishing_warning_kind kind,
+                                  litryn_authored_origin origin);
+
+void litryn_publish_sort_warnings(litryn_publishing *m);
+
+bool litryn_publish_length_before(litryn_quantity_length a, litryn_quantity_length b);
+
+litryn_quantity_length litryn_publish_length_sum(litryn_quantity_length a, litryn_quantity_length b,
+                                                 bool subtract, bool *ok);
+
+litryn_result litryn_publish_style_mark_room(collector *c);
+
+litryn_result litryn_publish_style_applies(collector *c, size_t at, unsigned classes,
+                                           const char *const *only, const char *const *names,
+                                           size_t count, bool *any);
+
+litryn_result litryn_publish_collect_warnings(collector *c);
+
+litryn_result litryn_publish_finish_graph(collector *c);
+
+bool litryn_publish_value_word(const collector *c, size_t at);
+
+litryn_result litryn_publish_command_choices(collector *c);
+
+litryn_result litryn_publish_value_declaration(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_value_resolve(collector *c, size_t at);
+
+litryn_result litryn_publish_record_fields(collector *c, size_t at);
+
+litryn_result litryn_publish_value_named(collector *c, const char *spelled, size_t *out);
+
+void litryn_publish_nested_setup(collector *c);
+
+litryn_result litryn_publish_element_paragraphs(collector *c);
+
+litryn_result litryn_publish_collect_names(collector *c);
+
+void litryn_publish_drop_outline_uses(collector *c);
+
+litryn_result litryn_publish_library_list(const litryn_publishing *graph, const char *id,
+                                          litryn_publishing_argument *out);
+
+litryn_result litryn_publish_library_field_list(const litryn_publishing *graph, const char *id,
+                                                const char *field, litryn_publishing_argument *out);
+
+litryn_result litryn_publish_image_file(collector *c, litryn_authored_handle file,
+                                        litryn_authored_handle pin, litryn_authored_origin located,
+                                        unsigned page, unsigned box, unsigned char digest[32],
+                                        size_t *row);
+
+litryn_result litryn_publish_figure_group_image(collector *c, litryn_authored_handle content,
+                                                unsigned depth, litryn_authored_handle *out);
+
+litryn_result litryn_publish_picture_construct(const litryn_authored_result *authored,
+                                               litryn_authored_handle *out);
+
+litryn_result litryn_publish_generated_pictures(collector *c, bool images);
+
+litryn_result litryn_publish_figure_images(collector *c);
+
+litryn_result litryn_publish_font_file(collector *c, litryn_publishing_font *row,
+                                       const unsigned char pin[32], litryn_authored_origin origin);
+
+litryn_result litryn_publish_font_row_add(collector *c, const litryn_publishing_font *row);
+
+litryn_result litryn_publish_font_declaration(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_simple_name(collector *c, litryn_authored_handle h, const char **out,
+                                         bool *simple);
+
+litryn_publishing_hint litryn_publish_root_content_hint(collector *c, litryn_authored_handle h,
+                                                        const litryn_authored_node_info *n);
+
+litryn_result litryn_publish_root_object(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_root_configuration(collector *c);
+
+litryn_result litryn_publish_build_semantics(collector *c);
+
+void litryn_publish_spine_bleed(unsigned char spine, litryn_quantity_length bleed[4]);
+
+litryn_result litryn_publish_spread_in(collector *c, litryn_authored_handle h,
+                                       const litryn_publishing_sequence *flow, size_t index);
+
+litryn_result litryn_publish_spread_declaration(collector *c, litryn_authored_handle h);
+
+litryn_result litryn_publish_included_refusal(collector *c, litryn_authored_handle h,
+                                              litryn_publishing_hint hint);
+
+litryn_result litryn_publish_lua_text_calls(collector *c);
+
+bool litryn_publish_holds(litryn_authored_origin outer, litryn_authored_origin inner);
+
+litryn_result litryn_publish_missing_add(litryn_vector *missing, litryn_held_text *text,
+                                         const litryn_publishing_dependency *d);
+
+litryn_result litryn_publish_scan_comment(void *user, const unsigned char *bytes, size_t count);
+
+litryn_result litryn_publish_mutation_size(const litryn_source *source,
+                                           const litryn_source_edit *edits, size_t count);
+
+bool litryn_publish_declared_story(const litryn_publishing *p, size_t at);
+
+litryn_result litryn_publish_blank_span(const litryn_source *source, litryn_u64 revision,
+                                        size_t start, size_t length, bool *blank);
+
+litryn_result litryn_publish_format_options(const char *bytes, size_t length, const char *eol,
+                                            bool compact, litryn_spelling *out);
+
+litryn_result litryn_publish_format_generated_options(litryn_allocator allocator, char *bytes,
+                                                      size_t length, size_t capacity,
+                                                      const char *eol, bool compact,
+                                                      size_t *out_length);
+
+litryn_result litryn_publish_field_edit(const litryn_source *source, litryn_u64 revision,
+                                        litryn_authored_origin record, litryn_authored_origin value,
+                                        const char *name, const char *spelling, char *bytes,
+                                        size_t capacity, litryn_source_edit *out);
+
+litryn_result litryn_publish_declaration_edit(const litryn_publishing *p,
+                                              const litryn_source *source, litryn_u64 revision,
+                                              const char *spelling, size_t length, char *bytes,
+                                              size_t capacity, litryn_source_edit *out);
+
+litryn_result litryn_publish_balance_edit(const litryn_publishing *p, const litryn_source *source,
+                                          litryn_u64 revision, litryn_authored_origin declaration,
+                                          bool current, litryn_authored_origin value,
+                                          litryn_authored_origin binding, bool balance, char *bytes,
+                                          size_t capacity, litryn_source_edit *out);
+
+litryn_result litryn_publish_after_subject(const litryn_source *source, litryn_u64 revision,
+                                           litryn_authored_origin list, size_t *at, bool *closing);
+
+litryn_result litryn_publish_indent_width(const litryn_publishing *p, size_t at, size_t *width,
+                                          bool *blank);
+
+litryn_result litryn_publish_line_indent(const litryn_publishing *p, litryn_allocator a, size_t at,
+                                         char **indent, size_t *width, bool *blank);
+
+void litryn_publish_indent_release(litryn_allocator a, char *indent, size_t width);
+
+litryn_result litryn_publish_put(litryn_vector *out, const char *bytes, size_t length);
+
+litryn_result litryn_publish_text_add(char *out, size_t capacity, size_t *used, const char *text);
+
+litryn_result litryn_publish_body_insertion(const litryn_publishing *p,
+                                            litryn_authored_origin declaration,
+                                            litryn_authored_origin body, const char *record,
+                                            size_t length, bool fresh, litryn_vector *out,
+                                            size_t *start);
+
+litryn_result litryn_publish_object_insertion(const litryn_publishing *p, size_t page,
+                                              const char *record, size_t length, litryn_vector *out,
+                                              size_t *start);
+
+const char *litryn_publish_declaration_newline(const litryn_publishing *p);
+
+bool litryn_publish_mutation_source(const litryn_publishing *p, const litryn_source *source,
+                                    litryn_source_id id, litryn_u64 revision);
+
+litryn_result litryn_publish_frame_plan_add(litryn_publishing_frame_plan *plan, size_t start,
+                                            size_t length, const char *insert, size_t count);
+
+bool litryn_publish_list_bracketed(const litryn_source *source, litryn_u64 revision,
+                                   litryn_authored_origin origin);
+
+bool litryn_publish_list_spaced(const litryn_source *source, litryn_u64 revision,
+                                const litryn_publishing_story *t);
+
+litryn_result litryn_publish_frame_plan_finish(const litryn_publishing *p,
+                                               litryn_publishing_frame_plan plan, char *bytes,
+                                               size_t capacity, litryn_publishing_frame_plan *out);
+
+bool litryn_publish_object_id(const char *id);
+
+size_t litryn_publish_node_number(const litryn_publishing *p, const char *key);
+
+size_t litryn_publish_leaf_named(const litryn_publishing *p, litryn_publishing_node_kind kind,
+                                 const char *key);
+
+bool litryn_publish_mutation_page(const litryn_publishing *p, const char *id);
+
+litryn_result litryn_publish_copied_byte(copied_value *v, char c);
+
+litryn_result litryn_publish_copied_chunk(void *user, const unsigned char *bytes, size_t count);
+
+litryn_result litryn_publish_removal(const litryn_source *source, litryn_u64 revision,
+                                     litryn_authored_origin declaration,
+                                     litryn_authored_origin *out);
+
+litryn_result litryn_publish_quoted_spelling(litryn_spelling *out, const char *value,
+                                             size_t length);
+
+bool litryn_publish_points_word(const char *value, litryn_u64 *tenths);
+
+litryn_result litryn_publish_option_binding(const litryn_source *source, litryn_u64 revision,
+                                            const char *option, litryn_authored_origin value,
+                                            litryn_authored_origin *out);
+
+litryn_result litryn_publish_line_part_edit(const litryn_publishing *p, const litryn_source *source,
+                                            litryn_u64 revision, const litryn_publishing_graphic *g,
+                                            const litryn_publishing_line_part *lp, unsigned part,
+                                            const char *value, char *bytes, size_t capacity,
+                                            litryn_publishing_graphic_plan *out, bool compact);
+
+litryn_result litryn_publish_option_add(const litryn_source *source, litryn_u64 revision,
+                                        litryn_authored_origin list, const char *name,
+                                        const char *spelled, bool compact, char *scratch,
+                                        size_t size, litryn_publishing_graphic_plan *plan);
+
+litryn_result litryn_publish_source_is(const litryn_source *source, litryn_u64 revision,
+                                       litryn_authored_origin span, const char *bytes,
+                                       size_t length, bool *same);
+
+litryn_result litryn_publish_value_is(const litryn_source *source, litryn_u64 revision,
+                                      litryn_authored_origin value, const char *spelled,
+                                      bool *same);
+
+litryn_result litryn_publish_box_option(const litryn_source *source, litryn_u64 revision,
+                                        litryn_authored_origin list, const char *name,
+                                        litryn_authored_origin written, const char *spelled,
+                                        bool remove, bool compact, char *scratch, size_t size,
+                                        litryn_publishing_graphic_plan *plan);
+
+litryn_result litryn_publish_no_comment(const litryn_source *source, litryn_u64 revision,
+                                        litryn_authored_origin span);
+
+litryn_result litryn_publish_object_plan_add(litryn_source_edit *edits, size_t *count,
+                                             size_t capacity, litryn_authored_origin origin,
+                                             const char *bytes, size_t length);
+
+litryn_result litryn_publish_object_plan_finish(const litryn_source *source,
+                                                litryn_source_edit *edits, size_t count,
+                                                char *bytes, size_t capacity);
+
+litryn_result litryn_publish_source_byte(const litryn_source *source, litryn_u64 revision,
+                                         size_t at, char *out);
+
+bool litryn_publish_source_space(char byte);
+
+litryn_result litryn_publish_binding_removal(const litryn_source *source, litryn_u64 revision,
+                                             litryn_authored_origin binding,
+                                             litryn_authored_origin *out);
+
+litryn_result litryn_publish_option_removal(const litryn_source *source, litryn_u64 revision,
+                                            litryn_authored_origin binding,
+                                            litryn_authored_origin *out);
+
+bool litryn_publish_lengths_equal(litryn_quantity_length a, litryn_quantity_length b);
+
+int litryn_publish_exact_number(char *out, size_t size, litryn_quantity_rational value,
+                                const char *unit, litryn_u64 factor);
+
+/* Graphic `g`'s parts in graph `m`, each the neutral one where it has no row. Valid until a row
+ * is appended. */
+static inline litryn_publishing_part_view parts_of(const litryn_publishing *m,
+                                                   const litryn_publishing_graphic *g)
+{
+    return (litryn_publishing_part_view){
+        .gradients = g->gradients
+                         ? (const litryn_publishing_gradients *)m->gradients.data + g->gradients - 1
+                         : &no_gradients,
+        .line = g->line_part
+                    ? (const litryn_publishing_line_part *)m->line_parts.data + g->line_part - 1
+                    : &no_line_part,
+        .corner = g->corner_part ? (const litryn_publishing_corner_part *)m->corner_parts.data +
+                                       g->corner_part - 1
+                                 : &no_corner_part};
+}
+
+/* The document layer a node's `layer` names: its own, or the default's. */
+static inline size_t layer_of(const litryn_publishing *m, unsigned layer)
+{
+    return layer == LITRYN_PUBLISHING_LAYER_DEFAULT ? m->default_layer : layer;
+}
+
+/* Whether `h` is left out, itself or with what holds it (LANGUAGE "Problems and their
+ * stand-ins"): every reader passes over it as if it were not written. */
+static inline bool omitted(const collector *c, litryn_authored_handle h)
+{
+    return c->left_out && h.index < c->left_out_count && c->left_out[h.index];
+}
+
+static inline litryn_result node(collector *c, litryn_authored_handle h,
+                                 litryn_authored_node_info *out)
+{
+    TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
+    return litryn_authored_result_node(c->authored, h, out);
+}
+
+/* A refusal is always its problem's (protocol/problems.txt): every call names the code, at the
+ * origin the report holds. Only a syntax issue reached through lowering names none, its own code
+ * standing at its bytes already. */
+static inline litryn_result refuse(collector *c, litryn_publishing_outcome outcome,
+                                   litryn_publishing_hint hint)
+{
+    c->report.outcome = outcome;
+    c->report.hint = hint;
+    return LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+/* A refusal with a located explanation of the current language. */
+static inline litryn_result hinted(collector *c, litryn_authored_origin origin,
+                                   litryn_publishing_hint hint)
+{
+    c->report.origin = origin;
+    c->report.hint = hint;
+    c->report.outcome = LITRYN_PUBLISHING_UNSUPPORTED;
+    return LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+/* `length` bytes held once in the graph's names, whole however long (DEVELOPMENT "No artificial
+ * limits"): equal names are one pointer. */
+static inline litryn_result held_name(litryn_publishing *m, const void *bytes, size_t length,
+                                      const char **out)
+{
+    return litryn_held_names_hold(&m->names, bytes, length, out);
+}
+
+/* The id of row `row` of `rows`: the first field of every record named by id. */
+static inline const char *row_id(const litryn_vector *rows, size_t row)
+{
+    const char *id;
+    memcpy(&id, (const unsigned char *)rows->data + row * rows->element_size, sizeof(id));
+    return id;
+}
+
+/* A NUL-ended name held once in the graph's names: a record's copy of a name read elsewhere. */
+static inline litryn_result held_copy(litryn_publishing *m, const char *name, const char **out)
+{
+    return litryn_held_names_copy(&m->names, name, out);
+}
+
+/* A value of the wrong kind, sign or range for its option, written or read through a name, at
+ * the value (3035). */
+static inline litryn_result inadmissible(collector *c)
+{
+    return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_VALUE_KIND);
+}
+
+/* Whether a declared name written as a command would be a built-in command, or one set aside,
+ * instead (litryn_command_reserved): an artwork's and an outline's names may not be one. */
+static inline bool built_in_command(const char *id)
+{
+    return litryn_command_reserved((const unsigned char *)id, strlen(id));
+}
+
+/* The first row named `id`. An empty id names nothing: a group or image has none and a graphic
+ * may have none, and two such rows are never one. */
+static inline size_t find(const litryn_vector *v, const char *id)
+{
+    for (size_t i = 0; id[0] && i < v->length; ++i)
+    {
+        if (!strcmp(row_id(v, i), id))
+        {
+            return i;
+        }
+    }
+    return SIZE_MAX;
+}
+
+static inline litryn_quantity as_length(litryn_quantity_length value)
+{
+    return (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = value};
+}
+
+static inline bool same_length(litryn_quantity_length a, litryn_quantity_length b)
+{
+    bool equal = false;
+    return litryn_quantity_equal((litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = a},
+                                 (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = b},
+                                 &equal) == LITRYN_OK &&
+           equal;
+}
+
+#endif

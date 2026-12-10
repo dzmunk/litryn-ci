@@ -527,7 +527,10 @@ static bool locality(void)
     for (size_t sample = 0; sample < 4; ++sample)
     {
         size_t n = sizes[sample];
-        test_allocator_state a = {0};
+        /* One chunk per page: more live allocations than the default bookkeeping. */
+        static test_allocation tracking[8192];
+        memset(tracking, 0, sizeof(tracking));
+        test_allocator_state a = {.tracking = tracking, .tracking_capacity = 8192};
         litryn_allocator allocator = test_allocator_make(&a);
         litryn_vector regions = {0};
         CHECK(litryn_vector_init(&regions, allocator, sizeof(litryn_inspection_region),
@@ -1004,7 +1007,11 @@ static bool compact_regions(void)
         CHECK(litryn_inspection_chunk_build(a, &one, 1, NULL, one.first_contributor, &g) ==
                   LITRYN_OK &&
               state.live_count == 1);
-        const size_t bytes = test_allocator_size(&state, g.chunk);
+        size_t bytes = 0;
+        for (size_t k = 0; k < sizeof state.live / sizeof state.live[0]; ++k)
+        {
+            bytes = state.live[k].memory == (const void *)g.chunk ? state.live[k].size : bytes;
+        }
         narrow_bytes = i ? narrow_bytes : bytes;
         const litryn_i64 w = boxes[i][2];
         const litryn_i64 h = boxes[i][3];

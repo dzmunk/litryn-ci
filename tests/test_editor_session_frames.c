@@ -2719,10 +2719,12 @@ static bool text_wrap_example_journey(void)
         {"\\group(x: 98mm, y: 80mm, width: 32mm,", "\\group(x: 104.35mm, y: 80mm, width: 25.65mm,"},
         {"y: 103mm, fill: weed, wrap: outline,", "y: 103mm, fill: weed, wrap: bounds,"},
     };
+    static test_allocation tracking[65536];
     for (int mode = 0; mode < 2; ++mode)
     {
         litryn_live_native_policy worker = worker_policy(false);
-        test_allocator_state memory = {0};
+        memset(tracking, 0, sizeof(tracking));
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 65536};
         litryn_live_policy policy = session_policy();
         policy.editable = true;
         if (mode)

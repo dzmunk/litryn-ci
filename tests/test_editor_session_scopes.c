@@ -22,7 +22,10 @@ static bool heading_composition_editing(void)
         session_native = saved;
         session_native.reuse_plans = reuse;
         session_native.verify_pages = reuse;
-        test_allocator_state memory = {0};
+        /* Undo history and both owners outgrow the default bookkeeping table. */
+        static test_allocation tracking[4096];
+        memset(tracking, 0, sizeof(tracking));
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 4096};
         litryn_live_policy policy = session_policy();
         litryn_editor_session *session;
         CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2321 + reuse,
@@ -202,7 +205,10 @@ static bool item_caption_composition_editing(void)
         session_native = saved;
         session_native.reuse_plans = reuse;
         session_native.verify_pages = reuse;
-        test_allocator_state memory = {0};
+        /* Undo history and both owners outgrow the default bookkeeping table. */
+        static test_allocation tracking[4096];
+        memset(tracking, 0, sizeof(tracking));
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 4096};
         litryn_live_policy policy = session_policy();
         litryn_editor_session *session;
         CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2361 + reuse,
@@ -903,7 +909,10 @@ static bool tables_example_cell_controls(void)
          "{\\cell(hyphenate: false, span: 2){Calm all morning} | 0.3 m at", NULL},
     };
 
-    test_allocator_state memory = {0};
+    /* The session's run counts its allocations past the test allocator's own table. */
+    static test_allocation tracking[65536];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 65536};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *session;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2369, &policy,
@@ -1026,8 +1035,9 @@ static bool tables_example_cell_controls(void)
  * `|` is trivia): typing at the second cell's start and at the first's end, deleting the second
  * cell's first letter, Backspace at the second cell's start, Delete at the first's end and a range
  * from the first cell into the second, each with the outcome the one-line row `Aa | Bb` has, the
- * row's trivia kept; each commit equal to cold, Undo exact, each refusal the cell boundary's with
- * the bytes kept. Logical offsets: "Aa" 0-2, "Bb" 2-4. */
+ * row's trivia kept: the keys at a cell's edge do nothing, the range clears each cell's part
+ * (EDITING "Clearing cells"); each commit equal to cold, Undo exact. Logical offsets: "Aa" 0-2,
+ * "Bb" 2-4. */
 static bool row_line_cell_edits(void)
 {
 #define RL(row) \
@@ -1061,14 +1071,17 @@ static bool row_line_cell_edits(void)
         bool from_after, to_after;
         litryn_live_edit_action action;
         const char *text;
-        const char *was, *now; /* The bytes the commit replaces; NULL: refused. */
+        /* The bytes the commit replaces, and a second part after them; NULL: nothing done. */
+        const char *was, *now, *was2, *now2;
     } edits[] = {
-        {AT + 2, AT + 2, false, false, LITRYN_LIVE_EDIT_REPLACE_RANGE, "X", "Bb", "XBb"},
-        {AT + 2, AT + 2, true, true, LITRYN_LIVE_EDIT_REPLACE_RANGE, "X", "Aa", "AaX"},
-        {AT + 2, AT + 3, false, true, LITRYN_LIVE_EDIT_REPLACE_RANGE, "", "Bb", "b"},
-        {AT + 2, AT + 2, false, false, LITRYN_LIVE_EDIT_DELETE_BACKWARD, NULL, NULL, NULL},
-        {AT + 2, AT + 2, true, true, LITRYN_LIVE_EDIT_DELETE_FORWARD, NULL, NULL, NULL},
-        {AT + 1, AT + 3, false, true, LITRYN_LIVE_EDIT_REPLACE_RANGE, "", NULL, NULL},
+        {AT + 2, AT + 2, false, false, LITRYN_LIVE_EDIT_REPLACE_RANGE, "X", "Bb", "XBb", NULL,
+         NULL},
+        {AT + 2, AT + 2, true, true, LITRYN_LIVE_EDIT_REPLACE_RANGE, "X", "Aa", "AaX", NULL, NULL},
+        {AT + 2, AT + 3, false, true, LITRYN_LIVE_EDIT_REPLACE_RANGE, "", "Bb", "b", NULL, NULL},
+        {AT + 2, AT + 2, false, false, LITRYN_LIVE_EDIT_DELETE_BACKWARD, NULL, NULL, NULL, NULL,
+         NULL},
+        {AT + 2, AT + 2, true, true, LITRYN_LIVE_EDIT_DELETE_FORWARD, NULL, NULL, NULL, NULL, NULL},
+        {AT + 1, AT + 3, false, true, LITRYN_LIVE_EDIT_REPLACE_RANGE, "", "Aa", "A", "Bb", "b"},
     };
 
     for (size_t form = 0; form < sizeof(forms) / sizeof(*forms); ++form)
@@ -1084,6 +1097,15 @@ static bool row_line_cell_edits(void)
                 CHECK(at && strlen(source) + 8 < sizeof(expected));
                 snprintf(expected, sizeof(expected), "%.*s%s%s", (int)(at - source), source,
                          edits[e].now, at + strlen(edits[e].was));
+                if (edits[e].was2)
+                {
+                    char first[512];
+                    memcpy(first, expected, sizeof(first));
+                    const char *second = strstr(first, edits[e].was2);
+                    CHECK(second);
+                    snprintf(expected, sizeof(expected), "%.*s%s%s", (int)(second - first), first,
+                             edits[e].now2, second + strlen(edits[e].was2));
+                }
             }
             test_allocator_state memory = {0};
             litryn_live_policy policy = session_policy();
@@ -1139,7 +1161,8 @@ static bool row_line_cell_edits(void)
             }
             else
             {
-                CHECK(receipt.edit_refusal == LITRYN_LIVE_EDIT_REFUSAL_CELL_BOUNDARY);
+                CHECK(receipt.status == LITRYN_OK &&
+                      receipt.edit_refusal == LITRYN_LIVE_EDIT_REFUSAL_NONE);
             }
             litryn_editor_session_destroy(session);
             CHECK(!memory.live_count);
@@ -1154,12 +1177,12 @@ static bool row_line_cell_edits(void)
 /* Enter, a typed line break and Format in a cell's edges and neighbours (LANGUAGE "Tables"), each
  * committed edit equal to cold and each refusal keeping the bytes: Enter at a bare cell's text end
  * and start, at a written cell's end, over a selection across a Strong in one cell and in an empty
- * \\cell{} writes `\\newline{}`, and so do Enter and a typed line break in a turned cell; Enter
- * over a selection across a written cell's two paragraphs refuses. A named format is written in a
- * bare and a written cell, an item, a caption and a turned cell; a paragraph style is a cell's, an
- * item's or a caption's own `style:` option (a bare cell's written as the \\cell holding its
- * text), and refuses in a cell of two paragraphs. Strong beside a \\format in a paragraph is
- * written as elsewhere (marks_in_format_scope holds the rest). */
+ * \\cell{} writes `\\newline{}`, and so do Enter and a typed line break in a turned cell, and
+ * Enter over a selection across a written cell's two paragraphs, joining them (the general edit). A
+ * named format is written in a bare and a written cell, an item, a caption and a turned cell; a
+ * paragraph style is a cell's, an item's or a caption's own `style:` option (a bare cell's written
+ * as the \\cell holding its text), and refuses in a cell of two paragraphs. Strong beside a
+ * \\format in a paragraph is written as elsewhere (marks_in_format_scope holds the rest). */
 static bool cell_edges_and_formats(void)
 {
 #define ART \
@@ -1201,7 +1224,7 @@ static bool cell_edges_and_formats(void)
         {0, ENTER, 0, false, 0, false, "{\\newline{}ab cd | ef}"},
         {0, ENTER, 9, true, 9, true, "\\cell{gh\\newline{}}"},
         {0, ENTER, 9, false, 11, true, "| \\newline{}\\strong{k}l}"},
-        {0, ENTER, 13, false, 15, true, NULL},
+        {0, ENTER, 13, false, 15, true, "\\cell{\\newline{}o}"},
         {1, ENTER, 2, false, 2, false, "\\cell{\\newline{}}"},
         {2, ENTER, 2, false, 2, false, "{ab\\newline{}\\space{}cd}"},
         {2, LINE_BREAK, 2, false, 2, false, "{ab\\newline{}\\space{}cd}"},

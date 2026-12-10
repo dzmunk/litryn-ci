@@ -622,7 +622,11 @@ static bool kerned_ragged_case(const char *sentence, const char *align, bool hyp
 
     session_native.reuse_plans = reuse;
     session_native.verify_pages = reuse;
-    test_allocator_state memory = {0};
+    /* Each prepared boundary is held for the search: more live allocations than the default
+     * bookkeeping holds. */
+    static test_allocation tracking[65536];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 65536};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *session;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2311 + reuse,
@@ -1115,8 +1119,9 @@ static bool protrusion_amounts_editing(const litryn_live_policy *policy,
     CHECK(amounts_style(session, &sequence, LITRYN_PUBLISHING_DOCUMENT_STYLE, hyphen, one, false,
                         &committed) &&
           committed);
-    CHECK(session_holds(session, "\\document(style: basic, protrusion-amounts: [(characters: "
-                                 "\"-\", left: 0%, right: 100%)])"));
+    /* One entry is written alone, as a new one-item list is. */
+    CHECK(session_holds(session, "\\document(style: basic, protrusion-amounts: (characters: "
+                                 "\"-\", left: 0%, right: 100%))"));
     CHECK(proof_of(session, &page));
     litryn_vector_destroy(&page);
     litryn_editor_command empty = {.sequence = sequence++,

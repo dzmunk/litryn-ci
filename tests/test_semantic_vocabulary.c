@@ -2164,8 +2164,11 @@ static bool hyphenation_rules(void)
                        "\"ti--de\""));
     CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: (en-us: [\"ti-de\", \"ti-de\"])", ""),
                        3260, "\"ti-de\"]"));
-    CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: (en-us: \"tide\")", ""), 3260,
-                       "\"tide\")"));
+    /* One word alone is the list of it (LANGUAGE "Values"), refused as that word would be. */
+    CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: (en-us: \"-tide\")", ""), 3260,
+                       "\"-tide\")"));
+    CHECK(same_page(HYPHENATED(", hyphenate-exceptions: (en-us: \"tide-way\")", ""),
+                    HYPHENATED(", hyphenate-exceptions: (en-us: [\"tide-way\"])", "")));
     CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: [\"tide\"]", ""), 3260, "[\"tide\"]"));
     /* Alignment (LANGUAGE §6): `justify` is `start-justify`; `center-justify` centres the
      * last line alone; `full-justify` justifies it too. */
@@ -2859,8 +2862,8 @@ static bool non_printing_layers(void)
     CHECK(length < sizeof(copy));
     memcpy(copy, bytes, length);
     copy[length] = 0;
-    CHECK(strstr(copy, "\\document(non-printing:[notes],layers: [art, notes]") != NULL ||
-          strstr(copy, "non-printing:[notes]") != NULL);
+    /* One layer is written alone, as the editor writes a list of one. */
+    CHECK(strstr(copy, "non-printing:notes") != NULL);
     CHECK(litryn_editor_session_execute(s, &set, &receipt) == LITRYN_OK && receipt.replayed);
     /* The reference into the notes layer is an issue at the reference; the heading there is
      * unnumbered, the one printed is 1. */
@@ -3273,7 +3276,7 @@ static bool native_looks_restyled(void)
 
 int main(void)
 {
-    static test_allocator_state fonts;
+    test_allocator_state fonts = {0};
     CHECK(session_fonts(&fonts));
     CHECK(figure_titles());
     CHECK(outline_and_rename());

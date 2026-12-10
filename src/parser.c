@@ -3534,32 +3534,20 @@ static litryn_result change_bounds(const litryn_text_transition *transition,
 static litryn_result map_old_owner_start(const incremental_change_bounds *bounds, size_t count,
                                          size_t position, size_t *out)
 {
-    /* The changes are ordered and disjoint: the last one starting before `position` is found by
-     * halving, so each island maps its start in logarithmic time. */
-    size_t before = 0;
-    for (size_t span = count; span > 0;)
-    {
-        const size_t half = span / 2;
-        if (bounds[before + half].old_start < position)
-        {
-            before += half + 1;
-            span -= half + 1;
-        }
-        else
-        {
-            span = half;
-        }
-    }
     size_t old_cursor = 0;
     size_t new_cursor = 0;
-    if (before > 0)
+    for (size_t i = 0; i < count; ++i)
     {
-        if (position < bounds[before - 1].old_end)
+        if (bounds[i].old_start >= position)
+        {
+            break;
+        }
+        if (position < bounds[i].old_end)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        old_cursor = bounds[before - 1].old_end;
-        new_cursor = bounds[before - 1].new_end;
+        old_cursor = bounds[i].old_end;
+        new_cursor = bounds[i].new_end;
     }
     if (position < old_cursor || position - old_cursor > SIZE_MAX - new_cursor)
     {
@@ -3696,26 +3684,6 @@ static litryn_result adjust_forest_tail(litryn_syntax_tree *forest,
     }
     litryn_blocks_destroy(&adjusted);
     return result;
-}
-
-/* Whether an island parsed from `first` that could converge at old entry `candidate`, having
- * consumed the changes before `included`, goes on instead: the next change's island would start
- * before `candidate` and the island holding both starts at `first` too. Reparsing it from `first`
- * would repeat this parse up to here, so it continues, and one island over many adjacent
- * paragraphs costs a parse of them once. */
-static bool island_continues(const litryn_syntax_tree *tree, size_t owner,
-                             const incremental_change_bounds *bounds, size_t count,
-                             size_t first_change, size_t included, size_t first, size_t candidate)
-{
-    if (included >= count)
-    {
-        return false;
-    }
-    const size_t next =
-        content_island_start(tree, owner, bounds[included].old_start, bounds[included].old_end);
-    return next != LITRYN_SYNTAX_NONE && next < candidate &&
-           content_island_start(tree, owner, bounds[first_change].old_start,
-                                bounds[included].old_end) == first;
 }
 
 /* Parse one Content-child island against the final source. minimum_last prevents
@@ -3876,13 +3844,8 @@ static litryn_result parse_content_island(const litryn_syntax_tree *tree,
                     checkpoint_equal(*next, checkpoint(&p, checkpoint_value.root, content_start,
                                                        (content_flow)checkpoint_value.flow)))
                 {
-                    if (!island_continues(tree, owner, bounds, transition->count, first_change,
-                                          included, first, candidate))
-                    {
-                        converged = true;
-                        break;
-                    }
-                    continue;
+                    converged = true;
+                    break;
                 }
             }
             if (checkpoint_value.root && candidate == tree->records.count &&
@@ -3894,9 +3857,7 @@ static litryn_result parse_content_island(const litryn_syntax_tree *tree,
             if (!checkpoint_value.root && peek(&p) == '}' && candidate < tree->records.count &&
                 litryn_syntax_parent_entry(tree, candidate) == owner &&
                 litryn_syntax_record_at(tree, candidate)->as.node.kind == LITRYN_SYNTAX_TOKEN &&
-                entry_start(tree, candidate) == old_end &&
-                !island_continues(tree, owner, bounds, transition->count, first_change, included,
-                                  first, candidate))
+                entry_start(tree, candidate) == old_end)
             {
                 converged = true;
                 break;
@@ -4301,7 +4262,6 @@ static litryn_result update_syntax_multi(litryn_syntax_tree *tree, const litryn_
                                     _Alignof(incremental_island));
     }
     size_t change = 0;
-    size_t reparsed = 0;
     while (result == LITRYN_OK && change < transition->count)
     {
         incremental_island island = {0};
@@ -4332,7 +4292,6 @@ static litryn_result update_syntax_multi(litryn_syntax_tree *tree, const litryn_
             {
                 break;
             }
-            reparsed += island.new_end - island.new_start;
             incremental_island_destroy(&island);
             minimum_last = next_change;
         }
@@ -4354,10 +4313,6 @@ static litryn_result update_syntax_multi(litryn_syntax_tree *tree, const litryn_
                             : publish_content_islands(tree, tokens, transition, owner,
                                                       (incremental_island *)islands_vector.data,
                                                       islands_vector.length, evidence, unsupported);
-    }
-    if (result == LITRYN_OK)
-    {
-        tree->stats.reparsed_bytes = reparsed;
     }
     for (size_t i = 0; i < islands_vector.length; ++i)
     {

@@ -285,7 +285,8 @@ static bool story_capture_locality(void)
         litryn_document_report document;
         CHECK(story_document(&f, 0, &graph, &document));
         /* A thousand paragraphs keep a thousand lines' stop sources, a chunk each. */
-        test_allocator_state memory = {0};
+        static test_allocation tracking[8192];
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 8192};
         litryn_native_presentation frame = {0};
         litryn_native_report report;
         const litryn_live_native_policy policy = story_policy(fonts, graph.result, 0);
@@ -509,9 +510,14 @@ static bool story_native_formatting(void)
         {"\\command(x, takes: inline){ return doc.strong({body=doc.forward(body)}) }\n"
          "\n"
          "\\x{world}",
-         "", 0, 0, false},
+         "\\command(x, takes: inline){ return doc.strong({body=doc.forward(body)}) }\n"
+         "\n"
+         "\\x{\\format(font-weight: 400){world}}",
+         0, 0, true},
         {"\\style(basic,font-family:\"Tinos\",font-weight:700)\n\\document(style:basic)\n\nworld",
-         "", 0, 0, false},
+         "\\style(basic,font-family:\"Tinos\",font-weight:700)\n\\document(style:basic)\n\n"
+         "\\format(font-weight: 400){world}",
+         0, 0, true},
         {"\\command(x, takes: inline){ return body }\n"
          "\n"
          "\\x{world}",
@@ -994,7 +1000,8 @@ static bool native_paragraph_reference(void)
                      "\\command(echo, takes: inline){ return doc.forward(body) }\n"
                      "\\command(empty){ return doc.content({}) }\n",
                      cases[row].body) > 0);
-        test_allocator_state memory = {0};
+        test_allocation tracking[2048] = {{0}};
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 2048};
         const litryn_live_native_policy native = {.fonts = fonts, .hyphenation = TEST_HYPHENATION};
         litryn_live_policy policy = litryn_live_default_policy();
         policy.native = &native;

@@ -507,7 +507,10 @@ static bool capture_word_frame_page(const char *body, const char *expression, si
                                     const litryn_page_box *page)
 {
     test_allocator_state fm = {0};
-    test_allocator_state memory = {0};
+    /* One inspection chunk per page: more live allocations than the default bookkeeping. */
+    static test_allocation tracking[32768];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 32768};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fm, &fonts, font));
     litryn_vector source;
