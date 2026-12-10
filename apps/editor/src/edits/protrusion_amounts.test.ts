@@ -36,6 +36,14 @@ test('a list as Source writes it reads as its entries and spells back the same',
     assert.equal(spellAmounts([]), '[]');
 });
 
+test('one entry reads and spells alone, without brackets, and in brackets reads the same', () => {
+    const alone = '(characters: "-", left: 0%, right: 100%)';
+    const entry = { characters: '-', left: '0%', right: '100%' };
+    assert.deepEqual(readAmounts(alone), [entry]);
+    assert.deepEqual(readAmounts(`[${alone}]`), [entry]);
+    assert.equal(spellAmounts([entry]), alone);
+});
+
 test('a list written otherwise is not read as entries', () => {
     for (const other of [
         'hangs',

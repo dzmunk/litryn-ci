@@ -641,7 +641,8 @@ static litryn_result prepare(void *user, const litryn_source *source,
     }
     if (r == LITRYN_OK)
     {
-        r = litryn_source_projection_difference(s->projection, p->projection, &p->patch);
+        r = litryn_source_projection_difference(s->projection, s->bytes, p->projection, p->bytes,
+                                                &p->patch);
     }
     if (r != LITRYN_OK)
     {
@@ -727,6 +728,11 @@ litryn_result litryn_editor_session_create_with_files(litryn_allocator allocator
     litryn_vector_init(&s->languages, allocator, 1, 1);
     r = litryn_source_projection_create(allocator, bytes, length, 1, LITRYN_EDITOR_PROJECTION_BYTES,
                                         &s->projection);
+    if (r == LITRYN_OK && litryn_source_projection_get(s->projection).atoms)
+    {
+        /* A file holding bytes no text holds (malformed UTF-8, NUL) does not open here. */
+        r = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     if (r == LITRYN_OK)
     {
         s->eol = litryn_source_projection_get(s->projection).first_eol;
@@ -1784,6 +1790,36 @@ static bool plans_from_stand_ins(litryn_editor_session *s, const litryn_editor_c
     return standing;
 }
 
+/* Whether a step of command kind `command` changes an object, on a page or written in text, as the
+ * canvas, Layers and Properties do: Undo and Redo of it select that object (EDITOR_APP "Undo and
+ * Redo of an object"). */
+static bool object_step(unsigned command)
+{
+    switch (command)
+    {
+        case LITRYN_EDITOR_FRAME_GEOMETRY:
+        case LITRYN_EDITOR_FRAME_CREATE:
+        case LITRYN_EDITOR_FRAME_AUTO:
+        case LITRYN_EDITOR_FRAME_PROPERTIES:
+        case LITRYN_EDITOR_FRAME_FIT:
+        case LITRYN_EDITOR_GRAPHIC:
+        case LITRYN_EDITOR_GRAPHIC_PAINT:
+        case LITRYN_EDITOR_GRAPHIC_LINE:
+        case LITRYN_EDITOR_IMAGE:
+        case LITRYN_EDITOR_BOX_EDIT:
+        case LITRYN_EDITOR_PAGE_TREE:
+        case LITRYN_EDITOR_USE_PLACE:
+        case LITRYN_EDITOR_USE_INPUT:
+        case LITRYN_EDITOR_FIGURE_SET:
+        case LITRYN_EDITOR_FREE_MOVE:
+        case LITRYN_EDITOR_TEXT_OBJECT_SET:
+        case LITRYN_EDITOR_TEXT_OBJECT_MOVE:
+            return true;
+        default:
+            return false;
+    }
+}
+
 litryn_result litryn_editor_session_execute(litryn_editor_session *s,
                                             const litryn_editor_command *c,
                                             litryn_editor_receipt *out)
@@ -2006,6 +2042,10 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     {
         receipt.status = litryn_editor_session_text_object_set_command(s, c, &receipt);
     }
+    else if (c->kind == LITRYN_EDITOR_TEXT_OBJECT_MOVE)
+    {
+        receipt.status = litryn_editor_session_text_object_move_command(s, c, &receipt.update);
+    }
     else if (c->kind == LITRYN_EDITOR_OWNER_DECORATIONS)
     {
         receipt.status = litryn_editor_session_decorations_command(s, c, &receipt.update);
@@ -2093,6 +2133,7 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
              * each only while its bytes are still those the step left. */
             receipt.status = replay_step(s, state.epoch, c->revision, c->kind == LITRYN_EDITOR_REDO,
                                          edits, count, &receipt.update);
+            receipt.history_object = object_step(command);
             if (receipt.update.committed &&
                 litryn_source_projection_to_utf16(s->projection, receipt.update.revision,
                                                   restore_start,
@@ -2377,6 +2418,16 @@ litryn_result litryn_editor_session_snapshot(const litryn_editor_session *s,
                                              litryn_live_snapshot *out)
 {
     return s ? litryn_live_snapshot_get(s->live, false, out) : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+litryn_result litryn_editor_session_restore_units(litryn_editor_session *s)
+{
+    return s ? litryn_live_restore_units(s->live) : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+litryn_result litryn_editor_session_piece_bytes(litryn_editor_session *s, size_t piece)
+{
+    return s ? litryn_live_piece_bytes(s->live, piece) : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
 void litryn_editor_session_release_paint(litryn_editor_session *s)

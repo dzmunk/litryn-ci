@@ -3714,8 +3714,10 @@ static bool non_printing_graph(void)
                         LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_LAYERS, ",notes])"));
     CHECK(graph_refuses("\\document(non-printing:[notes])\n" PAGE "{}\n",
                         LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_LAYERS, "[notes]"));
-    CHECK(graph_refuses(LAYERED(",non-printing:notes") PAGE "{}\n", LITRYN_PUBLISHING_UNSUPPORTED,
-                        LITRYN_PUBLISHING_HINT_LAYERS, "notes)"));
+    /* One layer named alone is the list of it (LANGUAGE "Values"): an undeclared one refuses. */
+    CHECK(graph_refuses(LAYERED(",non-printing:gone") PAGE "{}\n", LITRYN_PUBLISHING_UNSUPPORTED,
+                        LITRYN_PUBLISHING_HINT_LAYERS, "gone)"));
+
     /* One story read partly in output is pending: a problem at the frame that differs, the story
      * read as its first frame's (LANGUAGE "Problems and their stand-ins"). */
     CHECK(graph_refuses(
@@ -4252,7 +4254,8 @@ static bool line_values(void)
         {BODY(LINE_AT("(width:1em)")), "1em", LITRYN_PUBLISHING_HINT_LINE_PART},
         {BODY(LINE_AT("(dash:[0pt])")), "[0pt]", LITRYN_PUBLISHING_HINT_LINE_PART},
         {BODY(LINE_AT("(dash:[1pt,-1pt])")), "[1pt,-1pt]", LITRYN_PUBLISHING_HINT_LINE_PART},
-        {BODY(LINE_AT("(dash:3pt)")), "3pt)", LITRYN_PUBLISHING_HINT_LINE_PART},
+        /* One length alone is the list of it, refused as that one would be. */
+        {BODY(LINE_AT("(dash:0pt)")), "0pt)", LITRYN_PUBLISHING_HINT_LINE_PART},
         {BODY(LINE_AT("(cap:pointy)")), "pointy", LITRYN_PUBLISHING_HINT_LINE_PART},
         {BODY(LINE_AT("(join:none)")), "none", LITRYN_PUBLISHING_HINT_LINE_PART},
         {BODY(LINE_AT("(end:spear)")), "spear", LITRYN_PUBLISHING_HINT_LINE_PART},

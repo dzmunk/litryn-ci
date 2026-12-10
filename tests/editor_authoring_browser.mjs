@@ -224,7 +224,7 @@ try {
             await ready();
             const typed = await source();
             console.log(JSON.stringify({ stage, source: typed }));
-            assert(drawnSource.includes('\\story(story1, through: [frame1]){}'));
+            assert(drawnSource.includes('\\story(story1, through: frame1){}'));
             assert.equal(
                 typed.replace(words, ''),
                 drawnSource,
