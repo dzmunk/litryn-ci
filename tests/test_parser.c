@@ -246,6 +246,55 @@ static bool fragmentation(void)
     return true;
 }
 
+/* A peek reads the byte that far ahead whether it lies in the cursor's span or any later one, and
+ * past the end reads none: from every position of sources split into spans of every small size,
+ * each of which parses as the source made whole does. */
+static bool peeks_across_spans(void)
+{
+    const unsigned char bytes[] = "\\paginate(s){a\\strong{b}\r\n-- c\n\\x(y: 1){\xc3\xa9\0}}";
+    const size_t length = sizeof(bytes) - 1;
+    litryn_source *whole = NULL;
+    litryn_token_stream *tokens = NULL;
+    litryn_syntax_tree *cold = NULL;
+    litryn_syntax_tree *tree = NULL;
+    CHECK(litryn_source_create(litryn_allocator_system(), bytes, length, &whole) == LITRYN_OK);
+    CHECK(litryn_token_stream_create(litryn_allocator_system(), &tokens) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &cold) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &tree) == LITRYN_OK);
+    CHECK(parse_existing(cold, tokens, whole, bytes, length));
+    for (size_t chunk = 1; chunk <= 7; ++chunk)
+    {
+        litryn_source *source = NULL;
+        CHECK(fragmented_source(bytes, length, chunk, &source));
+        litryn_parser_cursor cursor;
+        CHECK(litryn_parser_cursor_init(source, litryn_source_revision(source), &cursor) ==
+              LITRYN_OK);
+        for (size_t i = 0; i <= length; ++i)
+        {
+            for (size_t ahead = 0; ahead <= length - i + 1; ++ahead)
+            {
+                CHECK(litryn_parser_peek(&cursor, ahead) ==
+                      (i + ahead < length ? bytes[i + ahead] : -1));
+            }
+            CHECK(litryn_parser_peek(&cursor, SIZE_MAX) == -1);
+            if (i < length)
+            {
+                litryn_parser_advance(&cursor, 1);
+            }
+        }
+        CHECK(parse_existing(tree, tokens, source, bytes, length));
+        CHECK(test_syntax_equal(tree, cold));
+        litryn_source_destroy(source);
+    }
+    litryn_syntax_tree_destroy(tree);
+    litryn_syntax_tree_destroy(cold);
+    litryn_token_stream_destroy(tokens);
+    litryn_source_destroy(whole);
+    puts("PASS peeks across spans: every lookahead from every position of split sources, each "
+         "parsed as the whole source");
+    return true;
+}
+
 static bool cursor_and_slices(void)
 {
     const unsigned char bytes[] =
@@ -1953,6 +2002,7 @@ bool test_parser(void)
     CHECK(comment_line_work());
     CHECK(corpus());
     CHECK(fragmentation());
+    CHECK(peeks_across_spans());
     CHECK(cursor_and_slices());
     CHECK(expression_shapes());
     CHECK(formatting_shapes());

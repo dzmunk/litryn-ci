@@ -4,6 +4,7 @@
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "publishing.h"
+#include "shaping_records.h"
 #include "test.h"
 #include "text_itemize.h"
 #include "utf8.h"
@@ -367,7 +368,8 @@ static bool coverage(const litryn_line_compose_view *v)
             count += r->cluster_count;
             for (size_t k = r->first_cluster; k < r->first_cluster + r->cluster_count; ++k)
             {
-                const litryn_line_compose_cluster *c = &v->clusters[k];
+                const litryn_line_compose_cluster c_value = litryn_line_compose_cluster_at(v, k),
+                                                  *c = &c_value;
                 CHECK(c->run == j && c->display_start >= l->display_start &&
                       c->display_start + c->display_length <= bytes);
                 CHECK(c->bidi_run >= l->first_bidi_run &&
@@ -375,7 +377,7 @@ static bool coverage(const litryn_line_compose_view *v)
                 CHECK(c->mapping_count > 0 &&
                       c->first_mapping + c->mapping_count <= v->mapping_count);
                 for (size_t g = c->first_glyph; g < c->first_glyph + c->glyph_count; ++g)
-                    CHECK(v->glyphs[g].cluster == k);
+                    CHECK(litryn_line_compose_glyph_at(v, g).cluster == k);
             }
         }
         CHECK(count == l->visual_cluster_count);
@@ -453,6 +455,31 @@ static bool safe_oracle(void)
     return true;
 }
 
+/* A built composition reads the clusters and glyphs it copied from shaping there: every run of
+ * plain text does, keeping none of its own, and each record reads as it was composed (coverage, and
+ * the build's own check of each run against what it reads). */
+static bool reads_shaping(void)
+{
+    setup s;
+    backend b = {0};
+    CHECK(prepare(&s, "ab cd ef\n\ngh ij kl mn", 0, &b, LITRYN_TYPESETTING_AUTO));
+    litryn_line_compose_report r;
+    litryn_line_compose_view v;
+    CHECK(compose(&s, &b, 31, &r, &v));
+    CHECK(!v.cluster_array && !v.glyph_array && v.piece_count == 1 && v.pieces[0].shared);
+    CHECK(v.run_count > 2 && v.cluster_count > 10);
+    for (size_t i = 0; i < v.run_count; ++i)
+    {
+        const litryn_line_compose_run *run = &v.runs[i];
+        CHECK(run->shape_clusters && run->shape_glyphs && run->shape);
+    }
+    CHECK(coverage(&v));
+    litryn_line_compose_destroy(r.result);
+    cleanup(&s);
+    puts("PASS a composition reads the clusters and glyphs it copied from shaping there");
+    return true;
+}
+
 static bool measured_plan(void)
 {
     setup s = {0};
@@ -523,7 +550,8 @@ static bool patched(void)
         CHECK(v.line_count >= 2 && v.lines[0].consumed_boundary == 3);
         CHECK(v.lines[0].natural_advance == (narrow ? 21 : 32) && v.lines[0].overfull == !narrow);
         CHECK(r.work.reconstructions >= 1 && r.work.prefix_lines >= 1 && coverage(&v));
-        CHECK(v.glyphs[2].glyph == ' ' + 1000 && v.glyphs[3].glyph == 'b' + 1000);
+        CHECK(litryn_line_compose_glyph_at(&v, 2).glyph == ' ' + 1000 &&
+              litryn_line_compose_glyph_at(&v, 3).glyph == 'b' + 1000);
         litryn_line_compose_destroy(r.result);
         cleanup(&s);
     }
@@ -586,8 +614,10 @@ static bool prefix_and_chains(void)
             CHECK(v.lines[1].logical_length == 0 && v.lines[1].logical_start == 4);
             CHECK(v.lines[1].display_length == 3 && v.lines[1].natural_advance == 50);
             CHECK(v.bidi_runs[v.lines[1].first_bidi_run].synthetic && v.lines[1].overfull);
-            const litryn_line_compose_cluster *c =
-                &v.clusters[v.visual_clusters[v.lines[1].first_visual_cluster].cluster];
+            const litryn_line_compose_cluster
+                c_value = litryn_line_compose_cluster_at(
+                    &v, v.visual_clusters[v.lines[1].first_visual_cluster].cluster),
+                *c = &c_value;
             CHECK(c->logical_length == 0 && c->logical_start == 4 &&
                   c->affinity == LITRYN_LINE_COMPOSE_AFTER);
         }
@@ -675,7 +705,8 @@ static bool display_controls(void)
             CHECK(coverage(&v));
             for (size_t c = 0; c < v.cluster_count; ++c)
             {
-                const litryn_line_compose_cluster *x = &v.clusters[c];
+                const litryn_line_compose_cluster x_value = litryn_line_compose_cluster_at(&v, c),
+                                                  *x = &x_value;
                 for (size_t m = x->first_mapping; m < x->first_mapping + x->mapping_count; ++m)
                 {
                     const litryn_line_compose_mapping *map = &v.mappings[m];
@@ -747,7 +778,9 @@ static bool failure_lifetime(void)
     s.f.tokens = NULL;
     litryn_typesetting_glyph original[128];
     CHECK(s.tv.glyph_count <= 128);
-    memcpy(original, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof *original);
+    const size_t original_bytes =
+        shaping_copy(&s.tv, LITRYN_TYPESETTING_GLYPHS, original, sizeof original);
+    CHECK(original_bytes != SIZE_MAX);
     test_allocator_state a = {0};
     litryn_line_compose_report r;
     litryn_line_compose_report sentinel;
@@ -783,7 +816,7 @@ static bool failure_lifetime(void)
             CHECK(status == LITRYN_OK && r.result == NULL);
         CHECK(a.live_count == 0 && !a.metadata_error);
     }
-    CHECK(memcmp(original, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof *original) == 0);
+    CHECK(shaping_same(&s.tv, LITRYN_TYPESETTING_GLYPHS, original, original_bytes));
     printf(
         "compose failures/retry=%zu; callback failures=7; detached source/CST; immutable glyphs\n",
         attempts);
@@ -883,7 +916,7 @@ static uint64_t fingerprint(const litryn_line_compose_view *v, const litryn_line
     }
     for (size_t i = 0; i < v->glyph_count; ++i)
     {
-        const litryn_typesetting_glyph *x = &v->glyphs[i];
+        const litryn_typesetting_glyph x_value = litryn_line_compose_glyph_at(v, i), *x = &x_value;
         HASH(x->glyph);
         HASH(x->x_advance);
         HASH(x->y_advance);
@@ -894,7 +927,8 @@ static uint64_t fingerprint(const litryn_line_compose_view *v, const litryn_line
     }
     for (size_t i = 0; i < v->cluster_count; ++i)
     {
-        const litryn_line_compose_cluster *x = &v->clusters[i];
+        const litryn_line_compose_cluster x_value = litryn_line_compose_cluster_at(v, i),
+                                          *x = &x_value;
         HASH(x->run);
         HASH(x->display_start);
         HASH(x->display_length);
@@ -1322,8 +1356,8 @@ int main(void)
     if (!harfbuzz_smoke())
         return 1;
 #endif
-    if (!safe_oracle() || !measured_plan() || !patched() || !prefix_and_chains() ||
-        !display_controls() || !failure_lifetime() || !locality() ||
+    if (!safe_oracle() || !reads_shaping() || !measured_plan() || !patched() ||
+        !prefix_and_chains() || !display_controls() || !failure_lifetime() || !locality() ||
         !decimal_stops_measured_on_page() || !joined_selection())
         return 1;
     return 0;
