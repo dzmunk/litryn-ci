@@ -812,15 +812,15 @@ static bool notes(void)
     CHECK(composes(
         "\\style(base,leading:14pt,space-before:0pt,space-after:0pt,orphans:2,widows:2)\n"
         "\\paginate(a,width:3in,height:2.4in,margin:0.25in,columns:2,gutter:0.2in){"
-        "\\block(base){one\\newline()two\\newline()three\\newline()four\\newline()five"
-        "\\newline()six\\newline()seven\\newline()eight\\newline()nine\\newline()ten}\n}\n"));
+        "\\block(base){one\\newline{}two\\newline{}three\\newline{}four\\newline{}five"
+        "\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine\\newline{}ten}\n}\n"));
     CHECK(composes(
         "\\style(base,leading:14pt,space-before:0pt,space-after:0pt,orphans:2,widows:2)\n"
         "\\style(for: \\footnote, font-size: 8pt, leading: 10pt)\n"
         "\\paginate(a,footnote-space:6pt,width:3in,height:2.4in,margin:0.25in,columns:2,gutter:0."
         "2in){"
-        "\\block(base){one\\newline()two\\newline()three\\newline()four\\newline()five"
-        "\\newline()six\\newline()seven\\newline()eight\\newline()nine\\footnote{A note.}}\n}\n"));
+        "\\block(base){one\\newline{}two\\newline{}three\\newline{}four\\newline{}five"
+        "\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine\\footnote{A note.}}\n}\n"));
     /* Text wrap: problems 3119, 3121 and 3122, each located; a wrap on an object in its line or
      * on a figure is refused at it, and an object with a wrap and no line after it stands in its
      * own line, listed at it. */
@@ -995,8 +995,8 @@ static bool notes(void)
     CHECK(composes(IN_STORY("\\table{\\row(min-height: 9mm){\\cell(rotation: 90deg, row-span: "
                             "2){Spanning} | b}\n\\row{c}}\n")));
     CHECK(refused_with(QUARTER("(min-height: 9mm)", "){Noted\\footnote{n}"), 3155, "Noted"));
-    CHECK(refused_with(QUARTER("", "){Many\\newline()lines\\newline()never\\newline()fit\\newline()"
-                                   "across\\newline()it"),
+    CHECK(refused_with(QUARTER("", "){Many\\newline{}lines\\newline{}never\\newline{}fit\\newline{}"
+                                   "across\\newline{}it"),
                        3155, "Many"));
     CHECK(composes(QUARTER("(min-height: 9mm)", "){Side")));
     /* A cell's paragraphs that neither open nor close it: beside a deeper first cell, a list's
@@ -1008,10 +1008,10 @@ static bool notes(void)
     CHECK(composes(IN_STORY("\\table{\\row{\\cell(rotation: 90deg){Up\n\nMid\n\nTop} | b}}\n")));
     /* A quarter turn closing its row, its lines stacked deeper than its row: what follows, a
      * row or the text after the table, starts at the row's end, not below the stack. */
-    CHECK(composes(IN_STORY("\\table{\\row{a | \\cell(rotation: 90deg){A\\newline()B\\newline()C"
-                            "\\newline()D}}}\n\nAfter.\n")));
-    CHECK(composes(IN_STORY("\\table{\\row{a | \\cell(rotation: 270deg){A\\newline()B\\newline()"
-                            "C\\newline()D}}\n\\row{e | f}}\n")));
+    CHECK(composes(IN_STORY("\\table{\\row{a | \\cell(rotation: 90deg){A\\newline{}B\\newline{}C"
+                            "\\newline{}D}}}\n\nAfter.\n")));
+    CHECK(composes(IN_STORY("\\table{\\row{a | \\cell(rotation: 270deg){A\\newline{}B\\newline{}"
+                            "C\\newline{}D}}\n\\row{e | f}}\n")));
     CHECK(composes(IN_STORY("\\table{\\row{a | \\cell{One\n\nTwo\\footnote{n}\n\nThree}}}\n")));
     /* An empty item and an empty endnote hold one caret line between their braces. */
     CHECK(composes(IN_STORY("\\list{\\item{a}\n\\item{}}\n")));
@@ -3276,7 +3276,7 @@ static bool native_looks_restyled(void)
 
 int main(void)
 {
-    static test_allocator_state fonts;
+    test_allocator_state fonts = {0};
     CHECK(session_fonts(&fonts));
     CHECK(figure_titles());
     CHECK(outline_and_rename());
@@ -3610,20 +3610,19 @@ int main(void)
     CHECK(problem_at("\\page(p,width:4in,height:4in){\\frame(c,x:1in,y:1in,width:2in,height:1in){"
                      "\\ref(\\heading(level: 1), show: title)}}\n",
                      "\\heading(level: 1), show"));
-    CHECK(composes(IN_STORY("Of \\page-count() pages.\n")));
-    /* A command's options end its name (LANGUAGE §12 "Tokens"); a group after a command that
-     * takes no body, `{}` included, is a syntax problem. */
-    CHECK(composes(IN_STORY("\\heading(t){T}\n\nSee \\ref(t)s.\n")));
-    CHECK(refuses(IN_STORY("\\heading(t){T}\n\nSee \\ref(t){}s.\n")));
-    CHECK(composes(IN_STORY("\\contents()\n\n\\heading{T}\n")));
-    CHECK(composes(IN_STORY("A\\endnote{N}.\n\n\\endnotes()\n")));
+    CHECK(composes(IN_STORY("Of \\page-count{} pages.\n")));
+    /* Any command that takes no body may end its name with an empty {} (LANGUAGE §12); any
+     * other group after one is a syntax problem. */
+    CHECK(composes(IN_STORY("\\heading(t){T}\n\nSee \\ref(t){}s.\n")));
+    CHECK(composes(IN_STORY("\\contents{}\n\n\\heading{T}\n")));
+    CHECK(composes(IN_STORY("A\\endnote{N}.\n\n\\endnotes{}\n")));
     CHECK(refuses(IN_STORY("\\heading(t){T}\n\nSee \\ref(t){s}.\n")));
     CHECK(refuses(IN_STORY("A\\endnote{N}.\n\n\\endnotes{N}\n")));
     CHECK(composes(DECORATED("\\ref(\\heading(level: 1), show: title)")));
     CHECK(composes(DECORATED("\\ref(\\heading, which: last, show: label)")));
     CHECK(
         composes(DECORATED("\\ref(\\heading(level: 2), which: first, from: main, show: number)")));
-    CHECK(composes(DECORATED("\\page-number() of \\page-count()")));
+    CHECK(composes(DECORATED("\\page-number{} of \\page-count{}")));
     CHECK(problem_at(DECORATED("\\ref(\\heading(level: 7))"), "7))"));
     CHECK(problem_at(DECORATED("\\ref(\\heading(kind: one))"), "kind"));
     CHECK(problem_at(DECORATED("\\ref(\\figure)"), "\\figure"));
@@ -3635,7 +3634,7 @@ int main(void)
     CHECK(composes(IN_STORY("\\heading(t, level: 1){T}\n\n\\ref(t, show: label)\n")));
     CHECK(refuses(IN_STORY("\\link{No target.}\n")));
     CHECK(refuses(IN_STORY("\\link(\"a\",to:b){Both.}\n")));
-    CHECK(composes(IN_STORY("Page \\page-number().\n")));
+    CHECK(composes(IN_STORY("Page \\page-number{}.\n")));
     CHECK(refuses(IN_STORY("\\figure{}\n")));
     CHECK(refuses(IN_STORY("\\figure{" FIGURE_IMAGE("", "\"images/absent.png\"") "}\n")));
     CHECK(refuses(IN_STORY("\\heading(level:7){Bad level.}\n")));

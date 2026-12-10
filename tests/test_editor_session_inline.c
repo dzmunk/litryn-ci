@@ -1,6 +1,4 @@
 /* Inline scopes under typing and deletion: wrappers, links, styled spans, marks and graphemes. */
-#include <ctype.h>
-
 #include "test_editor_session.h"
 
 /* Backspace and Delete beside a paragraph break Enter left in a formatting wrapper (the
@@ -170,7 +168,7 @@ static bool wrapper_break_deletion(void)
         {WP "Hej med\\underline{ dig. H}\n\n\\underline{v}ordan}\n", 14, false, false,
          WP "Hej med\\underline{ dig. Hv}ordan}\n"},
         {WP "Hej med\\underline{ dig. H}\n\n\\underline{v}ordan}\n", 13, true, true,
-         WP "Hej med\\underline{ dig.\\space}\n\n\\underline{v}ordan}\n"},
+         WP "Hej med\\underline{ dig.\\space{}}\n\n\\underline{v}ordan}\n"},
         {WP "Hej med\\color((r: 160, g: 40, b: 20)){ dig. H}\n\n\\color((r: 160, g: 40, b: "
             "20)){v}ordan}\n",
          14, true, true, WP "Hej med\\color((r: 160, g: 40, b: 20)){ dig. Hv}ordan}\n"},
@@ -641,7 +639,7 @@ static bool wrapper_edges_and_emptying(void)
 
     /* All of a wrapper's text selected (between the markers) and deleted where its paragraph
      * ends at a line end or in a \\block's body: the wrapper goes, a whole paragraph leaving
-     * `\\blankline` with the spaces at its edges, a space it would hide written `\\space`; a
+     * `\\blankline{}` with the spaces at its edges, a space it would hide written `\\space{}`; a
      * space it holds inside a paragraph stays in it; a line end before a forced break is kept
      * (EDITING "The general edit"). */
     static const struct
@@ -650,12 +648,12 @@ static bool wrapper_edges_and_emptying(void)
     } rows[] = {
         {"a\\strong{[bc]}\n\nd", "a\n\nd"},
         {"a\\strong{[bc]}\nd", "a\nd"},
-        {"\\block{ab\n\n\\strong{[cd]}\n\nef gh}", "\\block{ab\n\n\\blankline\n\nef gh}"},
-        {"\\block{ab\n\n\\strong{\\emph{[cd]}}\n\nef gh}", "\\block{ab\n\n\\blankline\n\nef gh}"},
-        {"\\block{ab \\strong{[cd]}\n\nef gh}", "\\block{ab\\space\n\nef gh}"},
-        {"\\block{ab\n\n\\strong{ [cd]}\n\nef gh}", "\\block{ab\n\n\\blankline\n\nef gh}"},
+        {"\\block{ab\n\n\\strong{[cd]}\n\nef gh}", "\\block{ab\n\n\\blankline{}\n\nef gh}"},
+        {"\\block{ab\n\n\\strong{\\emph{[cd]}}\n\nef gh}", "\\block{ab\n\n\\blankline{}\n\nef gh}"},
+        {"\\block{ab \\strong{[cd]}\n\nef gh}", "\\block{ab\\space{}\n\nef gh}"},
+        {"\\block{ab\n\n\\strong{ [cd]}\n\nef gh}", "\\block{ab\n\n\\blankline{}\n\nef gh}"},
         {"a\\strong{ [cd]}e", "a\\strong{ }e"},
-        {"a\\strong{[bc]}\n\\newline()d", "a\n\\newline()d"},
+        {"a\\strong{[bc]}\n\\newline{}d", "a\n\\newline{}d"},
     };
 
     for (int mode = 0; mode < 2; ++mode)
@@ -892,7 +890,7 @@ static bool grapheme_across_wrapper(void)
         {"x []a@\xcc\x81}c", 1, "x c"},
         {"x a@\xcc\x81[]b}c", -1, "x @b}c"},
         {"x a@\xcc\x81}[]c", -1, "x c"},
-        {"xy []a@\xcc\x81}", 1, "xy\\space"},
+        {"xy []a@\xcc\x81}", 1, "xy\\space{}"},
         {"a@\xcc\x81[]b} y", -1, "@b} y"},
         /* Backspace at the start of the paragraph after one ending in such a grapheme joins
          * them; the grapheme stays. */
@@ -1309,7 +1307,7 @@ static bool link_text_editing(void)
  * gives across root paragraphs, each wrapper keeping its remaining text, apart, nested ones too, a
  * paragraph between deleted whole; a wrapper left no text goes, typed text keeps the wrapper it is
  * typed in. Of two ordinary spaces brought together in a flow the later goes (the root spells
- * one `\\space()`; EDITING "The general edit"). As the session's default and as the worker runs it,
+ * one `\\space{}`; EDITING "The general edit"). As the session's default and as the worker runs it,
  * equal to cold, one Undo step, Redo exact. */
 static bool block_wrapper_range_deletion(void)
 {
@@ -1636,8 +1634,8 @@ static bool span_breaks(void)
         {3, 3, true, NULL, "it \n\n\1\2in her own hand\3\4.", 2, false},
         {18, 18, true, NULL, "it \1\2in her own hand\3\4\n\n.", 18, false},
         {18, 18, true, NULL, "it \1\2in her own hand\3\4\n\n.", 18, true},
-        {8, 13, true, NULL, "it \1\2in he\3\4\n\n\1\2\\space()hand\3\4.", 8, false},
-        {1, 5, true, NULL, "i\n\n\1\2\\space()her own hand\3\4.", 1, false},
+        {8, 13, true, NULL, "it \1\2in he\3\4\n\n\1\2\\space{}hand\3\4.", 8, false},
+        {1, 5, true, NULL, "i\n\n\1\2\\space{}her own hand\3\4.", 1, false},
         {1, 5, false, "", "i\1\2 her own hand\3\4.", 1, false},
         {1, 5, false, "Q", "iQ\1\2 her own hand\3\4.", 2, false},
         {12, 19, false, "", "it \1\2in her ow\3\4", 12, false},
@@ -2278,19 +2276,19 @@ static bool flow_typing_and_seams(void)
          FS "ab\xcc\x81"
             "d}\n",
          4},
-        /* A paragraph's whole wrapper: a `\blankline` there takes the caret. */
+        /* A paragraph's whole wrapper: a `\blankline{}` there takes the caret. */
         {FS "Ab\n\n\\strong{cd}\n\n\\strong{v}}\n", 0, 4, false, 5, true, "",
-         FS "Ab\n\n\\strong{cd}\n\n\\blankline}\n", 4},
+         FS "Ab\n\n\\strong{cd}\n\n\\blankline{}}\n", 4},
 
     /* That blank line, and one between paragraphs of a \\block: typed into, Enter after it,
      * Backspace and Delete removing it, as in root text. */
-#define FB(scope, tail) FS "Ab\n\n\\" scope "{cd\n\n\\blankline()" tail "}}\n"
+#define FB(scope, tail) FS "Ab\n\n\\" scope "{cd\n\n\\blankline{}" tail "}}\n"
         {FB("block", ""), 1, 4, false, 0, false, NULL, FS "Ab\n\n\\block{cd}}\n", 4},
         {FB("block", "\n\nef"), 4, 4, false, 0, false, "Z", FS "Ab\n\n\\block{cd\n\nZ\n\nef}}\n",
          5},
         {FB("block", "\n\nef"), 1, 4, false, 0, false, NULL, FS "Ab\n\n\\block{cd\n\nef}}\n", 4},
         {FB("block", "\n\nef"), 2, 4, false, 0, false, NULL, FS "Ab\n\n\\block{cd\n\nef}}\n", 4},
-        {FB("block", "\n\nef"), 3, 4, false, 0, false, NULL, FB("block", "\n\n\\blankline\n\nef"),
+        {FB("block", "\n\nef"), 3, 4, false, 0, false, NULL, FB("block", "\n\n\\blankline{}\n\nef"),
          4},
 #undef FB
     };
@@ -2359,7 +2357,7 @@ static bool flow_typing_and_seams(void)
                     fprintf(stderr, "flow typing and seams: row %zu caret %zu\n", row, caret);
                 CHECK(caret == rows[row].caret);
                 /* The blank line left in the \format is typed into where the caret was left. */
-                if (!rows[row].key && strstr(rows[row].expected, "\\blankline()"))
+                if (!rows[row].key && strstr(rows[row].expected, "\\blankline{}"))
                 {
                     litryn_live_edit_target blank;
                     CHECK(settled_caret(session, &blank));
@@ -2375,10 +2373,10 @@ static bool flow_typing_and_seams(void)
                     CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
                           receipt.status == LITRYN_OK && receipt.update.committed);
                     char typed[128];
-                    const char *blank_at = strstr(rows[row].expected, "\\blankline()");
+                    const char *blank_at = strstr(rows[row].expected, "\\blankline{}");
                     CHECK(snprintf(typed, sizeof(typed), "%.*sZ%s",
                                    (int)(blank_at - rows[row].expected), rows[row].expected,
-                                   blank_at + strlen("\\blankline()")) < (int)sizeof(typed));
+                                   blank_at + strlen("\\blankline{}")) < (int)sizeof(typed));
                     CHECK(bytes_are(session, typed));
                     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                           report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
@@ -2472,16 +2470,12 @@ static bool history_caret(litryn_editor_session *session, size_t sequence, bool 
     return caret_left(session, caret);
 }
 
-/* How many `\space` the bytes hold. */
-/* The word spaces written `\\space`, bare or ended by `()`, not a `\\space(kind)`. */
+/* How many `\space{}` the bytes hold. */
 static size_t spaces_written_in(const char *bytes)
 {
     size_t count = 0;
-    for (const char *at = strstr(bytes, "\\space"); at; at = strstr(at + 1, "\\space"))
-    {
-        const char next = at[6];
-        count += next == '(' ? at[7] == ')' : !isalnum((unsigned char)next) && next != '-';
-    }
+    for (const char *at = strstr(bytes, "\\space{}"); at; at = strstr(at + 1, "\\space{}"))
+        ++count;
     return count;
 }
 
@@ -2565,7 +2559,7 @@ static bool history_leaves_the_caret(void)
                     CHECK(committed);
                     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                           report.phase == LITRYN_LIVE_READY);
-                    /* A deletion that keeps the space beside it as `\space` (EDITING "Literal
+                    /* A deletion that keeps the space beside it as `\space{}` (EDITING "Literal
                      * spaces") restores and makes again that space too: the caret stands after
                      * it. */
                     const size_t kept = spaces_written(session) > spaces_written_in(documents[d]);

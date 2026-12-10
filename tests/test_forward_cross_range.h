@@ -13,13 +13,14 @@ static bool cross_native_ranges(bool direct_story)
         size_t start, end;
         unsigned action;
     } rows[] = {
-        {"Abc\n\n\\blankline()\n\ndeF", "AXF", "AXYF", "X", 1, 5, 0},
+        {"Abc\n\n\\blankline{}\n\ndeF", "AXF", "AXYF", "X", 1, 5, 0},
         {"Abc\n\nMiddle\n\ndeF", "AF", "AYF", "", 1, 11, 0},
         {"Abc\n\nMiddle\n\ndeF", "A\n\nF", "A\n\nYF", "", 1, 11, 1},
-        {"Abc\n\n\\blankline()\n\ndeF", "\\blankline", "Y", "", 0, 6, 0},
-        {"Abc\n\nMiddle\n\ndeF", "\\blankline\n\n\\blankline", "\\blankline\n\nY", "", 0, 12, 1},
+        {"Abc\n\n\\blankline{}\n\ndeF", "\\blankline{}", "Y", "", 0, 6, 0},
+        {"Abc\n\nMiddle\n\ndeF", "\\blankline{}\n\n\\blankline{}", "\\blankline{}\n\nY", "", 0, 12,
+         1},
         {"A \\strong{B} C", "X", "XY", "X", 0, 5, 0},
-        {"A \\strong{B} C", "\\blankline\n\n\\blankline", "\\blankline\n\nY", "", 0, 5, 1}};
+        {"A \\strong{B} C", "\\blankline{}\n\n\\blankline{}", "\\blankline{}\n\nY", "", 0, 5, 1}};
 
     const char *setup = "\\command(x, takes: blocks){ return doc.forward(body) }\n"
                         "\n"
@@ -43,7 +44,7 @@ static bool cross_native_ranges(bool direct_story)
             char expected[768];
             /* Directly in a story, deleting all its text leaves it empty; forwarded Content
              * keeps its paragraph's persistent marker. */
-            const char *left = direct_story && !strcmp(rows[row].expected, "\\blankline")
+            const char *left = direct_story && !strcmp(rows[row].expected, "\\blankline{}")
                                    ? ""
                                    : rows[row].expected;
             snprintf(text, sizeof(text), "%s%s%s", setup, rows[row].body, suffix);

@@ -1,7 +1,7 @@
 // Page, column and frame breaks written at the caret in Source (LANGUAGE "\\break"): Insert ›
 // Page Break (Ctrl+Enter), Column Break (Ctrl+Shift+Enter) and Frame Break.
 import { refusal } from '../messages/say.ts';
-import { atomSource, checkRange, paragraphBounds } from './vocabulary_source.ts';
+import { checkRange, paragraphBounds } from './vocabulary_source.ts';
 
 /** The bodies a paragraph of text stands in, where a break may go. */
 const BREAK_HOLDERS = new Set(['paginate', 'story', 'page', 'block', 'quote', 'item', 'cell']);
@@ -89,9 +89,7 @@ export function breakChanges(
         if (next === undefined || next === '}') {
             const insert = eol + eol + command + eol + eol;
             return {
-                changes: [
-                    { from: left, to: end, insert: insert + atomSource('blankline', source, end) },
-                ],
+                changes: [{ from: left, to: end, insert: insert + '\\blankline{}' }],
                 caret: left + insert.length,
             };
         }

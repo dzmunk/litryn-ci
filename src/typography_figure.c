@@ -881,8 +881,8 @@ litryn_result litryn_typography_collect_figure_visual(builder *b, litryn_authore
     {
         values[k] = litryn_authored_handle_null();
     }
-    /* Text written for a use's `\\body` is not shown yet: a body after a use, `{}` included, is
-     * refused (below). */
+    /* A use may end in an empty body, `\\name{}`, as the editor ends one that text follows; text
+     * for its `\\body` is not shown yet. */
     bool ended = false;
     for (size_t i = 0; direct && !called && i < own.info.entry_count; ++i)
     {
@@ -930,7 +930,12 @@ litryn_result litryn_typography_collect_figure_visual(builder *b, litryn_authore
     }
     if (ended && b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED)
     {
-        return structure_error(b, own.body);
+        litryn_authored_node_info content;
+        TRY(litryn_authored_result_node(b->request->authored, own.body, &content));
+        if (content.child_count)
+        {
+            return structure_error(b, own.body);
+        }
     }
     TRY(object_style_named(b, values[12]));
     if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)

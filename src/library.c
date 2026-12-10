@@ -2088,6 +2088,19 @@ static litryn_result include_path(const litryn_source *source, litryn_source_id 
     *valid_path = false;
     litryn_authored_node_info n;
     TRY(litryn_authored_result_node(authored, h, &n));
+    if (n.entry_count == 2)
+    {
+        /* An empty {} after it means nothing (LANGUAGE §12). */
+        litryn_authored_entry last;
+        litryn_authored_node_info body;
+        TRY(litryn_authored_result_entry(authored, h, 1, &last));
+        TRY(litryn_authored_result_node(authored, last.target, &body));
+        if (last.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT && !body.child_count &&
+            !body.entry_count && !body.flags && !body.issue_count)
+        {
+            n.entry_count = 1;
+        }
+    }
     if (n.entry_count != 1 || (n.flags & LITRYN_AUTHORED_NODE_ERROR))
     {
         return LITRYN_OK;

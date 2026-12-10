@@ -16,7 +16,7 @@
 -- caret turned with it, and a strike or an underline in it, or a picture in its line (a sized
 -- \group, in a body row), is drawn turned with its letters. Cell
 -- text is typed into, deleted in and made bold, italic or struck in place; Enter in a cell writes
--- \newline, and a bare cell emptied is written \cell{}, which keeps its caret. Backspace at a
+-- \newline{}, and a bare cell emptied is written \cell{}, which keeps its caret. Backspace at a
 -- cell's start, or a selection across a |, is refused, since cells are joined in Source. A cell
 -- holds any block content: the Heron's notice is a \block with a paragraph box, standing inside
 -- the cell's inset, its row as deep as the box, and the keepers' duties are split into two lanes
@@ -154,8 +154,8 @@ width, filled down the first and then the second, and the row is as deep as the 
 \table(keepers, column-widths: [24mm, 1fr], cell-inset: 1.5mm, row-rule: hairline){
   \row{North pier | \cell{\block(duties){Reads the gauge at the change of every watch, writes the
     height in the log, and rings the bell at high water so the boats in the creek know to sail.}}}
-  \row{Outer wall | \cell{\block(duties){Keeps the steps\newline()Lights the lamp\newline()Clears
-    the weed\newline()Mends the rail\newline()Paints the marks}}}
+  \row{Outer wall | \cell{\block(duties){Keeps the steps\newline{}Lights the lamp\newline{}Clears
+    the weed\newline{}Mends the rail\newline{}Paints the marks}}}
   \caption{The keepers' duties.}
 }
 }

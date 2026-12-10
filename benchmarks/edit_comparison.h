@@ -124,7 +124,7 @@ static bool verify_comparison_request(litryn_allocator allocator,
     if (operation == 5)
     {
         return verify_comparison_transaction(allocator, before, count + 7, 3, count, NULL, 0,
-                                             "aa \\space()zz\n", 14, "aa  zz", 6, 3, 3,
+                                             "aa \\space{}zz\n", 14, "aa  zz", 6, 3, 3,
                                              LITRYN_AUTHORED_EDIT_BEFORE_NEXT, false);
     }
     const size_t removed = request->selection.length;
@@ -223,7 +223,7 @@ static bool run_edit_comparison(size_t count, size_t piece_bytes)
          * Empty replacement preserves both separators by shielding the right one. */
         const size_t finalized_removed = operation == 5 ? count + 1 : removed;
         const size_t finalized_inserted = operation == 5 ? 8 : inserted;
-        const char *const finalized_payload = operation == 5 ? "\\space()" : payload;
+        const char *const finalized_payload = operation == 5 ? "\\space{}" : payload;
         const litryn_authored_text_edit_request request = {
             .source = source,
             .syntax = syntax,
@@ -331,7 +331,7 @@ static bool run_edit_comparison(size_t count, size_t piece_bytes)
                3 + removed, inserted, operation == 0 ? "NOOP" : "PREPARED",
                operation == 0 ? 3 : 3 + finalized_removed,
                operation == 0   ? "none"
-               : operation == 5 ? "\\space()"
+               : operation == 5 ? "\\space{}"
                                 : "literal-payload",
                operation == 0 ? 0 : finalized_inserted, 3 + inserted,
                inserted == 0 ? "BEFORE_NEXT" : "AFTER_PREVIOUS", revision + (operation != 0),

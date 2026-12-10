@@ -186,8 +186,8 @@ structural, formatting, code or maths meaning. Besides inline maths, the only op
 is a [literal group](#literal-groups) at a command input or value; around it, commands, braces,
 escapes and comments obey this grammar, and quotes in prose protect nothing. `\space` is an
 explicit space, `\newline` a forced line break and `\blankline` a persistent empty paragraph
-([EDITING](EDITING.md#whitespace-and-line-breaks) owns their display and editing). Parentheses hold options and braces
-hold content: empty options `()` end a name before text, and `{}` is always a body.
+([EDITING](EDITING.md#whitespace-and-line-breaks) owns their display and editing). Options are omitted, never written
+empty: `\name()` is diagnosed (`EMPTY_OPTIONS`); `{}` ends a name before text.
 
 ### Commands and attachment
 
@@ -216,7 +216,7 @@ binding = name, T, ":", T, value ;
 long declarations wrap inside `(...)`. Arguments and the input attach only when directly
 adjacent: `\name(`, `)` to `{` or a literal opener. Whitespace, a newline or a comment ends the
 command and what follows belongs to the surrounding flow: `A\newline (Aside)` and
-`A\newline()(Aside)` keep the parenthesised text as prose, and in `\strong{A} {B}` the second group
+`A\newline{}(Aside)` keep the parenthesised text as prose, and in `\strong{A} {B}` the second group
 is a bare group. A compact command needs its input, so `\strong {x}` is diagnosed as missing `{`
 and `{x}` as a bare group.
 
@@ -227,19 +227,21 @@ literal text. No unbraced word attaches, parentheses after Content are prose, an
 never changes parsing or attachment. Fixed presentation commands require exactly one Content
 input; Lua's first body is opaque and extra groups use ordinary Content recovery.
 
-A command written without options or a body ends at a space, punctuation or a line end; before a
-letter, a digit, `(`, or a hyphen or dot that a letter or digit follows, empty options `()` end it
-(`\newline()word`, `\page-number()(draft)`; LANGUAGE §12). Empty options are accepted after any
-command and mean nothing, so `\strong(){word}` is `\strong{word}`; a command whose options are
-required reports them missing. `{}` is always a body, read as any other: after a command that
-takes none (the spacing atoms, `\document`, `\page-number`, `\page-count`, `\ref`, `\contents`,
-`\endnotes`) it stays in the invalid owner, diagnosed `CONTENT_COUNT`, and a declaration, page-tree
-call or `\command` that takes none refuses it where it is read. A call written as an option value
-takes its body as written: `fill: \tint(rust, amount: 40%)` and `decorations: [\folio]` have none,
-and `\tint(rust){}` is refused where the value is read. The value calls whose body is what they
-describe, `\group`, `\path`, `\union`, `\intersect` and `\subtract`, judge an empty body
-themselves (`mask: \group{}` is an empty mask), and `\lua`'s body is Lua. A declared string or
-number written as a command (`\edition`, `\edition()`) is not built; `\edition{}` is not either.
+A command that takes no body may be followed by an empty `{}`, which only ends its name
+(`\newline{}word`, `\ref(wall){}s`; LANGUAGE §12). The parser reads it so after the reserved text
+commands that take none, the spacing atoms, `\document`, `\page-number`, `\page-count`, `\ref`,
+`\contents` and `\endnotes`; a nonempty body after one stays in the invalid owner, diagnosed
+`CONTENT_COUNT`. A declaration or page-tree call that takes no body (`\style`, `\let`, `\font`,
+`\include`, `\image`, `\rectangle`, `\line`, `\move`, a drawn declared outline) and a `\command`
+that takes none drop an empty `{}` where they are read, since a declaration may reuse those names.
+A call written as an option value takes no body from an empty `{}`, which stays a token of the
+call: `fill: \tint(rust, amount: 40%){}`, `for: \heading(level: 2){}` and
+`decorations: [\folio{}]` read as without it (an artwork's `\body` then shows nothing), decided
+where the parser reads the value. The exceptions are the value calls whose body is what they
+describe, `\group`, `\path`, `\union`, `\intersect` and `\subtract`, for which `{}` is an empty
+body their reader judges (`mask: \group{}` is an empty mask), and `\lua`, whose body is Lua.
+Anything else after a call (`\tint(rust){x}`) is its body, refused where it is read. A declared
+string or number written as a command (`\edition{}`) is not built, with or without the `{}`.
 
 The context-independent native catalog (`src/command_names.h`) is `document`, `strong`, `emph`,
 `strike`, `underline`, `color`, `nobreak`, `format`, `block`, `quote`, `heading`, `verb`,
@@ -637,10 +639,7 @@ following sibling at an ancestor level depends on lookahead reaching back over t
 island restarts at that ancestor level and those checkpoints are recomputed; a dependency owner
 without its own dependency also includes its preceding child, whose continuation decision read
 the owner's first line. Unrelated chains of commands are not invalidated. The root BOM preamble is
-kept when a reparse starts at byte zero. In a batch, an island that would converge where the next
-change's island has already begun (adjacent edited paragraphs share that preceding sibling) parses
-on through it instead of starting again, so a format over many adjacent paragraphs is one island
-parsed once; it starts again only when holding the later change moves its start.
+kept when a reparse starts at byte zero.
 
 Presentation wrappers have no isolated child restart certificate. A star is prose punctuation
 with no ownership effect, but an edit to a formatting command's name or braces reparses the whole
@@ -710,7 +709,7 @@ cached here.
 ### Complexity and limits
 
 Lexical scanning is proportional to the restart-to-convergence range; grammar work to the
-selected islands through convergence, each byte once; new records to replaced work plus the ancestor chain;
+selected island through convergence; new records to replaced work plus the ancestor chain;
 authored work to the changed records, owner subtree, boundary pages and local definition updates.
 Unchanged suffix records are never rewritten because their positions moved, and work does not
 scale with unrelated root children. A source seek descends the piece tree and scans one leaf, and

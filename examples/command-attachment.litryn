@@ -13,7 +13,7 @@ A command takes one body, and braces no command takes are written escaped: \stro
 Parentheses after Content are prose: \emph{slanted}(not options), and they read as written.
 
 A spacing command takes an optional empty list, and a space ends it: one\newline (a new line and
-these parentheses are prose), then two\newline()(the same again, directly after the list).
+these parentheses are prose), then two\newline{}(the same again, directly after the list).
 
 Options come first and attach to the name: \format(font-size: 14pt){larger}, then the input attaches
 to the closing parenthesis.

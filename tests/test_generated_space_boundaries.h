@@ -178,43 +178,44 @@ static bool generated_space_text_boundaries(void)
         const char *insert, *result; /* NULL means non-destructive refusal. */
         size_t caret, group_before, group_after;
     } cases[] = {
-        {"a {b}", 1, 0, " ", false, "\\space", "a\\space {b}", 7, 2, 8},
+        {"a {b}", 1, 0, " ", false, "\\space{}", "a\\space{} {b}", 9, 2, 10},
         {"a {b}", 2, 0, " ", true, NULL, NULL, 0, 2, 0},
         {"a {b}", 2, 0, "  ", true, NULL, NULL, 0, 2, 0},
-        {"a {b}", 1, 0, "x  ", false, "x\\space\\space", "ax\\space\\space {b}", 14, 2, 15},
-        {"a {b}", 0, 1, "x ", false, "x\\space", "x\\space {b}", 7, 2, 8},
+        {"a {b}", 1, 0, "x  ", false, "x\\space{}\\space{}", "ax\\space{}\\space{} {b}", 18, 2, 19},
+        {"a {b}", 0, 1, "x ", false, "x\\space{}", "x\\space{} {b}", 9, 2, 10},
         {"a X{b}", 2, 1, "  ", false, NULL, NULL, 0, 3, 0},
         {"a X{b}", 2, 1, "Y  ", false, NULL, NULL, 0, 3, 0},
-        {"aX {b}", 1, 1, " ", false, "\\space", "a\\space {b}", 7, 3, 8},
+        {"aX {b}", 1, 1, " ", false, "\\space{}", "a\\space{} {b}", 9, 3, 10},
         {"a X {b}", 2, 1, "", false, NULL, NULL, 0, 4, 0},
-        {"a      {b}", 1, 0, " ", false, "\\space", "a\\space      {b}", 7, 7, 13},
+        {"a      {b}", 1, 0, " ", false, "\\space{}", "a\\space{}      {b}", 9, 7, 15},
         {"a      {b}", 7, 0, " ", true, NULL, NULL, 0, 7, 0},
-        {"a \t \t {b}", 1, 0, " ", false, "\\space", "a\\space \t \t {b}", 7, 6, 12},
+        {"a \t \t {b}", 1, 0, " ", false, "\\space{}", "a\\space{} \t \t {b}", 9, 6, 14},
         {"a X{b}", 2, 1, "", false, "", "a {b}", 2, 3, 2},
         {"a {b}", 1, 0, " x", false, " x", "a x {b}", 3, 2, 4},
-        {"a {b}", 2, 0, " x", true, "\\space()x", "a \\space()x{b}", 11, 2, 11},
-        {"a b", 2, 0, " ", true, "\\space()", "a \\space()b", 10, SIZE_MAX, SIZE_MAX},
-        {"a ", 2, 0, " ", true, "\\space", "a \\space", 8, SIZE_MAX, SIZE_MAX},
-        {"a \\strong{b}", 2, 0, " ", true, "\\space", "a \\space\\strong{b}", 8, SIZE_MAX,
+        {"a {b}", 2, 0, " x", true, "\\space{}x", "a \\space{}x{b}", 11, 2, 11},
+        {"a b", 2, 0, " ", true, "\\space{}", "a \\space{}b", 10, SIZE_MAX, SIZE_MAX},
+        {"a ", 2, 0, " ", true, "\\space{}", "a \\space{}", 10, SIZE_MAX, SIZE_MAX},
+        {"a \\strong{b}", 2, 0, " ", true, "\\space{}", "a \\space{}\\strong{b}", 10, SIZE_MAX,
          SIZE_MAX},
-        {"a \\emph{b}", 2, 0, " ", true, "\\space", "a \\space\\emph{b}", 8, SIZE_MAX, SIZE_MAX},
-        {"a \\strong{b}", 2, 0, " ", true, "\\space", "a \\space\\strong{b}", 8, SIZE_MAX,
+        {"a \\emph{b}", 2, 0, " ", true, "\\space{}", "a \\space{}\\emph{b}", 10, SIZE_MAX,
          SIZE_MAX},
-        {"a \\{b\\}", 2, 0, " ", true, "\\space", "a \\space\\{b\\}", 8, SIZE_MAX, SIZE_MAX},
-        {"a `{b}`", 2, 0, " ", true, "\\space", "a \\space`{b}`", 8, SIZE_MAX, SIZE_MAX},
-        {"a $ {b} $", 2, 0, " ", true, "\\space", "a \\space$ {b} $", 8, SIZE_MAX, SIZE_MAX},
-        {"a \\lua{print('{b}')}", 2, 0, " ", true, "\\space", "a \\space\\lua{print('{b}')}", 8,
+        {"a \\strong{b}", 2, 0, " ", true, "\\space{}", "a \\space{}\\strong{b}", 10, SIZE_MAX,
+         SIZE_MAX},
+        {"a \\{b\\}", 2, 0, " ", true, "\\space{}", "a \\space{}\\{b\\}", 10, SIZE_MAX, SIZE_MAX},
+        {"a `{b}`", 2, 0, " ", true, "\\space{}", "a \\space{}`{b}`", 10, SIZE_MAX, SIZE_MAX},
+        {"a $ {b} $", 2, 0, " ", true, "\\space{}", "a \\space{}$ {b} $", 10, SIZE_MAX, SIZE_MAX},
+        {"a \\lua{print('{b}')}", 2, 0, " ", true, "\\space{}", "a \\space{}\\lua{print('{b}')}",
+         10, SIZE_MAX, SIZE_MAX},
+        {"a \\foo(\"{b}\")", 2, 0, " ", true, "\\space{}", "a \\space{}\\foo(\"{b}\")", 10,
          SIZE_MAX, SIZE_MAX},
-        {"a \\foo(\"{b}\")", 2, 0, " ", true, "\\space", "a \\space\\foo(\"{b}\")", 8, SIZE_MAX,
-         SIZE_MAX},
-        {"a \n{b}", 2, 0, " ", true, "\\space", "a \\space\n{b}", 8, 3, 9},
-        {"a \r\n{b}", 2, 0, " ", true, "\\space", "a \\space\r\n{b}", 8, 4, 10},
-        {"a \r{b}", 2, 0, " ", true, "\\space", "a \\space\r{b}", 8, 3, 9},
+        {"a \n{b}", 2, 0, " ", true, "\\space{}", "a \\space{}\n{b}", 10, 3, 11},
+        {"a \r\n{b}", 2, 0, " ", true, "\\space{}", "a \\space{}\r\n{b}", 10, 4, 12},
+        {"a \r{b}", 2, 0, " ", true, "\\space{}", "a \\space{}\r{b}", 10, 3, 11},
         {"a {b}", 2, 0, "\\space()", true, "\\\\space()", "a \\\\space(){b}", 11, 2, 11},
         {"a\n    {b}", 6, 0, " ", true, NULL, NULL, 0, 6, 0},
         {"a\r\n    {b}", 7, 0, " ", true, NULL, NULL, 0, 7, 0},
         {"a\r    {b}", 6, 0, " ", true, NULL, NULL, 0, 6, 0},
-        {"a\n    {b}", 1, 0, " ", false, "\\space", "a\\space\n    {b}", 7, 6, 12},
+        {"a\n    {b}", 1, 0, " ", false, "\\space{}", "a\\space{}\n    {b}", 9, 6, 14},
     };
 
     for (size_t i = 0; i < COUNT(cases); ++i)
@@ -347,8 +348,8 @@ static bool generated_space_join_boundaries(void)
          .caret = 2,
          .kept = 1,
          .after_tree = TREE(1, P(2), T(0, 2), S(2, 10, 1), T(10, 1))},
-        {.before = B("a\\space() \n\n b"),
-         .after = B("a\\space() b"),
+        {.before = B("a\\space{} \n\n b"),
+         .after = B("a\\space{} b"),
          .inserted = B(""),
          .right_index = 1,
          .edit_start = 10,
@@ -378,18 +379,17 @@ static bool generated_space_boundary_failures(void)
             unsafe ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS : LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
         const litryn_authored_text_edit_request request = planner_request(
             &f, LITRYN_AUTHORED_EDIT_TEXT, text, unsafe ? 7 : 1, 0, affinity, affinity, payload, 1);
-        test_allocator_state baseline = {0};
+        failing_allocator baseline = {0};
         litryn_authored_text_edit_plan *plan = NULL;
         litryn_authored_edit_disposition disposition;
         litryn_authored_edit_capability capability;
         litryn_authored_edit_measurement work;
-        CHECK(test_text_plan_create(test_allocator_make(&baseline), &request, &plan, &disposition,
-                                    &capability, &work) == LITRYN_OK);
-        /* Safe: the byte after the written `\\space`, which ends its name, and the bytes beside
-         * the edit that the `\\-` and comment checks read. Unsafe: the written `\\space()` and
-         * the brace after it, which would be its body. */
-        CHECK(work.generated_boundary_bytes_inspected == (unsafe ? 10u : 1u));
-        CHECK(work.context_bytes_inspected == (unsafe ? 12u : 11u));
+        CHECK(test_text_plan_create(failing_allocator_make(&baseline), &request, &plan,
+                                    &disposition, &capability, &work) == LITRYN_OK);
+        /* Safe: suffix 1+8 and the next byte, and the bytes beside the edit that the `\\-` and
+         * comment checks read. Unsafe: refused before generating. */
+        CHECK(work.generated_boundary_bytes_inspected == (unsafe ? 0u : 10u));
+        CHECK(work.context_bytes_inspected == (unsafe ? 7u : 11u));
         CHECK(disposition ==
               (unsafe ? LITRYN_AUTHORED_EDIT_UNSUPPORTED : LITRYN_AUTHORED_EDIT_PREPARED));
         CHECK(capability == (unsafe ? LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY
@@ -399,14 +399,15 @@ static bool generated_space_boundary_failures(void)
         CHECK(allocator_balanced(&baseline));
         for (size_t ordinal = 1; ordinal <= attempts; ++ordinal)
         {
-            test_allocator_state state = {.fail_on_attempt = ordinal};
+            failing_allocator state = {.fail_on_attempt = ordinal};
             plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
             disposition = LITRYN_AUTHORED_EDIT_NOOP;
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
             work =
                 (litryn_authored_edit_measurement){.generated_boundary_bytes_inspected = SIZE_MAX};
-            CHECK(test_text_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
-                                        &capability, &work) == LITRYN_ERROR_OUT_OF_MEMORY);
+            CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan,
+                                        &disposition, &capability,
+                                        &work) == LITRYN_ERROR_OUT_OF_MEMORY);
             CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
                   disposition == LITRYN_AUTHORED_EDIT_NOOP &&
                   capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY &&
@@ -415,14 +416,14 @@ static bool generated_space_boundary_failures(void)
             CHECK(litryn_source_revision(f.source) == 2 &&
                   source_is(f.source, source, strlen(source)));
             state.fail_on_attempt = 0;
-            CHECK(test_text_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
-                                        &capability, NULL) == LITRYN_OK);
+            CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan,
+                                        &disposition, &capability, NULL) == LITRYN_OK);
             litryn_authored_text_edit_plan_destroy(plan);
             CHECK(allocator_balanced(&state));
         }
         if (!unsafe)
         {
-            CHECK(expect_plan(&request, 1, 0, (bytes)B("\\space"), 7,
+            CHECK(expect_plan(&request, 1, 0, (bytes)B("\\space{}"), 9,
                               LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, &plan));
             payload[0] = 'X';
             litryn_authored_sidecar_destroy(f.sidecar);
@@ -433,9 +434,9 @@ static bool generated_space_boundary_failures(void)
             bool changed = false;
             CHECK(litryn_authored_text_edit_plan_apply(plan, f.source, &changed) == LITRYN_OK &&
                   changed);
-            CHECK(source_is(f.source, "a\\space      b", 14));
+            CHECK(source_is(f.source, "a\\space{}      b", 16));
             litryn_authored_edit_caret caret;
-            CHECK(test_plan_caret(plan, &caret) == LITRYN_OK && caret.position == 7 &&
+            CHECK(test_plan_caret(plan, &caret) == LITRYN_OK && caret.position == 9 &&
                   caret.affinity == LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS);
             litryn_authored_text_edit_plan_destroy(plan);
             litryn_source_destroy(f.source);
@@ -471,11 +472,11 @@ static bool shielded_replacement_typing_history(void)
             &f, LITRYN_AUTHORED_EDIT_TEXT, text, 3, 3, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
             LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, NULL, 0);
         litryn_authored_text_edit_plan *plan = NULL;
-        CHECK(expect_plan(&request, 3, 4, (bytes)B("\\space()"), 3,
+        CHECK(expect_plan(&request, 3, 4, (bytes)B("\\space{}"), 3,
                           LITRYN_AUTHORED_EDIT_BEFORE_NEXT, &plan));
         litryn_authored_edit_post_selection post;
         CHECK(litryn_authored_text_edit_plan_post_selection(plan, &post) == LITRYN_OK);
-        CHECK(apply_owned_plan(&f, plan, "aa \\space()zz\n", 14, NULL));
+        CHECK(apply_owned_plan(&f, plan, "aa \\space{}zz\n", 14, NULL));
         litryn_authored_text_edit_plan_destroy(plan);
         const tree_expect shielded = TREE(1, P(1), TF(3, L(0, 3), ES(3), L(11, 2)));
         CHECK(expected_tree(&f, &shielded, 0));
@@ -489,7 +490,7 @@ static bool shielded_replacement_typing_history(void)
                                   post.start_affinity, post.end_affinity, "X", 1);
         CHECK(expect_plan(&request, 3, 0, (bytes)B("X"), 4, LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
                           &plan));
-        CHECK(apply_owned_plan(&f, plan, "aa X\\space()zz\n", 15, NULL));
+        CHECK(apply_owned_plan(&f, plan, "aa X\\space{}zz\n", 15, NULL));
         litryn_authored_text_edit_plan_destroy(plan);
         const tree_expect typed = TREE(1, P(1), TF(3, L(0, 4), ES(4), L(12, 2)));
         CHECK(expected_tree(&f, &typed, 0));

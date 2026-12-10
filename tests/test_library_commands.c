@@ -1886,7 +1886,7 @@ static bool declared_languages_are_read(void)
 
 int main(void)
 {
-    static test_allocator_state fonts;
+    test_allocator_state fonts = {0};
     CHECK(session_fonts(&fonts));
     return composes_and_generated_text_appears() && commands_refuse_precisely() &&
                    isolation_is_per_owner() && helper_refusals_name_the_mistake() &&

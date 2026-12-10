@@ -15,9 +15,9 @@
 A stew for four, made with whatever the boats brought in that morning. Any firm white fish will
 do; the mussels and the saffron are what make it the harbour's.
 
-\block(ingredients){800 g firm white fish\newline()400 g mussels\newline()2 onions\newline()3
-cloves of garlic\newline()1 fennel bulb\newline()400 g tomatoes\newline()1 pinch of saffron\newline()2
-bay leaves\newline()150 ml white wine\newline()1 litre fish stock\newline()Olive oil\newline()Salt
+\block(ingredients){800 g firm white fish\newline{}400 g mussels\newline{}2 onions\newline{}3
+cloves of garlic\newline{}1 fennel bulb\newline{}400 g tomatoes\newline{}1 pinch of saffron\newline{}2
+bay leaves\newline{}150 ml white wine\newline{}1 litre fish stock\newline{}Olive oil\newline{}Salt
 and pepper}
 
 Soften the onions, garlic and fennel in the oil without letting them colour. Add the tomatoes, the
@@ -27,13 +27,13 @@ and cook until the mussels open. Serve with bread.
 
 \list(kind: numbered){
 \item{Warm the bowls and ladle the fish and mussels in first.}
-\item(style: ingredients){Rouille\newline()Toasted bread\newline()Grated cheese\newline()Lemon wedges}
+\item(style: ingredients){Rouille\newline{}Toasted bread\newline{}Grated cheese\newline{}Lemon wedges}
 }
 
 \heading(level: 2){Words from the quay}
 
-\block(glossary){Breakwater\newline()Bollard\newline()Capstan\newline()Chandlery\newline()Davit\newline()Fender\newline()Hawser\newline()Jetty\newline()Keel\newline()Mooring\newline()Quay\newline()Slipway\newline()Stern\newline()Tide
-gauge\newline()Winch\newline()Yard}
+\block(glossary){Breakwater\newline{}Bollard\newline{}Capstan\newline{}Chandlery\newline{}Davit\newline{}Fender\newline{}Hawser\newline{}Jetty\newline{}Keel\newline{}Mooring\newline{}Quay\newline{}Slipway\newline{}Stern\newline{}Tide
+gauge\newline{}Winch\newline{}Yard}
 
 Each word is a line of the glossary: its three lanes are filled in order, the first lane first, to
 the least height that holds them all, six lines, so the last lane takes the four left.

@@ -1098,7 +1098,7 @@ static bool visual_constructors(void)
          "'rust', ['end'] = 'arrow'}}"},
         {"path",
          "\\path(x: 5mm, y: 30mm, fill: rust){\\move(x: 0mm, y: 0mm) \\to(x: 20mm, y: 10mm) "
-         "\\to(x: 40mm, y: 0mm, via: (x: 30mm, y: 20mm)) \\close()}",
+         "\\to(x: 40mm, y: 0mm, via: (x: 30mm, y: 20mm)) \\close{}}",
          "doc.path{x = 5 * mm, y = 30 * mm, fill = 'rust', body = {doc.move{x = 0 * mm, y = 0 * "
          "mm}, doc.to{x = 20 * mm, y = 10 * mm}, doc.to{x = 40 * mm, y = 0 * mm, via = {x = 30 * "
          "mm, y = 20 * mm}}, doc.close()}}"},
@@ -1182,18 +1182,18 @@ static bool visual_constructors(void)
              "height: 1.5in){\\card}\\caption{Plate}}}\n"}};
         /* The call stands where the use does. */
         static const char *const called[][2] = {
-            {"\\page(p, width: 4in, height: 4in){\n  ", "\\drawn()\n}\n"},
+            {"\\page(p, width: 4in, height: 4in){\n  ", "\\drawn{}\n}\n"},
             {"\\page(p, width: 4in, height: 4in){\n  \\group(x: 3mm, opacity: 90%){",
-             "\\drawn()}\n}\n"},
+             "\\drawn{}}\n}\n"},
             {"\\artwork(card){",
-             "\\drawn()}\n\\page(p, width: 4in, height: 4in){\n  \\card(x: 4mm, "
+             "\\drawn{}}\n\\page(p, width: 4in, height: 4in){\n  \\card(x: 4mm, "
              "y: 6mm)\n}\n"},
-            {"\\paginate(width: 4in, height: 4in){Lead ", "\\drawn() tail.}\n"},
+            {"\\paginate(width: 4in, height: 4in){Lead ", "\\drawn{} tail.}\n"},
             {"\\paginate(width: 4in, height: 4in){Lead.\n\n\\figure{",
-             "\\drawn() \\caption{Plate}}}\n"},
+             "\\drawn{} \\caption{Plate}}}\n"},
             {"\\paginate(width: 4in, height: 4in){Lead.\n\n\\figure{\\group(width: 1.5in, "
              "height: 1.5in){",
-             "\\drawn()}\\caption{Plate}}}\n"}};
+             "\\drawn{}}\\caption{Plate}}}\n"}};
         for (size_t k = 0; k < 6; ++k)
         {
             char text[8192], source[256], lua[256];
@@ -1233,19 +1233,19 @@ static bool visual_constructors(void)
      * an input its artwork requires. */
     static const char *const refused[] = {
         "\\command(drawn, returns: visual){ return 5 }\n\\page(p, width: 4in, height: 4in){\n  "
-        "\\drawn()\n}\n",
+        "\\drawn{}\n}\n",
         "\\command(drawn, returns: visual){ return doc.to{x = 1 * mm, y = 0 * mm} }\n\\page(p, "
-        "width: 4in, height: 4in){\n  \\drawn()\n}\n",
+        "width: 4in, height: 4in){\n  \\drawn{}\n}\n",
         "\\command(drawn, returns: visual){ return doc.rectangle{x = 1 * mm, y = 1 * mm, width = 1 "
         "* mm, height = 1 * mm, frobs = 2} }\n\\page(p, width: 4in, height: 4in){\n  "
-        "\\drawn()\n}\n",
+        "\\drawn{}\n}\n",
         "\\command(drawn, returns: visual){ error('stop') }\n\\page(p, width: 4in, height: "
-        "4in){\n  \\drawn()\n}\n",
+        "4in){\n  \\drawn{}\n}\n",
         "\\command(drawn, returns: visual){ return doc.rectangle{x = 1 * mm, y = 1 * mm, width = 1 "
         "* mm, height = 1 * mm, fill = 'not a name'} }\n\\page(p, width: 4in, height: 4in){\n  "
-        "\\drawn()\n}\n",
+        "\\drawn{}\n}\n",
         "\\command(drawn, returns: visual){ return doc.place{'dot', x = 1 * mm} }\n\\page(p, "
-        "width: 4in, height: 4in){\n  \\drawn()\n}\n\\artwork(dot, inputs: (tint: color)){"
+        "width: 4in, height: 4in){\n  \\drawn{}\n}\n\\artwork(dot, inputs: (tint: color)){"
         "\\rectangle(width: 1mm, height: 1mm, fill: tint)}\n",
     };
     for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)
@@ -1255,7 +1255,7 @@ static bool visual_constructors(void)
         snprintf(path, sizeof(path), "%s/%s.litryn", work, name);
         CHECK(write_text(path, refused[i]));
         const int status = check_problems(name);
-        /* Located at the call, `\drawn()`: line 3 of the page. */
+        /* Located at the call, `\drawn{}`: line 3 of the page. */
         char *said = NULL;
         size_t length = 0;
         snprintf(path, sizeof(path), "%s/%s.err", work, name);
@@ -1302,7 +1302,7 @@ static bool visual_constructors(void)
         "still more words after those lines to fill the frame further down.}\n\\page(p, width: "
         "4in, height: 4in){\n  \\frame(f, x: 10mm, y: 10mm, width: 60mm, height: 60mm)\n  %s\n}\n";
     static const char *const wrap_sites[][2] = {
-        {"generated-place-wrap-lua", "\\drawn()"},
+        {"generated-place-wrap-lua", "\\drawn{}"},
         {"generated-place-wrap-source",
          "\\group{\\dot(size: 12mm, tint: rust, wrap: bounds, wrap-gap: 2mm, x: 20mm, y: 15mm)}"},
         {"generated-place-wrap-none", "\\group{\\dot(size: 12mm, tint: rust, x: 20mm, y: 15mm)}"}};
@@ -1810,7 +1810,7 @@ int main(int argc, char **argv)
                   "doc.verbatim{'line one\\n  two  spaced\\n\\nfour\\tfive'}", "Before.", "After.",
                   "s", 0);
     /* doc.space and doc.newline are their source forms, ordinary spaces beside them merging. */
-    ok &= compare("space-newline", "a \\newline b\\space(thin)c \\space(em) d\\space()e", "\\gen",
+    ok &= compare("space-newline", "a \\newline b\\space(thin)c \\space(em) d\\space{}e", "\\gen",
                   "doc.content{doc.text('a '), doc.newline(), doc.text(' b'), doc.space('thin'), "
                   "doc.text('c '), doc.space('em'), doc.text(' d'), doc.space(), doc.text('e')}",
                   "Before.", "After.", "s", 0);
@@ -1861,7 +1861,7 @@ int main(int argc, char **argv)
                   "'.'}}",
                   "Before.", "After.", "s", 0);
     ok &=
-        compare("tab", "\\block(tab-stops: [30mm]){a \\tab b\\tab()c}",
+        compare("tab", "\\block(tab-stops: [30mm]){a \\tab b\\tab{}c}",
                 "\\block(tab-stops: [30mm]){\\gen-inline}",
                 "doc.content{'a ', doc.tab(), ' b', doc.tab(), 'c'}", "Before.", "After.", "s", 0);
     ok &= compare("strike-underline", "a \\strike{b} \\underline{c} d", "a \\gen-inline d",
@@ -1874,17 +1874,17 @@ int main(int argc, char **argv)
      * problem (2006), and the document is not written. */
     ok &= compare("ref-unnumbered", "See \\ref(intro).", "See \\gen-inline.",
                   "doc.ref{to = 'intro'}", "\\heading(intro){Intro}", TEXT, "s", 7);
-    ok &= compare("page-count", "Pages: \\page-count() in all.", "Pages: \\gen-inline in all.",
+    ok &= compare("page-count", "Pages: \\page-count{} in all.", "Pages: \\gen-inline in all.",
                   "doc.page_count()", TEXT, TEXT, "s", 0);
     /* In a paginate's own text, the page of the line it is set on, on the first page and later. */
     ok &= compare("page-number",
-                  "On page \\page-number().\n\n" TEXT_WORDS "\n\nAnd on page \\page-number().",
+                  "On page \\page-number{}.\n\n" TEXT_WORDS "\n\nAnd on page \\page-number{}.",
                   "On page \\gen-inline.\n\n" TEXT_WORDS "\n\nAnd on page \\gen-inline.",
                   "doc.page_number()", "Before.", "After.", "s, height: 3in", 0);
     /* One call returning two fields and the text between them: each field the page of its own
      * line, not of its call's first text. */
     ok &= compare("page-numbers-one-call",
-                  "On page \\page-number().\n\n" TEXT_WORDS "\n\nAnd on page \\page-number().",
+                  "On page \\page-number{}.\n\n" TEXT_WORDS "\n\nAnd on page \\page-number{}.",
                   "\\gen",
                   "doc.content{'On page ', doc.page_number(), '.\\n\\n" TEXT_WORDS
                   "\\n\\nAnd on page ', doc.page_number(), '.'}",
@@ -1892,7 +1892,7 @@ int main(int argc, char **argv)
     /* A call's fields count within that call: another call's field between its first and last
      * (a forwarded body holding one) takes none of their places, the last a page later. */
     ok &= compare("page-numbers-nested",
-                  "A \\page-number() \\page-number() " TEXT_WORDS " Z \\page-number().",
+                  "A \\page-number{} \\page-number{} " TEXT_WORDS " Z \\page-number{}.",
                   "\\forward-inline{\\gen-inline " TEXT_WORDS "}.",
                   "body and doc.content{'A ', doc.page_number(), ' ', doc.forward(body), ' Z ', "
                   "doc.page_number()} or doc.page_number()",
