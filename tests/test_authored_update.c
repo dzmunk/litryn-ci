@@ -6,6 +6,94 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define TRACKED_ALLOCATION_CAPACITY 4096u
+
+typedef struct tracked_allocation
+{
+    void *memory;
+    size_t size;
+    size_t alignment;
+} tracked_allocation;
+
+typedef struct failing_allocator
+{
+    tracked_allocation live[TRACKED_ALLOCATION_CAPACITY];
+    size_t attempts;
+    size_t allocations;
+    size_t deallocations;
+    size_t live_count;
+    size_t live_bytes;
+    size_t peak_bytes;
+    size_t fail_on_attempt;
+    bool metadata_error;
+} failing_allocator;
+
+static void *fail_allocate(void *user, size_t size, size_t alignment)
+{
+    failing_allocator *state = user;
+    void *memory = NULL;
+    ++state->attempts;
+    if (state->attempts == state->fail_on_attempt)
+    {
+        return NULL;
+    }
+    for (size_t i = 0; i < TRACKED_ALLOCATION_CAPACITY; ++i)
+    {
+        if (state->live[i].memory == NULL)
+        {
+            if (litryn_allocate(litryn_allocator_system(), size, alignment, &memory) != LITRYN_OK)
+            {
+                return NULL;
+            }
+            state->live[i] = (tracked_allocation){memory, size, alignment};
+            ++state->allocations;
+            ++state->live_count;
+            state->live_bytes += size;
+            if (state->live_bytes > state->peak_bytes)
+            {
+                state->peak_bytes = state->live_bytes;
+            }
+            return memory;
+        }
+    }
+    state->metadata_error = true;
+    return NULL;
+}
+
+static void fail_deallocate(void *user, void *memory, size_t size, size_t alignment)
+{
+    failing_allocator *state = user;
+    if (memory == NULL)
+    {
+        return;
+    }
+    for (size_t i = 0; i < TRACKED_ALLOCATION_CAPACITY; ++i)
+    {
+        if (state->live[i].memory == memory)
+        {
+            if (state->live[i].size != size || state->live[i].alignment != alignment ||
+                state->live_bytes < state->live[i].size)
+            {
+                state->metadata_error = true;
+            }
+            state->live_bytes -= state->live[i].size;
+            litryn_deallocate(litryn_allocator_system(), memory, state->live[i].size,
+                              state->live[i].alignment);
+            state->live[i] = (tracked_allocation){0};
+            ++state->deallocations;
+            --state->live_count;
+            return;
+        }
+    }
+    state->metadata_error = true;
+}
+
+static litryn_allocator failing_allocator_make(failing_allocator *state)
+{
+    const litryn_allocator allocator = {state, fail_allocate, fail_deallocate};
+    return allocator;
+}
+
 #define SOURCE_ID UINT64_C(817)
 
 typedef struct fixture
@@ -882,10 +970,11 @@ static bool association_lifetime_and_failures(void)
                              "Alpha.\n\na\\space{}\\space{}b\n\nLast.\n"};
     for (size_t mode = 0; mode < sizeof(sources) / sizeof(sources[0]); ++mode)
     {
-        test_allocator_state *state = calloc(1, sizeof(*state));
+        failing_allocator *state = calloc(1, sizeof(*state));
         CHECK(state != NULL);
         fixture f;
-        CHECK(build_fixture(&f, sources[mode], strlen(sources[mode]), test_allocator_make(state)));
+        CHECK(
+            build_fixture(&f, sources[mode], strlen(sources[mode]), failing_allocator_make(state)));
         litryn_authored_result *old_oracle = NULL;
         CHECK(litryn_authored_lower_full(litryn_allocator_system(), f.source, f.syntax,
                                          (litryn_source_id){SOURCE_ID}, &old_oracle) == LITRYN_OK);
@@ -1127,10 +1216,10 @@ static bool detailed_current_origins(void)
 
 static bool fragmented_and_plan_retry(void)
 {
-    test_allocator_state *state = calloc(1, sizeof(*state));
+    failing_allocator *state = calloc(1, sizeof(*state));
     CHECK(state != NULL);
     fixture f;
-    CHECK(build_fixture(&f, "", 0, test_allocator_make(state)));
+    CHECK(build_fixture(&f, "", 0, failing_allocator_make(state)));
     const char bytes[] = "One.\r\n\r\n\\thing(x: \\lua{return page.width / 2})\r\n\r\n"
                          "\\compose(value: +02, option: none){Title}\r\n\r\nLast.";
     for (size_t i = 0; i < sizeof(bytes) - 1; ++i)
@@ -1144,7 +1233,7 @@ static bool fragmented_and_plan_retry(void)
     CHECK(litryn_syntax_tree_parse(f.syntax, f.source, f.tokens, revision) == LITRYN_OK);
     litryn_authored_result_destroy(f.result);
     litryn_authored_sidecar_destroy(f.sidecar);
-    CHECK(litryn_authored_update_initialize(test_allocator_make(state), f.source, f.syntax,
+    CHECK(litryn_authored_update_initialize(failing_allocator_make(state), f.source, f.syntax,
                                             (litryn_source_id){SOURCE_ID}, &f.result, &f.sidecar,
                                             NULL) == LITRYN_OK);
     CHECK(step(&f, 1, 1, "w", 1, LITRYN_AUTHORED_UPDATE_LOCAL, NULL));
@@ -1203,7 +1292,7 @@ static bool fragmented_and_plan_retry(void)
 
 static bool batch_failure_and_retry(void)
 {
-    test_allocator_state *state = calloc(1, sizeof(*state));
+    failing_allocator *state = calloc(1, sizeof(*state));
     fixture f;
     const char bytes[] = "One.\n\nMiddle.\n\nLast.\n";
     const litryn_source_edit edits[] = {{1, 1, "ONE", 3}, {17, 1, "AST", 3}};
@@ -1214,7 +1303,7 @@ static bool batch_failure_and_retry(void)
     litryn_authored_result *next = NULL;
     litryn_authored_sidecar *next_sidecar = NULL;
     CHECK(state != NULL);
-    CHECK(build_fixture(&f, bytes, sizeof(bytes) - 1, test_allocator_make(state)));
+    CHECK(build_fixture(&f, bytes, sizeof(bytes) - 1, failing_allocator_make(state)));
     CHECK(litryn_source_apply(f.source, 1, edits, 2) == LITRYN_OK);
     CHECK(litryn_token_stream_update(f.tokens, f.source, &transition) == LITRYN_OK);
     size_t parser_failures = 0;

@@ -17,6 +17,93 @@
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 #define SOURCE_ID UINT64_C(1010)
 #define CAPACITY 2048u
+#define TRACKED_ALLOCATION_CAPACITY 4096u
+
+typedef struct tracked_allocation
+{
+    void *memory;
+    size_t size;
+    size_t alignment;
+} tracked_allocation;
+
+typedef struct failing_allocator
+{
+    tracked_allocation live[TRACKED_ALLOCATION_CAPACITY];
+    size_t attempts;
+    size_t allocations;
+    size_t deallocations;
+    size_t live_count;
+    size_t live_bytes;
+    size_t peak_bytes;
+    size_t fail_on_attempt;
+    bool metadata_error;
+} failing_allocator;
+
+static void *fail_allocate(void *user, size_t size, size_t alignment)
+{
+    failing_allocator *state = user;
+    void *memory = NULL;
+    ++state->attempts;
+    if (state->attempts == state->fail_on_attempt)
+    {
+        return NULL;
+    }
+    for (size_t i = 0; i < TRACKED_ALLOCATION_CAPACITY; ++i)
+    {
+        if (state->live[i].memory == NULL)
+        {
+            if (litryn_allocate(litryn_allocator_system(), size, alignment, &memory) != LITRYN_OK)
+            {
+                return NULL;
+            }
+            state->live[i] = (tracked_allocation){memory, size, alignment};
+            ++state->allocations;
+            ++state->live_count;
+            state->live_bytes += size;
+            if (state->live_bytes > state->peak_bytes)
+            {
+                state->peak_bytes = state->live_bytes;
+            }
+            return memory;
+        }
+    }
+    state->metadata_error = true;
+    return NULL;
+}
+
+static void fail_deallocate(void *user, void *memory, size_t size, size_t alignment)
+{
+    failing_allocator *state = user;
+    if (memory == NULL)
+    {
+        return;
+    }
+    for (size_t i = 0; i < TRACKED_ALLOCATION_CAPACITY; ++i)
+    {
+        if (state->live[i].memory == memory)
+        {
+            if (state->live[i].size != size || state->live[i].alignment != alignment ||
+                state->live_bytes < state->live[i].size)
+            {
+                state->metadata_error = true;
+            }
+            state->live_bytes -= state->live[i].size;
+            litryn_deallocate(litryn_allocator_system(), memory, state->live[i].size,
+                              state->live[i].alignment);
+            state->live[i] = (tracked_allocation){0};
+            ++state->deallocations;
+            --state->live_count;
+            return;
+        }
+    }
+    state->metadata_error = true;
+}
+
+static litryn_allocator failing_allocator_make(failing_allocator *state)
+{
+    const litryn_allocator allocator = {state, fail_allocate, fail_deallocate};
+    return allocator;
+}
 
 typedef struct bytes
 {
@@ -2521,7 +2608,7 @@ static bool generated_fixed_seed_literals(void)
     return true;
 }
 
-static bool allocator_balanced(const test_allocator_state *state)
+static bool allocator_balanced(const failing_allocator *state)
 {
     return !state->metadata_error && state->live_count == 0 && state->live_bytes == 0 &&
            state->allocations == state->deallocations;
@@ -2621,11 +2708,11 @@ static bool generated_failure_atomicity(void)
     const litryn_authored_text_edit_request request =
         planner_request(&f, LITRYN_AUTHORED_EDIT_TEXT, text, 6, 5, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                         LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, "Litryn", 6);
-    test_allocator_state successful = {0};
+    failing_allocator successful = {0};
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
     litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET;
-    CHECK(test_text_plan_create(test_allocator_make(&successful), &request, &plan, &disposition,
+    CHECK(test_text_plan_create(failing_allocator_make(&successful), &request, &plan, &disposition,
                                 &capability, NULL) == LITRYN_OK);
     CHECK(plan != NULL && disposition == LITRYN_AUTHORED_EDIT_PREPARED &&
           capability == LITRYN_AUTHORED_EDIT_CAPABLE);
@@ -2634,12 +2721,12 @@ static bool generated_failure_atomicity(void)
     CHECK(planning_attempts >= 4 && allocator_balanced(&successful));
     for (size_t ordinal = 1; ordinal <= planning_attempts; ++ordinal)
     {
-        test_allocator_state state = {.fail_on_attempt = ordinal};
+        failing_allocator state = {.fail_on_attempt = ordinal};
         plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
         disposition = LITRYN_AUTHORED_EDIT_NOOP;
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
         litryn_authored_edit_measurement measurement = {.text_fragments_inspected = SIZE_MAX};
-        CHECK(test_text_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
+        CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
                                     &capability, &measurement) == LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
               disposition == LITRYN_AUTHORED_EDIT_NOOP &&
@@ -2648,8 +2735,9 @@ static bool generated_failure_atomicity(void)
     }
     destroy_fixture(&f);
 
-    test_allocator_state baseline = {0};
-    CHECK(build_fixture_with_allocator(&f, "Hello world.\n", 13, test_allocator_make(&baseline)));
+    failing_allocator baseline = {0};
+    CHECK(
+        build_fixture_with_allocator(&f, "Hello world.\n", 13, failing_allocator_make(&baseline)));
     CHECK(find_text_at(&f, 6, &text));
     const litryn_authored_text_edit_request baseline_request =
         planner_request(&f, LITRYN_AUTHORED_EDIT_TEXT, text, 6, 5, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
@@ -2666,8 +2754,9 @@ static bool generated_failure_atomicity(void)
 
     for (size_t ordinal = 1; ordinal <= application_attempts; ++ordinal)
     {
-        test_allocator_state state = {0};
-        CHECK(build_fixture_with_allocator(&f, "Hello world.\n", 13, test_allocator_make(&state)));
+        failing_allocator state = {0};
+        CHECK(
+            build_fixture_with_allocator(&f, "Hello world.\n", 13, failing_allocator_make(&state)));
         CHECK(find_text_at(&f, 6, &text));
         const litryn_authored_text_edit_request retry_request = planner_request(
             &f, LITRYN_AUTHORED_EDIT_TEXT, text, 6, 5, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
@@ -3448,15 +3537,15 @@ static bool generated_structural_failure_atomicity(void)
 {
     fixture f;
     CHECK(build_fixture(&f, "One two\n", 8));
-    test_allocator_state successful = {0};
+    failing_allocator successful = {0};
     litryn_authored_text_edit_plan *plan = NULL;
-    CHECK(create_split(&f, test_allocator_make(&successful), &plan, NULL));
+    CHECK(create_split(&f, failing_allocator_make(&successful), &plan, NULL));
     const size_t split_attempts = successful.attempts;
     litryn_authored_text_edit_plan_destroy(plan);
     CHECK(split_attempts >= 4 && allocator_balanced(&successful));
     for (size_t ordinal = 1; ordinal <= split_attempts; ++ordinal)
     {
-        test_allocator_state state = {.fail_on_attempt = ordinal};
+        failing_allocator state = {.fail_on_attempt = ordinal};
         plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
         litryn_authored_handle text;
         CHECK(find_text_at(&f, 0, &text));
@@ -3467,7 +3556,7 @@ static bool generated_structural_failure_atomicity(void)
                           LITRYN_AUTHORED_EDIT_LINE_LF);
         litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_NOOP;
         litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
-        CHECK(enter_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
+        CHECK(enter_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
                                 &capability, NULL) == LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
               disposition == LITRYN_AUTHORED_EDIT_NOOP &&
@@ -3484,21 +3573,21 @@ static bool generated_structural_failure_atomicity(void)
         CHECK(body_paragraph(&f, 1, &right));
         litryn_authored_text_edit_request request;
         CHECK(join_request(&f, left, right, forward, &request));
-        successful = (test_allocator_state){0};
+        successful = (failing_allocator){0};
         litryn_authored_edit_disposition disposition;
         litryn_authored_edit_capability capability;
-        CHECK(join_plan_create(test_allocator_make(&successful), &request, forward, &plan,
+        CHECK(join_plan_create(failing_allocator_make(&successful), &request, forward, &plan,
                                &disposition, &capability, NULL) == LITRYN_OK);
         const size_t join_attempts = successful.attempts;
         litryn_authored_text_edit_plan_destroy(plan);
         CHECK(join_attempts >= 4 && allocator_balanced(&successful));
         for (size_t ordinal = 1; ordinal <= join_attempts; ++ordinal)
         {
-            test_allocator_state state = {.fail_on_attempt = ordinal};
+            failing_allocator state = {.fail_on_attempt = ordinal};
             plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
             disposition = LITRYN_AUTHORED_EDIT_NOOP;
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
-            CHECK(join_plan_create(test_allocator_make(&state), &request, forward, &plan,
+            CHECK(join_plan_create(failing_allocator_make(&state), &request, forward, &plan,
                                    &disposition, &capability, NULL) == LITRYN_ERROR_OUT_OF_MEMORY);
             CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
                   disposition == LITRYN_AUTHORED_EDIT_NOOP &&
@@ -3508,8 +3597,8 @@ static bool generated_structural_failure_atomicity(void)
         destroy_fixture(&f);
     }
 
-    test_allocator_state baseline = {0};
-    CHECK(build_fixture_with_allocator(&f, "One two\n", 8, test_allocator_make(&baseline)));
+    failing_allocator baseline = {0};
+    CHECK(build_fixture_with_allocator(&f, "One two\n", 8, failing_allocator_make(&baseline)));
     CHECK(create_split(&f, litryn_allocator_system(), &plan, NULL));
     const size_t before_apply = baseline.attempts;
     bool changed = false;
@@ -3520,8 +3609,8 @@ static bool generated_structural_failure_atomicity(void)
     CHECK(application_attempts != 0 && allocator_balanced(&baseline));
     for (size_t ordinal = 1; ordinal <= application_attempts; ++ordinal)
     {
-        test_allocator_state state = {0};
-        CHECK(build_fixture_with_allocator(&f, "One two\n", 8, test_allocator_make(&state)));
+        failing_allocator state = {0};
+        CHECK(build_fixture_with_allocator(&f, "One two\n", 8, failing_allocator_make(&state)));
         CHECK(create_split(&f, litryn_allocator_system(), &plan, NULL));
         state.fail_on_attempt = state.attempts + ordinal;
         changed = true;
@@ -3909,12 +3998,13 @@ static bool generated_strong_failure_atomicity(void)
     CHECK(find_text_at(&f, 0, &text));
     const test_format_request request =
         inline_format_request(&f, text, 0, 4, LITRYN_AUTHORED_EDIT_WRAPPER_ON);
-    test_allocator_state successful = {0};
+    failing_allocator successful = {0};
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
     litryn_authored_edit_capability capability;
-    CHECK(test_inline_format_plan_create_strong(test_allocator_make(&successful), &request, &plan,
-                                                &disposition, &capability, NULL) == LITRYN_OK);
+    CHECK(test_inline_format_plan_create_strong(failing_allocator_make(&successful), &request,
+                                                &plan, &disposition, &capability,
+                                                NULL) == LITRYN_OK);
     /* The paragraph's projection, the selected text's context and the owned plan: as many as
      * for any unwrapped word (inline_format_payload_ownership); each fails in turn below. */
     CHECK(plan != NULL && successful.attempts == 17);
@@ -3923,11 +4013,11 @@ static bool generated_strong_failure_atomicity(void)
     CHECK(allocator_balanced(&successful));
     for (size_t ordinal = 1; ordinal <= attempts; ++ordinal)
     {
-        test_allocator_state state = {.fail_on_attempt = ordinal};
+        failing_allocator state = {.fail_on_attempt = ordinal};
         plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
         disposition = LITRYN_AUTHORED_EDIT_NOOP;
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
-        CHECK(test_inline_format_plan_create_strong(test_allocator_make(&state), &request, &plan,
+        CHECK(test_inline_format_plan_create_strong(failing_allocator_make(&state), &request, &plan,
                                                     &disposition, &capability,
                                                     NULL) == LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
@@ -3937,8 +4027,8 @@ static bool generated_strong_failure_atomicity(void)
     }
     destroy_fixture(&f);
 
-    test_allocator_state baseline = {0};
-    CHECK(build_fixture_with_allocator(&f, "a word b\n", 9, test_allocator_make(&baseline)));
+    failing_allocator baseline = {0};
+    CHECK(build_fixture_with_allocator(&f, "a word b\n", 9, failing_allocator_make(&baseline)));
     CHECK(find_text_at(&f, 2, &text));
     const test_format_request apply_request =
         inline_format_request(&f, text, 2, 4, LITRYN_AUTHORED_EDIT_WRAPPER_ON);
@@ -3953,8 +4043,8 @@ static bool generated_strong_failure_atomicity(void)
     CHECK(application_attempts != 0 && allocator_balanced(&baseline));
     for (size_t ordinal = 1; ordinal <= application_attempts; ++ordinal)
     {
-        test_allocator_state state = {0};
-        CHECK(build_fixture_with_allocator(&f, "a word b\n", 9, test_allocator_make(&state)));
+        failing_allocator state = {0};
+        CHECK(build_fixture_with_allocator(&f, "a word b\n", 9, failing_allocator_make(&state)));
         CHECK(find_text_at(&f, 2, &text));
         const test_format_request retry_request =
             inline_format_request(&f, text, 2, 4, LITRYN_AUTHORED_EDIT_WRAPPER_ON);
@@ -4286,12 +4376,12 @@ static bool inline_format_payload_ownership(void)
                     &f, text, start, word_length,
                     operation == 0 || operation == 2 ? LITRYN_AUTHORED_EDIT_WRAPPER_ON
                                                      : LITRYN_AUTHORED_EDIT_WRAPPER_OFF);
-                test_allocator_state counter = {0};
+                failing_allocator counter = {0};
                 litryn_authored_text_edit_plan *plan = NULL;
                 litryn_authored_edit_disposition disposition;
                 litryn_authored_edit_capability capability;
                 litryn_authored_edit_measurement measurement;
-                CHECK(test_inline_format_plan_create(test_allocator_make(&counter), kinds[kind],
+                CHECK(test_inline_format_plan_create(failing_allocator_make(&counter), kinds[kind],
                                                      &request, &plan, &disposition, &capability,
                                                      &measurement) == LITRYN_OK);
                 /* The format range acquires the paragraph's projection and each scope's
@@ -4338,11 +4428,17 @@ static bool inline_format_payload_ownership(void)
                             continue;
                         /* The sole surviving allocation is the plan, and each
                          * payload is inside it, not a borrowed literal/stack pointer. */
-                        const size_t size = test_allocator_size(&counter, plan);
-                        const uintptr_t base = (uintptr_t)plan;
-                        const uintptr_t at = (uintptr_t)edits[i].insert;
-                        CHECK(size != 0 && at >= base && at - base <= size &&
-                              edits[i].insert_length <= size - (at - base));
+                        bool owned = false;
+                        for (size_t j = 0; j < COUNT(counter.live); ++j)
+                            if (counter.live[j].memory == plan)
+                            {
+                                const uintptr_t base = (uintptr_t)plan;
+                                const uintptr_t at = (uintptr_t)edits[i].insert;
+                                owned =
+                                    at >= base && at - base <= counter.live[j].size &&
+                                    edits[i].insert_length <= counter.live[j].size - (at - base);
+                            }
+                        CHECK(owned);
                     }
                 }
                 litryn_authored_edit_post_selection post;
@@ -4355,7 +4451,7 @@ static bool inline_format_payload_ownership(void)
                     post.end_affinity == LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS);
                 for (size_t ordinal = 1; ordinal <= attempts; ++ordinal)
                 {
-                    test_allocator_state failure = {.fail_on_attempt = ordinal};
+                    failing_allocator failure = {.fail_on_attempt = ordinal};
                     litryn_authored_text_edit_plan *failed = (void *)(uintptr_t)1;
                     litryn_authored_edit_disposition d = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
                     litryn_authored_edit_capability cap = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
@@ -4363,8 +4459,8 @@ static bool inline_format_payload_ownership(void)
                     litryn_authored_edit_measurement work = sentinel;
                     unsigned char saved_work[sizeof(work)];
                     memcpy(saved_work, &work, sizeof(work));
-                    CHECK(test_inline_format_plan_create(test_allocator_make(&failure), kinds[kind],
-                                                         &request, &failed, &d, &cap,
+                    CHECK(test_inline_format_plan_create(failing_allocator_make(&failure),
+                                                         kinds[kind], &request, &failed, &d, &cap,
                                                          &work) == LITRYN_ERROR_OUT_OF_MEMORY);
                     CHECK(failed == (void *)(uintptr_t)1 && d == LITRYN_AUTHORED_EDIT_UNSUPPORTED &&
                           cap == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY &&
@@ -4373,8 +4469,8 @@ static bool inline_format_payload_ownership(void)
                           source_is(f.source, source, strlen(source)) &&
                           litryn_source_revision(f.source) == 1);
                     failure.fail_on_attempt = 0;
-                    CHECK(test_inline_format_plan_create(test_allocator_make(&failure), kinds[kind],
-                                                         &request, &failed, &d, &cap,
+                    CHECK(test_inline_format_plan_create(failing_allocator_make(&failure),
+                                                         kinds[kind], &request, &failed, &d, &cap,
                                                          &work) == LITRYN_OK);
                     litryn_authored_text_edit_plan_destroy(failed);
                     CHECK(allocator_balanced(&failure));
@@ -5025,23 +5121,23 @@ static bool generated_paragraph_break_failure_and_lifetime(void)
         CHECK(find_text_at(&f, 0, &text));
         const litryn_authored_text_edit_request request = paragraph_break_request(
             &f, text, positions[route], affinities[route], LITRYN_AUTHORED_EDIT_LINE_LF);
-        test_allocator_state successful = {0};
+        failing_allocator successful = {0};
         litryn_authored_text_edit_plan *plan = NULL;
         litryn_authored_edit_disposition disposition;
         litryn_authored_edit_capability capability;
-        CHECK(enter_plan_create(test_allocator_make(&successful), &request, &plan, &disposition,
+        CHECK(enter_plan_create(failing_allocator_make(&successful), &request, &plan, &disposition,
                                 &capability, NULL) == LITRYN_OK);
         const size_t attempts = successful.attempts;
         litryn_authored_text_edit_plan_destroy(plan);
         CHECK(attempts >= 3 && allocator_balanced(&successful));
         for (size_t ordinal = 1; ordinal <= attempts; ++ordinal)
         {
-            test_allocator_state state = {.fail_on_attempt = ordinal};
+            failing_allocator state = {.fail_on_attempt = ordinal};
             plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
             disposition = LITRYN_AUTHORED_EDIT_NOOP;
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
             litryn_authored_edit_measurement measurement = {.text_fragments_inspected = SIZE_MAX};
-            CHECK(enter_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
+            CHECK(enter_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
                                     &capability, &measurement) == LITRYN_ERROR_OUT_OF_MEMORY);
             CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
                   disposition == LITRYN_AUTHORED_EDIT_NOOP &&
@@ -5507,8 +5603,8 @@ static bool formatting_command_boundaries(void)
             litryn_authored_text_edit_plan *plan = NULL;
             litryn_authored_edit_disposition disposition;
             litryn_authored_edit_capability capability;
-            test_allocator_state counter = {0};
-            CHECK(test_inline_format_plan_create(test_allocator_make(&counter), cases[row].kind,
+            failing_allocator counter = {0};
+            CHECK(test_inline_format_plan_create(failing_allocator_make(&counter), cases[row].kind,
                                                  &request, &plan, &disposition, &capability,
                                                  NULL) == LITRYN_OK);
             if (disposition != LITRYN_AUTHORED_EDIT_PREPARED)
@@ -5523,22 +5619,22 @@ static bool formatting_command_boundaries(void)
             const size_t attempts = counter.attempts;
             for (size_t fail = 1; fail <= attempts; ++fail)
             {
-                test_allocator_state failure = {.fail_on_attempt = fail};
+                failing_allocator failure = {.fail_on_attempt = fail};
                 litryn_authored_text_edit_plan *failed = (void *)(uintptr_t)1;
                 litryn_authored_edit_disposition d = LITRYN_AUTHORED_EDIT_NOOP;
                 litryn_authored_edit_capability cap = LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET;
                 litryn_authored_edit_measurement work = {.allocation_calls = 123};
                 unsigned char saved[sizeof(work)];
                 memcpy(saved, &work, sizeof(work));
-                CHECK(test_inline_format_plan_create(test_allocator_make(&failure), cases[row].kind,
-                                                     &request, &failed, &d, &cap,
+                CHECK(test_inline_format_plan_create(failing_allocator_make(&failure),
+                                                     cases[row].kind, &request, &failed, &d, &cap,
                                                      &work) == LITRYN_ERROR_OUT_OF_MEMORY);
                 CHECK(failed == (void *)(uintptr_t)1 && d == LITRYN_AUTHORED_EDIT_NOOP &&
                       cap == LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET &&
                       memcmp(saved, &work, sizeof(work)) == 0 && allocator_balanced(&failure));
                 failure.fail_on_attempt = 0;
-                CHECK(test_inline_format_plan_create(test_allocator_make(&failure), cases[row].kind,
-                                                     &request, &failed, &d, &cap,
+                CHECK(test_inline_format_plan_create(failing_allocator_make(&failure),
+                                                     cases[row].kind, &request, &failed, &d, &cap,
                                                      &work) == LITRYN_OK);
                 litryn_authored_text_edit_plan_destroy(failed);
                 CHECK(allocator_balanced(&failure));
@@ -5707,21 +5803,22 @@ static bool retained_comment_command_edit(void)
                     }
                     if (atom == 0 && comment == 0 && storage == 1 && replace == 0)
                     {
-                        test_allocator_state counter = {0};
+                        failing_allocator counter = {0};
                         litryn_authored_text_edit_plan *probe = NULL;
                         litryn_authored_edit_disposition disposition;
                         litryn_authored_edit_capability capability;
-                        CHECK(test_text_plan_create(test_allocator_make(&counter), &request, &probe,
-                                                    &disposition, &capability, NULL) == LITRYN_OK);
+                        CHECK(test_text_plan_create(failing_allocator_make(&counter), &request,
+                                                    &probe, &disposition, &capability,
+                                                    NULL) == LITRYN_OK);
                         litryn_authored_text_edit_plan_destroy(probe);
                         CHECK(allocator_balanced(&counter));
                         for (size_t fail = 1; fail <= counter.attempts; ++fail)
                         {
-                            test_allocator_state failure = {.fail_on_attempt = fail};
+                            failing_allocator failure = {.fail_on_attempt = fail};
                             probe = (void *)(uintptr_t)1;
                             disposition = LITRYN_AUTHORED_EDIT_NOOP;
                             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET;
-                            CHECK(test_text_plan_create(test_allocator_make(&failure), &request,
+                            CHECK(test_text_plan_create(failing_allocator_make(&failure), &request,
                                                         &probe, &disposition, &capability,
                                                         NULL) == LITRYN_ERROR_OUT_OF_MEMORY);
                             CHECK(probe == (void *)(uintptr_t)1 &&
@@ -5729,7 +5826,7 @@ static bool retained_comment_command_edit(void)
                                   capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET &&
                                   allocator_balanced(&failure));
                             failure.fail_on_attempt = 0;
-                            CHECK(test_text_plan_create(test_allocator_make(&failure), &request,
+                            CHECK(test_text_plan_create(failing_allocator_make(&failure), &request,
                                                         &probe, &disposition, &capability,
                                                         NULL) == LITRYN_OK);
                             litryn_authored_text_edit_plan_destroy(probe);

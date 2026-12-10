@@ -178,7 +178,10 @@ static bool wide_table_editing(void)
     }
     n += (size_t)snprintf(spanning + n, sizeof(spanning) - n, "}\n\nAfter.}\n");
     CHECK(n < sizeof(spanning));
-    memory = (test_allocator_state){0};
+    /* The 300 rows' records outnumber the allocator's own bookkeeping: give it room. */
+    static test_allocation tracking[16384];
+    memset(tracking, 0, sizeof(tracking));
+    memory = (test_allocator_state){.tracking = tracking, .tracking_capacity = 16384};
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1953, &policy,
                                                   spanning, n, NULL, 0, NULL,
                                                   &session) == LITRYN_OK);

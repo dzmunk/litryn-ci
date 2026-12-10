@@ -36,6 +36,10 @@ static size_t build_source(size_t unrelated_stories, size_t paragraphs, size_t *
     return n;
 }
 
+/* Allocation records: [0] and [1] a test's sessions (two side by side), [2] the cold session
+ * equals_cold opens beside them, so clearing its records leaves theirs whole. */
+static test_allocation session_tracking[4][1 << 18];
+
 static double now_ms(void)
 {
     struct timespec t;
@@ -70,7 +74,10 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
         CHECK(word && length < CAP);
         at = (size_t)(word - source);
     }
-    test_allocator_state memory = {0};
+    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
+    test_allocator_state memory = {.tracking = session_tracking[0],
+                                   .tracking_capacity = sizeof(session_tracking[0]) /
+                                                        sizeof(session_tracking[0][0])};
     litryn_editor_session *s = NULL;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 8, &policy, source,
                                                   length, NULL, 0, NULL, &s) == LITRYN_OK);
@@ -227,7 +234,10 @@ static bool equals_cold(litryn_editor_session *s, const litryn_live_report *warm
 {
     size_t length = 0;
     const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
-    test_allocator_state memory = {0};
+    memset(session_tracking[2], 0, sizeof(session_tracking[2]));
+    test_allocator_state memory = {.tracking = session_tracking[2],
+                                   .tracking_capacity = sizeof(session_tracking[2]) /
+                                                        sizeof(session_tracking[2][0])};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *cold = NULL;
     litryn_live_report report;
@@ -329,6 +339,9 @@ typedef struct session
 static bool session_open(session *t, const char *text, size_t length, bool reuse, size_t retention)
 {
     *t = (session){0};
+    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
+    t->memory.tracking = session_tracking[0];
+    t->memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t->native = session_native;
     t->native.reuse_plans = reuse;
     t->native.story_retention_bytes = retention;
@@ -547,16 +560,15 @@ static const char shared_values[] =
 
 /* Change a shared definition and count who recomputes: its real readers, proved cold-equal. */
 static bool shared_value_invalidates(const char *name, const char *from, const char *to,
-                                     size_t evaluated, size_t retained, session *t)
+                                     size_t evaluated, size_t retained, session *s)
 {
+    session t = *s;
     char spelled[96];
     snprintf(spelled, sizeof(spelled), "\\let(%s:%s)", name, from);
-    const size_t at = offset_of(t->s, spelled) + strlen(spelled) - strlen(from) - 1;
-    CHECK(session_edit(t, at, at + strlen(from), to));
-    if (t->report.stories_evaluated != evaluated || t->report.stories_retained != retained)
-        fprintf(stderr, "evaluated %zu retained %zu\n", t->report.stories_evaluated,
-                t->report.stories_retained);
-    CHECK(t->report.stories_evaluated == evaluated && t->report.stories_retained == retained);
+    const size_t at = offset_of(t.s, spelled) + strlen(spelled) - strlen(from) - 1;
+    CHECK(session_edit(&t, at, at + strlen(from), to));
+    WORK(evaluated, retained);
+    *s = t;
     return true;
 }
 
@@ -632,6 +644,9 @@ static const char lua_arguments[] =
 static bool lua_arguments_read_values(void)
 {
     session t = {0};
+    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
+    t.memory.tracking = session_tracking[0];
+    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.policy = session_policy();
@@ -718,6 +733,9 @@ static bool resources_invalidate(void)
         read_file("examples/resources/gradient.png", gradient, sizeof(gradient), &gradient_length));
     session t;
     t = (session){0};
+    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
+    t.memory.tracking = session_tracking[0];
+    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.policy = session_policy();
@@ -825,6 +843,10 @@ static bool sections_refer_to_retained_units(void)
     n += (size_t)snprintf(source + n, CAP - n, "Middle of it.}\n");
     for (size_t i = 0; i < 2; ++i)
     {
+        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
+        t[i].memory.tracking = session_tracking[i];
+        t[i].memory.tracking_capacity =
+            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = true;
         t[i].native.update_sections = true;
@@ -927,6 +949,9 @@ static bool inserted_paragraph_keeps_other_context_units(void)
                                   "Paragraph %zu has a \\strong{few} words.\n\n", p);
         }
         n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+        memset(session_tracking[0], 0, sizeof(session_tracking[0]));
+        t.memory.tracking = session_tracking[0];
+        t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
         t.native = session_native;
         t.native.reuse_plans = true;
         t.native.update_sections = true;
@@ -1003,6 +1028,9 @@ static bool moved_lines_keep_their_paint_units(void)
                               p);
     }
     n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
+    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
+    t.memory.tracking = session_tracking[0];
+    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.native.update_sections = true;
@@ -1182,6 +1210,10 @@ static bool pending_pages_keep_their_paint(void)
     n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
     for (size_t i = 0; i < 2; ++i)
     {
+        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
+        t[i].memory.tracking = session_tracking[i];
+        t[i].memory.tracking_capacity =
+            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = true;
         t[i].native.update_sections = true;
@@ -1295,6 +1327,10 @@ static bool pending_pages_copy_no_line(void)
     session t[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
+        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
+        t[i].memory.tracking = session_tracking[i];
+        t[i].memory.tracking_capacity =
+            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = true;
         t[i].native.update_sections = true;
@@ -1406,6 +1442,9 @@ static bool pending_pages_keep_their_pictures(void)
     }
     n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
     session t = {0};
+    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
+    t.memory.tracking = session_tracking[0];
+    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.native.update_sections = true;
@@ -1583,6 +1622,9 @@ static bool elsewhere_pages(void)
     }
     n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
     session t = {0};
+    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
+    t.memory.tracking = session_tracking[0];
+    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.native.queries_elsewhere = true;
@@ -1693,6 +1735,9 @@ static bool splice_allocation_failures(void)
     }
     n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
     session t = {0};
+    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
+    t.memory.tracking = session_tracking[0];
+    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.native.queries_elsewhere = true;
@@ -1781,6 +1826,9 @@ static bool several_stories_pages(void)
     }
     n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
     session t = {0};
+    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
+    t.memory.tracking = session_tracking[0];
+    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.native.queries_elsewhere = true;
@@ -2739,6 +2787,10 @@ static bool page_references_settle(void)
     session pair[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
+        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
+        pair[i].memory.tracking = session_tracking[i];
+        pair[i].memory.tracking_capacity =
+            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         pair[i].native = session_native;
         pair[i].native.reuse_plans = true;
         pair[i].native.update_sections = true;
@@ -2885,6 +2937,10 @@ static bool pair_equal(const char *text, size_t n, const pair_edit *edits, size_
     session pair[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
+        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
+        pair[i].memory.tracking = session_tracking[i];
+        pair[i].memory.tracking_capacity =
+            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         pair[i].native = session_native;
         pair[i].native.reuse_plans = true;
         pair[i].native.update_sections = true;
@@ -3116,6 +3172,10 @@ static bool paragraph_boxes_invalidate(void)
     session pair[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
+        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
+        pair[i].memory.tracking = session_tracking[i];
+        pair[i].memory.tracking_capacity =
+            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         pair[i].native = session_native;
         pair[i].native.reuse_plans = true;
         pair[i].native.update_sections = true;
@@ -4499,6 +4559,10 @@ static bool repeated_rows_follow_edits(void)
     session t[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
+        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
+        t[i].memory.tracking = session_tracking[i];
+        t[i].memory.tracking_capacity =
+            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = true;
         t[i].native.update_sections = true;
@@ -4671,7 +4735,12 @@ static bool open_three(session *t, const char *text, size_t n)
 {
     for (size_t i = 0; i < 3; ++i)
     {
+        const size_t slot = i == 2 ? 3 : i; /* equals_cold's is 2. */
+        memset(session_tracking[slot], 0, sizeof(session_tracking[slot]));
         t[i] = (session){0};
+        t[i].memory.tracking = session_tracking[slot];
+        t[i].memory.tracking_capacity =
+            sizeof(session_tracking[slot]) / sizeof(session_tracking[slot][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = i != 2;
         t[i].native.update_sections = true;
@@ -5131,6 +5200,10 @@ static bool texts_compare(const char *a, const char *b, bool same, unsigned pass
     {
         /* Opened as session_open does, with the files the cold route reads. */
         t[i] = (session){0};
+        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
+        t[i].memory.tracking = session_tracking[i];
+        t[i].memory.tracking_capacity =
+            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].policy = session_policy();
         t[i].policy.native = &t[i].native;
@@ -5339,7 +5412,10 @@ static bool equals_reference_search(litryn_editor_session *s, const litryn_live_
 {
     size_t length = 0;
     const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
-    test_allocator_state memory = {0};
+    memset(session_tracking[2], 0, sizeof(session_tracking[2]));
+    test_allocator_state memory = {.tracking = session_tracking[2],
+                                   .tracking_capacity = sizeof(session_tracking[2]) /
+                                                        sizeof(session_tracking[2][0])};
     litryn_live_native_policy native = session_native;
     native.reference_search = true;
     litryn_live_policy policy = session_policy();
@@ -5480,6 +5556,10 @@ static bool open_stopping(session t[2], const char *text, size_t n, size_t exact
     for (size_t i = 0; i < 2; ++i)
     {
         t[i] = (session){0};
+        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
+        t[i].memory.tracking = session_tracking[i];
+        t[i].memory.tracking_capacity =
+            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = true;
         t[i].native.update_sections = true;

@@ -639,10 +639,7 @@ following sibling at an ancestor level depends on lookahead reaching back over t
 island restarts at that ancestor level and those checkpoints are recomputed; a dependency owner
 without its own dependency also includes its preceding child, whose continuation decision read
 the owner's first line. Unrelated chains of commands are not invalidated. The root BOM preamble is
-kept when a reparse starts at byte zero. In a batch, an island that would converge where the next
-change's island has already begun (adjacent edited paragraphs share that preceding sibling) parses
-on through it instead of starting again, so a format over many adjacent paragraphs is one island
-parsed once; it starts again only when holding the later change moves its start.
+kept when a reparse starts at byte zero.
 
 Presentation wrappers have no isolated child restart certificate. A star is prose punctuation
 with no ownership effect, but an edit to a formatting command's name or braces reparses the whole
@@ -712,7 +709,7 @@ cached here.
 ### Complexity and limits
 
 Lexical scanning is proportional to the restart-to-convergence range; grammar work to the
-selected islands through convergence, each byte once; new records to replaced work plus the ancestor chain;
+selected island through convergence; new records to replaced work plus the ancestor chain;
 authored work to the changed records, owner subtree, boundary pages and local definition updates.
 Unchanged suffix records are never rewritten because their positions moved, and work does not
 scale with unrelated root children. A source seek descends the piece tree and scans one leaf, and

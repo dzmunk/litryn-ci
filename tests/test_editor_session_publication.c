@@ -251,7 +251,10 @@ static bool sections_paint_allocation_failures(void)
                  k < 71 ? "\n\n" : "}\n");
         strcat(doc, paragraph);
     }
-    test_allocator_state memory = {0};
+    static test_allocation tracking[1 << 16];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking,
+                                   .tracking_capacity = sizeof(tracking) / sizeof(tracking[0])};
     litryn_live_native_policy worker = session_native;
     worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
     worker.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
@@ -333,7 +336,10 @@ static bool inspection_parts_typing(void)
     }
     litryn_native_capture_limits parts = litryn_native_capture_default_limits();
     parts.inspection.part_regions = 40;
-    test_allocator_state memory = {0};
+    /* The retention and each story's snapshot chunk units are owners beside the session's. */
+    static test_allocation tracking[4096];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 4096};
     /* As the worker runs it, its reused pages verified. */
     litryn_live_native_policy worker = session_native;
     worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
@@ -628,7 +634,8 @@ static bool publication_extraction(void)
         char source[2048];
         CHECK(snprintf(source, sizeof(source), "%.*s%s%s", (int)prefix, publication_document,
                        cases[i].body, publication_document + prefix + 4) > 0);
-        test_allocator_state memory = {0};
+        test_allocation tracking[2048] = {0};
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 2048};
         litryn_live_native_policy native = session_native;
         litryn_live_policy policy = session_policy();
         policy.native = &native;
@@ -930,7 +937,8 @@ static bool publication_blocked_proof(void)
         int n = snprintf(source, sizeof(source), "%.*s%s%s", (int)(at - publication_document),
                          publication_document, replacements[variant], at + strlen(replacements[0]));
         CHECK(n > 0 && (size_t)n < sizeof(source));
-        test_allocator_state memory = {0};
+        test_allocation tracking[2048] = {0};
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 2048};
         litryn_live_native_policy native = session_native;
         litryn_live_policy policy = session_policy();
         policy.native = &native;
@@ -1011,7 +1019,8 @@ static bool publication_journal(void)
     memcpy(changed, source, at);
     changed[at] = 'X';
     memcpy(changed + at + 1, source + at, sizeof(publication_document) - at);
-    test_allocator_state memory = {0};
+    test_allocation tracking[2048] = {0};
+    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 2048};
     litryn_live_native_policy native = session_native;
     native.reuse_plans = true;
     litryn_live_policy policy = session_policy();
@@ -1237,7 +1246,8 @@ static bool named_selection_journal(bool paragraph)
     size_t sites = 0;
     for (size_t failure = 0; failure <= sites; ++failure)
     {
-        test_allocator_state memory = {0};
+        test_allocation tracking[2048] = {0};
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 2048};
         litryn_live_native_policy native = session_native;
         litryn_live_policy policy = session_policy();
         policy.native = &native;

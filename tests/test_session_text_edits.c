@@ -412,13 +412,20 @@ static bool run_case(size_t index, const edit_case *c, bool corrupt)
     if (corrupt)
         expected[prefix + bom] ^= 1;
 
-    test_allocator_state memory = {0};
+    /* A source over 4 KiB holds more blocks than the counting allocator tracks at a bearable
+     * cost: its session takes the system allocator (the smaller cases and the allocation sweeps
+     * check what is freed). */
+    static test_allocation tracking[1 << 14];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking,
+                                   .tracking_capacity = sizeof(tracking) / sizeof(*tracking)};
+    const bool counted = source->length <= 4096;
     litryn_live_policy policy = session_policy();
     litryn_editor_session *s = NULL;
     litryn_live_report report;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1974, &policy,
-                                                  (const char *)document, length, NULL, 0, NULL,
-                                                  &s) == LITRYN_OK);
+    CHECK(litryn_editor_session_create_with_files(
+              counted ? test_allocator_make(&memory) : litryn_allocator_system(), 1974, &policy,
+              (const char *)document, length, NULL, 0, NULL, &s) == LITRYN_OK);
     if (litryn_editor_session_prepare(s, &report) != LITRYN_OK ||
         report.phase != LITRYN_LIVE_READY || report.status != LITRYN_OK)
         fprintf(stderr, "case %zu: source %u does not compose (%d/%d)\n", index, c->source,

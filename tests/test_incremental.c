@@ -2,8 +2,6 @@
 #include "test.h"
 #include "test_syntax_check.h"
 #include "token_store.h"
-#include <stdint.h>
-#include <stdio.h>
 #include <string.h>
 
 static litryn_u32 next_random(litryn_u32 *s)
@@ -73,29 +71,14 @@ static void destroy(pipeline *p)
     litryn_source_destroy(p->source);
 }
 
-static bool update_changes(pipeline *p, const litryn_source_edit *edits, size_t count,
-                           litryn_text_change *changes);
-
 static bool update(pipeline *p, const litryn_source_edit *edits, size_t count)
 {
-    void *changes = NULL;
-    const litryn_allocator allocator = litryn_allocator_system();
-    CHECK(count != 0 && count <= SIZE_MAX / sizeof(litryn_text_change));
-    CHECK(litryn_allocate(allocator, count * sizeof(litryn_text_change),
-                          _Alignof(litryn_text_change), &changes) == LITRYN_OK);
-    const bool done = update_changes(p, edits, count, changes);
-    litryn_deallocate(allocator, changes, count * sizeof(litryn_text_change),
-                      _Alignof(litryn_text_change));
-    return done;
-}
-
-static bool update_changes(pipeline *p, const litryn_source_edit *edits, size_t count,
-                           litryn_text_change *changes)
-{
+    litryn_text_change changes[3];
     void *bytes = NULL;
     const litryn_allocator allocator = litryn_allocator_system();
     litryn_text_transition t = {
         litryn_source_revision(p->source), 0, litryn_source_length(p->source), 0, changes, count};
+    CHECK(count <= 3);
     for (size_t i = 0; i < count; ++i)
     {
         changes[i] =
@@ -902,53 +885,6 @@ static bool reuse_and_association(void)
     return true;
 }
 
-/* Formatting each of many adjacent paragraphs of a story wraps every one: each paragraph's island
- * reaches into the next one's, so they make one island, parsed once and not again from its start
- * for each paragraph it takes in. With a heading between each pair the islands stay apart. */
-static bool adjacent_paragraph_formats(void)
-{
-    const size_t count = test_size_reduced() ? 800 : 3200;
-    const litryn_allocator allocator = litryn_allocator_system();
-    const size_t capacity = 16 + count * 96;
-    void *memory = NULL;
-    void *edit_memory = NULL;
-    CHECK(litryn_allocate(allocator, capacity, 1, &memory) == LITRYN_OK);
-    CHECK(litryn_allocate(allocator, 2 * count * sizeof(litryn_source_edit),
-                          _Alignof(litryn_source_edit), &edit_memory) == LITRYN_OK);
-    char *bytes = memory;
-    litryn_source_edit *edits = edit_memory;
-    for (int headed = 0; headed < 2; ++headed)
-    {
-        size_t length = (size_t)snprintf(bytes, capacity, "\\story(s){\n");
-        for (size_t i = 0; i < count; ++i)
-        {
-            if (headed && i % 2 == 0)
-            {
-                length += (size_t)snprintf(bytes + length, capacity - length,
-                                           "\\heading{Part %zu}\n\n", i / 2);
-            }
-            const size_t start = length;
-            length += (size_t)snprintf(bytes + length, capacity - length,
-                                       "Paragraph %zu holds a few plain words.", i);
-            edits[2 * i] = (litryn_source_edit){start, 0, "\\strong{", 8};
-            edits[2 * i + 1] = (litryn_source_edit){length, 0, "}", 1};
-            length += (size_t)snprintf(bytes + length, capacity - length, "\n\n");
-        }
-        length += (size_t)snprintf(bytes + length, capacity - length, "}\n");
-        CHECK(length < capacity);
-        pipeline p;
-        CHECK(initialize(&p, bytes, length, false));
-        CHECK(update(&p, edits, 2 * count));
-        CHECK(!p.tree->stats.full_fallback && p.tree->stats.reparsed_bytes == 0 &&
-              p.tree->stats.bytes <= litryn_source_length(p.source));
-        destroy(&p);
-    }
-    litryn_deallocate(allocator, edit_memory, 2 * count * sizeof(litryn_source_edit),
-                      _Alignof(litryn_source_edit));
-    litryn_deallocate(allocator, memory, capacity, 1);
-    return true;
-}
-
 static bool block_reuse(void)
 {
     const char pattern[] = "First paragraph alpha with ordinary words.\n"
@@ -1350,7 +1286,6 @@ bool test_incremental(void)
     CHECK(inline_randomized());
     CHECK(reuse_and_association());
     CHECK(block_reuse());
-    CHECK(adjacent_paragraph_formats());
     CHECK(inline_reuse());
     CHECK(incremental_failures());
     CHECK(compaction_compatibility());

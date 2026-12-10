@@ -232,11 +232,11 @@ static bool blankline_failures(void)
     wrong.replacement_length = 0;
     /* Nothing to type at a marker: the structure planner refuses the empty selection. */
     CHECK(expect_unsupported(&wrong, LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION));
-    test_allocator_state baseline = {0};
+    failing_allocator baseline = {0};
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
     litryn_authored_edit_capability capability;
-    CHECK(test_text_plan_create(test_allocator_make(&baseline), &request, &plan, &disposition,
+    CHECK(test_text_plan_create(failing_allocator_make(&baseline), &request, &plan, &disposition,
                                 &capability, NULL) == LITRYN_OK &&
           disposition == LITRYN_AUTHORED_EDIT_PREPARED);
     const size_t attempts = baseline.attempts;
@@ -244,18 +244,18 @@ static bool blankline_failures(void)
     CHECK(allocator_balanced(&baseline));
     for (size_t i = 1; i <= attempts; ++i)
     {
-        test_allocator_state state = {.fail_on_attempt = i};
+        failing_allocator state = {.fail_on_attempt = i};
         plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
         disposition = LITRYN_AUTHORED_EDIT_NOOP;
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
-        CHECK(test_text_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
+        CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
                                     &capability, NULL) == LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
               disposition == LITRYN_AUTHORED_EDIT_NOOP &&
               capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY && allocator_balanced(&state) &&
               litryn_source_revision(f.source) == 2);
         state.fail_on_attempt = 0;
-        CHECK(test_text_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
+        CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
                                     &capability, NULL) == LITRYN_OK);
         litryn_authored_text_edit_plan_destroy(plan);
         CHECK(allocator_balanced(&state));
