@@ -17,3 +17,20 @@
     background: var(--c-accent-weak);
     color: var(--c-accent-text);
 }
+/* Spread across its row, the buttons apart as in a toolbar; the chosen one is accented. */
+.kit-segmented--spread {
+    width: 100%;
+    justify-content: space-between;
+    border: 0;
+    background: none;
+}
+.kit-segmented--spread > button + button {
+    border-left: 0;
+}
+.kit-segmented--spread > button {
+    border: var(--line-width) solid transparent;
+    border-radius: var(--r-2);
+}
+.kit-segmented--spread > [aria-checked='true'] {
+    border-color: var(--c-accent-line);
+}

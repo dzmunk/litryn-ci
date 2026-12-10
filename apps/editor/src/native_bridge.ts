@@ -94,6 +94,9 @@ declare global {
                 commit: () => unknown;
             }>;
         };
+        /** A page's text lines for its Pages thumbnail, [start, end, baseline, height] in page
+         * inches, from the paint the page holds; null while that publication is not painted. */
+        litrynPageLines?: (publication: string, page: number) => number[][] | null;
         litrynPreview?: NativePreview;
         litrynPreviewReady?: Promise<void>;
         litrynPreviewLifecycle?: { retire: () => void };

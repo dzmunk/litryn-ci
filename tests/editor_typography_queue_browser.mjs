@@ -5,7 +5,7 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import {
     check,
-    commitChoice,
+    chooseValue,
     compositionAt,
     compositionReady,
     openComposition,
@@ -82,8 +82,7 @@ try {
         await compositionAt(b, `${before.document}:${before.revision}`);
         const alignment = fieldControl('typography.alignment');
         await compositionReady(b, alignment);
-        await b.evaluate(`document.querySelector(${JSON.stringify(alignment)}).value="1"`);
-        await commitChoice(b, alignment);
+        await chooseValue(b, alignment, '1');
         await b.wait(
             () =>
                 app.snapshot().revision !== before.revision && app.snapshot().preview === 'current',

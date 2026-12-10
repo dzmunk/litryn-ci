@@ -10,7 +10,7 @@ import {
     clickExample,
     queriesQuiet,
     sourceTextPoint,
-    commitChoice,
+    chooseValue,
 } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
@@ -44,6 +44,13 @@ try {
         const text = (selector) =>
             b.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent??''`);
         const current = () => b.wait(() => app.snapshot().preview === 'current');
+        // Why here? ends Properties' Justification, which is opened first when closed.
+        const whyHere = async () => {
+            await b.evaluate(
+                `(()=>{const w=document.querySelector(${jsHook('structure.why')}),body=w.parentElement.parentElement,head=body.previousElementSibling;if(head&&body.id&&head.getAttribute('aria-controls')===body.id&&head.getAttribute('aria-expanded')==='false')head.click()})()`,
+            );
+            await click(hook('structure.why'));
+        };
         const outline = (label) =>
             b.evaluate(
                 `(()=>{const e=[...document.querySelectorAll(${jsHook('outline.entry')})].find((x)=>x.textContent.includes(${JSON.stringify(label)}));if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`,
@@ -93,7 +100,7 @@ try {
         await current();
 
         // Why here? answers from composition; with nothing moving it says so.
-        await click(hook('structure.why'));
+        await whyHere();
         await b.wait(async () => (await text(hook('structure.why-result'))).length > 0);
 
         // Rename id: declaration and references in one transaction, one Undo step.
@@ -167,7 +174,7 @@ try {
             ),
         );
         await b.wait(async () => {
-            await click(hook('structure.why'));
+            await whyHere();
             return (await text(hook('structure.subject'))).includes('Link to');
         });
         await click(hook('structure.goto'));
@@ -362,15 +369,14 @@ try {
                     `(()=>{const r=[...document.querySelectorAll(${jsHook('reference.target')})];return r.length===1&&r[0].textContent.includes('Harbour notes')&&r[0].getAttribute('aria-selected')==='true'})()`,
                 ),
             );
-            const shows = hook('reference.shows') + ' select';
+            const shows = hook('reference.shows') + ' .kit-dropdown__trigger';
             check(
                 (await b.evaluate(
-                    `[...document.querySelector(${JSON.stringify(shows)}).options].map((o)=>o.value).join(' ')`,
+                    `document.querySelector(${JSON.stringify(shows)}).choices.map((o)=>o.value).join(' ')`,
                 )) === 'label number title label-title page',
                 'A titled heading may show its label, number, title, both, or page',
             );
-            await b.evaluate(`document.querySelector(${JSON.stringify(shows)}).value='title'`);
-            await commitChoice(b, shows);
+            await chooseValue(b, shows, 'title');
             await click(hook('reference.insert'));
             await b.wait(() =>
                 app.snapshot().projection.includes('\\ref(harbour-notes, show: title)'),
