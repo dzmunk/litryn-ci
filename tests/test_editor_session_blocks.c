@@ -258,6 +258,66 @@ static bool blankline_in_block_typing(void)
     return true;
 }
 
+/* A letter deleted from a paragraph followed by a \blankline{} paragraph, and Enter then Backspace
+ * at its end, with plans reused and every reused stage verified: each prepare equals its cold
+ * build, the empty paragraph's bytes having moved though no chunk maps them. */
+static bool deletion_before_blankline(void)
+{
+    static const char source[] =
+        "\\style(b,leading:15pt,font-size:11pt)\n"
+        "\\artwork(mark){\\rectangle(x:0in,y:0in,width:0.25in,height:0.25in)}\n"
+        "\\paginate(s,width:3in,height:3in,margin:0.25in){Ztai\n\n\\blankline{}}\n";
+    test_allocator_state memory = {0};
+    litryn_live_native_policy worker = worker_policy(true);
+    litryn_live_policy policy = session_policy();
+    policy.native = &worker;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1981, &policy,
+                                                  source, strlen(source), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    litryn_live_edit_target caret;
+    CHECK(stop_target(session, 3, false, &caret));
+    bool committed = false;
+    CHECK(key_delete(session, caret, false, 1, &committed) && committed);
+    CHECK(bytes_are(session,
+                    "\\style(b,leading:15pt,font-size:11pt)\n"
+                    "\\artwork(mark){\\rectangle(x:0in,y:0in,width:0.25in,height:0.25in)}\n"
+                    "\\paginate(s,width:3in,height:3in,margin:0.25in){Zti\n\n\\blankline{}}\n"));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    /* Enter at the end of the text, then Backspace joining the empty paragraph it made. */
+    CHECK(stop_target(session, 3, true, &caret));
+    litryn_editor_command enter = {.sequence = 2,
+                                   .revision = litryn_editor_session_state(session).revision,
+                                   .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                   .target = caret,
+                                   .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &enter, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    CHECK(settled_caret(session, &caret));
+    CHECK(key_delete(session, caret, false, 3, &committed) && committed);
+    CHECK(bytes_are(session,
+                    "\\style(b,leading:15pt,font-size:11pt)\n"
+                    "\\artwork(mark){\\rectangle(x:0in,y:0in,width:0.25in,height:0.25in)}\n"
+                    "\\paginate(s,width:3in,height:3in,margin:0.25in){Zti\n\n\\blankline{}}\n"));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    puts("PASS a letter deleted, and Enter then Backspace, before a \\blankline{} paragraph, plans "
+         "reused and verified, each equal to cold");
+    return true;
+}
+
 /* A \quote's paragraphs are typed into like any block's. */
 static bool quote_typing(void)
 {
@@ -292,7 +352,7 @@ static bool quote_typing(void)
 }
 
 /* A `\space(kind)` is one character to the caret: no stop falls inside its three bytes and text
- * typed after it lands after the construct. Backspace after any explicit space is refused. */
+ * typed after it lands after the construct, and Backspace after it deletes it whole. */
 static bool space_kind_editing(void)
 {
     static const char source[] = "\\paginate(s){a\\space(thin)b}\n";
@@ -334,14 +394,22 @@ static bool space_kind_editing(void)
                                    .length = step ? 0 : 1};
         litryn_editor_receipt receipt;
         CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
-        /* Backspace after an explicit space is refused, as for \\space{}, and changes nothing. */
-        CHECK(step ? receipt.status != LITRYN_OK && !receipt.update.committed
-                   : receipt.status == LITRYN_OK && receipt.update.committed);
-        CHECK(bytes_are(session, step ? source : "\\paginate(s){a\\space(thin)Xb}\n"));
+        CHECK(receipt.status == LITRYN_OK && receipt.update.committed);
+        if (!bytes_are(session, step ? "\\paginate(s){ab}\n" : "\\paginate(s){a\\space(thin)Xb}\n"))
+        {
+            size_t length = 0;
+            const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+            fprintf(stderr, "space kind: step %u wrote %.*s\n", step, (int)length,
+                    (const char *)bytes);
+            CHECK(false);
+        }
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
         litryn_editor_session_destroy(session);
         CHECK(!memory.live_count);
     }
-    puts("PASS \\space(kind) is one character to the caret; typing after it keeps it");
+    puts("PASS \\space(kind) is one character to the caret; typing after it keeps it, Backspace "
+         "after it deletes it whole; equal to cold");
     return true;
 }
 
@@ -468,9 +536,9 @@ static bool note_stop_after(litryn_editor_session *session, size_t at, size_t *o
     return false;
 }
 
-/* Edits at the edges of a collected note's paragraphs: Backspace at its body's start, Delete at
- * its end and Backspace at its second paragraph's start refuse, leaving the bytes; Enter inside it
- * splits its paragraph between the note's braces, and is undone. */
+/* Edits at the edges of a collected note's paragraphs: Backspace at its body's start and Delete at
+ * its end do nothing, leaving the bytes; Enter inside it splits its paragraph between the note's
+ * braces, and Backspace at its second paragraph's start joins the two, each undone. */
 static bool endnote_edge_editing(void)
 {
     static const char prefix[] = "\\paginate(s){A\\endnote{";
@@ -492,10 +560,13 @@ static bool endnote_edge_editing(void)
         size_t at;
         bool after;
         litryn_live_edit_action action;
-    } cases[] = {{6, false, LITRYN_LIVE_EDIT_DELETE_BACKWARD},
-                 {10, true, LITRYN_LIVE_EDIT_DELETE_FORWARD},
-                 {7, false, LITRYN_LIVE_EDIT_PARAGRAPH_BREAK},
-                 {8, false, LITRYN_LIVE_EDIT_DELETE_BACKWARD}};
+        const char *expected; /* NULL: nothing done. */
+    } cases[] = {{6, false, LITRYN_LIVE_EDIT_DELETE_BACKWARD, NULL},
+                 {10, true, LITRYN_LIVE_EDIT_DELETE_FORWARD, NULL},
+                 {7, false, LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
+                  "\\paginate(s){A\\endnote{A\n\nb\n\nCd} b.\n\n\\endnotes\n}\n"},
+                 {8, false, LITRYN_LIVE_EDIT_DELETE_BACKWARD,
+                  "\\paginate(s){A\\endnote{AbCd} b.\n\n\\endnotes\n}\n"}};
 
     size_t sequence = 1;
     for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k)
@@ -514,11 +585,12 @@ static bool endnote_edge_editing(void)
             fprintf(stderr, "edge edit %zu wrote outside its note: [%.*s]\n", k, (int)length,
                     (const char *)bytes);
         CHECK(inside);
-        /* Only Enter commits, splitting the body's first paragraph inside the note; the others
-         * would cross the body's edge or join its paragraphs, which is refused. */
-        CHECK(committed == (cases[k].action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK));
-        CHECK(!committed ||
-              bytes_are(session, "\\paginate(s){A\\endnote{A\n\nb\n\nCd} b.\n\n\\endnotes\n}\n"));
+        /* The keys at the body's edges would cross it and do nothing. */
+        if (committed != (cases[k].expected != NULL))
+            fprintf(stderr, "edge edit %zu %s: [%.*s]\n", k, committed ? "committed" : "refused",
+                    (int)length, (const char *)bytes);
+        CHECK(committed == (cases[k].expected != NULL));
+        CHECK(!committed || bytes_are(session, cases[k].expected));
         if (committed)
         {
             litryn_editor_command undo = {.sequence = sequence++,
@@ -532,7 +604,8 @@ static bool endnote_edge_editing(void)
     }
     litryn_editor_session_destroy(session);
     CHECK(!memory.live_count);
-    puts("PASS Enter splits a collected note's paragraph in place; edits across its edges refuse");
+    puts("PASS Enter splits a collected note's paragraph in place and Backspace joins its "
+         "paragraphs; the keys at its edges do nothing");
     return true;
 }
 
@@ -1633,6 +1706,7 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(lane_reading_order());
     SESSION_CASE(heading_keeps_with_list());
     SESSION_CASE(blankline_in_block_typing());
+    SESSION_CASE(deletion_before_blankline());
     SESSION_CASE(space_kind_editing());
     SESSION_CASE(note_editing(false));
     SESSION_CASE(note_editing(true));

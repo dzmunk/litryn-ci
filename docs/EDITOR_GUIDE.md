@@ -255,6 +255,30 @@ Open **Bell Street**.
 Rules: [Enter](EDITING.md#enter), [joins](EDITING.md#joins),
 [refusals](EDITING.md#planners-and-admission).
 
+#### Selections across headings, blocks and cells
+
+Open **Balanced columns**.
+
+1. Drag from the middle of the heading `The fish market` into the first line of the paragraph
+   after it and press Delete: one heading holds the heading's start and the rest of the paragraph,
+   and Source shows the heading's closing brace moved after the joined text. Press Ctrl+Z: the
+   bytes come back in one step. Backspace, typing a letter, Cut and Paste over the same selection
+   join the same way.
+2. Make the same selection and press Enter: the selected text goes, the heading keeps its start
+   and the paragraph keeps its rest.
+3. Open **Tables** and drag in Table 1 from `06:12` into `High water` and press Delete: the text
+   of the cells the selection reaches goes and the table stays. Undo, select again and type: the
+   text goes into the first cell.
+4. Open **Counters**, click in the caption `Depths at the weir.` after `Depths ` and press Enter:
+   the figure ends there and `at the weir.` follows it as a paragraph. Undo and press Shift+Enter
+   instead: the caption keeps one paragraph, `\newline{}` breaking its line.
+5. Open **Text in a frame**, click in the headline and Shift+click in the article: the selection
+   stays in the headline, reaching its end toward the article, as a selection never spans two
+   stories, and nothing is refused.
+
+Rules: [the general edit](EDITING.md#the-general-edit),
+[clearing cells](EDITING.md#clearing-cells), [ranges across targets](EDITING.md#ranges-across-targets).
+
 #### Lists, links, references and figures
 
 Open **Technical article**.

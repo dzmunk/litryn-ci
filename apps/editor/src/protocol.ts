@@ -935,15 +935,7 @@ export type BoxField =
 export type GroupFit = 'contain' | 'cover' | 'stretch';
 /** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
 // The names a refused visual edit gives (the host's EDIT_REFUSALS, past its null).
-const EDIT_REFUSALS: ReadonlySet<string> = new Set([
-    'cell-boundary',
-    'structure',
-    'spacing',
-    'empty',
-    'selection',
-    'profile',
-    'source',
-]);
+const EDIT_REFUSALS: ReadonlySet<string> = new Set(['cell-boundary', 'profile', 'source']);
 
 const BLEND_MODES = [
     'multiply',
@@ -1034,9 +1026,8 @@ export type Snapshot = {
     flow: FlowState;
     fit?: { outcome: string; added: number; probes: number };
     treeRefusal?: string | null;
-    // A refused visual edit's named reason (EDIT_REFUSALS): 'cell-boundary', across a table
-    // cell's edge, and the planners' 'structure', 'spacing', 'empty', 'selection', 'profile' and
-    // 'source'.
+    // A refused visual edit's named reason (EDIT_REFUSALS): 'cell-boundary', from a table's cell
+    // to text outside it, and the planners' 'profile' and 'source'.
     editRefusal?: string | null;
     // A refused Open with files: the path of the file the session refused.
     refusedFile?: string | null;

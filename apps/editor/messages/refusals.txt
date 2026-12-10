@@ -47,10 +47,6 @@ refusals.fit-stale The document changed while it was measured. Try again.
 
 # A typed edit on the page.
 refusals.edit This edit cannot be made here.
-refusals.edit-cell-boundary An edit cannot cross a table cell's edge: join or move cells in Source.
-refusals.edit-structure This would split or join across a block, note, field or command written here: make this change in Source.
-refusals.edit-spacing Spacing or a comment written at this edge would change: make this change in Source.
-refusals.edit-empty This would leave formatting, a block or one side of the change with no text: select its whole extent instead.
-refusals.edit-selection No one edit can rewrite everything this selection holds: select within one paragraph or one formatted run.
-refusals.edit-profile This element or style does not take that edit: a caption holds one paragraph, and a style's own formatting changes in the style.
+refusals.edit-cell-boundary A change from a table's cell to text outside the table cannot be made in one step: edit the cells and the text apart, or in Source.
+refusals.edit-profile This element or style does not take that edit: a caption keeps its text, and a style's own formatting changes in the style.
 refusals.edit-source This text is written in a form only Source edits, such as malformed bytes or an escape the edit would cut.
