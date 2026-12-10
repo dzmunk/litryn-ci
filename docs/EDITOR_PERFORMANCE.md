@@ -303,9 +303,7 @@ optimization leaves every bundled example's PDF byte-identical:
 
 `tests/editor_load_browser.mjs` loads the built app, a first visit in a fresh profile and a repeat
 visit in the same tab, and fails when a number exceeds `apps/editor/load-budget.json` (`--write`
-lowers the budgets to the measured numbers with headroom, never raising one). The gate runs it
-on both routes in both browsers: the native route in the acceptance lane, the browser-engine route
-in the browser-engine lane (`tests/journeys.json`). Bytes are the app's
+lowers the budgets to the measured numbers with headroom, never raising one). Bytes are the app's
 own assets fetched before the first publication is shown, the same on both routes and browsers:
 the page 117,497, scripts 816,172 (`app.js` and the chunks it imports), stylesheet 46,967 and the
 two preloaded faces 93,556, 1,074,192 in all. Times in ms from the navigation, one run per lane on
@@ -315,15 +313,7 @@ The native route's stylesheet budget, 52,224 bytes, carries the workspace rebuil
 while the controls they replace are still served: each surface rebuilt on the kit deletes the
 styles of the one it replaces, and when the rebuild ends the budget returns to 49,152 bytes or
 lower (the stylesheet measured 50,808 bytes with the kit's colour well, icon group and section
-switch). The browser-engine route's stylesheet budget, 8,704 bytes of Brotli, carries the same
-controls, is as temporary and returns with it to 8,192 bytes or lower.
-
-The browser-engine route's byte budgets went unrun until the gate's browser-engine lane took the
-load journey, which now keeps them honest: they follow the native route's approved raises (script
-892,928 to 960,512 bytes, +7.57 %; stylesheet 49,152 to 52,224, +6.25 %), to a script budget of
-254,448 bytes, a stylesheet of 8,704 and 370,672 in all. On 10 December 2026, with the project
-reader loading only when a project is opened, that route measured 244,993 bytes of script, 8,614 of
-stylesheet and 359,216 in all; the native route's scripts measured 886,766 bytes.
+switch).
 
 The first load's scripts are two requests, `app.js` and the first view's one chunk, which the
 budget holds on both routes; on 9 December 2026 they were 923,713 bytes on the native route in

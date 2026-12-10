@@ -90,10 +90,6 @@ try {
     const service = await fs.readFile(path.join(out, 'browser-service.js'), 'utf8');
     for (const name of Object.keys(manifest.files))
         assert(service.includes(hashed(name)), `the service worker maps ${name}`);
-    // The manifest names the worker's code, which follows its two names.
-    const code = service.split('\n').slice(2).join('\n');
-    const written = JSON.parse(await fs.readFile(path.join(out, 'manifest.json'), 'utf8'));
-    assert.equal(written.serviceWorkerSha256, sha(code), "the manifest names the worker's code");
     await assert.rejects(fs.access(path.join(out, 'face.woff2.br')), 'a woff2 is not recompressed');
 
     const app = await launchBrowserEditor(out);

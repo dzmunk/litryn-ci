@@ -184,9 +184,6 @@ self.addEventListener('fetch', (event) => {
         return;
     }
     const name = url.pathname.slice(url.pathname.lastIndexOf('/') + 1);
-    // The host's manifest, which a starting page compares with this release's (start.mjs): the
-    // host's own, never this release's copy.
-    if (name === 'manifest.json' && event.request.cache === 'no-store') return;
     if (assets.has(name)) event.respondWith(cached(hashed(name)));
     else if (files.has(name))
         event.respondWith(cached(new URL('/' + name, self.location.origin).href));

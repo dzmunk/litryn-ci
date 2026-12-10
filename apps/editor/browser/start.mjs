@@ -91,17 +91,6 @@ async function takeNewer(registration) {
     navigator.serviceWorker.removeEventListener('controllerchange', restart);
 }
 
-// Whether the host serves another release than the manifest `held` says: its manifest, fetched
-// past the service worker (service.mjs). Offline or unreachable, the held release starts.
-async function hostDiffers(base, held) {
-    try {
-        const response = await fetch(new URL('manifest.json', base), { cache: 'no-store' });
-        return response.ok && (await response.text()) !== held;
-    } catch {
-        return false;
-    }
-}
-
 async function start() {
     // One local engine per page. No document or edit request is sent to the server.
     if (!isSecureContext || !navigator.serviceWorker)
@@ -126,21 +115,10 @@ async function start() {
     const token = path[1];
     const base = new URL('./', location.href);
     // A page of a held release asks the host for a newer one first; the engine starts beside the
-    // question, and the app (the person's first sight of the release) after its answer. A page its
-    // worker serves compares the host's manifest with the worker's, which names every file and
-    // the worker itself, and asks the worker's registration only when they differ: the
-    // registration's own check waits a second or more in the browser. A page the worker does not
-    // control (a reload that bypassed it) holds the host's manifest, so it asks the registration.
+    // question, and the app (the person's first sight of the release) after its answer.
     const held = await navigator.serviceWorker.getRegistration('/');
-    const own = fetch(new URL('manifest.json', base)).then((response) => response.text());
-    const current = !held
-        ? Promise.resolve()
-        : navigator.serviceWorker.controller
-          ? own
-                .then((text) => hostDiffers(base, text))
-                .then((differs) => differs && takeNewer(held))
-          : takeNewer(held);
-    const manifest = JSON.parse(await own);
+    const current = held ? takeNewer(held) : Promise.resolve();
+    const manifest = await (await fetch(new URL('manifest.json', base))).json();
     if (manifest.execution !== 'browser-lua51-v1')
         throw Error('Incompatible browser engine assets');
     // The page and its manifest are one release's: every content-named file the page names is one
