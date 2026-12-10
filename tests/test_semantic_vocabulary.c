@@ -360,11 +360,11 @@ static bool subjects(void)
          IN_STORY("\\heading(a){A}\n\nSee \\ref(a, show: page).\n")},
         {IN_STORY("\\heading(level: 2, id: a){A}\n\nSee \\ref(a, show: page).\n"),
          IN_STORY("\\heading(a, level: 2){A}\n\nSee \\ref(a, show: page).\n")},
-        {IN_STORY("\\heading(a){A}\n\nSee \\ref(show: title, to: a).\n"),
+        {IN_STORY("\\heading(a){A}\n\nSee \\ref(show: title, target: a).\n"),
          IN_STORY("\\heading(a){A}\n\nSee \\ref(a, show: title).\n")},
-        {IN_STORY("\\heading(a){A}\n\nSee \\link(to: a){it}.\n"),
+        {IN_STORY("\\heading(a){A}\n\nSee \\link(target: a){it}.\n"),
          IN_STORY("\\heading(a){A}\n\nSee \\link(a){it}.\n")},
-        {IN_STORY("\\link(to: \"https://example.org\"){out}\n"),
+        {IN_STORY("\\link(target: \"https://example.org\"){out}\n"),
          IN_STORY("\\link(\"https://example.org\"){out}\n")},
         {IN_STORY("\\contents(depth: 1, of: \\heading)\n\n\\heading{One}\n"),
          IN_STORY("\\contents(\\heading, depth: 1)\n\n\\heading{One}\n")},
@@ -376,7 +376,7 @@ static bool subjects(void)
     static const char *const twice[][2] = {
         {IN_STORY("\\heading(a, id: b){A}\n"), "id: b"},
         {IN_STORY("\\heading(id: a, id: b){A}\n"), "id: b"},
-        {IN_STORY("\\heading(a){A}\n\nSee \\ref(a, to: a).\n"), "to: a)"},
+        {IN_STORY("\\heading(a){A}\n\nSee \\ref(a, target: a).\n"), "target: a)"},
     };
     for (size_t i = 0; i < sizeof(twice) / sizeof(*twice); ++i)
     {
@@ -2170,17 +2170,8 @@ static bool hyphenation_rules(void)
     CHECK(same_page(HYPHENATED(", hyphenate-exceptions: (en-us: \"tide-way\")", ""),
                     HYPHENATED(", hyphenate-exceptions: (en-us: [\"tide-way\"])", "")));
     CHECK(refused_with(HYPHENATED(", hyphenate-exceptions: [\"tide\"]", ""), 3260, "[\"tide\"]"));
-    /* Alignment (LANGUAGE §6): `justify` is `start-justify`; `center-justify` centres the
-     * last line alone; `full-justify` justifies it too. */
-    CHECK(same_page(HYPHENATED("", ""), "\\style(basic, align: start-justify, hyphenate: true)\n"
-                                        "\\document(style: basic)\n"
-                                        "\\paginate(main, width: 2.6in, height: 6in, margin: "
-                                        "0.5in){Typography begins with the "
-                                        "rhythm of ordinary prose. The same words can form an "
-                                        "uneven edge or a carefully justified column, and "
-                                        "Copenhagen editors remember Constantinople fondly. "
-                                        "Narrow measures make the differences between "
-                                        "hyphenation policies easy to inspect.}\n"));
+    /* Alignment (LANGUAGE §6): `justify` sets the last line at the start; `center-justify`
+     * centres it, `end-justify` sets it at the end; `full-justify` justifies it too. */
     CHECK(different_page(HYPHENATED("", ""),
                          "\\style(basic, align: center-justify, hyphenate: true)\n"
                          "\\document(style: basic)\n"
@@ -2197,10 +2188,20 @@ static bool hyphenation_rules(void)
                          "uneven edge or a carefully justified column, and Copenhagen editors "
                          "remember Constantinople fondly. Narrow measures make the differences "
                          "between hyphenation policies easy to inspect.}\n"));
+    /* `end-justify` sets the last line at the end: neither at the start nor centred. */
+#define END_JUSTIFIED(align) \
+    "\\style(basic, align: " align ", hyphenate: true)\n\\document(style: basic)\n" \
+    "\\paginate(main, width: 2.6in, height: 6in, margin: 0.5in){Typography begins with " \
+    "the rhythm of ordinary prose. The same words can form an uneven edge or a carefully " \
+    "justified column.}\n"
+    CHECK(different_page(END_JUSTIFIED("justify"), END_JUSTIFIED("end-justify")));
+    CHECK(different_page(END_JUSTIFIED("center-justify"), END_JUSTIFIED("end-justify")));
+#undef END_JUSTIFIED
     /* Refused at the composition value, as any other unknown word there. */
     CHECK(
         refuses("\\style(basic, align: justify-all)\n\\document(style: basic)\n" IN_STORY("A\n")));
-    puts("PASS hyphenation: word rules and exceptions; start-, center- and full-justify");
+    puts("PASS hyphenation: word rules and exceptions; justify, center-justify, end-justify and "
+         "full-justify");
     return true;
 }
 
@@ -3274,6 +3275,80 @@ static bool native_looks_restyled(void)
     return true;
 }
 
+/* An element's styles set its composition per property (LANGUAGE §6 "Resolution"): a level's
+ * `for:` style setting one composition property keeps the general one's others, its own style's
+ * too; two unrelated styles of one specificity setting one are refused (3169). */
+static bool composition_per_property(void)
+{
+#define LEVEL_TWO(styles) styles IN_STORY("\\heading(level: 2){Centred}\n\nText.\n")
+    const char *const split = LEVEL_TWO("\\style(for: \\heading, align: center)\n"
+                                        "\\style(for: \\heading(level: 2), hyphenate: false)\n");
+    CHECK(composes(split));
+    CHECK(same_page(split, LEVEL_TWO("\\style(for: \\heading(level: 2), align: center, "
+                                     "hyphenate: false)\n")));
+    CHECK(
+        different_page(split, LEVEL_TWO("\\style(for: \\heading(level: 2), hyphenate: false)\n")));
+    CHECK(
+        same_page("\\style(s, hyphenate: false)\n\\style(for: \\heading, align: center)\n" IN_STORY(
+                      "\\heading(level: 2, style: s){Centred}\n\nText.\n"),
+                  "\\style(s, hyphenate: false, align: center)\n" IN_STORY(
+                      "\\heading(level: 2, style: s){Centred}\n\nText.\n")));
+    CHECK(refused_with(LEVEL_TWO("\\style(for: \\heading, align: center)\n"
+                                 "\\style(for: \\heading, align: end)\n"),
+                       3169, "\\heading(level: 2)"));
+    /* One built on the other refines it, whichever is declared first. */
+    CHECK(same_page(LEVEL_TWO("\\style(b, base: a, for: \\heading, align: end)\n"
+                              "\\style(a, for: \\heading, align: center, hyphenate: false)\n"),
+                    LEVEL_TWO("\\style(for: \\heading, align: end, hyphenate: false)\n")));
+    CHECK(same_page(LEVEL_TWO("\\style(a, for: \\heading, align: center, hyphenate: false)\n"
+                              "\\style(b, base: a, for: \\heading, align: end)\n"),
+                    LEVEL_TWO("\\style(for: \\heading, align: end, hyphenate: false)\n")));
+#undef LEVEL_TWO
+    return true;
+}
+
+/* The baseline grid reads a shared value as any absolute length does (LANGUAGE §8). */
+static bool shared_baseline_grid(void)
+{
+#define GRID(let, grid) \
+    let "\\style(basic, baseline-grid-align: true)\n\\document(style: basic, baseline-grid: " grid \
+        ")\n" IN_STORY("One.\n\nTwo.\n")
+    CHECK(composes(GRID("\\let(grid: 20pt)\n", "grid")));
+    CHECK(same_page(GRID("\\let(grid: 20pt)\n", "grid"), GRID("", "20pt")));
+    CHECK(different_page(GRID("\\let(grid: 20pt)\n", "grid"), GRID("", "30pt")));
+#undef GRID
+    return true;
+}
+
+/* Problems the catalogue names apart (protocol/problems.txt), each at the bytes it judges: two
+ * `for:` styles at one specificity setting one property of an element (3169, as of an object), a
+ * \\command that cannot be declared (3420) or is named like another (3168), text needing a family
+ * the document lacks (3421), a page where none can stand (3422), a row making another number of
+ * columns (3423) and a matrix not of six values (3424). */
+static bool catalogue_problems(void)
+{
+    CHECK(refused_with("\\style(for: \\heading, font-size: 20pt)\n"
+                       "\\style(for: \\heading, font-size: 30pt)\n" IN_STORY("\\heading{Hi} text"),
+                       3169, "\\heading{Hi}"));
+    CHECK(refused_with("\\command(x, inputs: (body: 1), value: body)\n" IN_STORY("y"), 3420,
+                       "body: 1"));
+    CHECK(refused_with("\\command(cite, value: 1)\n" IN_STORY("y"), 3420, "\\command(cite"));
+    CHECK(refused_with("\\command(x, value: 1)\n\\command(x, value: 2)\n" IN_STORY("y"), 3168,
+                       "\\command(x, value: 2)"));
+    CHECK(refused_with("\\style(basic, font-family: \"Nope Sans\")\n"
+                       "\\document(style: basic)\n" IN_STORY("hello"),
+                       3421, "hello"));
+    CHECK(refused_with(IN_STORY("\\list{\\item{x \\page{}}}"), 3422, "\\page{}"));
+    CHECK(refused_with(IN_STORY("\\table{\\row{a | b}\\row{c}}"), 3423, "\\row{c}"));
+    CHECK(refused_with("\\page(p, width: 3in, height: 3in){\\group(matrix: [1, 0, 0, 1]){"
+                       "\\rectangle(width: 1in, height: 1in, fill: black)}}\n",
+                       3424, "[1, 0, 0, 1]"));
+    CHECK(refused_with("\\page(p, width: 3in, height: 3in){\\group(matrix: 1){"
+                       "\\rectangle(width: 1in, height: 1in, fill: black)}}\n",
+                       3424, "1){"));
+    return true;
+}
+
 int main(void)
 {
     test_allocator_state fonts = {0};
@@ -3307,6 +3382,9 @@ int main(void)
     CHECK(keeps());
     CHECK(relative_lengths());
     CHECK(decoration_fields());
+    CHECK(catalogue_problems());
+    CHECK(composition_per_property());
+    CHECK(shared_baseline_grid());
     CHECK(composes(IN_STORY("Hello \\ref(x).\n\n\\heading(x,level:1,numbering: arabic){Title}\n")));
     CHECK(composes(IN_STORY("A \\link(\"https://a.b\"){link} here.\n")));
     CHECK(composes(IN_STORY("\\list{\\item{One.}\\item{Two.}}\n")));
@@ -3633,7 +3711,7 @@ int main(void)
     CHECK(problem_at(IN_STORY("\\heading(t, level: 1){T}\n\n\\ref(t, from: main)\n"), "main)\n"));
     CHECK(composes(IN_STORY("\\heading(t, level: 1){T}\n\n\\ref(t, show: label)\n")));
     CHECK(refuses(IN_STORY("\\link{No target.}\n")));
-    CHECK(refuses(IN_STORY("\\link(\"a\",to:b){Both.}\n")));
+    CHECK(refuses(IN_STORY("\\link(\"a\",target:b){Both.}\n")));
     CHECK(composes(IN_STORY("Page \\page-number{}.\n")));
     CHECK(refuses(IN_STORY("\\figure{}\n")));
     CHECK(refuses(IN_STORY("\\figure{" FIGURE_IMAGE("", "\"images/absent.png\"") "}\n")));
