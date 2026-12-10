@@ -5,7 +5,7 @@
 /* Native value functions: a call to `\command(name, ..., value: expr)` evaluated exactly, with no
  * Lua and no trust. The call binds against the declaration's signature in the calling source; the
  * value then evaluates in the declaring source, with the bound inputs as its only names. VM-free;
- * see docs/COMMANDS.md#declarations. */
+ * see docs/SCRIPTING.md#declarations. */
 typedef struct litryn_command_value_request
 {
     /* The call. */
@@ -23,6 +23,9 @@ typedef struct litryn_command_value_request
     /* What a number, length or percentage argument may read at the call: the caller's shared values
      * and value functions, `\\gutter(cols)`, `\\gutter(\\gutter(2))`. NULL: literals only. */
     const litryn_quantity_names *names;
+    /* The call stands among visuals (LANGUAGE §9): a command with a Lua body declaring
+     * `returns: visual` binds as one declaring a value does, LUA with `visual` set. */
+    bool visual;
 } litryn_command_value_request;
 
 typedef enum litryn_command_value_outcome
@@ -32,7 +35,7 @@ typedef enum litryn_command_value_outcome
     LITRYN_COMMAND_VALUE_KIND,     /* A command with a Lua body whose result is not a value. */
     LITRYN_COMMAND_VALUE_BINDING,  /* The call does not match the signature; see binding. */
     LITRYN_COMMAND_VALUE_QUANTITY, /* The value did not evaluate; see quantity. */
-    /* A command with a Lua body declaring `returns:` a value (LANGUAGE_12 §9a): the call is bound,
+    /* A command with a Lua body declaring `returns:` a value (LANGUAGE §9): the call is bound,
      * and its value is Lua's to give, never computed here; see bound. */
     LITRYN_COMMAND_VALUE_LUA,
     /* Such a command takes an input no call in an option passes to Lua: Content, a colour, a
@@ -52,6 +55,7 @@ typedef struct litryn_command_value_report
     litryn_command_binding *bound;
     litryn_command_type result;
     bool result_integer;
+    bool visual; /* LUA for a `returns: visual` command, asked for by the request. */
 } litryn_command_value_report;
 
 /* Semantic refusal is the report's outcome with OK; operational failure leaves *out unchanged.

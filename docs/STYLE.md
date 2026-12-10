@@ -90,11 +90,11 @@ error. Run it against a Clang compilation database from the repository root:
 
 ```sh
 tools/run-clang-tidy.sh build-clang
-tools/run-clang-tidy.sh build-clang src/editor_view.c src/editor_caret.c
+tools/run-clang-tidy.sh build-clang src/native_edit.c src/forward_targets.c
 ```
 
-The mandatory scope is every `src/*.c` translation unit. `cli/*.c` is audited
-when the corresponding optional hosts are configured. Tests and benchmarks are
+The mandatory scope is every `src/*.c` translation unit. `app/*.c` and `cli/*.c` are
+audited when the corresponding optional hosts are configured. Tests and benchmarks are
 not part of the initial mandatory gate because their malformed-byte fixtures,
 deliberate negative controls, and failure injection are intentionally unusual;
 compiler warnings and their existing runtime checks remain mandatory.
@@ -143,7 +143,7 @@ and at the end of files are removed, and files are required to end with a newlin
 ## JavaScript and TypeScript
 
 The pinned Prettier in `apps/editor` formats every project `.js`, `.mjs` and `.ts`
-file: the editor app and host, the publishing SDK, `cli/*.js`, `tests`, `tools` and
+file: the editor app and host, the publishing SDK, `app/*.js`, `tests`, `tools` and
 `benchmarks`. The root `.prettierrc.json` matches the C limits where they apply:
 100 columns and four-space indentation, with single quotes. Prettier is used instead
 of clang-format's JavaScript mode, which breaks lines inside `${…}` substitutions

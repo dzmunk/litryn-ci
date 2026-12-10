@@ -31,7 +31,7 @@ litryn_result litryn_discretionary_validate_transform(const litryn_discretionary
                                                       const litryn_line_discretionary_transform *,
                                                       litryn_line_discretionary_outcome *);
 
-/* A tab stop's leader (LANGUAGE_12 §4): generated display text, resolved and shaped left to right
+/* A tab stop's leader (LANGUAGE §4): generated display text, resolved and shaped left to right
  * as a discretionary's replacement is, but only in the tab's own face. */
 typedef struct litryn_discretionary_leader
 {
@@ -39,6 +39,7 @@ typedef struct litryn_discretionary_leader
     size_t length;
     litryn_typesetting_key key;
     const char *family, *language;
+    const unsigned char *features; /* key.features' bytes, NULL with none. */
     litryn_typesetting_face face;
     litryn_typesetting_script script;
     litryn_typesetting_resolve_font_fn resolve_font;

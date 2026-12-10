@@ -1,6 +1,10 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
-import { browserDiagnostics, redactBrowserText } from './editor_browser_diagnostics.mjs';
+import {
+    browserDiagnostics,
+    chromeLogEntry,
+    redactBrowserText,
+} from './editor_browser_diagnostics.mjs';
 
 const secret = '12345678-1234-1234-1234-123456789abc';
 for (const url of [
@@ -87,6 +91,118 @@ try {
     await new Promise((resolve) => server.close(resolve));
 }
 console.log('PASS stalled read-only probes abort independently and preserve the original error');
+
+// Chrome's errors take Firefox's log entry form, so one journey rule (no entries) fails both.
+const frames = { callFrames: [{ functionName: '', url: 'http://127.0.0.1:1/', lineNumber: 1 }] };
+const logged = (text, extra = {}, target = 'page') => ({
+    type: 'event',
+    method: 'log.entryAdded',
+    params: { ...extra, text, level: 'error', source: { target } },
+});
+assert.deepEqual(
+    chromeLogEntry({
+        method: 'Runtime.consoleAPICalled',
+        params: {
+            type: 'error',
+            args: [
+                { type: 'string', value: 'Render failed' },
+                { type: 'number', value: 3, description: '3' },
+                { type: 'object', subtype: 'error', description: 'Error: inner' },
+                { type: 'undefined' },
+                { type: 'number', unserializableValue: 'NaN', description: 'NaN' },
+            ],
+            stackTrace: frames,
+        },
+    }),
+    logged('Render failed 3 Error: inner undefined NaN', {
+        type: 'console',
+        method: 'error',
+        stackTrace: frames,
+    }),
+);
+assert.deepEqual(
+    chromeLogEntry(
+        {
+            method: 'Runtime.consoleAPICalled',
+            sessionId: 'worker-session',
+            params: { type: 'assert', args: [{ type: 'string', value: 'held' }] },
+        },
+        'worker',
+    ),
+    logged('held', { type: 'console', method: 'assert', stackTrace: undefined }, 'worker'),
+);
+for (const type of ['log', 'info', 'warning', 'debug', 'trace'])
+    assert.equal(
+        chromeLogEntry({
+            method: 'Runtime.consoleAPICalled',
+            params: { type, args: [{ type: 'string', value: 'not an error' }] },
+        }),
+        undefined,
+        type,
+    );
+assert.deepEqual(
+    chromeLogEntry({
+        method: 'Runtime.exceptionThrown',
+        params: {
+            exceptionDetails: {
+                text: 'Uncaught (in promise)',
+                exception: {
+                    type: 'object',
+                    subtype: 'error',
+                    description: 'Error: lost reply\n    at answer (http://127.0.0.1:1/app.js:4:9)',
+                },
+                stackTrace: frames,
+            },
+        },
+    }),
+    logged('Error: lost reply', { type: 'javascript', stackTrace: frames }),
+);
+assert.equal(
+    chromeLogEntry({
+        method: 'Runtime.exceptionThrown',
+        params: {
+            exceptionDetails: { text: 'Uncaught', exception: { type: 'string', value: 'x' } },
+        },
+    }).params.text,
+    'x',
+    'a thrown non-error value as itself',
+);
+assert.equal(
+    chromeLogEntry({
+        method: 'Runtime.exceptionThrown',
+        params: { exceptionDetails: { text: 'Script error.' } },
+    }).params.text,
+    'Script error.',
+    'an exception without a value by its text',
+);
+assert.deepEqual(
+    chromeLogEntry({
+        method: 'Log.entryAdded',
+        params: {
+            entry: {
+                source: 'network',
+                level: 'error',
+                text: 'Failed to load resource: the server responded with a status of 404 (Not Found)',
+                url: 'http://127.0.0.1:1/missing',
+            },
+        },
+    }),
+    logged('Failed to load resource: the server responded with a status of 404 (Not Found)', {
+        type: 'network',
+        url: 'http://127.0.0.1:1/missing',
+        stackTrace: undefined,
+    }),
+);
+for (const entry of [
+    { source: 'intervention', level: 'warning', text: 'only a warning' },
+    { source: 'worker', level: 'error', text: "the page's copy of a worker's error" },
+])
+    assert.equal(chromeLogEntry({ method: 'Log.entryAdded', params: { entry } }), undefined);
+for (const method of ['Runtime.executionContextCreated', 'Page.loadEventFired', 'log.entryAdded'])
+    assert.equal(chromeLogEntry({ method, params: { level: 'error' } }), undefined, method);
+console.log(
+    'PASS Chrome errors as Firefox log entries: console error and failed assert, uncaught exception, browser-logged error; warnings, worker copies and other events left out',
+);
 
 const { navigateChrome } = await import('./editor_browser_driver.mjs');
 await assert.rejects(

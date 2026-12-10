@@ -8,14 +8,14 @@ import { sections } from '../apps/editor/host/sections.mjs';
 
 const worker = path.resolve(process.argv[2]);
 const fonts = ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-    path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+    path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
 );
 const examples = ['examples/continuation.litryn', 'examples/editor-typography.litryn'];
 
 async function render(file, reuse) {
     const previous = process.env.LITRYN_NATIVE_PLAN_REUSE;
     process.env.LITRYN_NATIVE_PLAN_REUSE = reuse;
-    const w = new EditorWorker(worker, ['--evaluate', 'Tinos', ...fonts]);
+    const w = new EditorWorker(worker, ['Tinos', ...fonts]);
     if (previous === undefined) delete process.env.LITRYN_NATIVE_PLAN_REUSE;
     else process.env.LITRYN_NATIVE_PLAN_REUSE = previous;
     try {
@@ -90,7 +90,7 @@ async function pages(file, plans) {
     const saved = [process.env.LITRYN_NATIVE_PLAN_REUSE, process.env.LITRYN_PUBLICATION_REUSE];
     process.env.LITRYN_NATIVE_PLAN_REUSE = plans;
     process.env.LITRYN_PUBLICATION_REUSE = 'verify';
-    const w = new EditorWorker(worker, ['--evaluate', 'Tinos', ...fonts]);
+    const w = new EditorWorker(worker, ['Tinos', ...fonts]);
     for (const [name, value] of [
         ['LITRYN_NATIVE_PLAN_REUSE', saved[0]],
         ['LITRYN_PUBLICATION_REUSE', saved[1]],
@@ -150,7 +150,7 @@ async function moved(file, plans, inserted = phrase) {
     const saved = [process.env.LITRYN_NATIVE_PLAN_REUSE, process.env.LITRYN_PUBLICATION_REUSE];
     process.env.LITRYN_NATIVE_PLAN_REUSE = plans;
     process.env.LITRYN_PUBLICATION_REUSE = 'verify';
-    const w = new EditorWorker(worker, ['--evaluate', 'Tinos', ...fonts]);
+    const w = new EditorWorker(worker, ['Tinos', ...fonts]);
     for (const [name, value] of [
         ['LITRYN_NATIVE_PLAN_REUSE', saved[0]],
         ['LITRYN_PUBLICATION_REUSE', saved[1]],
@@ -204,8 +204,14 @@ async function moved(file, plans, inserted = phrase) {
     }
 }
 
+// Three lines' worth: a page a widow ended a line early takes one line in, its later pages unmoved.
+const lines3 = phrase.repeat(3);
 for (const file of ['examples/editor-prose-100.litryn', 'examples/continuation.litryn']) {
-    for (const [, total, matched, , lines, cells, arrived, bytes] of await moved(file, 'on')) {
+    for (const [, total, matched, , lines, cells, , pieces, , arrived, bytes] of await moved(
+        file,
+        'on',
+        lines3,
+    )) {
         assert(
             matched < total - 1,
             `${file}: the insertion changes later pages (${matched}/${total})`,
@@ -213,18 +219,93 @@ for (const file of ['examples/editor-prose-100.litryn', 'examples/continuation.l
         assert(lines > 0, `${file}: lines on changed pages come from the last display`);
         // Their editing cells too, when their items are that line's moved.
         assert(cells > 0 && cells <= lines, `${file}: ${cells} of ${lines} lines' cells passed`);
+        // And their pieces of their pages' semantic signatures, unread.
+        assert(pieces > 0, `${file}: ${pieces} lines' semantic pieces taken`);
         // Their packet units are the last publication's, referred to: only the changed pages'
         // heads and the edited paragraph's lines arrive.
         console.log(`${file}: ${arrived} of ${bytes} packet bytes arrived`);
         assert(arrived * 5 < bytes, `${file}: ${arrived} of ${bytes} packet bytes arrived`);
     }
-    for (const counts of await moved(file, 'off')) {
+    for (const counts of await moved(file, 'off', lines3)) {
         assert.equal(counts[4], 0, `${file}: cold`);
         assert.equal(counts[5], 0, `${file}: cold cells`);
+        assert.equal(counts[7], 0, `${file}: cold pieces`);
     }
 }
 console.log(
     'PASS lines moved to other places take their records and cells from the last capture, verified',
+);
+
+// Typing inside one long justified paragraph composes it again under a new plan, so its lines'
+// signatures match nothing; yet every line before the edit, and after it once the breaks meet
+// the last ones, is built with exactly the records taking its last line would give. Those lines
+// match it, and their regions and cells pass on; each render is checked against a cold one.
+async function typed(plans) {
+    const words = [
+        'harbour',
+        'mending',
+        'quiet',
+        'sorting',
+        'gulls',
+        'against',
+        'boats',
+        'already',
+        'rocked',
+        'composition',
+        'measure',
+        'grey',
+        'water',
+        'before',
+        'wooden',
+        'interpretation',
+    ];
+    const body = Array.from({ length: 420 }, (_, i) => words[(i * 7 + (i >> 4)) % words.length]);
+    body[210] = 'zqinside';
+    const source = Buffer.from(
+        '\\style(body, font-family: "Tinos", font-size: 10pt, align: justify, hyphenate: true)\n' +
+            '\\document(style: body)\n' +
+            '\\paginate(text, width: 6in, height: 9in, margin: 1in){\n' +
+            `${body.join(' ')}.\n\nA short paragraph after.\n}\n`,
+    );
+    const saved = [process.env.LITRYN_NATIVE_PLAN_REUSE, process.env.LITRYN_PUBLICATION_REUSE];
+    process.env.LITRYN_NATIVE_PLAN_REUSE = plans;
+    process.env.LITRYN_PUBLICATION_REUSE = 'verify';
+    const w = new EditorWorker(worker, ['Tinos', ...fonts]);
+    for (const [name, value] of [
+        ['LITRYN_NATIVE_PLAN_REUSE', saved[0]],
+        ['LITRYN_PUBLICATION_REUSE', saved[1]],
+    ]) {
+        if (value === undefined) delete process.env[name];
+        else process.env[name] = value;
+    }
+    try {
+        assert.equal((await w.request(1, 1, 0, 0, source)).status, 0);
+        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
+        assert.equal((await w.request(19, 1, 0, 1)).status, 0);
+        const at = source.indexOf('zqinside') + 'zqinside'.length;
+        const counts = [];
+        for (let k = 0; k < 3; ++k) {
+            const change = encodeChanges([{ from: at, to: at, text: 'x' }]);
+            assert.equal((await w.request(2, 1, 2 + k, 1 + k, change, 1)).status, 0);
+            const r = await w.request(19, 1, 0, 2 + k);
+            assert.equal(r.status, 0, 'verified render');
+            assert.equal(r.renderStatus, 0, `typing ${k} verified against a cold render`);
+            counts.push(
+                JSON.parse(sections(Buffer.from(r.sections)).snapshot.toString()).pageReuse,
+            );
+        }
+        return counts;
+    } finally {
+        w.close?.();
+    }
+}
+for (const [, total, , , lines, cells] of await typed('on')) {
+    assert(total > 1, `the paragraph spans pages (${total})`);
+    assert(lines > 20 && cells > 20 && cells <= lines, `${cells} of ${lines} lines' cells passed`);
+}
+for (const counts of await typed('off')) assert.equal(counts[5], 0, 'cold cells');
+console.log(
+    "PASS typing inside a long paragraph passes its unchanged lines' records and cells, verified",
 );
 
 // The same when the insertion adds pages and its removal takes them away: the composition at the
@@ -233,8 +314,8 @@ console.log(
 const pages20 = (phrase.repeat(3) + '\n\n').repeat(20);
 for (const file of ['examples/editor-prose-100.litryn', 'examples/continuation.litryn']) {
     const [
-        [, added, , , lines, , arrived, bytes],
-        [, removed, , , back, , arrivedBack, bytesBack],
+        [, added, , , lines, , , , , arrived, bytes],
+        [, removed, , , back, , , , , arrivedBack, bytesBack],
     ] = await moved(file, 'on', pages20);
     assert(added > removed, `${file}: the insertion adds pages (${removed} to ${added})`);
     assert(lines > 0 && back > 0, `${file}: moved lines come from the last display`);
@@ -267,7 +348,7 @@ console.log('PASS a paragraph inserted or removed resends only the changed snaps
 async function paged(file) {
     const saved = process.env.LITRYN_PUBLICATION_REUSE;
     process.env.LITRYN_PUBLICATION_REUSE = 'verify';
-    const w = new EditorWorker(worker, ['--evaluate', 'Tinos', ...fonts]);
+    const w = new EditorWorker(worker, ['Tinos', ...fonts]);
     if (saved === undefined) delete process.env.LITRYN_PUBLICATION_REUSE;
     else process.env.LITRYN_PUBLICATION_REUSE = saved;
     try {
@@ -326,7 +407,7 @@ console.log('PASS edits that change the page count keep matching the unchanged p
 async function kept(file) {
     const saved = process.env.LITRYN_PUBLICATION_REUSE;
     process.env.LITRYN_PUBLICATION_REUSE = 'verify';
-    const w = new EditorWorker(worker, ['--evaluate', 'Tinos', ...fonts]);
+    const w = new EditorWorker(worker, ['Tinos', ...fonts]);
     if (saved === undefined) delete process.env.LITRYN_PUBLICATION_REUSE;
     else process.env.LITRYN_PUBLICATION_REUSE = saved;
     try {
@@ -376,3 +457,47 @@ for (const file of ['examples/paragraph-typography.litryn', 'examples/editor-pro
     await kept(file);
 }
 console.log('PASS kept chunks, view records, signatures and protrusion agree with cold, verified');
+
+// Every bundled example: a keystroke's pages paint the records their displays keep, by reference;
+// verify paints the same publication cold with every record copied into one view
+// (litryn_text_svg_limits.copy_records) and refuses any byte that differs.
+async function referred(file) {
+    const saved = process.env.LITRYN_PUBLICATION_REUSE;
+    process.env.LITRYN_PUBLICATION_REUSE = 'verify';
+    const w = new EditorWorker(worker, ['Tinos', ...fonts]);
+    if (saved === undefined) delete process.env.LITRYN_PUBLICATION_REUSE;
+    else process.env.LITRYN_PUBLICATION_REUSE = saved;
+    try {
+        const source = await fs.readFile(file);
+        assert.equal((await w.request(1, 1, 0, 0, source)).status, 0);
+        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
+        let r = await w.request(19, 1, 0, 1);
+        if (r.renderStatus !== 0) return false; /* Nothing painted to compare. */
+        const text = source.toString('latin1');
+        const paginate = text.indexOf('\\paginate(');
+        const at = paginate < 0 ? -1 : text.indexOf('. ', paginate) + 2;
+        if (at < 2) return false;
+        let revision = 1;
+        for (const [k, change] of [
+            [{ from: at, to: at, text: 'x' }],
+            [{ from: at, to: at + 1, text: '\n\n' }],
+        ].entries()) {
+            const edited = await w.request(2, 1, 2 + k, revision, encodeChanges(change), 1);
+            assert.equal(edited.status, 0);
+            revision = edited.revision;
+            r = await w.request(19, 1, 0, revision);
+            assert.equal(r.status, 0);
+            assert.equal(r.renderStatus, 0, `${file}: edit ${k} paints as the copied records do`);
+        }
+        return true;
+    } finally {
+        w.close?.();
+    }
+}
+
+let compared = 0;
+for (const name of (await fs.readdir('examples')).filter((f) => f.endsWith('.litryn')).sort()) {
+    compared += await referred(path.join('examples', name));
+}
+assert(compared > 40, `${compared} examples compared`);
+console.log(`PASS ${compared} examples paint their kept records as the copied ones, verified`);

@@ -5,13 +5,14 @@ import assert from 'node:assert/strict';
 import { EditorWorker } from '../apps/editor/host/worker.mjs';
 import { storySource } from './story_fixture.mjs';
 const worker = new EditorWorker(process.argv[2], [
-    '--evaluate',
     'Tinos',
-    ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) => `tests/fonts/tinos/Tinos-${f}.ttf`),
+    ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
+        (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
+    ),
 ]);
 try {
     const source = storySource(
-        '\\style(basic,font-family:"Tinos",language:"en-us",objective:fit-first,align:justify,hyphenate:true)\n\\document(style:basic)\n',
+        '\\style(basic,font-family:"Tinos",language:"en-us",align:justify,hyphenate:true)\n\\document(style:basic)\n',
         'Hyphenation is requested here.',
     );
     assert.equal((await worker.request(1, 1, 0, 0, Buffer.from(source))).status, 0);
@@ -28,7 +29,7 @@ try {
     }
     // Switching Auto off is an ordinary checked edit; the same worker then composes.
     const off = Buffer.alloc(16);
-    off.writeBigUInt64BE(2n);
+    off.writeBigUInt64BE(1n); // the composition field `hyphenate`
     let r = await worker.request(16, 1, 2, 1, off);
     assert(r.committed);
     r = await worker.request(6, 1, 0, 2);

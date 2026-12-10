@@ -11,24 +11,27 @@ static litryn_result guarded_fitting(void *user, const litryn_optical_fitting_re
     *out = (litryn_optical_fitting_allowance){.justify = true};
     for (size_t i = 0; i < line->visual_cluster_count; ++i)
     {
-        size_t ci = v->visual_clusters[line->first_visual_cluster + i].cluster;
+        size_t ci = litryn_line_compose_visual_at(v, line->first_visual_cluster + i);
         if (ci >= q->first_suppressed && ci < q->after_suppressed)
             continue;
-        const litryn_line_compose_cluster *c = &v->clusters[ci];
-        if (!i && c->display_length == 1 && v->display_utf8[c->display_start] == '(')
+        const litryn_line_compose_cluster cluster = litryn_line_compose_cluster_at(v, ci);
+        const litryn_line_compose_cluster *c = &cluster;
+        const unsigned char *text = litryn_line_compose_text(v, c->display_start);
+        if (!i && c->display_length == 1 && text[0] == '(')
             out->left = 1;
-        out->right =
-            (c->display_length == 1 && v->display_utf8[c->display_start] == '.') ||
-                    (c->display_length == 3 && !memcmp(v->display_utf8 + c->display_start, "‐", 3))
-                ? 1
-                : 0;
+        out->right = (c->display_length == 1 && text[0] == '.') ||
+                             (c->display_length == 3 && !memcmp(text, "‐", 3))
+                         ? 1
+                         : 0;
     }
     if (out->left || out->right)
         for (size_t i = 0; i < line->run_count; ++i)
         {
-            const litryn_line_compose_run *r = &v->runs[line->first_run + i];
-            for (size_t j = 0; j < r->glyph_count; ++j)
-                if (v->glyphs[r->first_glyph + j].x_advance < 0)
+            const litryn_line_compose_run_ref r =
+                litryn_line_compose_run_at(v, line->first_run + i);
+            const litryn_typesetting_glyph *glyphs = litryn_line_compose_glyphs(v, r.first_glyph);
+            for (size_t j = 0; j < r.record->glyph_count; ++j)
+                if (glyphs[j].x_advance < 0)
                     return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     return LITRYN_OK;
@@ -56,59 +59,57 @@ static bool fitting_backtracking(void)
                            "aa abcdefgh. zz"};
     const litryn_u32 scalars[] = {'a', ' ', 0x2010, 'd'};
     for (unsigned fixture_index = 0; fixture_index < 4; ++fixture_index)
-        for (unsigned mode = 0; mode < 2; ++mode)
-        {
-            setup s = {0};
-            backend b = {.concat = true,
-                         .backtracking_scalar = scalars[fixture_index],
-                         .backtracking_patch_only = fixture_index >= 2};
-            spacing p = {0};
-            CHECK(prepare(&s, texts[fixture_index], 0, &b, LITRYN_TYPESETTING_AUTO));
-            if (!fixture_index)
-                CHECK(s.tv.clusters[0].glyph_count == 2 && s.tv.glyphs[0].x_advance == 20 &&
-                      s.tv.glyphs[1].x_advance == -5);
-            language l = {0};
-            if (fixture_index >= 2)
-                l = (language){.words = {3}, .lengths = {8}, .boundaries = {6}, .count = 1};
-            litryn_hyphenation_result *h;
-            CHECK(hyphenate(&s, &l, &h));
-            litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 20);
-            q.selection =
-                mode ? LITRYN_PARAGRAPH_SELECTION_FIT_FIRST : LITRYN_PARAGRAPH_SELECTION_SCORE_ONLY;
-            q.fitting = guarded_fitting;
-            litryn_paragraph_interactive_options options = {.spacing_intrinsic = intrinsic,
-                                                            .spacing_intrinsic_user = &p,
-                                                            .discretionary_intrinsic =
-                                                                certify_bounded,
-                                                            .discretionary_intrinsic_user = &b,
-                                                            .fitting_intrinsic = guarded_intrinsic};
+    {
+        setup s = {0};
+        backend b = {.concat = true,
+                     .backtracking_scalar = scalars[fixture_index],
+                     .backtracking_patch_only = fixture_index >= 2};
+        spacing p = {0};
+        CHECK(prepare(&s, texts[fixture_index], 0, &b, LITRYN_TYPESETTING_AUTO));
+        if (!fixture_index)
+            CHECK(litryn_typesetting_cluster_at(&s.tv, 0).glyph_count == 2 &&
+                  litryn_typesetting_glyph_at(&s.tv, 0).x_advance == 20 &&
+                  litryn_typesetting_glyph_at(&s.tv, 1).x_advance == -5);
+        language l = {0};
+        if (fixture_index >= 2)
+            l = (language){.words = {3}, .lengths = {8}, .boundaries = {6}, .count = 1};
+        litryn_hyphenation_result *h;
+        CHECK(hyphenate(&s, &l, &h));
+        litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 20);
+        q.fitting = guarded_fitting;
+        litryn_paragraph_interactive_options options = {.spacing_intrinsic = intrinsic,
+                                                        .spacing_intrinsic_user = &p,
+                                                        .discretionary_intrinsic = certify_bounded,
+                                                        .discretionary_intrinsic_user = &b,
+                                                        .fitting_intrinsic = guarded_intrinsic};
 #ifdef LITRYN_TEST_PROSE_FITTING
-            litryn_composition_spec product = litryn_composition_defaults();
-            product.justify = true;
-            q.fitting = litryn_prose_fitting;
-            q.fitting_user = &product;
-            options.fitting_intrinsic = litryn_prose_fitting_intrinsic;
-            options.fitting_intrinsic_user = &product;
+        litryn_composition_spec product = litryn_composition_defaults();
+        product.justify = true;
+        litryn_prose_margins margins = {.spec = &product};
+        q.fitting = litryn_prose_fitting;
+        q.fitting_user = &margins;
+        options.fitting_intrinsic = litryn_prose_fitting_intrinsic;
+        options.fitting_intrinsic_user = &margins;
 #endif
-            litryn_paragraph_optimizer_report sentinel;
-            memset(&sentinel, 0xa5, sizeof(sentinel));
-            for (unsigned interactive = 0; interactive < 2; ++interactive)
-            {
-                test_allocator_state a = {0};
-                litryn_paragraph_optimizer_report result = sentinel;
-                litryn_result status =
-                    interactive
-                        ? litryn_paragraph_optimizer_build_interactive(test_allocator_make(&a), &q,
-                                                                       &options, &result)
-                        : litryn_paragraph_optimizer_build(test_allocator_make(&a), &q, &result);
-                printf("nonbacktracking fixture=%u mode=%u interactive=%u status=%d\n",
-                       fixture_index, mode, interactive, status);
-                CHECK(status == LITRYN_ERROR_INVALID_ARGUMENT &&
-                      !memcmp(&result, &sentinel, sizeof(result)) && !a.live_count &&
-                      !a.metadata_error);
-            }
-            litryn_hyphenation_destroy(h);
-            cleanup(&s);
+        litryn_paragraph_optimizer_report sentinel;
+        memset(&sentinel, 0xa5, sizeof(sentinel));
+        for (unsigned interactive = 0; interactive < 2; ++interactive)
+        {
+            test_allocator_state a = {0};
+            litryn_paragraph_optimizer_report result = sentinel;
+            litryn_result status =
+                interactive
+                    ? litryn_paragraph_optimizer_build_interactive(test_allocator_make(&a), &q,
+                                                                   &options, &result)
+                    : litryn_paragraph_optimizer_build(test_allocator_make(&a), &q, &result);
+            printf("nonbacktracking fixture=%u interactive=%u status=%d\n", fixture_index,
+                   interactive, status);
+            CHECK(status == LITRYN_ERROR_INVALID_ARGUMENT &&
+                  !memcmp(&result, &sentinel, sizeof(result)) && !a.live_count &&
+                  !a.metadata_error);
         }
+        litryn_hyphenation_destroy(h);
+        cleanup(&s);
+    }
     return true;
 }

@@ -5,8 +5,10 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { readerModule } from './inspection_reader.mjs';
+import { inspectionAbi } from '../tools/inspection_abi.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-word-capture-'));
+const directory = temporaryDirectory('litryn-word-capture-');
 try {
     const packet = path.join(directory, 'frame.bin');
     const answers = path.join(directory, 'answers.txt');
@@ -17,7 +19,7 @@ try {
     );
     assert.equal(native.status, 0, native.stdout + native.stderr);
     const bytes = await fs.readFile(packet);
-    assert.equal(bytes[3], 15);
+    assert.equal(bytes[3], 16);
     const rows = (await fs.readFile(answers, 'utf8'))
         .trim()
         .split('\n')
@@ -105,7 +107,7 @@ try {
         }
     };
     for (const module of modules) {
-        assert.equal(module._litryn_inspection_abi_version(), 14);
+        assert.equal(module._litryn_inspection_abi_version(), inspectionAbi());
         assert.equal(load(module, bytes), 0);
         const pages = Number(bytes.readBigUInt64LE(64));
         for (let p = 0; p < pages; ++p)

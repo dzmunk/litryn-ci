@@ -197,6 +197,15 @@ litryn_result litryn_lexical_update_check(const litryn_lexical_update *u,
     return LITRYN_OK;
 }
 
+/* The stream's tokens [first, first + count) into a ledger: its blocks shared where the two have
+ * one allocator, else copied. */
+static litryn_result ledger_tokens(litryn_blocks *out, const litryn_blocks *tokens, size_t first,
+                                   size_t count)
+{
+    return litryn_blocks_can_share(out, tokens) ? litryn_blocks_share(out, tokens, first, count)
+                                                : litryn_blocks_copy(out, tokens, first, count);
+}
+
 static litryn_result ledger_from_regions(litryn_blocks *out, const litryn_blocks *old,
                                          const litryn_token_stream *now,
                                          const litryn_lexical_update *update)
@@ -210,7 +219,7 @@ static litryn_result ledger_from_regions(litryn_blocks *out, const litryn_blocks
         {
             return result;
         }
-        result = litryn_blocks_copy(out, &now->tokens, r.new_first, r.new_end - r.new_first);
+        result = ledger_tokens(out, &now->tokens, r.new_first, r.new_end - r.new_first);
         if (result != LITRYN_OK)
         {
             return result;
@@ -282,7 +291,7 @@ litryn_result litryn_tokens_ledger(litryn_blocks *out, const litryn_blocks *old,
             return result;
         }
     }
-    result = litryn_blocks_copy(out, &now->tokens, first, end - first);
+    result = ledger_tokens(out, &now->tokens, first, end - first);
     if (result != LITRYN_OK)
     {
         return result;

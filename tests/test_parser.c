@@ -3,6 +3,7 @@
 #include "test.h"
 #include "test_syntax_check.h"
 #include <string.h>
+#include <time.h>
 
 typedef struct corpus_case
 {
@@ -326,7 +327,7 @@ static bool cursor_and_slices(void)
                  4),
             CASE("numeric edges", "\\x(a: 1e, b: 01, c: 1.0, d: 0.001cm, e: 3 - 2)", false,
                  QUANTITY, 2),
-            /* A binary + or - needs spaces around it (LANGUAGE_12 §12): OPERATOR_SPACING. */
+            /* A binary + or - needs spaces around it (LANGUAGE §12): OPERATOR_SPACING. */
             CASE("binary spacing", "\\x(e: 3-2, f: 3 +2, g: a- 2, h: 3 - -2, i: -2)", true, BINARY,
                  4),
             CASE("empty block", "\\lua{}", false, LUA, 1),
@@ -342,6 +343,37 @@ static bool cursor_and_slices(void)
     return true;
 }
 
+/* The sequential walk (lowering's) reads every node as the per-node accessors do, from the first
+ * node, from one in the middle and from the end. */
+static bool walk_matches(const litryn_syntax_tree *tree)
+{
+    const size_t count = litryn_syntax_tree_node_count(tree);
+    const size_t starts[] = {0, count / 2, count};
+    for (size_t k = 0; k < sizeof(starts) / sizeof(starts[0]); ++k)
+    {
+        litryn_syntax_walk walk;
+        CHECK(litryn_syntax_walk_begin(tree, starts[k], &walk) == LITRYN_OK);
+        litryn_syntax_node_info read, info;
+        size_t child = 0, sibling = 0, expected_child = 0, expected_sibling = 0;
+        for (size_t id = starts[k]; id < count; ++id)
+        {
+            CHECK(litryn_syntax_walk_next(&walk, &read, &child, &sibling));
+            CHECK(litryn_syntax_tree_node(tree, id, &info) == LITRYN_OK &&
+                  litryn_syntax_tree_first_child(tree, id, &expected_child) == LITRYN_OK &&
+                  litryn_syntax_tree_next_sibling(tree, id, &expected_sibling) == LITRYN_OK);
+            CHECK(read.kind == info.kind && read.flags == info.flags && read.start == info.start &&
+                  read.length == info.length && read.child_count == info.child_count &&
+                  read.slice_count == info.slice_count && read.expected == info.expected &&
+                  read.expected_byte == info.expected_byte && child == expected_child &&
+                  sibling == expected_sibling);
+        }
+        CHECK(!litryn_syntax_walk_next(&walk, &read, &child, &sibling));
+    }
+    litryn_syntax_walk past;
+    CHECK(litryn_syntax_walk_begin(tree, count + 1, &past) == LITRYN_ERROR_INVALID_ARGUMENT);
+    return true;
+}
+
 static bool random_inputs(void)
 {
     litryn_u32 seed = UINT32_C(0x73189a41);
@@ -349,9 +381,12 @@ static bool random_inputs(void)
     litryn_token_stream *tokens = NULL;
     litryn_syntax_tree *tree = NULL;
     litryn_syntax_tree *flat_tree = NULL;
+    litryn_syntax_tree *fresh_tree = NULL; /* Every look ahead parsed afresh: the memo's oracle. */
     CHECK(litryn_token_stream_create(litryn_allocator_system(), &tokens) == LITRYN_OK);
     CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &tree) == LITRYN_OK);
     CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &flat_tree) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &fresh_tree) == LITRYN_OK);
+    fresh_tree->test_disable_lookahead_memo = true;
     for (size_t trial = 0; trial < 128; ++trial)
     {
         unsigned char bytes[512];
@@ -372,6 +407,9 @@ static bool random_inputs(void)
                   LITRYN_OK);
             CHECK(parse_existing(flat_tree, tokens, flat, bytes, length));
             CHECK(test_syntax_equal(tree, flat_tree));
+            CHECK(parse_existing(fresh_tree, tokens, flat, bytes, length));
+            CHECK(test_syntax_equal(tree, fresh_tree));
+            CHECK(walk_matches(tree));
             litryn_source_destroy(flat);
             if (operation < 32)
             {
@@ -398,6 +436,7 @@ static bool random_inputs(void)
         litryn_source_destroy(source);
     }
     litryn_syntax_tree_destroy(flat_tree);
+    litryn_syntax_tree_destroy(fresh_tree);
     litryn_syntax_tree_destroy(tree);
     litryn_token_stream_destroy(tokens);
     return true;
@@ -640,6 +679,72 @@ static bool depth_and_prefixes(void)
     return true;
 }
 
+/* A construct is parsed once wherever it stands (FRONTEND "Standalone constructs"): standalone
+ * constructs nested 28 deep, each alone on its line or after a paragraph's line, parse at once,
+ * each one construct, where parsing each level twice (a trial, then again) took 2^28 parses. */
+static bool nested_standalone(void)
+{
+    enum
+    {
+        DEPTH = 28
+    };
+
+    for (int prose = 0; prose < 2; ++prose)
+    {
+        char text[DEPTH * 16 + 64];
+        size_t at = 0;
+        for (int level = 0; level < DEPTH; ++level)
+        {
+            at += (size_t)snprintf(text + at, sizeof(text) - at, "%s\\x{\n", prose ? "Text\n" : "");
+        }
+        at += (size_t)snprintf(text + at, sizeof(text) - at, "End\n");
+        for (int level = 0; level < DEPTH; ++level)
+        {
+            text[at++] = '}';
+            text[at++] = '\n';
+        }
+        const clock_t started = clock();
+        const corpus_case expect = {"nested standalone", NULL, false,
+                                    LITRYN_SYNTAX_STANDALONE_CONSTRUCT, DEPTH};
+        CHECK(parse_bytes(text, at, &expect));
+        printf("nested standalone prose=%d depth=%d seconds=%.3f\n", prose, DEPTH,
+               (double)(clock() - started) / CLOCKS_PER_SEC);
+    }
+    /* The memo's verdicts are the fresh look ahead's: prose, comments, a paragraph going on after a
+     * command and a construct with text after it, nested twelve deep, the same tree both ways. */
+    char text[4096];
+    size_t at = 0;
+    static const char *const levels[] = {"Text\n\\x{\n", "Text\n-- note\n\\x{\n",
+                                         "Text \\y{z} more\n\\x{\n", "Text\n\\y{z} tail\n\\x{\n"};
+    for (int level = 0; level < 12; ++level)
+    {
+        at += (size_t)snprintf(text + at, sizeof(text) - at, "%s", levels[level % 4]);
+    }
+    at += (size_t)snprintf(text + at, sizeof(text) - at, "End\n");
+    for (int level = 0; level < 12; ++level)
+    {
+        at += (size_t)snprintf(text + at, sizeof(text) - at, "}\nAfter %d\n", level);
+    }
+    litryn_source *source = NULL;
+    litryn_token_stream *tokens = NULL;
+    litryn_syntax_tree *trees[2] = {NULL, NULL};
+    CHECK(litryn_source_create(litryn_allocator_system(), text, at, &source) == LITRYN_OK);
+    CHECK(litryn_token_stream_create(litryn_allocator_system(), &tokens) == LITRYN_OK);
+    for (int k = 0; k < 2; ++k)
+    {
+        CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &trees[k]) == LITRYN_OK);
+        trees[k]->test_disable_lookahead_memo = k == 1;
+        CHECK(parse_existing(trees[k], tokens, source, text, at));
+    }
+    CHECK(test_syntax_equal(trees[0], trees[1]) &&
+          count_kind(trees[0], LITRYN_SYNTAX_STANDALONE_CONSTRUCT) == 12);
+    litryn_syntax_tree_destroy(trees[0]);
+    litryn_syntax_tree_destroy(trees[1]);
+    litryn_token_stream_destroy(tokens);
+    litryn_source_destroy(source);
+    return true;
+}
+
 static bool inline_adversarial(void)
 {
     const size_t length = 64u * 1024u;
@@ -838,7 +943,8 @@ static bool formatting_shapes(void)
 {
     const corpus_case cases[] = {
         CASE("nested wrappers", "\\strong{outer \\emph{inner} outer}", false, EMPHASIS, 1),
-        CASE("wrapper spans paragraphs", "\\strong{first\n\nsecond}", false, BLANK_LINE, 1),
+        /* An inline body ends before its paragraph's blank line: missing closer, stray `}`. */
+        CASE("wrapper ends at its paragraph", "\\strong{first\n\nsecond}", true, BLANK_LINE, 1),
         CASE("opaque Lua within wrapper", "\\strong{\\lua{return '}'} tail}", false, LUA, 1),
     };
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
@@ -903,19 +1009,20 @@ static bool content_flow_shapes(void)
         CHECK(litryn_token_stream_create(litryn_allocator_system(), &tokens) == LITRYN_OK);
         CHECK(litryn_syntax_tree_create(litryn_allocator_system(), &tree) == LITRYN_OK);
         CHECK(parse_existing(tree, tokens, source, bytes, sizeof(bytes) - 1));
+        /* Unclosed, the inline body ends before its paragraph's blank line (FRONTEND "Unclosed
+         * inline bodies"): its closer is missing at that line's end, and what follows keeps its
+         * own paragraphs. */
+        const size_t line_end =
+            (size_t)((const unsigned char *)memchr(bytes, '\n', sizeof(bytes)) - bytes);
         const size_t paragraph = child_kind(tree, tree->root, LITRYN_SYNTAX_PARAGRAPH, 0);
         const size_t strong = child_kind(tree, paragraph, LITRYN_SYNTAX_STRONG, 0);
-        const size_t standalone = child_kind(tree, strong, LITRYN_SYNTAX_STANDALONE_CONSTRUCT, 0);
-        const size_t nested = child_kind(tree, standalone, LITRYN_SYNTAX_CONSTRUCT, 0);
-        CHECK(paragraph != LITRYN_SYNTAX_NONE && strong != LITRYN_SYNTAX_NONE &&
-              nested != LITRYN_SYNTAX_NONE);
-        CHECK(child_kind(tree, tree->root, LITRYN_SYNTAX_PARAGRAPH, 1) == LITRYN_SYNTAX_NONE);
+        CHECK(paragraph != LITRYN_SYNTAX_NONE && strong != LITRYN_SYNTAX_NONE);
+        CHECK(child_kind(tree, tree->root, LITRYN_SYNTAX_PARAGRAPH, 1) != LITRYN_SYNTAX_NONE);
         CHECK(test_syntax_record(tree, strong).info.start == 6 &&
-              test_syntax_record(tree, strong).info.length == sizeof(bytes) - 7);
+              test_syntax_record(tree, strong).info.length == line_end - 6);
         CHECK(subtree_kind_count(tree, strong, LITRYN_SYNTAX_MISSING) == 1);
-        CHECK(subtree_kind_count(tree, nested, LITRYN_SYNTAX_MISSING) == 0);
         const size_t missing = child_kind(tree, strong, LITRYN_SYNTAX_MISSING, 0);
-        CHECK(test_syntax_record(tree, missing).info.start == sizeof(bytes) - 1 &&
+        CHECK(test_syntax_record(tree, missing).info.start == line_end &&
               test_syntax_record(tree, missing).info.length == 0);
         CHECK(litryn_syntax_tree_diagnostic_count(tree) == 1);
         litryn_syntax_tree_destroy(tree);
@@ -1112,6 +1219,76 @@ static bool flow_allocation_failures(void)
     return true;
 }
 
+/* A builder of many blocks (the parser's records are kept in blocks of 128, litryn_syntax_table):
+ * calls with errors in each block, standalone constructs a paragraph looks ahead at and rolls back,
+ * nested groups; every allocation failure leaves the tree as it was and nothing live, and the
+ * parse that succeeds is the full oracle's, its diagnostics every one written. The stream is on
+ * the tree's allocator, so the tree's token ledger shares the stream's blocks. */
+static bool builder_blocks(void)
+{
+    unsigned char bytes[8192];
+    size_t length = 0;
+    for (size_t i = 0; i < 24; ++i)
+    {
+        const int n = snprintf((char *)bytes + length, sizeof(bytes) - length,
+                               "\\a(x: %zu, y: (1in + 2pt) / 2, z: ){word \\emph{nested %zu}}\n"
+                               "Text \\b{in prose}\n\\c(k: [1, 2, 3])\n\n",
+                               i, i);
+        CHECK(n > 0 && (size_t)n < sizeof(bytes) - length);
+        length += (size_t)n;
+    }
+    litryn_source *source = NULL;
+    litryn_token_stream *tokens = NULL;
+    litryn_syntax_tree *tree = NULL;
+    test_allocator_state state = {0};
+    CHECK(litryn_source_create(litryn_allocator_system(), bytes, length, &source) == LITRYN_OK);
+    CHECK(litryn_token_stream_create(test_allocator_make(&state), &tokens) == LITRYN_OK);
+    CHECK(litryn_token_stream_lex(tokens, source, litryn_source_revision(source)) == LITRYN_OK);
+    CHECK(litryn_syntax_tree_create(test_allocator_make(&state), &tree) == LITRYN_OK);
+    bool completed = false;
+    size_t failures = 0;
+    for (size_t nth = 1; nth < 4096 && !completed; ++nth)
+    {
+        litryn_syntax_tree before;
+        memcpy(&before, tree, sizeof(before));
+        const size_t live = state.live_count;
+        state.fail_on_attempt = state.attempts + nth;
+        const litryn_result result =
+            litryn_syntax_tree_parse(tree, source, tokens, litryn_source_revision(source));
+        state.fail_on_attempt = 0;
+        if (result == LITRYN_OK)
+        {
+            CHECK(test_syntax_check(tree, source, tokens, bytes, length));
+            CHECK(litryn_syntax_tree_node_count(tree) > 4 * 128 &&
+                  litryn_syntax_tree_diagnostic_count(tree) == 24);
+            completed = true;
+            break;
+        }
+        ++failures;
+        CHECK(result == LITRYN_ERROR_OUT_OF_MEMORY);
+        CHECK(memcmp(&before, tree, sizeof(before)) == 0);
+        CHECK(state.live_count == live && !state.metadata_error);
+    }
+    CHECK(completed && failures > 8);
+    litryn_token_stream_destroy(tokens);
+    /* The tree's ledger outlives the stream whose blocks it shares: its tokens still cover every
+     * byte in order. */
+    size_t covered = 0;
+    for (size_t i = 0; i < litryn_syntax_tree_ledger_count(tree); ++i)
+    {
+        litryn_token token = {0};
+        CHECK(litryn_syntax_tree_ledger_token(tree, i, &token) == LITRYN_OK &&
+              token.start == covered);
+        covered += token.length;
+    }
+    CHECK(covered == length);
+    litryn_syntax_tree_destroy(tree);
+    CHECK(state.live_count == 0 && !state.metadata_error);
+    litryn_source_destroy(source);
+    puts("PASS builder blocks: many blocks, roll backs, every allocation failure clean");
+    return true;
+}
+
 static bool escape_shapes(void)
 {
     const unsigned char bytes[] = "\\9 \\\xc3\xa9 trailing \\";
@@ -1163,7 +1340,7 @@ static void comment_probe_advance(void *user, size_t length)
 
 static bool comment_line_work(void)
 {
-    /* LANGUAGE_12 §2: a comment ends with its line, whatever brackets it holds; the stream
+    /* LANGUAGE §2: a comment ends with its line, whatever brackets it holds; the stream
      * inspects each byte once and stops before the line ending. */
     unsigned char bytes[32768];
     const size_t levels[] = {0, 1, 2, 1024, 4096};
@@ -1230,9 +1407,9 @@ static bool comment_line_work(void)
 
 static bool document_comments(void)
 {
-    /* GRAMMAR: in code (the root, option lists and visual bodies) -- opens a comment
+    /* FRONTEND: in code (the root, option lists and visual bodies) -- opens a comment
      * anywhere; in text only at the start of a physical line and before a space, tab,
-     * line ending or end of input. Every comment ends with its line (LANGUAGE_12 §2).
+     * line ending or end of input. Every comment ends with its line (LANGUAGE §2).
      * Text cases sit in a \story body. */
     const corpus_case cases[] = {
         {"bracket opener in code", "some--[[note]]thing", false, LITRYN_SYNTAX_COMMENT, 1},
@@ -1300,7 +1477,7 @@ static bool document_comments(void)
 
 static bool inline_maths(void)
 {
-    /* GRAMMAR: \( opens maths read in backslash pairs with nested braces; the first
+    /* FRONTEND: \( opens maths read in backslash pairs with nested braces; the first
      * unpaired \) closes it. Unterminated maths stops before a blank line, end of
      * input or an unmatched } and is diagnosed. */
     const corpus_case cases[] = {
@@ -1325,7 +1502,7 @@ static bool inline_maths(void)
 
 static bool prose_scripts(void)
 {
-    /* GRAMMAR: ^ and _ make a script only directly before {...}; otherwise text. */
+    /* FRONTEND: ^ and _ make a script only directly before {...}; otherwise text. */
     const corpus_case cases[] = {
         {"superscript", "\\story{1^{st} place}", false, LITRYN_SYNTAX_SUPERSCRIPT, 1},
         {"subscript", "\\story{H_{2}O}", false, LITRYN_SYNTAX_SUBSCRIPT, 1},
@@ -1345,7 +1522,7 @@ static bool prose_scripts(void)
 
 static bool table_cells(void)
 {
-    /* GRAMMAR, LANGUAGE_12 §8: a `|` directly in a \\row's body separates its cells; anywhere
+    /* FRONTEND, LANGUAGE §8: a `|` directly in a \\row's body separates its cells; anywhere
      * else, inside \\cell{…} or any nested braces, it is text, and `\\|` writes one. */
     const corpus_case cases[] = {
         {"row cells", "\\x{\\table{\\row{a | b | c}}}", false, LITRYN_SYNTAX_CELL_SEPARATOR, 2},
@@ -1381,7 +1558,7 @@ static bool table_cells(void)
 
 static bool empty_terminator(void)
 {
-    /* GRAMMAR: an empty {} after a command without a body only ends its name. */
+    /* FRONTEND: an empty {} after a command without a body only ends its name. */
     const corpus_case cases[] = {
         {"newline before letters", "\\story{a\\newline{}b}", false, LITRYN_SYNTAX_CONTENT, 1},
         {"space", "\\story{a\\space{}b}", false, LITRYN_SYNTAX_CONTENT, 1},
@@ -1406,7 +1583,7 @@ static bool empty_terminator(void)
 
 static bool lists_and_records(void)
 {
-    /* GRAMMAR: [a, b] is a list, () the empty record, (1 + 2) grouping; a
+    /* FRONTEND: [a, b] is a list, () the empty record, (1 + 2) grouping; a
      * parenthesised value list is invalid; [[ at a value start is a literal group. */
     const corpus_case cases[] = {
         {"list", "\\x(v: [a, b])", false, LITRYN_SYNTAX_SEQUENCE, 1},
@@ -1430,7 +1607,7 @@ static bool lists_and_records(void)
 
 static bool calls_as_values(void)
 {
-    /* GRAMMAR: a command call may stand where a value goes. */
+    /* FRONTEND: a command call may stand where a value goes. */
     const corpus_case cases[] = {
         {"gradient", "\\rectangle(fill: \\linear-gradient([a, b], angle: 90deg))", false,
          LITRYN_SYNTAX_CONSTRUCT, 2},
@@ -1515,7 +1692,7 @@ static bool literal_payload(const literal_case *expect)
 static bool literal_groups(void)
 {
     /* [ + N = + [ opens an opaque literal group wherever braced Content may
-     * attach or a value may start (GRAMMAR). Bare [[ in prose is prose. */
+     * attach or a value may start (FRONTEND). Bare [[ in prose is prose. */
     const literal_case cases[] = {
         {"construct input", "\\x[[a \\b {c} -- d]]", false, 1, "a \\b {c} -- d"},
         {"verb braced body", "\\verb{a \\b {c} -- d}", false, 1, "a \\b {c} -- d"},
@@ -1564,7 +1741,7 @@ static bool literal_groups(void)
 }
 
 /* A command takes at most one body; a later group is a sibling in the surrounding text, so the
- * call's extent ends after its first group (LANGUAGE_12 §12). Text in braces is no value:
+ * call's extent ends after its first group (LANGUAGE §12). Text in braces is no value:
  * CONTENT_VALUE is located at the group, which stays in the tree for recovery. */
 static bool one_body_and_content_values(void)
 {
@@ -1625,7 +1802,7 @@ static bool one_body_and_content_values(void)
 }
 
 /* In text, a `{` that opens no command body, prose script, maths or literal body is BARE_GROUP
- * (LANGUAGE_12 §2), located at the whole group, which stays parsed for recovery, after a command's
+ * (LANGUAGE §2), located at the whole group, which stays parsed for recovery, after a command's
  * one body as anywhere else. Braces a command, a script, maths, a literal body or an option value
  * reads are not; `\{` and `\}` write braces. Code (the root and visual bodies) admits no text and
  * its readers locate a group there, so the parser does not. */
@@ -1710,7 +1887,7 @@ static bool bare_groups(void)
     return true;
 }
 
-/* Options are omitted, never written empty (LANGUAGE_12): `\name()`, also with only blanks or a
+/* Options are omitted, never written empty (LANGUAGE): `\name()`, also with only blanks or a
  * comment inside, is EMPTY_OPTIONS located at the parentheses; real options and the empty record
  * as a value are not. */
 static bool empty_options(void)
@@ -1783,10 +1960,12 @@ bool test_parser(void)
     CHECK(content_flow_shapes());
     CHECK(inline_flow_continuation());
     CHECK(flow_allocation_failures());
+    CHECK(builder_blocks());
     CHECK(escape_shapes());
     CHECK(random_inputs());
     CHECK(lifecycle_and_failure());
     CHECK(depth_and_prefixes());
+    CHECK(nested_standalone());
     CHECK(inline_adversarial());
     return true;
 }

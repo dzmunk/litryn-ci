@@ -1,0 +1,20 @@
+{
+    "about": "Numbers of the editor modules that break a rule of tools/editor_architecture.mjs; they only fall (docs/EDITOR_APP.md, Enforcement).",
+    "metrics": {"lines":"module longer than 400 lines","function":"longest function over 60 lines","dom":"DOM lookups or markup outside the allowed modules","storage":"localStorage outside state/preferences.ts","writers":"store writers outside main.ts","hooks":"test hooks that are not literals","layer":"value imports against the layer table","cycle":"imports inside an import cycle","colours":"colour literals outside tokens.css","pixels":"raw pixel lengths outside tokens.css","selectors":"classes not prefixed by their component"},
+    "files": {
+        "core/problem_names.ts": {"layer":1},
+        "core/recovery_store.ts": {"function":136},
+        "dependencies.ts": {"lines":809,"function":717,"dom":12},
+        "dom.ts": {"dom":1},
+        "edits/vocabulary_source.ts": {"function":63},
+        "form_draft.ts": {"dom":1},
+        "image_repair.ts": {"function":76},
+        "layers_panel.ts": {"lines":1617,"function":1581,"dom":74},
+        "outline_panel.ts": {"lines":575,"function":511,"dom":34},
+        "publication.ts": {"function":69},
+        "publishing.ts": {"lines":3593,"function":3437,"dom":161},
+        "style.css": {"pixels":69},
+        "testing/text_properties_fixture.ts": {"writers":4},
+        "ui.ts": {"lines":690,"function":635,"dom":35}
+    }
+}

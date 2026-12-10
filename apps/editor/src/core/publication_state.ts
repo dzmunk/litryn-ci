@@ -1,0 +1,138 @@
+// The publication service's state, dependencies and the steps its cold load and its
+// installation share (core/publication.ts).
+import type { NativePreview } from '../native_bridge';
+import type { Snapshot } from '../protocol';
+import type { CarriedUpdate } from '../exchange';
+import type { SectionBytes, SectionUnits } from '../publication';
+import { type StageTiming, reuseStatistics } from './stage_timing';
+import type { MessageKind } from '../messages/say';
+import { revealShell } from './shell_reveal';
+
+/** What the service reads from the session and asks of the views. */
+export interface PublicationDeps {
+    /** The preview frame the canvas hands over; the service replaces it with each cold load. */
+    readonly preview: HTMLIFrameElement;
+    readonly session: {
+        current(): Snapshot | null;
+        hasPending(): boolean;
+        busy(): boolean;
+        disconnected(): boolean;
+        composing(): boolean;
+    };
+    /** Typing on the page that waits for its caret (VisualContinuation). */
+    readonly continuation: { readonly active: boolean; readonly pending: number };
+    /** A document New made takes its caret on its first publication, once. */
+    readonly newDocumentCaret: { wanted(): boolean; placed(): void };
+    readonly stageTiming: StageTiming;
+    fitWidth(): boolean;
+    applyZoom(target?: HTMLIFrameElement, keepCaret?: boolean): void;
+    /** Shows a message (messages/say.ts): a refusal unless `kind` says otherwise. */
+    message(text: string, kind?: MessageKind): void;
+    status(): void;
+    refreshFormats(): Promise<void>;
+    continueVisual(): Promise<void>;
+}
+
+/** The newest complete verified sections: the base a sectioned update may reference. */
+interface InstalledBase {
+    document: string;
+    publication: string;
+    sections: SectionBytes;
+    units?: SectionUnits;
+}
+
+export interface PublicationState {
+    frame: HTMLIFrameElement;
+    preparedFrame: HTMLIFrameElement | null;
+    installation: AbortController | null;
+    installationUrl: string;
+    installedUrl: string;
+    // A transfer verifies its sections before staging, so one whose installation a later edit
+    // superseded still serves as a base; otherwise, while a large document's installations are
+    // each superseded, every update would be the complete sections (234 MB a keystroke at 550
+    // pages). A cold frame load has none.
+    installedBase: InstalledBase | null;
+    installationTask: Promise<void>;
+    // The update a typed command's exchange carries for the publication it names, installed
+    // without asking `update.bin` (core/publication_install.ts).
+    carried: {
+        document: string;
+        publication: string;
+        generation: string;
+        update: Promise<CarriedUpdate | null>;
+    } | null;
+    adoptingFrame: boolean;
+    // At most one obsolete transfer drains outside the serial installation owner.
+    draining: Promise<void> | null;
+    // What waits for the installation or frame load in progress to end (PublicationService.installed).
+    readonly installedWaiters: (() => void)[];
+    readonly frameResize: ResizeObserver;
+}
+
+/** The service's state and dependencies, as its functions take them. */
+export interface Publication {
+    readonly state: PublicationState;
+    readonly deps: PublicationDeps;
+}
+
+// The first publication shown makes the page editable: the load budget measures to this mark
+// (tests/editor_load_browser.mjs).
+export function markEditable() {
+    if (!performance.getEntriesByName('litryn-editable').length)
+        performance.mark('litryn-editable');
+    revealShell();
+}
+
+export function discardFrame(target: HTMLIFrameElement) {
+    target.contentWindow?.litrynPreviewLifecycle?.retire();
+    target.remove();
+}
+
+export function cancelInstallation(p: Publication) {
+    const { state } = p;
+    state.installation?.abort();
+    state.frame.contentWindow?.litrynPreviewInstallation?.cancel();
+    state.installation = null;
+    state.installationUrl = '';
+    installationEnded(p);
+}
+
+/** Whether a publication is on its way to the frame: installed in place or loading in a new one. */
+export const installing = ({ state }: Publication) => !!state.installation || !!state.preparedFrame;
+
+/** An installation or frame load ended (shown, stale, cancelled or failed): what waits for it
+ * goes on once none is in progress. */
+export function installationEnded(p: Publication) {
+    if (!installing(p)) p.state.installedWaiters.splice(0).forEach((resolve) => resolve());
+}
+
+/** Gives a document New made its caret, once its first publication is shown. */
+export function placeNewDocumentCaret({ deps }: Publication, win: Window) {
+    if (!deps.newDocumentCaret.wanted() || !win.litrynPreview?.isActive()) return;
+    win.litrynPreview.focusOwner(win.litrynPreview.publication);
+    deps.newDocumentCaret.placed();
+}
+
+/** Whether the keyboard is on the page, where an adopted publication keeps it. */
+export function documentFocused({ state, deps }: Publication) {
+    return document.activeElement === state.frame || deps.continuation.active;
+}
+
+/** The timing of a publication just shown, from its reader's own marks. */
+export function frameTiming(
+    { deps }: Publication,
+    win: Window,
+    association: { document: string; revision: string; publication: string },
+    started: number,
+): NonNullable<StageTiming['frame']> {
+    return {
+        ...association,
+        readinessMs: performance.now() - started,
+        planReuse: reuseStatistics(win.litrynPreview),
+        readerMarks: win.performance
+            .getEntriesByType('mark')
+            .filter((mark) => mark.name.startsWith('litryn-'))
+            .slice(0, 32)
+            .map((mark) => ({ name: mark.name, ms: mark.startTime })),
+    };
+}

@@ -26,7 +26,7 @@ typedef enum litryn_quantity_kind
     LITRYN_QUANTITY_SCALAR = 0,
     LITRYN_QUANTITY_LENGTH,
     LITRYN_QUANTITY_RATIO,
-    LITRYN_QUANTITY_ANGLE /* Degrees, counter-clockwise (LANGUAGE_12 §12): `8deg`. */
+    LITRYN_QUANTITY_ANGLE /* Degrees, counter-clockwise (LANGUAGE §12): `8deg`. */
 } litryn_quantity_kind;
 
 typedef struct litryn_quantity
@@ -171,10 +171,4 @@ typedef struct litryn_quantity_order
 litryn_result litryn_quantity_compare(litryn_quantity left, litryn_quantity right,
                                       litryn_quantity_order *out);
 
-/* `(r:, g:, b:)`, each a whole number from 0 to 255, as COLOR_SET | 0xRRGGBB. *valid is false for
- * anything else; only allocation and budget failures are errors. */
-litryn_result litryn_authored_color(litryn_allocator allocator, const litryn_source *source,
-                                    litryn_source_id id, const litryn_authored_result *authored,
-                                    litryn_authored_handle value, litryn_flow_budget *budget,
-                                    litryn_u32 *out, bool *valid);
 #endif

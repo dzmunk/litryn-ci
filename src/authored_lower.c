@@ -1,6 +1,7 @@
 #include "authored_internal.h"
 #include "command_names.h"
 #include "litryn/syntax.h"
+#include "math_parse.h"
 #include "parser_cursor.h"
 #include "syntax_internal.h"
 
@@ -11,7 +12,7 @@
 
 enum
 {
-    LITRYN_LOWER_SYNTAX_KIND_COUNT = 48
+    LITRYN_LOWER_SYNTAX_KIND_COUNT = 49
 };
 
 _Static_assert(LITRYN_SYNTAX_SOURCE == 0, "syntax inventory changed");
@@ -99,6 +100,12 @@ static litryn_authored_kind invalid_node_kind(litryn_authored_invalid_kind kind)
 static litryn_result append_entry(lower_context *context, litryn_authored_entry_kind kind,
                                   litryn_authored_handle handle);
 static litryn_authored_core_form core_form(const lower_context *context, size_t qualified);
+static bool names_subject(const lower_context *context, size_t argument);
+static size_t subject_argument(const lower_context *context, size_t list);
+static bool named_subject(const lower_context *context, size_t argument);
+static litryn_result math_issue(lower_context *context, size_t payload, bool display,
+                                litryn_authored_lowering_issue_code *code, size_t *at,
+                                size_t *length_out);
 
 static litryn_result lower_fail(lower_context *context, litryn_result result)
 {
@@ -234,8 +241,8 @@ static bool presentation_separator(const lower_context *context, size_t index)
     }
     const litryn_syntax_kind kind = context->nodes[parent].info.kind;
     if (kind == LITRYN_SYNTAX_STRONG || kind == LITRYN_SYNTAX_EMPHASIS ||
-        kind == LITRYN_SYNTAX_STRIKE || kind == LITRYN_SYNTAX_SUPERSCRIPT ||
-        kind == LITRYN_SYNTAX_SUBSCRIPT)
+        kind == LITRYN_SYNTAX_STRIKE || kind == LITRYN_SYNTAX_UNDERLINE ||
+        kind == LITRYN_SYNTAX_SUPERSCRIPT || kind == LITRYN_SYNTAX_SUBSCRIPT)
     {
         return true;
     }
@@ -254,7 +261,7 @@ static bool presentation_separator(const lower_context *context, size_t index)
         return false;
     }
     const litryn_authored_core_form core = core_form(context, name);
-    /* A note's body holds paragraphs, though its mark stands inside one (LANGUAGE_12 §12). */
+    /* A note's body holds paragraphs, though its mark stands inside one (LANGUAGE §12). */
     return litryn_authored_core_scope(core) || core == LITRYN_AUTHORED_CORE_NOTE;
 }
 
@@ -284,13 +291,15 @@ static bool produces_node(const lower_context *context, size_t node)
             return presentation_separator(context, node);
         case LITRYN_SYNTAX_CELL_SEPARATOR:
             return true;
+        case LITRYN_SYNTAX_PROSE_ESCAPE:
+            /* An escape in error is its own problem, which stands in for its bytes in text. */
+            return (syntax->info.flags & LITRYN_SYNTAX_FLAG_ERROR) != 0;
         case LITRYN_SYNTAX_LUA_BODY:
         case LITRYN_SYNTAX_LUA_PAYLOAD:
         case LITRYN_SYNTAX_LITERAL_PAYLOAD:
         case LITRYN_SYNTAX_MATH_PAYLOAD:
         case LITRYN_SYNTAX_RAW_CONTENT:
         case LITRYN_SYNTAX_SOFT_NEWLINE:
-        case LITRYN_SYNTAX_PROSE_ESCAPE:
         case LITRYN_SYNTAX_STANDALONE_CONSTRUCT:
         case LITRYN_SYNTAX_NAME:
         case LITRYN_SYNTAX_QUALIFIED_NAME:
@@ -319,6 +328,7 @@ static bool produces_node(const lower_context *context, size_t node)
         case LITRYN_SYNTAX_EMPHASIS:
         case LITRYN_SYNTAX_STRONG:
         case LITRYN_SYNTAX_STRIKE:
+        case LITRYN_SYNTAX_UNDERLINE:
         case LITRYN_SYNTAX_CONSTRUCT:
         case LITRYN_SYNTAX_BINDING:
         case LITRYN_SYNTAX_STRING:
@@ -357,6 +367,13 @@ static litryn_result cache_syntax(lower_context *context)
         return lower_fail(context, LITRYN_ERROR_OUT_OF_MEMORY);
     }
     memset(context->nodes, 0, bytes);
+    /* One walk over the records in id order, never a search per node. */
+    litryn_syntax_walk walk;
+    if (litryn_syntax_walk_begin(context->syntax, context->region ? context->syntax_first : 0,
+                                 &walk) != LITRYN_OK)
+    {
+        return lower_fail(context, LITRYN_ERROR_INVALID_ARGUMENT);
+    }
     for (index = 0; index < context->node_count; ++index)
     {
         lower_syntax *node = &context->nodes[index];
@@ -376,16 +393,11 @@ static litryn_result cache_syntax(lower_context *context)
             node->first_child = context->node_count > 1 ? 1 : LITRYN_SYNTAX_NONE;
             continue;
         }
-        const size_t actual = context->region ? context->syntax_first + index - 1 : index;
-        if (litryn_syntax_tree_node(context->syntax, actual, &node->info) != LITRYN_OK ||
+        if (!litryn_syntax_walk_next(&walk, &node->info, &node->first_child, &node->next_sibling) ||
             node->info.kind < LITRYN_SYNTAX_SOURCE ||
             node->info.kind > LITRYN_SYNTAX_CELL_SEPARATOR ||
             node->info.start > context->source_length ||
-            node->info.length > context->source_length - node->info.start ||
-            litryn_syntax_tree_first_child(context->syntax, actual, &node->first_child) !=
-                LITRYN_OK ||
-            litryn_syntax_tree_next_sibling(context->syntax, actual, &node->next_sibling) !=
-                LITRYN_OK)
+            node->info.length > context->source_length - node->info.start)
         {
             return lower_fail(context, LITRYN_ERROR_INVALID_ARGUMENT);
         }
@@ -1144,8 +1156,8 @@ static litryn_result collect_semantic_children(lower_context *context, size_t sy
         const litryn_syntax_kind owner_kind = context->nodes[syntax_node].info.kind;
         if (context->nodes[child].info.kind == LITRYN_SYNTAX_ARGUMENTS &&
             (owner_kind == LITRYN_SYNTAX_STRONG || owner_kind == LITRYN_SYNTAX_EMPHASIS ||
-             owner_kind == LITRYN_SYNTAX_STRIKE || owner_kind == LITRYN_SYNTAX_SUPERSCRIPT ||
-             owner_kind == LITRYN_SYNTAX_SUBSCRIPT))
+             owner_kind == LITRYN_SYNTAX_STRIKE || owner_kind == LITRYN_SYNTAX_UNDERLINE ||
+             owner_kind == LITRYN_SYNTAX_SUPERSCRIPT || owner_kind == LITRYN_SYNTAX_SUBSCRIPT))
         {
             continue;
         }
@@ -1366,7 +1378,8 @@ static litryn_result lower_literal(lower_context *context, size_t syntax_node)
         parent == LITRYN_SYNTAX_NONE ? LITRYN_SYNTAX_SOURCE : context->nodes[parent].info.kind;
     const bool content = owner == LITRYN_SYNTAX_CONSTRUCT || owner == LITRYN_SYNTAX_STRONG ||
                          owner == LITRYN_SYNTAX_EMPHASIS || owner == LITRYN_SYNTAX_STRIKE ||
-                         owner == LITRYN_SYNTAX_SUPERSCRIPT || owner == LITRYN_SYNTAX_SUBSCRIPT;
+                         owner == LITRYN_SYNTAX_UNDERLINE || owner == LITRYN_SYNTAX_SUPERSCRIPT ||
+                         owner == LITRYN_SYNTAX_SUBSCRIPT;
     const size_t opener = child_of_kind(context, syntax_node, LITRYN_SYNTAX_TOKEN, 0);
     const size_t closer = child_of_kind(context, syntax_node, LITRYN_SYNTAX_TOKEN, 1);
     const size_t payload = child_of_kind(context, syntax_node, LITRYN_SYNTAX_LITERAL_PAYLOAD, 0);
@@ -1506,6 +1519,7 @@ static litryn_authored_invalid_kind invalid_domain(const lower_context *context,
             case LITRYN_SYNTAX_EMPHASIS:
             case LITRYN_SYNTAX_STRONG:
             case LITRYN_SYNTAX_STRIKE:
+            case LITRYN_SYNTAX_UNDERLINE:
             case LITRYN_SYNTAX_SUPERSCRIPT:
             case LITRYN_SYNTAX_SUBSCRIPT:
                 return LITRYN_AUTHORED_INVALID_DOMAIN_CONTENT;
@@ -1652,10 +1666,26 @@ static litryn_u32 space_scalar(const lower_context *context, size_t syntax_node)
         return '\t';
     }
     const size_t arguments = child_of_kind(context, syntax_node, LITRYN_SYNTAX_ARGUMENTS, 0);
-    const size_t argument =
-        arguments == LITRYN_SYNTAX_NONE
-            ? LITRYN_SYNTAX_NONE
-            : child_of_kind(context, arguments, LITRYN_SYNTAX_POSITIONAL_ARGUMENT, 0);
+    /* The kind is written first, or named `kind:` (LANGUAGE §2). */
+    size_t argument = arguments == LITRYN_SYNTAX_NONE
+                          ? LITRYN_SYNTAX_NONE
+                          : child_of_kind(context, arguments, LITRYN_SYNTAX_POSITIONAL_ARGUMENT, 0);
+    const size_t binding = arguments == LITRYN_SYNTAX_NONE
+                               ? LITRYN_SYNTAX_NONE
+                               : child_of_kind(context, arguments, LITRYN_SYNTAX_BINDING, 0);
+    if (argument == LITRYN_SYNTAX_NONE && binding != LITRYN_SYNTAX_NONE)
+    {
+        for (size_t child = context->nodes[binding].first_child; child != LITRYN_SYNTAX_NONE;
+             child = context->nodes[child].next_sibling)
+        {
+            const litryn_syntax_kind kind = context->nodes[child].info.kind;
+            if (kind != LITRYN_SYNTAX_NAME && kind != LITRYN_SYNTAX_TOKEN &&
+                kind != LITRYN_SYNTAX_TRIVIA && kind != LITRYN_SYNTAX_COMMENT)
+            {
+                argument = child;
+            }
+        }
+    }
     if (argument == LITRYN_SYNTAX_NONE)
     {
         return ' ';
@@ -1703,9 +1733,7 @@ static litryn_result lower_text_fragment(lower_context *context, size_t syntax_n
     }
     else if (node->info.kind == LITRYN_SYNTAX_PROSE_ESCAPE)
     {
-        text.kind = (node->info.flags & LITRYN_SYNTAX_FLAG_ERROR) != 0
-                        ? LITRYN_AUTHORED_TEXT_INVALID
-                        : LITRYN_AUTHORED_TEXT_ESCAPED_PUNCTUATION;
+        text.kind = LITRYN_AUTHORED_TEXT_ESCAPED_PUNCTUATION;
         if (node->info.length == 2)
         {
             /* `\\-` is a discretionary hyphen (U+00AD); `\\--` is this escape writing a hyphen,
@@ -2046,8 +2074,14 @@ static litryn_result append_entry(lower_context *context, litryn_authored_entry_
     return vector_push(context, &context->entries, &entry);
 }
 
+static litryn_result lower_named_subject(lower_context *context, size_t syntax_node);
+
 static litryn_result lower_binding(lower_context *context, size_t syntax_node)
 {
+    if (named_subject(context, syntax_node))
+    {
+        return lower_named_subject(context, syntax_node);
+    }
     const lower_syntax *node = &context->nodes[syntax_node];
     size_t child;
     size_t name_node = LITRYN_SYNTAX_NONE;
@@ -2120,10 +2154,24 @@ static litryn_result lower_binding(lower_context *context, size_t syntax_node)
     {
         return context->status;
     }
+    /* A construct's subject written twice is the construct's problem (lower_construct), so a call
+     * in text stands in whole. */
+    if (names_subject(context, syntax_node) &&
+        subject_argument(context, node->parent) != syntax_node &&
+        (context->nodes[node->parent].parent == LITRYN_SYNTAX_NONE ||
+         context->nodes[context->nodes[node->parent].parent].info.kind !=
+             LITRYN_SYNTAX_CONSTRUCT) &&
+        append_lowering_issue(context, node->info.start, node->info.length,
+                              LITRYN_AUTHORED_LOWERING_SUBJECT_TWICE) != LITRYN_OK)
+    {
+        return context->status;
+    }
     links.entries = (const litryn_authored_entry *)context->entries.data;
     links.entry_count = context->entries.length;
     links.origins = (const litryn_u32 *)context->origins.data;
     links.origin_count = context->origins.length;
+    links.issues = (const litryn_authored_builder_issue *)context->issues.data;
+    links.issue_count = context->issues.length;
     payload.name = name.index;
     if (litryn_authored_builder_add_binding(&context->builder, LITRYN_AUTHORED_BINDING, payload,
                                             &links, &handle) != LITRYN_OK)
@@ -2325,6 +2373,93 @@ static litryn_authored_core_form core_form(const lower_context *context, size_t 
     return LITRYN_AUTHORED_CORE_NONE;
 }
 
+/* The subject's name of the built-in command whose argument list holds `argument` (LANGUAGE §2),
+ * NULL when no built-in command with a subject owns the list `argument` stands in. */
+static const char *subject_name(const lower_context *context, size_t argument)
+{
+    const size_t list = context->nodes[argument].parent;
+    if (list == LITRYN_SYNTAX_NONE || context->nodes[list].info.kind != LITRYN_SYNTAX_ARGUMENTS)
+    {
+        return NULL;
+    }
+    const size_t owner = context->nodes[list].parent;
+    if (owner == LITRYN_SYNTAX_NONE || context->nodes[owner].info.kind != LITRYN_SYNTAX_CONSTRUCT)
+    {
+        return NULL;
+    }
+    const size_t qualified = child_of_kind(context, owner, LITRYN_SYNTAX_QUALIFIED_NAME, 0);
+    const size_t name = qualified == LITRYN_SYNTAX_NONE
+                            ? LITRYN_SYNTAX_NONE
+                            : child_of_kind(context, qualified, LITRYN_SYNTAX_NAME, 0);
+    unsigned char bytes[24];
+    if (name == LITRYN_SYNTAX_NONE ||
+        child_of_kind(context, qualified, LITRYN_SYNTAX_NAME, 1) != LITRYN_SYNTAX_NONE ||
+        context->nodes[name].info.length > sizeof(bytes))
+    {
+        return NULL;
+    }
+    const size_t length = context->nodes[name].info.length;
+    for (size_t i = 0; i < length; ++i)
+    {
+        const int byte = byte_at(context, context->nodes[name].info.start + i);
+        if (byte < 0)
+        {
+            return NULL;
+        }
+        bytes[i] = (unsigned char)byte;
+    }
+    const char *subject = litryn_command_subject(bytes, length);
+    return subject != NULL && subject[0] != '\0' ? subject : NULL;
+}
+
+/* Whether `argument` is a binding spelled as its call's subject: `id: wall` on `\\figure`. */
+static bool names_subject(const lower_context *context, size_t argument)
+{
+    if (context->nodes[argument].info.kind != LITRYN_SYNTAX_BINDING)
+    {
+        return false;
+    }
+    const char *subject = subject_name(context, argument);
+    const size_t key = child_of_kind(context, argument, LITRYN_SYNTAX_NAME, 0);
+    return subject != NULL && key != LITRYN_SYNTAX_NONE &&
+           range_equals(context, context->nodes[key].info.start, context->nodes[key].info.length,
+                        subject);
+}
+
+/* A call's subject (LANGUAGE §2): its first argument when written without a name, otherwise its
+ * first binding spelled as the subject's name, wherever it stands; LITRYN_SYNTAX_NONE for none.
+ * Another binding spelled so names the subject twice. */
+static size_t subject_argument(const lower_context *context, size_t list)
+{
+    bool first = true;
+    for (size_t child = context->nodes[list].first_child; child != LITRYN_SYNTAX_NONE;
+         child = context->nodes[child].next_sibling)
+    {
+        const litryn_syntax_kind kind = context->nodes[child].info.kind;
+        if (kind == LITRYN_SYNTAX_POSITIONAL_ARGUMENT && first)
+        {
+            return child;
+        }
+        if (kind == LITRYN_SYNTAX_POSITIONAL_ARGUMENT || kind == LITRYN_SYNTAX_BINDING)
+        {
+            if (names_subject(context, child))
+            {
+                return child;
+            }
+            first = false;
+        }
+    }
+    return LITRYN_SYNTAX_NONE;
+}
+
+/* Whether `argument` is its call's subject written by name, which lowers as the subject written
+ * first without it: one authored form for both spellings. */
+static bool named_subject(const lower_context *context, size_t argument)
+{
+    return names_subject(context, argument) &&
+           subject_argument(context, context->nodes[argument].parent) == argument;
+}
+
 /* Whether a call is a selector, naming the elements it matches rather than making one: the value
  * of `\\style`'s `for:`, `\\contents`'s subject, written first, or `\\ref`'s target, a heading
  * kind for a running head. Lowering gives it no core form, so `\\heading` there is never a
@@ -2345,7 +2480,8 @@ static bool selector_site(const lower_context *context, size_t syntax_node)
     {
         return false;
     }
-    const bool positional = context->nodes[site].info.kind == LITRYN_SYNTAX_POSITIONAL_ARGUMENT;
+    const bool positional = context->nodes[site].info.kind == LITRYN_SYNTAX_POSITIONAL_ARGUMENT ||
+                            named_subject(context, site);
     size_t key = LITRYN_SYNTAX_NONE;
     if (!positional)
     {
@@ -2417,11 +2553,8 @@ static bool heading_neutral(const lower_context *context, size_t node)
     return true;
 }
 
-/* A heading is a block: alone on its physical line(s) in root or story-level
- * Content, never in running text on the same line or inside a presentation
- * scope. Prose on adjacent lines forms its own paragraphs around it. */
 /* Whether a node stands alone on its physical line(s) among the inline children of a \\block's
- * body, which holds blocks (LANGUAGE_12 §6): only blank text beside it, up to a line break, a
+ * body, which holds blocks (LANGUAGE §6): only blank text beside it, up to a line break, a
  * blank line or the body's braces. */
 static bool alone_in_block(const lower_context *context, size_t content, size_t syntax_node)
 {
@@ -2460,7 +2593,9 @@ static bool alone_in_block(const lower_context *context, size_t content, size_t 
     return !before;
 }
 
-/* A heading, \\contents or \\endnotes: a block after which the lines start a new paragraph. */
+/* A heading, \\block, \\contents or \\endnotes: a block after which the lines start a new
+ * paragraph (LANGUAGE §12 "Paragraphs"). A \\quote, whose core form is a block's too, may sit
+ * inside a paragraph, which goes on after it. */
 static bool alone_block(const lower_context *context, size_t child)
 {
     if (context->nodes[child].info.kind != LITRYN_SYNTAX_CONSTRUCT)
@@ -2470,12 +2605,19 @@ static bool alone_block(const lower_context *context, size_t child)
     const size_t name = child_of_kind(context, child, LITRYN_SYNTAX_QUALIFIED_NAME, 0);
     const litryn_authored_core_form core =
         name == LITRYN_SYNTAX_NONE ? LITRYN_AUTHORED_CORE_NONE : core_form(context, name);
+    if (core == LITRYN_AUTHORED_CORE_BLOCK)
+    {
+        const lower_syntax *n =
+            &context->nodes[child_of_kind(context, name, LITRYN_SYNTAX_NAME, 0)];
+        return range_equals(context, n->info.start, n->info.length, "block");
+    }
     return core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_CONTENTS ||
            core == LITRYN_AUTHORED_CORE_ENDNOTES;
 }
 
-static bool heading_site(const lower_context *context, size_t syntax_node, bool in_item,
-                         bool anywhere, bool alone)
+/* Whether a block stands where block content does (LANGUAGE "Where blocks stand"): among a
+ * paginate's or story's text, or a \\block's, an item's, a cell's or a note's body, each alike. */
+static bool heading_site(const lower_context *context, size_t syntax_node, bool anywhere)
 {
     size_t paragraph = context->nodes[syntax_node].parent;
     if (paragraph == LITRYN_SYNTAX_NONE)
@@ -2484,34 +2626,31 @@ static bool heading_site(const lower_context *context, size_t syntax_node, bool 
     }
     if (context->nodes[paragraph].info.kind == LITRYN_SYNTAX_CONTENT)
     {
-        /* A \\block's body is inline Content: a block in it stands on its own lines. */
+        /* A \\block's or a note's body is inline Content that holds blocks. */
         const size_t owner = context->nodes[paragraph].parent;
         const size_t name = owner == LITRYN_SYNTAX_NONE
                                 ? LITRYN_SYNTAX_NONE
                                 : child_of_kind(context, owner, LITRYN_SYNTAX_QUALIFIED_NAME, 0);
-        /* A note's body holds blocks as an item's does, but no heading (LANGUAGE_12 §12). */
         const litryn_authored_core_form core =
             name == LITRYN_SYNTAX_NONE ? LITRYN_AUTHORED_CORE_NONE : core_form(context, name);
         return context->nodes[owner].info.kind == LITRYN_SYNTAX_CONSTRUCT &&
-               (core == LITRYN_AUTHORED_CORE_BLOCK ||
-                (in_item && core == LITRYN_AUTHORED_CORE_NOTE)) &&
+               (core == LITRYN_AUTHORED_CORE_BLOCK || core == LITRYN_AUTHORED_CORE_NOTE) &&
                (anywhere || alone_in_block(context, paragraph, syntax_node));
     }
-    /* A block that may stand inside a paragraph (`anywhere`: \\list, \\verbatim, \\figure, \\table)
-     * stands anywhere among its text, where its lines break never mattering (LANGUAGE_12 P9, §12);
-     * a heading, \\contents, \\endnotes and an anchored block visual stand alone on their lines,
-     * and a heading, \\contents and \\endnotes (`alone`) after no text of their paragraph on any
-     * earlier line either (LANGUAGE_12 §12, "Paragraphs"). */
+    /* Every block but an anchored block visual (`anywhere`) stands anywhere among its text, where
+     * its lines break never mattering (LANGUAGE §1 P9, §12 "Paragraphs"): a heading, \\block,
+     * \\contents or \\endnotes ends the paragraph before it and starts a new one after it. An
+     * anchored block visual stands alone on its lines. */
     if (context->nodes[paragraph].info.kind == LITRYN_SYNTAX_PARAGRAPH)
     {
-        bool before = true, line = true, text = false;
+        bool before = true, line = true;
         for (size_t child = anywhere ? LITRYN_SYNTAX_NONE : context->nodes[paragraph].first_child;
              child != LITRYN_SYNTAX_NONE; child = context->nodes[child].next_sibling)
         {
             const litryn_syntax_kind kind = context->nodes[child].info.kind;
             if (child == syntax_node)
             {
-                if (!line || (alone && text))
+                if (!line)
                 {
                     return false;
                 }
@@ -2533,8 +2672,6 @@ static bool heading_site(const lower_context *context, size_t syntax_node, bool 
                     return false;
                 }
                 line = false;
-                /* The lines after a heading, \\contents or \\endnotes start a new paragraph. */
-                text = !alone_block(context, child);
             }
         }
     }
@@ -2560,11 +2697,10 @@ static bool heading_site(const lower_context *context, size_t syntax_node, bool 
     const size_t name = child_of_kind(context, owner, LITRYN_SYNTAX_QUALIFIED_NAME, 0);
     const litryn_authored_core_form core =
         name == LITRYN_SYNTAX_NONE ? LITRYN_AUTHORED_CORE_NONE : core_form(context, name);
-    /* A text owner's Content, or a \\block's: a block holds blocks; a table's \\cell holds blocks
-     * but no heading. */
+    /* A text owner's Content, a \\block's, an item's, a table's \\cell's or a note's. */
     return core == LITRYN_AUTHORED_CORE_NONE || core == LITRYN_AUTHORED_CORE_BLOCK ||
-           (in_item && (core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_CELL ||
-                        core == LITRYN_AUTHORED_CORE_NOTE));
+           core == LITRYN_AUTHORED_CORE_ITEM || core == LITRYN_AUTHORED_CORE_CELL ||
+           core == LITRYN_AUTHORED_CORE_NOTE;
 }
 
 /* The core form of the construct whose Content holds this one, through the
@@ -2610,7 +2746,8 @@ static bool inside_note(const lower_context *context, size_t syntax_node)
     return false;
 }
 
-/* `\\image` or `\\group`: in a figure's body, the figure's picture (LANGUAGE_12 §8). */
+/* `\\image`, `\\group` or a drawn shape: in a figure's body, the figure's picture (LANGUAGE
+ * §8), and in a story's text an anchored visual (anchored_visual). */
 static bool figure_visual_name(const lower_context *context, size_t qualified)
 {
     const size_t name = child_of_kind(context, qualified, LITRYN_SYNTAX_NAME, 0);
@@ -2619,34 +2756,80 @@ static bool figure_visual_name(const lower_context *context, size_t qualified)
     {
         return false;
     }
+    static const char *const visuals[] = {"image", "group", "rectangle", "ellipse", "line",
+                                          "path",  "union", "intersect", "subtract"};
     const litryn_syntax_node_info info = context->nodes[name].info;
-    return range_equals(context, info.start, info.length, "image") ||
-           range_equals(context, info.start, info.length, "group");
+    for (size_t k = 0; k < sizeof(visuals) / sizeof(visuals[0]); ++k)
+    {
+        if (range_equals(context, info.start, info.length, visuals[k]))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
-/* A built-in visual written in a story's text (LANGUAGE_12 §5): `\\image`, `\\group`,
- * `\\rectangle`,
- * `\\ellipse` or `\\path` whose nearest enclosing declaration is a paginate's, a story's or a
- * frame's text, through native scopes only; never inside another visual, a page, an artwork or a
- * call's argument. */
-static bool anchored_visual(const lower_context *context, size_t syntax_node, size_t qualified)
+/* Whether `qualified` names a page, a group or an artwork, whose bodies are trees. */
+static bool tree_name(const lower_context *context, size_t qualified)
 {
-    static const char *const visuals[] = {"image", "group", "rectangle", "ellipse", "path"};
-    static const char *const texts[] = {"paginate", "story", "frame"};
-    const size_t name = child_of_kind(context, qualified, LITRYN_SYNTAX_NAME, 0);
-    if (name == LITRYN_SYNTAX_NONE ||
+    static const char *const trees[] = {"page", "group", "artwork"};
+    const size_t word = child_of_kind(context, qualified, LITRYN_SYNTAX_NAME, 0);
+    if (word == LITRYN_SYNTAX_NONE ||
         child_of_kind(context, qualified, LITRYN_SYNTAX_NAME, 1) != LITRYN_SYNTAX_NONE)
     {
         return false;
     }
-    bool visual = false;
-    for (size_t k = 0; k < sizeof(visuals) / sizeof(visuals[0]) && !visual; ++k)
+    for (size_t k = 0; k < sizeof(trees) / sizeof(trees[0]); ++k)
     {
-        visual = range_equals(context, context->nodes[name].info.start,
-                              context->nodes[name].info.length, visuals[k]);
+        if (range_equals(context, context->nodes[word].info.start, context->nodes[word].info.length,
+                         trees[k]))
+        {
+            return true;
+        }
     }
+    return false;
+}
+
+/* Whether call `construct`, a name no native form has, is an artwork's use whose body is text
+ * (LANGUAGE §3, "Names in use"): one written in a `\\page`'s, `\\group`'s or `\\artwork`'s
+ * body, or an entry of a `decorations:` list. Its body is shown at the artwork frame's `\\body`,
+ * so a visual there stands in that text as in a story's (anchored_visual). */
+static bool use_in_tree(const lower_context *context, size_t construct)
+{
+    size_t inner = LITRYN_SYNTAX_NONE, from = construct;
+    for (size_t at = context->nodes[construct].parent; at != LITRYN_SYNTAX_NONE;
+         inner = from, from = at, at = context->nodes[at].parent)
+    {
+        if (context->nodes[at].info.kind != LITRYN_SYNTAX_CONSTRUCT)
+        {
+            continue;
+        }
+        if (context->nodes[from].info.kind == LITRYN_SYNTAX_ARGUMENTS)
+        {
+            const size_t name = inner != LITRYN_SYNTAX_NONE &&
+                                        context->nodes[inner].info.kind == LITRYN_SYNTAX_BINDING
+                                    ? child_of_kind(context, inner, LITRYN_SYNTAX_NAME, 0)
+                                    : LITRYN_SYNTAX_NONE;
+            return name != LITRYN_SYNTAX_NONE &&
+                   range_equals(context, context->nodes[name].info.start,
+                                context->nodes[name].info.length, "decorations");
+        }
+        const size_t owner = child_of_kind(context, at, LITRYN_SYNTAX_QUALIFIED_NAME, 0);
+        return context->nodes[from].info.kind == LITRYN_SYNTAX_CONTENT &&
+               owner != LITRYN_SYNTAX_NONE && tree_name(context, owner);
+    }
+    return false;
+}
+
+/* Whether call `syntax_node` stands in a story's text (LANGUAGE §5): its nearest enclosing
+ * declaration is a paginate's, a story's or a frame's text, or an artwork use's body
+ * (use_in_tree), through native scopes only; never inside a visual, a page, an artwork or another
+ * call's body or argument. */
+static bool text_site(const lower_context *context, size_t syntax_node)
+{
+    static const char *const texts[] = {"paginate", "story", "frame"};
     for (size_t from = syntax_node, at = context->nodes[syntax_node].parent;
-         visual && at != LITRYN_SYNTAX_NONE; from = at, at = context->nodes[at].parent)
+         at != LITRYN_SYNTAX_NONE; from = at, at = context->nodes[at].parent)
     {
         if (at == 0 && context->region_content)
         {
@@ -2670,28 +2853,38 @@ static bool anchored_visual(const lower_context *context, size_t syntax_node, si
             continue; /* A native scope: a block, heading, item, cell, note. */
         }
         const size_t word = child_of_kind(context, owner, LITRYN_SYNTAX_NAME, 0);
-        if (word == LITRYN_SYNTAX_NONE ||
-            child_of_kind(context, owner, LITRYN_SYNTAX_NAME, 1) != LITRYN_SYNTAX_NONE)
+        if (word != LITRYN_SYNTAX_NONE &&
+            child_of_kind(context, owner, LITRYN_SYNTAX_NAME, 1) == LITRYN_SYNTAX_NONE)
         {
-            return false;
-        }
-        for (size_t k = 0; k < sizeof(texts) / sizeof(texts[0]); ++k)
-        {
-            if (range_equals(context, context->nodes[word].info.start,
-                             context->nodes[word].info.length, texts[k]))
+            for (size_t k = 0; k < sizeof(texts) / sizeof(texts[0]); ++k)
             {
-                return true;
+                if (range_equals(context, context->nodes[word].info.start,
+                                 context->nodes[word].info.length, texts[k]))
+                {
+                    return true;
+                }
             }
         }
-        return false;
+        /* A shape in a page's, group's or artwork's own body is that tree's child. */
+        return !tree_name(context, owner) && !figure_visual_name(context, owner) &&
+               use_in_tree(context, at);
     }
     return false;
 }
 
-/* Whether an anchored visual is written `anchor: above`, `top`, `bottom`, `outside` or `inside`,
- * on its own lines;
- * with no anchor or any other word it is set where it stands (`inline`, LANGUAGE_12 §5), and
- * typography reads the word. */
+/* A built-in visual written in a story's text (text_site): `\\image`, `\\group` or a drawn
+ * shape (`\\rectangle`, `\\ellipse`, `\\line`, `\\path`, `\\union`, `\\intersect`,
+ * `\\subtract`). A figure's picture is the same names (figure_visual_name). */
+static bool anchored_visual(const lower_context *context, size_t syntax_node, size_t qualified)
+{
+    return figure_visual_name(context, qualified) && text_site(context, syntax_node);
+}
+
+/* Whether an anchored visual, or any other call in text, is written `anchor: above`, `top` or
+ * `bottom`, on its own lines; with no anchor or any other word it is set where it stands
+ * (`inline`, LANGUAGE §5), a margin note (`outside`, `inside`) beside the line it stands in, and
+ * typography reads the word. A call's name is read before any declaration is known, so the word
+ * sets where it stands whatever it calls: an artwork's use is anchored as a group is. */
 static bool anchored_block(const lower_context *context, size_t syntax_node)
 {
     const size_t arguments = child_of_kind(context, syntax_node, LITRYN_SYNTAX_ARGUMENTS, 0);
@@ -2719,9 +2912,7 @@ static bool anchored_block(const lower_context *context, size_t syntax_node)
         const size_t length = context->nodes[value].info.length;
         return range_equals(context, start, length, "above") ||
                range_equals(context, start, length, "top") ||
-               range_equals(context, start, length, "bottom") ||
-               range_equals(context, start, length, "outside") ||
-               range_equals(context, start, length, "inside");
+               range_equals(context, start, length, "bottom");
     }
     return false;
 }
@@ -2799,9 +2990,9 @@ static litryn_result named_arguments(lower_context *context, size_t syntax_node,
          * take or a command that has no subject. */
         const bool subject = style && first && item->info.kind == LITRYN_SYNTAX_POSITIONAL_ARGUMENT;
         first = first && !argument;
-        if (item->info.kind == LITRYN_SYNTAX_BINDING)
+        if (item->info.kind == LITRYN_SYNTAX_BINDING && !names_subject(context, child))
         {
-            ++count;
+            ++count; /* A subject written by name is no option; written twice, its own issue. */
         }
         else if (subject)
         {
@@ -2838,7 +3029,8 @@ static litryn_result named_arguments(lower_context *context, size_t syntax_node,
     for (size_t child = context->nodes[args].first_child; child != LITRYN_SYNTAX_NONE;
          child = context->nodes[child].next_sibling)
     {
-        if (context->nodes[child].info.kind != LITRYN_SYNTAX_BINDING)
+        if (context->nodes[child].info.kind != LITRYN_SYNTAX_BINDING ||
+            names_subject(context, child))
         {
             continue;
         }
@@ -2918,6 +3110,8 @@ static litryn_result lower_construct(lower_context *context, size_t syntax_node)
     size_t qualified = child_of_kind(context, syntax_node, LITRYN_SYNTAX_QUALIFIED_NAME, 0);
     litryn_authored_name name = {LITRYN_AUTHORED_INDEX_NONE};
     litryn_authored_core_form core = LITRYN_AUTHORED_CORE_NONE;
+    /* A call in text of a name no native form has: an artwork's use, perhaps (anchored_block). */
+    bool placed_call = false;
     litryn_authored_construct_payload payload;
     litryn_authored_builder_links links = {0};
     litryn_authored_handle handle;
@@ -2941,6 +3135,12 @@ static litryn_result lower_construct(lower_context *context, size_t syntax_node)
         {
             core = LITRYN_AUTHORED_CORE_ANCHORED;
         }
+        else if (core == LITRYN_AUTHORED_CORE_NONE && !selector_site(context, syntax_node) &&
+                 !figure_visual_name(context, qualified) &&
+                 enclosing_core(context, syntax_node) != LITRYN_AUTHORED_CORE_FIGURE)
+        {
+            placed_call = text_site(context, syntax_node);
+        }
     }
     for (child = node->first_child; child != LITRYN_SYNTAX_NONE;
          child = context->nodes[child].next_sibling)
@@ -2949,12 +3149,26 @@ static litryn_result lower_construct(lower_context *context, size_t syntax_node)
         size_t item;
         if (child_kind == LITRYN_SYNTAX_ARGUMENTS)
         {
+            /* A subject written by name is the first argument, as one written first without it. */
+            const size_t subject = subject_argument(context, child);
+            const bool named = subject != LITRYN_SYNTAX_NONE &&
+                               context->nodes[subject].info.kind == LITRYN_SYNTAX_BINDING &&
+                               context->nodes[subject].output_count == 1;
+            const lower_item *outputs = (const lower_item *)context->outputs.data;
+            const litryn_authored_handle first =
+                named ? outputs[context->nodes[subject].output_start].handle
+                      : litryn_authored_handle_null();
+            if (named && append_entry(context, LITRYN_AUTHORED_ENTRY_ARGUMENT, first) != LITRYN_OK)
+            {
+                return context->status;
+            }
             for (item = 0; item < context->nodes[child].output_count; ++item)
             {
                 const lower_item output =
                     ((const lower_item *)
                          context->outputs.data)[context->nodes[child].output_start + item];
                 if (output.kind == LOWER_ITEM_HANDLE &&
+                    !(named && output.handle.index == first.index) &&
                     append_entry(context, LITRYN_AUTHORED_ENTRY_ARGUMENT, output.handle) !=
                         LITRYN_OK)
                 {
@@ -3001,6 +3215,42 @@ static litryn_result lower_construct(lower_context *context, size_t syntax_node)
     {
         return context->status;
     }
+    /* Another binding spelled as the subject names it twice: the call's problem, located at that
+     * binding (LANGUAGE §2), so a call in text stands in whole. */
+    const size_t twice_list = child_of_kind(context, syntax_node, LITRYN_SYNTAX_ARGUMENTS, 0);
+    if (twice_list != LITRYN_SYNTAX_NONE)
+    {
+        const size_t subject = subject_argument(context, twice_list);
+        for (size_t arg = context->nodes[twice_list].first_child; arg != LITRYN_SYNTAX_NONE;
+             arg = context->nodes[arg].next_sibling)
+        {
+            if (arg != subject && names_subject(context, arg) &&
+                append_lowering_issue(context, context->nodes[arg].info.start,
+                                      context->nodes[arg].info.length,
+                                      LITRYN_AUTHORED_LOWERING_SUBJECT_TWICE) != LITRYN_OK)
+            {
+                return context->status;
+            }
+        }
+    }
+    if (core == LITRYN_AUTHORED_CORE_EQUATION)
+    {
+        /* An equation's notation is its closed literal body. */
+        const size_t literal = child_of_kind(context, syntax_node, LITRYN_SYNTAX_LITERAL, 0);
+        const size_t notation =
+            literal == LITRYN_SYNTAX_NONE
+                ? LITRYN_SYNTAX_NONE
+                : child_of_kind(context, literal, LITRYN_SYNTAX_LITERAL_PAYLOAD, 0);
+        litryn_authored_lowering_issue_code code = 0;
+        size_t at = 0, length = 0;
+        if (notation != LITRYN_SYNTAX_NONE &&
+            child_of_kind(context, literal, LITRYN_SYNTAX_TOKEN, 1) != LITRYN_SYNTAX_NONE &&
+            (math_issue(context, notation, true, &code, &at, &length) != LITRYN_OK ||
+             (code && append_lowering_issue(context, at, length, code) != LITRYN_OK)))
+        {
+            return context->status;
+        }
+    }
     if (qualified != LITRYN_SYNTAX_NONE &&
         append_name_origin(context, qualified, LITRYN_AUTHORED_ORIGIN_NAME) != LITRYN_OK)
     {
@@ -3043,15 +3293,22 @@ static litryn_result lower_construct(lower_context *context, size_t syntax_node)
             return context->status;
         }
     }
-    if (core == LITRYN_AUTHORED_CORE_HEADING &&
-        !heading_site(context, syntax_node, false, false, true) &&
+    if (core == LITRYN_AUTHORED_CORE_HEADING && !heading_site(context, syntax_node, true) &&
         append_lowering_issue(context, node->info.start, node->info.length,
                               LITRYN_AUTHORED_LOWERING_HEADING_SITE) != LITRYN_OK)
     {
         return context->status;
     }
-    if (core == LITRYN_AUTHORED_CORE_LISTING &&
-        !heading_site(context, syntax_node, true, true, false) &&
+    /* A \\block stands where a heading may, and in an item, a cell or a note too (LANGUAGE §12
+     * "Paragraphs"). */
+    if (core == LITRYN_AUTHORED_CORE_BLOCK && alone_block(context, syntax_node) &&
+        !heading_site(context, syntax_node, true) &&
+        append_lowering_issue(context, node->info.start, node->info.length,
+                              LITRYN_AUTHORED_LOWERING_BLOCK_SITE) != LITRYN_OK)
+    {
+        return context->status;
+    }
+    if (core == LITRYN_AUTHORED_CORE_LISTING && !heading_site(context, syntax_node, true) &&
         append_lowering_issue(context, node->info.start, node->info.length,
                               LITRYN_AUTHORED_LOWERING_LISTING_SITE) != LITRYN_OK)
     {
@@ -3059,13 +3316,11 @@ static litryn_result lower_construct(lower_context *context, size_t syntax_node)
     }
     if ((core == LITRYN_AUTHORED_CORE_LIST || core == LITRYN_AUTHORED_CORE_FIGURE ||
          core == LITRYN_AUTHORED_CORE_CONTENTS || core == LITRYN_AUTHORED_CORE_TABLE ||
-         core == LITRYN_AUTHORED_CORE_ENDNOTES ||
-         (core == LITRYN_AUTHORED_CORE_ANCHORED && anchored_block(context, syntax_node))) &&
-        !heading_site(context, syntax_node, true,
-                      core == LITRYN_AUTHORED_CORE_LIST || core == LITRYN_AUTHORED_CORE_FIGURE ||
-                          core == LITRYN_AUTHORED_CORE_TABLE,
-                      core == LITRYN_AUTHORED_CORE_CONTENTS ||
-                          core == LITRYN_AUTHORED_CORE_ENDNOTES) &&
+         core == LITRYN_AUTHORED_CORE_ENDNOTES || core == LITRYN_AUTHORED_CORE_BREAK ||
+         ((core == LITRYN_AUTHORED_CORE_ANCHORED || placed_call) &&
+          anchored_block(context, syntax_node))) &&
+        !heading_site(context, syntax_node,
+                      core != LITRYN_AUTHORED_CORE_ANCHORED && !placed_call) &&
         append_lowering_issue(context, node->info.start, node->info.length,
                               LITRYN_AUTHORED_LOWERING_BLOCK_SITE) != LITRYN_OK)
     {
@@ -3098,7 +3353,8 @@ static litryn_result lower_construct(lower_context *context, size_t syntax_node)
          core == LITRYN_AUTHORED_CORE_LIST || core == LITRYN_AUTHORED_CORE_FIGURE ||
          core == LITRYN_AUTHORED_CORE_CONTENTS || core == LITRYN_AUTHORED_CORE_TABLE ||
          core == LITRYN_AUTHORED_CORE_ROW || core == LITRYN_AUTHORED_CORE_CELL ||
-         core == LITRYN_AUTHORED_CORE_NOTE || core == LITRYN_AUTHORED_CORE_ENDNOTES) &&
+         core == LITRYN_AUTHORED_CORE_NOTE || core == LITRYN_AUTHORED_CORE_ENDNOTES ||
+         core == LITRYN_AUTHORED_CORE_BREAK) &&
         named_arguments(context, syntax_node, core != LITRYN_AUTHORED_CORE_DOCUMENT) != LITRYN_OK)
     {
         return context->status;
@@ -3137,6 +3393,53 @@ static litryn_result lower_positional(lower_context *context, size_t syntax_node
     }
 
     litryn_vector_clear(&context->entries);
+    if (append_entry(context, LITRYN_AUTHORED_ENTRY_VALUE, value) != LITRYN_OK ||
+        prepare_node(context, syntax_node, &links) != LITRYN_OK)
+    {
+        return context->status;
+    }
+    if (append_origin(context, context->nodes[syntax_node].info.start,
+                      context->nodes[syntax_node].info.length, LITRYN_AUTHORED_ORIGIN_ARGUMENT,
+                      0) != LITRYN_OK)
+    {
+        return context->status;
+    }
+    links.entries = (const litryn_authored_entry *)context->entries.data;
+    links.entry_count = context->entries.length;
+    links.origins = (const litryn_u32 *)context->origins.data;
+    links.origin_count = context->origins.length;
+    if (litryn_authored_builder_add_plain(&context->builder, LITRYN_AUTHORED_POSITIONAL_ARGUMENT,
+                                          &links, &handle) != LITRYN_OK)
+    {
+        return lower_fail(context, context->builder.status);
+    }
+    return output_handle(context, syntax_node, handle);
+}
+
+/* `id: wall` as `\\figure`'s subject: the positional argument `wall` written first would be, its
+ * origins those of the whole binding, so every reader of a subject reads both spellings alike. */
+static litryn_result lower_named_subject(lower_context *context, size_t syntax_node)
+{
+    size_t value_node = LITRYN_SYNTAX_NONE;
+    for (size_t child = context->nodes[syntax_node].first_child; child != LITRYN_SYNTAX_NONE;
+         child = context->nodes[child].next_sibling)
+    {
+        if (context->nodes[child].info.kind != LITRYN_SYNTAX_NAME &&
+            context->nodes[child].output_count != 0)
+        {
+            value_node = child;
+        }
+    }
+    litryn_authored_handle value;
+    litryn_authored_handle handle;
+    litryn_authored_builder_links links = {0};
+    litryn_vector_clear(&context->entries);
+    if (value_node == LITRYN_SYNTAX_NONE ||
+        semantic_value_handle(context, value_node, &value) != LITRYN_OK)
+    {
+        return context->status == LITRYN_OK ? lower_fail(context, LITRYN_ERROR_INVALID_ARGUMENT)
+                                            : context->status;
+    }
     if (append_entry(context, LITRYN_AUTHORED_ENTRY_VALUE, value) != LITRYN_OK ||
         prepare_node(context, syntax_node, &links) != LITRYN_OK)
     {
@@ -3228,14 +3531,15 @@ static litryn_result lower_group(lower_context *context, size_t syntax_node)
 static bool builder_document_candidate(const lower_context *context, litryn_authored_handle handle)
 {
     const litryn_authored_node_record *node =
-        (const litryn_authored_node_record *)context->builder.nodes.data + handle.index;
+        (const litryn_authored_node_record *)litryn_authored_table_get(&context->builder.nodes,
+                                                                       handle.index);
     const litryn_authored_construct_payload *payload;
     if (node->kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
     {
         return false;
     }
-    payload = (const litryn_authored_construct_payload *)context->builder.constructs.data +
-              node->payload_index;
+    payload = (const litryn_authored_construct_payload *)litryn_authored_table_get(
+        &context->builder.constructs, node->payload_index);
     return payload->core_form == LITRYN_AUTHORED_CORE_DOCUMENT;
 }
 
@@ -3244,18 +3548,20 @@ static bool builder_node_place(const lower_context *context, litryn_authored_han
                                litryn_u32 *entry, size_t *start)
 {
     const litryn_authored_node_record *record =
-        (const litryn_authored_node_record *)context->builder.nodes.data + handle.index;
+        (const litryn_authored_node_record *)litryn_authored_table_get(&context->builder.nodes,
+                                                                       handle.index);
     if (record->origins.count == 0)
     {
         return false;
     }
-    const litryn_u32 origin_index =
-        ((const litryn_u32 *)context->builder.origin_refs.data)[record->origins.start];
+    const litryn_u32 origin_index = *(const litryn_u32 *)litryn_authored_table_get(
+        &context->builder.origin_refs, record->origins.start);
     const litryn_authored_origin_record origin =
-        ((const litryn_authored_origin_record *)context->builder.origin_records.data)[origin_index];
+        *(const litryn_authored_origin_record *)litryn_authored_table_get(
+            &context->builder.origin_records, origin_index);
     const litryn_authored_origin_group_record group =
-        ((const litryn_authored_origin_group_record *)
-             context->builder.origin_groups.data)[origin.group];
+        *(const litryn_authored_origin_group_record *)litryn_authored_table_get(
+            &context->builder.origin_groups, origin.group);
     *entry = group.source_entry;
     *start = group.base + origin.relative_start;
     return true;
@@ -3312,9 +3618,11 @@ static litryn_result splice_roots(lower_context *context)
     {
         return context->status;
     }
-    /* Every file must stand after its \include, exactly once. */
-    return placed + 1 == context->splice_count ? LITRYN_OK
-                                               : lower_fail(context, LITRYN_ERROR_INVALID_ARGUMENT);
+    /* Every file must stand after its \include, exactly once; a detached entry 0 nowhere. */
+    const size_t detached = context->splices[0].parent == LITRYN_AUTHORED_SPLICE_DETACHED;
+    return placed + 1 + detached == context->splice_count
+               ? LITRYN_OK
+               : lower_fail(context, LITRYN_ERROR_INVALID_ARGUMENT);
 }
 
 static litryn_result lower_source(lower_context *context, size_t syntax_node)
@@ -3327,6 +3635,7 @@ static litryn_result lower_source(lower_context *context, size_t syntax_node)
     litryn_authored_handle document;
     litryn_authored_reference reference;
     size_t candidate_count = 0;
+    size_t configured = 0;
     size_t index;
     if (collect_semantic_children(context, syntax_node) != LITRYN_OK)
     {
@@ -3401,7 +3710,8 @@ static litryn_result lower_source(lower_context *context, size_t syntax_node)
             continue;
         }
         const litryn_authored_node_record *candidate =
-            (const litryn_authored_node_record *)context->builder.nodes.data + child.index;
+            (const litryn_authored_node_record *)litryn_authored_table_get(&context->builder.nodes,
+                                                                           child.index);
         payload.configuration.structurally_valid =
             candidate_count == 1 &&
             (candidate->flags &
@@ -3414,16 +3724,18 @@ static litryn_result lower_source(lower_context *context, size_t syntax_node)
         {
             return context->status;
         }
-        if (candidate_count > 1)
+        if (candidate_count > 1 && configured++ != 0)
         {
-            const litryn_u32 origin_index =
-                ((const litryn_u32 *)context->builder.origin_refs.data)[candidate->origins.start];
+            /* The first configures the document; each later one is the conflict, at its own
+             * bytes (LANGUAGE §7). */
+            const litryn_u32 origin_index = *(const litryn_u32 *)litryn_authored_table_get(
+                &context->builder.origin_refs, candidate->origins.start);
             const litryn_authored_origin_record origin =
-                ((const litryn_authored_origin_record *)
-                     context->builder.origin_records.data)[origin_index];
+                *(const litryn_authored_origin_record *)litryn_authored_table_get(
+                    &context->builder.origin_records, origin_index);
             const litryn_authored_origin_group_record group =
-                ((const litryn_authored_origin_group_record *)
-                     context->builder.origin_groups.data)[origin.group];
+                *(const litryn_authored_origin_group_record *)litryn_authored_table_get(
+                    &context->builder.origin_groups, origin.group);
             if (group.source_entry == context->main_entry && /* Others: refused in their bytes. */
                 append_lowering_issue(context, group.base + origin.relative_start, origin.length,
                                       LITRYN_AUTHORED_LOWERING_CONFIGURATION_CONFLICT) != LITRYN_OK)
@@ -3505,7 +3817,57 @@ static litryn_result lower_lua(lower_context *context, size_t syntax_node)
     return output_handle(context, syntax_node, handle);
 }
 
-/* Inline maths \\( ... \\) (LANGUAGE_12 §12): one MATH leaf, its delimiters' and payload's bytes
+/* Maths that does not read (LANGUAGE §12 "Maths"): its notation, the payload `payload` of a
+ * closed \\( … \\) or \\equation body, is read here without laying it out, and a refusal is the
+ * node's problem (*code, else 0), located at the bytes where reading stops (*at, *length_out),
+ * so the maths stands in as its bytes and the rest composes. math_parse.c reads it again where it
+ * is set. */
+static litryn_result math_issue(lower_context *context, size_t payload, bool display,
+                                litryn_authored_lowering_issue_code *code, size_t *at,
+                                size_t *length_out)
+{
+    *code = 0;
+    const size_t start = context->nodes[payload].info.start;
+    const size_t length = context->nodes[payload].info.length;
+    unsigned char held[256];
+    unsigned char *bytes = held;
+    if (length > sizeof(held) &&
+        litryn_allocate(context->allocator, length, 1, (void **)&bytes) != LITRYN_OK)
+    {
+        return lower_fail(context, LITRYN_ERROR_OUT_OF_MEMORY);
+    }
+    record_source_scan(context, length);
+    litryn_math_tree tree = {0};
+    litryn_math_parse_report report = {0};
+    litryn_result status =
+        length ? litryn_source_copy(context->source, context->revision, start, length, bytes)
+               : LITRYN_OK;
+    if (status == LITRYN_OK)
+    {
+        status = litryn_math_parse(context->allocator, bytes, length, display, &tree, &report);
+    }
+    litryn_math_tree_destroy(&tree);
+    if (bytes != held)
+    {
+        litryn_deallocate(context->allocator, bytes, length, 1);
+    }
+    if (status != LITRYN_OK)
+    {
+        return lower_fail(context, status);
+    }
+    if (report.problem == LITRYN_MATH_PARSED)
+    {
+        return LITRYN_OK;
+    }
+    *code = report.problem == LITRYN_MATH_UNKNOWN_NAME ? LITRYN_AUTHORED_LOWERING_MATH_NAME
+            : report.problem == LITRYN_MATH_ALIGNMENT  ? LITRYN_AUTHORED_LOWERING_MATH_ALIGN
+                                                       : LITRYN_AUTHORED_LOWERING_MATH_FORM;
+    *at = start + report.start;
+    *length_out = report.length;
+    return LITRYN_OK;
+}
+
+/* Inline maths \\( ... \\) (LANGUAGE §12): one MATH leaf, its delimiters' and payload's bytes
  * as origins. The notation is read by math_parse.c where it is set, never lowered as text. An
  * unterminated one keeps the parser's diagnostic and is an error node. */
 static litryn_result lower_math(lower_context *context, size_t syntax_node)
@@ -3532,6 +3894,21 @@ static litryn_result lower_math(lower_context *context, size_t syntax_node)
             return context->status;
         }
     }
+    /* Maths that does not read stands in whole: its problem names the bytes where reading
+     * stopped, and its whole origin the bytes that stand in. */
+    if (payload != LITRYN_SYNTAX_NONE && closer != LITRYN_SYNTAX_NONE)
+    {
+        litryn_authored_lowering_issue_code code;
+        size_t at = 0, length = 0;
+        if (math_issue(context, payload, false, &code, &at, &length) != LITRYN_OK ||
+            (code && (append_origin(context, context->nodes[syntax_node].info.start,
+                                    context->nodes[syntax_node].info.length,
+                                    LITRYN_AUTHORED_ORIGIN_WHOLE, 0) != LITRYN_OK ||
+                      append_lowering_issue(context, at, length, code) != LITRYN_OK)))
+        {
+            return context->status;
+        }
+    }
     if (payload == LITRYN_SYNTAX_NONE &&
         append_origin(context,
                       opener == LITRYN_SYNTAX_NONE
@@ -3543,6 +3920,8 @@ static litryn_result lower_math(lower_context *context, size_t syntax_node)
     }
     links.origins = (const litryn_u32 *)context->origins.data;
     links.origin_count = context->origins.length;
+    links.issues = (const litryn_authored_builder_issue *)context->issues.data;
+    links.issue_count = context->issues.length;
     if (litryn_authored_builder_add_plain(&context->builder, LITRYN_AUTHORED_MATH, &links,
                                           &handle) != LITRYN_OK)
     {
@@ -3611,9 +3990,14 @@ static litryn_result lower_one(lower_context *context, size_t syntax_node)
             return lower_source(context, syntax_node);
         case LITRYN_SYNTAX_CONTENT:
             return lower_content(context, syntax_node);
+        case LITRYN_SYNTAX_PROSE_ESCAPE:
+            if ((node->info.flags & LITRYN_SYNTAX_FLAG_ERROR) != 0)
+            {
+                return lower_invalid(context, syntax_node);
+            }
+            return lower_text_fragment(context, syntax_node);
         case LITRYN_SYNTAX_RAW_CONTENT:
         case LITRYN_SYNTAX_SOFT_NEWLINE:
-        case LITRYN_SYNTAX_PROSE_ESCAPE:
             return lower_text_fragment(context, syntax_node);
         case LITRYN_SYNTAX_BLANK_LINE:
             if (!presentation_separator(context, syntax_node))
@@ -3622,7 +4006,9 @@ static litryn_result lower_one(lower_context *context, size_t syntax_node)
             }
             if (row_body(context, syntax_node))
             {
-                /* Only `|` separates a row's cells: a cell of paragraphs is a \\cell. */
+                /* Only `|` separates a row's cells: a cell of paragraphs is a \\cell. An inline
+                 * body never holds a blank line: it ends before one (FRONTEND "Unclosed inline
+                 * bodies"). */
                 if (prepare_node(context, syntax_node, &links) != LITRYN_OK ||
                     append_lowering_issue(context, node->info.start, node->info.length,
                                           LITRYN_AUTHORED_LOWERING_ROW_BLANK_LINE) != LITRYN_OK)
@@ -3642,7 +4028,7 @@ static litryn_result lower_one(lower_context *context, size_t syntax_node)
             }
             return add_plain_container(context, syntax_node, LITRYN_AUTHORED_PARAGRAPH_SEPARATOR);
         case LITRYN_SYNTAX_CELL_SEPARATOR:
-            /* A row's `|` (LANGUAGE_12 §8): its cells are the paragraphs it separates. */
+            /* A row's `|` (LANGUAGE §8): its cells are the paragraphs it separates. */
             return add_plain_container(context, syntax_node, LITRYN_AUTHORED_PARAGRAPH_SEPARATOR);
         case LITRYN_SYNTAX_NAME:
         case LITRYN_SYNTAX_TOKEN:
@@ -3672,6 +4058,12 @@ static litryn_result lower_one(lower_context *context, size_t syntax_node)
                 return lower_invalid(context, syntax_node);
             }
             return lower_delimited_container(context, syntax_node, LITRYN_AUTHORED_STRIKE);
+        case LITRYN_SYNTAX_UNDERLINE:
+            if (content_count_error(context, syntax_node))
+            {
+                return lower_invalid(context, syntax_node);
+            }
+            return lower_delimited_container(context, syntax_node, LITRYN_AUTHORED_UNDERLINE);
         case LITRYN_SYNTAX_SUPERSCRIPT:
         case LITRYN_SYNTAX_SUBSCRIPT:
             if (content_count_error(context, syntax_node))
@@ -3806,7 +4198,9 @@ static void release_tree(lower_context *context)
     litryn_vector_clear(&context->outputs);
 }
 
-static void destroy_context(lower_context *context)
+/* Everything but the builder: what lowering reads and stages, released before the builder's records
+ * are copied into the result, so the two never stand beside it. */
+static void release_scratch(lower_context *context)
 {
     release_tree(context);
     litryn_vector_destroy(&context->outputs);
@@ -3821,6 +4215,11 @@ static void destroy_context(lower_context *context)
     litryn_vector_destroy(&context->text_origins);
     litryn_vector_destroy(&context->pending_text);
     litryn_vector_destroy(&context->spliced);
+}
+
+static void destroy_context(lower_context *context)
+{
+    release_scratch(context);
     litryn_authored_builder_destroy(&context->builder);
 }
 
@@ -3954,6 +4353,7 @@ static litryn_result lower_selected(litryn_allocator allocator, const litryn_sou
         destroy_context(&context);
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    release_scratch(&context);
     status = litryn_authored_builder_finish(&context.builder, &result);
     if (status == LITRYN_OK)
     {
@@ -3963,10 +4363,6 @@ static litryn_result lower_selected(litryn_allocator allocator, const litryn_sou
             out_measurement->semantic_records_produced = authored.records;
             out_measurement->authored_nodes = authored.nodes;
             out_measurement->authored_origins = authored.origins;
-            out_measurement->publication_records_copied =
-                context.builder.measurement.publication_records_copied;
-            out_measurement->publication_bytes_copied =
-                context.builder.measurement.publication_bytes_copied;
             out_measurement->validation_records_visited =
                 context.builder.measurement.validation_records_visited;
             out_measurement->validation_relations_visited =
@@ -3982,9 +4378,70 @@ static litryn_result lower_selected(litryn_allocator allocator, const litryn_sou
 
 /* One file's pass into the shared builder, every node bottom-up. An included file stops short
  * of its own Source node: its root children are kept for the main file's root content. */
+/* Whether a root child is an `\\artwork` declaration. */
+static bool artwork_root(const lower_context *context, size_t child)
+{
+    const size_t construct = context->nodes[child].info.kind == LITRYN_SYNTAX_STANDALONE_CONSTRUCT
+                                 ? child_of_kind(context, child, LITRYN_SYNTAX_CONSTRUCT, 0)
+                                 : child;
+    const size_t qualified =
+        construct != LITRYN_SYNTAX_NONE &&
+                context->nodes[construct].info.kind == LITRYN_SYNTAX_CONSTRUCT
+            ? child_of_kind(context, construct, LITRYN_SYNTAX_QUALIFIED_NAME, 0)
+            : LITRYN_SYNTAX_NONE;
+    const size_t word = qualified != LITRYN_SYNTAX_NONE
+                            ? child_of_kind(context, qualified, LITRYN_SYNTAX_NAME, 0)
+                            : LITRYN_SYNTAX_NONE;
+    return word != LITRYN_SYNTAX_NONE &&
+           child_of_kind(context, qualified, LITRYN_SYNTAX_NAME, 1) == LITRYN_SYNTAX_NONE &&
+           range_equals(context, context->nodes[word].info.start, context->nodes[word].info.length,
+                        "artwork");
+}
+
+/* A library's root children that compose into a document: its `\\artwork` declarations alone,
+ * each lowered with what it holds (nodes are in preorder, so a root child's subtree runs to its
+ * next sibling), and nothing else of the file. */
+static litryn_result artwork_roots(lower_context *context, litryn_vector *roots)
+{
+    for (size_t child = context->nodes[0].first_child; child != LITRYN_SYNTAX_NONE;
+         child = context->nodes[child].next_sibling)
+    {
+        if (!artwork_root(context, child))
+        {
+            continue;
+        }
+        const size_t end = context->nodes[child].next_sibling != LITRYN_SYNTAX_NONE
+                               ? context->nodes[child].next_sibling
+                               : context->node_count;
+        for (size_t index = end; index-- > child;)
+        {
+            if (lower_one(context, index) != LITRYN_OK)
+            {
+                return context->status;
+            }
+            if (context->builder.status != LITRYN_OK)
+            {
+                return lower_fail(context, context->builder.status);
+            }
+        }
+        for (size_t item = 0; item < context->nodes[child].output_count; ++item)
+        {
+            const lower_item value =
+                ((const lower_item *)
+                     context->outputs.data)[context->nodes[child].output_start + item];
+            if (value.kind == LOWER_ITEM_HANDLE &&
+                litryn_vector_append(roots, &value.handle, 1) != LITRYN_OK)
+            {
+                return lower_fail(context, LITRYN_ERROR_OUT_OF_MEMORY);
+            }
+        }
+    }
+    return LITRYN_OK;
+}
+
 static litryn_result lower_tree(lower_context *context, const litryn_source *source,
                                 const litryn_syntax_tree *syntax, litryn_u32 source_index,
-                                litryn_vector *roots)
+                                litryn_vector *roots, bool artworks)
 {
     context->source = source;
     context->syntax = syntax;
@@ -4008,7 +4465,7 @@ static litryn_result lower_tree(lower_context *context, const litryn_source *sou
         return context->status != LITRYN_OK ? context->status
                                             : lower_fail(context, context->builder.status);
     }
-    for (size_t index = context->node_count; index-- > (roots != NULL ? 1u : 0u);)
+    for (size_t index = artworks ? 0 : context->node_count; index-- > (roots != NULL ? 1u : 0u);)
     {
         if (lower_one(context, index) != LITRYN_OK)
         {
@@ -4019,7 +4476,14 @@ static litryn_result lower_tree(lower_context *context, const litryn_source *sou
             return lower_fail(context, context->builder.status);
         }
     }
-    if (roots != NULL)
+    if (roots != NULL && artworks)
+    {
+        if (artwork_roots(context, roots) != LITRYN_OK)
+        {
+            return context->status;
+        }
+    }
+    else if (roots != NULL)
     {
         if (collect_semantic_children(context, 0) != LITRYN_OK)
         {
@@ -4067,6 +4531,14 @@ litryn_result litryn_authored_lower_composed(litryn_allocator allocator,
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
             main_entry = i;
+            continue;
+        }
+        if (f->parent == LITRYN_AUTHORED_SPLICE_DETACHED)
+        {
+            if (i)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
             continue;
         }
         size_t at = i;
@@ -4127,10 +4599,10 @@ litryn_result litryn_authored_lower_composed(litryn_allocator allocator,
     }
     for (size_t i = 0; status == LITRYN_OK && i < count; ++i)
     {
-        if (i != main_entry)
+        if (i != main_entry && files[i].parent != LITRYN_AUTHORED_SPLICE_DETACHED)
         {
-            status =
-                lower_tree(&context, files[i].source, files[i].syntax, (litryn_u32)i, roots + i);
+            status = lower_tree(&context, files[i].source, files[i].syntax, (litryn_u32)i,
+                                roots + i, files[i].artworks);
         }
     }
     if (status == LITRYN_OK)
@@ -4140,11 +4612,12 @@ litryn_result litryn_authored_lower_composed(litryn_allocator allocator,
         context.splice_roots = roots;
         context.main_entry = (litryn_u32)main_entry;
         status = lower_tree(&context, files[main_entry].source, files[main_entry].syntax,
-                            (litryn_u32)main_entry, NULL);
+                            (litryn_u32)main_entry, NULL, false);
     }
     litryn_authored_result *result = NULL;
     if (status == LITRYN_OK)
     {
+        release_scratch(&context);
         status = litryn_authored_builder_finish(&context.builder, &result);
     }
     if (status == LITRYN_OK)

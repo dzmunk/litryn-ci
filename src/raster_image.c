@@ -1,4 +1,6 @@
 #include "raster_image.h"
+#include "deflate.h"
+#include "png_header.h"
 #include "resource_digest.h"
 
 #include <limits.h>
@@ -431,7 +433,13 @@ static litryn_result svg_create(litryn_allocator allocator, const unsigned char 
     }
     litryn_raster_image *image = memory;
     const size_t held = drawing.item_capacity * sizeof(litryn_svg_item) +
-                        drawing.segment_capacity * sizeof(litryn_path_segment);
+                        drawing.segment_capacity * sizeof(litryn_path_segment) +
+                        drawing.text_capacity + drawing.place_capacity * sizeof(litryn_svg_place) +
+                        drawing.path_capacity * sizeof(litryn_svg_text_path) +
+                        drawing.fit_capacity * sizeof(litryn_svg_fit) +
+                        drawing.gradient_capacity * sizeof(litryn_svg_box_gradient) +
+                        drawing.stop_capacity * sizeof(litryn_svg_stop) +
+                        drawing.dash_capacity * sizeof(int64_t);
     *image = (litryn_raster_image){.allocator = allocator,
                                    .limits = limits,
                                    .references = 1,
@@ -533,8 +541,8 @@ static void outline_end(litryn_raster_image *image)
  * to `row` when given. libpng's transforms make every form RGBA: a palette and grey below 8 bits
  * expanded, tRNS made alpha, 16 bits scaled to 8 (rounded, v * 255 / 65535), grey made RGB and
  * an opaque form given alpha 255. A non-interlaced file streams through one row; an interlaced
- * one (Adam7) needs its whole picture while its passes fill it, the transient state D11 accepts,
- * and hands its rows after the last. libpng sees only IHDR, PLTE, tRNS, IDAT and IEND: every
+ * one (Adam7) needs its whole picture while its passes fill it, a transient state memory bounds
+ * alone, and hands its rows after the last. libpng sees only IHDR, PLTE, tRNS, IDAT and IEND: every
  * other chunk is the profile's (png_header.h) and is skipped unread, so none can warn. The file
  * was read whole once at admission, so a later decode refuses only for memory. */
 static litryn_result png_decode(litryn_raster_image *image, unsigned char *whole,
@@ -766,7 +774,7 @@ static litryn_result preview_chunk_end(litryn_raster_image *image, size_t start)
     }
     put_be32(image->preview + start, (uint32_t)length);
     unsigned char crc[4];
-    put_be32(crc, (uint32_t)crc32_z(0, image->preview + start + 4, length + 4));
+    put_be32(crc, litryn_png_crc(0, image->preview + start + 4, length + 4));
     return preview_append(image, crc, 4);
 }
 
@@ -786,23 +794,15 @@ static litryn_result preview_chunk_start(litryn_raster_image *image, const char 
 }
 
 /* The preview's rows as they are decoded: grey or RGB, with alpha when the TIFF has one, each row
- * given the PNG filter whose bytes, read as signed, sum smallest (PNG's own heuristic) and
- * compressed by zlib at the provider's fixed settings; the outline traced and opacity read on the
- * way. */
+ * filtered (litryn_png_filter_row) and compressed by core's deflate (deflate.h), so the same pixels
+ * make the same stream on every build; the outline traced and opacity read on the way. */
 typedef struct preview_writer
 {
     litryn_raster_image *image;
-    void *z;
+    litryn_deflate *z;
     unsigned char *above, *line, *trial, *best;
     size_t length, bpp;
 } preview_writer;
-
-static unsigned char paeth(unsigned char a, unsigned char b, unsigned char c)
-{
-    const int p = (int)a + b - c;
-    const int pa = p > a ? p - a : a - p, pb = p > b ? p - b : b - p, pc = p > c ? p - c : c - p;
-    return pa <= pb && pa <= pc ? a : pb <= pc ? b : c;
-}
 
 static litryn_result preview_row(void *user, uint32_t y, const unsigned char *rgba)
 {
@@ -828,34 +828,37 @@ static litryn_result preview_row(void *user, uint32_t y, const unsigned char *rg
     {
         TRY_RESULT(trace(image, y, rgba));
     }
-    uint64_t least = UINT64_MAX;
-    for (unsigned type = 0; type < 5; ++type)
-    {
-        uint64_t sum = 0;
-        p->trial[0] = (unsigned char)type;
-        for (size_t i = 0; i < p->length; ++i)
-        {
-            const unsigned char a = i >= p->bpp ? p->line[i - p->bpp] : 0;
-            const unsigned char b = p->above[i];
-            const unsigned char c = i >= p->bpp ? p->above[i - p->bpp] : 0;
-            const unsigned char predicted = type == 0   ? 0
-                                            : type == 1 ? a
-                                            : type == 2 ? b
-                                            : type == 3 ? (unsigned char)((a + b) / 2)
-                                                        : paeth(a, b, c);
-            const unsigned char v = (unsigned char)(p->line[i] - predicted);
-            p->trial[i + 1] = v;
-            sum += v < 128 ? v : 256u - v;
-        }
-        if (sum < least)
-        {
-            least = sum;
-            memcpy(p->best, p->trial, p->length + 1);
-        }
-    }
+    litryn_png_filter_row(p->line, p->above, p->length, p->bpp, p->trial, p->best);
     memcpy(p->above, p->line, p->length);
-    return litryn_raster_deflate_write(p->z, p->best, p->length + 1, y + 1 == image->height,
-                                       preview_append, image);
+    return litryn_deflate_write(p->z, p->best, p->length + 1, y + 1 == image->height,
+                                preview_append, image);
+}
+
+/* The compressor's one allocation, counted in the owner's memory as its own are. */
+static litryn_result preview_deflate_create(litryn_raster_image *image, size_t longest,
+                                            litryn_deflate **out)
+{
+    const size_t bytes = litryn_deflate_bytes(LITRYN_DEFLATE_COMPRESS, longest);
+    if (bytes > image->limits.memory_bytes - image->live)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    TRY_RESULT(litryn_deflate_create(image->allocator, LITRYN_DEFLATE_COMPRESS, longest, out));
+    image->live += bytes;
+    if (image->live > image->peak)
+    {
+        image->peak = image->live;
+    }
+    return LITRYN_OK;
+}
+
+static void preview_deflate_destroy(litryn_raster_image *image, litryn_deflate *z)
+{
+    if (z)
+    {
+        image->live -= litryn_deflate_bytes(LITRYN_DEFLATE_COMPRESS, litryn_deflate_longest(z));
+        litryn_deflate_destroy(z);
+    }
 }
 
 /* The PNG an admitted TIFF is previewed as, made from one decode that also checks every byte,
@@ -880,21 +883,24 @@ static litryn_result preview_make(litryn_raster_image *image, litryn_tiff_refusa
     put_be32(header + 4, image->height);
     r = r == LITRYN_OK ? preview_append(image, header, 13) : r;
     r = r == LITRYN_OK ? preview_chunk_end(image, start) : r;
-    if (r == LITRYN_OK && image->colour.space == LITRYN_IMAGE_ICC && image->tiff.colours != 4)
+    /* One state makes the profile's stream, then the rows', sized to the longer. */
+    const bool profile = image->colour.space == LITRYN_IMAGE_ICC && image->tiff.colours != 4;
+    const litryn_u64 rows_bytes = ((litryn_u64)p.length + 1) * image->height;
+    litryn_u64 longest =
+        profile && image->colour.length > rows_bytes ? image->colour.length : rows_bytes;
+    r = r == LITRYN_OK
+            ? preview_deflate_create(image, longest < SIZE_MAX ? (size_t)longest : SIZE_MAX, &p.z)
+            : r;
+    if (r == LITRYN_OK && profile)
     {
         /* The profile as iCCP, so the browser shows the colours PDF output states; a CMYK
          * profile has no place in a PNG, whose pixels are then a JPEG's CMYK as painted. */
         static const unsigned char name[13] = "ICC Profile\0";
         r = preview_chunk_start(image, "iCCP", &start);
         r = r == LITRYN_OK ? preview_append(image, name, 13) : r;
-        void *z = NULL;
-        r = r == LITRYN_OK ? litryn_raster_deflate_begin(NULL, image->allocator, &z) : r;
-        if (r == LITRYN_OK)
-        {
-            r = litryn_raster_deflate_write(z, image->encoded + image->colour.offset,
-                                            image->colour.length, true, preview_append, image);
-            litryn_raster_deflate_end(z);
-        }
+        r = r == LITRYN_OK ? litryn_deflate_write(p.z, image->encoded + image->colour.offset,
+                                                  image->colour.length, true, preview_append, image)
+                           : r;
         r = r == LITRYN_OK ? preview_chunk_end(image, start) : r;
     }
     r = r == LITRYN_OK ? preview_chunk_start(image, "IDAT", &start) : r;
@@ -912,14 +918,13 @@ static litryn_result preview_make(litryn_raster_image *image, litryn_tiff_refusa
         p.trial = p.line + p.length + 1;
         p.best = p.trial + p.length + 1;
         memset(p.above, 0, p.length);
-        r = litryn_raster_deflate_begin(NULL, image->allocator, &p.z);
     }
     image->opaque = true;
     if (r == LITRYN_OK)
     {
         r = tiff_decode(image, NULL, preview_row, &p, why);
-        litryn_raster_deflate_end(p.z);
     }
+    preview_deflate_destroy(image, p.z);
     owned_free(image, rows);
     r = r == LITRYN_OK ? preview_chunk_end(image, start) : r;
     r = r == LITRYN_OK ? preview_chunk_start(image, "IEND", &start) : r;
@@ -1120,7 +1125,7 @@ litryn_result litryn_raster_image_create(litryn_allocator allocator, const unsig
     image->input = image->encoded;
     image->format = LITRYN_RASTER_PNG;
     /* Every row decoded once through a row buffer, so the whole file is checked, and a picture
-     * with alpha traces its outline as it goes; no picture is kept (I2). */
+     * with alpha traces its outline as it goes; no picture is kept. */
     litryn_png_header header;
     const bool alpha =
         litryn_png_header_read(image->encoded, count, &header) == LITRYN_OK && header.transparent;
@@ -1283,132 +1288,4 @@ litryn_raster_view litryn_raster_image_view(const litryn_raster_image *image)
         .opaque = image->format == LITRYN_RASTER_TIFF && image->opaque};
     memcpy(view.digest, image->digest, sizeof(view.digest));
     return view;
-}
-
-/* zlib's deflate for PDF image samples: its allocations on the caller's allocator, each with its
- * size before it (zlib frees by pointer alone). */
-typedef struct deflate_state_owner
-{
-    litryn_allocator allocator;
-    z_stream z;
-    bool started;
-    unsigned char out[16384];
-} deflate_state_owner;
-
-static voidpf deflate_allocate(voidpf opaque, uInt items, uInt size)
-{
-    deflate_state_owner *d = opaque;
-    if (size && items > (SIZE_MAX - sizeof(allocation_header)) / size)
-    {
-        return Z_NULL;
-    }
-    const size_t total = (size_t)items * size + sizeof(allocation_header);
-    void *memory = NULL;
-    if (litryn_allocate(d->allocator, total, _Alignof(max_align_t), &memory) != LITRYN_OK)
-    {
-        return Z_NULL;
-    }
-    allocation_header *head = memory;
-    head->size = total;
-    return head + 1;
-}
-
-static void deflate_free(voidpf opaque, voidpf memory)
-{
-    deflate_state_owner *d = opaque;
-    if (memory)
-    {
-        allocation_header *head = (allocation_header *)memory - 1;
-        litryn_deallocate(d->allocator, head, head->size, _Alignof(max_align_t));
-    }
-}
-
-litryn_result litryn_raster_deflate_begin(void *context, litryn_allocator allocator, void **stream)
-{
-    (void)context;
-    if (!stream || !litryn_allocator_is_valid(allocator))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    deflate_state_owner *d = NULL;
-    const litryn_result held =
-        litryn_allocate(allocator, sizeof(*d), _Alignof(deflate_state_owner), (void **)&d);
-    if (held != LITRYN_OK)
-    {
-        return held;
-    }
-    memset(d, 0, sizeof(*d));
-    d->allocator = allocator;
-    d->z.zalloc = deflate_allocate;
-    d->z.zfree = deflate_free;
-    d->z.opaque = d;
-    const int made = deflateInit2(&d->z, 6, Z_DEFLATED, 15, 8, Z_DEFAULT_STRATEGY);
-    if (made != Z_OK)
-    {
-        litryn_deallocate(allocator, d, sizeof(*d), _Alignof(deflate_state_owner));
-        return made == Z_MEM_ERROR ? LITRYN_ERROR_OUT_OF_MEMORY : LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    d->started = true;
-    *stream = d;
-    return LITRYN_OK;
-}
-
-litryn_result
-litryn_raster_deflate_write(void *stream, const unsigned char *bytes, size_t count, bool last,
-                            litryn_result (*sink)(void *, const unsigned char *, size_t),
-                            void *sink_context)
-{
-    deflate_state_owner *d = stream;
-    if (!d || !d->started || !sink || (!bytes && count))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    for (;;)
-    {
-        /* zlib takes at most UINT_MAX bytes a call. */
-        const size_t take = count < UINT_MAX ? count : UINT_MAX;
-        d->z.next_in = (Bytef *)(uintptr_t)bytes;
-        d->z.avail_in = (uInt)take;
-        const int flush = last && take == count ? Z_FINISH : Z_NO_FLUSH;
-        int made;
-        do
-        {
-            d->z.next_out = d->out;
-            d->z.avail_out = sizeof(d->out);
-            made = deflate(&d->z, flush);
-            if (made == Z_STREAM_ERROR)
-            {
-                return LITRYN_ERROR_INVALID_ARGUMENT;
-            }
-            const size_t produced = sizeof(d->out) - d->z.avail_out;
-            if (produced)
-            {
-                const litryn_result r = sink(sink_context, d->out, produced);
-                if (r != LITRYN_OK)
-                {
-                    return r;
-                }
-            }
-        } while (d->z.avail_out == 0 || (flush == Z_FINISH && made != Z_STREAM_END));
-        bytes = bytes ? bytes + take : bytes;
-        count -= take;
-        if (!count)
-        {
-            return LITRYN_OK;
-        }
-    }
-}
-
-void litryn_raster_deflate_end(void *stream)
-{
-    deflate_state_owner *d = stream;
-    if (!d)
-    {
-        return;
-    }
-    if (d->started)
-    {
-        deflateEnd(&d->z);
-    }
-    litryn_deallocate(d->allocator, d, sizeof(*d), _Alignof(deflate_state_owner));
 }

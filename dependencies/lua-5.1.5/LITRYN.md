@@ -12,4 +12,4 @@ hash path instead of an undefined C cast; out-of-range `lua_tointeger` returns z
 The upstream source and pinned bytes remain unmodified.
 No standard libraries are linked/opened and no loader or filesystem API is exposed
 to documents. The shared adapter owns allocation, quotas, hooks and `doc.*`.
-[The runtime contract](../../docs/LUA_RUNTIME.md) defines common-language admission.
+[The runtime contract](../../docs/SCRIPTING.md#runtime) defines common-language admission.

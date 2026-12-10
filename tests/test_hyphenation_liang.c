@@ -1,5 +1,7 @@
 #include "authored_reuse.h"
 #include "hyphenation_liang.h"
+#include "hyphenation_packs.h"
+#include "resource_digest.h"
 #ifdef LITRYN_TEST_OPTIMIZER
 #include "paragraph_optimizer.h"
 #endif
@@ -9,6 +11,7 @@
 #include "text_itemize.h"
 
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 
 typedef struct fixture
@@ -164,7 +167,7 @@ static bool finish(setup *s, backend *b, litryn_typesetting_direction direction)
         fprintf(stderr, "shaping refusal %d at %zu\n", s->shaped.outcome, s->shaped.logical_start);
     CHECK(s->shaped.outcome == LITRYN_TYPESETTING_SHAPED);
     CHECK(litryn_typesetting_get(s->shaped.result, &s->tv) == LITRYN_OK);
-    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s->shaped.result, &s->breaks) ==
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s->shaped.result, NULL, &s->breaks) ==
           LITRYN_OK);
     CHECK(litryn_linebreak_get(s->breaks.result, &s->bv) == LITRYN_OK);
     return true;
@@ -248,8 +251,7 @@ static uint64_t fingerprint(const litryn_hyphenation_view *v, const litryn_hyphe
     H(w->base_breaks_advanced);
     H(p->calls);
     H(p->unavailable);
-    H(p->english_spans);
-    H(p->danish_spans);
+    H(p->pack_spans);
     H(p->graphemes);
     H(p->words);
     H(p->symbols);
@@ -266,10 +268,11 @@ static uint64_t fingerprint(const litryn_hyphenation_view *v, const litryn_hyphe
 static uint64_t snapshot(const setup *s)
 {
     uint64_t h = 0;
-    const void *arrays[] = {s->text.utf8, s->tv.scalars, s->tv.graphemes, s->tv.runs,
-                            s->bv.opportunities};
-    const size_t sizes[] = {s->text.utf8_length, s->tv.scalar_count * sizeof(*s->tv.scalars),
-                            s->tv.grapheme_count * sizeof(*s->tv.graphemes),
+    const void *arrays[] = {s->text.utf8, s->tv.pieces->scalars, s->tv.pieces->graphemes,
+                            s->tv.runs, s->bv.opportunities};
+    const size_t sizes[] = {s->text.utf8_length,
+                            s->tv.scalar_count * sizeof(*s->tv.pieces->scalars),
+                            s->tv.grapheme_count * sizeof(*s->tv.pieces->graphemes),
                             s->tv.run_count * sizeof(*s->tv.runs),
                             s->bv.opportunity_count * sizeof(*s->bv.opportunities)};
     for (size_t i = 0; i < 5; ++i)
@@ -294,8 +297,7 @@ static bool discover(setup *s, litryn_allocator allocator, litryn_hyphenation_li
 
 static litryn_hyphenation_liang_context context(litryn_allocator a)
 {
-    return (litryn_hyphenation_liang_context){.allocator = a,
-                                              .registry = litryn_hyphenation_liang_builtin()};
+    return (litryn_hyphenation_liang_context){.allocator = a, .registry = test_hyphenation()};
 }
 
 static bool real_words(void)
@@ -460,8 +462,8 @@ static bool boundaries(void)
                            "hyphenation\n\nhyphenation",
                            "hyphenation\\format(language: \"da\"){københavn}\\format(language: "
                            "\"xx\"){hyphenation}hyphenation",
-                           "\\format(language: \"en\"){hyphenation}\\format(language: "
-                           "\"en-gb\"){hyphenation}\\format(language: \"da-dk\"){københavn}",
+                           "\\format(language: \"ja\"){hyphenation}\\format(language: "
+                           "\"zh-Hans\"){hyphenation}\\format(language: \"x-da\"){københavn}",
                            "\\strong{ }",
                            "hy­phenation"};
     const size_t counts[] = {4, 6, 4, 4, 6, 0, 0, 1};
@@ -480,7 +482,7 @@ static bool boundaries(void)
                     counts[i]);
         CHECK(v.candidate_count == counts[i] && b.fonts + b.shapes == before);
         if (i == 4)
-            CHECK(p.work.english_spans == 2 && p.work.danish_spans == 1 && p.work.unavailable == 1);
+            CHECK(p.work.pack_spans == 3 && p.work.unavailable == 1);
         if (i == 5)
             CHECK(p.work.unavailable == 3);
         if (i == 6)
@@ -788,6 +790,121 @@ static bool allocation(void)
     return true;
 }
 
+/* The breaks of one en-us word under a paragraph's rules and a document's exceptions. */
+static bool word_breaks(const char *word, litryn_hyphenation_liang_rules rules,
+                        litryn_hyphenation_liang_exceptions *exceptions, size_t count,
+                        const size_t *breaks)
+{
+    setup s = {0};
+    backend b = {0};
+    CHECK(prepare(&s, word, 0, &b, LITRYN_TYPESETTING_AUTO));
+    litryn_hyphenation_liang_context p = context(litryn_allocator_system());
+    p.rules = rules;
+    p.exceptions = exceptions;
+    litryn_hyphenation_report r;
+    litryn_hyphenation_view v;
+    CHECK(discover(&s, litryn_allocator_system(), &p, &r, &v));
+    if (v.candidate_count != count)
+        fprintf(stderr, "%s: %zu breaks, expected %zu\n", word, v.candidate_count, count);
+    CHECK(v.candidate_count == count);
+    for (size_t j = 0; j < count; ++j)
+        CHECK(v.candidates[j].logical_boundary == breaks[j]);
+    litryn_hyphenation_destroy(r.result);
+    cleanup(&s);
+    return true;
+}
+
+/* A paragraph's word rules and a document's exceptions (LANGUAGE "Hyphenation rules"): the
+ * rules replace the pack's minima and leave short or capitalized words whole; an exception,
+ * folded, replaces the patterns and the pack's own exceptions, still under the rules; a language
+ * without a pack is dropped; every allocation failure of the table is clean. */
+static bool document_rules(void)
+{
+    static const litryn_hyphenation_liang_rules none = {0};
+    /* hy-phen-ation, from the patterns. */
+    CHECK(word_breaks("hyphenation", none, NULL, 2, (const size_t[]){2, 6}));
+    CHECK(word_breaks("hyphenation", (litryn_hyphenation_liang_rules){.before = 3}, NULL, 1,
+                      (const size_t[]){6}));
+    CHECK(word_breaks("hyphenation", (litryn_hyphenation_liang_rules){.after = 6}, NULL, 1,
+                      (const size_t[]){2}));
+    CHECK(word_breaks("hyphenation", (litryn_hyphenation_liang_rules){.min_word = 12}, NULL, 0,
+                      NULL));
+    CHECK(word_breaks("hyphenation", (litryn_hyphenation_liang_rules){.min_word = 11}, NULL, 2,
+                      (const size_t[]){2, 6}));
+    CHECK(word_breaks("Hyphenation", (litryn_hyphenation_liang_rules){.capitals_whole = true}, NULL,
+                      0, NULL));
+    CHECK(word_breaks("hyphenation", (litryn_hyphenation_liang_rules){.capitals_whole = true}, NULL,
+                      2, (const size_t[]){2, 6}));
+    /* "as-so-ciate" is the pack's own exception; the document's comes first. A language without
+     * a pack ("xx") folds nothing; a word with a letter en-us does not read ("Zürich") never
+     * matches. */
+    static const unsigned char canonical[] = "en-us\0hyphe-nation\0Asso-ciate\0table\0"
+                                             "Z\303\274-rich\0\0xx\0hy-phenation\0\0";
+    litryn_hyphenation_liang_exceptions *e = NULL;
+    CHECK(litryn_hyphenation_liang_exceptions_create(litryn_allocator_system(), canonical,
+                                                     sizeof(canonical) - 1, &e) == LITRYN_OK &&
+          e);
+    CHECK(word_breaks("hyphenation", none, e, 1, (const size_t[]){5}));
+    CHECK(word_breaks("HYPHENATION", none, e, 1, (const size_t[]){5}));
+    CHECK(word_breaks("associate", none, e, 1, (const size_t[]){4}));
+    CHECK(word_breaks("table", none, e, 0, NULL));
+    CHECK(word_breaks("hyphenation", (litryn_hyphenation_liang_rules){.after = 7}, e, 0, NULL));
+    CHECK(word_breaks("extraordinary", none, e, 4, (const size_t[]){2, 5, 7, 9}));
+    litryn_hyphenation_liang_exceptions_destroy(e);
+    /* A list that is not tags and words, each NUL-terminated, is refused. */
+    static const unsigned char malformed[] = "en-us\0word\0";
+    for (size_t length = 1; length < sizeof(malformed) - 1; ++length)
+    {
+        CHECK(litryn_hyphenation_liang_exceptions_create(litryn_allocator_system(), malformed,
+                                                         length,
+                                                         &e) == LITRYN_ERROR_INVALID_ARGUMENT);
+    }
+    /* Every allocation of the list and of its folding fails cleanly: a failed fold is unobservable
+     * and the next match folds again. */
+    size_t attempts = 0;
+    {
+        test_allocator_state a = {0};
+        CHECK(litryn_hyphenation_liang_exceptions_create(test_allocator_make(&a), canonical,
+                                                         sizeof(canonical) - 1, &e) == LITRYN_OK);
+        CHECK(word_breaks("hyphenation", none, e, 1, (const size_t[]){5}));
+        attempts = a.attempts;
+        litryn_hyphenation_liang_exceptions_destroy(e);
+        CHECK(!a.live_count && attempts);
+    }
+    for (size_t i = 1; i <= attempts; ++i)
+    {
+        test_allocator_state a = {.fail_on_attempt = i};
+        e = NULL;
+        const litryn_result made = litryn_hyphenation_liang_exceptions_create(
+            test_allocator_make(&a), canonical, sizeof(canonical) - 1, &e);
+        CHECK(made == LITRYN_OK || made == LITRYN_ERROR_OUT_OF_MEMORY);
+        if (made == LITRYN_OK)
+        {
+            setup s = {0};
+            backend b = {0};
+            CHECK(prepare(&s, "hyphenation", 0, &b, LITRYN_TYPESETTING_AUTO));
+            litryn_hyphenation_liang_context p = context(litryn_allocator_system());
+            p.exceptions = e;
+            litryn_hyphenation_request q = {.linebreak = s.breaks.result,
+                                            .provider = litryn_hyphenation_liang_provide,
+                                            .provider_user = &p};
+            litryn_hyphenation_report r;
+            CHECK(litryn_hyphenation_discover(litryn_allocator_system(), &q, &r) ==
+                  LITRYN_ERROR_OUT_OF_MEMORY);
+            cleanup(&s);
+            CHECK(word_breaks("hyphenation", none, e, 1, (const size_t[]){5}));
+            litryn_hyphenation_liang_exceptions_destroy(e);
+        }
+        else
+        {
+            CHECK(!e);
+        }
+        CHECK(!a.live_count && !a.metadata_error);
+    }
+    printf("Liang rules and document exceptions allocations=%zu PASS\n", attempts);
+    return true;
+}
+
 static litryn_result reject_emit(void *user, size_t start, size_t length, size_t boundary)
 {
     (void)user;
@@ -832,10 +949,319 @@ static bool callback_errors(void)
     return true;
 }
 
+/* A host's loader for one language's bytes, as given: LOADED with them, or the stated answer. */
+typedef struct given_pack
+{
+    const char *language;
+    const unsigned char *bytes;
+    size_t length;
+    litryn_hyphenation_liang_supply answer;
+    litryn_result refusal;
+    size_t asked;
+} given_pack;
+
+static litryn_result give_pack(void *user, const char *file, size_t length, litryn_vector *bytes,
+                               litryn_hyphenation_liang_supply *out)
+{
+    given_pack *g = user;
+    ++g->asked;
+    if (g->refusal != LITRYN_OK)
+        return g->refusal;
+    /* The registry asks for a language's patterns by `<tag>.hyph`. */
+    *out = strlen(g->language) + 5 == length && !memcmp(g->language, file, length - 5) &&
+                   !memcmp(file + length - 5, ".hyph", 5)
+               ? g->answer
+               : LITRYN_HYPHENATION_LIANG_ABSENT;
+    return *out == LITRYN_HYPHENATION_LIANG_LOADED
+               ? litryn_vector_append(bytes, g->bytes, g->length)
+               : LITRYN_OK;
+}
+
+/* The candidates of one word in `language` through a registry, or none when its pack is not had. */
+static bool pack_breaks(litryn_hyphenation_liang_registry *g, const char *language,
+                        const char *word, size_t *count, litryn_result *status)
+{
+    setup s = {0};
+    backend b = {0};
+    CHECK(create(&s.f, word, 0));
+    litryn_typography_request tq = request_for(&s.f);
+    tq.baseline.language = language;
+    tq.baseline.language_length = strlen(language);
+    litryn_typography_resolution tr;
+    CHECK(litryn_typography_resolve(litryn_allocator_system(), &tq, &tr) == LITRYN_OK && tr.result);
+    s.typography = tr.result;
+    CHECK(finish(&s, &b, LITRYN_TYPESETTING_AUTO));
+    litryn_hyphenation_liang_context p = {.allocator = litryn_allocator_system(), .registry = g};
+    litryn_hyphenation_request q = {.linebreak = s.breaks.result,
+                                    .provider = litryn_hyphenation_liang_provide,
+                                    .provider_user = &p};
+    litryn_hyphenation_report r;
+    *status = litryn_hyphenation_discover(litryn_allocator_system(), &q, &r);
+    *count = SIZE_MAX;
+    if (*status == LITRYN_OK)
+    {
+        litryn_hyphenation_view v;
+        CHECK(litryn_hyphenation_get(r.result, &v) == LITRYN_OK && v.span_count == 1);
+        *count = v.spans[0].available ? v.candidate_count : SIZE_MAX;
+        litryn_hyphenation_destroy(r.result);
+    }
+    cleanup(&s);
+    return true;
+}
+
+/* Reads `bytes` as language's pack through a fresh registry: its state after one word. */
+static litryn_hyphenation_liang_supply read_as(const char *language, const unsigned char *bytes,
+                                               size_t length)
+{
+    given_pack given = {.language = language,
+                        .bytes = bytes,
+                        .length = length,
+                        .answer = LITRYN_HYPHENATION_LIANG_LOADED};
+    litryn_hyphenation_liang_registry *g = NULL;
+    if (litryn_hyphenation_liang_registry_create(litryn_allocator_system(), give_pack, &given,
+                                                 &g) != LITRYN_OK)
+        return LITRYN_HYPHENATION_LIANG_UNASKED;
+    size_t count = 0;
+    litryn_result status = LITRYN_OK;
+    const bool ran = pack_breaks(g, language, "abcdefghij", &count, &status);
+    const litryn_hyphenation_liang_supply state =
+        ran && status == LITRYN_OK
+            ? litryn_hyphenation_liang_registry_state(g, language, strlen(language))
+            : LITRYN_HYPHENATION_LIANG_UNASKED;
+    litryn_hyphenation_liang_registry_destroy(g);
+    return state;
+}
+
+/* Packs on first use (TEXT_COMPOSITION "Packs on first use"): the loader is asked once per
+ * language; absent and unavailable packs are told apart and set nothing; a retry forgets only
+ * the unavailable and advances the generation; a refused load records nothing; every
+ * allocation fails cleanly; and a pack whose bytes are damaged anywhere, cut short, for another
+ * language or not of this format is unavailable, never misread. */
+static bool packs(void)
+{
+    const unsigned char *da = NULL;
+    size_t da_length = 0;
+    for (size_t i = 0; i < test_hyphenation_pack_count(); ++i)
+    {
+        const unsigned char *bytes;
+        size_t length;
+        if (!strcmp(test_hyphenation_pack(i, &bytes, &length), "da"))
+        {
+            da = bytes;
+            da_length = length;
+        }
+    }
+    CHECK(da && da_length > 40);
+    given_pack given = {.language = "da",
+                        .bytes = da,
+                        .length = da_length,
+                        .answer = LITRYN_HYPHENATION_LIANG_LOADED};
+    litryn_hyphenation_liang_registry *g = NULL;
+    CHECK(litryn_hyphenation_liang_registry_create(litryn_allocator_system(), NULL, NULL, &g) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          !g);
+    CHECK(litryn_hyphenation_liang_registry_create(litryn_allocator_system(), give_pack, &given,
+                                                   &g) == LITRYN_OK);
+    size_t count = 0;
+    litryn_result status = LITRYN_OK;
+    CHECK(litryn_hyphenation_liang_registry_state(g, "da", 2) == LITRYN_HYPHENATION_LIANG_UNASKED);
+    CHECK(pack_breaks(g, "da", "k\303\270benhavn", &count, &status) && status == LITRYN_OK &&
+          count == 2 && given.asked == 1);
+    CHECK(pack_breaks(g, "da", "\303\246bler", &count, &status) && status == LITRYN_OK &&
+          count == 1 && given.asked == 1);
+    CHECK(litryn_hyphenation_liang_registry_state(g, "da", 2) == LITRYN_HYPHENATION_LIANG_LOADED);
+    /* No pack in the release: asked once, never again, and not forgotten by a retry. */
+    CHECK(pack_breaks(g, "sv", "abcdefghij", &count, &status) && status == LITRYN_OK &&
+          count == SIZE_MAX && given.asked == 2);
+    CHECK(litryn_hyphenation_liang_registry_state(g, "sv", 2) == LITRYN_HYPHENATION_LIANG_ABSENT);
+    CHECK(!litryn_hyphenation_liang_registry_retry(g) &&
+          !litryn_hyphenation_liang_registry_generation(g));
+    /* In the release but not to be had: unavailable until a retry, then asked again. */
+    given_pack offline = {.language = "nb", .answer = LITRYN_HYPHENATION_LIANG_UNAVAILABLE};
+    litryn_hyphenation_liang_registry *h = NULL;
+    CHECK(litryn_hyphenation_liang_registry_create(litryn_allocator_system(), give_pack, &offline,
+                                                   &h) == LITRYN_OK);
+    CHECK(pack_breaks(h, "nb", "abcdefghij", &count, &status) && status == LITRYN_OK &&
+          count == SIZE_MAX && offline.asked == 1);
+    CHECK(pack_breaks(h, "nb", "abcdefghij", &count, &status) && offline.asked == 1);
+    CHECK(litryn_hyphenation_liang_registry_state(h, "nb", 2) ==
+          LITRYN_HYPHENATION_LIANG_UNAVAILABLE);
+    CHECK(litryn_hyphenation_liang_registry_retry(h) &&
+          litryn_hyphenation_liang_registry_generation(h) == 1 &&
+          litryn_hyphenation_liang_registry_state(h, "nb", 2) == LITRYN_HYPHENATION_LIANG_UNASKED);
+    CHECK(!litryn_hyphenation_liang_registry_retry(h) &&
+          litryn_hyphenation_liang_registry_generation(h) == 1);
+    /* A refused load fails the composition that asked and records nothing. */
+    offline.refusal = LITRYN_ERROR_OUT_OF_MEMORY;
+    CHECK(pack_breaks(h, "nb", "abcdefghij", &count, &status) &&
+          status == LITRYN_ERROR_OUT_OF_MEMORY && offline.asked == 2);
+    CHECK(litryn_hyphenation_liang_registry_state(h, "nb", 2) == LITRYN_HYPHENATION_LIANG_UNASKED);
+    offline.refusal = LITRYN_OK;
+    offline.answer = LITRYN_HYPHENATION_LIANG_UNASKED;
+    CHECK(pack_breaks(h, "nb", "abcdefghij", &count, &status) &&
+          status == LITRYN_ERROR_INVALID_ARGUMENT && offline.asked == 3);
+    litryn_hyphenation_liang_registry_destroy(h);
+    litryn_hyphenation_liang_registry_destroy(g);
+    /* Every allocation of a registry and of reading a pack fails cleanly, and asks again. */
+    size_t attempts = 0;
+    for (size_t i = 0;; ++i)
+    {
+        test_allocator_state a = {.fail_on_attempt = i};
+        given.asked = 0;
+        g = NULL;
+        litryn_result made = litryn_hyphenation_liang_registry_create(test_allocator_make(&a),
+                                                                      give_pack, &given, &g);
+        if (made == LITRYN_OK)
+        {
+            CHECK(pack_breaks(g, "da", "k\303\270benhavn", &count, &status));
+            made = status;
+            CHECK(status != LITRYN_OK ||
+                  (count == 2 && litryn_hyphenation_liang_registry_state(g, "da", 2) ==
+                                     LITRYN_HYPHENATION_LIANG_LOADED));
+            CHECK(status == LITRYN_OK || litryn_hyphenation_liang_registry_state(g, "da", 2) ==
+                                             LITRYN_HYPHENATION_LIANG_UNASKED);
+            litryn_hyphenation_liang_registry_destroy(g);
+        }
+        CHECK(!a.live_count && !a.metadata_error);
+        CHECK(made == LITRYN_OK || made == LITRYN_ERROR_OUT_OF_MEMORY);
+        if (made == LITRYN_OK)
+        {
+            CHECK(i == 0 || i > a.attempts);
+            attempts = a.attempts;
+            if (i)
+                break;
+        }
+    }
+    /* Damage: every byte changed, its digest made again (so the structure itself is read), every
+     * length cut short, and another language's name. None is misread or crashes. */
+    unsigned char *copy = malloc(da_length);
+    CHECK(copy);
+    size_t loaded = 0;
+    for (size_t i = 0; i < da_length - 32; ++i)
+    {
+        memcpy(copy, da, da_length);
+        copy[i] ^= (unsigned char)(i % 7 == 0 ? 0x80 : 1u << (i % 7));
+        CHECK(read_as("da", copy, da_length) == LITRYN_HYPHENATION_LIANG_UNAVAILABLE);
+        CHECK(litryn_resource_digest(copy, da_length - 32, copy + da_length - 32) == LITRYN_OK);
+        const litryn_hyphenation_liang_supply state = read_as("da", copy, da_length);
+        CHECK(state == LITRYN_HYPHENATION_LIANG_UNAVAILABLE ||
+              state == LITRYN_HYPHENATION_LIANG_LOADED);
+        loaded += state == LITRYN_HYPHENATION_LIANG_LOADED;
+    }
+    for (size_t length = 0; length < da_length; length += 1 + length / 64)
+        CHECK(read_as("da", da, length) == LITRYN_HYPHENATION_LIANG_UNAVAILABLE);
+    CHECK(read_as("da", da, da_length) == LITRYN_HYPHENATION_LIANG_LOADED);
+    CHECK(read_as("sv", da, da_length) == LITRYN_HYPHENATION_LIANG_UNAVAILABLE);
+    free(copy);
+    printf("Liang packs on first use allocations=%zu damaged-but-whole=%zu PASS\n", attempts,
+           loaded);
+    return true;
+}
+
+/* Language tags as people write them (TEXT_COMPOSITION "Language tags"): RFC 4647 lookup over
+ * the release's table, without regard to case, a single-letter subtag dropped with the one after
+ * it; a tag no row matches finds no pack and never asks the loader; text in a bare language, a
+ * region or a private-use variant hyphenates with the pack it finds, which the loader is asked
+ * for once by its own tag; and a document's exceptions listed for one tag reach every tag finding
+ * the same pack. */
+static bool lookup(void)
+{
+    static const char *const cases[][2] = {{"de", "de-1996"},
+                                           {"DE-ch", "de-1996"},
+                                           {"de-CH-1901", "de-ch-1901"},
+                                           {"de-AT", "de-1996"},
+                                           {"de-1901", "de-1901"},
+                                           {"en", "en-us"},
+                                           {"en-US", "en-us"},
+                                           {"en-GB", "en-gb"},
+                                           {"en-AU", "en-gb"},
+                                           {"en-nz", "en-gb"},
+                                           {"en-US-x-foo", "en-us"},
+                                           {"el", "el-monoton"},
+                                           {"el-polyton", "el-polyton"},
+                                           {"no", "nb"},
+                                           {"no-NO", "nb"},
+                                           {"sr", "sr-cyrl"},
+                                           {"sr-Cyrl", "sr-cyrl"},
+                                           {"sr-Latn", "sh-latn"},
+                                           {"sr-Latn-RS", "sh-latn"},
+                                           {"mn", "mn-cyrl"},
+                                           {"mn-Cyrl-x-lmc", "mn-cyrl"},
+                                           {"fi-x-school", "fi-x-school"},
+                                           {"fi-x-other", "fi"},
+                                           {"pt-BR", "pt"},
+                                           {"zh-Latn-pinyin", "zh-latn-pinyin"},
+                                           {"am", "mul-ethi"},
+                                           {"da-DK", "da"},
+                                           {"ja", NULL},
+                                           {"zh", NULL},
+                                           {"zh-Hans", NULL},
+                                           {"x-de", NULL},
+                                           {"d", NULL},
+                                           {"", NULL},
+                                           {"dee", NULL},
+                                           {"e", NULL},
+                                           {"zz-de", NULL}};
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+    {
+        const char *found = litryn_hyphenation_liang_pack(cases[i][0], strlen(cases[i][0]));
+        if (!found != !cases[i][1] || (found && strcmp(found, cases[i][1])))
+            fprintf(stderr, "lookup %s: %s\n", cases[i][0], found ? found : "none");
+        CHECK(!found == !cases[i][1] && (!found || !strcmp(found, cases[i][1])));
+    }
+    CHECK(!litryn_hyphenation_liang_pack(NULL, 0) && !litryn_hyphenation_liang_pack("de", 0));
+    /* Only the tag's own bytes count: "de-1996" cut to two is German's row. */
+    CHECK(!strcmp(litryn_hyphenation_liang_pack("de-1996", 2), "de-1996"));
+    const unsigned char *da = NULL;
+    size_t da_length = 0;
+    for (size_t i = 0; i < test_hyphenation_pack_count(); ++i)
+    {
+        const unsigned char *bytes;
+        size_t length;
+        if (!strcmp(test_hyphenation_pack(i, &bytes, &length), "da"))
+        {
+            da = bytes;
+            da_length = length;
+        }
+    }
+    given_pack given = {.language = "da",
+                        .bytes = da,
+                        .length = da_length,
+                        .answer = LITRYN_HYPHENATION_LIANG_LOADED};
+    litryn_hyphenation_liang_registry *g = NULL;
+    CHECK(da && litryn_hyphenation_liang_registry_create(litryn_allocator_system(), give_pack,
+                                                         &given, &g) == LITRYN_OK);
+    size_t count = 0;
+    litryn_result status = LITRYN_OK;
+    CHECK(litryn_hyphenation_liang_registry_state(g, "da-DK", 5) ==
+          LITRYN_HYPHENATION_LIANG_UNASKED);
+    CHECK(pack_breaks(g, "da-DK", "k\303\270benhavn", &count, &status) && status == LITRYN_OK &&
+          count == 2 && given.asked == 1);
+    CHECK(pack_breaks(g, "da", "k\303\270benhavn", &count, &status) && status == LITRYN_OK &&
+          count == 2 && given.asked == 1);
+    CHECK(litryn_hyphenation_liang_registry_state(g, "da-x-old", 8) ==
+          LITRYN_HYPHENATION_LIANG_LOADED);
+    CHECK(pack_breaks(g, "ja", "k\303\270benhavn", &count, &status) && status == LITRYN_OK &&
+          count == SIZE_MAX && given.asked == 1);
+    CHECK(litryn_hyphenation_liang_registry_state(g, "ja", 2) == LITRYN_HYPHENATION_LIANG_ABSENT);
+    litryn_hyphenation_liang_registry_destroy(g);
+    /* Words listed for `en` reach text in en-US and en-us-x-foo, whose pack is en-us; words
+     * listed for en-GB reach none of it. */
+    static const unsigned char canonical[] = "en\0hyphe-nation\0\0en-gb\0hyp-henation\0\0";
+    litryn_hyphenation_liang_exceptions *e = NULL;
+    CHECK(litryn_hyphenation_liang_exceptions_create(litryn_allocator_system(), canonical,
+                                                     sizeof(canonical) - 1, &e) == LITRYN_OK);
+    CHECK(
+        word_breaks("hyphenation", (litryn_hyphenation_liang_rules){0}, e, 1, (const size_t[]){5}));
+    litryn_hyphenation_liang_exceptions_destroy(e);
+    printf("Liang language lookup cases=%zu PASS\n", sizeof(cases) / sizeof(*cases));
+    return true;
+}
+
 int main(void)
 {
     if (!real_words() || !logical_words() || !transparency() || !boundaries() || !locality() ||
-        !allocation() || !callback_errors())
+        !allocation() || !callback_errors() || !document_rules() || !packs() || !lookup())
         return 1;
 #ifdef LITRYN_TEST_OPTIMIZER
     if (!optimize_authored_word())

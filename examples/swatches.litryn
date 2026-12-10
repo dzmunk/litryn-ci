@@ -1,22 +1,22 @@
 -- Swatches: colours named once with \let and used by name. A tint is a share of a colour's ink
 -- over white; a grey is a share of black; a gradient runs between colours across its shape, a
--- fill's or a stroke's (the sun's ring, dusk), or across the frame its text stands in (the
--- heading, tide).
+-- fill's or any line's (the sun's ring, dusk; the shore's top edge, a line named shore), or
+-- across the frame its text stands in (the heading and its underline, tide).
 -- Change a colour's definition and every reader follows, gradients included.
 \let(harbour: (r: 31, g: 78, b: 121), rust: (r: 180, g: 80, b: 40), sand: (r: 222, g: 203, b: 164),
   pale-harbour: \tint(harbour, amount: 25%),
   sky: \linear-gradient([pale-harbour, \tint(harbour, amount: 60%)], angle: 90deg),
   dusk: \linear-gradient([rust, sand], angle: 90deg),
-  tide: \linear-gradient([harbour, rust], angle: 0deg))
+  tide: \linear-gradient([harbour, rust], angle: 0deg),
+  shore: (paint: tide, width: 1.5pt))
 
-\style(basic, font-size: 11pt)
-\document(style: basic)
-\style(lead, font-size: 14pt, color: tide)
+\document(font-size: 11pt)
+\style(lead, font-size: 14pt, color: tide, underline: true)
 \style(aside, color: (gray: 60%))
 
 \page(chart, size: a6){
-  \rectangle(x: 0mm, y: 0mm, width: 105mm, height: 40mm, fill: sky)
-  \rectangle(x: 0mm, y: 40mm, width: 105mm, height: 12mm, fill: sand)
+  \rectangle(width: 105mm, height: 40mm, fill: sky)
+  \rectangle(x: 0mm, y: 40mm, width: 105mm, height: 12mm, fill: sand, stroke: (top: shore))
   \rectangle(x: 12mm, y: 30mm, width: 8mm, height: 8mm, fill: rust)
   \ellipse(x: 78mm, y: 6mm, width: 16mm, height: 16mm, fill: sand, stroke: (paint: dusk, width: 2pt))
   \line(x: 12mm, y: 60mm, to: (x: 81mm, y: 0mm),

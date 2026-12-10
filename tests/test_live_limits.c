@@ -1,7 +1,9 @@
 /* Controlled private counter-endpoint witness. Include the owning implementation
  * so impossible-to-reach uint64 endpoints can be set without a production setter
  * or billions of source edits. All checked operations below are production APIs. */
-#include "../cli/live_session.c"
+#include "../app/live_session.c"
+#include "native_policy.h"
+#include "platform.h"
 #include "test.h"
 #include "test_live_native.h"
 
@@ -27,11 +29,7 @@ static bool counter_boundaries(void)
     CHECK(litryn_live_prepare(s, UINT64_MAX, 1, 1, &report) == LITRYN_ERROR_LIMIT &&
           report.attempt == 123);
     s->state.publications = 1;
-    s->state.source_compared = SIZE_MAX;
     litryn_live_update update = {.revision = 123};
-    CHECK(litryn_live_import(s, UINT64_MAX, 1, source, length, &update) == LITRYN_ERROR_LIMIT &&
-          update.revision == 123);
-    s->state.source_compared = 0;
     s->state.authored_spliced = SIZE_MAX;
     const litryn_source_edit edit = {text, 1, "Y", 1};
     CHECK(litryn_live_apply(s, UINT64_MAX, 1, &edit, 1, &update) == LITRYN_ERROR_LIMIT &&
@@ -46,7 +44,7 @@ static bool counter_boundaries(void)
           old.source_length == length && old.source[text] == 'X');
     CHECK(litryn_source_revision(s->source) == 1);
     litryn_live_destroy(s);
-    puts("PASS live counter endpoints: epoch, attempts/publications, source work and frontend "
+    puts("PASS live counter endpoints: epoch, attempts/publications and frontend "
          "counters never wrap; prior publication unchanged");
     return true;
 }
@@ -78,12 +76,55 @@ static bool memory_refusal_is_3217(void)
 }
 #endif
 
+/* The hosts' memory quota (DEVELOPMENT "No artificial limits"): what the platform reports
+ * available, less a headroom; no fixed number. */
+static bool host_memory_quota(void)
+{
+    static const char meminfo[] = "MemTotal:       15728640 kB\nMemFree:          1000 kB\n"
+                                  "MemAvailable:    6291456 kB\nBuffers:            0 kB\n";
+    uint64_t bytes = 0;
+    CHECK(litryn_platform_meminfo_available(meminfo, sizeof(meminfo) - 1, &bytes) &&
+          bytes == UINT64_C(6291456) * 1024);
+    CHECK(!litryn_platform_meminfo_available("MemTotal: 1 kB\n", 15, &bytes));
+    CHECK(!litryn_platform_meminfo_available("MemAvailable: x kB\n", 19, &bytes));
+    CHECK(!litryn_platform_meminfo_available("MemAvailable: 12", 16, &bytes));
+    /* A cgroup's room: memory.max less memory.current; "max" is no limit. */
+    CHECK(litryn_platform_cgroup_room("2147483648\n", 11, "1073741824\n", 11, &bytes) &&
+          bytes == UINT64_C(1073741824));
+    CHECK(litryn_platform_cgroup_room("100\n", 4, "200\n", 4, &bytes) && bytes == 0);
+    CHECK(!litryn_platform_cgroup_room("max\n", 4, "200\n", 4, &bytes));
+    CHECK(!litryn_platform_cgroup_room("", 0, "200\n", 4, &bytes));
+    /* An eighth of headroom, at least 64 MiB, never more than half. */
+    const uint64_t mib = UINT64_C(1) << 20;
+    if (SIZE_MAX > UINT32_MAX)
+    {
+        CHECK(litryn_native_memory_headroom(2048 * mib) == (size_t)(2048 * mib - 256 * mib));
+    }
+    CHECK(litryn_native_memory_headroom(256 * mib) == (size_t)(192 * mib));
+    CHECK(litryn_native_memory_headroom(100 * mib) == (size_t)(50 * mib));
+    CHECK(litryn_native_memory_headroom(0) == 0);
+    /* --memory and LITRYN_MEMORY. */
+    size_t size = 0;
+    CHECK(litryn_native_memory_size("4096", &size) && size == 4096);
+    CHECK(litryn_native_memory_size("64M", &size) && size == (size_t)(64 * mib));
+    CHECK(litryn_native_memory_size("3K", &size) && size == 3072);
+    CHECK(litryn_native_memory_size("1G", &size) && size == (size_t)(1024 * mib));
+    CHECK(!litryn_native_memory_size("", &size) && !litryn_native_memory_size("0", &size) &&
+          !litryn_native_memory_size("2GB", &size) && !litryn_native_memory_size("M", &size) &&
+          !litryn_native_memory_size("-1", &size) && !litryn_native_memory_size("1.5G", &size) &&
+          !litryn_native_memory_size("99999999999999999999", &size) &&
+          !litryn_native_memory_size("20000000T", &size));
+    /* This machine's: some memory, never zero. */
+    CHECK(litryn_native_memory_quota() > 0);
+    return true;
+}
+
 int main(void)
 {
     test_allocator_state fonts = {0};
     if (!session_fonts(&fonts))
         return 1;
-    int result = counter_boundaries() ? 0 : 1;
+    int result = counter_boundaries() && host_memory_quota() ? 0 : 1;
 #if LITRYN_NATIVE_RASTER
     result = result || !memory_refusal_is_3217();
 #endif

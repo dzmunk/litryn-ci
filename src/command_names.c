@@ -8,7 +8,7 @@ bool litryn_name_start(int c, bool command)
 }
 
 /* A name is letters, digits and hyphens; a hyphen continues it only before a letter or digit
- * (LANGUAGE_12 §12, "Tokens"). */
+ * (LANGUAGE §12, "Tokens"). */
 bool litryn_name_continues(int byte, int following)
 {
     const bool word = litryn_name_start(byte, false) || (byte >= '0' && byte <= '9');
@@ -34,10 +34,20 @@ bool litryn_name_valid(const unsigned char *bytes, size_t length, bool command)
 
 bool litryn_command_reserved(const unsigned char *bytes, size_t length)
 {
-#define MATCH(name, flow, syntax, core) \
+#define MATCH(name) \
     if (length == sizeof(name) - 1 && bytes != NULL && memcmp(bytes, name, length) == 0) \
         return true;
-    LITRYN_COMMAND_CATALOG(MATCH)
+    LITRYN_PLANNED_COMMANDS(MATCH)
 #undef MATCH
-    return false;
+    return litryn_command_subject(bytes, length) != NULL;
+}
+
+const char *litryn_command_subject(const unsigned char *bytes, size_t length)
+{
+#define SUBJECT(name, subject) \
+    if (length == sizeof(name) - 1 && bytes != NULL && memcmp(bytes, name, length) == 0) \
+        return subject;
+    LITRYN_BUILT_IN_COMMANDS(SUBJECT)
+#undef SUBJECT
+    return NULL;
 }

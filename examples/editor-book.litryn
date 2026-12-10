@@ -1,6 +1,5 @@
-\style(basic, align: justify, hyphenate: true, glyph-scaling: (min: 99%, max: 101%), protrusion: true)
-\document(style: basic)
-\paginate(text, margin: (right: 1.1in, left: 0.9in)){
+\document(align: justify, glyph-scaling: (min: 99%, max: 101%), protrusion: true)
+\paginate(text, width: 6in, height: 9in, margin: (right: 1.1in, left: 0.9in)){
 Typography begins with the rhythm of ordinary prose. The same words can form an uneven edge or a carefully justified column. Open Typography and change Alignment to Justify. Native word spaces absorb a bounded part of the remaining width; the last line stays ragged.
 
 Read this paragraph from either side of the editor. Select a word, replace it, and use Undo to bring it back. Changing a document setting uses that same history. The source stores the exact policy, and a downloaded copy carries those choices with it.

@@ -1,7 +1,7 @@
 // A story of forty pages threaded through a frame on each page, composed with one wrap on its last
-// page, one in its middle and one on every fourth page, through the same route as any document
-// (W1b): the paragraphs ahead of a wrap merge their window's states, so each composes within its
-// allowance, as the same story with no wrap does, in about its time, and the pages before its wrap
+// page, one in its middle and one on every fourth page, through the same route as any document:
+// the paragraphs ahead of a wrap merge their window's states, so each composes as the same
+// story with no wrap does, in about its time, and the pages before its wrap
 // set exactly the story's lines with no wrap (read back with pdftotext where it is installed). A
 // shaped frame on the last page, a page of text inside an ellipse, a wrap on the second of two
 // pages and the Text wrap example compose too, and so does the story holding inline maths and
@@ -12,9 +12,28 @@ import { spawnSync } from 'node:child_process';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { temporaryDirectory } from './temporary_directory.mjs';
 
 const litryn = path.resolve(process.argv[2]);
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-wrap-capacity-'));
+// At the sanitizer size (LITRYN_TEST_SIZE=reduced, docs/VALIDATION.md "Sanitizer sizes") these
+// compiles are left out: the others reach every line and branch of src/, app/ and cli/ they do.
+const left = new Set(
+    process.env.LITRYN_TEST_SIZE === 'reduced'
+        ? [
+              'last page',
+              'every fourth page',
+              'shaped last page',
+              'two pages, four paragraphs',
+              'two pages, eight paragraphs',
+              'two pages, eight paragraphs, both sides',
+              'two pages, eight paragraphs, footnotes',
+              'every fourth page, both sides',
+              'objects, every fourth page',
+              'every fourth page, line by line',
+          ]
+        : [],
+);
+const directory = temporaryDirectory('litryn-wrap-capacity-');
 const paragraph = (
     'The harbour is sheltered by two breakwaters, the north one running out from the ' +
     'lighthouse and the south one from the old customs house, and between their heads the ' +
@@ -42,7 +61,7 @@ const story = (wrapped) =>
                 .join('\n\n')}}`,
         '',
     ].join('\n');
-// Footnotes beside a wrap (W5): a mark in every third paragraph, the notes at each page's foot,
+// Footnotes beside a wrap: a mark in every third paragraph, the notes at each page's foot,
 // their paragraphs searched in windows as without them.
 const noted = (text) => {
     let n = 0;
@@ -63,11 +82,12 @@ const compile = (input, output) =>
             '-o',
             output,
             '--font-dir',
-            path.resolve('tests/fonts/tinos'),
+            path.resolve('dependencies/fonts/tinos'),
             '--library-root',
             path.resolve('examples'),
             '--math-font',
-            path.resolve('tests/fonts/stix-two-math/STIXTwoMath-Regular.otf'),
+            path.resolve('dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf'),
+            '--verbose',
         ],
         { encoding: 'utf8', maxBuffer: 1 << 26 },
     );
@@ -86,6 +106,7 @@ try {
             maxBuffer: 1 << 26,
         }).stdout;
     for (const [name, wrapped] of cases) {
+        if (left.has(name)) continue;
         const stem = name.replaceAll(' ', '-');
         const file = path.join(directory, `${stem}.litryn`);
         const pdf = path.join(directory, `${stem}.pdf`);
@@ -103,7 +124,7 @@ try {
             assert.equal(before, text(path.join(directory, 'none.pdf'), first), name);
         }
     }
-    // Shaped frames (STATUS "Shaped frames"): the same story with its last frame an ellipse,
+    // Shaped frames: the same story with its last frame an ellipse,
     // and a whole page of text inside one.
     {
         const shaped = story(() => false).replace(
@@ -122,6 +143,7 @@ try {
             ['shaped last page', shaped, pages],
             ['page in an ellipse', page, 1],
         ]) {
+            if (left.has(name)) continue;
             const file = path.join(directory, `${name.replaceAll(' ', '-')}.litryn`);
             await fs.writeFile(file, text);
             const began = performance.now();
@@ -151,7 +173,7 @@ try {
             '\\style(b,font-family:"Tinos",font-size:10pt,leading:13pt)\n\\document(style:b)\n' +
             '\\page(p,width:8.5in,height:11in){\n  \\frame(f,x:0.75in,y:0.75in,' +
             `shape:\\ellipse(width:3.5in,height:4in)){${paragraph}}\n}\n`;
-        // Text on both sides (STATUS "Text wrap"): the rectangle in the middle of the column,
+        // Text on both sides: the rectangle in the middle of the column,
         // wrap-side: both; and a page in a frame with a notch, text on both its sides.
         const both = (text) =>
             text
@@ -180,6 +202,7 @@ try {
             ['a paragraph in an ellipse', ellipse, 1],
             ['Text wrap example', await fs.readFile('examples/text-wrap.litryn', 'utf8'), 5],
         ]) {
+            if (left.has(name)) continue;
             const file = path.join(directory, `${name.replace(/[^a-z]+/gi, '-')}.litryn`);
             await fs.writeFile(file, text);
             const began = performance.now();
@@ -189,7 +212,7 @@ try {
             assert.equal(Number(/pages=(\d+)/.exec(result.stderr)?.[1]), count, name);
         }
     }
-    // Where lines actually fall (W5b): stories with an object at a column's top or bottom and a
+    // Where lines actually fall: stories with an object at a column's top or bottom and a
     // wrap, each composed one read back with pdftotext -bbox, no word inside the wrap's box (a
     // move a wrap meets is refused, 3160, and not read; a wrapped page the story does not reach
     // is not counted).
@@ -260,11 +283,11 @@ try {
         assert(read >= 4, `edged: ${read} of 12 read`);
         times['objects at an edge beside a wrap, read'] = read;
     }
-    // Inline objects (LANGUAGE_12 §5, §12): the story with two formulas and a group taller than
+    // Inline objects (LANGUAGE §5, §12): the story with two formulas and a group taller than
     // the text in every sentence, beside a wrap on every fourth page, on one side and on both,
     // and composed line by line; the plain story line by line too. The search's index certifies
     // their lines (PARAGRAPH_OPTIMIZATION, "Interactive safe-edge engine"): composed exactly for
-    // each place the search reached, each exhausted its allowance.
+    // each place the search reached.
     {
         const sentence =
             'The harbour is sheltered by two breakwaters \\(x_{i}^2 + y_{i}^2 = r^2\\), the north ' +
@@ -295,6 +318,7 @@ try {
             ['objects, every fourth page, line by line', line(objects(story(fourth)))],
             ['every fourth page, line by line', line(story(fourth))],
         ]) {
+            if (left.has(name)) continue;
             assert.notEqual(text, story(fourth), name);
             const file = path.join(directory, `${name.replace(/[^a-z]+/gi, '-')}.litryn`);
             await fs.writeFile(file, text);
@@ -305,11 +329,9 @@ try {
             assert.equal(Number(/pages=(\d+)/.exec(result.stderr)?.[1]), pages, name);
         }
     }
-    // A paginate whose decoration wraps every page it generates (W2e): no route is uniform, and
+    // A paginate whose decoration wraps every page it generates: no route is uniform, and
     // each page's paragraphs meet the wrap, so it takes more pages than the same 60 paragraphs
-    // with the decoration unwrapped. Each growth pass is a trial with the story's whole allowance
-    // and only the settled one is debited (W5d), so 200 such paragraphs compose too, where passes
-    // sharing one allowance ran out at 80.
+    // with the decoration unwrapped; 200 such paragraphs compose too.
     {
         const paginated = (entry, paragraphs = 60) =>
             '\\style(b,font-family:"Tinos",font-size:10pt,leading:13pt)\n\\document(style:b)\n' +

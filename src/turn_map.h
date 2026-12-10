@@ -3,10 +3,10 @@
 #include "litryn/result.h"
 #include <stdint.h>
 
-/* The one arithmetic a turned glyph and its caret stand by (STATUS "Text on a path",
- * litryn_glyph_turn): Q31.32 products truncated toward zero, shared by glyph geometry, inspection
- * capture and the editing index so a caret edge and a glyph turned by the same turn agree to the
- * unit. Header-only: the inspection module links no geometry. */
+/* The one arithmetic a turned glyph and its caret stand by (litryn_glyph_turn): Q31.32 products
+ * truncated toward zero, shared by glyph geometry, inspection capture and the editing index so a
+ * caret edge and a glyph turned by the same turn agree to the unit. Header-only: the inspection
+ * module links no geometry. */
 
 /* t * u / 2^32, truncated toward zero; LIMIT past int64. */
 static inline litryn_result litryn_turn_product(int64_t t, int64_t u, int64_t *out)
@@ -113,5 +113,17 @@ static inline litryn_result litryn_turn_bounds(const int64_t axes[4], const int6
     out[2] = box[2] + 1;
     out[3] = box[3] + 1;
     return LITRYN_OK;
+}
+
+/* The mean of two points, toward negative infinity, without overflow or a shift of a negative
+ * value: where two pieces of something bent onto a path meet, each having turned their shared
+ * edge its own way (a bent rule's pieces, a bent paragraph box at a chord's vertex). */
+static inline void litryn_turn_mean(const int64_t a[2], const int64_t b[2], int64_t out[2])
+{
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        const int64_t odd = a[i] % 2 + b[i] % 2;
+        out[i] = a[i] / 2 + b[i] / 2 + (odd >= 0 ? odd / 2 : (odd - 1) / 2);
+    }
 }
 #endif
