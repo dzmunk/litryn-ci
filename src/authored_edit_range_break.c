@@ -1532,6 +1532,121 @@ litryn_result litryn_edit_range_join_body(const litryn_authored_result *result,
     return status;
 }
 
+/* Whether [from, to) of the text under `node` shows anything: a letter or mark, a tab or a space
+ * of a kind, an object, a field or a note's mark. Whitespace, a `\space` of no kind and a line
+ * break show nothing at a paragraph's edge, where they are not set, so a heading or an item holding
+ * only them has no text (EDITING "Enter in a heading or a list item"). Past BREAK_DEPTH the text
+ * counts as shown, which keeps it. */
+static litryn_result flow_shows(const litryn_authored_text_edit_request *r,
+                                litryn_authored_handle node, size_t from, size_t to, size_t depth,
+                                bool *out, litryn_authored_edit_measurement *work)
+{
+    *out = false;
+    if (from >= to)
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_node_info info;
+    litryn_result status = litryn_authored_result_node(r->result, node, &info);
+    ++work->authored_records_inspected;
+    for (size_t i = 0; status == LITRYN_OK && !*out && i < info.child_count; ++i)
+    {
+        litryn_authored_handle child;
+        litryn_authored_node_info kind;
+        litryn_authored_origin whole;
+        status = litryn_authored_result_child(r->result, node, i, &child);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_result_node(r->result, child, &kind);
+        }
+        if (status == LITRYN_OK)
+        {
+            status = litryn_edit_node_whole(r->result, child, &whole);
+        }
+        work->authored_records_inspected += 2;
+        if (status != LITRYN_OK || whole.source_entry || whole.start >= to ||
+            whole.start + whole.length <= from)
+        {
+            *out = status == LITRYN_OK && whole.source_entry;
+            continue;
+        }
+        if (kind.kind == LITRYN_AUTHORED_TEXT)
+        {
+            size_t count = 0;
+            status = litryn_authored_result_text_fragment_count(r->result, child, &count);
+            for (size_t f = 0; status == LITRYN_OK && !*out && f < count; ++f)
+            {
+                litryn_authored_text_fragment fragment;
+                status = litryn_authored_result_text_fragment(r->result, child, f, &fragment);
+                ++work->authored_records_inspected;
+                const size_t start = fragment.origin.start;
+                const size_t end = start + fragment.origin.length;
+                if (status != LITRYN_OK || start >= to || end <= from)
+                {
+                    continue;
+                }
+                if (fragment.kind == LITRYN_AUTHORED_TEXT_LITERAL_BYTES)
+                {
+                    for (size_t at = start > from ? start : from;
+                         status == LITRYN_OK && !*out && at < (end < to ? end : to); ++at)
+                    {
+                        unsigned char byte;
+                        status = flow_byte(r, at, &byte, work);
+                        *out = status == LITRYN_OK && !flow_space(byte);
+                    }
+                }
+                else
+                {
+                    *out = fragment.kind != LITRYN_AUTHORED_TEXT_SOFT_WHITESPACE &&
+                           fragment.kind != LITRYN_AUTHORED_TEXT_HORIZONTAL_WHITESPACE &&
+                           fragment.kind != LITRYN_AUTHORED_TEXT_HARD_BREAK &&
+                           !(fragment.kind == LITRYN_AUTHORED_TEXT_EXPLICIT_SPACE &&
+                             fragment.value == ' ');
+                }
+            }
+        }
+        else if (kind.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR)
+        {
+            continue;
+        }
+        else if (depth + 1 >= BREAK_DEPTH)
+        {
+            *out = true;
+        }
+        else if (kind.kind == LITRYN_AUTHORED_PARAGRAPH || kind.kind == LITRYN_AUTHORED_CONTENT ||
+                 kind.kind == LITRYN_AUTHORED_STRONG || kind.kind == LITRYN_AUTHORED_EMPHASIS ||
+                 kind.kind == LITRYN_AUTHORED_STRIKE || kind.kind == LITRYN_AUTHORED_UNDERLINE)
+        {
+            status = flow_shows(r, child, from, to, depth + 1, out, work);
+        }
+        else if (kind.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+        {
+            litryn_authored_construct_info construct;
+            status = litryn_authored_result_construct(r->result, child, &construct);
+            ++work->authored_records_inspected;
+            litryn_authored_handle body = litryn_authored_handle_null();
+            if (status == LITRYN_OK && (construct.core_form == LITRYN_AUTHORED_CORE_STYLE ||
+                                        construct.core_form == LITRYN_AUTHORED_CORE_LINK))
+            {
+                status = litryn_edit_range_join_body(r->result, child, &body, work);
+            }
+            if (status == LITRYN_OK && litryn_authored_handle_is_valid(body))
+            {
+                status = flow_shows(r, body, from, to, depth + 1, out, work);
+            }
+            else
+            {
+                *out = status == LITRYN_OK && construct.core_form != LITRYN_AUTHORED_CORE_BLANKLINE;
+            }
+        }
+        else
+        {
+            *out = true;
+        }
+    }
+    return status;
+}
+
 /* The first text of the rest after a break, from `at` in `flow` (*out SIZE_MAX when the rest starts
  * at a call holding none): into the fixed scopes, spans and blocks it starts with, past the
  * spaces at their bodies' starts. */
@@ -1750,10 +1865,24 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
     {
         return status;
     }
-    /* What stays on each side of the cut: none when only spaces and the wrappers' own braces lie
-     * between it and the container's braces. */
+    /* What stays on each side of the cut: none when it shows nothing (flow_shows), as when only
+     * spaces and the wrappers' own braces lie between it and the container's braces. A container
+     * whose text shows nothing on either side keeps the bytes' rule. */
     bool before = false, after = false;
+    litryn_authored_handle box_body = litryn_authored_handle_null();
     if (!marker)
+    {
+        status = litryn_edit_range_join_body(r->result, handles[container], &box_body, &work);
+    }
+    if (status == LITRYN_OK && !marker && litryn_authored_handle_is_valid(box_body))
+    {
+        status = flow_shows(r, box_body, box->interior_start, from, 0, &before, &work);
+        if (status == LITRYN_OK)
+        {
+            status = flow_shows(r, box_body, to, box->interior_end, 0, &after, &work);
+        }
+    }
+    if (status == LITRYN_OK && !marker && !before && !after)
     {
         bool blank = true;
         size_t at = box->interior_start;
@@ -2236,7 +2365,7 @@ static litryn_result caption_break(litryn_allocator allocator,
     }
     /* The path down to the Text: through a figure, then its caption. */
     break_step figure = {.core = LITRYN_AUTHORED_CORE_NONE}, caption = figure;
-    litryn_authored_handle owner = scope.content;
+    litryn_authored_handle owner = scope.content, caption_body = litryn_authored_handle_null();
     for (size_t steps = 0;; ++steps)
     {
         litryn_authored_handle child;
@@ -2311,6 +2440,10 @@ static litryn_result caption_break(litryn_allocator allocator,
         {
             return status;
         }
+        if (step.core == LITRYN_AUTHORED_CORE_CAPTION)
+        {
+            caption_body = content;
+        }
         if (step.core == LITRYN_AUTHORED_CORE_CAPTION || step.core == LITRYN_AUTHORED_CORE_FIGURE)
         {
             bool ok = false;
@@ -2329,13 +2462,16 @@ static litryn_result caption_break(litryn_allocator allocator,
         return LITRYN_OK;
     }
     *out_applies = true;
-    /* Only spaces and closings between the caret and the figure's end: the caption's text's end. */
+    /* Nothing shown between the caret and the caption's end, and only spaces and closings to the
+     * figure's end: the caption's text's end. */
     const size_t figure_end = figure.whole.start + figure.whole.length;
     const size_t caption_end = caption.whole.start + caption.whole.length;
     bool at_end = from == to;
     if (at_end)
     {
-        status = flow_blank(r, to, caption.interior_end, &at_end, &work);
+        bool shown = false;
+        status = flow_shows(r, caption_body, to, caption.interior_end, 0, &shown, &work);
+        at_end = !shown;
     }
     if (status == LITRYN_OK && at_end)
     {
