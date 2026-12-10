@@ -6,10 +6,9 @@ import { colorOf } from '../../edits/paint_values';
 import { LENGTH_UNITS } from '../../edits/pages';
 import { colourWell } from '../kit/colour_well';
 import { make } from '../kit/dom';
-import type { KitField } from '../kit/field';
 import { type KitNumberField, numberField } from '../kit/number_field';
 import { type KitSection, panelSection } from '../kit/section';
-import { selectField } from '../kit/select_field';
+import { type KitSelectField, selectField } from '../kit/select_field';
 import type { UiContext } from '../shell/context';
 import { type Commit, type Marked, committer, refusal, showValue } from './field_commit';
 import { type InTextFacts, inTextFacts, sameInText } from './in_text_facts';
@@ -53,14 +52,14 @@ export function writtenPaint(value: string | null): string {
 
 type KitColourWell = ReturnType<typeof colourWell>;
 type Fields = {
-    anchor: KitField<HTMLSelectElement>;
+    anchor: KitSelectField;
     x: KitNumberField;
     y: KitNumberField;
     width: KitNumberField;
     height: KitNumberField;
     fill: KitColourWell;
     stroke: KitColourWell;
-    wrap: KitField<HTMLSelectElement>;
+    wrap: KitSelectField;
 };
 
 /** A field's name, its label and its hook. */

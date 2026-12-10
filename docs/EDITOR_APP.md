@@ -131,7 +131,8 @@ one at a time too: a query, an Open or a reveal made while a request is in fligh
 A problem travels as its code alone (`Problem = {code, from, to}`), its text that of
 [`protocol/problems.txt`](../protocol/problems.txt), the problems section of the one catalogue whose
 other section is the editor's [messages](#messages); `tools/catalogue.py --check` keeps
-`src/problem_text.c` and `apps/editor/src/problem_text.ts` current with every code covered.
+`src/problem_text.c`, `apps/editor/src/problem_text.ts` and `apps/editor/src/problem_kept.ts` current
+with every code covered.
 
 ### Names
 
@@ -295,7 +296,7 @@ typography shortcuts write through 18 and 59.
 | 15 `composition_state`; 16 `set_composition`; 17 `set_language`; 18 `composition_record` | The document style's composition and default language, read without layout or Lua; one field; the language; the whole record flat in `\document`, none removing it. |
 | 25 `story_composition`; 94 `story_settings` | A field of a story's text (a declared story or `@@paginateN`) on a `\block` wrapping all of it, created as `\block(field:value){…}` and removed with its last option, the text kept byte for byte; a frame's own text, a repeated copy and an unknown story refuse. What its first paragraph starts from. |
 | 36 `style_composition`; 56 `paragraph_composition` | A style's override (container and profile-only fields are not setters); a local field at a native target, a reset removing it rather than copying an inherited value. |
-| 57 `paragraph_settings`; 58 `style_settings` | Settings by native target, or by a source caret or range mapped as by 13; a style's: values, mixed and supplier masks, each field's supplying scope (engine, document, paragraph style, local, enclosing); 57 adds the written scopes round the paragraph, its `\list`, and its numbered element with its own `numbering:`, `start:`, `style:` and `label-style:` and its kind's `for:` counter options, and in a caption the `label-separator:` of its `for: \caption` style. Mixed selections are read-only. |
+| 57 `paragraph_settings`; 58 `style_settings` | Settings by native target, or by a source caret or range mapped as by 13; a style's: values, mixed and supplier masks, each field's supplying scope (engine, document, paragraph style, local, enclosing); 57 adds the written scopes round the paragraph, its `\list`, and its numbered element with its own `numbering:`, `start:`, `style:` and `label-style:` and its kind's `for:` counter options, and in a caption the `label-separator:` of its `for: \caption` style; and what one paragraph resolves to where it starts (its family, weight, size, tracking and baseline shift, its spaces and indents, and its leading where a rule writes one), which Properties and the Text toolbar show muted in a field nothing round the paragraph writes. Mixed selections are read-only. |
 | 95 `paragraph_fields` | A paragraph's own fields at a native target, never its style, an identifying or element-only option, or a cell's `span` or paint: set one, clear all, move them into its style (composition parts merged by name) or a new `\style(name, base: its style, fields…)`, or remove the style its scope names. A set may be a text property, paragraph field, box option, an option of its `\list` (checked by compiling; a refused value sets `tree_refusal`), numbered element or kind (as 84; a caption's `label-separator:` in its `for: \caption` style), or a shared value. Values are checked as a style's (tab stops, a drop cap's style and a marker refuse); `inherit`, `none`, `0` or `column` removes; a paint naming no paint is 3325; a stroke part edits the scope's `stroke:`. A paragraph without its own scope gains `\block(…){…}` (a bare cell `\cell(…){…}`); a scope holding other paragraphs, a comment in what changes, a library's style and another file's refuse. |
 
 #### Styles
@@ -440,8 +441,13 @@ it. A key the page refuses is said, even while its page is being replaced; one p
 page that shows no caret asks for one.
 Leaving the field ends the continuation, its input kept for recovery. Only a frame replaced whole
 takes its field with it, the new field taking the keyboard in the same task. While the person has
-moved the keyboard to another control (the document name, a field, a menu or a dialog), the page
-shows no caret and a publication adopted meanwhile leaves the keyboard where it is. A key handed
+moved the keyboard to an editing control of the shell (a native field or editable text, a control
+whose role takes keys — textbox, combobox, listbox, spinbutton, slider, searchbox — or an open
+menu), the page shows no caret and a caret it restores (a publication adopted) leaves the keyboard
+where it is; a plain button, switch or check box holds none, so after Bold typing goes on in the
+document. A choice made with the mouse in a menu or dropdown gives the keyboard back to the pane
+being edited, as Word does; one made with the keys keeps it on the control, and a dialog keeps its
+own (`tests/editor_select_apply_browser.mjs`). A key handed
 over before the page its last edit brought placed its caret begins a new continuation there.
 `tests/editor_keyboard_owner_browser.mjs` proves it with replies held 500 ms in Chrome, with touch
 and mobile emulation, and in Firefox; `tests/editor_carried_keys_browser.mjs` presses caret keys
@@ -741,7 +747,8 @@ the selected one when it is among them, else takes the first. Nothing is chosen 
 was painted. A step that removed its object leaves the selection as it is, and so does any pointer
 or key pressed after the step before its object is found: the person's choice stands. The page view
 shows the object's handle, else what paints it, else its page (`ui/canvas/show_object.ts`),
-scrolling only a view that shows none of it, and leaves the panels as they are; the source pane
+centring it in a view that shows none of it and moving one that shows part of it the least that
+shows it whole (the view less its scroll bars), and leaves the panels as they are; the source pane
 selects the restored interval as for text.
 
 ### History and checkpoints
@@ -830,12 +837,14 @@ a constant-size summary, overlays stage only touched pages, performance marks ke
 `editor_prose_capacity_browser.mjs`). The line breaker does no emergency character wrapping; the
 browser never inserts newlines, clips or shrinks native text.
 
-Zoom, Fit width and scroll survive publication with no unscaled intermediate. Zoom scales the SVG
-viewport, never CSS zoom (which Firefox leaves out of its SVG screen transform), keeping the caret
-in view, as a visual edit does. Toggling Source, Fit and an accepted zoom return focus to the caret;
-zoom and pane resizing never reflow content; the pointer is never hidden. The status bar's activity
-shows after 100 ms and holds across a burst with a 250 ms quiet interval; dirty state reads “Unsaved
-changes”, the footer “In-memory document” unless disconnected.
+A document opens at Fit Page: the first pages shown of each document opened take the scale that
+shows the widest page whole, unless a zoom was chosen first. Zoom, Fit width and scroll survive
+publication with no unscaled intermediate. Zoom scales the SVG viewport, never CSS zoom (which
+Firefox leaves out of its SVG screen transform), keeping the caret in view, as a visual edit does.
+Toggling Source, Fit and an accepted zoom return focus to the caret; zoom and pane resizing never
+reflow content; the pointer is never hidden. The status bar's activity shows after 100 ms and holds
+across a burst with a 250 ms quiet interval; dirty state reads “Unsaved changes”, the footer
+“In-memory document” unless disconnected.
 
 ## Files, recovery and serving
 
@@ -1130,8 +1139,11 @@ rewritten to the new interaction with the same assertions on source, history and
 
 **Tokens.** `apps/editor/src/ui/styles/tokens.css` holds every token (spacing on a 4px grid) and the
 interface faces' `@font-face` rules and is the only file with colour literals or raw pixel lengths.
-Light is the default; `data-theme="dark"` or `"light"` chooses, else the system preference applies
-through a dark block equal to the explicit one. Inter, JetBrains Mono and Lucide are vendored
+Each colour token is written once as `light-dark(light, dark)`; `data-theme="dark"` or `"light"`
+sets the root's `color-scheme`, else the system preference chooses (so the app needs Chrome 123 or
+Firefox 120). A canvas reads a token through a property that resolves it (the rulers' ticks through
+`outline-color`), never as the token's text. The kit's gallery (`#kit`) adopts its own stylesheet,
+which the shell's `style.css` does not carry. Inter, JetBrains Mono and Lucide are vendored
 unmodified, each with a `LITRYN_VENDORED.json` checked by `apps/editor/vendored.mjs`, the fonts
 served under `font-src 'self'` ([DEPENDENCIES](../apps/editor/DEPENDENCIES.md));
 `tools/editor_icons.mjs` generates `apps/editor/src/ui/kit/icon_data.ts`.
@@ -1162,7 +1174,10 @@ A module is at most **400 lines** and a function with its nested functions at mo
 Prettier formats them, bar the checker's named exemptions (`protocol.ts`, literal-data modules).
 Files are `snake_case.ts`, one concept each (`create<Name>`, `create<Name>Service(deps)`,
 `<name>Slice`). Each component imports its own stylesheet, bundled into the one `style.css`
-`apps/editor/build.mjs` emits. Classes start with the component's name (`.action-bar__verb`, BEM) or
+`apps/editor/build.mjs` emits; a lazily loaded part whose rules the first view never shows (the
+Layers panel, Dependencies, recovery's panel) imports its sheet as text (`./x.css?text`, minified)
+and adopts it when its code runs, before it builds anything (`ui/kit/adopt_sheet.ts`), the Layers
+tab staying hidden until then. Classes start with the component's name (`.action-bar__verb`, BEM) or
 `kit-` and the module and are styled only by their own sheet; states are attributes
 (`[aria-pressed]`, `[data-mixed]`, …). No inline styles but computed geometry.
 
@@ -1183,26 +1198,32 @@ while the engine starts; an engine that cannot start (a damaged release) is the 
 code has loaded, as its session's refusal in the shown shell, and the mark says only what keeps the
 app's code from loading. A part a first view does not show loads when first opened (the Examples and
 New lists, the gallery, Edit Style, Dependencies, Properties' sections for an unseen scope, Layers
-and the Outline's tree until their tabs show (Layers too at the Object menu's first verb, its part
-inert until then), the objects in text, read and listed once Layers first shows or one is first
-chosen, Local recovery's panel until its status bar item first opens it, and a problem's quick
-fixes, with the name tables they read, fetched once a source first has a problem: until then its
-Problems row offers none; a value's note comes with its problem from the worker); its styles come
-with `style.css`, and the build refuses a chunk whose stylesheet `style.css` lacks. A part's or
-`app.js`'s fetch that fails (a dropped connection, a host briefly refusing) is fetched again after
-0.3 s, then after 1 s at a fresh address (`?again`), which a browser that remembers a failed module
-for the page fetches anew (`apps/editor/src/state/code_parts.ts`, `browser/start.mjs`); a part that
-still cannot load shows message 4068 with **Save** and **Reload**, and `app.js` the start's failure
-with **Reload**. The problem help's chunk, fetched again at its next ask, is the one exception. No
-form submits the page (its policy is `form-action 'none'`): `createUi`, which the root creates
-first, and on the browser-engine route `browser/start.mjs` before the page shows, prevent every
-submission, which each form's own handler acts on; the load journey proves it.
-`tests/editor_load_browser.mjs` measures fresh and repeat loads against
-`apps/editor/load-budget.json`, whose `--write` only lowers ceilings; `--throttled` uses the [slow
-link](EDITOR_PERFORMANCE.md#load-on-a-slow-link) ([measurements](EDITOR_PERFORMANCE.md#load)). It
-also watches each frame from before the page parses: the start mark shows first, on the theme's
-ground, no element of the shell is visible before it shows whole, and it reports the time to that
-(`revealedMs`).
+and the Outline until their tabs show (Layers too at the Object menu's first verb, its part inert
+until then; the Outline too at a figure first clicked on the page, which it then shows in Source;
+no outline is read before), the Crop tool until first chosen, Repair image and Convert to PNG
+until first offered (placing a file the engine reads never loads them), the objects in text, read
+and listed once Layers first shows or one is first chosen, Local recovery's panel until its status bar item first opens it, a problem's quick fixes,
+with the name tables they read, fetched once a source first has a problem: until then its Problems
+row offers none; a value's note comes with its problem from the worker; and the problems' texts,
+fetched once something first names a problem: Problems lists its rows once they arrive, a mark
+drawn before them says `Problem N` and is drawn again with them, and a refusal naming a problem
+waits for them. Only the
+text of a release gone from its host stays in the first view (`problem_kept.ts`), since nothing more
+can then be fetched); its styles come with `style.css` or with its own adopted sheet, and the
+build refuses a chunk whose stylesheet `style.css` lacks. A part's or `app.js`'s fetch that fails (a dropped connection, a host
+briefly refusing) is fetched again after 0.3 s, then after 1 s at a fresh address (`?again`), which
+a browser that remembers a failed module for the page fetches anew
+(`apps/editor/src/state/code_parts.ts`, `browser/start.mjs`); a part that still cannot load shows
+message 4068 with **Save** and **Reload**, and `app.js` the start's failure with **Reload**. The
+problem help's chunk, fetched again at its next ask, is the one exception. No form submits the page
+(its policy is `form-action 'none'`): `createUi`, which the root creates first, and on the
+browser-engine route `browser/start.mjs` before the page shows, prevent every submission, which each
+form's own handler acts on; the load journey proves it. `tests/editor_load_browser.mjs` measures
+fresh and repeat loads against `apps/editor/load-budget.json`, whose `--write` only lowers ceilings;
+`--throttled` uses the [slow link](EDITOR_PERFORMANCE.md#load-on-a-slow-link)
+([measurements](EDITOR_PERFORMANCE.md#load)). It also watches each frame from before the page
+parses: the start mark shows first, on the theme's ground, no element of the shell is visible before
+it shows whole, and it reports the time to that (`revealedMs`).
 
 ### Testing
 
@@ -1235,17 +1256,18 @@ The editor is rebuilt area by area to the approved workspace design: each step m
 the structure above, deletes what it replaced and keeps every journey passing in Chrome and Firefox,
 with `npx tsc`, the architecture checker, the hook check, units, component tests and the bundled
 example PDFs byte-identical. The legacy owners (`ui.ts`, `publishing.ts`, `layers_panel.ts`,
-`outline_panel.ts`, `dependencies.ts`, with their helpers `image_repair.ts`, `form_draft.ts` and
+`outline_panel.ts`, `dependencies.ts`, with their helpers `image_copies.ts`, `image_repair.ts`, `outline_mount.ts`, `form_draft.ts` and
 `dom.ts`) read the services through `EditorPorts` (`editor_ports.ts`), a live view built by
 `main.ts`; each goes when its baseline entry
 reaches zero.
 
 Every key binding is pressed in both browsers by `tests/editor_keyboard_browser.mjs`; a Properties
-field commits on Enter or on leaving it, its refusal under it. Still to build, in order: (1) the
-page's decorations and order; (2) shared values and the story's composer; (3) Properties and verbs
-for objects, one Delete; (4) Pages with the decorations strip, the Layers tree, Outline, rulers and
-guides; (5) the Review workspace, the library session strip, Export with presets and the remaining
-dialogs; (6) the palette (Ctrl+/), the `/` insert list, narrow layouts, landmarks, `index.html`
+field commits on Enter or on leaving it, its refusal under it. A page's decorations are in its
+Properties and its order in the Page menu; a picture's and a shape's fields are in theirs. Still to
+build, in order: (1) shared values and the story's composer; (2) Properties and verbs for groups
+and the rest of the objects, one Delete; (3) Pages with the decorations strip, the Layers tree, Outline, rulers and
+guides; (4) the Review workspace, the library session strip, Export with presets and the remaining
+dialogs; (5) the palette (Ctrl+/), the `/` insert list, narrow layouts, landmarks, `index.html`
 reduced to the mount point, `editor_ports.ts` and the baseline deleted, `tools/check_docs.py`
 reading controls from the registry. With them come history step kinds on the wire and multi-object
 sets as one Undo step; until then Undo and Redo step without a History list and mixed fields are
@@ -1271,14 +1293,15 @@ configuration. Numbers name operations.
 | Properties for text (a page caret) | `properties.text`: the style bar's `style-bar.paragraph`, its `style-bar.overrides` (`+n`) and `style-bar.menu` (`style-bar.apply-story`, `style-bar.apply-selection`, `style-bar.update-style`, `style-bar.clear-overrides`, `style-bar.new-from-selection`, `style-bar.edit-style`, `style-bar.new-style`), each section `paragraph.section` (keyed by title) with its refusal line `paragraph.error` (keyed by field), `paragraph.alignment`, `paragraph.direction`, the Enabled switches `paragraph.hyphenation` and `paragraph.drop-cap`, the range parts and penalties `paragraph.value` and `paragraph.toggle` (keyed by field), each field's `properties.origin` mark and its `properties.reset`, the List section `paragraph.list` with `paragraph.list-field` (keyed by option) and `paragraph.list-error`, a shared value's or an expression's link mark `properties.link` (keyed by field) and its menu `properties.link-menu` with `properties.link-all` and `properties.link-fixed` when a commit asks, else `properties.link-replace` and `properties.link-source` | setting | A field of the caret's paragraph or its `\list` (95, 56) or style (33); a shared value or expression offers 79, 80 or Show in Source; ▾ gives the style to the story (31) or selection (32) or moves own fields. |
 | Bold, Italic, Underline, Strike | `format.strong`, `format.emphasis`, `format.underline`, `format.strike` | setting | `\strong`, `\emph`, `\underline`, `\strike` (Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+X). |
 | Type → Superscript, Subscript | `format.superscript`, `format.subscript` | setting | `^{…}` or `_{…}` (Ctrl+., Ctrl+,). |
-| Frame, image and graphic properties | `publishing-x`, `publishing-y`, `publishing-width`, `publishing-height`, `publishing-inset`, `publishing-gutter`, `publishing-columns`, `publishing-column-balance`, `publishing-frame`, `publishing-frame-apply`, `publishing-frame-fill`, `publishing-frame-stroke`, `publishing-frame-stroke-width`, `publishing-frame-column-rule`, `publishing-frame-corner`, `publishing-frame-corner-which`, `publishing-frame-styled`, `publishing-frame-shape`, `publishing-frame-path-side`, `publishing-frame-path-align`, `publishing-frame-path-effect`, `publishing-frame-vertical-align`, `publishing-frame-first-baseline`, `publishing-frame-first-baseline-length`, `publishing-frame-edge`, `publishing-frame-edge-paint`, `publishing-frame-edge-width`, `publishing-page`, `publishing-after`, `publishing-new-id`, `publishing-frame-create`, `publishing-image`, `publishing-image-*`, `publishing-graphic`, `publishing-graphic-*`, `frame-columns-apply`, `publishing-composer` | setting | The owning declaration's values; other fields and comments stay. |
-| Decorations | `decorations-open`, `publishing-decorations-owner`, `publishing-decorations-artwork`, `publishing-decorations-add`, `publishing-decorations-remove`, `publishing-decorations-detach`, `publishing-decorations-frame`, `publishing-decorations-level`, `publishing-decorations-which`, `publishing-decorations-show`, `publishing-decorations-head`, `publishing-decorations-count` | setting | `decorations:` (38); **Detach a copy** (77); a running head or `\page-count` (90). |
+| Properties for a text frame (a selected frame) | built by `apps/editor/src/ui/properties/object_properties.ts` and `object_rows.ts`, loaded when an object is first selected: `properties.object` (keyed by the frame's key), its sections `properties.frame` (Position and size, Columns, Text inset and alignment, Story, Fill and stroke, Shape and text on a path), the fields `frame.x`, `.y`, `.width`, `.height`, `.columns`, `.gutter`, `.column-balance`, `.column-rule`, `.inset`, `.vertical-align`, `.first-baseline`, `.first-baseline-length`, `.fill`, `.stroke`, `.stroke-width`, `.corner-which`, `.corner`, `.edge`, `.edge-paint`, `.edge-width`, `.shape`, `.path-side`, `.path-align`, `.path-effect`, the note `frame.styled`, the story `frame.story` and its thread `thread.list`, `story.fit-frame`, `story.extend`, the refusal line `frame.error`; the commands `object.set`, `frame.fit`, `story.extend`, `story.thread` | setting | Each committed field is one edit of the frame (26's geometry, 50's columns, 89's box options), planned by `edits/object_fields.ts`; a thread frame moved earlier or later rewrites `through:` (27); Fit and Extend are 61. |
+| Properties for a shape and a picture (a selected one) | built by `apps/editor/src/ui/properties/graphic_properties.ts` and `image_properties.ts` within `object_properties.ts`: `properties.graphic` with its sections Position and size (`graphic.x`, `.y`, `.width`, `.height`), Colour (`graphic.fill`, `.overprint`), Stroke (`graphic.stroke-paint`, `.line-width`, `.line-dash`, `.line-cap`, `.line-join`, `.line-position`, `.line-start`, `.line-end`), Corners and edges (`properties.graphic-box`: `graphic.corner-which`, `.corner`, `.edge`, `.edge-paint`, `.edge-width`), Print colour (`graphic.cmyk`) and Text wrap (`graphic.wrap`, `.wrap-gap`, `.wrap-side`), its refusal line `graphic.error`; `properties.image` with Position and size (`image.x`, `.y`, `.width`, `.height`), Fitting (`image.fit`, `.content-align`, `.fit-once`, the note `image.fit-note`) and Image (`image.placement`, `image.replace` with its file `image.replace-file`), its refusal line `image.error`; the command `object.set` | setting | Each committed field is one edit of the owning call, planned by `edits/leaf_fields.ts` on the source as it is at that moment; other fields and comments stay. A picture's size written clears the other, which follows its proportions; its fit is its group's (41), and the picture stays selected when a new group wraps it. |
+| Decorations | `decorations-open`, `page-menu.decorations`; in the page's Properties `properties.decorations`: `decoration.current`, `decoration.artwork`, `decoration.add`, `decoration.remove-last`, `decoration.detach`, `decoration.frame`, `decoration.level`, `decoration.which`, `decoration.show`, `decoration.insert-running-head`, `decoration.insert-page-count`, the refusal line `decoration.error`; the command `page.decorate` | setting | `decorations:` of the chosen page or its paginate (38), planned by `edits/decorations.ts` on the source as it is then; **Detach a copy** (77); a running head or `\page-count` (90). |
 | Figure and label | `insert.figure`, `figure-*`, `semantic-*` | setting | A `\figure`, or a label renamed with its references (71, 72). |
 | Insert → Image in Text, Artwork Figure…, Artwork in Text, Shape in Text | `insert.inline-image`, `insert.artwork-figure`, `insert.inline-artwork`, `insert.inline-shape` | action | At the caret, natural size: `\image("file")`, `\figure(id){\name(alt: "")` with a caption, `\name` (`{}` before a name character or bracket), `\rectangle(width: 3mm, height: 3mm, fill: black)`. |
 | New, New from a starter file; Examples | `file.new`, `new-publication`, `new.create`, `new.cancel`, `file.examples`, `examples`, `examples.close` | action | A blank document, or a copy with no relation opened through Open. |
-| Draw frame, rectangle, ellipse, line; Place image; Add page | `tool-frame`, `tool-image`, `tool-rectangle`, `tool-ellipse`, `tool-line`, `place-image-file`, `pages-add`, `page-add` | action | Ordinary declarations without ids for shapes and images; a placed image's drag writes `x`, `y` and `width`, a click its natural size. A new frame writes no zero `x`/`y`, and its inset, gutter and columns only where not 0in, 0in and 1 (all three when a `for: \frame` style may give its own); a new page its paper and bleed only where not what a page takes. |
+| Draw frame, rectangle, ellipse, line; Place image; Add page | `tool-frame`, `tool-image`, `tool-rectangle`, `tool-ellipse`, `tool-line`, `place-image-file`, `pages-add` | action | Ordinary declarations without ids for shapes and images; a placed image's drag writes `x`, `y` and `width`, a click its natural size. A new frame writes no zero `x`/`y`, and its inset, gutter and columns only where not 0in, 0in and 1 (all three when a `for: \frame` style may give its own); a new page its paper and bleed only where not what a page takes. |
 | Outline: numbering of headings or figures | `semantic-numbering`, `semantic-numbering-format`, `semantic-numbering-apply` | action | `numbering:` in the `for:` style (84), declaring one if needed. |
-| Shape swatches; print colour | `publishing-graphic-swatches`; `publishing-graphic-c`, `publishing-graphic-m`, `publishing-graphic-y-ink`, `publishing-graphic-k`, `publishing-graphic-cmyk`, `publishing-graphic-overprint` | action | 85; **Use CMYK** and **Overprint** (88). |
+| Shape swatches; print colour | `graphic.fill`'s swatch list; `graphic.cmyk`, `graphic.overprint` | action | 85; CMYK shares and **Overprint** (88). |
 | Properties: Page | `properties.page` (its producer in `data-owner`), `page-numbering.style`, `page-numbering.format`, `page-numbering.start`, `page-numbering.error`; the command `page.set-numbering` | action | `numbering:` or `start:` of the page chosen in Pages (83); the first Numbering choice or an empty Start removes it. |
 | Properties: Pages of paginate | `properties.paginate`, `paginate.size`, `paginate.length` (keyed `width`, `height`, `margin.*`, `gutter`, `bleed.*`), `paginate.columns`, `paginate.balance`, `paginate.error`; the command `paginate.set` | action | One paginate option (55); None removes `size:`. |
 | Properties: Document | `identity.title`, `identity.author`, `identity.description`, `identity.keywords`, `identity.error`; the command `document.set-property` | action | Each committed field, in commit order (82). |
@@ -1287,20 +1310,19 @@ configuration. Numbers name operations.
 | Dependencies: add fonts | `dependencies.font-add`, `dependencies.font-file`, `dependencies.font-local`, `dependencies.font-local-family`, `dependencies.font-local-add` | action | **Add font files…** and **Add fonts from this computer…** (Chromium's local font access; elsewhere the file chooser): each face's file under `fonts/` and its `\font` (81), a collection's with `index:`, a lent face by PostScript name. |
 | Shared values | `relationships`, `relationship-prompt`, `relationship-prompt-text`, `relationship-fix`, `relationship-keep`, `relationship-object-heading`, `relationship-fields`, `shared-values`, `relationship-error` | action | A definition changed or a field fixed (79, 80); a drag on a field reading a value asks first. |
 | Object style | `object-style`, `object-style-apply`, `object-style-edit` | setting | The object's own `style:`. |
-| Duplicate, Delete, front and back, Mask, Master page | `object-duplicate`, `object-delete`, `publishing-frame-delete`, `object-back`, `object-front`, `object-mask`, `object-mask-apply`, `pages-master`, `pages-master-apply` | action | Page tree actions (77); a duplicate has no id, a master page leaves nothing linked. |
+| Duplicate, Delete, front and back, Mask | `object-duplicate`, `object-delete`, `object-back`, `object-front`, `object-mask`, `object-mask-apply` | action | Page tree actions (77); a duplicate has no id. Copying a designed page's layout (`page-copy`) has no control until parent pages. |
 | Layers actions | `layers-forward`, `layers-backward`, `layers-group`, `layers-ungroup`, `layers-delete` (its icons); a row's menu (`layers.menu-reveal`, `layers.menu-front`, `layers.menu-back`); `layers-reparent`, `layers-target`, `layers-rename`, `layers-name`, `layers-move`, `layers-dx`, `layers-dy` | action | One page tree action (77); Group writes `\group{…}`; id-less rows are `#N`, not renamed; a declared outline is renamed from its chip. |
 | Layers: group composition, text wrap | `layers-group-matrix`, `layers-group-x`, `layers-group-y`, `layers-group-rotation`, `layers-group-skew`, `layers-group-scale-x`, `layers-group-scale-y`, `layers-group-origin-x`, `layers-group-origin-y`, `layers-group-width`, `layers-group-height`, `layers-group-fit`, `layers-group-content-align`, `layers-group-arrange`, `layers-group-columns`, `layers-group-rows`, `layers-group-gap`, `layers-group-clip`, `layers-group-mask`, `layers-group-opacity`, `layers-group-blend`, `layers-group-shadow-*`, `layers-group-glow-*`, `layers-group-feather`; `layers-wrap`, `layers-wrap-gap`, `layers-wrap-side` | setting | One page tree `set` per field. |
 | Layers: a use of an artwork; Place on Page | `layers-instance-scope`, `layers-instance-inputs`; `layers.source-place`, `layers.source-input` | setting | Each input's value (92), its size (`layers-instance-size`) in proportion; a new use on the page chosen in Pages (114). |
-| Crop tool; Image fit | `tool-crop`; `publishing-image-fit`, `publishing-image-content-align`, `publishing-image-fit-apply`, `publishing-image-fit-once` | setting | 41's crop, fit and fit once; the file never changes; the group's clip is edited in Layers. |
+| Crop tool; Image fit | `tool-crop`; `image.fit`, `image.content-align`, `image.fit-once` | setting | 41's crop, fit and fit once; the file never changes; the group's clip is edited in Layers. |
 | Text in a rotated, scaled or overlapping frame | `selection.show-in-source` | action | States the refusal and reveals the source; a translated frame edits visually. |
 | Properties › Layers, Non-printing | `document-layers.properties`, one `document-layers.non-printing` switch per layer | action | `non-printing:` (87). |
 | Layers: Hide, Isolate, Lock | `layers-isolate`; per-row Hide and Lock in `apps/editor/src/layers_panel.ts` | workspace | Tab-local presentation and hit testing. |
-| Thread order, Draw next frame | `publishing-order`, `publishing-frame-thread`, `thread-draw` | action | The story's `through:` list only (27). |
-| Reorder pages | `publishing-page-order`, `publishing-page-earlier`, `publishing-page-later`; `page-menu.earlier`, `page-menu.later` | action | 37. |
-| Object and Page menus | `menu.object` (`object-menu.front`, `.forward`, `.backward`, `.back`, `.group`, `.ungroup`, `.isolate`, then Show in Source), `menu.page` (`page-menu.add`, `.add-paginate`, `.delete`, `.earlier`, `.later`, `.copy-layout`, `.decorations`, `.settings`), `pages.menu` (`pages.menu-add`, `-delete`, `-earlier`, `-later`) | action | Registry commands Layers or Pages act on as their own buttons do. |
-| Fit frame to text, Extend to fit | `publishing-fit`, `publishing-extend` | action | 61. |
+| Draw next frame | a selected frame's outlet on the canvas (`data-publishing-outlet`) | action | A new frame after it in its story's `through:` list (27, 28). |
+| Reorder pages | `page-menu.earlier`, `page-menu.later`; a Pages row's menu `pages.menu-earlier`, `-later` | action | 37, on the page chosen in Pages; a page a paginate makes moves its paginate. |
+| Object and Page menus | `menu.object` (`object-menu.front`, `.forward`, `.backward`, `.back`, `.group`, `.ungroup`, `.isolate`, then Show in Source), `menu.page` (`page-menu.add`, `.add-paginate`, `.delete`, `.earlier`, `.later`, `.decorations`, `.settings`), `pages.menu` (`pages.menu-add`, `-delete`, `-earlier`, `-later`) | action | Registry commands Layers or Pages act on as their own buttons do. |
 | Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `heading.promote`, `heading.demote`, `outline-promote`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.page-break`, `insert.column-break`, `insert.frame-break`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. A break (Ctrl+Enter page, Ctrl+Shift+Enter column) writes `\break(kind)` between paragraphs: at a paragraph's start before it, at its end after it (with `\blankline{}` for the caret when nothing follows), inside it splitting it there; it refuses over a selection and inside formatting, a link or a note. |
-| Outline → List numbering, Marker, Marker gap | `list-numbering-form`, `list-numbering`, `list-numbering-format`, `list-numbering-format-label`, `list-numbering-apply`, `list-numbering-error`, `list-marker`, `list-marker-apply`, `list-marker-gap`, `list-marker-gap-apply` | setting | `numbering:` (a style or a format with `{n}`), `marker:` or `marker-gap:` on the `\list` at the caret. |
+| Properties › List › Marker, Marker gap, Numbering | `paragraph.list-field` (`data-test-key` the option) | setting | `marker:`, `marker-gap:` or `numbering:` (a style or a format with `{n}`) on the `\list` round the caret. |
 | Source pane, Undo, Redo | `view.show-source`, `selection.show-in-source`, `selection.reveal-document`, `semantic-goto`, `edit.undo`, `edit.redo` | action | The one source and journal. |
 | Dependencies | `file.project-files`, `dependencies-dialog`, `dependencies-close`, `dependency-cancel`, `dependency-file`, `dependency-text` | action | A library in its own scope, never the document's journal. |
 | Workspaces, theme, panels | `view.workspace-write`, `view.workspace-design`, `view.workspace-review`, `window.problems`, `view.theme`, `view.theme-system`, `view.theme-light`, `view.theme-dark`, `window.pages`, `window.properties` | workspace | Browser-local chrome over one document, no product mode; the page stays paper. |
@@ -1309,6 +1331,7 @@ configuration. Numbers name operations.
 | Canvas tool; declaration format | `publishing-frame-tool`, `publishing-text-tool`; `view.declarations-readable`, `view.declarations-compact` | workspace | How a gesture is read; `source_format` per transaction. |
 | Baseline grid lines (View) | `view.baseline-grid` | overlay | Drawn down every frame; nothing stored. |
 | Show story, Show all pages | `publishing-story`, `publishing-select`, `publishing-canvas` | workspace | Reading focus (23); the complete publication stays the proof route. |
+| Story composer (Advanced Publication, from the Properties menu) | `publishing-composer` | setting | The chosen story's `composer:`, one with no caret to reach included (Publication stories walkthrough). |
 | Trust this document | `session.trust` | workspace | Session execution consent, never saved or granted by a document. |
 | Local recovery; filename | `recovery.item`, `recovery.panel`, `recovery.enabled`, `recovery.refresh`; `file.name` | workspace | The status bar item (off, on, the last copy's time) opens the panel of browser-local copies; the download name. |
 | Open, Download | `file.open`, `open-file`, `file.save`, `file.save-project`, `file.download-source`, `project-extract-source` | workspace | Exact bytes in and out; where the browser saves in place, File → Save is Save As… beside Download Source. |

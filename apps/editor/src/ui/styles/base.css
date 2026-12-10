@@ -68,6 +68,9 @@ svg.icon {
     stroke-linecap: round;
     stroke-linejoin: round;
 }
+svg.icon--glyph {
+    stroke-width: 1.4;
+}
 input,
 select,
 textarea {
