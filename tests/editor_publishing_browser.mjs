@@ -339,7 +339,7 @@ try {
             await b.wait(
                 async () =>
                     (await state()).projection ===
-                    composedSource.replace(String.raw`\newline{}Its`, String.raw`\newline{}ZIts`),
+                    composedSource.replace(String.raw`\newline()Its`, String.raw`\newline()ZIts`),
             );
             await ready();
             assert.equal((await state()).cursor, caption.cursor + 1);
@@ -361,7 +361,7 @@ try {
             await b.wait(
                 async () =>
                     (await state()).projection ===
-                    composedSource.replace(String.raw`\newline{}Its`, String.raw`\newline{}ts`),
+                    composedSource.replace(String.raw`\newline()Its`, String.raw`\newline()ts`),
             );
             await ready();
             assert.equal((await state()).cursor, caption.cursor + 1);
@@ -384,7 +384,7 @@ try {
             await b.wait(
                 async () =>
                     (await state()).projection ===
-                    composedSource.replace(String.raw`.\newline{}I`, ''),
+                    composedSource.replace(String.raw`.\newline()I`, ''),
             );
             await ready();
             assert.equal((await state()).cursor, caption.cursor + 1);

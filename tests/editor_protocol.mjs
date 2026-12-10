@@ -368,8 +368,7 @@ const worker = new EditorWorker(workerPath, workerArguments);
         assert.equal(standing.diagnostic, '');
         // A call's message reaches the host whole, here naming a 999-byte global.
         const failing = Buffer.from(
-            `\\command(bad){ return ${'w'.repeat(999)}() }\n` +
-                '\\paginate(s){Text \\bad{} more.}\n',
+            `\\command(bad){ return ${'w'.repeat(999)}() }\n` + '\\paginate(s){Text \\bad more.}\n',
         );
         const calling = await own.request(1, 4, 2, geometryTrust.revision, failing);
         assert.equal(calling.status, 0);

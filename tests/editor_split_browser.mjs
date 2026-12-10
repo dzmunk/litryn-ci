@@ -44,8 +44,8 @@ const app =
           });
 const example = await fs.readFile('examples/split-paragraphs.litryn', 'utf8');
 const ingredients = '\\style(ingredients, split: 2, split-gutter: 6mm)';
-assert(example.includes(ingredients) && example.includes('Olive oil\\newline{}Salt\nand pepper}'));
-assert(example.includes('Winch\\newline{}Yard}'));
+assert(example.includes(ingredients) && example.includes('Olive oil\\newline()Salt\nand pepper}'));
+assert(example.includes('Winch\\newline()Yard}'));
 let stage = 'startup';
 try {
     await withEditorBrowser(browser, async (b) => {
@@ -203,14 +203,14 @@ try {
             stage = 'typing in the second lane, and below the glossary third lane';
             await typeAt(
                 (shown) => shown[2][1].firsts[5],
-                example.replace('Olive oil\\newline{}Salt', 'Olive oil\\newline{}XSalt'),
+                example.replace('Olive oil\\newline()Salt', 'Olive oil\\newline()XSalt'),
             );
             await typeAt(
                 // The third lane's left, level with the second lane's fifth line.
                 (shown) => ({
                     at: { x: shown[7][2].firsts[0].at.x, y: shown[7][1].firsts[4].at.y },
                 }),
-                example.replace('Winch\\newline{}Yard', 'Winch\\newline{}XYard'),
+                example.replace('Winch\\newline()Yard', 'Winch\\newline()XYard'),
             );
             console.log(`PASS ${stage}`);
 

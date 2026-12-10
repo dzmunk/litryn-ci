@@ -288,9 +288,9 @@ static bool tracking_matrix(void)
 {
     const char *texts[] = {"aaa bbb ccc ddd",
                            "a b c b d",
-                           "ab\\space{}cd ef gh",
+                           "ab\\space()cd ef gh",
                            "ab  cd ef gh",
-                           "aa bb\\newline{}cc dd",
+                           "aa bb\\newline()cc dd",
                            "ab cd ef gh",
                            "אב גד הו זח",
                            "ab אב cd ef",
@@ -353,7 +353,7 @@ static bool tracking_matrix(void)
  * the exact search, the interactive search and the exhaustive oracle agree with a closed side. */
 static bool tracking_one_sided(void)
 {
-    const char *texts[] = {"aaa bbb ccc ddd", "a b c b d", "ab cd ef gh", "ab\\space{}cd ef gh"};
+    const char *texts[] = {"aaa bbb ccc ddd", "a b c b d", "ab cd ef gh", "ab\\space()cd ef gh"};
     size_t cases = 0;
     for (size_t ti = 0; ti < 4; ++ti)
         for (unsigned side = 0; side < 2; ++side)
@@ -1219,7 +1219,7 @@ static bool tracking_prefix_queries(litryn_font_expansion_policy_fn expansion, v
  * representability must not manufacture a candidate-time overflow. */
 static bool tracking_prefix_totals(void)
 {
-    const char *texts[] = {"a bcd", "ab c\\newline{}de f", "abcd ef"};
+    const char *texts[] = {"a bcd", "ab c\\newline()de f", "abcd ef"};
     for (size_t i = 0; i < 3; ++i)
     {
         setup s = {0};

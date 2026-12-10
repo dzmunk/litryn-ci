@@ -72,13 +72,19 @@ static bool corpus(void)
              1),
         CASE("punctuation does not shield braces", "` } `", true, ERROR, 1),
         CASE("generic heading name", "\\heading(level: 2){Body}", false, CONSTRUCT, 1),
+        /* A dot before a letter qualifies an atom's name, which empty options end before it; a
+         * sentence's dot, or one before a digit, ends it by itself. */
+        CASE("dot and letter qualify a name", "\\story{a\\newline.x}", false, NEWLINE, 0),
+        CASE("options end a name before a dot", "\\story{a\\newline().x}", false, NEWLINE, 1),
+        CASE("sentence dot ends a name", "\\story{a\\newline. x}", false, NEWLINE, 1),
+        CASE("dot and digit end a name", "\\story{a\\newline.5}", false, NEWLINE, 1),
         CASE("qualified invocation", "\\vendor.pair(size: 12pt, label: \"x\"){Left}{Right}", false,
              CONTENT, 2),
         CASE("record and sequence", "\\call(value: (size: 12pt), items: [1, 2])", false, RECORD, 1),
         CASE("quantity arithmetic", "\\call(size: 10pt + 2pt)", false, BINARY, 1),
         CASE("source constructor rejected", "\\call(value: asset(\"x\"))", true, SYMBOL, 1),
         CASE("missing binding value", "\\call(size: , label: \"x\")", true, MISSING, 1),
-        CASE("explicit space", "a\\space()b", true, SPACE, 1),
+        CASE("explicit space", "a\\space()b", false, SPACE, 1),
         CASE("nonempty space options", "a\\space(2)b", true, SPACE, 1),
         CASE("space kind", "a\\space(thin)b\\space( figure )c", false, SPACE, 2),
         CASE("unknown space kind", "a\\space(wide)b", true, SPACE, 1),
@@ -86,7 +92,7 @@ static bool corpus(void)
         CASE("space cannot own Content", "a\\space{body}b", true, SPACE, 1),
         CASE("bare formatting", "\\strong", true, STRONG, 1),
         CASE("formatting rejects options", "\\emph(x: 1){body}", true, EMPHASIS, 1),
-        CASE("empty formatting", "\\emph(){}", true, EMPHASIS, 1),
+        CASE("empty formatting", "\\emph(){}", false, EMPHASIS, 1),
         CASE("strike formatting", "\\strike{body}", false, STRIKE, 1),
         CASE("literal stars", "**strong** *emphasis* ~~strike~~", false, STRONG, 0),
         CASE("owned presentation flow", "\\strong{before\n\\format{inside}\nafter}", false, STRONG,
@@ -1160,7 +1166,7 @@ static bool flow_allocation_failures(void)
                            "\\lua{return 1}{Extra}}",
                            "\\pair(label: {B}){A}}"};
     /* `\pair{}{B}` and `\strong{A}{B}` each leave a bare group, as `\lua{…}{Extra}` does. */
-    const size_t issues[] = {0, 0, 1, 1, 2, 0, 1, 1, 2, 1, 1};
+    const size_t issues[] = {0, 0, 1, 1, 2, 0, 0, 0, 2, 1, 1};
     for (size_t shape = 0; shape < sizeof(tails) / sizeof(tails[0]); ++shape)
     {
         /* Vary node alignment so each invalid child can begin at a vector-growth
@@ -1438,7 +1444,7 @@ static bool document_comments(void)
         {"text line comment", "\\story{a\n-- note\nb}", false, LITRYN_SYNTAX_COMMENT, 1},
         {"name boundary", "\\newline--note", false, LITRYN_SYNTAX_NEWLINE, 1},
         {"name boundary prose", "\\story{\\newline--note}", false, LITRYN_SYNTAX_COMMENT, 0},
-        {"inside options", "\\strong(\n--note\n){A}", true, LITRYN_SYNTAX_STRONG, 1},
+        {"inside options", "\\strong(\n--note\n){A}", false, LITRYN_SYNTAX_STRONG, 1},
         {"comment ends command", "\\strong\n--note\n(){A}", true, LITRYN_SYNTAX_STRONG, 1},
         {"comment before options", "\\newline\n-- note\n()", false, LITRYN_SYNTAX_ARGUMENTS, 0},
         {"bracket opener owns no closer", "--[==[ } ]=]", false, LITRYN_SYNTAX_COMMENT, 1},
@@ -1451,7 +1457,7 @@ static bool document_comments(void)
         {"bounded bracket", "= A\n--[=[\n}\nC", true, LITRYN_SYNTAX_COMMENT, 1},
         {"qualified name", "\\vendor.aspect-ratio\n--comment\n{}", false, LITRYN_SYNTAX_CONSTRUCT,
          1},
-        {"atom header", "\\newline(\n--empty\n)", true, LITRYN_SYNTAX_ARGUMENTS, 1},
+        {"atom header", "\\newline(\n--empty\n)", false, LITRYN_SYNTAX_ARGUMENTS, 1},
         {"atom header barrier", "\\newline\n-- note\n\n()", false, LITRYN_SYNTAX_ARGUMENTS, 0},
         {"line owns closer", "\\strong{text\n-- note}", true, LITRYN_SYNTAX_MISSING, 1},
         {"mid-line dashes keep closer", "\\strong{text -- note}", false, LITRYN_SYNTAX_COMMENT, 0},
@@ -1556,22 +1562,22 @@ static bool table_cells(void)
     return true;
 }
 
-static bool empty_terminator(void)
+static bool name_end(void)
 {
-    /* FRONTEND: an empty {} after a command without a body only ends its name. */
+    /* LANGUAGE §12 "Tokens": `()`, an empty option list, ends a name before text; `{}` after a
+     * command that takes no body is a body it does not take (CONTENT_COUNT). */
     const corpus_case cases[] = {
-        {"newline before letters", "\\story{a\\newline{}b}", false, LITRYN_SYNTAX_CONTENT, 1},
-        {"space", "\\story{a\\space{}b}", false, LITRYN_SYNTAX_CONTENT, 1},
-        {"non-empty body still counts", "\\story{a\\newline{x}b}", true, LITRYN_SYNTAX_CONTENT, 2},
+        {"newline before letters", "\\story{a\\newline()b}", false, LITRYN_SYNTAX_CONTENT, 1},
+        {"space", "\\story{a\\space()b}", false, LITRYN_SYNTAX_CONTENT, 1},
+        {"empty body is a body", "\\story{a\\newline{}b}", true, LITRYN_SYNTAX_CONTENT, 2},
+        {"non-empty body", "\\story{a\\newline{x}b}", true, LITRYN_SYNTAX_CONTENT, 2},
         {"commands with bodies take an empty body", "\\story{\\strong{}}", false,
          LITRYN_SYNTAX_STRONG, 1},
-
-        /* A call written as an option value takes no body from an empty {}; a group, path or
-         * boolean takes it as its empty body. */
-        {"value call", "\\x(fill: \\tint(a, amount: 40%){})", false, LITRYN_SYNTAX_CONTENT, 0},
-        {"selector call", "\\x(for: \\heading(level: 2){})", false, LITRYN_SYNTAX_CONTENT, 0},
-        {"listed value call", "\\x(v: [\\folio{}, \\tint(a){}])", false, LITRYN_SYNTAX_CONTENT, 0},
-        {"value body kept", "\\x(v: \\tint(a){x})", false, LITRYN_SYNTAX_CONTENT, 1},
+        {"empty options before a body", "\\story{\\strong(){w}}", false, LITRYN_SYNTAX_STRONG, 1},
+        /* A call written as an option value takes `{}` as a body, which its reader judges. */
+        {"value call", "\\x(fill: \\tint(a, amount: 40%))", false, LITRYN_SYNTAX_CONTENT, 0},
+        {"value call body", "\\x(fill: \\tint(a){})", false, LITRYN_SYNTAX_CONTENT, 1},
+        {"listed value call", "\\x(v: [\\folio, \\tint(a)])", false, LITRYN_SYNTAX_CONTENT, 0},
         {"group body", "\\x(mask: \\group{})", false, LITRYN_SYNTAX_CONTENT, 1},
         {"boolean body", "\\x(o: \\intersect{})", false, LITRYN_SYNTAX_CONTENT, 1},
         {"value Lua", "\\x(o: \\lua{})", false, LITRYN_SYNTAX_LUA_BODY, 1},
@@ -1724,7 +1730,7 @@ static bool literal_groups(void)
         {"Lua body stays braced", "\\lua[[a]]", true, 0, NULL},
         {"one body; later groups are not its", "\\x[[a]]{b}[=[c]=]", false, 1, "a"},
         {"formatting", "\\strong[[a]]", false, 1, "a"},
-        {"formatting after options", "\\emph()[[a]]", true, 1, "a"},
+        {"formatting after options", "\\emph()[[a]]", false, 1, "a"},
         {"formatting then a sibling group", "\\strong[[a]]{b}", false, 1, "a"},
         {"value", "\\x(text: [[a \"b\" \\n]])", false, 1, "a \"b\" \\n"},
         {"positional value", "\\x([=[a]=], 1)", false, 1, "a"},
@@ -1824,7 +1830,6 @@ static bool bare_groups(void)
         {"\\x{\\strong{A}{B}}", 1, 13, 3, 1},
         {"\\x{\\strong {x}}", 1, 11, 3, 3},
         {"\\x{^{a}{b}}", 1, 7, 3, 1},
-        {"\\x{\\ref(x){}{y}}", 1, 12, 3, 1},
         {"\\x{a {b {c} d} e}", 2, 5, 9, 2},
         {"\\x{a {b", 1, 5, 2, 3}, /* And a missing `}` for each group. */
         {"\\page(p){\\frame(f){ {x} }}", 1, 20, 3, 1},
@@ -1836,7 +1841,7 @@ static bool bare_groups(void)
         {"\\x{a \\{b\\} c}", 0, 0, 0, 0},
         {"\\x{}", 0, 0, 0, 0},
         {"\\x{^{a} _{b}}", 0, 0, 0, 0},
-        {"\\x{\\ref(x){}}", 0, 0, 0, 0},
+        {"\\x{\\ref(x){}}", 0, 0, 0, 1},
         {"\\x{\\ref(x){y}}", 0, 0, 0, 1},
         {"\\x(v: {a})", 0, 0, 0, 1},
         {"\\x[[{a}]]", 0, 0, 0, 0},
@@ -1887,23 +1892,26 @@ static bool bare_groups(void)
     return true;
 }
 
-/* Options are omitted, never written empty (LANGUAGE): `\name()`, also with only blanks or a
- * comment inside, is EMPTY_OPTIONS located at the parentheses; real options and the empty record
- * as a value are not. */
+/* `()` is an empty option list on any command (LANGUAGE §12 "Tokens"), with only blanks or a
+ * comment inside too: no diagnostic. `{}` after a command that takes no body is CONTENT_COUNT,
+ * located at the braces. */
 static bool empty_options(void)
 {
     static const struct
     {
         const char *text;
-        size_t start, length; /* The diagnostic, or length 0 for none. */
+        litryn_syntax_diagnostic_code code;
+        size_t start, length; /* The one diagnostic, or length 0 for none. */
     } cases[] = {
-        {"\\x()", 2, 2},
-        {"\\x(\n)", 2, 3},
-        {"\\x(-- [c]\n)", 2, 9},
-        {"a\\page-number()b", 13, 2},
-        {"\\x(a)", 0, 0},
-        {"\\x(a: ())", 0, 0},
-        {"\\page-number{}b", 0, 0},
+        {"\\x()", 0, 0, 0},
+        {"\\x(\n)", 0, 0, 0},
+        {"\\x(-- [c]\n)", 0, 0, 0},
+        {"a\\page-number()b", 0, 0, 0},
+        {"a\\page-number()(draft)", 0, 0, 0},
+        {"\\x(a)", 0, 0, 0},
+        {"\\x(a: ())", 0, 0, 0},
+        {"a\\page-number{}b", LITRYN_SYNTAX_DIAG_CONTENT_COUNT, 13, 2},
+        {"a\\space(){}b", LITRYN_SYNTAX_DIAG_CONTENT_COUNT, 9, 2},
     };
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
@@ -1922,12 +1930,13 @@ static bool empty_options(void)
         {
             litryn_syntax_diagnostic diagnostic;
             CHECK(litryn_syntax_tree_diagnostic(tree, d, &diagnostic) == LITRYN_OK);
-            if (diagnostic.code == LITRYN_SYNTAX_DIAG_EMPTY_OPTIONS)
+            if (diagnostic.code == cases[i].code)
             {
                 CHECK(diagnostic.start == cases[i].start && diagnostic.length == cases[i].length);
                 ++found;
             }
         }
+        CHECK(found == litryn_syntax_tree_diagnostic_count(tree));
         CHECK(found == (cases[i].length ? 1u : 0u));
         litryn_syntax_tree_destroy(tree);
         litryn_token_stream_destroy(tokens);
@@ -1946,7 +1955,7 @@ bool test_parser(void)
     CHECK(inline_maths());
     CHECK(prose_scripts());
     CHECK(table_cells());
-    CHECK(empty_terminator());
+    CHECK(name_end());
     CHECK(lists_and_records());
     CHECK(calls_as_values());
     CHECK(literal_groups());

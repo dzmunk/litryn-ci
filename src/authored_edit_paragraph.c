@@ -821,7 +821,7 @@ static litryn_result blank_beside_block(litryn_allocator allocator, const break_
                                         litryn_authored_edit_capability *out_capability,
                                         litryn_authored_edit_measurement *out_measurement)
 {
-    static const unsigned char marker[] = "\\blankline{}";
+    static const unsigned char marker[] = "\\blankline" LITRYN_EDIT_NAME_END;
     const unsigned char *ending;
     size_t ending_length;
     litryn_edit_single_line_ending_bytes(request->line_ending, &ending, &ending_length);
@@ -859,6 +859,12 @@ static litryn_result blank_beside_block(litryn_allocator allocator, const break_
         memcpy(bytes + n, ending, ending_length);
     }
     const size_t at = request->caret.start;
+    status = litryn_edit_end_atoms_at(request->source, request->expected_revision,
+                                      request->expected_length, at, bytes, &n, NULL, &measurement);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
     status = litryn_authored_plan_single(
         allocator,
         (litryn_authored_plan_basis){.source = request->source,
@@ -1804,15 +1810,16 @@ static litryn_result visible_join_plan(litryn_allocator allocator, const join_re
                             : runs[3][0] < runs[3][1] ? runs[3][1]
                                                       : runs[2][1];
     const bool kept = left_spaced || runs[2][0] < runs[2][1] || runs[3][0] < runs[3][1];
-    /* A bare name the joined text would continue (`\\page-number` then `Next`) is ended by an
-     * empty body, `{}`, at its end (LANGUAGE §12 "Tokens"); the batch's command seams are then
+    /* A bare name the joined text would continue (`\\page-number` then `Next`) is ended by
+     * empty options, `()`, at its end (LANGUAGE §12 "Tokens"); the batch's command seams are then
      * proved here, its comment and delimiter seams as for any join. */
     bool terminated = false;
     for (size_t i = 0; i < count; ++i)
     {
         bool terminate = false;
-        status = litryn_edit_command_join(r->source, r->syntax, edits, count, i, &terminate, &work,
-                                          &capability);
+        bool dot = false;
+        status = litryn_edit_command_join(r->source, r->syntax, edits, count, i, &terminate, &dot,
+                                          &work, &capability);
         if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
         {
             goto done;
@@ -1824,9 +1831,12 @@ static litryn_result visible_join_plan(litryn_allocator allocator, const join_re
                 capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
                 goto done;
             }
-            static const unsigned char body[] = "{}";
+            /* The name end, and the dot it goes before, which the edit then takes in. */
+            static const unsigned char body[] = LITRYN_EDIT_NAME_END ".";
             edits[i].insert = body;
-            edits[i].insert_length = sizeof(body) - 1;
+            edits[i].insert_length = sizeof(body) - 2 + dot;
+            edits[i].start -= dot;
+            edits[i].delete_length += dot;
             terminated = true;
         }
     }
@@ -2660,8 +2670,8 @@ litryn_result litryn_authored_anchored_join_plan(litryn_allocator allocator,
     status = plan_within(plan, interior_start, interior_end, &capability);
     if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
     {
-        /* The caret stays at the object's edge: before it, or after it (and after the empty body
-         * `{}` a join inserted there to end its name). */
+        /* The caret stays at the object's edge: before it, or after it (and after the empty
+         * options `()` a join inserted there to end its name). */
         status = caret_retained(plan, object.start,
                                 backward ? LITRYN_AUTHORED_EDIT_BEFORE_NEXT
                                          : LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS);
@@ -3232,7 +3242,7 @@ static litryn_result structure_plan(
                 /* An empty paragraph on the inner side of the block's brace: the marker, then a
                  * blank line before the text at its start, or a blank line, then the marker,
                  * after the text at its end. */
-                static const unsigned char marker[] = "\\blankline{}";
+                static const unsigned char marker[] = "\\blankline" LITRYN_EDIT_NAME_END;
                 const unsigned char *ending;
                 size_t ending_length;
                 litryn_edit_single_line_ending_bytes(r->line_ending, &ending, &ending_length);
@@ -3251,6 +3261,13 @@ static litryn_result structure_plan(
                     memcpy(bytes + n, ending, ending_length);
                     memcpy(bytes + n + ending_length, ending, ending_length);
                     n += 2 * ending_length;
+                }
+                status =
+                    litryn_edit_end_atoms_at(r->source, r->expected_revision, r->expected_length,
+                                             inner, bytes, &n, NULL, &work);
+                if (status != LITRYN_OK)
+                {
+                    goto finalize;
                 }
                 status = litryn_authored_plan_single(
                     allocator,
@@ -3275,7 +3292,7 @@ static litryn_result structure_plan(
             /* At a paragraph's end before another, the marker goes after the line endings
              * written between them, which stay as they are: a line ending past the blank line
              * then stays with the paragraph before, and Backspace takes back exactly what Enter
-             * wrote (`for⏎⏎⏎each` → `for⏎⏎⏎\blankline{}⏎⏎each`). */
+             * wrote (`for⏎⏎⏎each` → `for⏎⏎⏎\blankline⏎⏎each`). */
             for (size_t at = position; !at_start && status == LITRYN_OK && at < r->expected_length;
                  ++at)
             {

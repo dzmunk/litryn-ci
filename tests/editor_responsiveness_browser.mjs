@@ -634,7 +634,7 @@ try {
             // inserts a persistent blank paragraph, moving every later line.
             const split =
                 process.env.LITRYN_MEASURE_VISUAL_EDIT === 'split' && operation === 'visual';
-            let text = operation === 'burst' ? 'xyzabcde' : split ? '\\blankline{}\n\n' : 'Z';
+            let text = operation === 'burst' ? 'xyzabcde' : split ? '\\blankline\n\n' : 'Z';
             if (liveBurst) {
                 text = '';
                 for (let i = 0; i < 80; i++)

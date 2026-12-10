@@ -38,15 +38,7 @@ static bool inspect(litryn_block_layout_view b, int64_t capacity, size_t pages, 
           r.work.snapped_boundaries == snaps);
     if (v.line_count)
     {
-        bool exact = false;
-        for (size_t i = 0; i < sizeof(a.live) / sizeof(a.live[0]); ++i)
-        {
-            if (a.live[i].memory == v.lines)
-            {
-                exact = a.live[i].size == v.line_count * sizeof(*v.lines);
-            }
-        }
-        CHECK(exact);
+        CHECK(test_allocator_size(&a, v.lines) == v.line_count * sizeof(*v.lines));
     }
     else
     {

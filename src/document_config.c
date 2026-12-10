@@ -3326,7 +3326,7 @@ litryn_result litryn_options_plan(litryn_allocator allocator, const litryn_sourc
     }
     if (r == LITRYN_OK && list.length && empty)
     {
-        /* Options are omitted, never written empty: the list goes whole. */
+        /* A list left empty goes whole: the declaration's line end ends its name. */
         edit = (litryn_source_edit){.start = list.start, .delete_length = list.length};
         text.length = 0;
     }
