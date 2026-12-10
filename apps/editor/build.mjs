@@ -18,6 +18,14 @@ const worker = path.resolve(
 );
 const inspector = path.resolve(process.argv[4] || path.join(root, 'build-native-inspection-wasm'));
 const browser = process.argv.includes('--browser');
+// `--compressed-cache DIR` (repeatable): a directory holding an earlier build's compressed copies
+// (a kept release, a CI cache), which the served form takes where they are of the same content.
+const compressedCaches = process.argv
+    .flatMap((arg, at) => (arg === '--compressed-cache' ? [process.argv[at + 1]] : []))
+    .map((dir) => {
+        if (!dir) throw Error('--compressed-cache needs a directory');
+        return path.resolve(dir);
+    });
 // The release's hyphenation packs (dependencies/hyphenation/manifest.json): the browser engine
 // fetches each the first time text in its language hyphenates, as the native worker reads it.
 const hyphenation = JSON.parse(
@@ -188,12 +196,12 @@ const appOutput = Object.entries(app.metafile.outputs).find(([name]) =>
 const preloads = appOutput.imports
     .filter((imported) => imported.kind === 'import-statement')
     .map((imported) => `<link rel="modulepreload" href="${path.basename(imported.path)}" />`);
+const page = await fs.readFile(path.join(root, 'apps/editor/src/index.html'), 'utf8');
+const stylePreload = '<link rel="preload" href="style.css" as="style" />';
+if (!page.includes(stylePreload)) throw Error('index.html does not preload its stylesheet');
 await fs.writeFile(
     path.join(out, 'index.html'),
-    (await fs.readFile(path.join(root, 'apps/editor/src/index.html'), 'utf8')).replace(
-        '<link rel="stylesheet" href="style.css" />',
-        (line) => [line, ...preloads].join('\n    '),
-    ),
+    page.replace(stylePreload, (line) => [line, ...preloads].join('\n    ')),
 );
 // The page's icon, named by the page (and the publishing page), so a browser asks for no other.
 await fs.copyFile(path.join(root, 'apps/editor/src/icon.svg'), path.join(out, 'icon.svg'));
@@ -328,17 +336,20 @@ if (browser) {
             define: { LITRYN_ENGINE_SHA256: JSON.stringify(workerSha256) },
             legalComments: 'linked',
         });
-    // The page shows nothing until its start script keeps it (browser/start.mjs): one that starts
-    // again at its own address first never lays out, so it begins no load of an interface face
-    // that its navigation would abort.
+    // The page shows its start mark alone until its start script keeps it (browser/start.mjs): one
+    // that starts again at its own address first never lays out its shell, so it begins no load of
+    // an interface face that its navigation would abort.
     const index = await fs.readFile(path.join(out, 'index.html'), 'utf8');
+    if (!index.includes('<html lang="en" data-starting>'))
+        throw Error('index.html starts unmarked');
     await fs.writeFile(
         path.join(out, 'index.html'),
-        // Here app.js and its chunks load under the release's names (browser/start.mjs), which the
-        // page's preloads would not match.
+        // Here app.js loads under its release's name (browser/start.mjs), and the first view's
+        // chunk when app.js imports it: a page that starts again at its own address first would
+        // abort a preload of it.
         index
             .replace('src="app.js"', 'src="browser-start.js"')
-            .replace('<body>', '<body hidden>')
+            .replace('<html lang="en" data-starting>', '<html lang="en" data-starting="held">')
             .replace(/\n *<link rel="modulepreload"[^>]*>/g, ''),
     );
     for (const name of [
@@ -551,5 +562,17 @@ await fs.writeFile(
         2,
     ) + '\n',
 );
-if (browser) await writeServedForm(out, root, { files });
+if (browser) {
+    const started = performance.now();
+    const { compressed, reused } = await writeServedForm(
+        out,
+        root,
+        { files },
+        { earlier: compressedCaches },
+    );
+    const seconds = ((performance.now() - started) / 1000).toFixed(1);
+    console.log(
+        `Served form: ${compressed} files, ${reused} compressed copies reused, ${seconds} s`,
+    );
+}
 console.log(`Editor assets: ${out} (${commit}${dirty ? ' dirty' : ''})`);

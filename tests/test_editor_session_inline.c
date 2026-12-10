@@ -640,8 +640,8 @@ static bool wrapper_edges_and_emptying(void)
     /* All of a wrapper's text selected (between the markers) and deleted where its paragraph
      * ends at a line end or in a \\block's body: the wrapper goes, a whole paragraph leaving
      * `\\blankline{}` with the spaces at its edges, a space it would hide written `\\space{}`; a
-     * space it holds inside a paragraph stays in it; a line end before a forced break is kept
-     * (EDITING "The general edit"). */
+     * space it holds inside a paragraph stays in it; a line end before a forced break is retained
+     * formatting and refuses (EDITING "Forced breaks"). */
     static const struct
     {
         const char *source, *expected; /* NULL: refused */
@@ -653,7 +653,7 @@ static bool wrapper_edges_and_emptying(void)
         {"\\block{ab \\strong{[cd]}\n\nef gh}", "\\block{ab\\space{}\n\nef gh}"},
         {"\\block{ab\n\n\\strong{ [cd]}\n\nef gh}", "\\block{ab\n\n\\blankline{}\n\nef gh}"},
         {"a\\strong{ [cd]}e", "a\\strong{ }e"},
-        {"a\\strong{[bc]}\n\\newline{}d", "a\n\\newline{}d"},
+        {"a\\strong{[bc]}\n\\newline{}d", NULL},
     };
 
     for (int mode = 0; mode < 2; ++mode)
@@ -690,13 +690,10 @@ static bool wrapper_edges_and_emptying(void)
                   report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
             bool committed = false;
             CHECK(revealed_edit(session, from, to, "", 1, &committed));
-            if (committed != (rows[row].expected != NULL) ||
-                !bytes_are(session, committed ? expected : source))
+            if (committed != (rows[row].expected != NULL))
             {
-                size_t n = 0;
-                const unsigned char *now = litryn_editor_session_bytes(session, &n);
-                fprintf(stderr, "wrapper emptying: row %zu %s [%.*s]\n", row,
-                        committed ? "committed" : "refused", (int)n, (const char *)now);
+                fprintf(stderr, "wrapper emptying: row %zu %s\n", row,
+                        committed ? "committed" : "refused");
             }
             CHECK(committed == (rows[row].expected != NULL));
             CHECK(bytes_are(session, committed ? expected : source));
@@ -921,39 +918,27 @@ static bool grapheme_across_wrapper(void)
         }
     }
 
-    /* Beside a \\verb: a grapheme across the text and its payload goes whole, a payload left
-     * empty with its command (EDITING "The general edit"); a key at its edge takes one scalar. */
+    /* Beside a grapheme that is one text's or not only texts' (a \\verb's), the key is no range
+     * across texts: these refuse, the bytes kept. */
     static const struct
     {
         const char *body;
         int key;
-        const char *expected;
-    } literal[] = {
-        {"x a[]\\verb{y}z", 1, "x az"},
-        {"x a\\verb{y}[]z", -1, "x az"},
-        {"x []a\\verb{\xcc\x81}z", 1, "x z"},
-        {"x a\\verb{\xcc\x81}[]z", -1, "x z"},
-        {"x []a\\verb{\xcc\x81y}z", 1, "x \\verb{y}z"},
-        {"x a[]\\verb{yw}z", 1, "x a\\verb{w}z"},
-        {"x a\\verb{yw}[]z", -1, "x a\\verb{y}z"},
+    } kept[] = {
+        {"x a[]\\verb{y}z", 1},         {"x a\\verb{y}[]z", -1},
+        {"x []a\\verb{\xcc\x81}z", 1},  {"x a\\verb{\xcc\x81}[]z", -1},
+        {"x []a\\verb{\xcc\x81y}z", 1},
     };
 
-    for (size_t i = 0; i < sizeof(literal) / sizeof(*literal); ++i)
+    for (size_t i = 0; i < sizeof(kept) / sizeof(*kept); ++i)
     {
-        char want[640];
-        CHECK(link_twin_document(literal[i].expected, "", want, sizeof(want)));
         for (int mode = 0; mode < 2; ++mode)
         {
-            case_line = (int)(300 + i);
             char out[640];
-            bool committed = false;
-            CHECK(link_twin_edit(literal[i].body, "", literal[i].key, "", false, false, mode, out,
+            bool committed = true;
+            CHECK(link_twin_edit(kept[i].body, "", kept[i].key, "", false, false, mode, out,
                                  sizeof(out), &committed));
-            if (!committed || strcmp(out, want))
-            {
-                fprintf(stderr, "beside a verb: row %zu %s\n", i, committed ? out : "refused");
-            }
-            CHECK(committed && !strcmp(out, want));
+            CHECK(!committed);
         }
     }
 
@@ -1020,10 +1005,9 @@ static bool grapheme_across_wrapper(void)
         }
     }
     puts("PASS Backspace and Delete take a grapheme whose mark opens a span whole, the span "
-         "emptied going, at a paragraph's edge too, and one across a \\verb's payload, a payload "
-         "emptied going with its command; a reference or a note mark beside goes whole, and "
-         "elsewhere in a \\verb's paragraph they edit as anywhere; as the session's default and "
-         "as the worker runs it");
+         "emptied going, at a paragraph's edge too; beside a \\verb's, a reference's or a note "
+         "mark's they do not reach across, and elsewhere in a \\verb's paragraph they edit as "
+         "anywhere; as the session's default and as the worker runs it");
     return true;
 }
 
@@ -1199,16 +1183,16 @@ static bool link_text_editing(void)
         {"\\block{x @ab[]}\n\n@cd} y}", 1, "\\block{x @ab}@cd} y}"},
     };
 
-    /* Enter in a link's text splits it, each part keeping the target (EDITING "The general
-     * edit"); Strong over its edge refuses, and over part of it goes inside its body. */
+    /* Enter in a link's text refuses, as Strong over its edge; Strong over part of it goes
+     * inside its body. */
     static const struct
     {
         const char *body;
         bool enter;
         const char *expected; /* NULL: refused */
     } own[] = {
-        {"a @b[]c} d", true, "a @b}\n\n@c} d"},
-        {"a @b[c]d} e", true, "a @b}\n\n@d} e"},
+        {"a @b[]c} d", true, NULL},
+        {"a @b[c]d} e", true, NULL},
         {"a @b[c]d} e", false, "a @b\\strong{c}d} e"},
         {"a @[bcd]} e", false, "a @\\strong{bcd}} e"},
         {"a[b @c]d} e", false, NULL},
@@ -1296,7 +1280,7 @@ static bool link_text_editing(void)
     puts("PASS a link's text takes the deletions and typed replacements a \\strong's does, in one "
          "paragraph and across paragraphs at the root and in a \\block; deleting all of it deletes "
          "the link with its target; "
-         "links at a paragraph break stay apart; Enter splits it and Strong goes inside it; "
+         "links at a paragraph break stay apart; Enter in it refuses and Strong goes inside it; "
          "as the session's default and as the worker runs it, equal to cold, Undo and Redo exact");
     return true;
 }
@@ -1305,16 +1289,16 @@ static bool link_text_editing(void)
  * (EDITING "Joins"): deleted, or typed over, it gives the bytes the same range
  * gives across root paragraphs, each wrapper keeping its remaining text, apart, nested ones too, a
  * paragraph between deleted whole; a wrapper left no text goes, typed text keeps the wrapper it is
- * typed in. Of two ordinary spaces brought together in a flow the later goes (the root spells
- * one `\\space{}`; EDITING "The general edit"). As the session's default and as the worker runs it,
- * equal to cold, one Undo step, Redo exact. */
+ * typed in. Two ordinary spaces brought together refuse in a flow (the root spells one
+ * `\\space{}`). As the session's default and as the worker runs it, equal to cold, one Undo step,
+ * Redo exact. */
 static bool block_wrapper_range_deletion(void)
 {
     static const struct
     {
         const char *body;
         const char *text;
-        const char *expected; /* NULL: the root's result; else the block's body */
+        const char *expected; /* NULL: the root's result; "": refused; else the block's body */
     } rows[] = {
         {"x \\strong{a[b}\n\n\\emph{c]d} y", "", NULL},
         {"x \\strong{a[b}\n\n\\strong{c]d} y", "", NULL},
@@ -1327,7 +1311,7 @@ static bool block_wrapper_range_deletion(void)
         {"x \\strong{a\\emph{[b}}\n\n\\strike{c]d} y", "", NULL},
         {"x \\strong{a[b}\n\nmid\n\n\\emph{c]d} y", "", NULL},
         {"x \\strong{a[b}\n\n\\emph{mid}\n\n\\emph{c]d} y", "", NULL},
-        {"x \\strong{a [b}\n\n\\emph{c] d} y", "", "x \\strong{a }\\emph{d} y"},
+        {"x \\strong{a [b}\n\n\\emph{c] d} y", "", ""},
         {"x \\strong{a[b}\n\n\\emph{c]d} y", "Z", NULL},
         {"x \\strong{[ab}\n\n\\emph{c]d} y", "Z", NULL},
         {"x \\underline{a[b}\n\n\\emph{c]d} y", "", NULL},
@@ -1348,6 +1332,7 @@ static bool block_wrapper_range_deletion(void)
                   (int)sizeof(block));
             CHECK(link_twin_edit(block, "", 0, rows[row].text, false, false, mode, scoped,
                                  sizeof(scoped), &committed));
+            bool want = true;
             if (!rows[row].expected)
             {
                 /* The root's bytes, inside the block's braces. */
@@ -1361,23 +1346,28 @@ static bool block_wrapper_range_deletion(void)
                                (int)(strlen(root) - head - tail),
                                root + head) < (int)sizeof(expected));
             }
-            else
+            else if (*rows[row].expected)
             {
                 char body[640];
                 CHECK(snprintf(body, sizeof(body), "\\block{%s}", rows[row].expected) <
                       (int)sizeof(body));
                 CHECK(link_twin_document(body, "", expected, sizeof(expected)));
             }
-            if (!committed || strcmp(scoped, expected))
+            else
+            {
+                want = false;
+            }
+            if (committed != want || (committed && strcmp(scoped, expected)))
             {
                 fprintf(stderr, "block wrapper range: row %zu: %s\n", row,
                         committed ? scoped : "refused");
             }
-            CHECK(committed && !strcmp(scoped, expected));
+            CHECK(committed == want);
+            CHECK(!committed || !strcmp(scoped, expected));
         }
     }
     /* Enter over a range across root paragraphs from or into a span closes and reopens it with
-     * its own header, as \\strong with its spelling, a link too (EDITING "The general edit"). */
+     * its own header, as \\strong with its spelling; from or into a link it refuses. */
     static const char *const enters[] = {"x @a[b}\n\nc]d y", "x a[b\n\n@c]d} y",
                                          "x @a[b}\n\n@c]d} y"};
     static const char *const spans[] = {"\\underline{", "\\format(font-size: 11pt){",
@@ -1394,6 +1384,7 @@ static bool block_wrapper_range_deletion(void)
             for (size_t w = 0; w < sizeof(spans) / sizeof(*spans); ++w)
             {
                 case_line = (int)(100 + row * 3 + w);
+                const bool link = !strncmp(spans[w], "\\link(", 6);
                 char span[640], expected[640];
                 bool committed = false;
                 CHECK(link_twin_edit(enters[row], spans[w], 0, "", true, false, mode, span,
@@ -1409,17 +1400,18 @@ static bool block_wrapper_range_deletion(void)
                     p += opening ? 8 : 1;
                 }
                 expected[used] = 0;
-                if (!committed || strcmp(span, expected))
+                if (committed == link || (committed && strcmp(span, expected)))
                 {
                     fprintf(stderr, "root enter: row %zu %s: %s\n", row, spans[w],
                             committed ? span : "refused");
                 }
-                CHECK(committed && !strcmp(span, expected));
+                CHECK(committed == !link);
+                CHECK(!committed || !strcmp(span, expected));
             }
         }
     }
-    /* An empty wrapper, span or link in a paragraph between goes with it (EDITING "The general
-     * edit"). */
+    /* An empty wrapper, span or link in a paragraph between is invisible: the range refuses
+     * (EDITING "Range deletion"). */
     for (int mode = 0; mode < 2; ++mode)
     {
         for (size_t w = 0; w < sizeof(spans) / sizeof(*spans); ++w)
@@ -1428,12 +1420,12 @@ static bool block_wrapper_range_deletion(void)
             bool committed = true;
             CHECK(link_twin_edit("a[b\n\nx@}y\n\nc]d", spans[w], 0, "", false, false, mode, out,
                                  sizeof(out), &committed));
-            CHECK(committed && !strcmp(out, "\\paginate(text){\\heading(intro){Intro}\n\nad}\n"));
+            CHECK(!committed);
         }
     }
     puts("PASS a range in a \\block's body from one wrapper's text into another paragraph's gives "
          "the root's bytes, each wrapper keeping its remaining text, typed text keeping its "
-         "wrapper; Enter over a range across root paragraphs reopens a span or a link; as "
+         "wrapper; Enter over a range across root paragraphs reopens a span and refuses a link; as "
          "the session's default and as the worker runs it, equal to cold, Undo and Redo exact");
     return true;
 }

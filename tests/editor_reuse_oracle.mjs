@@ -207,7 +207,7 @@ async function moved(file, plans, inserted = phrase) {
 // Three lines' worth: a page a widow ended a line early takes one line in, its later pages unmoved.
 const lines3 = phrase.repeat(3);
 for (const file of ['examples/editor-prose-100.litryn', 'examples/continuation.litryn']) {
-    for (const [, total, matched, , lines, cells, arrived, bytes] of await moved(
+    for (const [, total, matched, , lines, cells, , pieces, , arrived, bytes] of await moved(
         file,
         'on',
         lines3,
@@ -219,6 +219,8 @@ for (const file of ['examples/editor-prose-100.litryn', 'examples/continuation.l
         assert(lines > 0, `${file}: lines on changed pages come from the last display`);
         // Their editing cells too, when their items are that line's moved.
         assert(cells > 0 && cells <= lines, `${file}: ${cells} of ${lines} lines' cells passed`);
+        // And their pieces of their pages' semantic signatures, unread.
+        assert(pieces > 0, `${file}: ${pieces} lines' semantic pieces taken`);
         // Their packet units are the last publication's, referred to: only the changed pages'
         // heads and the edited paragraph's lines arrive.
         console.log(`${file}: ${arrived} of ${bytes} packet bytes arrived`);
@@ -227,6 +229,7 @@ for (const file of ['examples/editor-prose-100.litryn', 'examples/continuation.l
     for (const counts of await moved(file, 'off', lines3)) {
         assert.equal(counts[4], 0, `${file}: cold`);
         assert.equal(counts[5], 0, `${file}: cold cells`);
+        assert.equal(counts[7], 0, `${file}: cold pieces`);
     }
 }
 console.log(
@@ -311,8 +314,8 @@ console.log(
 const pages20 = (phrase.repeat(3) + '\n\n').repeat(20);
 for (const file of ['examples/editor-prose-100.litryn', 'examples/continuation.litryn']) {
     const [
-        [, added, , , lines, , arrived, bytes],
-        [, removed, , , back, , arrivedBack, bytesBack],
+        [, added, , , lines, , , , , arrived, bytes],
+        [, removed, , , back, , , , , arrivedBack, bytesBack],
     ] = await moved(file, 'on', pages20);
     assert(added > removed, `${file}: the insertion adds pages (${removed} to ${added})`);
     assert(lines > 0 && back > 0, `${file}: moved lines come from the last display`);

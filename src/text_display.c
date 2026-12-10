@@ -265,9 +265,10 @@ static litryn_u64 gcd(litryn_u64 a, litryn_u64 b)
     return a;
 }
 
-/* The composition's view, its patch and its origin's (litryn_line_compose_origin_patch_get). */
+/* The composition's view, its patch, its origin's (litryn_line_compose_origin_patch_get) and its
+ * reach (litryn_line_compose_reach_get). */
 static litryn_result composed(const litryn_glyph_geometry_view *g, litryn_line_compose_view *c,
-                              litryn_line_compose_patch patch[2])
+                              litryn_line_compose_patch patch[3])
 {
     litryn_block_layout_view b;
     litryn_line_geometry_view l;
@@ -283,7 +284,25 @@ static litryn_result composed(const litryn_glyph_geometry_view *g, litryn_line_c
     TRY(litryn_justification_get(e.justification, &j));
     TRY(litryn_line_compose_patch_get(j.composition, &patch[0]));
     TRY(litryn_line_compose_origin_patch_get(j.composition, &patch[1]));
+    TRY(litryn_line_compose_reach_get(j.composition, &patch[2]));
     return litryn_line_compose_get(j.composition, c);
+}
+
+/* Of a composition's patches (composed), the one from the composition stamped `previous`: its own,
+ * its origin's (as a completion's previous display is the last whole one, captured before the
+ * stopped build its lines equal) or its reach (as a capture stopped after another stopped one reads
+ * the last whole one too). NULL for none. */
+static const litryn_line_compose_patch *patch_from(const litryn_line_compose_patch patch[3],
+                                                   litryn_u64 previous)
+{
+    for (size_t i = 0; previous && i < 3; ++i)
+    {
+        if (patch[i].from == previous)
+        {
+            return &patch[i];
+        }
+    }
+    return NULL;
 }
 
 static litryn_result validate(const litryn_text_display_request *q,
@@ -2035,6 +2054,23 @@ static size_t line_signature_start(const litryn_text_display_view *d, size_t lin
     return line ? d->line_signature_ends[line - 1] : 0;
 }
 
+litryn_result litryn_text_display_signer_rebind(litryn_text_display_signer *g,
+                                                const litryn_text_display_request *q,
+                                                const litryn_publishing_flow_result *flow)
+{
+    if (!g)
+    {
+        return LITRYN_OK;
+    }
+    g->q = q;
+    if (flow && g->framed)
+    {
+        TRY(litryn_publishing_flow_get(flow, &g->flow));
+        TRY(litryn_publishing_get(g->flow.publishing, &g->model));
+    }
+    return LITRYN_OK;
+}
+
 void litryn_text_display_signer_destroy(litryn_text_display_signer *g)
 {
     if (!g)
@@ -3022,7 +3058,7 @@ static bool carried(const litryn_glyph_geometry_view *g, const litryn_text_displ
 
 static bool share_page(const litryn_text_display *r, const litryn_glyph_geometry_view *g,
                        const litryn_line_compose_view *c, const litryn_text_display_view *o,
-                       size_t p, size_t q, const litryn_line_compose_patch patch[2],
+                       size_t p, size_t q, const litryn_line_compose_patch patch[3],
                        litryn_u64 previous, bool verify, litryn_text_display_page_records *out,
                        bool *refused)
 {
@@ -3050,15 +3086,10 @@ static bool share_page(const litryn_text_display *r, const litryn_glyph_geometry
     b.first_cluster = b.cluster_base = page->first_cluster;
     b.first_draw = b.draw_base = page->first_glyph;
     b.line = page->first_line;
-    /* Carried over when the patch proves it, or the origin's patch when the display was captured
-     * from the composition that one patched (as a completion's previous display is the last whole
-     * one, captured before the stopped one's build); under verify checked as well, and a
-     * difference refuses the render. */
+    /* Carried over when a patch from the previous display's composition proves it (patch_from);
+     * under verify checked as well, and a difference refuses the render. */
     litryn_text_display_page_records moved = b;
-    const litryn_line_compose_patch *k = !previous                   ? NULL
-                                         : patch[0].from == previous ? &patch[0]
-                                         : patch[1].from == previous ? &patch[1]
-                                                                     : NULL;
+    const litryn_line_compose_patch *k = patch_from(patch, previous);
     const bool by_patch = k && carried(g, o, k, page, was, &moved);
     if (by_patch && !verify)
     {
@@ -3123,7 +3154,8 @@ static size_t smallest(size_t a, size_t b)
 }
 
 /* A pending page (PUBLISHING "Pending pages") offers a later display nothing: its page's and its
- * lines' signatures are empty, and it and its lines were matched to nothing. */
+ * lines' signatures are empty, and it and its lines were matched to nothing (those geometry took
+ * counted apart, pending_taken_lines). */
 static void pend(litryn_text_display *r)
 {
     litryn_text_display_view *d = &r->view;
@@ -3145,11 +3177,13 @@ static void pend(litryn_text_display *r)
     }
     for (size_t p = d->exact_pages; d->matches && p < d->page_count; ++p)
     {
+        d->pending_taken_lines += d->matches[p] != SIZE_MAX ? d->pages[p].line_count : 0;
         d->matched_pages -= d->matches[p] != SIZE_MAX && d->matched_pages;
         ((size_t *)d->matches)[p] = SIZE_MAX;
     }
     for (size_t l = d->exact_lines; d->line_matches && l < d->line_count; ++l)
     {
+        d->pending_taken_lines += d->line_matches[l] != SIZE_MAX;
         d->matched_lines -= d->line_matches[l] != SIZE_MAX && d->matched_lines;
         ((size_t *)d->line_matches)[l] = SIZE_MAX;
     }
@@ -4407,7 +4441,7 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
     litryn_glyph_geometry_view g;
     litryn_line_compose_view c;
     TRY(litryn_glyph_geometry_get(q->geometry, &g));
-    litryn_line_compose_patch patch[2];
+    litryn_line_compose_patch patch[3];
     TRY(composed(&g, &c, patch));
     REQUIRE(g.flow ? (!q->page && !q->inline_measure) : q->inline_measure > 0);
     litryn_publishing_flow_view flow = {0};
@@ -4688,10 +4722,7 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
     /* Moved lines are carried, unbuilt, when the patch from the previous display's composition
      * proves them (line_carried) and their pages may reference its chunks. */
     const litryn_u64 composed_from = q->previous ? q->previous->composition : 0;
-    const litryn_line_compose_patch *carry = !composed_from                   ? NULL
-                                             : patch[0].from == composed_from ? &patch[0]
-                                             : patch[1].from == composed_from ? &patch[1]
-                                                                              : NULL;
+    const litryn_line_compose_patch *carry = patch_from(patch, composed_from);
     if (s == LITRYN_OK && moved && share && o && carry && g.line_count)
     {
         r->carry = *carry;
@@ -5036,6 +5067,11 @@ litryn_result litryn_text_display_capture(litryn_allocator a, const litryn_text_
     r->compose = NULL;
     *out = r;
     return LITRYN_OK;
+}
+
+litryn_u64 litryn_text_display_composition(const litryn_text_display *r)
+{
+    return r ? r->composition : 0;
 }
 
 litryn_result litryn_text_display_get(const litryn_text_display *r, litryn_text_display_view *out)

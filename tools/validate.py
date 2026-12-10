@@ -750,6 +750,10 @@ DISPLAY_CONSUMERS = {
     "native_scene_facts.c",
     "native_publication.c",
     "native_publication.h",
+    "native_publication_internal.h",
+    "native_publication_keys.c",
+    "native_publication_flow.c",
+    "native_publication_output.c",
     "native_policy.c",
     "native_policy.h",
     "font_catalogue.c",
@@ -1052,9 +1056,12 @@ def module_check() -> None:
         # Integer trigonometry, a leaf: a slant's exact tangent, resolved once with its angle.
         ROOT / "src/affine.h",
         ROOT / "include/litryn/vector.h",
+        # The builder's parts share its private state and their calls into each other.
+        ROOT / "src/typography_internal.h",
     }
-    if dependencies(ROOT / "src/typography.c") - allowed_typography:
-        raise SystemExit("typography acquired an editing/host/storage dependency")
+    for path in [*(ROOT / "src").glob("typography*.c"), ROOT / "src/typography_internal.h"]:
+        if dependencies(path) - allowed_typography:
+            raise SystemExit(f"typography acquired an editing/host/storage dependency: {path}")
     for path in (ROOT / "src").glob("*.c"):
         if (
             path.name in frontend

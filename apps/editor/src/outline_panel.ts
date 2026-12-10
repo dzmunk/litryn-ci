@@ -7,6 +7,7 @@ import type { EditorPorts } from './editor_ports';
 import { Refusal, say } from './messages/say';
 import type { OutlineTree } from './ui/pages/outline_tree';
 import { whenShown } from './ui/kit/dom';
+import { loadPart } from './state/code_parts';
 
 // Read-only navigation over the native semantic index. Ranges are revision-bound
 // reveal positions: they grant no edit authority and nothing here inverts generated
@@ -113,7 +114,7 @@ export function createOutlinePanel(ports: Ports) {
     // The tree loads when the Outline first shows: a first view on another tab never fetches it.
     let list: OutlineTree | null = null;
     const mountTree = async () => {
-        const { outlineTree } = await import('./ui/pages/outline_tree');
+        const { outlineTree } = await loadPart(() => import('./ui/pages/outline_tree'));
         list = outlineTree({
             choose: (i) => reveal(outline.entries[i]!),
             reveal: (i) => inSource(outline.entries[i]!.reveal),

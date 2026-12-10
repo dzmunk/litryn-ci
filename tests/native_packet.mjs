@@ -392,9 +392,7 @@ console.log(
                         ? stopLogical[id]
                         : 0,
             ),
-        // The range keeps its focus (one story): litryn_edit_stop answers it.
-        _litryn_edit_range: (anchor, focus) => (calls.range++, (calls.focus = focus), 0),
-        _litryn_edit_stop: () => calls.focus,
+        _litryn_edit_range: () => (calls.range++, 0),
         _litryn_inspection_visits: () => 0,
         _litryn_inspection_retire() {},
     };

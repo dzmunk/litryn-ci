@@ -165,7 +165,7 @@ section returned.
 | --- | --- |
 | `files_generation` | Changes whenever project files change. |
 | `flow_outcome` | 0 ready; 1 unplaceable (a line fits no text area of a paginate's pages); 2 limit (more pages than a 32-bit page number counts); with `flow_failed` (UINT64_MAX when ready), `flow_passes`, `flow_unplaced`. A refused evaluation reports INVALID_ARGUMENT or LIMIT with the outcome. |
-| `edit_refusal` | Why a visual edit refused (EDITING "Planners and admission"): 1 `cell-boundary`, a range from a table's cell to text outside the table; 2 `profile`, 3 `source`, the planner's refusal. Zero with an error status is the general edit's check failing, an internal error (EDITING "The general edit"). The selection words hold the source range Source then selects (a caret's byte for a caret). |
+| `edit_refusal` | Why a visual edit refused, every refusal of a current target named (EDITING "Planners and admission"): 1 `cell-boundary`, a range, or Backspace or Delete at a cell's edge, crossing a table cell's edge; 2 `structure`, 3 `spacing`, 4 `empty`, 5 `selection`, 6 `profile`, 7 `source`, the planner's refusal. The selection words hold the source range Source then selects (a caret's byte for a caret). |
 | `tree_refusal` | A page tree or image reason, in `litryn_publishing_tree_refusal` order, named as `apps/editor/host/protocol.mjs` names it. |
 | `refused_file` | One more than the index of the file an Open with files refused. |
 | `refusal_problem` | The problem a change was refused with (such as 3325, 3326, 3260 and 3196 below), or a file's when read (`litryn_live_file_problem`: 3064, 3092, 3093, 3215 to 3223, 3028, 3250). |
@@ -397,7 +397,10 @@ Gestures use the current native capability; refusals are explicit, change nothin
 back to source editing. A source barrier orders earlier source input before a visual intention.
 Accepted continuations keep their proven owner and cannot retarget a replacement publication; a
 layout or admission failure never discards committed source. Enter submits a paragraph intention;
-Shift+Enter refuses. Collapsed deletion sends the key with its adjacent native range, widened to
+Shift+Enter a line break, `\newline{}` at the caret or over the selection, an Undo step of its own
+whose caret stands at the next line's start, where Backspace takes it whole; in a caption it is
+the way to break a line, though a caption holding one refuses Backspace and Delete for now (Undo
+takes it back) (`tests/editor_line_break_browser.mjs`). Collapsed deletion sends the key with its adjacent native range, widened to
 whole graphemes ([EDITING](EDITING.md#unicode-boundaries)). Paste goes through the checked literal
 planner (command-looking bytes stay literal; cross-owner joins refuse); a trusted paste while an
 edit lands may join the continuation at the exact relocated caret. Cut, Copy and drop interrupt a
@@ -422,7 +425,8 @@ while an edit lands it hands in order to the continuation through the frame brid
 publications to the window's adapter, as it does a key pressed while a page being replaced shows
 no caret; the continuation keeps its order, limit, recovery and replay. Caret keys are carried with
 the text and deletions around them: an arrow (by word or paragraph with Ctrl, Option on a Mac),
-Home and End, each extending the selection with Shift, move the caret each edit's page places as
+Home and End (to the story's edge with Ctrl), PageUp and PageDown, each extending the selection
+with Shift, move the caret each edit's page places as
 the page's own key would, and text, Backspace or Delete after a range they made replaces or deletes
 it. A key the page refuses is said, even while its page is being replaced; one pressed on a current
 page that shows no caret asks for one.
@@ -463,7 +467,8 @@ On page text a double click selects a word, a triple click a paragraph, Ctrl+cli
 sentence; presses within half a second and 4 pixels are one multiple click, and a drag or
 Shift+click after one extends by its unit. Keys follow Word: Ctrl+Shift+Left/Right by words,
 Ctrl+Up/Down by paragraphs (Option on a Mac), Ctrl+Shift+Down to each paragraph's end,
-Shift+Home/End to the line's edge, Ctrl+A the caret's story. Units come from the native index
+Shift+Home/End to the line's edge, Ctrl+Shift+Home/End to the story's edge, Shift+PageUp/PageDown
+a view's height, Ctrl+A the caret's story. Units come from the native index
 ([selection units](OUTPUT.md#selection-units)), so they hold in frames, threads, turned groups,
 cells, notes and shaped frames (`tests/editor_selection_units_browser.mjs`).
 
@@ -482,8 +487,28 @@ The page's caret is its own layer (`app/native_caret.js`) on the engine's caret 
 device pixels, about one CSS pixel wide and never under one device pixel, as tall as its run's
 ascent and descent. It blinks with a 530 ms phase and soft fade (a step under reduced motion; View ›
 Steady Caret stops it), glides 60 ms along its line while typing or deletion moves it (View ›
-Animate Caret, off under reduced motion), moves at once on a click, an arrow or a new line, and is
-never hidden while a typed key is on its way; Source's caret follows the same settings. The one
+Animate Caret, off under reduced motion), moves at once on a click, an arrow, a new line or an
+edit that replaced a selection (to the removed text's start, as Word does), and is never hidden
+while a typed key is on its way. While an edit lands it holds a step back against the typing, at
+most until the second it waits for the edit ends, then stands where the page placed it. Source's
+caret follows the same settings.
+
+At a soft line end (a wrap between words, or a word hyphenated there, as "auc-" | "tion" in the
+Balanced columns example) one position has two places: an arrow onto it, Home, Shift extending and
+a click on the next line put the caret at the next line's start, where typing appears; End or a
+click at the line's end put it after the line's last character. Typed, the character lands at that
+position and the caret is drawn right after it (`tests/editor_caret_affinity_browser.mjs`).
+
+The view follows the caret the person moves, as Word's does: a caret key (arrows, Home and End,
+Ctrl+Home and Ctrl+End, PageUp and PageDown, Shift extending), a carried one once it lands, an edit
+typed on the page (text, Enter, Backspace, Delete), Undo and Redo, Find and Show on Page scroll the
+page's own window the least that shows the caret, or a selection's moving end, with about two lines
+round it, across pages and at any zoom; PageDown and PageUp move it about a view's height by lines,
+the view going with it. Nothing else scrolls: after a wheel or scrollbar scroll the view stays where
+it was put until the caret next moves, and an edit made in Source leaves the page's view be
+(`tests/editor_caret_view_browser.mjs`). `tests/native_caret.mjs` and
+`tests/editor_selection_delete_browser.mjs` (a selection by click, keys or drag deleted by
+Backspace, Delete or Cut, in ragged and justified text, on both routes) prove it. The one
 typing-rest signal (`apps/editor/src/core/typing_rest.ts`) rests 400 ms after the last typed key (at
 once for a caret-only key or a press); blink, Properties' reading and Source's problem marks settle
 on it. `tests/editor_typing_feel_browser.mjs` holds keys against `apps/editor/typing-budget.json`,
@@ -781,7 +806,8 @@ source or evaluates without trust ([VALIDATION](VALIDATION.md#browser-owned-engi
 
 `node apps/editor/build.mjs … --browser` writes the app as a static host serves it
 (`apps/editor/served_form.mjs`): every loaded file also under a hashed name (`app.js` as
-`app.<first 16 hex digits of its SHA-256>.js`) served
+`app.<first 16 hex digits of its SHA-256>.js`; a `chunk-*.js`, named by esbuild's hash of its
+content, under its own name) served
 `Cache-Control: public, max-age=31536000, immutable`; `index.html`, `manifest.json` and
 `browser-service.js` under their names, `no-cache` with their digest as `ETag`; Brotli and gzip
 copies of a file compressing by a twentieth or more; `release-HASH.json` listing a release's hashed
@@ -1065,21 +1091,35 @@ Files are `snake_case.ts`, one concept each (`create<Name>`, `create<Name>Servic
 `chunk-*.js` files with unreferenced source maps. The first view's code is one chunk, which the page
 preloads beside `app.js` on the native route: each lazy part also imports what `main.ts` imports, so
 esbuild does not split it into a chunk per set of parts sharing it (the load budget holds the first
-load's script requests too). `index.html` and `style.css` paint before any module runs; on the
-browser-engine route the app loads while the engine starts. A part a first view does not show loads
-when first opened (the Examples and New lists, the gallery, Edit Style, Dependencies, Properties'
-sections for an unseen scope, Layers and the Outline's tree until their tabs show (Layers too at the
-Object menu's first verb, its part inert until then), the objects in text, read and listed once
-Layers first shows or one is first chosen, Local recovery's panel until its status bar item first
-opens it, and a problem's quick fixes, with the name tables they read, fetched once a source first
-has a problem: until then its Problems row offers none; a value's note comes with its problem from
-the worker); its styles come with `style.css`, and the build refuses a chunk whose stylesheet
-`style.css` lacks. No form submits the page (its policy is `form-action 'none'`): `createUi`, which
-the root creates first, and on the browser-engine route `browser/start.mjs` before the page shows,
-prevent every submission, which each form's own handler acts on; the load journey proves it.
+load's script requests too). The first frame is `index.html`'s own, painted from its inline style
+alone: the ground of the system's theme (`prefers-color-scheme`, the tokens' `--c-bar`) and a
+centred *Starting Litryn…* mark. The shell lays out unseen behind it (`data-starting` on the root;
+on the browser-engine route not at all until `browser/start.mjs` keeps the page) and shows whole in
+one frame (`apps/editor/src/core/shell_reveal.ts`, the `litryn-revealed` mark) with the first
+publication shown, or with the session or its pages saying why they could not be. A start that fails
+before then says why in the mark's place, with **Reload**. On the browser-engine route the app loads
+while the engine starts. A part a first view does not show loads when first opened (the Examples and
+New lists, the gallery, Edit Style, Dependencies, Properties' sections for an unseen scope, Layers
+and the Outline's tree until their tabs show (Layers too at the Object menu's first verb, its part
+inert until then), the objects in text, read and listed once Layers first shows or one is first
+chosen, Local recovery's panel until its status bar item first opens it, and a problem's quick
+fixes, with the name tables they read, fetched once a source first has a problem: until then its
+Problems row offers none; a value's note comes with its problem from the worker); its styles come
+with `style.css`, and the build refuses a chunk whose stylesheet `style.css` lacks. A part's or
+`app.js`'s fetch that fails (a dropped connection, a host briefly refusing) is fetched again after
+0.3 s, then after 1 s at a fresh address (`?again`), which a browser that remembers a failed module
+for the page fetches anew (`apps/editor/src/state/code_parts.ts`, `browser/start.mjs`); a part that
+still cannot load shows message 4068 with **Save** and **Reload**, and `app.js` the start's failure
+with **Reload**. The problem help's chunk, fetched again at its next ask, is the one exception. No
+form submits the page (its policy is `form-action 'none'`): `createUi`, which the root creates
+first, and on the browser-engine route `browser/start.mjs` before the page shows, prevent every
+submission, which each form's own handler acts on; the load journey proves it.
 `tests/editor_load_browser.mjs` measures fresh and repeat loads against
 `apps/editor/load-budget.json`, whose `--write` only lowers ceilings; `--throttled` uses the [slow
-link](EDITOR_PERFORMANCE.md#load-on-a-slow-link) ([measurements](EDITOR_PERFORMANCE.md#load)).
+link](EDITOR_PERFORMANCE.md#load-on-a-slow-link) ([measurements](EDITOR_PERFORMANCE.md#load)). It
+also watches each frame from before the page parses: the start mark shows first, on the theme's
+ground, no element of the shell is visible before it shows whole, and it reports the time to that
+(`revealedMs`).
 
 ### Testing
 

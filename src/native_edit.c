@@ -3197,89 +3197,6 @@ litryn_result litryn_native_edit_range(const litryn_native_edit *v, litryn_inspe
     return LITRYN_OK;
 }
 
-litryn_result litryn_native_edit_clamp(const litryn_native_edit *v, litryn_inspection_identity id,
-                                       size_t anchor, size_t focus, litryn_native_edit_hit *out)
-{
-    REQUIRE(v && !v->released && out);
-    litryn_native_edit_stop a;
-    litryn_native_edit_stop f;
-    TRY(litryn_native_edit_stop_get(v, id, anchor, &a));
-    TRY(litryn_native_edit_stop_get(v, id, focus, &f));
-    const litryn_native_edit_cell ac = cell_at(v, anchor / 2);
-    const litryn_native_edit_cell fc = cell_at(v, focus / 2);
-    *out = (litryn_native_edit_hit){.outcome = LITRYN_NATIVE_EDIT_CARET, .stop = f};
-    if (ac.navigation_group == fc.navigation_group)
-    {
-        return LITRYN_OK;
-    }
-    /* The anchor's story's end toward the focus: its last text stop when the focus's story comes
-     * after it, its first when before. */
-    const size_t group = ac.navigation_group;
-    const bool end = fc.navigation_group > group;
-    size_t low = 0;
-    size_t high = v->data.count;
-    size_t visits = 0;
-    while (low < high)
-    {
-        if (visits == v->limits.visits)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        ++visits;
-        const size_t mid = low + (high - low) / 2;
-        if (cell_at(v, range_at(v, mid)).navigation_group < group)
-        {
-            low = mid + 1;
-        }
-        else
-        {
-            high = mid;
-        }
-    }
-    bool found = false;
-    litryn_native_edit_stop best = {0};
-    for (size_t i = low; i < v->data.count; ++i)
-    {
-        if (visits == v->limits.visits)
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
-        ++visits;
-        const size_t index = range_at(v, i);
-        const litryn_native_edit_cell c = cell_at(v, index);
-        if (c.navigation_group != group)
-        {
-            break;
-        }
-        if (c.kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER || c.suppressed || c.continuation)
-        {
-            continue;
-        }
-        for (int right = 0; right < 2; ++right)
-        {
-            litryn_native_edit_stop stop;
-            if (!litryn_native_edit_has_stop(&c, right != 0) ||
-                litryn_native_edit_stop_get(v, id, index * 2 + (size_t)right, &stop) != LITRYN_OK)
-            {
-                continue;
-            }
-            const bool better =
-                !found || (end ? stop.logical > best.logical ||
-                                     (stop.logical == best.logical && stop.after && !best.after)
-                               : stop.logical < best.logical ||
-                                     (stop.logical == best.logical && !stop.after && best.after));
-            if (better)
-            {
-                best = stop;
-                found = true;
-            }
-        }
-    }
-    out->stop = found ? best : a;
-    out->visits = visits;
-    return LITRYN_OK;
-}
-
 litryn_result litryn_native_edit_adjacent(const litryn_native_edit *v,
                                           litryn_inspection_identity id, size_t stop, bool next,
                                           litryn_native_edit_hit *out)
@@ -3570,6 +3487,22 @@ static litryn_result move_same_target(const litryn_native_edit *v, litryn_inspec
                 if (co_located(&candidate, &partner))
                 {
                     candidate = partner;
+                }
+            }
+            /* Right onto a soft line end (a wrap, or a word hyphenated there) stands downstream,
+             * at the next line's start, where typing appears, as Word's caret does; only End
+             * gives the line end's own place (litryn_native_edit_line_edge). Left onto it from
+             * the next line stands there too, so the boundary shows once. */
+            else if (next && candidate.after && destination + 1 < v->visual_count &&
+                     v->visual[destination + 1].line != v->visual[destination].line)
+            {
+                litryn_native_edit_stop downstream;
+                TRY(visit(v, &h));
+                TRY(litryn_native_edit_stop_get(v, id, v->visual[destination + 1].stop,
+                                                &downstream));
+                if (same_boundary(&candidate, &downstream) && downstream.line != candidate.line)
+                {
+                    candidate = downstream;
                 }
             }
             h.outcome = LITRYN_NATIVE_EDIT_CARET;

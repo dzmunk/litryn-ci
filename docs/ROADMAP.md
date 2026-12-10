@@ -310,7 +310,8 @@ pages install lazily, only under a separately designed authority rule. What
   without a growing buffer; the worker's queried indexes built per page; change-only installation.
 
 **Owner:**
-`app/publication_compile.c`, `app/native_publication.c`, `app/native_snapshot.js`. **Acceptance:**
+`app/publication_compile.c`, `app/native_publication.c`, `app/native_publication_output.c`,
+`app/native_snapshot.js`. **Acceptance:**
 the [visual-first targets](EDITOR_PERFORMANCE.md#visual-first-endpoint-definitions) on the frozen
 fixtures, with cold equality kept.
 
