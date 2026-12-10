@@ -180,6 +180,9 @@ const CLOSED_OPENER = `(e)=>{const disclosure=(n)=>n.hidden&&n.id&&[...document.
 // what a reveal that never opens reports.
 const REVEAL_RECORD = `(()=>{const d=(e)=>e instanceof Element?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.dataset.test?'['+e.dataset.test+']':''):String(e);const log=[];const at=performance.now();const note=(e)=>log.push(Math.round(performance.now()-at)+' '+e.type+' '+d(e.target)+(e.detail!=null&&e.type==='click'?' detail '+e.detail:''));const types=['pointerdown','pointerup','mousedown','mouseup','click','focusin','keydown'];for(const t of types)window.addEventListener(t,note,true);const watch=new MutationObserver((ms)=>{for(const m of ms)log.push(Math.round(performance.now()-at)+' '+m.attributeName+' '+d(m.target)+' '+m.target.getAttribute(m.attributeName))});watch.observe(document.body,{subtree:true,attributes:true,attributeFilter:['hidden','aria-expanded']});window.__litrynReveal={log,stop(){for(const t of types)window.removeEventListener(t,note,true);watch.disconnect();return{log,active:d(document.activeElement),hasFocus:document.hasFocus()}}};})()`;
 const revealer = (evaluate, click, wait) => async (selector) => {
+    // A control a part still loading builds (a Properties scope, a lazily loaded section) is
+    // waited for: revealing nothing would leave it closed when it comes.
+    await wait(() => evaluate(`!!document.querySelector(${JSON.stringify(selector)})`));
     for (let depth = 0; depth < 8; depth++) {
         const p = await evaluate(
             `(()=>{const o=(${CLOSED_OPENER})(document.querySelector(${JSON.stringify(selector)}));if(!o)return null;o.scrollIntoView({block:'nearest'});const r=o.getBoundingClientRect();return{x:r.x+Math.min(20,r.width/2),y:r.y+r.height/2};})()`,
@@ -251,13 +254,68 @@ export const sourceTextPoint = (text, offset = 0, after = false) =>
     `(first)=>{for(const line of document.querySelectorAll('.cm-line')){const w=document.createTreeWalker(line,NodeFilter.SHOW_TEXT);let t;while((t=w.nextNode())){const at=t.data.indexOf(${JSON.stringify(text)});if(at<0)continue;const k=at+${offset},r=document.createRange();r.setStart(t,k);r.setEnd(t,k+1);if(first){line.scrollIntoView({block:'center'});const s=line.closest('.cm-scroller'),g=s.querySelector('.cm-gutters'),c=r.getBoundingClientRect(),from=(g?g.getBoundingClientRect().right:s.getBoundingClientRect().left)+16,to=s.getBoundingClientRect().left+s.clientWidth-16;if(c.left<from||c.right>to)s.scrollLeft+=c.left-from;}const c=r.getBoundingClientRect();return{x:${after}?c.right-0.5:c.x+0.5,y:c.y+c.height/2,within:line};}}return null}`;
 // Select the already requested value with a real keyboard change. Tests may
 // stage a value without an event; native source mutation still goes through the
-// control's change handler and checked session command.
+// control's change handler and checked session command. A kit dropdown opens on
+// its staged value with Arrow Down and chooses it with Enter.
+// A kit dropdown chosen with the keyboard, as a person does: ArrowDown opens its menu, Home goes
+// to the first choice it offers, ArrowDown steps to the one asked, and Enter chooses it.
+export async function chooseFromMenu(browser, selector, value) {
+    await browser.reveal(selector);
+    const at = `(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.matches(':disabled'))return -1;return e.choices.filter(c=>!c.disabled).findIndex(c=>c.value===${JSON.stringify(value)})})()`;
+    await browser.wait(async () => (await browser.evaluate(at)) >= 0);
+    const index = await browser.evaluate(at);
+    await browser.evaluate(`document.querySelector(${JSON.stringify(selector)}).focus()`);
+    await browser.key('ArrowDown');
+    await browser.key('Home');
+    for (let i = 0; i < index; i++) await browser.key('ArrowDown');
+    await browser.key('Enter');
+}
+
+/** Chooses `value` in a kit dropdown or a select with the keyboard, once the control is enabled
+ * and offers it, and waits until the control holds it. A select's value with no option counts as
+ * before its first. */
+export async function chooseValue(browser, selector, value) {
+    await browser.reveal(selector);
+    const offered = `(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.matches(':disabled'))return -1;const list=e.choices??[...e.options];return list.filter(c=>!c.disabled).findIndex(c=>c.value===${JSON.stringify(value)})})()`;
+    await browser.wait(async () => (await browser.evaluate(offered)) >= 0);
+    if (await browser.evaluate(`!!document.querySelector(${JSON.stringify(selector)}).choices`))
+        await chooseFromMenu(browser, selector, value);
+    else {
+        // A select changes at each key: only the keys from its value to the one asked are pressed.
+        const [from, to] = await browser.evaluate(
+            `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();const o=[...e.options].filter(o=>!o.disabled);return [o.findIndex(o=>o.value===e.value),o.findIndex(o=>o.value===${JSON.stringify(value)})]})()`,
+        );
+        if (from < 0) await browser.key('Home');
+        for (let i = Math.max(from, 0); i < to; i++) await browser.key('ArrowDown');
+        for (let i = from; i > to; i--) await browser.key('ArrowUp');
+        await browser.key('Tab');
+    }
+    await browser.wait(() =>
+        browser.evaluate(
+            `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
+        ),
+    );
+}
+
+/** Opens Advanced publication (the story list, its composer, Show all pages and Refresh) from the
+ * Properties menu, unless it is open. */
+export async function openAdvanced(browser) {
+    const open = `document.querySelector(${jsHook('properties.advanced')}).open`;
+    if (await browser.evaluate(open)) return;
+    await browser.reveal(hook('dock.menu'));
+    await browser.evaluate(`document.querySelector(${jsHook('dock.menu')}).focus()`);
+    await browser.key('ArrowDown');
+    await browser.key('Enter');
+    await browser.wait(() => browser.evaluate(open));
+}
+
 export async function commitChoice(browser, selector) {
     await browser.reveal(selector);
     const direction = await browser.evaluate(
-        `(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.matches(':disabled')||!e.getBoundingClientRect().height)throw Error('Select unavailable');const at=e.selectedIndex;if(at<0||e.options.length<2)throw Error('Choice unavailable');e.selectedIndex=at===0?1:at-1;e.focus();return at===0?'ArrowUp':'ArrowDown';})()`,
+        `(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.matches(':disabled')||!e.getBoundingClientRect().height)throw Error('Select unavailable');if(e.matches('.kit-dropdown__trigger')){e.focus();return 'menu';}const at=e.selectedIndex;if(at<0||e.options.length<2)throw Error('Choice unavailable');e.selectedIndex=at===0?1:at-1;e.focus();return at===0?'ArrowUp':'ArrowDown';})()`,
     );
-    await browser.key(direction);
+    if (direction !== 'menu') return browser.key(direction);
+    await browser.key('ArrowDown');
+    await browser.key('Enter');
 }
 
 // `options.cpuQuota` holds the browser's processes to that share of one CPU (see
@@ -295,6 +353,12 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                         },
                         deadline,
                     );
+                    if (r.type === 'exception' && !String(expression).includes('__ft')) {
+                        const ft = await evaluate(
+                            'JSON.stringify((window.__ft||[]).slice(-40))',
+                        ).catch(() => 'unread');
+                        console.log('DBGFOCUS', ft);
+                    }
                     if (r.type === 'exception') throw Error(JSON.stringify(r));
                     return r.result.type === 'undefined' ? undefined : JSON.parse(r.result.value);
                 };
@@ -344,6 +408,10 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                         if (await predicate()) return;
                         await pause(25);
                     }
+                    const ft = await evaluate('JSON.stringify((window.__ft||[]).slice(-40))').catch(
+                        () => 'unread',
+                    );
+                    console.log('DBGFOCUS', ft);
                     throw Error('Browser condition timed out');
                 };
                 // A pressed pointer held across steps, so a page can be read mid-gesture.
@@ -428,7 +496,16 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     wheel: (x, y, deltaY, modifiers) =>
                         wheelBidi(call, context, x, y, deltaY, modifiers),
                     reveal: revealer(evaluate, (x, y) => browser.click({ x, y }), wait),
-                    clickElement: stableClicker(evaluate, (x, y) => browser.click({ x, y }), wait),
+                    clickElement: async (...a) => {
+                        await evaluate(
+                            "(()=>{if(window.__ft)return;const log=window.__ft=[];const d=(e)=>e instanceof Element?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.dataset?.test?'['+e.dataset.test+']':'')+(e.dataset?.testKey?'{'+e.dataset.testKey+'}':''):String(e);const at=()=>Math.round(performance.now());for(const k of ['focus','blur']){const o=HTMLElement.prototype[k];HTMLElement.prototype[k]=function(...a){log.push(at()+' '+k+'() '+d(this)+' <- '+(new Error().stack||'').split('\\n').slice(1,5).map((l)=>l.trim().slice(0,90)).join(' | '));if(log.length>80)log.splice(0,20);return o.apply(this,a)}}window.addEventListener('focusin',(e)=>log.push(at()+' focusin '+d(e.target)),true);window.addEventListener('focusout',(e)=>log.push(at()+' focusout '+d(e.target)+' -> '+d(e.relatedTarget)),true);new MutationObserver((ms)=>{for(const m of ms)for(const n of m.removedNodes)if(n instanceof Element&&(n.matches('input,[data-test]')||n.querySelector?.('input'))&&n.contains?.(document.activeElement)===false&&n.querySelector?.('input'))log.push(at()+' removed '+d(n)+' '+(n.querySelector('input')?d(n.querySelector('input').closest('[data-test]')):''))}).observe(document.body,{subtree:true,childList:true});})()",
+                        ).catch(() => {});
+                        return stableClicker(
+                            evaluate,
+                            (x, y) => browser.click({ x, y }),
+                            wait,
+                        )(...a);
+                    },
                     clickAt: stablePointClicker(evaluate, (x, y) => browser.click({ x, y }), wait),
                     move: (x, y) =>
                         call('input.performActions', {
@@ -1231,6 +1308,23 @@ export async function clickExample(browser, name) {
     await browser.click(point.x, point.y);
 }
 
+/** Selects a placed object as a person does: the Select tool, then a click on the canvas (scrolled
+ * into view) at its centre, or at the share `x`, `y` of its box, until its Properties show it. */
+export async function selectObject(browser, id, { x = 0.5, y = 0.5 } = {}) {
+    const at = `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),g=f.contentDocument.querySelector(${JSON.stringify(`[data-publishing-object=${JSON.stringify(id)}] rect`)});if(!g)return null;const centre=()=>{const r=g.getBoundingClientRect();return{x:r.x+r.width*${x},y:r.y+r.height*${y}};};let c=centre();const h=f.clientHeight,w=f.clientWidth;if(c.y<40||c.y>h-40||c.x<20||c.x>w-20){f.contentWindow.scrollBy(c.x<20||c.x>w-20?c.x-w/2:0,c.y-h/2);c=centre();}const fr=f.getBoundingClientRect();return{x:fr.x+c.x,y:fr.y+c.y};})()`;
+    // Properties for its kind: a text frame's, a drawn shape's or a picture's, keyed by it.
+    const own = ['properties.object', 'properties.graphic', 'properties.image']
+        .map((name) => hookKey(name, id))
+        .join(',');
+    const shown = `[...document.querySelectorAll(${JSON.stringify(own)})].some(e=>!e.hidden)`;
+    await browser.clickElement(hook('tool.select'));
+    await browser.wait(async () => {
+        const point = await browser.evaluate(at);
+        if (point) await browser.click(point.x, point.y);
+        return point !== null && (await browser.evaluate(shown));
+    });
+}
+
 // Properties › Composition: File › Document Settings selects nothing, so Properties shows the
 // document's sections.
 export async function openComposition(browser) {
@@ -1335,14 +1429,15 @@ export const dockStyleLabels = (browser) =>
     );
 
 /** The control of the Edit Style dialog's field for option `name`. */
-export const styleField = (name) => `${hookKey('edit-style.field', name)} :is(input, select)`;
+export const styleField = (name) =>
+    `${hookKey('edit-style.field', name)} :is(input, select, .kit-dropdown__trigger)`;
 /** Type › Edit Style… showing `style`, its options read at the current revision. */
 export async function openEditStyle(browser, style) {
     const open = `document.querySelector(${jsHook('edit-style.dialog')})?.open===true`;
     // Each change the dialog shows from here (its reading, whether open, the style chosen and
     // how many there are to choose), timed: what a failure reports.
     await browser.evaluate(
-        `(()=>{window.__litrynStyleObserver?.disconnect();const log=[],t0=performance.now(),d=()=>document.querySelector(${jsHook('edit-style.dialog')}),c=()=>document.querySelector(${JSON.stringify(fieldControl('edit-style.style'))}),note=(why)=>log.push([Math.round(performance.now()-t0),why,d()?.dataset.revision,d()?.open,c()?.value,c()?.options.length,document.activeElement===c()]);window.__litrynStyleLog=note;window.__litrynStyleLog.entries=log;const o=new MutationObserver(()=>note('dom'));o.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-revision','open']});window.__litrynStyleObserver=o;note('start')})()`,
+        `(()=>{window.__litrynStyleObserver?.disconnect();const log=[],t0=performance.now(),d=()=>document.querySelector(${jsHook('edit-style.dialog')}),c=()=>document.querySelector(${JSON.stringify(fieldControl('edit-style.style'))}),note=(why)=>log.push([Math.round(performance.now()-t0),why,d()?.dataset.revision,d()?.open,c()?.value,c()?.choices.length,document.activeElement===c()]);window.__litrynStyleLog=note;window.__litrynStyleLog.entries=log;const o=new MutationObserver(()=>note('dom'));o.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-revision','open']});window.__litrynStyleObserver=o;note('start')})()`,
     );
     if (!(await browser.evaluate(open))) {
         await browser.clickElement(hook('menu.type'));
@@ -1352,7 +1447,7 @@ export async function openEditStyle(browser, style) {
     const chooser = JSON.stringify(fieldControl('edit-style.style'));
     await browser.wait(() =>
         browser.evaluate(
-            `[...(document.querySelector(${chooser})?.options??[])].some(o=>o.value===${JSON.stringify(style)})`,
+            `[...(document.querySelector(${chooser})?.choices??[])].some(o=>o.value===${JSON.stringify(style)})`,
         ),
     );
     await browser.evaluate(
@@ -1383,7 +1478,9 @@ export async function setStyleField(browser, name, value) {
     const control = JSON.stringify(styleField(name));
     await browser.wait(() => browser.evaluate(`!document.querySelector(${control}).disabled`));
     await browser.reveal(styleField(name));
-    const select = await browser.evaluate(`document.querySelector(${control}).tagName==='SELECT'`);
+    const select = await browser.evaluate(
+        `document.querySelector(${control}).matches('select, .kit-dropdown__trigger')`,
+    );
     if (select) {
         await browser.evaluate(
             `(()=>{const e=document.querySelector(${control});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}));})()`,

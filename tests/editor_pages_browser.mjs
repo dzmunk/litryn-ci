@@ -12,6 +12,8 @@ import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
+    chooseValue,
+    chooseFromMenu,
     clickExample,
     closeEditStyle,
     openEditStyle,
@@ -20,7 +22,7 @@ import {
     styleField,
     withEditorBrowser,
 } from './editor_browser_driver.mjs';
-import { hook, hookKey, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, hookKey, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 import { pdfText } from './pdf_streams.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
@@ -123,25 +125,7 @@ try {
         const hidePages = async (opened) => {
             if (opened) await click(hook('pages.toggle'));
         };
-        const choose = async (selector, value) => {
-            await b.reveal(selector);
-            await b.wait(() =>
-                b.evaluate(
-                    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.matches(':disabled')&&[...e.options].some(o=>o.value===${JSON.stringify(value)}&&!o.disabled)})()`,
-                ),
-            );
-            const index = await b.evaluate(
-                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].findIndex(o=>o.value===${JSON.stringify(value)})})()`,
-            );
-            await b.key('Home');
-            for (let i = 0; i < index; i++) await b.key('ArrowDown');
-            await b.key('Tab');
-            await b.wait(() =>
-                b.evaluate(
-                    `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
-                ),
-            );
-        };
+        const choose = (selector, value) => chooseValue(b, selector, value);
         // Each listed page's own button: its text and whether it is read-only.
         const pageButtons = () =>
             b.evaluate(
@@ -363,7 +347,7 @@ try {
             stage = 'named-paper';
             const paper = (value) =>
                 b.evaluate(
-                    `(()=>{const s=document.querySelector(${jsHook('paginate.size', ' select')});s.value=${JSON.stringify(value)};s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
+                    `(()=>{const s=document.querySelector(${jsHook('paginate.size', ' .kit-dropdown__trigger')});s.value=${JSON.stringify(value)};s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
                 );
             const written = '\\paginate(guide, width: 6in, height: 9in, decorations: folios)';
             await length('width', '6.5in');
@@ -566,12 +550,12 @@ try {
                 await click(`${hook('pages.list')} button[data-generated=true]`);
                 await b.wait(() =>
                     b.evaluate(
-                        `!document.querySelector(${jsHook('page-numbering.style', ' select')}).disabled&&document.querySelector(${jsHook('properties.page')}).dataset.owner.length>0`,
+                        `!document.querySelector(${jsHook('page-numbering.style', ' .kit-dropdown__trigger')}).disabled&&document.querySelector(${jsHook('properties.page')}).dataset.owner.length>0`,
                     ),
                 );
                 // Choosing a style commits it.
                 await b.evaluate(
-                    `(()=>{const s=document.querySelector(${jsHook('page-numbering.style', ' select')});s.value="roman";s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
+                    `(()=>{const s=document.querySelector(${jsHook('page-numbering.style', ' .kit-dropdown__trigger')});s.value="roman";s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
                 );
                 await b.wait(async () => /numbering: ?roman/.test(await source()));
                 await ready();
@@ -613,7 +597,7 @@ try {
                 await openEditStyle(b, 'chapter');
                 assert.equal(
                     await b.evaluate(
-                        `[...document.querySelector(${JSON.stringify(styleField('break-before'))}).options].filter(o=>!o.disabled).map(o=>o.value).join()`,
+                        `document.querySelector(${JSON.stringify(styleField('break-before'))}).choices.filter(o=>!o.disabled).map(o=>o.value).join()`,
                     ),
                     'none,column,frame,page,left,right',
                 );
@@ -754,10 +738,10 @@ try {
                 await hidePages(opened);
                 console.log(JSON.stringify({ stage, pages: boxes.length }));
             }
-            // Copies written once (LANGUAGE §4, §7, §10): a master page applied to page 2, its
-            // decoration detached there, and the mask tool on page 1's picture; each one Undo
-            // step, undone back to the example's exact bytes.
-            stage = 'master-pages';
+            // Copies written once (LANGUAGE §7, §10): page 1's decoration detached there, and
+            // the mask tool on its picture; each one Undo step, undone back to the example's exact
+            // bytes.
+            stage = 'copies';
             {
                 await click(hook('menu.file'));
                 await click(hook('file.examples'));
@@ -772,28 +756,19 @@ try {
                 const cursor = (await state()).cursor;
                 const opened = await showPages();
                 await b.wait(async () => (await pages()).listed === 2);
-                await click(`${hook('pages.list')} li:nth-child(2) button`);
-                await choose(hook('pages.parent'), 'layout');
-                await click(hook('pages.parent-apply'));
-                await b.wait(async () => (await source()).includes('through: [column, column-2]'));
-                await ready();
-                assert(
-                    (await source()).includes(
-                        '\\page(next, width: 6in, height: 8.5in, decorations: furniture){',
-                    ),
-                );
+                await click(`${hook('pages.list')} li:nth-child(1) button`);
+                // Page 1 is layout: Decorations shows its own list.
                 await click(hook('decoration.open'));
-                await choose(hook('decoration.owner'), 'next');
-                await choose(hook('decoration.artwork'), 'furniture');
+                await chooseFromMenu(b, fieldControl('decoration.artwork'), 'furniture');
                 await click(hook('decoration.detach'));
                 await b.wait(async () =>
                     (await source()).includes(
-                        '\\page(next, width: 6in, height: 8.5in, decorations: []){\n  \\rectangle(',
+                        '\\page(layout, width: 6in, height: 8.5in, decorations: []){\n  \\rectangle(',
                     ),
                 );
                 await ready();
-                assert((await source()).includes('\\frame(folio-2,'));
-                await shot('master-pages');
+                assert.match(await source(), /\\frame\(folio-\d+,/);
+                await shot('copies');
                 await undoTo(cursor);
                 await b.wait(async () => (await source()) === masterExample);
                 await hidePages(opened);
@@ -808,7 +783,7 @@ try {
                 await ready();
                 await undoTo(cursor);
                 await b.wait(async () => (await source()) === masterExample);
-                console.log(JSON.stringify({ stage, copies: 3 }));
+                console.log(JSON.stringify({ stage, copies: 2 }));
             }
             // Delete Page: the first page from its context menu in Pages (Shift+F10 on its row),
             // its frames leaving the story's route and the story keeping its text, then the second

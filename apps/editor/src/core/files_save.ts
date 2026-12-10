@@ -6,7 +6,7 @@ import { Refusal, fault, refusal, say, shown } from '../messages/say';
 import { base64Decode } from '../edits/base64';
 import type { Snapshot } from '../protocol';
 import { bytes, download, renameDocument, type Files } from './files_document';
-import { problemName } from './problem_names';
+import { problemText } from './problem_names';
 
 /** A save in progress: the document, its destination and whether it is a project. */
 interface Copy {
@@ -69,10 +69,10 @@ async function copiedBytes({ deps }: Files, copy: Copy, snapshot: Snapshot) {
 }
 
 /** A project's warnings after its saved message: each preview-and-print font it carries (4065). */
-function warned(message: string, warnings: NonNullable<Snapshot['projectWarnings']>) {
+async function warned(message: string, warnings: NonNullable<Snapshot['projectWarnings']>) {
     if (!warnings.length) return message;
     const fonts = warnings.map((w) => (w.family ? `${w.family} (${w.path})` : w.path));
-    return `${message} ${fonts.join(', ')}: ${problemName({ code: 4065 })}.`;
+    return `${message} ${fonts.join(', ')}: ${await problemText(4065)}.`;
 }
 
 async function write(copy: Copy, data: Uint8Array<ArrayBuffer>, name: string) {
@@ -135,7 +135,7 @@ export async function save(f: Files, downloadOnly = false, project = false) {
         const handle = picker ? await chosen(picker) : null;
         const copy: Copy = { documentId: current.document, project, handle };
         const { marked, warnings } = await copyDocument(f, copy);
-        deps.message(warned(savedMessage(copy, marked), warnings), 'confirmation');
+        deps.message(await warned(savedMessage(copy, marked), warnings), 'confirmation');
         deps.status();
     } catch (error) {
         // A write the browser refused or the session's own failure: the document was not saved,

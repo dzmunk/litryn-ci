@@ -154,9 +154,12 @@ function selection(v: VisualInput, win: Window) {
     deps.takePage();
     // A selection the page moves by itself (its caret settling after a click, a publication
     // restoring it) never takes the keyboard from a field or list of the shell the person has
-    // gone to since: their keys go where they put them.
+    // gone to since: their keys go where they put them. A kit dropdown is the shell's list.
     const active = document.activeElement,
-        keyboard = !(active instanceof HTMLElement && active.matches('input, select, textarea'));
+        keyboard = !(
+            active instanceof HTMLElement &&
+            active.matches('input, select, textarea, .kit-dropdown__trigger')
+        );
     if (keyboard) deps.publication.frame.focus({ preventScroll: true });
     deps.status();
     queueMicrotask(() => void refreshFormats(v));

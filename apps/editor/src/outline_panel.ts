@@ -1,7 +1,7 @@
 import { EditorView } from '@codemirror/view';
 import { $ } from './dom';
 import { writeField } from './form_draft';
-import type { ListOption, ReferenceTarget } from './commands/outline_commands';
+import type { ReferenceTarget } from './commands/outline_commands';
 import { elementTarget, storyName } from './protocol';
 import type { EditorPorts } from './editor_ports';
 import { Refusal, say } from './messages/say';
@@ -40,7 +40,7 @@ type OutlineReference = {
     target: [number, number];
 };
 type Outline = { available: boolean; entries: OutlineEntry[]; references: OutlineReference[] };
-type Ports = Pick<
+export type OutlinePorts = Pick<
     EditorPorts,
     | 'current'
     | 'upToDate'
@@ -62,34 +62,9 @@ type Ports = Pick<
     | 'events'
 >;
 const within = (range: [number, number], at: number) => range[0] <= at && at <= range[1];
-export function createOutlinePanel(ports: Ports) {
+export function createOutlinePanel(ports: OutlinePorts) {
     // A page, frame, story or paginate a reference or link names (LANGUAGE §12).
     const elementOf = (label: string) => elementTarget(ports.current?.publishing, label);
-    // A list's own numbering (LANGUAGE §8), written in the list round the caret, on the page or
-    // in Source: one source change, one Undo step; "As its styles say" removes it.
-    const listChoice = $<HTMLSelectElement>('list-numbering'),
-        listFormat = $<HTMLInputElement>('list-numbering-format');
-    listChoice.addEventListener('change', () => {
-        $('list-numbering-format-label').hidden = listChoice.value !== 'format';
-    });
-    const listOption = async (option: ListOption) => {
-        $('list-numbering-error').textContent = '';
-        const outcome = await ports.commands.run('outline.list-option', option);
-        if (outcome.kind === 'refused') $('list-numbering-error').textContent = outcome.reason;
-    };
-    // A bulleted list's own marker and marker gap (LANGUAGE §6), likewise; empty removes it.
-    for (const [button, input, key] of [
-        ['list-marker-apply', 'list-marker', 'marker'],
-        ['list-marker-gap-apply', 'list-marker-gap', 'marker-gap'],
-    ] as const)
-        $(button).addEventListener('click', () => {
-            void listOption({ key, value: $<HTMLInputElement>(input).value });
-        });
-    $('list-numbering-form').addEventListener('submit', (event) => {
-        event.preventDefault();
-        const value = listChoice.value === 'format' ? listFormat.value : listChoice.value;
-        void listOption({ key: 'numbering', value });
-    });
     const note = $('outline-note'),
         subject = $('semantic-subject'),
         placement = $('semantic-placement'),
@@ -215,23 +190,7 @@ export function createOutlinePanel(ports: Ports) {
               : say('outline.empty');
     }
     /** A figure clicked on the page, by the story and index its paint names. */
-    let figureFrame: Document | null = null,
-        clicked = '';
-    function followFigures(frame: Document | null) {
-        if (frame === figureFrame || !frame) return;
-        figureFrame = frame;
-        frame.addEventListener('click', (event) => {
-            /* Painted objects take no pointer events, so the place decides. */
-            const painted = [...frame.querySelectorAll('[data-figure]')].find((figure) => {
-                const box = figure.getBoundingClientRect();
-                const { clientX: x, clientY: y } = event as MouseEvent;
-                return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
-            });
-            // One clicked before the outline of the revision shown is read is shown once it is.
-            clicked = painted?.getAttribute('data-figure') ?? '';
-            if (key === currentKey()) showClicked();
-        });
-    }
+    let clicked = '';
     function showClicked() {
         const [id, index] = clicked.split(' ');
         clicked = '';
@@ -522,13 +481,15 @@ export function createOutlinePanel(ports: Ports) {
             });
     }
     return {
+        /** A figure clicked on the page (`story index`, outline_mount.ts), or none: shown in
+         * Source, once the outline of the revision shown is read if it is not yet. */
+        figureClicked(figure: string) {
+            clicked = figure;
+            if (key === currentKey()) showClicked();
+        },
         /** Reads the index once per source revision and publication; never during pending
          * input. */
         sync() {
-            followFigures(
-                globalThis.document?.querySelector?.<HTMLIFrameElement>('#native-frame')
-                    ?.contentDocument ?? null,
-            );
             if (
                 !ports.current ||
                 !ports.upToDate() ||

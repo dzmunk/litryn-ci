@@ -2,10 +2,13 @@
 import './segmented.css';
 import { button, type KitButton } from './button';
 import { type Hooked, flag, hooked, make } from './dom';
+import { type KitField, fieldShell } from './field';
 
 export type Choice = Hooked & { value: string; label: string; icon?: string; title?: string };
 type KitSegmented = HTMLElement & {
     value: string | null;
+    /** Whether its buttons are disabled, as a control's. */
+    disabled: boolean;
     setDisabled(disabled: boolean): void;
 };
 type SegmentedOptions = Hooked & {
@@ -39,11 +42,14 @@ export function segmented(options: SegmentedOptions): KitSegmented {
     const pick = (value: string | null, person: boolean) => {
         const changed = value !== current;
         current = value;
+        // Written only where they change: a model showing the same value again changes nothing.
         for (const b of buttons) {
             const on = b.dataset.value === value;
-            b.setAttribute('aria-checked', String(on));
+            if (b.getAttribute('aria-checked') !== String(on))
+                b.setAttribute('aria-checked', String(on));
             // One stop for Tab: the chosen button, or the first when mixed.
-            b.tabIndex = on || (value === null && b === buttons[0]) ? 0 : -1;
+            const stop = on || (value === null && b === buttons[0]) ? 0 : -1;
+            if (b.tabIndex !== stop) b.tabIndex = stop;
         }
         flag(group, 'mixed', value === null);
         if (person && changed && value !== null) options.onChange?.(value);
@@ -71,6 +77,26 @@ export function segmented(options: SegmentedOptions): KitSegmented {
     group.setDisabled = (disabled) => {
         for (const b of buttons) b.disabled = disabled;
     };
+    Object.defineProperty(group, 'disabled', {
+        get: () => buttons.every((b) => b.disabled),
+        set: group.setDisabled,
+    });
     pick(options.value === undefined ? (options.choices[0]?.value ?? null) : options.value, false);
     return group;
+}
+
+/** A segmented control as a field: its icons spread across the row, the label its accessible name
+ * (a panel's alignment). A mixed field chooses none. */
+export function segmentedField(options: SegmentedOptions): KitField<KitSegmented> {
+    const group = segmented({ ...options, test: undefined, iconOnly: true });
+    group.classList.add('kit-segmented--spread');
+    const field = fieldShell(options.label, group, options.test);
+    field.element.classList.add('kit-field--compact');
+    const mixed = field.setMixed;
+    return Object.assign(field, {
+        setMixed(on: boolean) {
+            mixed(on);
+            if (on) group.value = null;
+        },
+    });
 }
