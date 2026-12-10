@@ -2078,14 +2078,17 @@ static litryn_result root_name(const litryn_source *source, litryn_source_id id,
     return LITRYN_OK;
 }
 
-/* `\include("path")`: exactly one string subject, no option and no body; *path is "" otherwise. */
+/* `\include("path")`: exactly one string subject, no option and no body; *path is "" otherwise,
+ * and *malformed whether the subject holds bytes no UTF-8 holds, *run the first such run. */
 static litryn_result include_path(const litryn_source *source, litryn_source_id id,
                                   const litryn_authored_result *authored, litryn_authored_handle h,
                                   litryn_allocator allocator, litryn_held_text *paths,
-                                  const char **path, bool *valid_path)
+                                  const char **path, bool *valid_path, bool *malformed,
+                                  litryn_authored_origin *run)
 {
     *path = "";
     *valid_path = false;
+    *malformed = false;
     litryn_authored_node_info n;
     TRY(litryn_authored_result_node(authored, h, &n));
     if (n.entry_count == 2)
@@ -2119,6 +2122,11 @@ static litryn_result include_path(const litryn_source *source, litryn_source_id 
     TRY(litryn_authored_result_entry(authored, e.target, 0, &inner));
     TRY(litryn_authored_result_node(authored, inner.target, &value));
     if (value.kind != LITRYN_AUTHORED_STRING_LITERAL)
+    {
+        return LITRYN_OK;
+    }
+    TRY(litryn_authored_string_malformed(source, id, authored, inner.target, malformed, run));
+    if (*malformed)
     {
         return LITRYN_OK;
     }
@@ -2281,9 +2289,20 @@ static litryn_result walk(book_walk *w, const book_file *file, litryn_u32 entry,
         }
         include.whole.source_entry = entry; /* Its own lowering's origins are entry 0. */
         const litryn_authored_origin here = entry ? top : include.whole;
-        bool valid = false;
+        bool valid = false, malformed = false;
+        litryn_authored_origin run = {0};
         TRY(include_path(file->source, file->id, file->authored, h, w->allocator, &w->paths,
-                         &include.path, &valid));
+                         &include.path, &valid, &malformed, &run));
+        if (malformed)
+        {
+            /* A path holding bytes no UTF-8 holds names no file: refused as one naming none, at
+             * the run (3380). */
+            run.source_entry = entry;
+            TRY(walk_refuse(w, entry ? top : run, run, LITRYN_PUBLISHING_UNSUPPORTED,
+                            LITRYN_PUBLISHING_HINT_MALFORMED_TEXT,
+                            LITRYN_PUBLISHING_DEPENDENCY_NONE, ""));
+            break;
+        }
         if (!include.path[0])
         {
             TRY(walk_refuse(w, here, include.whole, LITRYN_PUBLISHING_UNSUPPORTED,

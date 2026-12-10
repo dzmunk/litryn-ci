@@ -314,7 +314,7 @@ litryn_result litryn_typography_page_read_at(builder *b, litryn_authored_origin 
  * preflight. With a heading kind as its subject it is a running head (running_head). */
 litryn_result litryn_typography_reference_shape(builder *b, litryn_authored_handle node, shape *out)
 {
-    static const char *const keys[] = {"to", "show", "which", "from", NULL};
+    static const char *const keys[] = {"target", "show", "which", "from", NULL};
     litryn_authored_handle values[4];
     TRY(litryn_typography_native_options(b, node, out, keys, values, false));
     if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
@@ -1011,7 +1011,7 @@ litryn_result litryn_typography_generated_page_number(builder *b, shape *out)
 litryn_result litryn_typography_collect_link(builder *b, litryn_authored_handle node, shape *out)
 {
     /* The target is the subject: an id, \\link(intro), or an address, \\link("https://…"). */
-    static const char *const keys[] = {"to", "style", NULL};
+    static const char *const keys[] = {"target", "style", NULL};
     litryn_authored_handle values[2];
     out->own_classes = OWN_TEXT;
     TRY(litryn_typography_native_options(b, node, out, keys, values, true));

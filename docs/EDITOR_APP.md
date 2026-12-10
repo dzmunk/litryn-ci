@@ -56,8 +56,14 @@ well-formed UTF-8, and each NUL, is an atom: one UTF-16 unit shown as U+FFFD, no
 it, its place in an ordered table of eight bytes an atom (its bytes stay in the source; its unit
 comes from the boundary map), so a mostly binary file opens within the projection's storage; a
 genuine U+FFFD is ordinary text, and patches compare atoms by their source bytes. Insertions are well-formed UTF-8 without CR or NUL, so they never make one.
-The editor opens a file with no atom (valid UTF-8 without NUL, U+FFFD included); a file holding one
-leaves the previous document. An initial BOM is kept and hidden from selection; CRLF, CR and LF
+The editor opens any file. A response carries the projection's atoms after the projection,
+`atom_count` records of three words (its unit, its first byte and its length), and Source draws
+each as a box of its bytes in hexadecimal (`core/source_atoms.ts`, at most four spelled and how many
+more): its accessible label reads "invalid byte E9", its tooltip says the file keeps the bytes
+exactly, and it is one caret stop that Backspace or Delete takes whole. Until the next response
+gives them again, the atoms are carried through the edits made since, an atom an edit replaced
+gone. A UTF-16 position becomes a byte of the page's source ranges with each atom counting its own
+bytes. An initial BOM is kept and hidden from selection; CRLF, CR and LF
 display as LF; UTF-16 positions map only at whole scalars and line endings; an inserted LF uses the
 first original line ending (LF if none). The projection is a revision-bound presentation, built and
 indexed in O(N) with no source cap ([DEVELOPMENT](DEVELOPMENT.md#no-artificial-limits)) and mapped
@@ -150,7 +156,11 @@ sends each as a replacement of the last response's (only the bytes between their
 end, kept projection parts ending on character boundaries), or whole when it holds no copy of the
 last. The host (`ProtocolWorker`) keeps both as pieces (`apps/editor/host/source_pieces.mjs`), so a
 keystroke allocates only what changed, and refuses a replacement without a base, kept parts beyond
-it or a projection of another length; responses arrive in order. `LITRYN_SOURCE_DELTA=off` on the
+it or a projection of another length; responses arrive in order. Atoms likewise: the response keeps
+`atoms_kept_start` of the last one's atoms at the start and `atoms_kept_end` at the end, each of
+those moved by the change in units and bytes, and carries the records between; the host and the
+page refuse kept atoms beyond the last ones and atoms out of order or outside the source and its
+projection. `LITRYN_SOURCE_DELTA=off` on the
 native host is the whole-response control (`tests/test_editor_response.c`). JSON replies may carry
 the source likewise ([PUBLISHING](PUBLISHING.md#update-transport)), rebuilt exactly before anything
 reads them.

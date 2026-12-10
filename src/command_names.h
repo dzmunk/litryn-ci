@@ -90,8 +90,8 @@
     X("quote", "") \
     X("list", "") \
     X("item", "id") \
-    X("link", "to") \
-    X("ref", "to") \
+    X("link", "target") \
+    X("ref", "target") \
     X("verb", "") \
     X("verbatim", "") \
     X("equation", "id") \

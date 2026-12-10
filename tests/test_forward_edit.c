@@ -260,7 +260,8 @@ static bool refusals(void)
         .content = body.reference.content, .records = 10000, .bytes = 1000000};
     litryn_result malformed_status = litryn_authored_content_text_query(
         litryn_allocator_system(), &r, scope, &selection, &cap, NULL);
-    CHECK(malformed_status == LITRYN_OK && cap == LITRYN_AUTHORED_EDIT_UNSUPPORTED_MALFORMED_TEXT);
+    /* A run of bytes no UTF-8 holds is one step of the forwarded text, which stays editable. */
+    CHECK(malformed_status == LITRYN_OK && cap == LITRYN_AUTHORED_EDIT_CAPABLE);
     litryn_command_binding_destroy(bound.result);
     destroy(&f);
     CHECK(bind_body(&f, "\\identity{A\n-- [hidden]\nB}", 0, &bound, &body, &leaf));

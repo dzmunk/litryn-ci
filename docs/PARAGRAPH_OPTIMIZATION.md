@@ -375,6 +375,9 @@ overfull lines by spacing loose paragraphs far past the range instead of hyphena
 
 ### Justified last lines
 
+Under `align: center-justify` or `end-justify` a justified paragraph's last line and each line
+before a `\newline` are set ragged, centred or at the end.
+
 Under `align: full-justify` a paragraph's last line and each line before a `\newline` are
 justified (`justify_last` on the request, per paragraph `paragraph_justify_last`). The search
 scores such a nonempty line as a soft line: it takes word spacing, glyph scaling and letter
