@@ -145,7 +145,7 @@ bool litryn_edit_format_effective(litryn_authored_profile_context context,
 litryn_result
 litryn_edit_format_projection_scopes(const litryn_authored_paragraph_text_request *r,
                                      const litryn_authored_profile_projection *projection,
-                                     bool spans, litryn_edit_format_scope *scopes,
+                                     bool spans, bool crossing, litryn_edit_format_scope *scopes,
                                      litryn_authored_edit_measurement *work,
                                      litryn_authored_edit_capability *capability)
 {
@@ -197,7 +197,7 @@ litryn_edit_format_projection_scopes(const litryn_authored_paragraph_text_reques
             litryn_authored_construct_info construct;
             if (scope.has_open_origin && scope.has_close_origin &&
                 !scope.open_origin.source_entry && !scope.close_origin.source_entry &&
-                (to <= scope.open_origin.start ||
+                (crossing || to <= scope.open_origin.start ||
                  from >= scope.close_origin.start + scope.close_origin.length))
             {
                 scopes[i] = (litryn_edit_format_scope){0};

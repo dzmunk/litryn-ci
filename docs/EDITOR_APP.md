@@ -165,7 +165,7 @@ section returned.
 | --- | --- |
 | `files_generation` | Changes whenever project files change. |
 | `flow_outcome` | 0 ready; 1 unplaceable (a line fits no text area of a paginate's pages); 2 limit (more pages than a 32-bit page number counts); with `flow_failed` (UINT64_MAX when ready), `flow_passes`, `flow_unplaced`. A refused evaluation reports INVALID_ARGUMENT or LIMIT with the outcome. |
-| `edit_refusal` | Why a visual edit refused, every refusal of a current target named (EDITING "Planners and admission"): 1 `cell-boundary`, a range, or Backspace or Delete at a cell's edge, crossing a table cell's edge; 2 `structure`, 3 `spacing`, 4 `empty`, 5 `selection`, 6 `profile`, 7 `source`, the planner's refusal. The selection words hold the source range Source then selects (a caret's byte for a caret). |
+| `edit_refusal` | Why a visual edit refused (EDITING "Planners and admission"): 1 `cell-boundary`, a range from a table's cell to text outside the table whose cells the general edit does not clear (part of a block in a cell); 2 `profile`, 3 `source`, the planner's refusal. Zero with an error status is the general edit's check failing, an internal error (EDITING "The general edit"). The selection words hold the source range Source then selects (a caret's byte for a caret). |
 | `tree_refusal` | A page tree or image reason, in `litryn_publishing_tree_refusal` order, named as `apps/editor/host/protocol.mjs` names it. |
 | `refused_file` | One more than the index of the file an Open with files refused. |
 | `refusal_problem` | The problem a change was refused with (such as 3325, 3326, 3260 and 3196 below), or a file's when read (`litryn_live_file_problem`: 3064, 3092, 3093, 3215 to 3223, 3028, 3250). |

@@ -2564,15 +2564,7 @@ for (const [at, v] of [
     const refused = fixture();
     refused.writeBigUInt64BE(3n, 8);
     refused.writeBigUInt64BE(1n, 5 * 8);
-    const names = [
-        'cell-boundary',
-        'structure',
-        'spacing',
-        'empty',
-        'selection',
-        'profile',
-        'source',
-    ];
+    const names = ['cell-boundary', 'profile', 'source'];
     for (const [index, name] of names.entries()) {
         refused.writeBigUInt64BE(BigInt(index + 1), 205 * 8);
         assert.equal(decodeResponse(refused, { protocol: 35, op: 3 }).editRefusal, name);
@@ -2581,7 +2573,7 @@ for (const [at, v] of [
     assert.equal(decodeResponse(refused, { protocol: 35, op: 3 }).editRefusal, null);
     for (const [status, value] of [
         [0n, 1n],
-        [1n, 8n],
+        [1n, 4n],
     ]) {
         const bad = fixture();
         bad.writeBigUInt64BE(3n, 8);

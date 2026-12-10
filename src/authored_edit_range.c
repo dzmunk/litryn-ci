@@ -1714,15 +1714,35 @@ litryn_result litryn_edit_range_format_fragment_valid(
     return LITRYN_OK;
 }
 
-static litryn_result format_range_plan(litryn_allocator allocator,
-                                       const litryn_authored_format_range *range,
-                                       litryn_authored_wrapper_kind kind,
-                                       litryn_authored_edit_wrapper_state state,
-                                       const litryn_authored_wrapper_facts *named,
-                                       litryn_authored_text_edit_plan **out_plan,
-                                       litryn_authored_edit_disposition *out_disposition,
-                                       litryn_authored_edit_capability *out_capability,
-                                       litryn_authored_edit_measurement *out_measurement)
+/* Whether the mark shows on any of the source bytes [a, b): `shown` holds the selected text's
+ * marked bytes as ascending, disjoint [start, end) pairs. */
+static bool format_shown(const litryn_authored_format_shown *shown, size_t a, size_t b)
+{
+    size_t low = 0, high = shown->count;
+    while (low < high)
+    {
+        const size_t mid = low + (high - low) / 2;
+        if (shown->ranges[2 * mid + 1] <= a)
+        {
+            low = mid + 1;
+        }
+        else
+        {
+            high = mid;
+        }
+    }
+    return low < shown->count && shown->ranges[2 * low] < b;
+}
+
+/* `named` wraps every selected fragment in its spelling; with `shown` too, only those whose mark
+ * differs from `shown->on`. */
+static litryn_result format_range_plan(
+    litryn_allocator allocator, const litryn_authored_format_range *range,
+    litryn_authored_wrapper_kind kind, litryn_authored_edit_wrapper_state state,
+    const litryn_authored_wrapper_facts *named, const litryn_authored_format_shown *shown,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement)
 {
     if (range && range->paragraph_scope)
     {
@@ -1864,8 +1884,9 @@ static litryn_result format_range_plan(litryn_allocator allocator,
         size_t last_context = SIZE_MAX;
         bool change = false;
         const size_t before = count;
-        status =
-            litryn_edit_format_projection_scopes(r, projection, false, scopes, &work, &capability);
+        status = litryn_edit_format_projection_scopes(r, projection, false,
+                                                      state == LITRYN_AUTHORED_EDIT_WRAPPER_ON,
+                                                      scopes, &work, &capability);
         if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
         {
             goto done;
@@ -1950,6 +1971,12 @@ static litryn_result format_range_plan(litryn_allocator allocator,
                 goto done;
             }
             const bool effective = litryn_edit_format_effective(context, kind);
+            if (shown && format_shown(shown, a < paragraph->start ? paragraph->start : a,
+                                      b > paragraph->end ? paragraph->end : b) == shown->on)
+            {
+                previous = litryn_authored_handle_null();
+                continue;
+            }
             if (!named && effective == (state == LITRYN_AUTHORED_EDIT_WRAPPER_ON))
             {
                 previous = litryn_authored_handle_null();
@@ -2295,8 +2322,38 @@ litryn_result litryn_authored_format_range_plan(litryn_allocator allocator,
                                                 litryn_authored_edit_capability *out_capability,
                                                 litryn_authored_edit_measurement *out_measurement)
 {
-    return format_range_plan(allocator, range, kind, state, NULL, out_plan, out_disposition,
+    return format_range_plan(allocator, range, kind, state, NULL, NULL, out_plan, out_disposition,
                              out_capability, out_measurement);
+}
+
+litryn_result litryn_authored_format_override_range_plan(
+    litryn_allocator allocator, const litryn_authored_format_range *range,
+    litryn_authored_wrapper_kind kind, const litryn_authored_format_shown *shown,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement)
+{
+    static const char *const cleared[] = {
+        [LITRYN_AUTHORED_WRAPPER_STRONG] = "\\format(font-weight: 400){",
+        [LITRYN_AUTHORED_WRAPPER_EMPHASIS] = "\\format(italic: false){",
+        [LITRYN_AUTHORED_WRAPPER_STRIKE] = "\\format(strike: false){",
+        [LITRYN_AUTHORED_WRAPPER_UNDERLINE] = "\\format(underline: false){",
+    };
+    litryn_authored_wrapper_facts spelling;
+    if (shown == NULL || (shown->count && shown->ranges == NULL) ||
+        (kind != LITRYN_AUTHORED_WRAPPER_STRONG && kind != LITRYN_AUTHORED_WRAPPER_EMPHASIS &&
+         kind != LITRYN_AUTHORED_WRAPPER_UNDERLINE && kind != LITRYN_AUTHORED_WRAPPER_STRIKE) ||
+        !litryn_authored_wrapper_description(kind, &spelling))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (!shown->on)
+    {
+        spelling = (litryn_authored_wrapper_facts){.opening = (const unsigned char *)cleared[kind],
+                                                   .opening_length = strlen(cleared[kind])};
+    }
+    return format_range_plan(allocator, range, kind, LITRYN_AUTHORED_EDIT_WRAPPER_ON, &spelling,
+                             shown, out_plan, out_disposition, out_capability, out_measurement);
 }
 
 /* One optional library qualifier: `house.body` names a style a \\use brought in. */
@@ -2337,7 +2394,7 @@ litryn_result litryn_authored_named_style_range_plan(
         /* Named formatting is an explicit inner contribution, not a toggle of the
          * fixed Strong/Emphasis masks. Batch finalization owns a copy of the spelling. */
         status = format_range_plan(allocator, range, LITRYN_AUTHORED_WRAPPER_STRONG,
-                                   LITRYN_AUTHORED_EDIT_WRAPPER_ON, &spelling, out_plan,
+                                   LITRYN_AUTHORED_EDIT_WRAPPER_ON, &spelling, NULL, out_plan,
                                    out_disposition, out_capability, out_measurement);
     }
     litryn_spelling_destroy(&opening);

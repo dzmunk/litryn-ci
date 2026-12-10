@@ -1,6 +1,7 @@
 #include "live_session.h"
 #include "authored_plan.h"
 #include "authored_update.h"
+#include "edit_general.h"
 #include "evaluated_html.h"
 #include "font_catalogue.h"
 #include "forward_range.h"
@@ -6387,7 +6388,8 @@ static litryn_result verbatim_edit(litryn_live_session *s, const unsigned char *
         }
         if (!line)
         {
-            return LITRYN_ERROR_INVALID_ARGUMENT; /* Nothing shown before it in the payload. */
+            *from = body; /* Nothing shown before it in the payload: the planners' key. */
+            return LITRYN_OK;
         }
         const size_t ending = line - 1 - (line >= 2 && p[line - 1] == '\n' && p[line - 2] == '\r');
         size_t before;
@@ -6402,7 +6404,8 @@ static litryn_result verbatim_edit(litryn_live_session *s, const unsigned char *
     {
         if (caret == tail)
         {
-            return LITRYN_ERROR_INVALID_ARGUMENT; /* Nothing shown after it in the payload. */
+            *to = body + n; /* Nothing shown after it in the payload: the planners' key. */
+            return LITRYN_OK;
         }
         if (p[caret] != '\n' && p[caret] != '\r')
         {
@@ -6466,6 +6469,11 @@ static litryn_result verbatim_edit(litryn_live_session *s, const unsigned char *
     *joined = enter; /* Enter's line ending is written here. */
     return LITRYN_OK;
 }
+
+static litryn_result general_edit(litryn_live_session *s, litryn_live_edit_target id,
+                                  litryn_live_edit_action action, const native_selection *proved,
+                                  const void *bytes, size_t length, litryn_live_update *out,
+                                  bool *taken);
 
 /* Typing in a literal payload, a literal group's or a brace-literal body's (FRONTEND "Literal
  * groups"): the bytes are the text, with no escapes and no structure, so the plan is one
@@ -6624,8 +6632,21 @@ static litryn_result literal_edit(litryn_live_session *s, litryn_live_edit_targe
         }
     }
     const size_t new_length = body_length - (to - from) + length;
+    if (r == LITRYN_OK && *handled && !new_length)
+    {
+        /* A payload left empty goes with its command, as the general edit takes it. */
+        native_selection emptied = *proved;
+        emptied.source.start = from;
+        emptied.source.length = to - from;
+        bool taken = false;
+        r = general_edit(s, id, LITRYN_LIVE_EDIT_REPLACE_RANGE, &emptied, "", 0, out, &taken);
+        if (r == LITRYN_OK && !taken)
+        {
+            *out = (litryn_live_update){.revision = id.revision};
+        }
+    }
     unsigned char *payload = NULL;
-    if (r == LITRYN_OK && *handled)
+    if (r == LITRYN_OK && *handled && new_length)
     {
         r = litryn_allocate(s->allocator, new_length + 1, 1, (void **)&payload);
     }
@@ -7236,33 +7257,294 @@ static litryn_forward_limits forward_limits(const litryn_live_session *s)
     return limits;
 }
 
-/* The name a planner's refusal reaches the person by (litryn_live_edit_refusal). */
+/* The name a planner's refusal reaches the person by (litryn_live_edit_refusal), when the
+ * general edit does not take it either: none for a form the general edit's check refused. */
 static litryn_live_edit_refusal capability_refusal(litryn_authored_edit_capability capability)
 {
     switch (capability)
     {
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA:
-            return LITRYN_LIVE_EDIT_REFUSAL_SPACING;
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_EMPTY_BLOCK:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_EMPTY_SIDE:
-            return LITRYN_LIVE_EDIT_REFUSAL_EMPTY;
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_WORD_SELECTION:
-            return LITRYN_LIVE_EDIT_REFUSAL_SELECTION;
         case LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE:
             return LITRYN_LIVE_EDIT_REFUSAL_PROFILE;
         case LITRYN_AUTHORED_EDIT_UNSUPPORTED_MALFORMED_TEXT:
         case LITRYN_AUTHORED_EDIT_UNSUPPORTED_REPLACEMENT:
             return LITRYN_LIVE_EDIT_REFUSAL_SOURCE;
-        case LITRYN_AUTHORED_EDIT_CAPABLE:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_PARAGRAPH:
-        case LITRYN_AUTHORED_EDIT_UNSUPPORTED_CREATION_BOUNDARY:
-            break;
+        default:
+            return LITRYN_LIVE_EDIT_REFUSAL_NONE;
     }
-    return LITRYN_LIVE_EDIT_REFUSAL_STRUCTURE;
+}
+
+/* Reading order of two stops of one story: by logical position, story-wide; at one position a
+ * text's end comes before the next one's start. Negative when A comes first. */
+static int stop_order(const litryn_native_edit_stop *a, const litryn_native_edit_stop *b)
+{
+    if (a->logical != b->logical)
+    {
+        return a->logical < b->logical ? -1 : 1;
+    }
+    return a->after == b->after ? 0 : a->after ? -1 : 1;
+}
+
+/* Backspace or Delete at a caret whose text has no stop beside it (beside an inline object, a
+ * field, a note's mark, a paragraph's edge): the range from the caret to the nearest stop before
+ * it (after it) in its story's reading order whose range holds source bytes, in whatever text or
+ * object that stands. *found is false where there is none. */
+static litryn_result adjacent_target(litryn_live_session *s, litryn_live_edit_target id,
+                                     bool forward, litryn_live_edit_target *out,
+                                     native_selection *ranged, bool *found)
+{
+    *found = false;
+    const litryn_native_scene *scene = snapshot_scene(&s->good);
+    native_selection proved;
+    litryn_result r = native_selection_get(s, id, &proved);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    const litryn_native_edit *v = proved.owner->interaction.geometry;
+    if (scene)
+    {
+        litryn_native_scene_view current;
+        r = litryn_native_scene_get(scene, &current);
+        v = current.interaction;
+    }
+    litryn_native_edit_view g;
+    litryn_native_edit_stop floor;
+    r = r == LITRYN_OK ? litryn_native_edit_get(v, &g) : r;
+    r = r == LITRYN_OK ? litryn_native_edit_stop_get(v, g.identity, id.anchor, &floor) : r;
+    size_t story = 0;
+    if (r == LITRYN_OK && scene)
+    {
+        litryn_native_scene_ref ref;
+        r = litryn_native_scene_target(scene, g.identity, floor.target, &ref);
+        story = ref.story;
+    }
+    const int side = forward ? 1 : -1;
+    litryn_native_edit_stop here = floor;
+    /* Stops at the caret's own position (an object's edge beside it) span no bytes: past them. */
+    for (int tries = 0; r == LITRYN_OK && tries < 4; ++tries)
+    {
+        size_t best = SIZE_MAX;
+        litryn_native_edit_stop chosen = {0};
+        for (size_t i = 0; i < g.count * 2; ++i)
+        {
+            litryn_native_edit_stop stop;
+            if (litryn_native_edit_stop_get(v, g.identity, i, &stop) != LITRYN_OK ||
+                stop_order(&stop, &floor) * side <= 0 ||
+                (best != SIZE_MAX && stop_order(&stop, &chosen) * side >= 0))
+            {
+                continue;
+            }
+            litryn_native_scene_ref ref;
+            if (scene &&
+                (litryn_native_scene_target(scene, g.identity, stop.target, &ref) != LITRYN_OK ||
+                 ref.story != story))
+            {
+                continue;
+            }
+            best = i;
+            chosen = stop;
+        }
+        if (best == SIZE_MAX)
+        {
+            return LITRYN_OK;
+        }
+        *out = id;
+        out->anchor = here.id;
+        out->target = here.target;
+        out->focus = best;
+        r = native_selection_get(s, *out, ranged);
+        if (r == LITRYN_OK && ranged->source.length)
+        {
+            /* The far side of another paragraph's first (last) cluster, whose near side the
+             * caret's own stop stands for: the key joins the two paragraphs, not that cluster. */
+            *found = true;
+            if (chosen.target != here.target && chosen.after == forward)
+            {
+                const size_t start = ranged->source.start;
+                const size_t end = start + ranged->source.length;
+                r = litryn_general_edit_same_paragraph(s->source, s->state.revision, s->syntax,
+                                                       forward ? start : end, forward ? end : start,
+                                                       found);
+            }
+            return r;
+        }
+        /* A stop at the caret's own place (the end of the text before an object) stands for the
+         * caret from there on; one no range reaches from the caret: the next. */
+        here = r == LITRYN_OK && chosen.target != here.target ? chosen : here;
+        r = r == LITRYN_ERROR_INVALID_ARGUMENT ? LITRYN_OK : r;
+        floor = chosen;
+    }
+    return r;
+}
+
+/* The general edit (EDITING "The general edit"): a typed edit over a selection, or Backspace or
+ * Delete joining a text to the one beside it, that the specialised planners do not take, made by
+ * rewriting the affected paragraphs' source and committed when their paragraph-scoped check adds
+ * no problem, as one transaction. *taken is false when the source holds no form it rewrites (the
+ * caller's refusal stands); a check that fails is an internal error, never a named refusal. */
+static litryn_result general_edit(litryn_live_session *s, litryn_live_edit_target id,
+                                  litryn_live_edit_action action, const native_selection *proved,
+                                  const void *bytes, size_t length, litryn_live_update *out,
+                                  bool *taken)
+{
+    *taken = false;
+    size_t from = proved->source.start;
+    size_t to = from + proved->source.length;
+    const litryn_forward_targets *targets = &proved->owner->edits;
+    const litryn_forward_target *all = targets->targets.data;
+    const bool deletion =
+        action == LITRYN_LIVE_EDIT_DELETE_BACKWARD || action == LITRYN_LIVE_EDIT_DELETE_FORWARD;
+    if (deletion && from == to)
+    {
+        /* The text beside, whose end (Backspace) or start (Delete) the key joins to. */
+        const bool backward = action == LITRYN_LIVE_EDIT_DELETE_BACKWARD;
+        size_t beside = backward ? proved->target - 1 : proved->target + 1;
+        /* Past texts showing nothing (the line ending between two blocks). */
+        while (beside < targets->targets.length && (!backward || proved->target) &&
+               all[beside].kind == LITRYN_FORWARD_TARGET_TEXT && !all[beside].logical_length &&
+               all[beside].authority == all[proved->target].authority)
+        {
+            if (backward && !beside)
+            {
+                return LITRYN_OK;
+            }
+            beside = backward ? beside - 1 : beside + 1;
+        }
+        litryn_authored_origin text;
+        if (beside >= targets->targets.length || (backward && !proved->target) ||
+            all[beside].authority != all[proved->target].authority ||
+            all[beside].kind != LITRYN_FORWARD_TARGET_TEXT ||
+            litryn_edit_node_whole(document_authored(s), all[beside].owner, &text) != LITRYN_OK ||
+            text.source_entry)
+        {
+            return LITRYN_OK;
+        }
+        from = backward ? text.start + text.length : from;
+        to = backward ? to : text.start;
+    }
+    else if (deletion || (from == to && action == LITRYN_LIVE_EDIT_REPLACE_RANGE && !length))
+    {
+        return LITRYN_OK;
+    }
+    /* Both ends in this file's own text or objects. */
+    const size_t ends[2] = {proved->first_target, proved->last_target};
+    for (size_t i = 0; i < 2; ++i)
+    {
+        litryn_authored_origin text;
+        if (ends[i] >= targets->targets.length ||
+            (all[ends[i]].kind != LITRYN_FORWARD_TARGET_TEXT &&
+             all[ends[i]].kind != LITRYN_FORWARD_TARGET_OBJECT) ||
+            litryn_edit_node_whole(document_authored(s), all[ends[i]].owner, &text) != LITRYN_OK ||
+            text.source_entry)
+        {
+            return LITRYN_OK;
+        }
+    }
+    if (from > to || (from == to && deletion))
+    {
+        return LITRYN_OK;
+    }
+    /* The seams it shows hold as any join's (EDITING "Displayed seams"). */
+    bool seam = true;
+    litryn_result r = displayed_seam(proved, action, bytes, length, &seam);
+    if (r == LITRYN_ERROR_INVALID_ARGUMENT)
+    {
+        /* No one displayed stream to prove (a range from a note's text into the story, which the
+         * plan keeps to the note): the plan's own check stands. */
+        r = LITRYN_OK;
+        seam = true;
+    }
+    if (r != LITRYN_OK || !seam)
+    {
+        *taken = !seam;
+        return r != LITRYN_OK ? r : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_general_edit *g = NULL;
+    r = litryn_general_edit_plan(s->allocator, s->source, s->state.revision, s->syntax, from, to,
+                                 action == LITRYN_LIVE_EDIT_REPLACE_RANGE ? bytes : NULL,
+                                 action == LITRYN_LIVE_EDIT_REPLACE_RANGE ? length : 0,
+                                 action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK
+                                     ? LITRYN_GENERAL_EDIT_SPLIT
+                                     : LITRYN_GENERAL_EDIT_REPLACE,
+                                 s->policy.line_ending, &g);
+    if (r != LITRYN_OK || !g)
+    {
+        return r;
+    }
+    *taken = true;
+    bool clean = false;
+    const litryn_source_edit *edits = litryn_general_edit_edits(g);
+    const size_t count = litryn_general_edit_count(g);
+    if (!count)
+    {
+        /* Nothing to change (a range from a note's end into the story, deleted). */
+        *out = (litryn_live_update){.revision = id.revision};
+        litryn_general_edit_destroy(g);
+        return LITRYN_OK;
+    }
+    r = litryn_general_edit_verify(g, &clean);
+    if (r == LITRYN_OK && !clean)
+    {
+        r = LITRYN_ERROR_INVALID_ARGUMENT; /* Internal: the rewrite would not stay well formed. */
+    }
+    if (r == LITRYN_OK)
+    {
+        r = litryn_live_apply(s, id.epoch, id.revision, edits, count, out);
+        if (r == LITRYN_OK && out->committed)
+        {
+            s->post = litryn_general_edit_post(g);
+        }
+    }
+    litryn_general_edit_destroy(g);
+    return r;
+}
+
+/* Backspace at a text's start after a call standing apart from it, an object or a generated
+ * block, with only spacing between (Delete at a text's end before one): the call goes whole with
+ * the spacing after it, the text moving up to its place (EDITING "The general edit"). *taken is
+ * false where no such call stands beside. */
+static litryn_result call_beside(litryn_live_session *s, litryn_live_edit_target id, bool backward,
+                                 const native_selection *proved, litryn_live_update *out,
+                                 bool *taken)
+{
+    *taken = false;
+    const litryn_forward_targets *targets = &proved->owner->edits;
+    const litryn_forward_target *all = targets->targets.data;
+    if (backward ? !proved->target : proved->target + 1 >= targets->targets.length)
+    {
+        return LITRYN_OK;
+    }
+    const size_t beside = backward ? proved->target - 1 : proved->target + 1;
+    litryn_authored_origin text;
+    if (all[beside].authority != all[proved->target].authority ||
+        (all[beside].kind != LITRYN_FORWARD_TARGET_TEXT &&
+         all[beside].kind != LITRYN_FORWARD_TARGET_OBJECT) ||
+        litryn_edit_node_whole(document_authored(s), all[beside].owner, &text) != LITRYN_OK ||
+        text.source_entry)
+    {
+        return LITRYN_OK;
+    }
+    const size_t caret = proved->source.start;
+    /* The bytes between the caret and the text or object beside, that object's own too. */
+    const bool object = all[beside].kind == LITRYN_FORWARD_TARGET_OBJECT;
+    const size_t from = backward ? (object ? text.start : text.start + text.length) : caret;
+    const size_t to = backward ? caret : (object ? text.start + text.length : text.start);
+    if (from >= to || (backward ? text.start + text.length > caret : text.start < caret))
+    {
+        return LITRYN_OK;
+    }
+    size_t start = 0, end = 0;
+    bool found = false;
+    litryn_result r = litryn_general_edit_lone_call(s->source, s->state.revision, s->syntax, from,
+                                                    to, &start, &end, &found);
+    if (r != LITRYN_OK || !found)
+    {
+        return r;
+    }
+    native_selection range = *proved;
+    range.source.start = backward ? start : caret;
+    range.source.length = backward ? caret - start : end - caret;
+    return general_edit(s, id, LITRYN_LIVE_EDIT_REPLACE_RANGE, &range, "", 0, out, taken);
 }
 
 litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target id,
@@ -7340,15 +7622,12 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
     const size_t logical_length = proved.logical_length;
     const size_t first_target = proved.first_target;
     const size_t last_target = proved.last_target;
-    if (action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK && id.anchor != id.focus &&
-        (!logical_length || !selection.length ||
-         ((const litryn_forward_target *)targets->targets.data)[proved.target].kind !=
-             LITRYN_FORWARD_TARGET_TEXT))
+    if (action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK && id.anchor != id.focus && !selection.length)
     {
-        s->refusal = LITRYN_LIVE_EDIT_REFUSAL_SELECTION;
-        s->refusal_start = selection.start;
-        s->refusal_length = selection.length;
-        return LITRYN_ERROR_INVALID_ARGUMENT;
+        /* A range holding no source (two stops at one place): Enter at its caret. */
+        litryn_live_edit_target caret = id;
+        caret.focus = id.anchor;
+        return litryn_live_edit(s, caret, action, bytes, length, out, work);
     }
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
@@ -7362,14 +7641,36 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
         (action == LITRYN_LIVE_EDIT_REPLACE_RANGE && !length && selection.length))
     {
         litryn_editor_range_measurement unicode;
-        if (!selection.length || !logical_length)
+        if (!selection.length)
         {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
+            /* Two stops at one place: typing goes in at the caret; a deletion has nothing. */
+            litryn_live_edit_target caret = id;
+            caret.focus = id.anchor;
+            if (length)
+            {
+                return litryn_live_edit(s, caret, action, bytes, length, out, work);
+            }
+            *out = (litryn_live_update){.revision = id.revision};
+            ++s->state.edit_operations;
+            *work = (litryn_authored_edit_measurement){0};
+            return LITRYN_OK;
         }
-        r = litryn_forward_range_plan(
-            s->allocator, targets, semantic, s->source, s->syntax, document_authored(s),
-            first_target, last_target, selection, (unsigned)action, s->policy.line_ending, bytes,
-            length, forward_limits(s), &plan, &disposition, &capability, &measured, &unicode);
+        if (logical_length)
+        {
+            r = litryn_forward_range_plan(s->allocator, targets, semantic, s->source, s->syntax,
+                                          document_authored(s), first_target, last_target,
+                                          selection, (unsigned)action, s->policy.line_ending, bytes,
+                                          length, forward_limits(s), &plan, &disposition,
+                                          &capability, &measured, &unicode);
+        }
+        else
+        {
+            /* Source with no text of its own (a space the line drops, a mark): the general
+             * edit's. */
+            disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET;
+            measured = (litryn_authored_edit_measurement){0};
+        }
     }
     else
     {
@@ -7399,29 +7700,90 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
                                           &capability, &measured, &unicode);
         }
     }
+    if (r == LITRYN_ERROR_INVALID_ARGUMENT && !s->limited)
+    {
+        /* A form the specialised planners cannot read (a range from a note's text to an object
+         * in it): the general edit's. */
+        litryn_authored_text_edit_plan_destroy(plan);
+        plan = NULL;
+        disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
+        capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET;
+        measured = (litryn_authored_edit_measurement){0};
+        r = LITRYN_OK;
+    }
     if (r != LITRYN_OK)
     {
         return s->limited ? LITRYN_ERROR_LIMIT : r;
     }
     if (disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED)
     {
-        /* Refused: say so when the range crossed a table cell's edge, or Backspace at a cell's
-         * start or Delete at its end would join it to the text beside (the bytes between). */
-        size_t from = selection.start, to = selection.start + selection.length;
-        const litryn_forward_target *all = targets->targets.data;
-        const bool backward = action == LITRYN_LIVE_EDIT_DELETE_BACKWARD;
-        const size_t beside = backward ? proved.target - 1 : proved.target + 1;
-        litryn_authored_origin text;
-        if (!selection.length && (backward || action == LITRYN_LIVE_EDIT_DELETE_FORWARD) &&
-            beside < targets->targets.length &&
-            all[beside].authority == all[proved.target].authority &&
-            all[beside].kind == LITRYN_FORWARD_TARGET_TEXT &&
-            litryn_edit_node_whole(document_authored(s), all[beside].owner, &text) == LITRYN_OK &&
-            !text.source_entry)
+        litryn_authored_text_edit_plan_destroy(plan);
+        plan = NULL;
+        bool taken = false;
+        if ((action == LITRYN_LIVE_EDIT_DELETE_BACKWARD ||
+             action == LITRYN_LIVE_EDIT_DELETE_FORWARD) &&
+            id.anchor == id.focus)
         {
-            from = backward ? text.start + text.length : from;
-            to = backward ? to : text.start;
+            r = call_beside(s, id, action == LITRYN_LIVE_EDIT_DELETE_BACKWARD, &proved, out,
+                            &taken);
+            if (r != LITRYN_OK || taken)
+            {
+                if (r == LITRYN_OK)
+                {
+                    ++s->state.edit_operations;
+                    *work = measured;
+                }
+                return r != LITRYN_OK && s->limited ? LITRYN_ERROR_LIMIT : r;
+            }
+            /* The key's reach, as a range: the object, field or mark beside the caret goes
+             * whole, and a paragraph's edge joins; a table cell's edge holds. */
+            litryn_live_edit_target reach;
+            native_selection ranged;
+            r = adjacent_target(s, id, action == LITRYN_LIVE_EDIT_DELETE_FORWARD, &reach, &ranged,
+                                &taken);
+            litryn_authored_handle root;
+            bool crosses = false;
+            if (r == LITRYN_OK && taken)
+            {
+                r = litryn_authored_result_root_content(document_authored(s), &root);
+                r = r == LITRYN_OK ? litryn_authored_cell_boundary(
+                                         document_authored(s), root, ranged.source.start,
+                                         ranged.source.start + ranged.source.length, &crosses)
+                                   : r;
+            }
+            if (r != LITRYN_OK)
+            {
+                return r;
+            }
+            if (taken && !crosses)
+            {
+                return litryn_live_edit(s, reach, LITRYN_LIVE_EDIT_REPLACE_RANGE, "", 0, out, work);
+            }
+            taken = false;
         }
+        r = general_edit(s, id, action, &proved, bytes, length, out, &taken);
+        if (r == LITRYN_OK && !taken &&
+            (action == LITRYN_LIVE_EDIT_DELETE_BACKWARD ||
+             action == LITRYN_LIVE_EDIT_DELETE_FORWARD) &&
+            id.anchor == id.focus)
+        {
+            /* At its story's first (last) place or a table cell's edge the key does nothing, as
+             * in Word. */
+            *out = (litryn_live_update){.revision = id.revision};
+            taken = true;
+        }
+        if (taken || r != LITRYN_OK)
+        {
+            if (r == LITRYN_OK)
+            {
+                ++s->state.edit_operations;
+                *work = measured;
+            }
+            return r != LITRYN_OK && s->limited ? LITRYN_ERROR_LIMIT : r;
+        }
+        /* Refused: say so when the range crossed a table cell's edge (from a cell to text outside
+         * its table, which no clearing takes). */
+        const size_t from = selection.start, to = selection.start + selection.length;
         litryn_authored_handle root;
         bool crosses = false;
         if (from < to &&
@@ -7660,12 +8022,21 @@ static litryn_result format_source_targets(litryn_live_session *s,
  * a named style takes away a mark a wrapper or property around it sets. *all_on: every selected
  * character shows the mark, as the evaluated text has it. A prose script is the profile's alone:
  * never external. */
+/* Ascending source ranges by start. */
+static int shown_order(const void *a, const void *b)
+{
+    const size_t x = *(const size_t *)a, y = *(const size_t *)b;
+    return (x > y) - (x < y);
+}
+
+/* `shown` receives the source ranges, as [start, end) pairs, of the selected text the mark shows
+ * on, ascending and merged. */
 static litryn_result format_external_style(const litryn_evaluated_snapshot *view,
                                            const litryn_authored_result *authored,
                                            const litryn_forward_target *targets, size_t first,
                                            size_t last, size_t body_start, size_t body_end,
                                            litryn_authored_wrapper_kind kind, bool *external,
-                                           bool *all_on)
+                                           bool *all_on, bool *any_on, litryn_vector *shown)
 {
     const size_t start = targets[first].logical_start;
     const size_t end = targets[last].logical_start + targets[last].logical_length;
@@ -7676,6 +8047,7 @@ static litryn_result format_external_style(const litryn_evaluated_snapshot *view
     size_t previous = SIZE_MAX;
     *external = false;
     *all_on = true;
+    *any_on = false;
     size_t mapped = 0;
     if (kind == LITRYN_AUTHORED_WRAPPER_SUPERSCRIPT || kind == LITRYN_AUTHORED_WRAPPER_SUBSCRIPT)
     {
@@ -7716,6 +8088,26 @@ static litryn_result format_external_style(const litryn_evaluated_snapshot *view
                 continue;
             }
             size_t context = mapping.context;
+            if (context >= view->context_count)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            const litryn_typography_values *values = view->contexts[context].values;
+            const bool marked = kind == LITRYN_AUTHORED_WRAPPER_STRONG
+                                    ? values->weight >= LITRYN_TYPOGRAPHY_BOLD
+                                : kind == LITRYN_AUTHORED_WRAPPER_EMPHASIS
+                                    ? values->style == LITRYN_TYPOGRAPHY_ITALIC
+                                    : (values->decoration & line) != 0;
+            if (marked && !mapping.origin.source_entry && mapping.origin.length)
+            {
+                const size_t range[2] = {mapping.origin.start,
+                                         mapping.origin.start + mapping.origin.length};
+                litryn_result r = litryn_vector_append(shown, range, 1);
+                if (r != LITRYN_OK)
+                {
+                    return r;
+                }
+            }
             if (context == previous)
             {
                 continue;
@@ -7746,6 +8138,7 @@ static litryn_result format_external_style(const litryn_evaluated_snapshot *view
                 if (leaf)
                 {
                     *all_on = *all_on && on;
+                    *any_on = *any_on || on;
                     /* A named style taking the mark away inside a wrapper or property that sets
                      * it: the profile would read the mark as on. */
                     taken = !on && property.contribution == LITRYN_TYPOGRAPHY_NAMED_CONTRIBUTION;
@@ -7790,6 +8183,30 @@ static litryn_result format_external_style(const litryn_evaluated_snapshot *view
             }
         }
     }
+    /* Sorted and merged, as the planner reads them. */
+    size_t *ranges = shown->data;
+    if (shown->length > 1)
+    {
+        qsort(ranges, shown->length, 2 * sizeof(size_t), shown_order);
+    }
+    size_t merged = 0;
+    for (size_t i = 0; i < shown->length; ++i)
+    {
+        if (merged && ranges[2 * i] <= ranges[2 * merged - 1])
+        {
+            if (ranges[2 * i + 1] > ranges[2 * merged - 1])
+            {
+                ranges[2 * merged - 1] = ranges[2 * i + 1];
+            }
+        }
+        else
+        {
+            ranges[2 * merged] = ranges[2 * i];
+            ranges[2 * merged + 1] = ranges[2 * i + 1];
+            ++merged;
+        }
+    }
+    shown->length = merged;
     return LITRYN_OK;
 }
 
@@ -8926,7 +9343,10 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
     bool windowed_paragraph = false;
     size_t own_start = paragraph_end ? paragraph_start : selection.start;
     size_t own_end = paragraph_end ? paragraph_end : selection.start + selection.length;
-    bool effective = false; /* The mark from outside the profile on all the selection. */
+    /* A mark from outside the profile on the selection: both directions write a `\\format`
+     * override where the mark differs, from what the evaluated text shows (`shown`). */
+    bool override = false, override_off = false, all_on = false, any_on = false;
+    litryn_vector shown = {0};
     r = litryn_edit_content_interior(&request, scope, &body_start, &body_end, &work, &capability);
     if (r == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
     {
@@ -9016,37 +9436,28 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
     if (!named && !header && r == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
     {
         litryn_evaluated_snapshot view;
-        bool external = false, all_on = false;
+        bool external = false;
         r = litryn_evaluated_get(litryn_render_frame_semantics(owner->frame), &view);
+        r = r == LITRYN_OK
+                ? litryn_vector_init(&shown, s->allocator, 2 * sizeof(size_t), _Alignof(size_t))
+                : r;
         if (r == LITRYN_OK)
         {
             r = format_external_style(&view, document_authored(s), targets->targets.data, first,
-                                      last, body_start, body_end, kind, &external, &all_on);
+                                      last, body_start, body_end, kind, &external, &all_on, &any_on,
+                                      &shown);
         }
-        /* A mark from outside the profile (a named style's, a `strike` property's) on every
-         * selected character: ON is a no-op and OFF refuses, as where a scope's own property sets
-         * it (EDITING "Formatting": ON ensures the effective mark). On part of the selection only,
-         * the profile cannot say which part to wrap: refused. */
-        if (r == LITRYN_OK && external && all_on)
-        {
-            effective = true;
-        }
-        else if (external)
-        {
-            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE;
-        }
+        /* A mark from outside the profile (a named style's, a `strike` property's, a named style
+         * taking a wrapper's away): the wrappers alone cannot set or clear it, so each direction
+         * writes the property itself where the shown mark differs (EDITING "Formatting"). */
+        override = r == LITRYN_OK && external;
     }
     info.reason = capability;
     litryn_authored_edit_disposition dispositions[2] = {LITRYN_AUTHORED_EDIT_UNSUPPORTED,
                                                         LITRYN_AUTHORED_EDIT_UNSUPPORTED};
-    if (r == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE && effective)
-    {
-        dispositions[1] = LITRYN_AUTHORED_EDIT_NOOP;
-        info.reason = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE;
-    }
     if (r == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
     {
-        for (unsigned i = (named || header) ? 1 : 0; r == LITRYN_OK && !effective && i < 2; ++i)
+        for (unsigned i = (named || header) ? 1 : 0; r == LITRYN_OK && i < 2; ++i)
         {
             if (header && header->composition)
             {
@@ -9077,11 +9488,37 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
                     s->allocator, range, (const unsigned char *)named, strlen(named), &plans[i],
                     &dispositions[i], &capability, &work);
             }
+            else if (override && (i ? all_on : !any_on))
+            {
+                dispositions[i] = LITRYN_AUTHORED_EDIT_NOOP;
+            }
             else
             {
-                r = litryn_authored_format_range_plan(
-                    s->allocator, range, kind, (litryn_authored_edit_wrapper_state)i, &plans[i],
-                    &dispositions[i], &capability, &work);
+                if (!override)
+                {
+                    r = litryn_authored_format_range_plan(
+                        s->allocator, range, kind, (litryn_authored_edit_wrapper_state)i, &plans[i],
+                        &dispositions[i], &capability, &work);
+                }
+                /* OFF where a `\\format`'s or `\\block`'s own property sets the mark, which no
+                 * wrapper's removal clears: written over as a mark from outside is. */
+                if (r == LITRYN_OK && !i && !override &&
+                    capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE)
+                {
+                    litryn_authored_text_edit_plan_destroy(plans[0]);
+                    plans[0] = NULL;
+                    capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+                    override_off = true;
+                }
+                if (r == LITRYN_OK && (override || override_off))
+                {
+                    const litryn_authored_format_shown marks = {
+                        .ranges = shown.data, .count = shown.length, .on = i != 0};
+                    r = litryn_authored_format_override_range_plan(
+                        s->allocator, range, kind, &marks, &plans[i], &dispositions[i], &capability,
+                        &work);
+                    override_off = false;
+                }
             }
             if (r == LITRYN_OK && plans[i])
             {
@@ -9177,6 +9614,7 @@ static litryn_result format_selection(litryn_live_session *s, litryn_live_format
     litryn_authored_text_edit_plan_destroy(plans[0]);
     litryn_authored_text_edit_plan_destroy(plans[1]);
     litryn_vector_destroy(&extra_bytes);
+    litryn_vector_destroy(&shown);
     if (r == LITRYN_OK)
     {
         *out_info = info;
