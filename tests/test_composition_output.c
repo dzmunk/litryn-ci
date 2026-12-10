@@ -1314,6 +1314,51 @@ static bool rendered_evidence(void)
 /* A page of 17,000 graphics, past the former 16,384 paint records, renders to SVG and PDF
  * (DEVELOPMENT "No artificial limits"): two cases, each composing the page once (each alone in a
  * ctest shard). */
+/* A page break after a page written in a paginate's text (LANGUAGE §4 rule 3, §7): with a binding,
+ * sizing composes once more to settle the written page's place, and that pass, which fits all the
+ * text, keeps the pages it uses: one, the written page, two, as without a binding. */
+static bool written_page_break_evidence(void)
+{
+    char path[1024];
+    snprintf(path, sizeof(path), "%s/tests/fixtures/break-settling.litryn", root);
+    bytes source = {0};
+    CHECK(read_file(path, &source));
+    const char *binding = strstr((const char *)source.data, ", binding: left");
+    CHECK(binding);
+    char unbound[2048];
+    const size_t before = (size_t)(binding - (const char *)source.data);
+    CHECK(source.length < sizeof(unbound));
+    snprintf(unbound, sizeof(unbound), "%.*s%s", (int)before, (const char *)source.data,
+             binding + strlen(", binding: left"));
+    bytes sided = {0}, plain = {0};
+    CHECK(output_of((const char *)source.data, "break-settling", ".pdf", "", &sided));
+    CHECK(output_of(unbound, "break-settling-unbound", ".pdf", "", &plain));
+    bytes_free(&source);
+    CHECK(count(&sided, "/Type /Page /") == 3 && count(&plain, "/Type /Page /") == 3);
+    bytes_free(&sided);
+    bytes_free(&plain);
+    if (run("pdftotext -v > /dev/null 2>&1") != 0)
+    {
+        puts("SKIP written page break text: pdftotext is not available");
+        return true;
+    }
+    static const char *const pages[] = {"Second paragraph", "Inserted", "Two"};
+    for (size_t page = 0; page < 3; ++page)
+    {
+        char command[2048];
+        snprintf(command, sizeof(command),
+                 "pdftotext -f %zu -l %zu %s/break-settling.pdf %s/break-settling-%zu.txt",
+                 page + 1, page + 1, work, work, page + 1);
+        CHECK(run(command) == 0);
+        snprintf(path, sizeof(path), "%s/break-settling-%zu.txt", work, page + 1);
+        bytes text = {0};
+        CHECK(read_file(path, &text));
+        CHECK(count(&text, pages[page]));
+        bytes_free(&text);
+    }
+    return true;
+}
+
 static bool many_records_output(const char *ext, bytes *out)
 {
     const size_t objects = 17000;
@@ -3610,6 +3655,7 @@ static const struct
     CASE(artwork_text_in_text),
     CASE(valued_choices),
     CASE(side_choices),
+    CASE(written_page_break_evidence),
     CASE(group_state_inputs),
 };
 

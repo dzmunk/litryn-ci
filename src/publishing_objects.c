@@ -1,0 +1,3146 @@
+/* Objects declared: library frames, object styles, frames, paths, edges, corners, wraps,
+ * graphics, library merges, uses and images. */
+#include "authored_value.h"
+#include "color_value.h"
+#include "library.h"
+#include "litryn/vector.h"
+#include "pdf.h"
+#include "presentation_value.h"
+#include "publishing_internal.h"
+#include <limits.h>
+#include <string.h>
+
+/* A library style's inset, gutter and columns (litryn_publish_style_object; objects[0] to [2] as
+ * litryn_publish_object_style gives them) over what a frame reads: its inset is one length, so one
+ * written by side refuses at the frame's `style:`, as a document style's does at its value. */
+static litryn_result library_frame(collector *c, litryn_authored_handle h, const size_t objects[3],
+                                   litryn_publishing_frame *f)
+{
+    const litryn_publishing_style_object *rows = c->model->style_objects.data;
+    if (objects[0] != SIZE_MAX)
+    {
+        if (rows[objects[0]].inset_sides)
+        {
+            TRY(litryn_publish_style_at(c, h, &c->report.origin));
+            return inadmissible(c);
+        }
+        f->lengths[LITRYN_PUBLISHING_INSET] = rows[objects[0]].inset;
+    }
+    if (objects[1] != SIZE_MAX)
+    {
+        f->lengths[LITRYN_PUBLISHING_GUTTER] = rows[objects[1]].gutter;
+    }
+    if (objects[2] != SIZE_MAX)
+    {
+        f->columns = rows[objects[2]].columns;
+    }
+    return LITRYN_OK;
+}
+
+/* A path frame's options (LANGUAGE §5): `path-side`, `path-align`, `path-effect`,
+ * `path-start` and `path-end`, in that order in v, each binding kept for the inspector. */
+litryn_result litryn_publish_path_options(collector *c, litryn_authored_handle h,
+                                          const litryn_authored_handle v[5],
+                                          litryn_publishing_frame *f)
+{
+    static const char *const names[5] = {"path-side", "path-align", "path-effect", "path-start",
+                                         "path-end"};
+    for (size_t k = 0; k < 5; ++k)
+    {
+        if (litryn_authored_handle_is_valid(v[k]))
+        {
+            f->path_written = true;
+            litryn_authored_origin unused;
+            TRY(litryn_publish_field_binding(c, h, names[k], &unused, &f->path_bindings[k]));
+        }
+    }
+    /* Each word's value is its place in its list. */
+    static const char *const allowed[3][5] = {{"top", "bottom", NULL, NULL, NULL},
+                                              {"baseline", "center", "ascender", "descender", NULL},
+                                              {"rainbow", "skew", "ribbon", "stair", "gravity"}};
+    for (size_t k = 0; k < 3; ++k)
+    {
+        if (!litryn_authored_handle_is_valid(v[k]))
+        {
+            continue;
+        }
+        litryn_authored_origin spelled;
+        TRY(litryn_publish_whole(c, v[k], &spelled));
+        litryn_authored_node_info n;
+        TRY(node(c, v[k], &n));
+        const char *word = "";
+        if (n.kind == LITRYN_AUTHORED_SYMBOL)
+        {
+            TRY(litryn_publish_name(c, v[k], &word));
+        }
+        size_t chosen = 5;
+        for (size_t j = 0; j < 5 && chosen == 5; ++j)
+        {
+            chosen = allowed[k][j] && !strcmp(word, allowed[k][j]) ? j : chosen;
+        }
+        if (chosen == 5)
+        {
+            return hinted(c, spelled, LITRYN_PUBLISHING_HINT_FRAME_ALONG);
+        }
+        if (k == 0)
+        {
+            f->path_bottom = chosen == 1;
+        }
+        else if (k == 1)
+        {
+            f->path_align = (unsigned char)chosen;
+        }
+        else
+        {
+            f->path_effect = (unsigned char)chosen;
+        }
+    }
+    for (size_t k = 0; k < 2; ++k)
+    {
+        if (!litryn_authored_handle_is_valid(v[3 + k]))
+        {
+            continue;
+        }
+        TRY(litryn_publish_whole(c, v[3 + k], &f->path_origins[k]));
+        TRY(litryn_publish_length(c, v[3 + k], &f->path_lengths[k]));
+        const litryn_quantity q = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = f->path_lengths[k]};
+        if (!litryn_quantity_is_valid(q) || q.as.length.em.numerator ||
+            q.as.length.absolute.negative)
+        {
+            return hinted(c, f->path_origins[k], LITRYN_PUBLISHING_HINT_FRAME_ALONG);
+        }
+        f->path_set[k] = true;
+    }
+    return LITRYN_OK;
+}
+
+static bool outline_frame_admitted(const collector *c);
+
+/* Whether an option is an object style's property (LANGUAGE §6): the box's but `box-width`,
+ * the object class's, and `overprint`, which text and drawn shapes both read. */
+bool litryn_publish_object_property(const char *name)
+{
+    const litryn_property_class k =
+        litryn_property_class_of((const unsigned char *)name, strlen(name));
+    return (k == LITRYN_PROPERTY_BOX && strcmp(name, "box-width")) || k == LITRYN_PROPERTY_OBJECT ||
+           !strcmp(name, "overprint");
+}
+
+/* Which of fill, stroke and corner (0 to 2) `name` is, or 3 for another property. */
+static unsigned paint_slot(const char *name)
+{
+    return !strcmp(name, "fill")     ? 0u
+           : !strcmp(name, "stroke") ? 1u
+           : !strcmp(name, "corner") ? 2u
+                                     : 3u;
+}
+
+static unsigned object_part(const char *name)
+{
+    unsigned k = 0;
+    while (k < LITRYN_PUBLISHING_OBJECT_PARTS && strcmp(object_parts[k], name))
+    {
+        ++k;
+    }
+    return k;
+}
+
+/* The value the style `at` or a style it builds on gives `name`, nearest first, or null. A
+ * library's styles hold no handle into this source: where the nearest that sets `name` is one,
+ * *library is its row (fill, stroke and corner, read in the library's names, are its merged
+ * `paint_box`, merge_style_paint; its other object properties its merged `object`,
+ * merge_style_object), else SIZE_MAX. */
+static litryn_result chain_value(collector *c, size_t at, const char *name,
+                                 litryn_authored_handle *out, size_t *library)
+{
+    *out = litryn_authored_handle_null();
+    *library = SIZE_MAX;
+    const litryn_publishing_style *styles = c->model->styles.data;
+    static const unsigned box[3] = {LITRYN_PUBLISHING_BOX_FILL, LITRYN_PUBLISHING_BOX_STROKE,
+                                    LITRYN_PUBLISHING_BOX_CORNER};
+    const unsigned slot = paint_slot(name);
+    for (size_t steps = 0; at != SIZE_MAX && steps < c->model->styles.length; ++steps)
+    {
+        const litryn_publishing_style *s = styles + at;
+        if (s->library && slot < 3 && s->paint_box && (s->library->box_set & (1u << box[slot])))
+        {
+            *library = at;
+            return LITRYN_OK;
+        }
+        const unsigned part = object_part(name);
+        if (s->library && slot == 3 && part < LITRYN_PUBLISHING_OBJECT_PARTS && s->object &&
+            (((const litryn_publishing_style_object *)c->model->style_objects.data)[s->object - 1]
+                 .set &
+             (1u << part)))
+        {
+            *library = at;
+            return LITRYN_OK;
+        }
+        if (!s->library && litryn_authored_handle_is_valid(s->call))
+        {
+            litryn_authored_node_info call;
+            TRY(node(c, s->call, &call));
+            for (size_t i = 0; i < call.entry_count; ++i)
+            {
+                litryn_authored_entry e;
+                litryn_authored_node_info target;
+                TRY(litryn_authored_result_entry(c->authored, s->call, i, &e));
+                if (omitted(c, e.target))
+                {
+                    continue; /* Left out: as if not written. */
+                }
+                TRY(node(c, e.target, &target));
+                if (e.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT ||
+                    target.kind != LITRYN_AUTHORED_BINDING)
+                {
+                    continue;
+                }
+                const char *key = "";
+                TRY(litryn_publish_option_key(c, e.target, &key));
+                if (!strcmp(key, name))
+                {
+                    return litryn_publish_binding_value(c, e, LITRYN_AUTHORED_ENTRY_ARGUMENT, out);
+                }
+            }
+        }
+        at = s->base_id[0] ? find(&c->model->styles, s->base_id) : SIZE_MAX;
+    }
+    return LITRYN_OK;
+}
+
+/* Whether the style `from` builds on `to` through `base:`. */
+static bool style_derives(collector *c, size_t from, size_t to)
+{
+    const litryn_publishing_style *styles = c->model->styles.data;
+    /* No chain without a cycle is longer than the styles there are. */
+    for (size_t steps = 0; from != SIZE_MAX && steps < c->model->styles.length; ++steps)
+    {
+        from = styles[from].base_id[0] ? find(&c->model->styles, styles[from].base_id) : SIZE_MAX;
+        if (from == to)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* A wrap an object takes from a style (LANGUAGE §6: wrap options are object-style
+ * properties): where the object wraps nothing (litryn_publish_wrap_reaches) a styled `wrap` is
+ * ignored, as a property an element lacks is, and a styled `wrap-gap` or `wrap-side` applies only
+ * beside a `wrap`, its own or its style's; the object's own options are read as written. */
+static void styled_wrap(const collector *c, const char *const *names, size_t count,
+                        litryn_authored_handle *v, litryn_u64 *styled, size_t *objects)
+{
+    size_t at[3] = {SIZE_MAX, SIZE_MAX, SIZE_MAX};
+    static const char *const wraps[3] = {"wrap", "wrap-gap", "wrap-side"};
+    for (size_t k = 0; k < count && k < 64; ++k)
+    {
+        for (size_t w = 0; w < 3; ++w)
+        {
+            at[w] = !strcmp(names[k], wraps[w]) ? k : at[w];
+        }
+    }
+    if (at[0] == SIZE_MAX)
+    {
+        return;
+    }
+    const litryn_u64 from_style = (*styled >> at[0]) & 1u;
+    const bool given = litryn_authored_handle_is_valid(v[at[0]]) || objects[at[0]] != SIZE_MAX;
+    const bool dropped = !given || (from_style && !litryn_publish_wrap_reaches(c));
+    for (size_t w = 0; dropped && w < 3; ++w)
+    {
+        if (at[w] != SIZE_MAX && ((*styled >> at[w]) & 1u))
+        {
+            v[at[w]] = litryn_authored_handle_null();
+            objects[at[w]] = SIZE_MAX;
+            *styled &= ~((litryn_u64)1 << at[w]);
+        }
+    }
+}
+
+/* An object whose style litryn_publish_object_style read (object_read). */
+static litryn_result object_read_mark(collector *c, litryn_authored_handle h)
+{
+    const size_t count = litryn_authored_result_node_count(c->authored);
+    const size_t had = c->object_read.length;
+    if (had < count)
+    {
+        TRY(litryn_vector_reserve(&c->object_read, count));
+        memset((unsigned char *)c->object_read.data + had, 0, count - had);
+        c->object_read.length = count;
+    }
+    if (h.index < count)
+    {
+        ((unsigned char *)c->object_read.data)[h.index] = 1;
+    }
+    return LITRYN_OK;
+}
+
+bool litryn_publish_wrap_family(const char *key)
+{
+    return !strcmp(key, "wrap") || !strcmp(key, "wrap-gap") || !strcmp(key, "wrap-side");
+}
+
+/* A wrap option a document style's chain from `at` gives an object that wraps (styled_wrap kept
+ * it): the option as written that supplied it is read (style_warnings), as chain_value finds it. A
+ * wrap only an object written in text or a figure takes is read by none, so no use applies it. */
+static litryn_result wrap_supplied(collector *c, size_t at, const char *name)
+{
+    TRY(litryn_publish_style_mark_room(c));
+    const litryn_publishing_style *styles = c->model->styles.data;
+    for (size_t steps = 0; at != SIZE_MAX && steps < c->model->styles.length; ++steps)
+    {
+        const litryn_publishing_style *s = styles + at;
+        if (s->library || !litryn_authored_handle_is_valid(s->call))
+        {
+            return LITRYN_OK;
+        }
+        litryn_authored_node_info call;
+        TRY(node(c, s->call, &call));
+        for (size_t i = 0; i < call.entry_count; ++i)
+        {
+            litryn_authored_entry e;
+            litryn_authored_node_info target;
+            TRY(litryn_authored_result_entry(c->authored, s->call, i, &e));
+            if (omitted(c, e.target))
+            {
+                continue;
+            }
+            TRY(node(c, e.target, &target));
+            if (e.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT || target.kind != LITRYN_AUTHORED_BINDING)
+            {
+                continue;
+            }
+            const char *key = "";
+            TRY(litryn_publish_option_key(c, e.target, &key));
+            if (!strcmp(key, name))
+            {
+                ((unsigned char *)c->style_marks.data +
+                 ((const size_t *)c->style_offsets.data)[at])[i] = 1;
+                return LITRYN_OK;
+            }
+        }
+        at = s->base_id[0] ? find(&c->model->styles, s->base_id) : SIZE_MAX;
+    }
+    return LITRYN_OK;
+}
+
+/* An object's style (LANGUAGE §6): each object-style property among `names` the object does
+ * not write takes its own `style:`'s (names[style_slot], through its `base:` chain), else the
+ * `for: \\command` styles' (the document's, a later declaration first; one built on another
+ * refines it, two unrelated ones setting it are problem 3169). Bit k of *styled says names[k]
+ * came from a style: its value is the style's, located there, and no editor writes it in place. */
+litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h,
+                                          const char *command, const char *const *names,
+                                          size_t count, size_t style_slot,
+                                          litryn_authored_handle *v, litryn_u64 *styled,
+                                          size_t library[3], size_t *objects)
+{
+    *styled = 0;
+    if (library)
+    {
+        library[0] = library[1] = library[2] = 0;
+    }
+    for (size_t k = 0; k < count; ++k)
+    {
+        objects[k] = SIZE_MAX;
+    }
+    size_t own = SIZE_MAX;
+    if (style_slot < count && litryn_authored_handle_is_valid(v[style_slot]))
+    {
+        const char *id = "";
+        TRY(litryn_publish_whole(c, v[style_slot], &c->report.origin));
+        TRY(litryn_publish_qualified_symbol(c, v[style_slot], &id));
+        own = find(&c->model->styles, id);
+        if (own == SIZE_MAX)
+        {
+            return hinted(c, c->report.origin, LITRYN_PUBLISHING_HINT_STYLE_UNKNOWN);
+        }
+        /* A style applying nothing to the object is refused at its name (LANGUAGE §6; 3280),
+         * in the document's own bytes; what it applies is marked read (style_warnings), and what
+         * the object lacks is ignored here. */
+        if (!c->generating && !c->module && c->model->id.value != 0x76697375u)
+        {
+            TRY(object_read_mark(c, h));
+            bool any = false;
+            TRY(litryn_publish_style_applies(c, own, 0, NULL, names, count, &any));
+            if (!any)
+            {
+                return hinted(c, c->report.origin, LITRYN_PUBLISHING_HINT_STYLE_APPLIES_NOTHING);
+            }
+        }
+    }
+    const litryn_publishing_style *styles = c->model->styles.data;
+    size_t supplier[64];
+    for (size_t k = 0; k < count && k < 64; ++k)
+    {
+        supplier[k] = SIZE_MAX;
+        if (litryn_authored_handle_is_valid(v[k]) || !litryn_publish_object_property(names[k]))
+        {
+            continue;
+        }
+        litryn_authored_handle found = litryn_authored_handle_null();
+        size_t from_library = SIZE_MAX;
+        if (own != SIZE_MAX)
+        {
+            TRY(chain_value(c, own, names[k], &found, &from_library));
+        }
+        /* The document's `for:` styles, then a library's, below them (LANGUAGE §9). */
+        size_t chosen = SIZE_MAX, chosen_library = SIZE_MAX;
+        for (int pass = 0; pass < 2 && chosen == SIZE_MAX; ++pass)
+        {
+            for (size_t i = c->model->styles.length;
+                 !litryn_authored_handle_is_valid(found) && from_library == SIZE_MAX && i-- > 0;)
+            {
+                if (strcmp(styles[i].for_command, command) || !styles[i].library != !pass)
+                {
+                    continue;
+                }
+                litryn_authored_handle value;
+                size_t supplied;
+                TRY(chain_value(c, i, names[k], &value, &supplied));
+                if (!litryn_authored_handle_is_valid(value) && supplied == SIZE_MAX)
+                {
+                    continue;
+                }
+                if (chosen == SIZE_MAX || style_derives(c, i, chosen))
+                {
+                    chosen = i;
+                    v[k] = value;
+                    chosen_library = supplied;
+                }
+                else if (!style_derives(c, chosen, i))
+                {
+                    litryn_authored_origin at;
+                    TRY(litryn_publish_whole(c, h, &at));
+                    return hinted(c, at, LITRYN_PUBLISHING_HINT_OBJECT_STYLE);
+                }
+            }
+        }
+        supplier[k] = chosen;
+        if (litryn_authored_handle_is_valid(found) || from_library != SIZE_MAX)
+        {
+            v[k] = found;
+            chosen_library = from_library;
+            supplier[k] = own;
+        }
+        if (chosen_library != SIZE_MAX)
+        {
+            /* A library style's paint, or its other object property, as its library read it:
+             * the caller lays it over (litryn_publish_library_paint, library_frame and the like).
+             */
+            const unsigned slot = paint_slot(names[k]);
+            if (slot < 3 && library)
+            {
+                library[slot] = styles[chosen_library].paint_box;
+            }
+            else if (slot == 3)
+            {
+                objects[k] = styles[chosen_library].object - 1;
+            }
+            *styled |= (litryn_u64)1 << k;
+        }
+        if (litryn_authored_handle_is_valid(v[k]))
+        {
+            *styled |= (litryn_u64)1 << k;
+        }
+    }
+    styled_wrap(c, names, count, v, styled, objects);
+    /* An object drawn in text (drawn_site) or a use written there wraps nothing, whatever its
+     * owner. */
+    const bool judged = !c->generating && !c->module && !c->drawn_text && !c->use_in_text &&
+                        c->model->id.value != 0x76697375u;
+    for (size_t k = 0; judged && k < count && k < 64; ++k)
+    {
+        if (supplier[k] != SIZE_MAX && litryn_publish_wrap_family(names[k]) &&
+            ((*styled >> k) & 1u))
+        {
+            TRY(wrap_supplied(c, supplier[k], names[k]));
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* Clears each origin that lies in a style's declaration: a value an object takes from its style
+ * is no option of the object, so an editor adds the object's own rather than rewrite the style. */
+static void unstyle(collector *c, litryn_authored_origin *origins, size_t count)
+{
+    const litryn_publishing_style *styles = c->model->styles.data;
+    for (size_t i = 0; i < count; ++i)
+    {
+        for (size_t s = 0; origins[i].length && s < c->model->styles.length; ++s)
+        {
+            const litryn_authored_origin d = styles[s].declaration;
+            if (!styles[s].library && d.source_entry == origins[i].source_entry &&
+                origins[i].start >= d.start && origins[i].start < d.start + d.length)
+            {
+                origins[i] = (litryn_authored_origin){0};
+            }
+        }
+    }
+}
+
+/* unstyle over every origin a drawn shape's or frame's paint keeps (its parts' rows made), first
+ * keeping the paint as written in its style among the styled paints (its edges' and parts' rows
+ * copied), and which of its fill, stroke and corner the style gives: an editor's change of one of
+ * those is planned over the style's value and written as the object's own option. */
+litryn_result litryn_publish_unstyle_graphic(collector *c, litryn_publishing_graphic *g)
+{
+    litryn_publishing_graphic written = *g;
+    if (g->edges)
+    {
+        const litryn_publishing_stroke_edges row =
+            ((const litryn_publishing_stroke_edges *)c->model->box_edges.data)[g->edges - 1];
+        TRY(litryn_vector_append(&c->model->box_edges, &row, 1));
+        written.edges = c->model->box_edges.length;
+    }
+    {
+        litryn_publishing_parts held;
+        litryn_publish_parts_held(c->model, g, &held);
+        TRY(litryn_publish_part_rows(c->model, &held, &written));
+    }
+    TRY(litryn_vector_append(&c->model->styled_paints, &written, 1));
+    g->styled = c->model->styled_paints.length;
+    /* Its own rows (none shared but the neutral, whose origins are empty). */
+    litryn_publishing_line_part *line =
+        g->line_part ? (litryn_publishing_line_part *)c->model->line_parts.data + g->line_part - 1
+                     : NULL;
+    litryn_publishing_corner_part *corner =
+        g->corner_part
+            ? (litryn_publishing_corner_part *)c->model->corner_parts.data + g->corner_part - 1
+            : NULL;
+    if (corner)
+    {
+        unstyle(c, corner->bindings, 4);
+        unstyle(c, corner->parts, 4);
+    }
+    unstyle(c, g->origins + 4, 1);
+    unstyle(c, g->color_origins, 3);
+    unstyle(c, &g->color_value, 1);
+    unstyle(c, &g->stroke_value, 1);
+    if (line)
+    {
+        unstyle(c, line->bindings, LITRYN_LINE_PARTS);
+        unstyle(c, line->parts, LITRYN_LINE_PARTS);
+    }
+    const bool corner_written = corner && corner->value.length;
+    if (corner)
+    {
+        unstyle(c, &corner->value, 1);
+    }
+    unstyle(c, &g->overprint_value, 1);
+    unstyle(c, &g->overprint_binding, 1);
+    if (g->edges)
+    {
+        litryn_publishing_stroke_edges *edges =
+            (litryn_publishing_stroke_edges *)c->model->box_edges.data + g->edges - 1;
+        for (size_t k = 0; k < 4; ++k)
+        {
+            unstyle(c, &edges->edge[k].value, 1);
+            unstyle(c, &edges->edge[k].binding, 1);
+            unstyle(c, edges->edge[k].bindings, LITRYN_LINE_PARTS);
+            unstyle(c, edges->edge[k].parts, LITRYN_LINE_PARTS);
+        }
+    }
+    g->styled_options |=
+        (unsigned char)((written.color_value.length && !g->color_value.length
+                             ? LITRYN_PUBLISHING_STYLED_FILL
+                             : 0u) |
+                        (written.stroke_value.length && !g->stroke_value.length
+                             ? LITRYN_PUBLISHING_STYLED_STROKE
+                             : 0u) |
+                        (corner_written && !corner->value.length ? LITRYN_PUBLISHING_STYLED_CORNER
+                                                                 : 0u));
+    return LITRYN_OK;
+}
+
+/* What a library's style gives a frame or drawn shape (LANGUAGE §6, §9): its fill, stroke or
+ * corner as the library read it in its own names (library[k], one more than the merged row in the
+ * frame paints, from litryn_publish_object_style), laid over what the object reads; a line's stroke
+ * is its `rgb`. Its origins stay empty and its bit in `styled_options` is set, so an editor writes
+ * the object's own option. A stroke by edge is a box's only: elsewhere it is refused at the
+ * object's `style:`, or the object itself where a `for:` style gives it. */
+litryn_result litryn_publish_library_paint(collector *c, litryn_authored_handle h,
+                                           const size_t library[3], bool box,
+                                           litryn_publishing_graphic *g,
+                                           litryn_publishing_parts *parts)
+{
+    const litryn_publishing_graphic *rows = c->model->frame_paints.data;
+    if (library[0])
+    {
+        const litryn_publishing_graphic *from = rows + library[0] - 1;
+        g->paints = (unsigned char)((g->paints & ~LITRYN_PUBLISHING_FILLED) |
+                                    (from->paints & LITRYN_PUBLISHING_FILLED));
+        memcpy(g->rgb, from->rgb, sizeof(g->rgb));
+        g->ink = from->ink;
+        parts->gradients.fill = parts_of(c->model, from).gradients->fill;
+        g->fill_name = 0;
+        g->styled_options |= LITRYN_PUBLISHING_STYLED_FILL;
+    }
+    if (library[1])
+    {
+        const litryn_publishing_graphic from = rows[library[1] - 1];
+        if (from.edges && (!box || g->kind != LITRYN_PUBLISHING_RECTANGLE))
+        {
+            litryn_authored_origin at, binding;
+            TRY(litryn_publish_field_binding(c, h, "style", &at, &binding));
+            if (!at.length)
+            {
+                TRY(litryn_publish_whole(c, h, &at));
+            }
+            return hinted(c, at, LITRYN_PUBLISHING_HINT_EDGE);
+        }
+        const bool line = g->kind == LITRYN_PUBLISHING_LINE;
+        const litryn_publishing_part_view given = parts_of(c->model, &from);
+        g->paints = (unsigned char)((g->paints & ~LITRYN_PUBLISHING_STROKED) |
+                                    (from.paints & LITRYN_PUBLISHING_STROKED));
+        memcpy(line ? g->rgb : g->stroke_rgb, from.stroke_rgb, sizeof(g->rgb));
+        *(line ? &g->ink : &g->stroke_ink) = from.stroke_ink;
+        *(line ? &parts->gradients.fill : &parts->gradients.stroke) = given.gradients->stroke;
+        parts->line.line = given.line->line;
+        g->lengths[4] = from.lengths[4];
+        g->edges = from.edges;
+        parts->line.named = false;
+        g->stroke_name = 0;
+        g->styled_options |= LITRYN_PUBLISHING_STYLED_STROKE;
+    }
+    if (library[2])
+    {
+        parts->corner.corner = parts_of(c->model, rows + library[2] - 1).corner->corner;
+        g->styled_options |= LITRYN_PUBLISHING_STYLED_CORNER;
+    }
+    return LITRYN_OK;
+}
+
+/* `grow:` (LANGUAGE §5): `down` or `up`, only on a rectangular frame (no `shape`, `along` or
+ * `area`). *out is its edge; NONE when it is not written. */
+static litryn_result grow_option(collector *c, litryn_authored_handle h,
+                                 const litryn_authored_handle *v, unsigned char *out)
+{
+    *out = LITRYN_PUBLISHING_GROW_NONE;
+    if (!litryn_authored_handle_is_valid(v[27]))
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_origin value, binding;
+    TRY(litryn_publish_field_binding(c, h, "grow", &value, &binding));
+    TRY(litryn_publish_whole(c, v[27], &value));
+    if (litryn_authored_handle_is_valid(v[9]) || litryn_authored_handle_is_valid(v[16]) ||
+        litryn_authored_handle_is_valid(v[17]))
+    {
+        return hinted(c, binding, LITRYN_PUBLISHING_HINT_FRAME_GROW);
+    }
+    litryn_authored_node_info n;
+    TRY(node(c, v[27], &n));
+    const char *word = "";
+    if (n.kind == LITRYN_AUTHORED_SYMBOL)
+    {
+        TRY(litryn_publish_name(c, v[27], &word));
+    }
+    *out = !strcmp(word, "down") ? LITRYN_PUBLISHING_GROW_DOWN
+           : !strcmp(word, "up") ? LITRYN_PUBLISHING_GROW_UP
+                                 : LITRYN_PUBLISHING_GROW_NONE;
+    return *out ? LITRYN_OK : hinted(c, value, LITRYN_PUBLISHING_HINT_FRAME_GROW);
+}
+
+litryn_result litryn_publish_frame(collector *c, litryn_authored_handle h)
+{
+    /* Its text owner is its own body, or the story naming it in `through:`; link_frames
+     * derives the chain. */
+    const char *const names[] = {
+        "*id",           "x",          "y",        "width",          "height",
+        "inset",         "gutter",     "columns",  "body",           "area",
+        "layer",         "fill",       "stroke",   "corner",         "column-balance",
+        "wrap-ignore",   "shape",      "along",    "path-side",      "path-align",
+        "path-effect",   "path-start", "path-end", "vertical-align", "first-baseline",
+        "column-rule",   "style",      "grow",     "text-style",     "footnote-rule",
+        "footnote-space"};
+    litryn_authored_handle v[31];
+    const litryn_authored_origin spelled = c->report.origin;
+    TRY(litryn_publish_fields(c, h, names, 31, 0, v));
+    litryn_u64 styled = 0;
+    size_t library[3], objects[28];
+    TRY(litryn_publish_object_style(c, h, "frame", names, 28, 26, v, &styled, library, objects));
+    if (!litryn_authored_handle_is_valid(v[0]) && !litryn_authored_handle_is_valid(v[8]))
+    {
+        /* Only a story's `through:` list can give it text, and that list names it. */
+        return hinted(c, spelled, LITRYN_PUBLISHING_HINT_FRAME_OWNER);
+    }
+    for (size_t k = 28; k < 31 && !litryn_authored_handle_is_valid(v[8]); ++k)
+    {
+        /* A frame a story runs through sets that story's text: its starting style and its
+         * footnote area are the story's (LANGUAGE §4). */
+        if (litryn_authored_handle_is_valid(v[k]))
+        {
+            litryn_authored_origin value, binding;
+            TRY(litryn_publish_field_binding(c, h, names[k], &value, &binding));
+            return hinted(c, binding, LITRYN_PUBLISHING_HINT_THREADED_TEXT_OPTION);
+        }
+    }
+    TRY(litryn_publish_leaf_effect(c, h));
+    const bool along = litryn_authored_handle_is_valid(v[17]);
+    unsigned char grow = LITRYN_PUBLISHING_GROW_NONE;
+    TRY(grow_option(c, h, v, &grow));
+    {
+        /* Text on a path (LANGUAGE §5): one line along it, so no box, area or column
+         * option; path options only with it. In a page's tree, as a shaped frame. */
+        static const unsigned boxed[] = {3, 4, 5, 6, 7, 9, 13, 14, 16, 23, 24};
+        for (size_t i = 0; i < 11 + 6; ++i)
+        {
+            const unsigned k = i < 11 ? boxed[i] : (unsigned)(i - 11 + 17);
+            if ((litryn_authored_handle_is_valid(v[k]) || objects[k] != SIZE_MAX) &&
+                (i < 11 ? along : !along && k != 17))
+            {
+                litryn_authored_origin at;
+                TRY(litryn_publish_field_binding(c, h, names[k], &at, &at));
+                return hinted(c, at, LITRYN_PUBLISHING_HINT_FRAME_ALONG);
+            }
+        }
+        if (along && !outline_frame_admitted(c))
+        {
+            litryn_authored_origin at;
+            TRY(litryn_publish_field_binding(c, h, "along", &at, &at));
+            return hinted(c, at, LITRYN_PUBLISHING_HINT_FRAME_ALONG);
+        }
+    }
+    const bool shaped = litryn_authored_handle_is_valid(v[16]) || along;
+    if (shaped && !along)
+    {
+        /* A shaped frame (LANGUAGE §5): its size and corners are its outline's, and balancing
+         * searches extents its room depends on. In a page's tree, its groups too. */
+        static const unsigned refused[] = {3, 4, 9, 13, 14};
+        for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)
+        {
+            if (litryn_authored_handle_is_valid(v[refused[i]]))
+            {
+                litryn_authored_origin at;
+                TRY(litryn_publish_field_binding(c, h, names[refused[i]], &at, &at));
+                return hinted(c, at, LITRYN_PUBLISHING_HINT_FRAME_SHAPE);
+            }
+        }
+        if (!outline_frame_admitted(c))
+        {
+            litryn_authored_origin at;
+            TRY(litryn_publish_field_binding(c, h, "shape", &at, &at));
+            return hinted(c, at, LITRYN_PUBLISHING_HINT_FRAME_SHAPE);
+        }
+    }
+    /* x and y default to 0 (LANGUAGE §12); a rectangle's size is required. */
+    for (size_t i = 3; !shaped && i < 5 && !litryn_authored_handle_is_valid(v[9]); ++i)
+    {
+        if (!litryn_authored_handle_is_valid(v[i]) && i >= 3)
+        {
+            /* Auto-size (LANGUAGE §5): an omitted height fits the text; the width does not
+             * yet. */
+            if (i == 3)
+            {
+                return hinted(c, spelled, LITRYN_PUBLISHING_HINT_FRAME_GROW);
+            }
+            grow = grow ? grow : LITRYN_PUBLISHING_GROW_DOWN;
+        }
+        else if (!litryn_authored_handle_is_valid(v[i]))
+        {
+            return refuse(c, LITRYN_PUBLISHING_STRUCTURE, LITRYN_PUBLISHING_HINT_OPTION_REQUIRED);
+        }
+    }
+    if (grow && litryn_authored_handle_is_valid(v[4]))
+    {
+        /* `grow` on a frame with both sizes written. */
+        litryn_authored_origin at;
+        TRY(litryn_publish_field_binding(c, h, "grow", &at, &at));
+        return hinted(c, at, LITRYN_PUBLISHING_HINT_FRAME_GROW);
+    }
+    litryn_publishing_frame f = {.id = "",
+                                 .page_id = "",
+                                 .story_id = "",
+                                 .next_id = "",
+                                 .shape_id = "",
+                                 .page = SIZE_MAX,
+                                 .story = SIZE_MAX,
+                                 .next = SIZE_MAX,
+                                 .sequence = SIZE_MAX,
+                                 .node = c->model->nodes.length,
+                                 .occurrence = c->tree_number,
+                                 .columns = 1};
+    f.page_id = c->tree_page;
+    TRY(litryn_publish_frame_id(c, v[0], &f.id));
+    for (size_t i = 0; i < LITRYN_PUBLISHING_FRAME_LENGTHS; ++i)
+    {
+        f.lengths[i] = (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}};
+        if (litryn_authored_handle_is_valid(v[1 + i]))
+        {
+            /* x and y place it anywhere, as every object's do (LANGUAGE §12); its sizes are
+             * nonnegative. */
+            TRY(i == LITRYN_PUBLISHING_X || i == LITRYN_PUBLISHING_Y
+                    ? litryn_publish_signed_length(c, v[1 + i], &f.lengths[i])
+                    : litryn_publish_length(c, v[1 + i], &f.lengths[i]));
+            TRY(litryn_publish_whole(c, v[1 + i], &f.origins[i]));
+        }
+    }
+    if (litryn_authored_handle_is_valid(v[9]))
+    {
+        TRY(litryn_publish_area_geometry(c, v[9], v + 1, &f.area, f.lengths));
+    }
+    if (litryn_authored_handle_is_valid(v[7]))
+    {
+        TRY(litryn_publish_integer(c, v[7], LITRYN_PUBLISHING_COLUMNS_MAX, &f.columns));
+        TRY(litryn_publish_whole(c, v[7], &f.columns_origin));
+    }
+    TRY(library_frame(c, h, objects + 5, &f));
+    if (litryn_authored_handle_is_valid(v[26]))
+    {
+        TRY(litryn_publish_whole(c, v[26], &f.style_value));
+    }
+    if (litryn_authored_handle_is_valid(v[14]))
+    {
+        TRY(litryn_publish_flag(c, v[14], &f.column_balance));
+        TRY(litryn_publish_field_binding(c, h, "column-balance", &f.balance_origin,
+                                         &f.balance_binding));
+    }
+    if (grow)
+    {
+        /* Columns side by side and balancing would set the height by a search of their own: not
+         * built. */
+        if (f.columns > 1 || f.column_balance)
+        {
+            litryn_authored_origin at;
+            TRY(litryn_publish_field_binding(c, h, f.columns > 1 ? "columns" : "column-balance",
+                                             &at, &at));
+            return hinted(c, at, LITRYN_PUBLISHING_HINT_FRAME_GROW);
+        }
+        f.grow = grow;
+        f.grown = c->model->grown_count++;
+        f.written_y = f.lengths[LITRYN_PUBLISHING_Y];
+        if (litryn_authored_handle_is_valid(v[27]))
+        {
+            TRY(litryn_publish_field_binding(c, h, "grow", &f.grow_value, &f.grow_binding));
+        }
+        const litryn_publishing_occurrences *o = c->occurrences;
+        int64_t extent = -LITRYN_PUBLISHING_GROW_PROVISIONAL;
+        if (o && o->grown && f.grown < o->grown_count)
+        {
+            extent = o->grown[f.grown];
+        }
+        f.grow_measured = extent >= 0;
+        const litryn_result sized = litryn_publish_grown_box(&f, extent < 0 ? -extent : extent);
+        if (sized == LITRYN_ERROR_INVALID_ARGUMENT)
+        {
+            return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_OBJECT_BOX);
+        }
+        TRY(sized);
+    }
+    if (litryn_authored_handle_is_valid(v[15]))
+    {
+        TRY(litryn_publish_flag(c, v[15],
+                                &f.wrap_ignore)); /* No wrap reaches its text (LANGUAGE §12). */
+    }
+    if (litryn_authored_handle_is_valid(v[23]))
+    {
+        /* Where its composed text stands: a shape's room
+         * changes with height, so its lines stay where composition set them. */
+        static const char *const aligns[] = {"top", "center", "bottom", "justify"};
+        TRY(litryn_publish_whole(c, v[23], &f.align_value));
+        litryn_authored_origin unused;
+        TRY(litryn_publish_field_binding(c, h, "vertical-align", &unused, &f.align_binding));
+        litryn_authored_node_info n;
+        TRY(node(c, v[23], &n));
+        const char *word = "";
+        if (n.kind == LITRYN_AUTHORED_SYMBOL)
+        {
+            TRY(litryn_publish_name(c, v[23], &word));
+        }
+        size_t chosen = 4;
+        for (size_t j = 0; j < 4 && chosen == 4; ++j)
+        {
+            chosen = !strcmp(word, aligns[j]) ? j : chosen;
+        }
+        if (chosen == 4 || (chosen && shaped))
+        {
+            return hinted(c, f.align_value, LITRYN_PUBLISHING_HINT_FRAME_ALIGN);
+        }
+        f.vertical_align = (unsigned char)chosen;
+    }
+    if (litryn_authored_handle_is_valid(v[24]))
+    {
+        /* Its first line's baseline: a word, or an absolute
+         * length of zero or more. A shape's search takes a line's height wherever it stands. */
+        static const char *const words[] = {"ascent", "cap-height", "x-height", "leading"};
+        TRY(litryn_publish_whole(c, v[24], &f.baseline_value));
+        litryn_authored_origin unused;
+        TRY(litryn_publish_field_binding(c, h, "first-baseline", &unused, &f.baseline_binding));
+        litryn_authored_node_info n;
+        TRY(node(c, v[24], &n));
+        size_t chosen = LITRYN_PUBLISHING_BASELINE_LENGTH;
+        if (n.kind == LITRYN_AUTHORED_SYMBOL)
+        {
+            const char *word = "";
+            TRY(litryn_publish_name(c, v[24], &word));
+            chosen = 5;
+            for (size_t j = 0; j < 4 && chosen == 5; ++j)
+            {
+                chosen = !strcmp(word, words[j]) ? j : chosen;
+            }
+            /* A shared value's name holding a length. */
+            chosen = chosen == 5 && litryn_publish_cfind(c, &c->model->values, word) != SIZE_MAX
+                         ? LITRYN_PUBLISHING_BASELINE_LENGTH
+                         : chosen;
+        }
+        if (chosen == LITRYN_PUBLISHING_BASELINE_LENGTH)
+        {
+            /* A length, or a shared value's name holding one. */
+            TRY(litryn_publish_length(c, v[24], &f.first_baseline_length));
+            chosen = LITRYN_PUBLISHING_BASELINE_LENGTH;
+        }
+        if (chosen == 5 || (chosen && shaped))
+        {
+            return hinted(c, f.baseline_value, LITRYN_PUBLISHING_HINT_FRAME_BASELINE);
+        }
+        f.first_baseline = (unsigned char)chosen;
+    }
+    if (shaped)
+    {
+        /* Its outline, or its path: a geometry call or a declared outline's name, as a clip reads
+         * one. Its size is set when the outline resolves (litryn_publish_frame_shapes). */
+        const unsigned k = along ? 17u : 16u;
+        const litryn_publishing_hint hint =
+            along ? LITRYN_PUBLISHING_HINT_FRAME_ALONG : LITRYN_PUBLISHING_HINT_FRAME_SHAPE;
+        TRY(litryn_publish_field_binding(c, h, names[k], &f.shape_origin, &f.shape_binding));
+        litryn_authored_node_info info;
+        TRY(node(c, v[k], &info));
+        if (info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION &&
+            info.kind != LITRYN_AUTHORED_SYMBOL)
+        {
+            return hinted(c, f.shape_origin, hint);
+        }
+        f.shaped = true;
+        f.along = along;
+        f.shape = SIZE_MAX;
+        TRY(litryn_publish_clip_value(c, v[k], &f.shape, &f.shape_id));
+        TRY(litryn_publish_path_options(c, h, v + 18, &f));
+    }
+    else if (!litryn_publish_geometry(&f))
+    {
+        return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_OBJECT_BOX);
+    }
+    for (size_t k = 0; k < 2 && !shaped; ++k)
+    {
+        if (litryn_authored_handle_is_valid(v[3 + k]))
+        {
+            litryn_authored_origin unused;
+            TRY(litryn_publish_field_binding(c, h, names[3 + k], &unused, &f.size_bindings[k]));
+        }
+    }
+    TRY(litryn_publish_frame_paint(c, h, v + 11, library, f.node, &f.paint_box));
+    TRY(litryn_publish_column_rule(c, v[25], f.node, &f.rule_box));
+    if (litryn_authored_handle_is_valid(v[25]))
+    {
+        TRY(litryn_publish_whole(c, v[25], &f.rule_value));
+    }
+    if (styled)
+    {
+        /* What its style gives is the style's: an editor writes the frame's own option. */
+        unstyle(c, f.origins, LITRYN_PUBLISHING_FRAME_LENGTHS);
+        unstyle(c, &f.columns_origin, 1);
+        if (f.paint_box)
+        {
+            TRY(litryn_publish_unstyle_graphic(
+                c, (litryn_publishing_graphic *)c->model->frame_paints.data + f.paint_box - 1));
+        }
+    }
+    if (shaped && f.paint_box &&
+        ((const litryn_publishing_graphic *)c->model->frame_paints.data)[f.paint_box - 1].edges)
+    {
+        litryn_authored_origin at;
+        TRY(litryn_publish_field_binding(c, h, "stroke", &at, &at));
+        /* An outline has no edges. */
+        return hinted(
+            c, at, along ? LITRYN_PUBLISHING_HINT_FRAME_ALONG : LITRYN_PUBLISHING_HINT_FRAME_SHAPE);
+    }
+    TRY(litryn_publish_declaration_origins(c, h, &f.whole, &f.declaration));
+    if (litryn_authored_handle_is_valid(v[8]))
+    {
+        /* Text in one frame is a story of its own routed through it (LANGUAGE §5). */
+        litryn_authored_node_info n;
+        TRY(litryn_publish_kind(c, v[8], LITRYN_AUTHORED_CONTENT, &n));
+        litryn_publishing_story s = {.id = "",
+                                     .text_style = "",
+                                     .wrapper_style = "",
+                                     .body = v[8],
+                                     .first_frame = SIZE_MAX,
+                                     .sequence = SIZE_MAX,
+                                     .own = true,
+                                     .whole = f.whole,
+                                     .declaration = f.declaration};
+        s.composition = litryn_authored_handle_null();
+        s.route = litryn_authored_handle_null();
+        const char *parts[] = {"@", f.id};
+        TRY(litryn_publish_held_join(c->model, parts, 2, &s.id));
+        f.story_id = s.id;
+        TRY(litryn_publish_text_wrapper(c, &s));
+        TRY(litryn_publish_text_style_option(c, h, v[28], &s));
+        litryn_publishing_note_area notes;
+        TRY(litryn_publish_note_area_field(c, v[29], v[30], &notes));
+        s.notes = litryn_publish_note_area_of(c->model, &notes);
+        TRY(litryn_vector_append(&c->model->stories, &s, 1));
+    }
+    return litryn_vector_append(&c->model->frames, &f, 1);
+}
+
+/* The commands that draw a shape (LANGUAGE §3): every geometry call, and `\\line`. A declared
+ * outline's name drawn as a command is a drawn shape too (litryn_publish_tree_child). */
+bool litryn_publish_drawn_name(const char *command)
+{
+    return litryn_publish_geometry_name(command) || !strcmp(command, "line");
+}
+
+/* A path's segments (LANGUAGE §3), which exist only in a `\\path` body. */
+bool litryn_publish_segment_name(const char *command)
+{
+    return !strcmp(command, "move") || !strcmp(command, "to") || !strcmp(command, "close");
+}
+
+/* Whether a drawn shape's geometry and paint can be drawn: a box's width and height positive, a
+ * line's end not its start, a stroke's width positive. */
+litryn_result litryn_publish_graphic_geometry(const litryn_publishing_graphic *g)
+{
+    const bool line = g->kind == LITRYN_PUBLISHING_LINE;
+    const bool path = g->kind == LITRYN_PUBLISHING_PATH;
+    if (g->kind > LITRYN_PUBLISHING_PATH || g->paints > 3u ||
+        (line && (g->paints & LITRYN_PUBLISHING_FILLED)) ||
+        (g->shape != SIZE_MAX && g->kind != LITRYN_PUBLISHING_RECTANGLE) ||
+        path != (g->segment_count != 0))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t i = 0; i < 3; ++i)
+    {
+        if (g->rgb[i] > 255 || g->stroke_rgb[i] > 255)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    const bool stroked = line || (g->paints & LITRYN_PUBLISHING_STROKED);
+    /* A path or a placed shape has only its origin, and a path its stroke's width. */
+    const bool placed = g->shape != SIZE_MAX || path;
+    for (size_t i = 0; i < 5; ++i)
+    {
+        if ((placed && (i == 2 || i == 3)) || (i == 4 && !stroked))
+        {
+            continue;
+        }
+        const litryn_quantity q = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = g->lengths[i]};
+        if (!litryn_quantity_is_valid(q) || q.as.length.em.numerator ||
+            (q.as.length.absolute.negative && i >= 2 && (i == 4 || !line)) ||
+            (i == 4 && !q.as.length.absolute.numerator))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    if (placed)
+    {
+        return LITRYN_OK;
+    }
+    if (line)
+    {
+        /* `to:` is in the line's own coordinates (LANGUAGE §12): its end, x, y plus `to`, is
+         * exact too, and a line that ends where it starts draws nothing. */
+        for (size_t axis = 0; axis < 2; ++axis)
+        {
+            const litryn_quantity start = {.kind = LITRYN_QUANTITY_LENGTH,
+                                           .as.length = g->lengths[axis]};
+            const litryn_quantity run = {.kind = LITRYN_QUANTITY_LENGTH,
+                                         .as.length = g->lengths[axis + 2]};
+            litryn_quantity end;
+            litryn_quantity_outcome result;
+            TRY(litryn_quantity_binary(start, run, LITRYN_AUTHORED_OPERATOR_ADD, &result, &end));
+            if (result != LITRYN_QUANTITY_EVALUATED)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+        }
+        return !g->lengths[2].absolute.numerator && !g->lengths[3].absolute.numerator
+                   ? LITRYN_ERROR_INVALID_ARGUMENT
+                   : LITRYN_OK;
+    }
+    for (size_t i = 0; i < 2; ++i)
+    {
+        const litryn_quantity start = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = g->lengths[i]};
+        const litryn_quantity size = {.kind = LITRYN_QUANTITY_LENGTH,
+                                      .as.length = g->lengths[i + 2]};
+        litryn_quantity end;
+        litryn_quantity_outcome result;
+        TRY(litryn_quantity_binary(start, size, LITRYN_AUTHORED_OPERATOR_ADD, &result, &end));
+        if (result != LITRYN_QUANTITY_EVALUATED || !size.as.length.absolute.numerator)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* Whether a value is `none`, the language's sentinel. */
+litryn_result litryn_publish_none_value(collector *c, litryn_authored_handle h, bool *out)
+{
+    *out = false;
+    litryn_authored_node_info n;
+    TRY(node(c, h, &n));
+    if (n.kind != LITRYN_AUTHORED_SENTINEL_LITERAL)
+    {
+        return LITRYN_OK;
+    }
+    litryn_u32 sentinel;
+    TRY(litryn_authored_result_scalar(c->authored, h, &sentinel));
+    *out = sentinel == LITRYN_AUTHORED_SENTINEL_NONE;
+    return LITRYN_OK;
+}
+
+/* `overprint: none | fill | stroke | both` (LANGUAGE §5): which of a shape's paints print over
+ * what is under them; a line has a stroke only, so `fill` is refused on one. */
+litryn_result litryn_publish_overprint_field(collector *c, litryn_authored_handle h, bool line,
+                                             unsigned char *out)
+{
+    litryn_authored_origin spelled;
+    TRY(litryn_publish_whole(c, h, &spelled));
+    bool none = false;
+    TRY(litryn_publish_none_value(c, h, &none));
+    const char *named = "";
+    litryn_authored_node_info n;
+    TRY(node(c, h, &n));
+    if (n.kind == LITRYN_AUTHORED_SYMBOL)
+    {
+        TRY(litryn_publish_name(c, h, &named));
+    }
+    const bool fill = !strcmp(named, "fill"), stroke = !strcmp(named, "stroke"),
+               both = !strcmp(named, "both");
+    if (n.issue_count || (!none && !fill && !stroke && !both) || (line && fill))
+    {
+        return hinted(c, spelled, LITRYN_PUBLISHING_HINT_OVERPRINT);
+    }
+    *out = (unsigned char)((fill || both ? LITRYN_PUBLISHING_FILLED : 0u) |
+                           (stroke || both ? LITRYN_PUBLISHING_STROKED : 0u));
+    return LITRYN_OK;
+}
+
+/* A paint (LANGUAGE §5): a colour, a tint, a gradient, or `none` (*painted false). A gradient
+ * goes to `gradient`, a fill's or a shape's, a frame's or a line's stroke's; with none (an edge, a
+ * text line) it refuses. `channels` receive the origins of a colour written as an `(r:, g:, b:)`
+ * record. */
+litryn_result litryn_publish_paint_value(collector *c, litryn_authored_handle h, bool *painted,
+                                         unsigned rgb[3], litryn_ink *ink,
+                                         litryn_gradient *gradient,
+                                         litryn_authored_origin channels[3])
+{
+    bool none;
+    TRY(litryn_publish_none_value(c, h, &none));
+    *painted = !none;
+    if (none)
+    {
+        return LITRYN_OK;
+    }
+    litryn_gradient unused = {0};
+    litryn_gradient *g = gradient ? gradient : &unused;
+    litryn_color_evaluation col = {0};
+    TRY(litryn_publish_gradient_field(c, h, g, &col));
+    if (col.outcome == LITRYN_COLOR_INVALID || (col.outcome == LITRYN_COLOR_EVALUATED && !gradient))
+    {
+        litryn_authored_origin at;
+        TRY(litryn_publish_whole(c, col.outcome == LITRYN_COLOR_INVALID ? col.at : h, &at));
+        return hinted(c, at, LITRYN_PUBLISHING_HINT_GRADIENT);
+    }
+    if (col.outcome != LITRYN_COLOR_EVALUATED)
+    {
+        TRY(litryn_publish_color_required(c, h, &col));
+    }
+    for (size_t i = 0; i < 3; ++i)
+    {
+        rgb[i] = (col.rgb >> (16 - 8 * i)) & 0xffu;
+    }
+    *ink = col.ink;
+    if (col.literal && channels)
+    {
+        const char *const parts[] = {"r", "g", "b"};
+        litryn_authored_handle values[3];
+        TRY(litryn_publish_fields(c, h, parts, 3, 3, values));
+        for (size_t i = 0; i < 3; ++i)
+        {
+            TRY(litryn_publish_whole(c, values[i], &channels[i]));
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* One coordinate of a path's point, exact, and as the Q31.32 units it paints at: within plus or
+ * minus 4096in of the path's origin, the outline bound (LITRYN_PATH_GRID_RANGE). */
+static litryn_result path_coordinate(collector *c, litryn_quantity_length value,
+                                     litryn_authored_origin at, int64_t *units)
+{
+    litryn_quantity_length magnitude = value;
+    magnitude.absolute.negative = false;
+    const litryn_quantity bound = as_length((litryn_quantity_length){
+        .absolute = {(litryn_u64)(LITRYN_PATH_GRID_RANGE >> LITRYN_PATH_GRID_SHIFT), 1, false},
+        .em = {0, 1, false}});
+    bool beyond = false;
+    if (litryn_publish_exact_less(bound, as_length(magnitude), &beyond) != LITRYN_OK || beyond ||
+        litryn_publish_signed_units(value, units) != LITRYN_OK)
+    {
+        return hinted(c, at, LITRYN_PUBLISHING_HINT_SHAPE_LIMIT);
+    }
+    return LITRYN_OK;
+}
+
+/* A point record or a segment's own x and y, both required, each a signed absolute Length, plus
+ * `offset` exactly: a geometry value's x and y, or zero where a drawn path's are placement. */
+static litryn_result path_point(collector *c, litryn_authored_origin at,
+                                const litryn_authored_handle given[2],
+                                const litryn_quantity_length offset[2],
+                                litryn_quantity_length out[2], int64_t units[2])
+{
+    for (size_t axis = 0; axis < 2; ++axis)
+    {
+        if (!litryn_authored_handle_is_valid(given[axis]))
+        {
+            return hinted(c, at, LITRYN_PUBLISHING_HINT_PATH_FORM);
+        }
+        TRY(litryn_publish_signed_length(c, given[axis], &out[axis]));
+        litryn_authored_origin value;
+        TRY(litryn_publish_whole(c, given[axis], &value));
+        litryn_quantity moved;
+        if (litryn_publish_exact_step(as_length(out[axis]), as_length(offset[axis]),
+                                      LITRYN_AUTHORED_OPERATOR_ADD, &moved) != LITRYN_OK ||
+            moved.kind != LITRYN_QUANTITY_LENGTH)
+        {
+            return hinted(c, value, LITRYN_PUBLISHING_HINT_SHAPE_LIMIT);
+        }
+        out[axis] = moved.as.length;
+        TRY(path_coordinate(c, out[axis], value, &units[axis]));
+    }
+    return LITRYN_OK;
+}
+
+/* A `\\path` body (LANGUAGE §3, §12): segments only, in the coordinates whose origin is the
+ * path's x and y, `offset` when they are a geometry value's own and zero when they place a drawn
+ * path. Its segments are [*first, *first + *count) of the path table. `\\move(x:, y:)` starts an
+ * outline; the first starts at the origin without one. `\\to(x:, y:)` draws straight to its point,
+ * and `\\to(x:, y:, via: (x:, y:))` draws the quadratic curve that passes through `via` halfway, at
+ * t = 1/2: its control point is 2 via - (start + end) / 2, computed exactly and materialized once.
+ * `\\close` closes an outline that draws something; after it only a `\\move` may follow. A `\\move`
+ * is followed by a `\\to`, and a path draws at least one. Outlines may stay open: a fill closes
+ * them, a stroke does not. */
+litryn_result litryn_publish_path_body(collector *c, litryn_authored_handle body,
+                                       litryn_authored_origin spelled,
+                                       const litryn_quantity_length offset[2], size_t *first,
+                                       size_t *count)
+{
+    litryn_publishing *m = c->model;
+    if (!litryn_authored_handle_is_valid(body))
+    {
+        return hinted(c, spelled, LITRYN_PUBLISHING_HINT_PATH_FORM);
+    }
+    litryn_authored_node_info n;
+    TRY(litryn_publish_kind(c, body, LITRYN_AUTHORED_CONTENT, &n));
+    /* Where the pen is, exactly, and where its outline started: the origin first. */
+    litryn_quantity_length current[2] = {offset[0], offset[1]};
+    litryn_quantity_length start[2] = {offset[0], offset[1]};
+    litryn_path_segment opening = {.verb = LITRYN_PATH_MOVE};
+    for (size_t axis = 0; axis < 2; ++axis)
+    {
+        int64_t *slot = axis ? opening.y : opening.x;
+        TRY(path_coordinate(c, offset[axis], spelled, &slot[0]));
+    }
+    bool moved = false;  /* The current outline has its MOVE. */
+    bool drawn = false;  /* ... and a segment after it. */
+    bool closed = false; /* The last segment was \\close. */
+    bool any = false;
+    litryn_authored_origin last = spelled;
+    *first = m->path_segments.length;
+    for (size_t i = 0; i < n.child_count; ++i)
+    {
+        litryn_authored_handle child;
+        litryn_authored_node_info info;
+        TRY(litryn_authored_result_child(c->authored, body, i, &child));
+        if (omitted(c, child))
+        {
+            continue; /* Left out: as if not written. */
+        }
+        TRY(node(c, child, &info));
+        const size_t items = info.kind == LITRYN_AUTHORED_PARAGRAPH ? info.child_count : 1;
+        for (size_t j = 0; j < items; ++j)
+        {
+            litryn_authored_handle item = child;
+            if (info.kind == LITRYN_AUTHORED_PARAGRAPH)
+            {
+                TRY(litryn_authored_result_child(c->authored, child, j, &item));
+            }
+            litryn_authored_node_info one;
+            TRY(node(c, item, &one));
+            litryn_authored_origin at;
+            TRY(litryn_publish_whole(c, item, &at));
+            if (one.kind == LITRYN_AUTHORED_TEXT)
+            {
+                bool blank = true;
+                TRY(litryn_publish_origin_blank(c, at, &blank));
+                if (blank)
+                {
+                    continue;
+                }
+            }
+            const char *command = "";
+            bool simple = false;
+            if (one.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+            {
+                TRY(litryn_publish_simple_name(c, item, &command, &simple));
+            }
+            if (!simple || !litryn_publish_segment_name(command))
+            {
+                return hinted(c, at, LITRYN_PUBLISHING_HINT_PATH_FORM);
+            }
+            last = at;
+            c->report.origin = at;
+            litryn_path_segment segment = {.verb = LITRYN_PATH_CLOSE};
+            bool open_first = false;
+            if (!strcmp(command, "close"))
+            {
+                TRY(litryn_publish_fields(c, item, NULL, 0, 0, NULL));
+                if (!drawn)
+                {
+                    return hinted(c, at, LITRYN_PUBLISHING_HINT_PATH_FORM);
+                }
+                current[0] = start[0];
+                current[1] = start[1];
+                moved = drawn = false;
+                closed = true;
+            }
+            else
+            {
+                const bool move = !strcmp(command, "move");
+                static const char *const names[] = {"x", "y", "via"};
+                litryn_authored_handle v[3];
+                TRY(litryn_publish_fields(c, item, names, move ? 2 : 3, 0, v));
+                litryn_quantity_length point[2];
+                int64_t units[2];
+                TRY(path_point(c, at, v, offset, point, units));
+                if (move)
+                {
+                    if (moved && !drawn)
+                    {
+                        return hinted(c, at, LITRYN_PUBLISHING_HINT_PATH_FORM);
+                    }
+                    segment.verb = LITRYN_PATH_MOVE;
+                    segment.x[0] = units[0];
+                    segment.y[0] = units[1];
+                    current[0] = start[0] = point[0];
+                    current[1] = start[1] = point[1];
+                    moved = true;
+                    drawn = closed = false;
+                }
+                else
+                {
+                    if (closed)
+                    {
+                        return hinted(c, at, LITRYN_PUBLISHING_HINT_PATH_FORM);
+                    }
+                    if (!moved)
+                    {
+                        /* The first outline starts at the path's origin. */
+                        open_first = true;
+                        moved = true;
+                    }
+                    segment.verb = LITRYN_PATH_LINE;
+                    segment.x[0] = units[0];
+                    segment.y[0] = units[1];
+                    if (litryn_authored_handle_is_valid(v[2]))
+                    {
+                        /* Its control point, 2 via - (start + end) / 2, exactly. */
+                        litryn_authored_origin through;
+                        TRY(litryn_publish_whole(c, v[2], &through));
+                        static const char *const axes[] = {"x", "y"};
+                        litryn_authored_handle w[2];
+                        TRY(litryn_publish_fields(c, v[2], axes, 2, 0, w));
+                        litryn_quantity_length via[2];
+                        int64_t via_units[2];
+                        TRY(path_point(c, through, w, offset, via, via_units));
+                        const litryn_quantity two = {
+                            .kind = LITRYN_QUANTITY_SCALAR,
+                            .as.scalar = {.numerator = 2, .denominator = 1}};
+                        for (size_t axis = 0; axis < 2; ++axis)
+                        {
+                            litryn_quantity ends;
+                            litryn_quantity half;
+                            litryn_quantity twice;
+                            litryn_quantity control;
+                            if (litryn_publish_exact_step(
+                                    as_length(current[axis]), as_length(point[axis]),
+                                    LITRYN_AUTHORED_OPERATOR_ADD, &ends) != LITRYN_OK ||
+                                litryn_publish_exact_step(ends, two,
+                                                          LITRYN_AUTHORED_OPERATOR_DIVIDE,
+                                                          &half) != LITRYN_OK ||
+                                litryn_publish_exact_step(as_length(via[axis]), two,
+                                                          LITRYN_AUTHORED_OPERATOR_MULTIPLY,
+                                                          &twice) != LITRYN_OK ||
+                                litryn_publish_exact_step(twice, half,
+                                                          LITRYN_AUTHORED_OPERATOR_SUBTRACT,
+                                                          &control) != LITRYN_OK ||
+                                control.kind != LITRYN_QUANTITY_LENGTH)
+                            {
+                                return hinted(c, through, LITRYN_PUBLISHING_HINT_SHAPE_LIMIT);
+                            }
+                            int64_t *slot = axis ? segment.y : segment.x;
+                            TRY(path_coordinate(c, control.as.length, through, &slot[0]));
+                        }
+                        segment.verb = LITRYN_PATH_QUAD;
+                        segment.x[1] = units[0];
+                        segment.y[1] = units[1];
+                    }
+                    current[0] = point[0];
+                    current[1] = point[1];
+                    drawn = any = true;
+                }
+            }
+            const size_t written = m->path_segments.length - *first;
+            if (written + (open_first ? 2u : 1u) > LITRYN_PUBLISHING_SHAPE_SEGMENTS)
+            {
+                return hinted(c, spelled, LITRYN_PUBLISHING_HINT_SHAPE_LIMIT);
+            }
+            if (open_first)
+            {
+                TRY(litryn_vector_append(&m->path_segments, &opening, 1));
+            }
+            TRY(litryn_vector_append(&m->path_segments, &segment, 1));
+        }
+    }
+    if (moved && !drawn)
+    {
+        return hinted(c, last, LITRYN_PUBLISHING_HINT_PATH_FORM); /* A last \\move draws nothing. */
+    }
+    if (!any)
+    {
+        return hinted(c, spelled, LITRYN_PUBLISHING_HINT_PATH_FORM);
+    }
+    *count = m->path_segments.length - *first;
+    return LITRYN_OK;
+}
+
+/* Where a stroke's alignment and arrowheads can be drawn (LANGUAGE §5): `position: inside` or
+ * `outside` on an outline whose every part is closed, and `outside` a path's outline only filled
+ * (its outside is exact by an even-odd clip where no part of the outline covers another, and a
+ * fill covers any part that does); `start` on an open first outline's start and `end` on an open
+ * last outline's end. A rectangle, an ellipse and a boolean are closed; a line is open. Answers
+ * the part that cannot be drawn, 5 align, 6 start or 7 end, or 0. `outlined`: a path's or a
+ * declared outline's own segments decide. */
+unsigned litryn_publish_stroke_ends_part(const litryn_publishing *m,
+                                         const litryn_publishing_graphic *g,
+                                         const litryn_line_value *l, bool outlined)
+{
+    if (l->align == LITRYN_LINE_ALIGN_CENTER && !l->start && !l->end)
+    {
+        return 0;
+    }
+    bool closed = g->kind != LITRYN_PUBLISHING_LINE, first_open = !closed, last_open = !closed;
+    bool path_outline = g->kind == LITRYN_PUBLISHING_PATH;
+    size_t first = g->segments, count = g->segment_count;
+    if (g->shape != SIZE_MAX)
+    {
+        const litryn_publishing_shape *row =
+            (const litryn_publishing_shape *)m->shapes.data + g->shape;
+        path_outline = row->kind == LITRYN_PUBLISHING_SHAPE_PATH;
+        first = row->segments;
+        count = path_outline ? row->segment_count : 0;
+    }
+    if (outlined && path_outline && count)
+    {
+        const litryn_path_segment *segments =
+            (const litryn_path_segment *)m->path_segments.data + first;
+        for (size_t i = 0; i < count; ++i)
+        {
+            const bool ends = i + 1 == count || segments[i + 1].verb == LITRYN_PATH_MOVE;
+            closed = closed && (!ends || segments[i].verb == LITRYN_PATH_CLOSE);
+        }
+        /* The first outline runs to the segment before the next \\move, the last to the end. */
+        size_t end = 0;
+        while (end + 1 < count && segments[end + 1].verb != LITRYN_PATH_MOVE)
+        {
+            ++end;
+        }
+        first_open = segments[end].verb != LITRYN_PATH_CLOSE;
+        last_open = segments[count - 1].verb != LITRYN_PATH_CLOSE;
+    }
+    if (l->align != LITRYN_LINE_ALIGN_CENTER &&
+        (!closed || (l->align == LITRYN_LINE_ALIGN_OUTSIDE && path_outline &&
+                     !(g->paints & LITRYN_PUBLISHING_FILLED))))
+    {
+        return 5;
+    }
+    return l->start && !first_open ? 6 : l->end && !last_open ? 7 : 0;
+}
+
+static litryn_result stroke_ends(collector *c, const litryn_publishing_graphic *g, bool outlined)
+{
+    const litryn_publishing_line_part *line = parts_of(c->model, g).line;
+    const unsigned part = litryn_publish_stroke_ends_part(c->model, g, &line->line, outlined);
+    if (!part)
+    {
+        return LITRYN_OK;
+    }
+    return hinted(c, line->named ? g->stroke_value : line->parts[part],
+                  part == 5 ? LITRYN_PUBLISHING_HINT_LINE_ALIGN : LITRYN_PUBLISHING_HINT_LINE_HEAD);
+}
+
+/* A paint written as a bare name, for the editor's choices (litryn_publishing_graphic). */
+static litryn_result paint_name(collector *c, litryn_authored_handle h, size_t *out)
+{
+    static const char *const builtin[] = {"black", "white", "paper", "registration"};
+    *out = 0;
+    litryn_authored_node_info n;
+    TRY(node(c, h, &n));
+    if (n.kind != LITRYN_AUTHORED_SYMBOL)
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_name written;
+    size_t segments;
+    TRY(litryn_authored_result_name(c->authored, h, &written));
+    TRY(litryn_authored_result_name_segment_count(c->authored, written, &segments));
+    if (segments != 1)
+    {
+        return LITRYN_OK; /* A library's name: the editor offers the document's own. */
+    }
+    /* As written: an input's name is no swatch. */
+    const char *spelled = "";
+    const bool own = c->own_ids;
+    c->own_ids = true;
+    const litryn_result read = litryn_publish_name(c, h, &spelled);
+    c->own_ids = own;
+    TRY(read);
+    for (size_t k = 0; k < 4; ++k)
+    {
+        if (!strcmp(spelled, builtin[k]))
+        {
+            *out = k + 1;
+            return LITRYN_OK;
+        }
+    }
+    const size_t at = find(&c->model->values, spelled);
+    *out = at == SIZE_MAX ? 0 : at + 5;
+    return LITRYN_OK;
+}
+
+/* The edge a binding names (LANGUAGE §12), clockwise from the top, or 4 for none. */
+static litryn_result edge_index(collector *c, litryn_authored_handle binding, size_t *out)
+{
+    static const char *const edges[4] = {"top", "right", "bottom", "left"};
+    *out = 4;
+    const char *spelled = "";
+    bool simple;
+    TRY(litryn_publish_simple_name(c, binding, &spelled, &simple));
+    for (size_t k = 0; simple && k < 4; ++k)
+    {
+        *out = strcmp(edges[k], spelled) ? *out : k;
+    }
+    return LITRYN_OK;
+}
+
+/* A record named with \\let where a box's record belongs (LANGUAGE §3, §5): a bare name of a
+ * shared value that is a record reads as that record, *out its expression where it is declared;
+ * anything else is read as written, *out `h`. */
+litryn_result litryn_publish_named_record(collector *c, litryn_authored_handle h,
+                                          litryn_authored_handle *out)
+{
+    *out = h;
+    litryn_authored_node_info n;
+    TRY(node(c, h, &n));
+    if (n.kind != LITRYN_AUTHORED_SYMBOL)
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_name written;
+    size_t segments;
+    TRY(litryn_authored_result_name(c->authored, h, &written));
+    TRY(litryn_authored_result_name_segment_count(c->authored, written, &segments));
+    if (segments != 1)
+    {
+        return LITRYN_OK;
+    }
+    const char *spelled = "";
+    TRY(litryn_publish_name(c, h, &spelled));
+    const size_t at = find(&c->model->values, spelled);
+    if (at == SIZE_MAX)
+    {
+        return LITRYN_OK;
+    }
+    TRY(litryn_publish_value_resolve(c, at));
+    const litryn_publishing_value *v = (const litryn_publishing_value *)c->model->values.data + at;
+    if (v->kind == LITRYN_PUBLISHING_VALUE_RECORD && litryn_authored_handle_is_valid(v->expression))
+    {
+        *out = v->expression;
+    }
+    return LITRYN_OK;
+}
+
+/* A box's `stroke:` written as a record of its edges (LANGUAGE §5, §12). A record naming no
+ * edge is no edge record (*out stays false): a line record, which its reader decides. One naming
+ * only edges, each once, is: each edge's value is a line of a box's parts, read as a stroke is,
+ * into a row of the box edges `g` points at. A record mixing edges with anything else (a line's
+ * part, an unknown name, an entry without one) is problem 3071 where it departs from its first
+ * entry's kind: at its first edge when that entry is no edge, else at the first entry that is
+ * not one; so is an edge written twice. */
+static litryn_result edge_record(collector *c, litryn_authored_handle stroke,
+                                 litryn_publishing_graphic *g, bool *out)
+{
+    *out = false;
+    litryn_authored_node_info n;
+    TRY(node(c, stroke, &n));
+    if (n.kind != LITRYN_AUTHORED_RECORD || !n.entry_count)
+    {
+        return LITRYN_OK;
+    }
+    size_t named = 0;
+    litryn_authored_origin first_edge = {0};
+    bool first = false; /* Whether its first entry names an edge. */
+    for (size_t i = 0; i < n.entry_count; ++i)
+    {
+        litryn_authored_entry e;
+        TRY(litryn_authored_result_entry(c->authored, stroke, i, &e));
+        if (omitted(c, e.target))
+        {
+            continue; /* Left out: as if not written. */
+        }
+        litryn_authored_node_info target;
+        TRY(node(c, e.target, &target));
+        size_t k = 4;
+        if (target.kind == LITRYN_AUTHORED_BINDING)
+        {
+            TRY(edge_index(c, e.target, &k));
+        }
+        if (k < 4 && !named++)
+        {
+            TRY(litryn_publish_whole(c, e.target, &first_edge));
+            first = !i;
+        }
+    }
+    if (!named)
+    {
+        return LITRYN_OK;
+    }
+    if (!first)
+    {
+        /* A line's record, by its first part, with an edge among its parts. */
+        return hinted(c, first_edge, LITRYN_PUBLISHING_HINT_EDGE);
+    }
+    /* Edges, each a line of a box's parts merged by part with the default line. */
+    litryn_publishing_stroke_edges row = {0};
+    for (size_t i = 0; i < n.entry_count; ++i)
+    {
+        litryn_authored_entry e;
+        TRY(litryn_authored_result_entry(c->authored, stroke, i, &e));
+        if (omitted(c, e.target))
+        {
+            continue; /* Left out: as if not written. */
+        }
+        litryn_authored_origin at;
+        TRY(litryn_publish_whole(c, e.target, &at));
+        litryn_authored_node_info target;
+        TRY(node(c, e.target, &target));
+        size_t k = 4;
+        if (target.kind == LITRYN_AUTHORED_BINDING)
+        {
+            TRY(edge_index(c, e.target, &k));
+        }
+        if (k == 4 || (row.written & (1u << k)))
+        {
+            return hinted(c, at, LITRYN_PUBLISHING_HINT_EDGE);
+        }
+        litryn_authored_handle value;
+        TRY(litryn_publish_binding_value(c, e, LITRYN_AUTHORED_ENTRY_FIELD, &value));
+        litryn_publishing_graphic one = {
+            .id = "",
+            .page_id = "",
+            .shape = SIZE_MAX,
+            .kind = LITRYN_PUBLISHING_RECTANGLE,
+            .lengths = {[4] = {.absolute = {1, LITRYN_PUBLISHING_STROKE_WIDTH_DENOMINATOR, false},
+                               .em = {0, 1, false}}}};
+        litryn_publishing_parts parts = {0};
+        TRY(litryn_publish_shape_paint(c, litryn_authored_handle_null(), value, BOX_LINE, false,
+                                       false, &one, &parts));
+        litryn_publishing_stroke_edge *edge = &row.edge[k];
+        edge->line = parts.line.line;
+        edge->line.painted = (one.paints & LITRYN_PUBLISHING_STROKED) != 0;
+        edge->line.rgb =
+            (litryn_u32)(one.stroke_rgb[0] << 16 | one.stroke_rgb[1] << 8 | one.stroke_rgb[2]);
+        edge->line.ink = one.stroke_ink;
+        /* A gradient edge (LANGUAGE §5) spans the box as its line stroking the whole box
+         * would. */
+        edge->line.gradient = parts.gradients.stroke;
+        edge->line.width = one.lengths[4];
+        edge->value = one.stroke_value;
+        edge->binding = at;
+        memcpy(edge->bindings, parts.line.bindings, sizeof(edge->bindings));
+        memcpy(edge->parts, parts.line.parts, sizeof(edge->parts));
+        edge->named = parts.line.named;
+        edge->paint_name = one.stroke_name;
+        row.written |= (unsigned char)(1u << k);
+        g->paints |= edge->line.painted ? LITRYN_PUBLISHING_STROKED : 0u;
+    }
+    TRY(litryn_vector_append(&c->model->box_edges, &row, 1));
+    g->edges = c->model->box_edges.length;
+    *out = true;
+    return LITRYN_OK;
+}
+
+/* A drawn shape's or a frame's paint (LANGUAGE §5): `fill:` a paint, and `stroke:` a paint, a
+ * line's name or a line record of the parts `accepted`, merging by part with the default line:
+ * 1pt, solid, butt caps, mitred joins, centred, no heads; on a `box`, also a record of its edges.
+ * A line's stroke is black unless written; any other's is none. */
+litryn_result litryn_publish_shape_paint(collector *c, litryn_authored_handle fill,
+                                         litryn_authored_handle stroke, unsigned accepted,
+                                         bool line, bool box, litryn_publishing_graphic *g,
+                                         litryn_publishing_parts *parts)
+{
+    litryn_publishing_line_part *l = &parts->line;
+    litryn_gradient *fill_gradient = &parts->gradients.fill,
+                    *stroke_gradient = &parts->gradients.stroke;
+    if (litryn_authored_handle_is_valid(fill))
+    {
+        bool painted;
+        TRY(litryn_publish_paint_value(c, fill, &painted, g->rgb, &g->ink, fill_gradient,
+                                       g->color_origins));
+        TRY(litryn_publish_whole(c, fill, &g->color_value));
+        TRY(paint_name(c, fill, &g->fill_name));
+        g->paints |= painted ? LITRYN_PUBLISHING_FILLED : 0u;
+    }
+    bool stroked = line;
+    bool edges = false;
+    if (line)
+    {
+        /* Black unless written: the built-in black. */
+        litryn_color_builtin("black", NULL, &g->ink);
+    }
+    if (box && litryn_authored_handle_is_valid(stroke))
+    {
+        /* Its edges, written in place or named with \\let: a name stands for the whole record. */
+        litryn_authored_handle record;
+        TRY(litryn_publish_named_record(c, stroke, &record));
+        TRY(edge_record(c, record, g, &edges));
+        l->named = edges && record.index != stroke.index;
+    }
+    if (edges)
+    {
+        TRY(litryn_publish_whole(c, stroke, &g->stroke_value));
+    }
+    else if (litryn_authored_handle_is_valid(stroke))
+    {
+        litryn_authored_handle paint = stroke;
+        TRY(litryn_publish_whole(c, stroke, &g->stroke_value));
+        litryn_line_evaluation e;
+        TRY(litryn_publish_line_field(c, stroke, accepted, &l->line, &e));
+        if (e.outcome == LITRYN_LINE_EVALUATED)
+        {
+            paint = e.values[0];
+            l->named = e.named;
+            for (size_t part = 0; !e.named && part < LITRYN_LINE_PARTS; ++part)
+            {
+                if (litryn_authored_handle_is_valid(e.bindings[part]))
+                {
+                    TRY(litryn_publish_whole(c, e.bindings[part], &l->bindings[part]));
+                    TRY(litryn_publish_whole(c, e.values[part], &l->parts[part]));
+                }
+            }
+            if (e.named && (l->line.written & LITRYN_LINE_PAINT))
+            {
+                /* A named line's paint, resolved where it is declared. */
+                stroked = l->line.painted;
+                unsigned *rgb = line ? g->rgb : g->stroke_rgb;
+                for (size_t i = 0; i < 3; ++i)
+                {
+                    rgb[i] = (l->line.rgb >> (16 - 8 * i)) & 0xffu;
+                }
+                *(line ? &g->ink : &g->stroke_ink) = l->line.ink;
+                *(line ? fill_gradient : stroke_gradient) = l->line.gradient;
+            }
+            if (l->line.written & LITRYN_LINE_WIDTH)
+            {
+                g->lengths[4] = l->line.width;
+                g->origins[4] = l->parts[1];
+                if (!e.named)
+                {
+                    /* Read again as a field, so a width reading a shared value is its binding. */
+                    TRY(litryn_publish_length(c, e.values[1], &g->lengths[4]));
+                }
+            }
+        }
+        if (litryn_authored_handle_is_valid(paint))
+        {
+            TRY(litryn_publish_paint_value(
+                c, paint, &stroked, line ? g->rgb : g->stroke_rgb, line ? &g->ink : &g->stroke_ink,
+                line ? fill_gradient : stroke_gradient, line ? g->color_origins : NULL));
+            TRY(paint_name(c, paint, &g->stroke_name));
+            if (line)
+            {
+                TRY(litryn_publish_whole(c, paint, &g->color_value));
+            }
+        }
+    }
+    g->paints |= stroked ? LITRYN_PUBLISHING_STROKED : 0u;
+    return LITRYN_OK;
+}
+
+/* One corner's radius: an absolute length, zero or more. */
+static litryn_result corner_radius(collector *c, litryn_authored_handle h,
+                                   litryn_quantity_length *out)
+{
+    litryn_authored_origin at;
+    TRY(litryn_publish_whole(c, h, &at));
+    c->report.origin = at;
+    litryn_quantity q = {0};
+    TRY(litryn_publish_quantity(c, h, &q));
+    if (q.kind != LITRYN_QUANTITY_LENGTH || q.as.length.absolute.negative ||
+        q.as.length.em.numerator)
+    {
+        return hinted(c, at, LITRYN_PUBLISHING_HINT_CORNER);
+    }
+    *out = q.as.length;
+    return LITRYN_OK;
+}
+
+litryn_result litryn_publish_corner_field(collector *c, litryn_authored_handle h,
+                                          litryn_publishing_corner_part *g)
+{
+    const char *const *parts = corner_names;
+    const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
+    litryn_publishing_corner corner = {.form = 1, .radius = {zero, zero, zero, zero}};
+    litryn_publishing_corner *out = &g->corner;
+    TRY(litryn_publish_whole(c, h, &g->value));
+    const litryn_authored_handle written = h;
+    TRY(litryn_publish_named_record(c, h, &h));
+    /* A record named with \\let is the \\let's: no part of it is this object's to edit. */
+    const bool named = h.index != written.index;
+    litryn_authored_node_info n;
+    TRY(node(c, h, &n));
+    if (n.kind != LITRYN_AUTHORED_RECORD)
+    {
+        TRY(corner_radius(c, h, &corner.radius[0]));
+        corner.radius[1] = corner.radius[2] = corner.radius[3] = corner.radius[0];
+        *out = corner;
+        return LITRYN_OK;
+    }
+    corner.form = 2;
+    bool seen[4] = {false, false, false, false};
+    for (size_t i = 0; i < n.entry_count; ++i)
+    {
+        litryn_authored_entry e;
+        TRY(litryn_authored_result_entry(c->authored, h, i, &e));
+        if (omitted(c, e.target))
+        {
+            continue; /* Left out: as if not written. */
+        }
+        litryn_authored_origin at;
+        TRY(litryn_publish_whole(c, e.target, &at));
+        litryn_authored_node_info target;
+        TRY(node(c, e.target, &target));
+        if (target.kind != LITRYN_AUTHORED_BINDING)
+        {
+            return hinted(c, at, LITRYN_PUBLISHING_HINT_CORNER);
+        }
+        litryn_authored_handle part;
+        TRY(litryn_publish_binding_value(c, e, LITRYN_AUTHORED_ENTRY_FIELD, &part));
+        const char *spelled = "";
+        TRY(litryn_publish_name(c, e.target, &spelled));
+        size_t k = 0;
+        while (k < 4 && strcmp(parts[k], spelled))
+        {
+            ++k;
+        }
+        if (k == 4 || seen[k])
+        {
+            return hinted(c, at, LITRYN_PUBLISHING_HINT_CORNER);
+        }
+        seen[k] = true;
+        TRY(corner_radius(c, part, &corner.radius[k]));
+        if (!named)
+        {
+            g->bindings[k] = at;
+            TRY(litryn_publish_whole(c, part, &g->parts[k]));
+        }
+    }
+    *out = corner;
+    return LITRYN_OK;
+}
+
+/* `wrap:`'s kind, a litryn_publishing_wrap kind, refused where written. */
+litryn_result litryn_publish_wrap_kind(collector *c, litryn_authored_handle wrap, bool admitted,
+                                       unsigned char *out)
+{
+    litryn_authored_origin spelled;
+    TRY(litryn_publish_whole(c, wrap, &spelled));
+    litryn_authored_node_info n;
+    TRY(node(c, wrap, &n));
+    const char *word = "";
+    bool none = false;
+    TRY(litryn_publish_none_value(c, wrap, &none));
+    if (none)
+    {
+        word = "none";
+        n.kind = LITRYN_AUTHORED_SYMBOL;
+    }
+    else if (n.kind == LITRYN_AUTHORED_SYMBOL)
+    {
+        TRY(litryn_publish_name(c, wrap, &word));
+    }
+    static const char *const kinds[] = {"none", "bounds", "jump", "jump-column", "outline"};
+    size_t k = 0;
+    while (k < 5 && strcmp(word, kinds[k]))
+    {
+        ++k;
+    }
+    if (k == 5)
+    {
+        /* A geometry is a wrap not set yet; anything else is no wrap. */
+        return hinted(c, spelled,
+                      n.kind != LITRYN_AUTHORED_SYMBOL ? LITRYN_PUBLISHING_HINT_WRAP_KIND
+                                                       : LITRYN_PUBLISHING_HINT_WRAP_FORM);
+    }
+    if (k && !admitted)
+    {
+        return hinted(c, spelled, LITRYN_PUBLISHING_HINT_WRAP_OBJECT);
+    }
+    *out = (unsigned char)k;
+    return LITRYN_OK;
+}
+
+/* `wrap-gap:` and `wrap-side:` into out, each refused where written; a side towards or away from
+ * the spine only with a binding, unless `spine` admits it to be checked where it is used. */
+/* A `wrap-side:` word as its litryn_publishing_wrap side, 6 for none. */
+static unsigned wrap_side(const char *word)
+{
+    static const char *const sides[] = {"largest", "left", "right", "inside", "outside", "both"};
+    unsigned at = 0;
+    while (at < 6 && strcmp(word, sides[at]))
+    {
+        ++at;
+    }
+    return at;
+}
+
+litryn_result litryn_publish_wrap_parts(collector *c, litryn_authored_handle gap,
+                                        litryn_authored_handle side, bool spine,
+                                        litryn_publishing_wrap *out)
+{
+    litryn_authored_origin spelled;
+    litryn_authored_node_info n;
+    if (litryn_authored_handle_is_valid(gap))
+    {
+        litryn_authored_origin origins[4] = {{0}};
+        bool record = false;
+        TRY(litryn_publish_insets(c, gap, &out->gap, origins, &record));
+        for (size_t e = 0; e < 6; ++e)
+        {
+            if (((out->gap.set >> e) & 1u) &&
+                (out->gap.v[e].absolute.negative || out->gap.v[e].em.numerator))
+            {
+                TRY(litryn_publish_whole(c, gap, &spelled));
+                return hinted(c, spelled, LITRYN_PUBLISHING_HINT_WRAP_FORM);
+            }
+        }
+    }
+    if (litryn_authored_handle_is_valid(side))
+    {
+        TRY(litryn_publish_whole(c, side, &spelled));
+        const char *sided = "";
+        TRY(node(c, side, &n));
+        if (n.kind == LITRYN_AUTHORED_SYMBOL)
+        {
+            TRY(litryn_publish_name(c, side, &sided));
+        }
+        const unsigned at = wrap_side(sided);
+        if (at == 6 || ((at == 3 || at == 4) && !spine))
+        {
+            return hinted(c, spelled, LITRYN_PUBLISHING_HINT_WRAP_FORM);
+        }
+        out->side = (unsigned char)at;
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result wrap_options(collector *c, litryn_authored_handle h,
+                                  litryn_authored_handle wrap, litryn_authored_handle gap,
+                                  litryn_authored_handle side, bool admitted,
+                                  litryn_publishing_wrap *out)
+{
+    *out = (litryn_publishing_wrap){0};
+    if (!litryn_authored_handle_is_valid(wrap))
+    {
+        if (litryn_authored_handle_is_valid(gap) || litryn_authored_handle_is_valid(side))
+        {
+            litryn_authored_origin spelled;
+            TRY(litryn_publish_whole(c, litryn_authored_handle_is_valid(gap) ? gap : side,
+                                     &spelled));
+            return hinted(c, spelled, LITRYN_PUBLISHING_HINT_WRAP_FORM);
+        }
+        return LITRYN_OK;
+    }
+    TRY(litryn_publish_wrap_kind(c, wrap, admitted, &out->kind));
+    TRY(litryn_publish_field_binding(c, h, "wrap", &out->value, &out->binding));
+    TRY(litryn_publish_field_binding(c, h, "wrap-gap", &out->gap_value, &out->gap_binding));
+    TRY(litryn_publish_field_binding(c, h, "wrap-side", &out->side_value, &out->side_binding));
+    return litryn_publish_wrap_parts(c, gap, side, c->model->binding != 0, out);
+}
+
+/* wrap_options with a library style's wrap, gap or side (litryn_publish_style_object; objects[0] to
+ * [2], each a row of style_objects or SIZE_MAX, from litryn_publish_object_style, which kept a
+ * styled gap or side only beside a wrap) laid over what the object reads; a styled side towards or
+ * away from the spine without a binding refuses at the object's `style:`. */
+litryn_result litryn_publish_styled_wrap_options(collector *c, litryn_authored_handle h,
+                                                 litryn_authored_handle wrap,
+                                                 litryn_authored_handle gap,
+                                                 litryn_authored_handle side,
+                                                 const size_t objects[3], bool admitted,
+                                                 litryn_publishing_wrap *out)
+{
+    const litryn_publishing_style_object *rows = c->model->style_objects.data;
+    if (objects[0] == SIZE_MAX)
+    {
+        TRY(wrap_options(c, h, wrap, gap, side, admitted, out));
+    }
+    else
+    {
+        *out = (litryn_publishing_wrap){.kind = rows[objects[0]].wrap.kind};
+        if (out->kind && !admitted)
+        {
+            litryn_authored_origin at;
+            TRY(litryn_publish_style_at(c, h, &at));
+            return hinted(c, at, LITRYN_PUBLISHING_HINT_WRAP_OBJECT);
+        }
+        TRY(litryn_publish_field_binding(c, h, "wrap-gap", &out->gap_value, &out->gap_binding));
+        TRY(litryn_publish_field_binding(c, h, "wrap-side", &out->side_value, &out->side_binding));
+        TRY(litryn_publish_wrap_parts(c, gap, side, c->model->binding != 0, out));
+    }
+    if (objects[1] != SIZE_MAX)
+    {
+        out->gap = rows[objects[1]].wrap.gap;
+    }
+    if (objects[2] != SIZE_MAX)
+    {
+        out->side = rows[objects[2]].wrap.side;
+        if ((out->side == 3 || out->side == 4) && !c->model->binding)
+        {
+            litryn_authored_origin at;
+            TRY(litryn_publish_style_at(c, h, &at));
+            return hinted(c, at, LITRYN_PUBLISHING_HINT_WRAP_FORM);
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* Whether the frame being read stands in a page's tree, directly or in its groups: where a shaped
+ * frame or a frame on a path is set. An artwork's frames are its text items
+ * (artwork_text), which read their own. */
+static bool outline_frame_admitted(const collector *c)
+{
+    const litryn_publishing_owner *owners = c->model->owners.data;
+    return c->tree_owner < c->model->owners.length &&
+           owners[c->tree_owner].kind == LITRYN_PUBLISHING_OWNER_PAGE;
+}
+
+/* Whether the object being read stands in a page's tree or an artwork's: what a page's or an
+ * artwork's wraps cover, under clipping and masking groups too, its box kept within their clips; in
+ * an artwork, on each page a use or a decoration places it (litryn_publishing_wraps). */
+bool litryn_publish_wrap_reaches(const collector *c)
+{
+    const litryn_publishing_owner *owners = c->model->owners.data;
+    return c->tree_owner < c->model->owners.length &&
+           (owners[c->tree_owner].kind == LITRYN_PUBLISHING_OWNER_PAGE ||
+            owners[c->tree_owner].kind == LITRYN_PUBLISHING_OWNER_ARTWORK);
+}
+
+litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, const char *command,
+                                     size_t outline)
+{
+    enum
+    {
+        X,
+        Y,
+        WIDTH,
+        HEIGHT,
+        FILL,
+        STROKE,
+        AREA,
+        TO,
+        LAYER,
+        BODY,
+        CORNER,
+        OVERPRINT,
+        WRAP,
+        WRAP_GAP,
+        WRAP_SIDE,
+        STYLE,
+        SLOTS
+    };
+
+    static const char *const all[SLOTS] = {
+        "x",     "y",    "width",  "height",    "fill", "stroke",   "area",      "to",
+        "layer", "body", "corner", "overprint", "wrap", "wrap-gap", "wrap-side", "style"};
+    /* An ellipse's list ends before CORNER and a drawn outline's before BODY. */
+    static const unsigned boxed[] = {X,     Y,         WIDTH, HEIGHT,   FILL,      STROKE, AREA,
+                                     LAYER, OVERPRINT, WRAP,  WRAP_GAP, WRAP_SIDE, STYLE,  CORNER};
+    static const unsigned lined[] = {X,         Y,    TO,       STROKE,    LAYER,
+                                     OVERPRINT, WRAP, WRAP_GAP, WRAP_SIDE, STYLE};
+    static const unsigned drawn[] = {X,    Y,        FILL,      STROKE, LAYER, OVERPRINT,
+                                     WRAP, WRAP_GAP, WRAP_SIDE, STYLE,  BODY};
+    const bool line = !strcmp(command, "line");
+    litryn_path_combine_kind combine = LITRYN_PATH_UNION;
+    const bool boolean = litryn_publish_boolean_name(command, &combine);
+    const bool shaped = boolean || outline != SIZE_MAX;
+    const bool path = !strcmp(command, "path");
+    const bool ellipse = !strcmp(command, "ellipse");
+    const unsigned *slots = line ? lined : shaped || path ? drawn : boxed;
+    /* A declared outline's use has no body: its outline is its declaration's. Only a rectangle
+     * takes `corner:`. */
+    const size_t count = line                  ? sizeof(lined) / sizeof(lined[0])
+                         : outline != SIZE_MAX ? sizeof(drawn) / sizeof(drawn[0]) - 1
+                         : boolean || path     ? sizeof(drawn) / sizeof(drawn[0])
+                         : ellipse             ? sizeof(boxed) / sizeof(boxed[0]) - 1
+                                               : sizeof(boxed) / sizeof(boxed[0]);
+    const char *names[sizeof(boxed) / sizeof(boxed[0]) + 3];
+    litryn_authored_handle got[sizeof(boxed) / sizeof(boxed[0]) + 3];
+    litryn_authored_handle v[SLOTS];
+    for (size_t i = 0; i < count; ++i)
+    {
+        names[i] = all[slots[i]];
+    }
+    /* In text, where it stands is typography's (litryn_publish_drawn_pictures). */
+    size_t read = count;
+    if (c->drawn_text && c->tree_depth == 0)
+    {
+        names[read++] = "anchor";
+        names[read++] = "align";
+        names[read++] = "span";
+    }
+    TRY(litryn_publish_fields(c, h, names, read, 0, got));
+    size_t style_slot = 0;
+    while (style_slot < count && slots[style_slot] != STYLE)
+    {
+        ++style_slot;
+    }
+    litryn_u64 styled = 0;
+    size_t library[3], objects[sizeof(boxed) / sizeof(boxed[0]) + 3], from[SLOTS];
+    {
+        /* A drawn outline is styled as a path is; a boolean by its own name. */
+        const char *styled_as = outline != SIZE_MAX ? "path" : command;
+        TRY(litryn_publish_object_style(c, h, styled_as, names, count, style_slot, got, &styled,
+                                        library, objects));
+    }
+    for (size_t i = 0; i < SLOTS; ++i)
+    {
+        v[i] = litryn_authored_handle_null();
+        from[i] = SIZE_MAX;
+    }
+    for (size_t i = 0; i < count; ++i)
+    {
+        v[slots[i]] = got[i];
+        from[slots[i]] = objects[i];
+    }
+    if (c->drawn_text && c->tree_depth == 0)
+    {
+        /* In text its `x` and `y` are typography's nudge, from where its text places the artwork
+         * holding it, which draws it at its origin. */
+        v[X] = v[Y] = litryn_authored_handle_null();
+    }
+    const bool area = litryn_authored_handle_is_valid(v[AREA]);
+    TRY(litryn_publish_leaf_effect(c, h));
+    const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
+    litryn_publishing_graphic g = {
+        .page_id = "",
+        .id = "",
+        .page = SIZE_MAX,
+        .sequence = SIZE_MAX,
+        .shape = SIZE_MAX,
+        .node = c->model->nodes.length,
+        .occurrence = c->tree_number,
+        .kind = line      ? LITRYN_PUBLISHING_LINE
+                : path    ? LITRYN_PUBLISHING_PATH
+                : ellipse ? LITRYN_PUBLISHING_ELLIPSE
+                          : LITRYN_PUBLISHING_RECTANGLE,
+        .lengths = {zero,
+                    zero,
+                    zero,
+                    zero,
+                    {.absolute = {1, LITRYN_PUBLISHING_STROKE_WIDTH_DENOMINATOR, false},
+                     .em = {0, 1, false}}}};
+    g.page_id = c->tree_page;
+    litryn_authored_origin spelled;
+    TRY(litryn_publish_whole(c, h, &spelled));
+    /* x and y default to 0 (LANGUAGE §12). A path or an outline needs no
+     * option: it draws from (0, 0) unless placed. */
+    if (!path && !shaped &&
+        (line ? !litryn_authored_handle_is_valid(v[TO])
+              : !area && (!litryn_authored_handle_is_valid(v[WIDTH]) ||
+                          !litryn_authored_handle_is_valid(v[HEIGHT]))))
+    {
+        return hinted(c, spelled, LITRYN_PUBLISHING_HINT_GRAPHIC_FORM);
+    }
+    if (outline != SIZE_MAX)
+    {
+        g.shape = ((const litryn_publishing_value *)c->model->values.data)[outline].shape;
+        TRY(litryn_publish_call_name_origin(c, h, &g.name));
+    }
+    for (size_t i = 0; i < 4; ++i)
+    {
+        if (!litryn_authored_handle_is_valid(v[X + i]))
+        {
+            continue;
+        }
+        litryn_quantity q;
+        TRY(litryn_publish_quantity(c, v[X + i], &q));
+        if (q.kind != LITRYN_QUANTITY_LENGTH || q.as.length.em.numerator ||
+            (q.as.length.absolute.negative && i >= 2))
+        {
+            return litryn_publish_not_length(c, &q);
+        }
+        g.lengths[i] = q.as.length;
+        TRY(litryn_publish_whole(c, v[X + i], &g.origins[i]));
+    }
+    if (line)
+    {
+        /* Its end, `to:`, a point in its own coordinates, whose origin is x and y. */
+        const char *const point[] = {"x", "y"};
+        litryn_authored_handle end[2];
+        TRY(litryn_publish_whole(c, v[TO], &c->report.origin));
+        TRY(litryn_publish_fields(c, v[TO], point, 2, 2, end));
+        for (size_t axis = 0; axis < 2; ++axis)
+        {
+            litryn_quantity q;
+            TRY(litryn_publish_quantity(c, end[axis], &q));
+            if (q.kind != LITRYN_QUANTITY_LENGTH || q.as.length.em.numerator)
+            {
+                return litryn_publish_not_length(c, &q);
+            }
+            g.lengths[2 + axis] = q.as.length;
+            TRY(litryn_publish_whole(c, end[axis], &g.origins[2 + axis]));
+        }
+    }
+    if (area)
+    {
+        TRY(litryn_publish_area_geometry(c, v[AREA], v + X, &g.area, g.lengths));
+    }
+
+    /* A line's stroke is black unless written; any other shape's is none. A `\\line` takes no
+     * align, and a line, a path and a drawn outline take arrowheads. */
+    enum
+    {
+        HEADS = LITRYN_LINE_START | LITRYN_LINE_END
+    };
+
+    const unsigned accepted = line ? (BOX_LINE & ~LITRYN_LINE_ALIGN) | HEADS
+                              : path || outline != SIZE_MAX ? BOX_LINE | HEADS
+                                                            : BOX_LINE;
+    /* A rectangle drawn as itself is a box: its stroke may be written by edge. */
+    const bool box = g.kind == LITRYN_PUBLISHING_RECTANGLE && !shaped;
+    litryn_publishing_parts parts = {0};
+    TRY(litryn_publish_shape_paint(c, v[FILL], v[STROKE], accepted, line, box, &g, &parts));
+    if (litryn_authored_handle_is_valid(v[OVERPRINT]))
+    {
+        TRY(litryn_publish_overprint_field(c, v[OVERPRINT], line, &g.overprint));
+        TRY(litryn_publish_field_binding(c, h, "overprint", &g.overprint_value,
+                                         &g.overprint_binding));
+    }
+    else if (from[OVERPRINT] != SIZE_MAX)
+    {
+        /* A library style's, as its library read it: a line has no fill to print over. */
+        g.overprint =
+            ((const litryn_publishing_style_object *)c->model->style_objects.data)[from[OVERPRINT]]
+                .overprint;
+        if (line && (g.overprint & LITRYN_PUBLISHING_FILLED))
+        {
+            litryn_authored_origin at;
+            TRY(litryn_publish_style_at(c, h, &at));
+            return hinted(c, at, LITRYN_PUBLISHING_HINT_OVERPRINT);
+        }
+    }
+    if (litryn_authored_handle_is_valid(v[CORNER]))
+    {
+        TRY(litryn_publish_corner_field(c, v[CORNER], &parts.corner));
+    }
+    TRY(litryn_publish_library_paint(c, h, library, box, &g, &parts));
+    TRY(litryn_publish_part_rows(c->model, &parts, &g));
+    if (styled)
+    {
+        TRY(litryn_publish_unstyle_graphic(c, &g)); /* An editor writes the shape's own option. */
+    }
+    /* A rectangle, ellipse, line, path or drawn outline on a page wraps text, in
+     * groups too. */
+    litryn_publishing_wrap wrap;
+    TRY(litryn_publish_styled_wrap_options(c, h, v[WRAP], v[WRAP_GAP], v[WRAP_SIDE], from + WRAP,
+                                           litryn_publish_wrap_reaches(c), &wrap));
+    TRY(litryn_publish_wrap_row(c->model, &wrap, &g.wrap));
+    if (path)
+    {
+        const litryn_quantity_length origin[2] = {zero, zero}; /* Its x and y place it. */
+        TRY(litryn_publish_path_body(c, v[BODY], spelled, origin, &g.segments, &g.segment_count));
+    }
+    if (boolean)
+    {
+        /* Its own outline, in its own coordinates: x and y place it. */
+        litryn_publishing_shape row = {.id = "",
+                                       .use_id = "",
+                                       .parent = SIZE_MAX,
+                                       .use = SIZE_MAX,
+                                       .combine = combine,
+                                       .lengths = {zero, zero}};
+        TRY(litryn_publish_declaration_origins(c, h, &row.whole, &row.declaration));
+        TRY(litryn_publish_boolean_row(c, &row, v[BODY], spelled, &g.shape));
+        c->report.origin = spelled;
+    }
+    if (litryn_publish_graphic_geometry(&g) != LITRYN_OK)
+    {
+        c->report.origin = spelled;
+        return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_OBJECT_BOX);
+    }
+    TRY(stroke_ends(c, &g, path || outline != SIZE_MAX));
+    TRY(litryn_publish_declaration_origins(c, h, &g.whole, &g.declaration));
+    return litryn_vector_append(&c->model->graphics, &g, 1);
+}
+
+litryn_result litryn_publish_resource_identity(collector *c, litryn_authored_handle h,
+                                               unsigned char digest[32])
+{
+    litryn_authored_node_info info;
+    TRY(litryn_publish_kind(c, h, LITRYN_AUTHORED_STRING_LITERAL, &info));
+    litryn_vector decoded;
+    TRY(litryn_vector_init(&decoded, c->model->allocator, 1, 1));
+    bool valid = false;
+    size_t copied = 0;
+    litryn_result status = litryn_authored_decode_string(
+        c->model->source, c->model->id, c->authored, h, &c->budget, &decoded, &copied, &valid);
+    if (status == LITRYN_OK)
+    {
+        if (!valid || decoded.length != 64)
+        {
+            status = litryn_publish_refuse_at(c, LITRYN_PUBLISHING_UNSUPPORTED, h,
+                                              LITRYN_PUBLISHING_HINT_PIN_FORM);
+        }
+        else
+        {
+            const unsigned char *bytes = decoded.data;
+            for (size_t i = 0; i < 64; ++i)
+            {
+                const unsigned char ch = bytes[i];
+                if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f')))
+                {
+                    status = litryn_publish_refuse_at(c, LITRYN_PUBLISHING_UNSUPPORTED, h,
+                                                      LITRYN_PUBLISHING_HINT_PIN_FORM);
+                    break;
+                }
+                const unsigned digit = ch <= '9' ? (unsigned)(ch - '0') : (unsigned)(ch - 'a') + 10;
+                if (i % 2 == 0)
+                {
+                    digest[i / 2] = (unsigned char)(digit << 4);
+                }
+                else
+                {
+                    digest[i / 2] |= (unsigned char)digit;
+                }
+            }
+        }
+    }
+    litryn_vector_destroy(&decoded);
+    return status;
+}
+
+static litryn_result dependency_refusal(collector *c, litryn_publishing_dependency_kind kind,
+                                        const char *path)
+{
+    static const litryn_publishing_hint hints[] = {
+        [LITRYN_PUBLISHING_DEPENDENCY_PATH] = LITRYN_PUBLISHING_HINT_LIBRARY_PATH,
+        [LITRYN_PUBLISHING_DEPENDENCY_MISSING] = LITRYN_PUBLISHING_HINT_FILE_MISSING,
+        [LITRYN_PUBLISHING_DEPENDENCY_PIN] = LITRYN_PUBLISHING_HINT_FILE_PIN,
+        [LITRYN_PUBLISHING_DEPENDENCY_LIBRARY] = LITRYN_PUBLISHING_HINT_LIBRARY_REFUSED};
+    c->report.hint = hints[kind];
+    c->report.dependency.kind = kind;
+    TRY(held_copy(c->model, path, &c->report.dependency.path));
+    return refuse(c, LITRYN_PUBLISHING_DEPENDENCY, c->report.hint);
+}
+
+static litryn_result qualified_id(collector *c, const char *library, const char *id,
+                                  const char **out)
+{
+    const char *parts[] = {library, ".", id};
+    return litryn_publish_held_join(c->model, parts, 3, out);
+}
+
+/* A library's ink as the document's: its spot ink is the document's ink of that name, added when
+ * the document has none yet; another fallback for that name is refused at the \use. */
+static litryn_result merge_ink(collector *c, const litryn_publishing_view *library,
+                               const litryn_publishing_use *use, litryn_ink *ink)
+{
+    if (ink->space != LITRYN_INK_SPOT)
+    {
+        return LITRYN_OK;
+    }
+    if (ink->spot >= library->spot_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_spot_ink *own = &library->spots[ink->spot];
+    litryn_u32 index = 0;
+    litryn_u16 fallback[4];
+    bool found = false;
+    TRY(litryn_publish_spot_lookup(&c->model->spots, own->name, &index, fallback, &found));
+    if (found && memcmp(fallback, own->fallback, sizeof(fallback)))
+    {
+        return hinted(c, use->declaration, LITRYN_PUBLISHING_HINT_LIBRARY_SPOT);
+    }
+    if (!found)
+    {
+        index = (litryn_u32)c->model->spots.length;
+        TRY(litryn_vector_append(&c->model->spots, own, 1));
+    }
+    ink->spot = index;
+    return LITRYN_OK;
+}
+
+/* A library value's every ink as the document's (merge_ink). */
+/* A library's string value held again in this graph's strings. */
+static litryn_result merge_string(collector *c, const litryn_publishing_view *library,
+                                  litryn_publishing_value *value)
+{
+    if (value->kind != LITRYN_PUBLISHING_VALUE_STRING)
+    {
+        return LITRYN_OK;
+    }
+    const char *text = library->strings + value->string;
+    return litryn_publish_string_hold(c->model, text, strlen(text), &value->string);
+}
+
+/* A library's gradient as the document's: its stops, each ink the document's (merge_ink), held in
+ * this graph's lists. */
+static litryn_result merge_gradient(collector *c, const litryn_publishing_view *library,
+                                    const litryn_publishing_use *use, litryn_gradient *g)
+{
+    const litryn_gradient_stop *from = NULL;
+    size_t count = 0;
+    if (!litryn_stop_table_gradient(library->stops, g->stops, &from, &count) || count != g->count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_vector stops;
+    TRY(litryn_vector_init(&stops, c->model->allocator, sizeof(litryn_gradient_stop),
+                           _Alignof(litryn_gradient_stop)));
+    litryn_result status = litryn_vector_append(&stops, from, count);
+    litryn_gradient_stop *own = stops.data;
+    for (size_t k = 0; status == LITRYN_OK && k < count; ++k)
+    {
+        status = merge_ink(c, library, use, &own[k].ink);
+    }
+    status = status == LITRYN_OK
+                 ? litryn_stop_table_intern_gradient(&c->model->stop_lists, own, count, &g->stops)
+                 : status;
+    litryn_vector_destroy(&stops);
+    return status;
+}
+
+/* A library's line as the document's: its ink and gradient, and its dash held in this graph's
+ * lists. */
+static litryn_result merge_line(collector *c, const litryn_publishing_view *library,
+                                const litryn_publishing_use *use, litryn_line_value *l)
+{
+    TRY(merge_ink(c, library, use, &l->ink));
+    TRY(merge_gradient(c, library, use, &l->gradient));
+    return litryn_stop_table_translate_dash(&c->model->stop_lists, library->stops, l->dash,
+                                            &l->dash);
+}
+
+static litryn_result merge_value_inks(collector *c, const litryn_publishing_view *library,
+                                      const litryn_publishing_use *use, litryn_publishing_value *v)
+{
+    TRY(merge_ink(c, library, use, &v->ink));
+    TRY(merge_line(c, library, use, &v->line));
+    return merge_gradient(c, library, use, &v->gradient);
+}
+
+/* A library style's box paint (its fill, stroke and corner as the library read them where it
+ * declared them, in its own names; style_box) as one of the document's frame paints, handle-free:
+ * its inks the document's, its stroke's edges a row of the document's, every origin and name
+ * empty, so an object it styles plans its own option and no editor reaches the library's bytes.
+ * *out is one more than the row, as a style's `paint_box`. */
+static litryn_result merge_style_paint(collector *c, const litryn_publishing_view *library,
+                                       const litryn_publishing_use *use, size_t from, size_t *out)
+{
+    *out = 0;
+    if (!from)
+    {
+        return LITRYN_OK;
+    }
+    if (from > library->frame_paint_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT; /* A library built here agrees with itself. */
+    }
+    const litryn_publishing_graphic *row = &library->frame_paints[from - 1];
+    const litryn_quantity_length zero = {.absolute = {0, 1, false}, .em = {0, 1, false}};
+    litryn_publishing_graphic g = {.id = "",
+                                   .page_id = "",
+                                   .page = SIZE_MAX,
+                                   .sequence = SIZE_MAX,
+                                   .shape = SIZE_MAX,
+                                   .node = SIZE_MAX,
+                                   .kind = LITRYN_PUBLISHING_RECTANGLE,
+                                   .paints = row->paints,
+                                   .lengths = {zero, zero, zero, zero, row->lengths[4]},
+                                   .ink = row->ink,
+                                   .stroke_ink = row->stroke_ink,
+                                   .whole = use->whole,
+                                   .declaration = use->declaration};
+    /* Its parts' values, without their origins. */
+    const litryn_publishing_part_view given = litryn_publishing_graphic_parts(library, row);
+    litryn_publishing_parts parts = {.gradients = *given.gradients};
+    parts.line.line = given.line->line;
+    parts.corner.corner = given.corner->corner;
+    memcpy(g.rgb, row->rgb, sizeof(g.rgb));
+    memcpy(g.stroke_rgb, row->stroke_rgb, sizeof(g.stroke_rgb));
+    TRY(merge_ink(c, library, use, &g.ink));
+    TRY(merge_ink(c, library, use, &g.stroke_ink));
+    TRY(merge_line(c, library, use, &parts.line.line));
+    TRY(merge_gradient(c, library, use, &parts.gradients.fill));
+    TRY(merge_gradient(c, library, use, &parts.gradients.stroke));
+    if (row->edges)
+    {
+        if (row->edges > library->box_edge_count)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT; /* A library built here agrees with itself. */
+        }
+        litryn_publishing_stroke_edges edges = {.written =
+                                                    library->box_edges[row->edges - 1].written};
+        for (size_t k = 0; k < 4; ++k)
+        {
+            edges.edge[k].line = library->box_edges[row->edges - 1].edge[k].line;
+            TRY(merge_line(c, library, use, &edges.edge[k].line));
+        }
+        TRY(litryn_vector_append(&c->model->box_edges, &edges, 1));
+        g.edges = c->model->box_edges.length;
+    }
+    TRY(litryn_publish_part_rows(c->model, &parts, &g));
+    TRY(litryn_vector_append(&c->model->frame_paints, &g, 1));
+    *out = c->model->frame_paints.length;
+    return LITRYN_OK;
+}
+
+/* A library style's other object properties (litryn_publish_style_object) as a row of the
+ * document's, handle-free: every origin empty and its shades' inks the document's. *out is one more
+ * than the row, as a style's `object`. */
+static litryn_result merge_style_object(collector *c, const litryn_publishing_view *library,
+                                        const litryn_publishing_use *use, size_t from, size_t *out)
+{
+    *out = 0;
+    if (!from)
+    {
+        return LITRYN_OK;
+    }
+    if (from > library->style_object_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT; /* A library built here agrees with itself. */
+    }
+    const litryn_publishing_style_object *row = &library->style_objects[from - 1];
+    litryn_publishing_style_object o = {
+        .set = row->set,
+        .inset = row->inset,
+        .gutter = row->gutter,
+        .inset_sides = row->inset_sides,
+        .columns = row->columns,
+        .overprint = row->overprint,
+        .effect = {.clip = SIZE_MAX,
+                   .mask = SIZE_MAX,
+                   .has_opacity = row->effect.has_opacity,
+                   .opacity = row->effect.opacity,
+                   .blend = row->effect.blend,
+                   .has_feather = row->effect.has_feather,
+                   .feather = row->effect.feather,
+                   .feather_units = row->effect.feather_units},
+        .wrap = {.kind = row->wrap.kind, .side = row->wrap.side, .gap = row->wrap.gap}};
+    for (size_t k = 0; k < LITRYN_PUBLISHING_SHADES; ++k)
+    {
+        litryn_publishing_shade *shade = &o.effect.shade[k];
+        *shade = row->effect.shade[k];
+        shade->paint_at = shade->binding = shade->value = (litryn_authored_origin){0};
+        memset(shade->parts, 0, sizeof(shade->parts));
+        TRY(merge_ink(c, library, use, &shade->ink));
+        TRY(merge_gradient(c, library, use, &shade->gradient));
+    }
+    TRY(litryn_vector_append(&c->model->style_objects, &o, 1));
+    *out = c->model->style_objects.length;
+    return LITRYN_OK;
+}
+
+/* A library's outline, `house.lens`: one row of the document's holding the geometry the library
+ * resolved, its segments copied, of the library row's kind (so a stroke's alignment reads it as the
+ * library's own), with nothing left to resolve. Its operands and the outlines it names stay the
+ * library's. */
+static litryn_result merge_outline(collector *c, const litryn_publishing_view *declared,
+                                   const litryn_publishing_use *use,
+                                   const litryn_publishing_value *v, size_t *out)
+{
+    if (v->shape >= declared->shape_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT; /* A library built here agrees with itself. */
+    }
+    const litryn_publishing_shape *from = &declared->shapes[v->shape];
+    if (from->segments > declared->path_segment_count ||
+        from->segment_count > declared->path_segment_count - from->segments)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT; /* A library built here agrees with itself. */
+    }
+    litryn_publishing *m = c->model;
+    TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_VISITS, from->segment_count));
+    litryn_publishing_shape row = {.id = "",
+                                   .use_id = "",
+                                   .kind = from->kind,
+                                   .combine = from->combine,
+                                   .use = SIZE_MAX,
+                                   .parent = SIZE_MAX,
+                                   .segments = m->path_segments.length,
+                                   .segment_count = from->segment_count,
+                                   .corner = from->corner,
+                                   .whole = use->whole,
+                                   .declaration = use->declaration,
+                                   .imported = true};
+    memcpy(row.lengths, from->lengths, sizeof(row.lengths));
+    TRY(qualified_id(c, use->library, v->id, &row.id));
+    TRY(litryn_vector_append(&m->path_segments, declared->path_segments + from->segments,
+                             from->segment_count));
+    *out = m->shapes.length;
+    return litryn_vector_append(&m->shapes, &row, 1);
+}
+
+/* Brings a resolved library's declarations in under its qualifier. Handle-free: values stay
+ * in the module, and every origin of a merged declaration is the \use that named it. A value is
+ * copied whole, read as the library resolved it in its own names: a colour, a line, a gradient, a
+ * string, a record, whose fields the library resolved as values of their own (`card.width`,
+ * merged as `house.card.width`), and an outline, its geometry copied (merge_outline). A list is as
+ * written in the library's bytes, which no reader here reaches. */
+static litryn_result merge_library(collector *c, const litryn_publishing_use *use)
+{
+    const litryn_library_view library = litryn_library_module_view(use->module);
+    litryn_publishing_view declared;
+    TRY(litryn_publishing_get(library.graph, &declared));
+    TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_VISITS,
+                           declared.style_count + declared.value_count + declared.spot_count));
+    /* Its spot inks are the document's (LANGUAGE §5), in its order, so its styles' and values'
+     * inks find theirs by name. */
+    for (size_t i = 0; i < declared.spot_count; ++i)
+    {
+        litryn_ink ink = {.spot = (litryn_u32)i, .space = LITRYN_INK_SPOT};
+        TRY(merge_ink(c, &declared, use, &ink));
+    }
+    /* A family name is the same name wherever it is declared. */
+    for (size_t i = 0; i < declared.font_count; ++i)
+    {
+        litryn_publishing_font font = declared.fonts[i];
+        TRY(held_name(c->model, font.family, font.family_length, &font.family));
+        TRY(held_copy(c->model, font.path, &font.path));
+        font.whole = use->whole;
+        font.declaration = use->declaration;
+        unsigned char pin[32];
+        memcpy(pin, font.digest, sizeof(pin));
+        font.stand_in = LITRYN_PUBLISHING_HINT_NONE;
+        TRY(litryn_publish_font_file(c, &font, pin, use->declaration));
+        TRY(litryn_publish_font_row_add(c, &font));
+    }
+    for (size_t i = 0; i < declared.value_count; ++i)
+    {
+        litryn_publishing_value value = declared.values[i];
+        if (value.kind == LITRYN_PUBLISHING_VALUE_OUTLINE)
+        {
+            TRY(merge_outline(c, &declared, use, &declared.values[i], &value.shape));
+        }
+        value.expression = litryn_authored_handle_null();
+        value.spelled = (litryn_authored_origin){0};
+        value.text[0] = 0;
+        value.whole = use->whole;
+        value.declaration = use->declaration;
+        value.state = VALUE_RESOLVED;
+        TRY(merge_value_inks(c, &declared, use, &value));
+        TRY(qualified_id(c, use->library, declared.values[i].id, &value.id));
+        TRY(merge_string(c, &declared, &value));
+        TRY(litryn_vector_append(&c->model->values, &value, 1));
+    }
+    for (size_t i = 0; i < declared.style_count; ++i)
+    {
+        litryn_publishing_style s = {.id = "",
+                                     .base_id = "",
+                                     .for_kind = "",
+                                     .mark_style = "",
+                                     .label_style = "",
+                                     .base = SIZE_MAX,
+                                     .library = &library.styles[i],
+                                     .call = litryn_authored_handle_null(),
+                                     .properties = litryn_authored_handle_null(),
+                                     .composition = litryn_authored_handle_null(),
+                                     .paragraph = declared.styles[i].paragraph,
+                                     .whole = use->whole,
+                                     .declaration = use->declaration};
+        /* Its tab stops, a list of the library's, become this graph's. */
+        litryn_tab_stops stops;
+        if (!litryn_tab_table_stops(litryn_publishing_tab_lists(library.graph),
+                                    (litryn_tab_held){.list = s.paragraph.tab_stops}, &stops))
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        TRY(litryn_tab_table_intern(&c->model->tab_lists, &stops, &s.paragraph.tab_stops));
+        for (size_t k = 0; k < LITRYN_PUBLISHING_PARAGRAPH_FIELDS; ++k)
+        {
+            s.paragraph_commas[k] = SIZE_MAX;
+        }
+        for (size_t k = 0; k < LITRYN_PRESENTATION_PROPERTY_COUNT; ++k)
+        {
+            s.property_commas[k] = SIZE_MAX;
+        }
+        TRY(qualified_id(c, use->library, declared.styles[i].id, &s.id));
+        if (s.paragraph.drop_cap_style)
+        {
+            TRY(qualified_id(c, use->library, declared.styles[i].paragraph.drop_cap_style,
+                             &s.paragraph.drop_cap_style));
+        }
+        if (s.paragraph.first_line_style)
+        {
+            TRY(qualified_id(c, use->library, declared.styles[i].paragraph.first_line_style,
+                             &s.paragraph.first_line_style));
+        }
+        /* Its counter properties (LANGUAGE §8): `numbering:` as the library read it, and a
+         * note's `mark-style:`, one of the library's styles. */
+        s.numbering = declared.styles[i].numbering;
+        TRY(held_name(c->model, s.numbering.format, s.numbering.length, &s.numbering.format));
+        if (declared.styles[i].mark_style[0])
+        {
+            TRY(qualified_id(c, use->library, declared.styles[i].mark_style, &s.mark_style));
+        }
+        if (declared.styles[i].label_style[0])
+        {
+            TRY(qualified_id(c, use->library, declared.styles[i].label_style, &s.label_style));
+        }
+        if (declared.styles[i].label_separator)
+        {
+            TRY(held_copy(c->model, declared.styles[i].label_separator, &s.label_separator));
+        }
+        /* A library's `for:` styles style the document's elements, below its own. */
+        memcpy(s.for_command, declared.styles[i].for_command, sizeof(s.for_command));
+        TRY(held_copy(c->model, declared.styles[i].for_kind, &s.for_kind));
+        s.for_level = declared.styles[i].for_level;
+        s.specificity = declared.styles[i].specificity;
+        if (declared.styles[i].base_id[0])
+        {
+            TRY(qualified_id(c, use->library, declared.styles[i].base_id, &s.base_id));
+        }
+        /* Its fill, stroke and corner, which an object it styles takes
+         * (litryn_publish_object_style). */
+        TRY(merge_style_paint(c, &declared, use, declared.styles[i].paint_box, &s.paint_box));
+        TRY(merge_style_object(c, &declared, use, declared.styles[i].object, &s.object));
+        TRY(litryn_vector_append(&c->model->styles, &s, 1));
+    }
+    return LITRYN_OK;
+}
+
+/* Each used library's record fields, after every value of the document (the view's fields): copied
+ * as the library resolved them, under its qualifier, each reading its merged record. */
+litryn_result litryn_publish_merge_library_fields(collector *c)
+{
+    const litryn_publishing_use *uses = c->model->uses.data;
+    for (size_t u = 0; u < c->model->uses.length; ++u)
+    {
+        const litryn_library_view library = litryn_library_module_view(uses[u].module);
+        litryn_publishing_view declared;
+        TRY(litryn_publishing_get(library.graph, &declared));
+        TRY(litryn_flow_charge(&c->budget, LITRYN_FLOW_LIMIT_VISITS, declared.field_count));
+        for (size_t i = 0; i < declared.field_count; ++i)
+        {
+            if (!declared.fields[i].id[0] || declared.fields[i].record == SIZE_MAX)
+            {
+                /* A field no value reads as (litryn_publish_record_fields), or a value one of its
+                 * artworks' inputs is bound to (hidden_value), which its artwork reads where it
+                 * stands. */
+                continue;
+            }
+            litryn_publishing_value value = declared.fields[i];
+            value.expression = litryn_authored_handle_null();
+            value.whole = uses[u].whole;
+            value.declaration = uses[u].declaration;
+            TRY(merge_value_inks(c, &declared, &uses[u], &value));
+            TRY(merge_string(c, &declared, &value));
+            TRY(qualified_id(c, uses[u].library, declared.fields[i].id, &value.id));
+            const char *record = "";
+            TRY(qualified_id(c, uses[u].library, declared.values[value.record].id, &record));
+            value.record = find(&c->model->values, record);
+            if (value.record == SIZE_MAX)
+            {
+                return LITRYN_ERROR_INVALID_ARGUMENT; /* Merged with the library's values. */
+            }
+            TRY(litryn_vector_append(&c->model->values, &value, 1));
+            ++c->model->field_count;
+        }
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_publish_use_declaration(collector *c, litryn_authored_handle h)
+{
+    const char *const names[] = {"*library", "file", "sha256"};
+    litryn_authored_handle v[3];
+    TRY(litryn_publish_whole(c, h, &c->report.origin));
+    const litryn_authored_origin located = c->report.origin;
+    TRY(litryn_publish_fields(c, h, names, 3, 2, v));
+    litryn_publishing_use use = {.library = "", .path = "", .artworks = UINT32_MAX};
+    TRY(litryn_publish_symbol(c, v[0], &use.library));
+    {
+        litryn_authored_node_info info;
+        TRY(litryn_publish_kind(c, v[1], LITRYN_AUTHORED_STRING_LITERAL, &info));
+        litryn_vector decoded;
+        TRY(litryn_vector_init(&decoded, c->model->allocator, 1, 1));
+        bool valid = false;
+        size_t copied = 0;
+        litryn_result status =
+            litryn_authored_decode_string(c->model->source, c->model->id, c->authored, v[1],
+                                          &c->budget, &decoded, &copied, &valid);
+        if (status == LITRYN_OK && valid && litryn_library_path_valid(decoded.data, decoded.length))
+        {
+            status = held_name(c->model, decoded.data, decoded.length, &use.path);
+        }
+        else if (status == LITRYN_OK)
+        {
+            c->report.origin = located;
+            status = dependency_refusal(c, LITRYN_PUBLISHING_DEPENDENCY_PATH, "");
+        }
+        litryn_vector_destroy(&decoded);
+        TRY(status);
+    }
+    unsigned char pin[32];
+    if (litryn_authored_handle_is_valid(v[2]))
+    {
+        use.pinned = true;
+        TRY(litryn_publish_resource_identity(c, v[2], pin));
+    }
+    const litryn_publishing_use *uses = c->model->uses.data;
+    for (size_t i = 0; i < c->model->uses.length; ++i)
+    {
+        if (!strcmp(uses[i].library, use.library) && !strcmp(uses[i].path, use.path) &&
+            uses[i].pinned == use.pinned &&
+            (!use.pinned || !memcmp(uses[i].digest, pin, sizeof(pin))))
+        {
+            return LITRYN_OK; /* Identical \use declarations are one (LANGUAGE §12 "Names"). */
+        }
+        if (!strcmp(uses[i].library, use.library) || !strcmp(uses[i].path, use.path))
+        {
+            c->report.origin = located;
+            return refuse(c, LITRYN_PUBLISHING_DUPLICATE, LITRYN_PUBLISHING_HINT_USE_TWICE);
+        }
+    }
+    TRY(litryn_publish_declaration_origins(c, h, &use.whole, &use.declaration));
+    c->report.origin = located;
+    litryn_library_module *module = litryn_library_bank_find(c->model->libraries, use.path);
+    if (!module)
+    {
+        return dependency_refusal(c, LITRYN_PUBLISHING_DEPENDENCY_MISSING, use.path);
+    }
+    const litryn_library_view library = litryn_library_module_view(module);
+    if (use.pinned && memcmp(pin, library.digest, sizeof(pin)))
+    {
+        return dependency_refusal(c, LITRYN_PUBLISHING_DEPENDENCY_PIN, use.path);
+    }
+    if (library.problem.outcome != LITRYN_LIBRARY_VALID)
+    {
+        c->report.dependency.start = library.problem.start;
+        c->report.dependency.length = library.problem.length;
+        c->report.dependency.message = library.problem.message;
+        c->report.dependency.line = library.problem.line;
+        c->report.dependency.column = library.problem.column;
+        return dependency_refusal(c, LITRYN_PUBLISHING_DEPENDENCY_LIBRARY, use.path);
+    }
+    memcpy(use.digest, library.digest, sizeof(use.digest));
+    use.module = module;
+    TRY(litryn_vector_append(&c->model->uses, &use, 1));
+    litryn_library_module_retain(module);
+    return merge_library(c, &use);
+}
+
+/* A group's clip value other than `bounds` (LANGUAGE §5): a geometry call, an outline in the
+ * group's coordinates after fitting, or a declared outline's name, resolved with the other
+ * references. A record is no geometry. */
+litryn_result litryn_publish_clip_value(collector *c, litryn_authored_handle h, size_t *row,
+                                        const char **id)
+{
+    litryn_authored_node_info info;
+    TRY(node(c, h, &info));
+    if (info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        return litryn_publish_outline_row(c, h, SIZE_MAX, NULL, row);
+    }
+    if (info.kind != LITRYN_AUTHORED_SYMBOL)
+    {
+        litryn_authored_origin spelled;
+        TRY(litryn_publish_whole(c, h, &spelled));
+        return hinted(c, spelled, LITRYN_PUBLISHING_HINT_SHAPE_FORM);
+    }
+    return litryn_publish_qualified_symbol(c, h,
+                                           id); /* A library's outline by its qualified name. */
+}
+
+/* An image's `pdf-page:` (a whole number from 1) and `pdf-box:` (LANGUAGE §5), refused at the
+ * option written wrongly; 0 and crop when not written. Whether the file is a PDF is its row's:
+ * *spelled is the first one written, where a file that is none refuses them. */
+static litryn_result pdf_options(collector *c, litryn_authored_handle h,
+                                 litryn_authored_handle page, litryn_authored_handle box,
+                                 unsigned *page_out, unsigned *box_out,
+                                 litryn_authored_origin *spelled)
+{
+    *page_out = 0;
+    *box_out = LITRYN_PDF_CROP;
+    if (litryn_authored_handle_is_valid(page))
+    {
+        litryn_authored_origin binding;
+        litryn_authored_origin written;
+        TRY(litryn_publish_field_binding(c, h, "pdf-page", &written, &binding));
+        *spelled = binding;
+        litryn_quantity q = {0};
+        TRY(litryn_publish_quantity(c, page, &q));
+        if (q.kind != LITRYN_QUANTITY_SCALAR || q.as.scalar.negative ||
+            q.as.scalar.denominator != 1 || !q.as.scalar.numerator ||
+            q.as.scalar.numerator > UINT32_MAX)
+        {
+            return hinted(c, binding, LITRYN_PUBLISHING_HINT_PDF_OPTION);
+        }
+        *page_out = (unsigned)q.as.scalar.numerator;
+    }
+    if (litryn_authored_handle_is_valid(box))
+    {
+        static const char *const boxes[5] = {"crop", "art", "trim", "bleed", "media"};
+        litryn_authored_origin binding;
+        litryn_authored_origin written;
+        TRY(litryn_publish_field_binding(c, h, "pdf-box", &written, &binding));
+        *spelled = litryn_authored_handle_is_valid(page) ? *spelled : binding;
+        litryn_authored_node_info info;
+        TRY(node(c, box, &info));
+        const char *spelling = "";
+        if (info.kind == LITRYN_AUTHORED_SYMBOL)
+        {
+            TRY(litryn_publish_name(c, box, &spelling));
+        }
+        unsigned k = 0;
+        while (k < 5 && strcmp(spelling, boxes[k]))
+        {
+            ++k;
+        }
+        if (k == 5)
+        {
+            return hinted(c, binding, LITRYN_PUBLISHING_HINT_PDF_OPTION);
+        }
+        *box_out = k;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_publish_image(collector *c, litryn_authored_handle h)
+{
+    /* An image's subject is its file; it has no id (LANGUAGE §3): it is node `#N`. */
+    const char *const *names = image_options;
+    litryn_authored_handle v[17];
+    const bool in_picture = c->drawn_picture && c->tree_depth == 0;
+    TRY(litryn_publish_fields(c, h, names, in_picture ? 17 : 13, 0, v));
+    if (in_picture)
+    {
+        v[1] = v[2] = litryn_authored_handle_null();
+    }
+    if (!litryn_authored_handle_is_valid(v[0]))
+    {
+        litryn_authored_origin spelled;
+        TRY(litryn_publish_whole(c, h, &spelled));
+        return hinted(c, spelled, LITRYN_PUBLISHING_HINT_IMAGE_FILE);
+    }
+    /* Its object style gives it its wrap (a leaf takes no effect, LANGUAGE §5). */
+    litryn_u64 styled = 0;
+    size_t objects[13];
+    TRY(litryn_publish_object_style(c, h, "image", names, 13, 12, v, &styled, NULL, objects));
+    TRY(litryn_publish_leaf_effect(c, h));
+    litryn_publishing_image g = {.page_id = "",
+                                 .id = "",
+                                 .page = SIZE_MAX,
+                                 .sequence = SIZE_MAX,
+                                 .node = c->model->nodes.length,
+                                 .occurrence = c->tree_number};
+    g.page_id = c->tree_page;
+    litryn_authored_origin spelled;
+    TRY(litryn_publish_whole(c, h, &spelled));
+    const litryn_authored_origin reported = c->report.origin;
+    unsigned pdf_page;
+    unsigned pdf_box;
+    litryn_authored_origin pdf_spelled = {0};
+    TRY(pdf_options(c, h, v[7], v[8], &pdf_page, &pdf_box, &pdf_spelled));
+    TRY(litryn_publish_image_file(c, v[0], v[6], spelled, pdf_page, pdf_box, g.digest,
+                                  &g.resource));
+    if ((litryn_authored_handle_is_valid(v[7]) || litryn_authored_handle_is_valid(v[8])) &&
+        !((const litryn_publishing_resource *)c->model->resources.data)[g.resource].pdf_page)
+    {
+        /* A page and a box are a PDF's: on a PNG, JPEG or TIFF they are refused where written. */
+        return hinted(c, pdf_spelled, LITRYN_PUBLISHING_HINT_PDF_OPTION);
+    }
+    c->report.origin = reported;
+    TRY(litryn_publish_whole(c, v[0], &g.file));
+    g.pinned = litryn_authored_handle_is_valid(v[6]);
+    TRY(litryn_publish_field_binding(c, h, "sha256", &g.pin, &g.pin_binding));
+    static const char *const placed[] = {"x", "y", "width", "height"};
+    for (size_t i = 0; i < 4; ++i)
+    {
+        if (i < 2)
+        {
+            /* Unstated, x and y are 0 (LANGUAGE §12). */
+            g.lengths[i] = (litryn_quantity_length){.absolute = {0, 1, false}, .em = {0, 1, false}};
+        }
+        if (!litryn_authored_handle_is_valid(v[1 + i]))
+        {
+            continue;
+        }
+        if (i >= 2)
+        {
+            TRY(litryn_publish_length(c, v[1 + i], &g.lengths[i]));
+            if (!g.lengths[i].absolute.numerator)
+            {
+                return inadmissible(c);
+            }
+            g.specified |=
+                i == 2 ? LITRYN_PUBLISHING_IMAGE_WIDTH_SET : LITRYN_PUBLISHING_IMAGE_HEIGHT_SET;
+        }
+        else
+        {
+            TRY(litryn_publish_signed_length(c, v[1 + i], &g.lengths[i]));
+        }
+        TRY(litryn_publish_field_binding(c, h, placed[i], &g.origins[i], &g.bindings[i]));
+    }
+    if (g.specified == (LITRYN_PUBLISHING_IMAGE_WIDTH_SET | LITRYN_PUBLISHING_IMAGE_HEIGHT_SET))
+    {
+        /* One length scales it; a box to fit it to is a group's (LANGUAGE §5). Refused at the
+         * one written second. */
+        const bool height_last = g.bindings[3].start > g.bindings[2].start;
+        return hinted(c, g.bindings[height_last ? 3 : 2], LITRYN_PUBLISHING_HINT_PICTURE_SCALE);
+    }
+    TRY(litryn_publish_styled_wrap_options(c, h, v[9], v[10], v[11], objects + 9,
+                                           litryn_publish_wrap_reaches(c), &g.wrap));
+    c->report.origin = spelled;
+    TRY(litryn_publish_declaration_origins(c, h, &g.whole, &g.declaration));
+    return litryn_vector_append(&c->model->images, &g, 1);
+}
+
+/* The exact bytes of one `name: value` value of a declaration, for rename; "*name" is the
+ * subject, written first without its name. */
+litryn_result litryn_publish_field_origin(collector *c, litryn_authored_handle h, const char *field,
+                                          litryn_authored_origin *out)
+{
+    litryn_authored_node_info n;
+    TRY(node(c, h, &n));
+    for (size_t i = 0; i < n.entry_count; ++i)
+    {
+        litryn_authored_entry e;
+        TRY(litryn_authored_result_entry(c->authored, h, i, &e));
+        if (omitted(c, e.target))
+        {
+            continue; /* Left out: as if not written. */
+        }
+        if (e.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT)
+        {
+            continue;
+        }
+        litryn_authored_node_info binding;
+        TRY(node(c, e.target, &binding));
+        if (field[0] == '*')
+        {
+            if (i == 0 && binding.kind == LITRYN_AUTHORED_POSITIONAL_ARGUMENT &&
+                binding.entry_count == 1)
+            {
+                litryn_authored_entry inner;
+                TRY(litryn_authored_result_entry(c->authored, e.target, 0, &inner));
+                return litryn_publish_whole(c, inner.target, out);
+            }
+            break;
+        }
+        if (binding.kind != LITRYN_AUTHORED_BINDING)
+        {
+            continue; /* A subject is no binding. */
+        }
+        const char *spelling = "";
+        TRY(litryn_publish_name(c, e.target, &spelling));
+        if (!strcmp(spelling, field))
+        {
+            litryn_authored_handle value;
+            TRY(litryn_publish_binding_value(c, e, LITRYN_AUTHORED_ENTRY_ARGUMENT, &value));
+            return litryn_publish_whole(c, value, out);
+        }
+    }
+    *out = (litryn_authored_origin){0};
+    return LITRYN_OK;
+}
+
+/* An option's value by name, or null; the call's other options were read by its reader. */
+litryn_result litryn_publish_field_value(collector *c, litryn_authored_handle h, const char *field,
+                                         litryn_authored_handle *out)
+{
+    *out = litryn_authored_handle_null();
+    litryn_authored_node_info n;
+    TRY(node(c, h, &n));
+    for (size_t i = 0; i < n.entry_count; ++i)
+    {
+        litryn_authored_entry e;
+        TRY(litryn_authored_result_entry(c->authored, h, i, &e));
+        if (omitted(c, e.target))
+        {
+            continue; /* Left out: as if not written. */
+        }
+        if (e.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT)
+        {
+            continue;
+        }
+        litryn_authored_node_info binding;
+        TRY(node(c, e.target, &binding));
+        if (binding.kind != LITRYN_AUTHORED_BINDING)
+        {
+            continue;
+        }
+        const char *spelling = "";
+        TRY(litryn_publish_name(c, e.target, &spelling));
+        if (!strcmp(spelling, field))
+        {
+            return litryn_publish_binding_value(c, e, LITRYN_AUTHORED_ENTRY_ARGUMENT, out);
+        }
+    }
+    return LITRYN_OK;
+}
+
+/* A node's document layer (LANGUAGE §7): its own `layer:`, which only a top-level child of a
+ * page or artwork takes, naming a declared layer; a nested node is in its parent's. */
+litryn_result litryn_publish_node_layer(collector *c, litryn_authored_handle h, unsigned *out)
+{
+    const litryn_publishing *m = c->model;
+    const litryn_publishing_node *nodes = m->nodes.data;
+    *out =
+        c->tree_parent == SIZE_MAX ? LITRYN_PUBLISHING_LAYER_DEFAULT : nodes[c->tree_parent].layer;
+    litryn_authored_node_info n;
+    TRY(node(c, h, &n));
+    if (n.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION || (c->drawn_text && c->tree_depth == 0))
+    {
+        return LITRYN_OK; /* In text, an object's `layer:` is refused where typography reads it. */
+    }
+    litryn_authored_handle value;
+    TRY(litryn_publish_field_value(c, h, "layer", &value));
+    if (!litryn_authored_handle_is_valid(value))
+    {
+        return LITRYN_OK;
+    }
+    litryn_authored_origin spelled;
+    TRY(litryn_publish_whole(c, value, &spelled));
+    const char *named = "";
+    litryn_authored_node_info v;
+    TRY(node(c, value, &v));
+    if (v.kind == LITRYN_AUTHORED_SYMBOL)
+    {
+        TRY(litryn_publish_name(c, value, &named));
+    }
+    const size_t k = litryn_publish_document_layer(m, named);
+    if (k == m->document_layers.length || c->tree_parent != SIZE_MAX)
+    {
+        return hinted(c, spelled, LITRYN_PUBLISHING_HINT_LAYERS);
+    }
+    *out = (unsigned)k;
+    return LITRYN_OK;
+}

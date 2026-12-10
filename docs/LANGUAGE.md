@@ -250,7 +250,8 @@ the frame itself: `\frame(x: …, y: …){…}`.
    references continue across producers in reading order.
 6. **Settings inherit downward:** [`\document`](#document) → `\paginate` / `\page` → inserted
    pages; pages in a spread inherit from the document or the paginate that holds the spread.
-   Nearest wins per option; records such as `margin` and `decorations` merge by key.
+   Nearest wins per option; records such as `margin` and `decorations` merge by key, and a
+   `decorations` list sets every key.
    `binding` and `first-page` are `\document`'s alone.
 7. **Sides and blank pages.** Without a binding pages have no sides (side breaks and side
    decorations need one), and spreads still place pages side by side. A blank page inserted by
@@ -1334,9 +1335,10 @@ the next page is of the other side; a side needs a binding, which gives pages si
 ([\document](#document)). A break the current position already satisfies does nothing. A blank page
 a side break inserts belongs to its paginate and counts in numbering, but carries no decorations,
 holds no column rule and warns of nothing ([PUBLISHING](PUBLISHING.md#spreads-sides-and-numbering)).
-A page that a `page`, `left` or `right` break opens takes its paginate's `first:` decorations. A
-break ends a `keep-with-next` chain: the paragraph before it keeps nothing with it and stays where
-it ends. A break before a list item takes the item's marker with it.
+`first` is where a paginate or a `break-before` starts a page: a page that a
+[`\break`](#space-newline-tab-nobreak-blankline-break) of kind `page`, `left` or `right` opens, as
+Ctrl+Enter writes, takes `left`, `right` or `rest` decorations like any page. A break ends a
+`keep-with-next` chain: the paragraph before it keeps nothing with it and stays where it ends. A break before a list item takes the item's marker with it.
 
 `space-before` is dropped at the top of a column, frame or page, except after an explicit page
 start (`break-before: page`, `left` or `right`, and the top of a paginate's first page), so chapter
@@ -1764,14 +1766,16 @@ The river widens below the weir.
 **Paper.** `size:` names a paper, or `width:` and `height:` give it; `columns` is 1 to 16. `bleed`
 and the document's `slug` are insets beyond the trim, the slug page content area beyond the bleed.
 
-**Decorations** are whole artworks painted on pages, InDesign's parent-page items. `decorations:
-[folio]` paints on every page; by page, `(first: […], left: […], right: […], rest: […])`, the most
-specific key set winning for each page: `first`, then `left` or `right`, then `rest`, then the plain
-list. `first` is the paginate's first page and every page a `break-before` page break opens; `left`
-and `right` need a binding; `rest` is every other page. A designed `\page` takes `left`, `right` and
-`rest`. A nearer record merges with the inherited one by key, and `[]` clears a key. An entry may be
-a use with inputs, `[\header(tone: rust){Results}]`, and varies by page only through a field
-(`\page-number`, `\ref(\heading(level: 1), show: title)`).
+**Decorations** are whole artworks painted on pages, InDesign's parent-page items. A list sets
+every page: `decorations: [folio]` paints on each, and `decorations: []` on none. A record sets the
+pages its keys name, `(first: […], left: […], right: […], rest: […])`, the most specific key set
+winning for each page: `first`, then `left` or `right`, then `rest`. `first` is where a paginate or a
+`break-before` starts a page, never a page a `\break` alone opens; `left` and `right` need a binding;
+`rest` is every other page. A designed `\page` takes `left`, `right` and `rest`. Over the inherited
+value a nearer list replaces every key and a nearer record only the keys it names, so `(rest: [])`
+clears the other pages and keeps the first. An entry may be a use with inputs,
+`[\header(tone: rust){Results}]`, and varies by page only through a field (`\page-number`,
+`\ref(\heading(level: 1), show: title)`).
 
 **Page numbering.** `numbering:` is a counter style, `none`, or a format with text only before the
 number (`"A-{n}"`, `"{n:i}"`, `"{{A}}-{n}"` for `{A}-1`), exactly a PDF page label (§8
@@ -1835,9 +1839,9 @@ in their order (§5).
 
 A page takes its page settings as a paginate does, from the document, or from its paginate when
 written in its text ([§4](#4-the-two-models-and-how-they-meet) rule 3). Its decorations
-take `left`, `right` and `rest`; an inherited `first:` does not apply to it. An empty `\page` is one
-blank page. Inside a `free` spread it takes `x` and `y`. In a story, a frame's text or an artwork,
-`\page` is not a command of the text.
+take `left`, `right` and `rest`; an inherited `first:` does not apply to it, and one written on it
+is problem 3050. An empty `\page` is one blank page. Inside a `free` spread it takes `x` and `y`.
+In a story, a frame's text or an artwork, `\page` is not a command of the text.
 
 ### \spread
 

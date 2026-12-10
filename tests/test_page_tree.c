@@ -537,9 +537,9 @@ static bool object_placement_diagnoses(void)
         outcome_is("\\group{}", LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_OBJECT_ROOT));
     CHECK(outcome_is(PAGE "{prose}", LITRYN_PUBLISHING_UNSUPPORTED,
                      LITRYN_PUBLISHING_HINT_TREE_CHILD));
-    /* `first:` is a paginate's first page; a designed page has only `rest:`. */
+    /* A designed page has no first page: `first:` written on one is its own problem. */
     CHECK(outcome_is("\\artwork(a){" RECT("g") "}\n" PAGE_WITH("decorations:(first:[a])"),
-                     LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_DECORATION_KEY));
+                     LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_DECORATION_FIRST));
     CHECK(outcome_is("\\artwork(a){" RECT("g") "}\n"
                                                "\\paginate(s,decorations:(left:[a])){x}",
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_DECORATION_KEY));
