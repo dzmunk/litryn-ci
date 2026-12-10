@@ -1,8 +1,11 @@
 // Open from the file picker: a source file opens as it is; a project opens with its libraries
 // and assets once its profile is checked against this build, and its exact source stays
 // extractable whatever Open decides (EDITOR_APP "Application and files").
-import { base64Encode as base64 } from '../edits/base64';
-import { loadPart } from '../state/code_parts';
+import {
+    base64Encode as base64,
+    decodeProject,
+    requireProjectProfile,
+} from '../../host/project.mjs';
 import { refusal, say, shown } from '../messages/say';
 import { bytes, download, replaceDocument, type Files } from './files_document';
 
@@ -13,9 +16,6 @@ interface Attempt {
     current(): boolean;
 }
 
-// A project's reader, and the byte coder it brings, load when a project is first opened.
-const projectReader = () => loadPart(() => import('../../host/project.mjs'));
-
 /** Opens a project's source with its files, offering its exact source meanwhile. */
 async function openProject(
     f: Files,
@@ -24,7 +24,6 @@ async function openProject(
     offer: (extraction: { bytes: Uint8Array; name: string } | null) => void,
 ) {
     const { deps } = f;
-    const { decodeProject, requireProjectProfile } = await projectReader();
     const parsed = await decodeProject(raw).catch((error: unknown) => {
         console.warn(error);
         throw refusal('files.not-a-project');
