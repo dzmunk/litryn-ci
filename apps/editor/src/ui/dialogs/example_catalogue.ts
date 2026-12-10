@@ -698,7 +698,7 @@ export const examples: Example[] = [
         filename: 'Master pages.litryn',
         source: masterPages,
         tryThis:
-            'Select page 1, choose Page › Decorations…, furniture and Detach a copy: the rule and the folio become the page’s own. Select the blue picture, choose fade in Mask and press Apply mask: it paints through the ellipse.',
+            'Select page 2, choose Page 1 in Pages’ Master page and press Apply to this page: its picture, caption and column are copied in, and the story runs on into the copy. Select the blue picture, choose fade in Mask and press Apply mask: it paints through the ellipse.',
     },
     {
         name: 'Paragraph keeps (development)',

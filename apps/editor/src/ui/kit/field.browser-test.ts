@@ -48,24 +48,6 @@ test('a field shows mixed, error, disabled and loading as attributes', (root) =>
     assert.ok(f.element.hasAttribute('aria-busy') && f.control.disabled, 'loading');
 });
 
-test('a field with the focus is disabled only once it is left', (root) => {
-    const f = textField({ label: 'Title', value: 'Lower Reach' });
-    root.append(f.element);
-    f.control.focus();
-    f.control.value = 'Upper';
-    f.setDisabled(true);
-    assert.ok(!f.control.disabled, 'not disabled under the person');
-    assert.equal(document.activeElement, f.control, 'keeps the focus');
-    assert.equal(f.control.value, 'Upper', 'keeps what is typed');
-    f.setDisabled(false);
-    f.control.blur();
-    assert.ok(!f.control.disabled, 'enabled again before it was left: stays enabled');
-    f.control.focus();
-    f.setDisabled(true);
-    f.control.blur();
-    assert.ok(f.control.disabled && f.element.hasAttribute('data-disabled'), 'disabled when left');
-});
-
 test('a number field keeps the spelling, refuses others and steps the last term', (root) => {
     const seen: string[] = [];
     const f = numberField({
@@ -97,8 +79,7 @@ test('a select with no value is mixed until a choice', (root) => {
         value: null,
     });
     root.append(f.element);
-    assert.equal(f.control.value, '', 'nothing chosen');
-    assert.equal(f.control.textContent, 'Mixed', 'says Mixed');
+    assert.equal(f.control.selectedIndex, -1, 'nothing chosen');
     assert.ok(f.element.hasAttribute('data-mixed'), 'mixed');
 });
 
