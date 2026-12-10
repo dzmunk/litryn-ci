@@ -405,8 +405,7 @@ Gestures use the current native capability; refusals are explicit, change nothin
 back to source editing. A source barrier orders earlier source input before a visual intention.
 Accepted continuations keep their proven owner and cannot retarget a replacement publication; a
 layout or admission failure never discards committed source. Enter submits a paragraph intention;
-Shift+Enter a line break, `\newline` at the caret or over the selection (`\newline()` where what
-follows would continue its name), an Undo step of its own
+Shift+Enter a line break, `\newline{}` at the caret or over the selection, an Undo step of its own
 whose caret stands at the next line's start, where Backspace takes it whole; in a caption it is
 the way to break a line, though a caption holding one refuses Backspace and Delete for now (Undo
 takes it back) (`tests/editor_line_break_browser.mjs`). Collapsed deletion sends the key with its adjacent native range, widened to
@@ -508,12 +507,32 @@ a click on the next line put the caret at the next line's start, where typing ap
 click at the line's end put it after the line's last character. Typed, the character lands at that
 position and the caret is drawn right after it (`tests/editor_caret_affinity_browser.mjs`).
 
+A document has its caret once its first page is ready (`apps/editor/src/core/load_caret.ts`, at
+the adoption that makes the page editable): typing needs no click. A document this tab had open
+before goes back to where its caret last rested, in view, when its text is still the text that
+place was taken in (the same length and SHA-256, the place kept as UTF-16 source offsets in the
+tab's `sessionStorage`); any other, or a place that no longer resolves, starts at its first text in
+page order, and a place on a page still pending is shown once that page is. The place is mapped by
+the worker (13 `reveal_source`) once typing rests or a caret the person placed stays half a second,
+and kept when the tab is hidden or left and before
+another document replaces it, never while typing. The keyboard comes to the page with that first
+page only: not after a press or Tab elsewhere while the document loaded, not from an open dialog or
+a form field, not while the editor's window is in the background (the page's sandboxed frame takes
+the focus only from the editor's focused window or a press of its own), and not on a touch-only
+device, where the caret shows and the on-screen keyboard stays down. A document with no editable text has no caret and the keyboard stays where it is.
+A reconnection keeps the person's caret. `tests/editor_load_caret_browser.mjs` proves it on both
+routes.
+
 The view follows the caret the person moves, as Word's does: a caret key (arrows, Home and End,
 Ctrl+Home and Ctrl+End, PageUp and PageDown, Shift extending), a carried one once it lands, an edit
 typed on the page (text, Enter, Backspace, Delete), Undo and Redo, Find and Show on Page scroll the
 page's own window the least that shows the caret, or a selection's moving end, with about two lines
 round it, across pages and at any zoom; PageDown and PageUp move it about a view's height by lines,
-the view going with it. Nothing else scrolls: after a wheel or scrollbar scroll the view stays where
+the view going with it. A move that reaches a page still pending (PUBLISHING "Pending pages"):
+Ctrl+Home, Ctrl+End or Ctrl+A whose story's edge may stand on one, or PageUp and PageDown whose
+view's worth of lines goes on to one, is handed to the editor, which completes every page and then
+makes it, so the caret is placed only on an exact page; a move the person makes meanwhile drops it.
+Nothing else scrolls: after a wheel or scrollbar scroll the view stays where
 it was put until the caret next moves, and an edit made in Source leaves the page's view be
 (`tests/editor_caret_view_browser.mjs`). `tests/native_caret.mjs` and
 `tests/editor_selection_delete_browser.mjs` (a selection by click, keys or drag deleted by
@@ -589,7 +608,7 @@ How writing commands ([LANGUAGE §8](LANGUAGE.md#8-writing-details)) behave unde
 - Table cells are their text's: typed into, deleted in and formatted (Strong, Emphasis, Strike,
   Underline, a named format) in place, upright or turned, wherever the table is written, as a list
   item's and a caption's text are. Enter in a cell, at the caret or over a selection, writes a line
-  break, `\newline`, as one typed there: a bare cell holds no blank line, and a cell's paragraphs
+  break, `\newline{}`, as one typed there: a bare cell holds no blank line, and a cell's paragraphs
   are written in Source as `\cell{…}`. The empty line a break at a cell's text end opens takes the
   caret (turned as the line before it), and Backspace there removes that break. Deleting a bare
   cell's last character writes it `\cell{}`, whose empty body keeps the caret, as emptying a written
@@ -711,7 +730,9 @@ insertions of one typing run, each where the last ended, are one step until a wo
 punctuation after a letter join it, the next letter opens one; a batch holding several is that many
 steps in one commit. The first key over a selection opens the run with the replacement, so one Undo
 restores the word typed over. Text typed at once after a deletion took formatting away is written in
-it again (EDITING "Inside fixed formatting"); the run goes on inside it, joining that step.
+it again (EDITING "Inside fixed formatting"); the run goes on inside it, joining that step. Undo and
+Redo are disabled with no step to take, and their keys then do nothing and say nothing, as Word's
+(`tests/editor_load_caret_browser.mjs`).
 
 A step closes at any other change (deletion, Enter, paste, formatting, a panel command), at Undo,
 Redo, save and export, and at a new run: the client names each typed command's run (`typing`, a
@@ -720,7 +741,7 @@ selection move, focus change, paste and composition, whose commit is a step of i
 renders and refusals leave the run. An insertion holding a line break is not typing. Letters are
 Word_Break ALetter, Hebrew_Letter, Katakana, Numeric, ExtendNumLet, joiners and marks, and Other
 scalars past Latin-1 outside the punctuation and symbol blocks (`litryn_unicode_word_typed`). On the
-page a character the source spells otherwise (`\x`, `\space`) cuts the step where its spelling
+page a character the source spells otherwise (`\x`, `\space{}`) cuts the step where its spelling
 stands; an insertion spelled otherwise, or not a single insertion at the run's end, opens one.
 
 Backspace or Delete held is one step: a typed deletion adjoining the newest step of typed deletions
@@ -1079,7 +1100,7 @@ else the exact range the worker maps the page's selection to (generated text has
 on the caret's empty line, else after its paragraph; a list, quote or heading takes the caret's
 paragraph: its own text, inside the bodies around it, so a story's first and last paragraphs
 (`\paginate(text){First.` … `Last.}`) convert as the others do, and an empty paragraph
-(`\blankline`) becomes one with text to type over. Document commands refuse while a composition or the page's input is unfinished.
+(`\blankline{}`) becomes one with text to type over. Document commands refuse while a composition or the page's input is unfinished.
 
 Insert Heading, Insert Contents (and the lists of tables and figures) and Insert Endnotes write
 their command on a line of its own.
@@ -1300,7 +1321,7 @@ configuration. Numbers name operations.
 | Reorder pages | `publishing-page-order`, `publishing-page-earlier`, `publishing-page-later`; `page-menu.earlier`, `page-menu.later` | action | 37. |
 | Object and Page menus | `menu.object` (`object-menu.front`, `.forward`, `.backward`, `.back`, `.group`, `.ungroup`, `.isolate`, then Show in Source), `menu.page` (`page-menu.add`, `.add-paginate`, `.delete`, `.earlier`, `.later`, `.copy-layout`, `.decorations`, `.settings`), `pages.menu` (`pages.menu-add`, `-delete`, `-earlier`, `-later`) | action | Registry commands Layers or Pages act on as their own buttons do. |
 | Fit frame to text, Extend to fit | `publishing-fit`, `publishing-extend` | action | 61. |
-| Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `heading.promote`, `heading.demote`, `outline-promote`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.page-break`, `insert.column-break`, `insert.frame-break`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. A break (Ctrl+Enter page, Ctrl+Shift+Enter column) writes `\break(kind)` between paragraphs: at a paragraph's start before it, at its end after it (with `\blankline` for the caret when nothing follows), inside it splitting it there; it refuses over a selection and inside formatting, a link or a note. |
+| Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `heading.promote`, `heading.demote`, `outline-promote`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.page-break`, `insert.column-break`, `insert.frame-break`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. A break (Ctrl+Enter page, Ctrl+Shift+Enter column) writes `\break(kind)` between paragraphs: at a paragraph's start before it, at its end after it (with `\blankline{}` for the caret when nothing follows), inside it splitting it there; it refuses over a selection and inside formatting, a link or a note. |
 | Outline → List numbering, Marker, Marker gap | `list-numbering-form`, `list-numbering`, `list-numbering-format`, `list-numbering-format-label`, `list-numbering-apply`, `list-numbering-error`, `list-marker`, `list-marker-apply`, `list-marker-gap`, `list-marker-gap-apply` | setting | `numbering:` (a style or a format with `{n}`), `marker:` or `marker-gap:` on the `\list` at the caret. |
 | Source pane, Undo, Redo | `view.show-source`, `selection.show-in-source`, `selection.reveal-document`, `semantic-goto`, `edit.undo`, `edit.redo` | action | The one source and journal. |
 | Dependencies | `file.project-files`, `dependencies-dialog`, `dependencies-close`, `dependency-cancel`, `dependency-file`, `dependency-text` | action | A library in its own scope, never the document's journal. |

@@ -126,8 +126,16 @@ static uint64_t snapshot(const litryn_line_compose_view *c, const litryn_justifi
     SNAP(c, display_utf8, display_length);
     SNAP(c, lines, line_count);
     SNAP(c, runs, run_count);
-    SNAP(c, glyphs, glyph_count);
-    SNAP(c, clusters, cluster_count);
+    for (size_t i = 0; i < c->glyph_count; ++i)
+    {
+        const litryn_typesetting_glyph g = litryn_line_compose_glyph_at(c, i);
+        h = bytes(h, &g, sizeof g);
+    }
+    for (size_t i = 0; i < c->cluster_count; ++i)
+    {
+        const litryn_line_compose_cluster k = litryn_line_compose_cluster_at(c, i);
+        h = bytes(h, &k, sizeof k);
+    }
     SNAP(c, mappings, mapping_count);
     SNAP(c, bidi_runs, bidi_run_count);
     SNAP(c, visual_clusters, visual_cluster_count);
@@ -299,8 +307,8 @@ static bool fragments(void)
                           "א ב ג דדדדדדד",
                           "a אב גד b longlonglong",
                           "ab cd",
-                          "ab\\space()cd",
-                          "a\\newline()b",
+                          "ab\\space{}cd",
+                          "a\\newline{}b",
                           "a\342\200\250b",
                           "",
                           "a"};
@@ -703,7 +711,7 @@ static bool retained_bidi_fragment(void)
 {
     setup s = {0};
     backend b = {.upem = 4};
-    CHECK(prepare(&s, "ab\\space()cd", 0, &b, LITRYN_TYPESETTING_RTL));
+    CHECK(prepare(&s, "ab\\space{}cd", 0, &b, LITRYN_TYPESETTING_RTL));
     litryn_line_compose_report c;
     litryn_line_compose_view cv;
     CHECK(planned(&s, &b, 3, 9, &c, &cv));
@@ -740,7 +748,7 @@ static bool spacing_independence(void)
         setup s = {0};
         backend b = {0};
         CHECK(
-            prepare(&s, explicit_space ? "ab\\space()cd" : "ab cd", 0, &b, LITRYN_TYPESETTING_LTR));
+            prepare(&s, explicit_space ? "ab\\space{}cd" : "ab cd", 0, &b, LITRYN_TYPESETTING_LTR));
         litryn_line_compose_report c;
         litryn_line_compose_view cv;
         CHECK(planned(&s, &b, 3, 35, &c, &cv));

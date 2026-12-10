@@ -274,7 +274,7 @@ static bool execute(setup *s, backend *b, litryn_typesetting_direction direction
 static bool basics(void)
 {
     const char *texts[] = {
-        "abc", "", "\\newline()", "abc\n\né λ 😀", "é 👩‍💻 🇩🇰", "\\strong{ }"};
+        "abc", "", "\\newline{}", "abc\n\né λ 😀", "é 👩‍💻 🇩🇰", "\\strong{ }"};
     const size_t scalars[] = {3, 0, 1, 8, 9, 0};
     for (unsigned mode = 0; mode < 3; ++mode)
         for (size_t i = 0; i < 6; ++i)
@@ -351,9 +351,9 @@ static bool bidi_scripts(void)
                            "العربية abc אב",
                            "123",
                            "a\u202Ab\u202Cc",
-                           "אב\\newline()abc",
-                           "abc\\newline()אב",
-                           "a\\newline()\\newline()b"};
+                           "אב\\newline{}abc",
+                           "abc\\newline{}אב",
+                           "a\\newline{}\\newline{}b"};
     for (size_t i = 0; i < 7; ++i)
         for (unsigned direction = 0; direction < 3; ++direction)
         {
@@ -581,7 +581,7 @@ static bool refusals(void)
 static bool failures_lifetime(void)
 {
     setup s;
-    CHECK(prepare(&s, "fi\\format{é} אב\\newline()👩‍💻\n\nnext", 2));
+    CHECK(prepare(&s, "fi\\format{é} אב\\newline{}👩‍💻\n\nnext", 2));
     CHECK(litryn_source_compact(s.f.source, litryn_source_revision(s.f.source)) == LITRYN_OK);
     litryn_source_destroy(s.f.source);
     s.f.source = NULL;
@@ -643,8 +643,8 @@ static bool locality(void)
             memcpy(text + used, "other\n\n", 7);
             used += 7;
         }
-        memcpy(text + used, "fi\\format{é}\\newline()אב", strlen("fi\\format{é}\\newline()אב"));
-        used += strlen("fi\\format{é}\\newline()אב");
+        memcpy(text + used, "fi\\format{é}\\newline{}אב", strlen("fi\\format{é}\\newline{}אב"));
+        used += strlen("fi\\format{é}\\newline{}אב");
         for (size_t i = 0; i < unrelated[n]; ++i)
         {
             memcpy(text + used, "\n\nother", 7);
@@ -1294,9 +1294,10 @@ static bool retained_patch(void)
     return true;
 }
 
-/* Paragraphs changed one at a time, each shaping retained from the last: the result reads the
- * kept paragraphs' records as pieces of the shapings that made them, copies them into one past 64
- * pieces, and equals cold shaping after every change. */
+/* Paragraphs changed one at a time, each shaping retained from the last: a change shapes only the
+ * changed paragraph, into a chunk of its own, every other paragraph keeps reading the chunk it was
+ * shaped in and nothing is copied, past a few pieces their index finds what a search finds, and
+ * the result equals cold shaping after every change. */
 static bool retained_pieces(void)
 {
     enum
@@ -1307,8 +1308,7 @@ static bool retained_pieces(void)
     char text[PARAGRAPHS * 16];
     backend b = {0};
     litryn_typesetting_result *result = NULL;
-    size_t most = 0;
-    bool joined = false;
+    uintptr_t was[PARAGRAPHS] = {0};
     for (size_t edit = 0; edit <= PARAGRAPHS / 2; ++edit)
     {
         size_t at = 0;
@@ -1326,20 +1326,45 @@ static bool retained_pieces(void)
         result = patched.result;
         litryn_typesetting_view v;
         CHECK(litryn_typesetting_get(result, &v) == LITRYN_OK);
-        CHECK(v.piece_count >= 1 && v.piece_count <= 64);
-        joined |= v.piece_count < most;
-        most = v.piece_count > most ? v.piece_count : most;
+        /* A change splits the piece its paragraph was in: only that paragraph's chunk is new. */
+        CHECK(v.paragraph_count == PARAGRAPHS && v.piece_count <= 2 * edit + 1);
+        size_t piece = 0;
+        for (size_t p = 0; p < PARAGRAPHS; ++p)
+        {
+            while (piece < v.piece_count && v.pieces[piece].paragraph_end <= p)
+            {
+                ++piece;
+            }
+            CHECK(piece < v.piece_count && v.pieces[piece].paragraph <= p);
+            const uintptr_t now = (uintptr_t)v.pieces[piece].chunk;
+            const bool changed = edit && p == 2 * (edit - 1);
+            CHECK(!edit || (changed ? now != was[p] : now == was[p]));
+            was[p] = now;
+        }
+        /* Past a few pieces, the index finds the piece the search finds, for every record of
+         * every kind. */
+        litryn_typesetting_view searched = v;
+        const size_t counts[] = {v.scalar_count, v.grapheme_count, v.glyph_count, v.cluster_count};
+        for (unsigned k = 0; k < LITRYN_TYPESETTING_KINDS; ++k)
+        {
+            CHECK(!v.index[k] == (v.piece_count <= 8));
+            searched.index[k] = NULL;
+            for (size_t i = 0; i < counts[k]; ++i)
+            {
+                CHECK(litryn_typesetting_seek(&v, k, i) ==
+                      litryn_typesetting_seek(&searched, k, i));
+            }
+        }
         litryn_typesetting_report cold;
         CHECK(execute(&s, &b, LITRYN_TYPESETTING_AUTO, &cold, &(litryn_typesetting_view){0}));
         CHECK(litryn_typesetting_equal(result, cold.result));
         litryn_typesetting_destroy(cold.result);
         cleanup(&s);
     }
-    CHECK(most > 32 && joined);
     litryn_typesetting_destroy(result);
-    printf("PASS: %d paragraphs changed one at a time keep their records as at most %zu pieces, "
-           "joined into one past 64, equal to cold shaping\n",
-           PARAGRAPHS, most);
+    printf("PASS: %d paragraphs changed one at a time each shaped into a chunk of its own, the "
+           "others' chunks kept, equal to cold shaping\n",
+           PARAGRAPHS);
     return true;
 }
 

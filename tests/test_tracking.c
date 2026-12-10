@@ -184,7 +184,8 @@ static bool suppressed(const litryn_justification_view *j, size_t ci)
 static bool descriptor(const litryn_line_compose_view *c, const litryn_font_expansion_view *e,
                        size_t ci, const litryn_tracking_cluster *d)
 {
-    const litryn_line_compose_cluster *cl = &c->clusters[ci];
+    const litryn_line_compose_cluster cl_value = litryn_line_compose_cluster_at(c, ci),
+                                      *cl = &cl_value;
     const litryn_line_compose_run *r = &c->runs[cl->run];
     CHECK(d->display_length == cl->display_length &&
           !memcmp(d->display_utf8, c->display_utf8 + cl->display_start, cl->display_length));
@@ -199,7 +200,7 @@ static bool descriptor(const litryn_line_compose_view *c, const litryn_font_expa
           d->key.size.absolute.denominator == r->key.size.absolute.denominator);
     int64_t sum = 0;
     for (size_t i = 0; i < cl->glyph_count; ++i)
-        sum += c->glyphs[cl->first_glyph + i].x_advance;
+        sum += litryn_line_compose_glyph_at(c, cl->first_glyph + i).x_advance;
     CHECK(sum == d->design_advance);
     litryn_fragment_measurement m;
     CHECK(litryn_fragment_measure(c, r, ci, 1, 1, &m) == LITRYN_OK);
@@ -247,7 +248,8 @@ static bool verify(const litryn_line_compose_view *c, const derived *d, bool pol
                 size_t a = c->visual_clusters[l->first_visual_cluster + i - 1].cluster;
                 size_t b = c->visual_clusters[l->first_visual_cluster + i].cluster;
                 if (suppressed(&d->jv, a) || suppressed(&d->jv, b) ||
-                    !c->clusters[a].display_length || !c->clusters[b].display_length)
+                    !litryn_line_compose_cluster_at(c, a).display_length ||
+                    !litryn_line_compose_cluster_at(c, b).display_length)
                     continue;
                 CHECK(oi < v->opportunity_count);
                 const litryn_tracking_opportunity *o = &v->opportunities[oi++];
@@ -429,11 +431,11 @@ static bool matrix(void)
 {
     const char *texts[] = {"a long",
                            "ab long",
-                           "ab\\space()cd long",
+                           "ab\\space{}cd long",
                            "a b c long",
                            "אבג. long",
                            "אבג abc. long",
-                           "ab\\newline()cd",
+                           "ab\\newline{}cd",
                            "ab\u2028cd",
                            "",
                            "ab­",
@@ -790,16 +792,24 @@ static litryn_result join_emit(void *user, const litryn_typesetting_shaper_glyph
                                size_t count, litryn_u32 upem, litryn_u32 capabilities)
 {
     joined_sink *s = user;
-    litryn_typesetting_shaper_glyph copy[8192];
+    litryn_typesetting_shaper_glyph *copy = NULL;
     if (count > 8192)
         return LITRYN_ERROR_LIMIT;
+    if (count &&
+        litryn_allocate(litryn_allocator_system(), count * sizeof(*copy),
+                        _Alignof(litryn_typesetting_shaper_glyph), (void **)&copy) != LITRYN_OK)
+        return LITRYN_ERROR_OUT_OF_MEMORY;
     for (size_t i = 0; i < count; ++i)
     {
         copy[i] = glyphs[i];
         if (i < 2)
             copy[i].cluster_start = 0;
     }
-    return s->emit(s->sink, copy, count, upem, capabilities);
+    const litryn_result r = s->emit(s->sink, copy, count, upem, capabilities);
+    if (copy)
+        litryn_deallocate(litryn_allocator_system(), copy, count * sizeof(*copy),
+                          _Alignof(litryn_typesetting_shaper_glyph));
+    return r;
 }
 
 static litryn_result joined_shape(void *user, const litryn_typesetting_shape_request *q,
@@ -887,7 +897,7 @@ static bool provenance(void)
 
 static bool visual_witnesses(void)
 {
-    const char *text[] = {"ab\\space()cd long", "אבג abc. long"};
+    const char *text[] = {"ab\\space{}cd long", "אבג abc. long"};
     for (unsigned mode = 0; mode < 2; ++mode)
     {
         setup s = {0};
@@ -926,7 +936,7 @@ static bool visual_witnesses(void)
     {
         setup s = {0};
         backend b = {0};
-        CHECK(prepare(&s, "a\\space()b long", 0, &b, LITRYN_TYPESETTING_LTR));
+        CHECK(prepare(&s, "a\\space{}b long", 0, &b, LITRYN_TYPESETTING_LTR));
         litryn_line_compose_report c;
         litryn_line_compose_view cv;
         CHECK(planned(&s, &b, 4, 40, &c, &cv));

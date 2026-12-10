@@ -1,10 +1,10 @@
 // Shift+Enter on the page writes a line break (EDITOR_APP "Typing and Undo"), as Word's does:
-// `\newline` at the caret, with empty options `()` only where what follows would continue or attach
-// to its name (LANGUAGE "Tokens"): before a letter, a digit or a parenthesis, and not before an
-// escaped brace or at a paragraph's end; in a caption it is the way to break a line. The caret
-// stands at the next line's start; a letter typed after a bare `\newline` brings the `()` with it.
-// Backspace there takes the break whole (not yet in a caption, whose planner refuses deletions
-// once it holds one), a selection is replaced, and the break is one Undo step.
+// `\newline{}` at the caret, its empty body ending the name before whatever follows (LANGUAGE
+// "Tokens"): before a letter, a digit, a brace, a parenthesis, at a paragraph's end and in a
+// caption, where it is the way to break a line. The caret stands at the next line's start, typed
+// text follows the command, Backspace there takes the break whole (not yet in a caption, whose
+// planner refuses deletions once it holds one), a selection is replaced, and the break is one
+// Undo step.
 // argv: worker, browser, route (native or wasm).
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -113,19 +113,13 @@ try {
             return caret('shown on the page');
         };
         // `source` with `insert` at `offset`. A space the break follows stays a space: the planner
-        // spells it `\space`, since a space beside `\newline` merges into it (LANGUAGE "Tokens").
+        // spells it `\space{}`, since a space beside `\newline` merges into it (LANGUAGE "Tokens").
         const at = (source, offset, insert) =>
             source[offset - 1] === ' '
-                ? source.slice(0, offset - 1) + '\\space' + insert + source.slice(offset)
+                ? source.slice(0, offset - 1) + '\\space{}' + insert + source.slice(offset)
                 : source.slice(0, offset) + insert + source.slice(offset);
-        // The line break written before `source[offset]`: `()` ends its name only where the
-        // following text would continue it or attach to it.
-        const lineBreak = (source, offset) =>
-            /^([A-Za-z0-9({[-]|\.[A-Za-z])/.test(source.slice(offset, offset + 2))
-                ? '\\newline()'
-                : '\\newline';
-        const BREAK = '\\newline()';
-        const spaced = (source) => source.replace(/\\space(\(\))?/g, ' ');
+        const BREAK = '\\newline{}';
+        const spaced = (source) => source.replaceAll('\\space{}', ' ');
         // Undo until the source is the original again.
         const restore = async () => {
             for (let i = 0; i < 8 && (await bytes()) !== original; ++i) {
@@ -135,13 +129,13 @@ try {
             }
             await until(original);
         };
-        // Shift+Enter at `offset` of the source: the line break is written there, the caret drawn
-        // at the next line's start; typed text follows the command, ending its name with `()`;
-        // Backspace takes the typing, then the line break whole, leaving the text as it was.
+        // Shift+Enter at `offset` of the source: `\newline{}` is written there, the caret drawn
+        // at the next line's start; typed text follows the command; Backspace takes the typing,
+        // then the line break whole, leaving the text as it was.
         const broken = async (what, offset, before, caption = false) => {
             stage = what;
             await b.key('Enter', ['Shift']);
-            const written = at(original, offset, lineBreak(original, offset));
+            const written = at(original, offset, BREAK);
             await until(written);
             const c = await caret('after Shift+Enter');
             assert(
@@ -157,9 +151,8 @@ try {
                 console.log(`PASS ${stage}`);
                 return;
             }
-            // Backspace takes the letter; the `()` it brought stays, ending the name as before.
             await b.key('Backspace');
-            await until(at(original, offset, BREAK));
+            await until(written);
             await b.key('Backspace');
             try {
                 await b.wait(async () => spaced(await bytes()) === original);
@@ -186,6 +179,10 @@ try {
         await b.evaluate('window.confirm=()=>true');
         await b.files(hook('file.open-input'), [file]);
         await until(original);
+        await ready();
+        // The document opens with its caret at its text's start, where the first stage places
+        // it: the caret moves to the line's end first, so that placing it is seen.
+        await key('End');
         await openSourcePane(b);
         await ready();
 
@@ -212,7 +209,7 @@ try {
         await place('Alpha');
         for (let i = 0; i < 6; ++i) await key('ArrowRight');
         const written = at(original, original.indexOf('beta 7'), BREAK);
-        assert.equal(written, original.replace('Alpha beta', `Alpha\\space${BREAK}beta`));
+        assert.equal(written, original.replace('Alpha beta', `Alpha\\space{}${BREAK}beta`));
         await b.key('Enter', ['Shift']);
         await until(written);
         await b.key('z', [ctrl]);
@@ -230,7 +227,7 @@ try {
         await b.key('Enter', ['Shift']);
         try {
             await b.wait(
-                async () => spaced(await bytes()) === original.replace('beta 7', '\\newline 7'),
+                async () => spaced(await bytes()) === original.replace('beta 7', `${BREAK} 7`),
             );
         } catch {
             assert.fail(`${stage}: the selection is replaced: ${await bytes()}`);
@@ -239,7 +236,7 @@ try {
         await restore();
         console.log(`PASS ${stage}`);
         console.log(
-            `PASS Shift+Enter writes a line break, \\newline, its name ended by () only before a letter, a digit or a parenthesis, before an escaped brace, at a paragraph's end and in a caption; typing follows it, Backspace takes it whole, Undo and Redo take and give it (${route}, ${browser})`,
+            `PASS Shift+Enter writes a line break, \\newline{}, before a letter, a digit, a brace, a parenthesis, at a paragraph's end and in a caption; typing follows it, Backspace takes it whole, Undo and Redo take and give it (${route}, ${browser})`,
         );
     });
 } catch (error) {

@@ -3,6 +3,7 @@
 #include "lineflow_internal.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
+#include "shaping_records.h"
 #include "test.h"
 #include "text_itemize.h"
 #include "utf8.h"
@@ -394,10 +395,10 @@ static bool forced(void)
         size_t n, starts[4], lengths[4], consumed[4];
         litryn_lineflow_end reason;
     } cases[] = {
-        {"a\\newline()b", 2, {0, 2}, {1, 1}, {2, 3}, LITRYN_LINEFLOW_HARD_BREAK},
-        {"\\newline()", 2, {0, 1}, {0, 0}, {1, 1}, LITRYN_LINEFLOW_HARD_BREAK},
-        {"a\\newline()", 2, {0, 2}, {1, 0}, {2, 2}, LITRYN_LINEFLOW_HARD_BREAK},
-        {"\\newline()\\newline()", 3, {0, 1, 2}, {0, 0, 0}, {1, 2, 2}, LITRYN_LINEFLOW_HARD_BREAK},
+        {"a\\newline{}b", 2, {0, 2}, {1, 1}, {2, 3}, LITRYN_LINEFLOW_HARD_BREAK},
+        {"\\newline{}", 2, {0, 1}, {0, 0}, {1, 1}, LITRYN_LINEFLOW_HARD_BREAK},
+        {"a\\newline{}", 2, {0, 2}, {1, 0}, {2, 2}, LITRYN_LINEFLOW_HARD_BREAK},
+        {"\\newline{}\\newline{}", 3, {0, 1, 2}, {0, 0, 0}, {1, 2, 2}, LITRYN_LINEFLOW_HARD_BREAK},
         {"a\u2028b", 2, {0, 4}, {1, 1}, {4, 5}, LITRYN_LINEFLOW_UNICODE_FORCED_BREAK},
         {"a\u2028", 2, {0, 4}, {1, 0}, {4, 4}, LITRYN_LINEFLOW_UNICODE_FORCED_BREAK},
         {"a\v", 2, {0, 2}, {1, 0}, {2, 2}, LITRYN_LINEFLOW_UNICODE_FORCED_BREAK},
@@ -560,7 +561,7 @@ static bool visual_oracle(setup *s, const litryn_lineflow_view *v)
 static bool bidi(void)
 {
     const char *texts[] = {"ab אב",           "אב ab",      "a\u202ab\u202cc",
-                           "א\u202bב\u202cג", "אב abc def", "אב\\newline()abc",
+                           "א\u202bב\u202cג", "אב abc def", "אב\\newline{}abc",
                            "a \\strong{b} c", "\\strong{ }"};
     const size_t expected_ltr[] = {0, 1, 2, 4, 3};
     const size_t expected_rtl[] = {3, 4, 2, 1, 0};
@@ -572,20 +573,19 @@ static bool bidi(void)
         litryn_typesetting_glyph glyphs[100];
         litryn_typesetting_cluster clusters[100];
         CHECK(s.tv.glyph_count < 100 && s.tv.cluster_count < 100);
-        if (s.tv.glyph_count)
-            memcpy(glyphs, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof(*glyphs));
-        if (s.tv.cluster_count)
-            memcpy(clusters, s.tv.pieces->clusters, s.tv.cluster_count * sizeof(*clusters));
+        const size_t glyph_bytes =
+            shaping_copy(&s.tv, LITRYN_TYPESETTING_GLYPHS, glyphs, sizeof glyphs);
+        const size_t cluster_bytes =
+            shaping_copy(&s.tv, LITRYN_TYPESETTING_CLUSTERS, clusters, sizeof clusters);
+        CHECK(glyph_bytes != SIZE_MAX && cluster_bytes != SIZE_MAX);
         size_t fonts = b.fonts;
         size_t shapes = b.shapes;
         litryn_lineflow_report r;
         litryn_lineflow_view v;
         CHECK(execute(&s, t == 4 ? 70 : 1000, &r, &v));
         CHECK(fonts == b.fonts && shapes == b.shapes && visual_oracle(&s, &v));
-        CHECK(!s.tv.glyph_count ||
-              memcmp(glyphs, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof(*glyphs)) == 0);
-        CHECK(!s.tv.cluster_count ||
-              memcmp(clusters, s.tv.pieces->clusters, s.tv.cluster_count * sizeof(*clusters)) == 0);
+        CHECK(shaping_same(&s.tv, LITRYN_TYPESETTING_GLYPHS, glyphs, glyph_bytes));
+        CHECK(shaping_same(&s.tv, LITRYN_TYPESETTING_CLUSTERS, clusters, cluster_bytes));
         if (t < 2)
         {
             CHECK(v.line_count == 1 && v.bidi_run_count == 2 && v.visual_cluster_count == 5 &&
@@ -719,7 +719,7 @@ static bool lifetime_failures(void)
 {
     setup s;
     backend b = {0};
-    CHECK(prepare(&s, "a b c d e f g h i j k l m n o p q r s t\n\nאב abc def\\newline()", 2, &b,
+    CHECK(prepare(&s, "a b c d e f g h i j k l m n o p q r s t\n\nאב abc def\\newline{}", 2, &b,
                   LITRYN_TYPESETTING_AUTO));
     CHECK(litryn_source_compact(s.f.source, litryn_source_revision(s.f.source)) == LITRYN_OK);
     litryn_source_destroy(s.f.source);
@@ -773,7 +773,7 @@ static bool locality(void)
             memcpy(text + used, "other\n\n", 7);
             used += 7;
         }
-        const char *target = "ab cd\\newline()אב abc";
+        const char *target = "ab cd\\newline{}אב abc";
         memcpy(text + used, target, strlen(target));
         used += strlen(target);
         for (size_t i = 0; i < unrelated[n]; ++i)
@@ -892,7 +892,7 @@ static bool greedy_oracle(void)
 {
     const char *sources[] = {"aa bb cc dd ee ff gg hh ii jj",
                              "aa \\strong{bb cc} dd \\emph{ee ff} gg hh",
-                             "aa bb\\newline()cc dd ee\\newline()ff gg"};
+                             "aa bb\\newline{}cc dd ee\\newline{}ff gg"};
     size_t checked = 0;
     for (size_t source = 0; source < sizeof sources / sizeof *sources; ++source)
         for (unsigned seed = 1; seed <= 12; ++seed)
@@ -955,7 +955,7 @@ static bool boundary_directory(void)
     char long_text[4097];
     memset(long_text, 'a', sizeof(long_text) - 1);
     long_text[sizeof(long_text) - 1] = 0;
-    const char *texts[] = {"", "a b", "a é אב\\newline()XYZ", long_text};
+    const char *texts[] = {"", "a b", "a é אב\\newline{}XYZ", long_text};
     for (size_t t = 0; t < sizeof(texts) / sizeof(*texts); ++t)
     {
         setup s = {0};

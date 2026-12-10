@@ -962,7 +962,7 @@ Three findings follow. The first is section \ref(sec-reach), with \ref(fig-reach
 
 \equation(mean-depth, numbering: arabic){\bar{d} = \frac{1}{n}\sum_{i=1}^{n} d_i}
 
-\quote{The whole report runs to \page-count pages; this line is on page \page-number.}
+\quote{The whole report runs to \page-count{} pages; this line is on page \page-number{}.}
 
 \figure(overview){\all-bars\caption{All three findings, one bar each}}
 
@@ -1537,16 +1537,15 @@ async function fixedCapacity() {
         assert(session.current.problems.some((p) => p.code === 3047));
         await session.command('undo');
         assert.deepEqual(session.source, source);
-        // Braces hold a body (LANGUAGE §12 "Tokens"): one after a command that takes none is a
-        // located syntax problem, at the braces.
+        // Options are omitted, never written empty (LANGUAGE): a located syntax problem.
         await session.replace(
             'text-style: brief-body){',
-            'text-style: brief-body){\\page-number{}',
+            'text-style: brief-body){\\page-number()',
         );
         await session.render();
-        const empty = session.current.problems.find((p) => p.code === 16);
+        const empty = session.current.problems.find((p) => p.code === 20);
         assert(empty, JSON.stringify(session.current.problems));
-        assert.equal(session.source.slice(empty.from, empty.to).toString(), '{}');
+        assert.equal(session.source.slice(empty.from, empty.to).toString(), '()');
         await session.command('undo');
         assert.deepEqual(session.source, source);
 
@@ -1620,7 +1619,7 @@ async function conciseExamples() {
     const pdf = (bytes) => compiled(bytes, { format: 'pdf' });
     // A space ends a spacing command, with or without its list; the parentheses are prose.
     assert(
-        (await pdf(prose('one\\newline (a)'))).equals(await pdf(prose('one\\newline (a)'))),
+        (await pdf(prose('one\\newline (a)'))).equals(await pdf(prose('one\\newline{} (a)'))),
         'an optional empty list attaches only when adjacent',
     );
     // A group after a command's one body is no second input but a group no command takes: a
@@ -1702,7 +1701,7 @@ async function pageCount() {
     const source = Buffer.from(
         '\\document(decorations:[folio])\n' +
             '\\artwork(folio){\\frame(n,x:1in,y:8.6in,width:4in,height:0.3in){' +
-            'Page \\page-number of \\page-count}}\n' +
+            'Page \\page-number{} of \\page-count{}}}\n' +
             `\\paginate(text,numbering:roman){${text}}\n`,
     );
     const session = await Session.start();
@@ -1743,7 +1742,7 @@ async function runningHeads() {
             '\\ref(\\heading(level: 1), show: title) / ' +
             '\\ref(\\heading(level: 2), which: first)}}\n' +
             '\\artwork(folio){\\frame(n,x:1in,y:10.4in,width:4in,height:0.3in){' +
-            'Page \\page-number of \\page-count}}\n' +
+            'Page \\page-number{} of \\page-count{}}}\n' +
             `\\paginate(text){\\heading(level: 1){The reach}\n\n${section(1, 20)}\n\n` +
             `${section(2, 20)}\n\n${section(3, 20)}}\n`,
     );

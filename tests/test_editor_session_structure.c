@@ -15,12 +15,12 @@ static bool enter_at_paragraph_edge_caret(void)
         const char *source, *at, *expected;
         bool end;
     } rows[] = {
-        {EC_HEAD "Hello}\n", "Hello", EC_HEAD "\\blankline\n\nXHello}\n", false},
-        {EC_HEAD "A\n\nHello}\n", "Hello", EC_HEAD "A\n\n\\blankline\n\nXHello}\n", false},
+        {EC_HEAD "Hello}\n", "Hello", EC_HEAD "\\blankline{}\n\nXHello}\n", false},
+        {EC_HEAD "A\n\nHello}\n", "Hello", EC_HEAD "A\n\n\\blankline{}\n\nXHello}\n", false},
         {EC_HEAD "A\n\n\\block(b){Hello}}\n", "Hello",
-         EC_HEAD "A\n\n\\block(b){\\blankline\n\nXHello}}\n", false},
+         EC_HEAD "A\n\n\\block(b){\\blankline{}\n\nXHello}}\n", false},
         {EC_HEAD "\\page-number lead}\n", "\\page-number",
-         EC_HEAD "\\blankline\n\nX\\page-number lead}\n", false},
+         EC_HEAD "\\blankline{}\n\nX\\page-number lead}\n", false},
         {EC_HEAD "Hello}\n", "}\n", EC_HEAD "Hello\n\nX}\n", true},
     };
 
@@ -107,11 +107,11 @@ static bool object_edge_joins(void)
         {OJ_HEAD "Lead\n\n\\page-number tail}\n", "\\page-number",
          OJ_HEAD "Lead\\page-number tail}\n", false, true},
         {OJ_HEAD "Lead \\page-number\n\nNext}\n", "\\page-number",
-         OJ_HEAD "Lead \\page-number()Next}\n", true, true},
+         OJ_HEAD "Lead \\page-number{}Next}\n", true, true},
         {OJ_HEAD "Lead\n\n\\page-count tail}\n", "\\page-count", OJ_HEAD "Lead\\page-count tail}\n",
          false, true},
         {OJ_HEAD "Lead \\page-count\n\nNext}\n", "\\page-count",
-         OJ_HEAD "Lead \\page-count()Next}\n", true, true},
+         OJ_HEAD "Lead \\page-count{}Next}\n", true, true},
         {OJ_HEAD "\\heading(t){T}\n\nLead\n\n\\ref(t) tail}\n", "\\ref(t)",
          OJ_HEAD "\\heading(t){T}\n\nLead\\ref(t) tail}\n", false, true},
         {OJ_HEAD "\\heading(t){T}\n\nLead \\ref(t)\n\nNext}\n", "\\ref(t)",
@@ -119,11 +119,11 @@ static bool object_edge_joins(void)
         {OJ_HEAD "Lead\\footnote{n}\n\nNext}\n", "\\footnote{n}",
          OJ_HEAD "Lead\\footnote{n}Next}\n", true, true},
         {OJ_HEAD "Lead\n\n\\mark tail}\n", "\\mark", OJ_HEAD "Lead\\mark tail}\n", false, true},
-        {OJ_HEAD "Lead \\mark\n\nNext}\n", "\\mark", OJ_HEAD "Lead \\mark()Next}\n", true, true},
+        {OJ_HEAD "Lead \\mark\n\nNext}\n", "\\mark", OJ_HEAD "Lead \\mark{}Next}\n", true, true},
         /* A paragraph holding only the field. */
         {OJ_HEAD "Lead\n\n\\page-number}\n", "\\page-number", OJ_HEAD "Lead\\page-number}\n", false,
          true},
-        {OJ_HEAD "\\page-number\n\nNext}\n", "\\page-number", OJ_HEAD "\\page-number()Next}\n",
+        {OJ_HEAD "\\page-number\n\nNext}\n", "\\page-number", OJ_HEAD "\\page-number{}Next}\n",
          true, true},
         /* A field on either side. */
         {OJ_HEAD "Lead \\page-number\n\n\\page-count tail}\n", "\\page-count",
@@ -134,7 +134,7 @@ static bool object_edge_joins(void)
         {OJ_HEAD "\\block(b){Lead\n\n\\page-number tail}}\n", "\\page-number",
          OJ_HEAD "\\block(b){Lead\\page-number tail}}\n", false, true},
         {OJ_HEAD "\\block(b){Lead \\page-number\n\nNext}}\n", "\\page-number",
-         OJ_HEAD "\\block(b){Lead \\page-number()Next}}\n", true, true},
+         OJ_HEAD "\\block(b){Lead \\page-number{}Next}}\n", true, true},
         {OJ_HEAD "\\block(b){Lead\n\n\\mark tail}}\n", "\\mark",
          OJ_HEAD "\\block(b){Lead\\mark tail}}\n", false, true},
         {OJ_HEAD "\\block(b){Lead\\footnote{n}\n\nNext}}\n", "\\footnote{n}",
@@ -143,14 +143,14 @@ static bool object_edge_joins(void)
          OJ_HEAD "\\block(b){Lead \\page-number\\page-count tail}}\n", false, false},
         {OJ_HEAD "\\block(b){Lead \\page-number\n\n\\page-count tail}}\n", "\\page-number",
          OJ_HEAD "\\block(b){Lead \\page-number\\page-count tail}}\n", true, false},
-        {OJ_HEAD "\\block(b){Lead\n\n\\blankline()\n\n\\page-number tail}}\n", "\\page-number",
+        {OJ_HEAD "\\block(b){Lead\n\n\\blankline{}\n\n\\page-number tail}}\n", "\\page-number",
          OJ_HEAD "\\block(b){Lead\n\n\\page-number tail}}\n", false, false},
-        {OJ_HEAD "\\block(b){Lead \\page-number\n\n\\blankline()\n\nNext}}\n", "\\page-number",
+        {OJ_HEAD "\\block(b){Lead \\page-number\n\n\\blankline{}\n\nNext}}\n", "\\page-number",
          OJ_HEAD "\\block(b){Lead \\page-number\n\nNext}}\n", true, false},
         /* An empty paragraph beside goes, as from a Text's edge. */
-        {OJ_HEAD "Lead\n\n\\blankline()\n\n\\page-number tail}\n", "\\page-number",
+        {OJ_HEAD "Lead\n\n\\blankline{}\n\n\\page-number tail}\n", "\\page-number",
          OJ_HEAD "Lead\n\n\\page-number tail}\n", false, false},
-        {OJ_HEAD "Lead \\page-number\n\n\\blankline()\n\nNext}\n", "\\page-number",
+        {OJ_HEAD "Lead \\page-number\n\n\\blankline{}\n\nNext}\n", "\\page-number",
          OJ_HEAD "Lead \\page-number\n\nNext}\n", true, false},
     };
 
@@ -223,7 +223,7 @@ static bool object_edge_joins(void)
             CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                   report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
             /* The caret stays at the seam, at the object's edge: typed text goes there (after an
-             * empty options `()` that end a bare name before it). */
+             * empty body `{}` that ends a bare name before it). */
             const char *expected = rows[row].expected;
             const char *field = strstr(strstr(expected, "\\paginate(s){"), rows[row].field);
             CHECK(field);
@@ -231,7 +231,7 @@ static bool object_edge_joins(void)
             if (rows[row].forward)
             {
                 seam += strlen(rows[row].field);
-                seam += strncmp(expected + seam, "()", 2) ? 0 : 2;
+                seam += strncmp(expected + seam, "{}", 2) ? 0 : 2;
             }
             size_t name = seam;
             while (name && ((expected[name - 1] >= 'a' && expected[name - 1] <= 'z') ||
@@ -242,7 +242,7 @@ static bool object_edge_joins(void)
             }
             const bool bare = name < seam && name && expected[name - 1] == '\\';
             char typed[512];
-            CHECK(snprintf(typed, sizeof(typed), "%.*s%sX%s", (int)seam, expected, bare ? "()" : "",
+            CHECK(snprintf(typed, sizeof(typed), "%.*s%sX%s", (int)seam, expected, bare ? "{}" : "",
                            expected + seam) < (int)sizeof(typed));
             litryn_live_edit_target caret;
             CHECK(relocated_caret(session, &caret));
@@ -387,7 +387,7 @@ static bool enter_over_selection_in_block(void)
     static const char *const sources[] = {
         ES_STYLE "\\block(b){ab cd\n\nef \\emph{gh ij}\n\nkl mn}}\n",
         ES_STYLE "\\block(b){\\heading{Head}\n\nab cd\n\n\\list{\\item{one}}\n\nef gh}}\n",
-        ES_STYLE "\\block(b){ab cd\n\n\\blankline()\n\nef gh\n\nij}}\n",
+        ES_STYLE "\\block(b){ab cd\n\n\\blankline{}\n\nef gh\n\nij}}\n",
         ES_STYLE "ab cd\n\nef \\emph{gh ij}\n\nkl}\n",
     };
     for (size_t k = 0; k < sizeof(sources) / sizeof(*sources); ++k)
@@ -443,17 +443,17 @@ static bool paragraph_join_in_block(void)
          PJ "\\block(b){ab cdone\n\nef gh}}\n"},
         /* An empty paragraph between: Backspace from the next one, Delete from the one before,
          * Backspace and Delete on the empty one itself. */
-        {PJ "\\block(b){ab cd\n\n\\blankline()\n\nef gh}}\n", 5, false, 1, false,
+        {PJ "\\block(b){ab cd\n\n\\blankline{}\n\nef gh}}\n", 5, false, 1, false,
          PJ "\\block(b){ab cd\n\nef gh}}\n"},
-        {PJ "\\block(b){ab cd\n\n\\blankline()\n\nef gh}}\n", 5, true, 0, true,
+        {PJ "\\block(b){ab cd\n\n\\blankline{}\n\nef gh}}\n", 5, true, 0, true,
          PJ "\\block(b){ab cd\n\nef gh}}\n"},
-        {PJ "\\block(b){ab cd\n\n\\blankline()\n\nef gh}}\n", 5, false, 0, false,
+        {PJ "\\block(b){ab cd\n\n\\blankline{}\n\nef gh}}\n", 5, false, 0, false,
          PJ "\\block(b){ab cd\n\nef gh}}\n"},
-        {PJ "\\block(b){ab cd\n\n\\blankline()\n\nef gh}}\n", 5, false, 0, true,
+        {PJ "\\block(b){ab cd\n\n\\blankline{}\n\nef gh}}\n", 5, false, 0, true,
          PJ "\\block(b){ab cd\n\nef gh}}\n"},
         /* Explicit spaces each side both stay. */
-        {PJ "\\block(b){ab \\space()\n\n\\space()cd}}\n", 4, false, 0, false,
-         PJ "\\block(b){ab \\space()\\space()cd}}\n"},
+        {PJ "\\block(b){ab \\space{}\n\n\\space{}cd}}\n", 4, false, 0, false,
+         PJ "\\block(b){ab \\space{}\\space{}cd}}\n"},
     };
 
     test_allocator_state memory = {0};
@@ -518,7 +518,7 @@ static bool deletion_in_structure_text(void)
         /* Heading text: "Head" 0-3. */
         {DT "\\heading{Head}\n\nab}\n", 1, 2, DT "\\heading{Had}\n\nab}\n"},
         {DT "\\block(b){\\heading{Head}\n\nab}}\n", 1, 3, DT "\\block(b){\\heading{Hd}\n\nab}}\n"},
-        {DT "\\heading{H}\n\nab}\n", 0, 1, DT "\\blankline\n\nab}\n"},
+        {DT "\\heading{H}\n\nab}\n", 0, 1, DT "\\blankline{}\n\nab}\n"},
         {DT "\\heading{Head}\n\nab}\n", 3, 4, DT "\\heading{Hea}\n\nab}\n"},
         {DT "\\block(b){\\heading{Head}\n\nab}}\n", 0, 1, DT "\\block(b){\\heading{ead}\n\nab}}\n"},
         /* List items: the marker takes three logical bytes, "ab cd" 3-7, "ef" 11-12. */
@@ -642,7 +642,7 @@ static bool deletion_beside_structure(void)
         /* Before the separator; a word after a space at a paragraph's end keeps the space and
          * the blank line. */
         {8, false, 9, true, "", DS_HEAD "ab c\n\nef gh" DS_TAIL},
-        {12, false, 14, true, "", DS_HEAD "ab cd\n\nef\\space" DS_TAIL},
+        {12, false, 14, true, "", DS_HEAD "ab cd\n\nef\\space{}" DS_TAIL},
         /* Between the list and the table; after the table. */
         {20, false, 21, true, "",
          DS_HEAD "ab cd\n\nef gh\n\n\\list{\\item{one}}\n\nj\n\n"
@@ -652,18 +652,18 @@ static bool deletion_beside_structure(void)
                  "\\table{\\row{kl | mn}}\n\no}}\n"},
         /* Typing over a selection; a space typed at a paragraph's end. */
         {5, false, 8, true, "Z", DS_HEAD "aZd\n\nef gh" DS_TAIL},
-        {14, true, 14, true, " ", DS_HEAD "ab cd\n\nef gh\\space" DS_TAIL},
+        {14, true, 14, true, " ", DS_HEAD "ab cd\n\nef gh\\space{}" DS_TAIL},
         /* A range across "ab cd" and "ef gh"'s blank line; a whole
          * paragraph beside the heading, between the list and the table, after it: one persistent
          * blank each. */
         {8, false, 10, true, "", DS_HEAD "ab cf gh" DS_TAIL},
-        {4, false, 9, true, "", DS_HEAD "\\blankline\n\nef gh" DS_TAIL},
+        {4, false, 9, true, "", DS_HEAD "\\blankline{}\n\nef gh" DS_TAIL},
         {20, false, 22, true, "",
-         DS_HEAD "ab cd\n\nef gh\n\n\\list{\\item{one}}\n\n\\blankline\n\n"
+         DS_HEAD "ab cd\n\nef gh\n\n\\list{\\item{one}}\n\n\\blankline{}\n\n"
                  "\\table{\\row{kl | mn}}\n\nop}}\n"},
         {26, false, 28, true, "",
          DS_HEAD "ab cd\n\nef gh\n\n\\list{\\item{one}}\n\nij\n\n"
-                 "\\table{\\row{kl | mn}}\n\n\\blankline}}\n"},
+                 "\\table{\\row{kl | mn}}\n\n\\blankline{}}}\n"},
         /* Enter over a selection beside the heading (enter_beside_structure has the rest). */
         {5, false, 8, true, NULL, DS_HEAD "a\n\nd\n\nef gh" DS_TAIL},
         /* Refused, the bytes kept: Backspace at "ab cd"'s start reaches the heading. The general
@@ -733,15 +733,15 @@ static bool deletion_beside_structure(void)
         const char *expected;
     } others[] = {
         {"\\style(b,leading:15pt)\n\\paginate(s){\\block(b){ab cd\n\nef gh\n\nij}}\n", 5, 10,
-         "\\style(b,leading:15pt)\n\\paginate(s){\\block(b){ab cd\n\n\\blankline\n\nij}}\n"},
+         "\\style(b,leading:15pt)\n\\paginate(s){\\block(b){ab cd\n\n\\blankline{}\n\nij}}\n"},
         {"\\style(b,leading:15pt)\n\\paginate(s){ab cd\n\nef gh\n\nij}\n", 5, 10,
-         "\\style(b,leading:15pt)\n\\paginate(s){ab cd\n\n\\blankline\n\nij}\n"},
+         "\\style(b,leading:15pt)\n\\paginate(s){ab cd\n\n\\blankline{}\n\nij}\n"},
         {"\\style(b,leading:15pt)\n\\paginate(s){\\block(b){\\heading{H}\n\nab}}\n", 1, 3,
-         "\\style(b,leading:15pt)\n\\paginate(s){\\block(b){\\heading{H}\n\n\\blankline}}\n"},
+         "\\style(b,leading:15pt)\n\\paginate(s){\\block(b){\\heading{H}\n\n\\blankline{}}}\n"},
         /* Beside a nested block: before it, after it, a word after a space before it. */
         {DS_NESTED("ab cd", "gh ij"), 1, 2, DS_NESTED("a cd", "gh ij")},
         {DS_NESTED("ab cd", "gh ij"), 8, 9, DS_NESTED("ab cd", "g ij")},
-        {DS_NESTED("ab cd", "gh ij"), 3, 5, DS_NESTED("ab\\space", "gh ij")},
+        {DS_NESTED("ab cd", "gh ij"), 3, 5, DS_NESTED("ab\\space{}", "gh ij")},
         /* Beside a figure, a paragraph holding an endnote and the endnotes: Backspace in "ab". */
         {DS_FIGURE("ab"), 1, 2, DS_FIGURE("a")},
     };
@@ -842,13 +842,13 @@ static bool line_edges_beside_pictures(void)
         {LP_HEAD "Lead tail " LP_PICTURE "}\n", 0, 0, 13, LP_BACKSPACE, LP_HEAD "Lead tail}\n",
          LP_HEAD "}\n"},
         {LP_HEAD "Lead tail" LP_PICTURE "\n\nNext}\n", 0, 0, 12, LP_BACKSPACE,
-         LP_HEAD "Lead tail\n\nNext}\n", LP_HEAD "\\blankline\n\nNext}\n"},
+         LP_HEAD "Lead tail\n\nNext}\n", LP_HEAD "\\blankline{}\n\nNext}\n"},
         /* Last on its line by a written line break. */
-        {LP_HEAD "Lead " LP_PICTURE "\\newline()Next}\n", 0, 0, 8, LP_BACKSPACE,
-         LP_HEAD "Lead \\newline()Next}\n", LP_HEAD "\\newline()Next}\n"},
+        {LP_HEAD "Lead " LP_PICTURE "\\newline{}Next}\n", 0, 0, 8, LP_BACKSPACE,
+         LP_HEAD "Lead \\newline{}Next}\n", LP_HEAD "\\newline{}Next}\n"},
         /* First and last on a line ended by a written line break (the journey's). */
-        {LP_HEAD LP_PICTURE " Lead " LP_PICTURE "\\newline()Next}\n", 0, 0, 12, LP_DELETE,
-         LP_HEAD "Lead " LP_PICTURE "\\newline()Next}\n", LP_HEAD "\\newline()Next}\n"},
+        {LP_HEAD LP_PICTURE " Lead " LP_PICTURE "\\newline{}Next}\n", 0, 0, 12, LP_DELETE,
+         LP_HEAD "Lead " LP_PICTURE "\\newline{}Next}\n", LP_HEAD "\\newline{}Next}\n"},
         /* First in its paragraph. */
         {LP_HEAD LP_PICTURE " Lead}\n", 0, 0, 8, LP_DELETE, LP_HEAD "Lead}\n", LP_HEAD "}\n"},
         /* In the middle of the line: three line records, one line. */
@@ -1097,7 +1097,7 @@ static bool line_end_stop(litryn_editor_session *session, litryn_live_edit_targe
  * in it, or a stop between it and a scope or another object. The typed text is written at that end
  * of the construct, a Text there, the caret after it, and the next key types after that; exact
  * bytes, equal to cold, one Undo step each, Undo and Redo. Edge spaces are explicit; `|` in a row's
- * body is `\\|` and Enter in a cell a typed line break; a pasted line break is `\\newline()`; a
+ * body is `\\|` and Enter in a cell a typed line break; a pasted line break is `\\newline{}`; a
  * literal opener after the construct, a comment opened at a line's start, and Enter outside a
  * cell refuse with the bytes kept. Then a selection from another line to the line's end past a
  * picture (as Shift+End or a drag makes it) is deleted as one. As the session's default and as
@@ -1153,11 +1153,12 @@ static bool typing_beside_edge_objects(void)
         {TO_HEAD "Lead.\n\n" TO_PICTURE " tail}\n", TO_AT, 5, false, false, "Z",
          TO_HEAD "Lead.\n\nZ" TO_PICTURE " tail}\n", NULL},
         /* A space alone at the paragraph's edge is explicit; a word with spaces about it. */
-        {TO_LAST, TO_END, 0, false, false, " ", TO_HEAD "Lead tail " TO_PICTURE "\\space}\n", NULL},
+        {TO_LAST, TO_END, 0, false, false, " ", TO_HEAD "Lead tail " TO_PICTURE "\\space{}}\n",
+         NULL},
         {TO_HEAD TO_PICTURE " Lead}\n", TO_HOME, 0, false, false, " ",
-         TO_HEAD "\\space" TO_PICTURE " Lead}\n", NULL},
+         TO_HEAD "\\space{}" TO_PICTURE " Lead}\n", NULL},
         {TO_LAST, TO_END, 0, false, false, " more ",
-         TO_HEAD "Lead tail " TO_PICTURE " more\\space}\n", NULL},
+         TO_HEAD "Lead tail " TO_PICTURE " more\\space{}}\n", NULL},
         /* Last in a scope's body and in a block's. */
         {TO_HEAD "Lead \\strong{bold " TO_PICTURE "}}\n", TO_END, 0, false, false, "Z",
          TO_HEAD "Lead \\strong{bold " TO_PICTURE "Z}}\n", NULL},
@@ -1171,12 +1172,12 @@ static bool typing_beside_edge_objects(void)
         /* Maths last in a row's cell: `|` typed there is the cell's text; Enter a line break. */
         {TO_CELL, TO_END, 0, false, false, "|", TO_HEAD "\\table{\\row{a \\(x\\)\\| | b}}}\n",
          NULL},
-        {TO_CELL, TO_END, 0, false, true, NULL, TO_HEAD "\\table{\\row{a \\(x\\)\\newline | b}}}\n",
-         NULL},
+        {TO_CELL, TO_END, 0, false, true, NULL,
+         TO_HEAD "\\table{\\row{a \\(x\\)\\newline{} | b}}}\n", NULL},
         /* Pasted: a line break, hyphens mid-line; a literal opener after the construct (it would
          * take it as a body) and a comment opener at a line's start refuse. */
         {TO_LAST, TO_END, 0, false, false, "one\ntwo",
-         TO_HEAD "Lead tail " TO_PICTURE "one\\newline()two}\n", NULL},
+         TO_HEAD "Lead tail " TO_PICTURE "one\\newline{}two}\n", NULL},
         {TO_LAST, TO_END, 0, false, false, "--", TO_HEAD "Lead tail " TO_PICTURE "--}\n", NULL},
         {TO_LAST, TO_END, 0, false, false, "[[x]]", NULL, NULL},
         {TO_HEAD "Lead.\n\n" TO_PICTURE " tail}\n", TO_AT, 5, false, false, "--x", NULL, NULL},
@@ -1193,7 +1194,7 @@ static bool typing_beside_edge_objects(void)
          NULL},
         /* Enter there outside a cell writes a paragraph after the object's. */
         {TO_LAST, TO_END, 0, false, true, NULL,
-         TO_HEAD "Lead tail " TO_PICTURE "\n\n\\blankline}\n", NULL},
+         TO_HEAD "Lead tail " TO_PICTURE "\n\n\\blankline{}}\n", NULL},
     };
 
     litryn_vector stix;
@@ -1429,11 +1430,11 @@ static bool enter_beside_structure(void)
         {EB "\\block{\\heading{Head}\n\nab cd\n\nef}}\n", 5, 8,
          EB "\\block{\\heading{Head}\n\na\n\nd\n\nef}}\n", 5},
         {EB "\\block{\\heading{Head}\n\nab cd\n\nef}}\n", 4, 6,
-         EB "\\block{\\heading{Head}\n\n\\blankline\n\n\\space()cd\n\nef}}\n", 4},
+         EB "\\block{\\heading{Head}\n\n\\blankline{}\n\n\\space{}cd\n\nef}}\n", 4},
         {EB "\\block{\\heading{Head}\n\nab cd\n\nef}}\n", 8, 9,
-         EB "\\block{\\heading{Head}\n\nab c\n\n\\blankline\n\nef}}\n", 8},
+         EB "\\block{\\heading{Head}\n\nab c\n\n\\blankline{}\n\nef}}\n", 8},
         {EB "\\block{\\heading{Head}\n\nab cd\n\nef}}\n", 4, 9,
-         EB "\\block{\\heading{Head}\n\n\\blankline\n\n\\blankline\n\nef}}\n", 4},
+         EB "\\block{\\heading{Head}\n\n\\blankline{}\n\n\\blankline{}\n\nef}}\n", 4},
         {EB "\\heading{Head}\n\nab cd\n\nef}\n", 5, 8, EB "\\heading{Head}\n\na\n\nd\n\nef}\n", 5},
         /* The item's marker and "A" 0-3, "ab cd" 4-8. */
         {EB "\\block{\\list{\\item{A}}\n\nab cd\n\nef}}\n", 5, 8,
@@ -1972,22 +1973,22 @@ static bool join_after_split(void)
          EJ "\\list{\\item{A}}\n\nbcd\n\nef}\n", 4},
         {EJ "\\list{\\item{A}\n\\item{bcd}}\n\nef}\n", 4, true, true,
          EJ "\\list{\\item{Abcd}}\n\nef}\n", 4},
-        {EJ "\\blankline()\n\n\\heading{Hello}\n\nab}\n", 0, false, false,
+        {EJ "\\blankline{}\n\n\\heading{Hello}\n\nab}\n", 0, false, false,
          EJ "\\heading{Hello}\n\nab}\n", 0},
         {EJ "\\list{\\item{Ab}\n\\item{}}\n\nef}\n", 8, false, false,
-         EJ "\\list{\\item{Ab}}\n\n\\blankline\n\nef}\n", 5},
+         EJ "\\list{\\item{Ab}}\n\n\\blankline{}\n\nef}\n", 5},
         {EJ "\\list{\\item{Ab}\n\\item{}\n\\item{Cd}}\n\nef}\n", 8, false, false,
-         EJ "\\list{\\item{Ab}}\n\n\\blankline\n\n\\list{\\item{Cd}}\n\nef}\n", 5},
+         EJ "\\list{\\item{Ab}}\n\n\\blankline{}\n\n\\list{\\item{Cd}}\n\nef}\n", 5},
         {EJ "\\list{\\item{}\n\\item{Ab}}\n\nef}\n", 3, false, false,
-         EJ "\\blankline\n\n\\list{\\item{Ab}}\n\nef}\n", 0},
-        {EJ "\\list{\\item{}}\n\nef}\n", 3, false, false, EJ "\\blankline\n\nef}\n", 0},
+         EJ "\\blankline{}\n\n\\list{\\item{Ab}}\n\nef}\n", 0},
+        {EJ "\\list{\\item{}}\n\nef}\n", 3, false, false, EJ "\\blankline{}\n\nef}\n", 0},
         {EJ "\\list{\\item{}\n\\item{}\n\\item{Cd}}\n\nef}\n", 6, false, false,
-         EJ "\\list{\\item{}}\n\n\\blankline\n\n\\list{\\item{Cd}}\n\nef}\n", 3},
+         EJ "\\list{\\item{}}\n\n\\blankline{}\n\n\\list{\\item{Cd}}\n\nef}\n", 3},
         /* Backspace on that empty paragraph takes it back: the lists become one again, or the list
          * ends where it did, the caret at the end of the earlier list's last item's text. */
-        {EJ "\\list{\\item{Ab}}\n\n\\blankline()\n\n\\list{\\item{Cd}}\n\nef}\n", 5, false, false,
+        {EJ "\\list{\\item{Ab}}\n\n\\blankline{}\n\n\\list{\\item{Cd}}\n\nef}\n", 5, false, false,
          EJ "\\list{\\item{Ab}\n\\item{Cd}}\n\nef}\n", 5},
-        {EJ "\\list{\\item{Ab}}\n\n\\blankline()\n\nef}\n", 5, false, false,
+        {EJ "\\list{\\item{Ab}}\n\n\\blankline{}\n\nef}\n", 5, false, false,
          EJ "\\list{\\item{Ab}}\n\nef}\n", 5},
         {EJ "\\list{\\item{}\n\\item{Cd}}\n\nef}\n", 6, false, false,
          EJ "\\list{\\item{}}\n\nCd\n\nef}\n", 3},
@@ -2303,8 +2304,8 @@ static bool enter_over_note_mark(void)
         {EN, 1, false, 4, true, EO("a\n\ncd"), 1},
         {EN, 1, false, 5, true, EO("a\n\nd"), 1},
         {EN, 2, true, 3, false, EO("ab\n\n cd"), 2},
-        {EN, 0, false, 3, false, EO("\\blankline\n\n cd"), 0},
-        {EN, 2, true, 6, true, EO("ab\n\n\\blankline"), 2},
+        {EN, 0, false, 3, false, EO("\\blankline{}\n\n cd"), 0},
+        {EN, 2, true, 6, true, EO("ab\n\n\\blankline{}"), 2},
         /* An inline picture, one object of its line. */
         {EP EO("ab" EG " cd"), 1, false, 6, true, EP EO("a\n\ncd"), 1}, /* Its stops 2 and 5. */
         /* CRLF, and a block's indented body: its line ending and indent. */
@@ -2324,9 +2325,9 @@ static bool enter_over_note_mark(void)
          * at its end and before it at its start; all of its text, two empty paragraphs. */
         {EH(""), 1, false, 4, true, EO("\\heading{a}\n\n\\heading{cd}"), 1},
         {EH(""), 2, true, 3, false, EO("\\heading{ab}\n\n\\heading{ cd}"), 2},
-        {EH(""), 0, false, 4, true, EO("\\blankline\n\n\\heading{cd}"), 0},
-        {EH(""), 2, true, 6, true, EO("\\heading{ab}\n\n\\blankline"), 2},
-        {EH(""), 0, false, 6, true, EO("\\blankline\n\n\\blankline"), 0},
+        {EH(""), 0, false, 4, true, EO("\\blankline{}\n\n\\heading{cd}"), 0},
+        {EH(""), 2, true, 6, true, EO("\\heading{ab}\n\n\\blankline{}"), 2},
+        {EH(""), 0, false, 6, true, EO("\\blankline{}\n\n\\blankline{}"), 0},
         {"\\paginate(text){\\heading{ab\\footnote{N} cd}\r\n\r\nef}\r\n", 1, false, 4, true,
          "\\paginate(text){\\heading{a}\r\n\r\n\\heading{cd}\r\n\r\nef}\r\n", 1},
         /* Within one span the span closes and reopens; ends in two scopes alike. */
@@ -2431,10 +2432,10 @@ static bool enter_in_container(void)
         /* "Hello" 0-4, "ab" 5-6. */
         {EC "\\heading{Hello}\n\nab}\n", 3, 3, false, EC "\\heading{Hel}\n\n\\heading{lo}\n\nab}\n",
          3},
-        {EC "\\heading{Hello}\n\nab}\n", 5, 5, true, EC "\\heading{Hello}\n\n\\blankline\n\nab}\n",
-         5},
-        {EC "\\heading{Hello}\n\nab}\n", 0, 0, false, EC "\\blankline\n\n\\heading{Hello}\n\nab}\n",
-         0}, /* The heading's start. */
+        {EC "\\heading{Hello}\n\nab}\n", 5, 5, true,
+         EC "\\heading{Hello}\n\n\\blankline{}\n\nab}\n", 5},
+        {EC "\\heading{Hello}\n\nab}\n", 0, 0, false,
+         EC "\\blankline{}\n\n\\heading{Hello}\n\nab}\n", 0}, /* The heading's start. */
         {EC "\\heading{Hello}\n\nab cd\n\nef}\n", 1, 3, false,
          EC "\\heading{H}\n\n\\heading{lo}\n\nab cd\n\nef}\n", 1},
         {EC "\\heading{He\\strong{llo} x}\n\nab}\n", 3, 3, false,
@@ -2449,7 +2450,7 @@ static bool enter_in_container(void)
         {EC "\\figure{\\rectangle(width: 1in, height: 1in)\n\\caption{Cap.}}\n\nab}\n", 14, 14,
          true,
          EC "\\figure{\\rectangle(width: 1in, height: "
-            "1in)\n\\caption{Cap.}}\n\n\\blankline\n\nab}\n",
+            "1in)\n\\caption{Cap.}}\n\n\\blankline{}\n\nab}\n",
          14},
         {EC "\\figure{\\rectangle(width: 1in, height: 1in)\n\\caption{Cap.}}\n\nab}\n", 12, 12,
          false, EC "\\figure{\\rectangle(width: 1in, height: 1in)\n\\caption{Ca}}\n\np.\n\nab}\n",
@@ -2492,12 +2493,12 @@ static bool enter_in_container(void)
          EC "\\list{\\item{One.}\n\\item{Two.}}\n\nef}\n", 10},
         /* An empty item ends its list: the last, the first, the only and a middle one. */
         {EC "\\list{\\item{Ab}\n\\item{}}\n\nef}\n", 8, 8, false,
-         EC "\\list{\\item{Ab}}\n\n\\blankline\n\nef}\n", 5},
+         EC "\\list{\\item{Ab}}\n\n\\blankline{}\n\nef}\n", 5},
         {EC "\\list{\\item{}\n\\item{Ab}}\n\nef}\n", 3, 3, false,
-         EC "\\blankline\n\n\\list{\\item{Ab}}\n\nef}\n", 0},
-        {EC "\\list{\\item{}}\n\nef}\n", 3, 3, false, EC "\\blankline\n\nef}\n", 0},
+         EC "\\blankline{}\n\n\\list{\\item{Ab}}\n\nef}\n", 0},
+        {EC "\\list{\\item{}}\n\nef}\n", 3, 3, false, EC "\\blankline{}\n\nef}\n", 0},
         {EC "\\list{\\item{Ab}\n\\item{}\n\\item{Cd}}\n\nef}\n", 8, 8, false,
-         EC "\\list{\\item{Ab}}\n\n\\blankline\n\n\\list{\\item{Cd}}\n\nef}\n", 5},
+         EC "\\list{\\item{Ab}}\n\n\\blankline{}\n\n\\list{\\item{Cd}}\n\nef}\n", 5},
     };
 
     for (int mode = 0; mode < 2; ++mode)
@@ -2639,14 +2640,14 @@ static bool enter_beside_heading_lines(void)
         {EH "\\heading{Title}\nOne two.\n}\n", 2,
          EH "\\heading{Ti}\n\n\\heading{tle}\nOne two.\n}\n"},
         {EH "\\heading{Title}\nOne two.\n}\n", 5,
-         EH "\\heading{Title}\n\\blankline\n\nOne two.\n}\n"},
+         EH "\\heading{Title}\n\\blankline{}\n\nOne two.\n}\n"},
         {EH "\\heading{Title}\nOne two.\n}\n", 0,
-         EH "\\blankline\n\n\\heading{Title}\nOne two.\n}\n"},
+         EH "\\blankline{}\n\n\\heading{Title}\nOne two.\n}\n"},
         /* "One two." 0-7, "Title" 8-12. */
         {EH "One two.\n\\heading{Title}\n}\n", 10,
          EH "One two.\n\\heading{Ti}\n\n\\heading{tle}\n}\n"},
         {EH "One two.\n\\heading{Title}\n}\n", 8,
-         EH "One two.\n\n\\blankline\n\n\\heading{Title}\n}\n"},
+         EH "One two.\n\n\\blankline{}\n\n\\heading{Title}\n}\n"},
         /* The heading on the same line as the text after it. */
         {EH "\\heading{Title} One two.\n}\n", 2,
          EH "\\heading{Ti}\n\n\\heading{tle} One two.\n}\n"},
@@ -2654,9 +2655,9 @@ static bool enter_beside_heading_lines(void)
         {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 7,
          EH "Zero.\n\\heading{Ti}\n\n\\heading{tle}\nOne.\n}\n"},
         {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 5,
-         EH "Zero.\n\n\\blankline\n\n\\heading{Title}\nOne.\n}\n"},
+         EH "Zero.\n\n\\blankline{}\n\n\\heading{Title}\nOne.\n}\n"},
         {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 10,
-         EH "Zero.\n\\heading{Title}\n\\blankline\n\nOne.\n}\n"},
+         EH "Zero.\n\\heading{Title}\n\\blankline{}\n\nOne.\n}\n"},
         {EH "\\heading(level: 2){Head}\nText here.\n\n\\heading(level: 3){Next}\nMore.\n}\n",
          SIZE_MAX, NULL},
         {EH "\\heading(level: 4){Head}\nText.\n\\heading(level: 5){Next}\nMore.\n"

@@ -177,7 +177,7 @@ try {
             await b.click(end.x, end.y);
             const plain = await state();
             await b.key('v', ['Control']);
-            const pastedBody = String.raw`Caféé\newline\\strong\{x\}\newline\newline`,
+            const pastedBody = String.raw`Caféé\newline{}\\strong\{x\}\newline{}\newline{}`,
                 expected = blankSource.replace(String.raw`\blankline`, pastedBody);
             await b.wait(async () => (await state()).projection === expected);
             await ready();
@@ -193,12 +193,11 @@ try {
                 ),
             );
             stage = 'terminal-native-caret';
-            // A letter after the bare line break brings the `()` that ends its name.
             await b.type('Z');
             await b.wait(
                 async () =>
                     (await state()).projection ===
-                    blankSource.replace(String.raw`\blankline`, pastedBody + '()Z'),
+                    blankSource.replace(String.raw`\blankline`, pastedBody + 'Z'),
             );
             await ready();
             check(
@@ -237,7 +236,7 @@ try {
             await b.click(hello.x, hello.y);
             await b.key('v', ['Control']);
             const broken = inStory(
-                String.raw`Hello` + '\n-- c\n' + String.raw`\newline\space()world.`,
+                String.raw`Hello` + '\n-- c\n' + String.raw`\newline{}\space{}world.`,
             );
             await b.wait(async () => (await state()).projection === broken);
             await ready();

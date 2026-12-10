@@ -150,14 +150,14 @@ try {
                 `!!document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.observe().paragraphs?.some((p)=>p.includes(${JSON.stringify(text)}))`,
             );
         const lua = (word) =>
-            `\\command(stamp){ return doc.text('${word}') }\n` + inStory('Before \\stamp after.');
+            `\\command(stamp){ return doc.text('${word}') }\n` + inStory('Before \\stamp{} after.');
         await click('.cm-content');
         await b.key('a', ['Control']);
         await b.type(lua('Stamped'));
         await until(lua('Stamped'));
         check(!app.snapshot().authorized, 'untrusted');
         await b.wait(() => painted('Needs trust'));
-        check(await painted('\\stamp'), "the call's source is shown");
+        check(await painted('\\stamp{}'), "the call's source is shown");
         check(!(await painted('Stamped')), 'nothing ran');
         check(
             await b.evaluate(

@@ -3,6 +3,7 @@
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "realization_checks.h"
+#include "shaping_records.h"
 #include "test.h"
 #include "text_itemize.h"
 
@@ -371,7 +372,7 @@ static bool spans(void)
         }
     setup s = {0};
     backend b = {0};
-    CHECK(prepare(&s, "ab\\format(language: \"DE\"){cd}ef\\newline()gh\n\nij", 0, &b,
+    CHECK(prepare(&s, "ab\\format(language: \"DE\"){cd}ef\\newline{}gh\n\nij", 0, &b,
                   LITRYN_TYPESETTING_AUTO));
     provider p = {.mode = 1};
     litryn_hyphenation_report r;
@@ -384,7 +385,7 @@ static bool spans(void)
     CHECK(v.spans[3].logical_start == 7 && v.spans[4].paragraph == 1);
     finish_case(&r, &v);
     cleanup(&s);
-    const char *empty[] = {"", "\\strong{ }", "\\newline()\\newline()"};
+    const char *empty[] = {"", "\\strong{ }", "\\newline{}\\newline{}"};
     for (size_t i = 0; i < 3; ++i)
     {
         CHECK(prepare(&s, empty[i], 0, &b, LITRYN_TYPESETTING_AUTO));
@@ -516,7 +517,7 @@ static bool invalid_output(void)
                  {"abécd", {0, 0, 3, 1}, {0}, 1, false}, /* word end inside EGC */
                  {"abécd", {0, 0, 4, 1}, {0}, 1, false}, /* word end mid scalar */
                  {"a👩‍👩‍👧‍👦bc", {0, 0, 28, 5}, {0}, 1, false},
-                 {"ab\\newline()cd", {0, 0, 5, 1}, {0}, 1, false},
+                 {"ab\\newline{}cd", {0, 0, 5, 1}, {0}, 1, false},
                  {"ab\\format(language: \"de\"){cd}", {0, 0, 4, 1}, {0}, 1, false},
                  {"ab\\format(language: \"de\"){cd}", {1, 1, 3, 3}, {0}, 1, false},
                  {"ab\n\ncd", {0, 0, 4, 1}, {0}, 1, false}};
@@ -556,8 +557,15 @@ static uint64_t bytes(uint64_t h, const void *data, size_t length)
 static uint64_t snapshot(const setup *s)
 {
     uint64_t h = bytes(0, s->text.utf8, s->text.utf8_length);
-    h = bytes(h, s->tv.pieces->scalars, s->tv.scalar_count * sizeof(*s->tv.pieces->scalars));
-    h = bytes(h, s->tv.pieces->graphemes, s->tv.grapheme_count * sizeof(*s->tv.pieces->graphemes));
+    /* Each paragraph's scalars and graphemes, in its piece. */
+    for (size_t i = 0; i < s->tv.piece_count; ++i)
+    {
+        size_t length;
+        const void *records = shaping_piece_records(&s->tv, i, LITRYN_TYPESETTING_SCALARS, &length);
+        h = bytes(h, records, length);
+        records = shaping_piece_records(&s->tv, i, LITRYN_TYPESETTING_GRAPHEMES, &length);
+        h = bytes(h, records, length);
+    }
     h = bytes(h, s->tv.runs, s->tv.run_count * sizeof(*s->tv.runs));
     return bytes(h, s->bv.opportunities, s->bv.opportunity_count * sizeof(*s->bv.opportunities));
 }
@@ -566,7 +574,7 @@ static bool failures(void)
 {
     setup s = {0};
     backend b = {0};
-    CHECK(prepare(&s, "inter\\strong{nation}al\\newline()abcdefghijk", 2, &b,
+    CHECK(prepare(&s, "inter\\strong{nation}al\\newline{}abcdefghijk", 2, &b,
                   LITRYN_TYPESETTING_AUTO));
     uint64_t before = snapshot(&s);
     size_t fonts = b.fonts;
@@ -647,7 +655,7 @@ static bool locality(void)
             memcpy(text + used, "other\n\n", 7);
             used += 7;
         }
-        const char *target = "inter\\strong{nation}al\\newline()אבגדה";
+        const char *target = "inter\\strong{nation}al\\newline{}אבגדה";
         memcpy(text + used, target, strlen(target));
         used += strlen(target);
         for (size_t i = 0; i < unrelated[n]; ++i)
@@ -736,7 +744,7 @@ static bool document_defaults(void)
         setup s = {0};
         backend b = {0};
         CHECK(prepare(&s,
-                      "ab\\format(language: DE){cd}ef\\newline()gh\n\nij\n\n"
+                      "ab\\format(language: DE){cd}ef\\newline{}gh\n\nij\n\n"
                       "\\style(basic, language: \"EN-GB\")\n\\document(style: basic)",
                       mode, &b, LITRYN_TYPESETTING_AUTO));
         provider p = {.mode = 1};

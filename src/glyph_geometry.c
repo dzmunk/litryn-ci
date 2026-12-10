@@ -260,8 +260,8 @@ static litryn_result retrieve(builder *b, const litryn_glyph_geometry_request *q
     /* A composition's records are its arrays or its pieces. */
 #define STORAGE(view, field, count) REQUIRE(!(view).count || (view).field || (view).piece_count)
     STORAGE(b->composed, runs, run_count);
-    STORAGE(b->composed, clusters, cluster_count);
-    STORAGE(b->composed, glyphs, glyph_count);
+    STORAGE(b->composed, cluster_array, cluster_count);
+    STORAGE(b->composed, glyph_array, glyph_count);
     STORAGE(b->composed, visual_clusters, visual_cluster_count);
 #undef STORAGE
     REQUIRE(b->composed.visual_cluster_count == b->composed.cluster_count);
@@ -417,9 +417,12 @@ static litryn_result line_facts(builder *b, size_t li)
         const litryn_line_compose_run_ref r_ref = litryn_line_compose_run_at(c, ri);
         const litryn_line_compose_run *r = r_ref.record;
         size_t run_glyphs = 0;
+        litryn_line_compose_reader read = litryn_line_compose_read(c);
+        litryn_line_compose_glyph_reader glyph_reader = litryn_line_compose_read_glyphs(c);
         for (size_t ci = r_ref.first_cluster; ci < r_ref.first_cluster + r->cluster_count; ++ci)
         {
-            const litryn_line_compose_cluster cl_value = litryn_line_compose_cluster_at(c, ci);
+            const litryn_line_compose_cluster cl_value =
+                litryn_line_compose_read_cluster(&read, ci);
             const litryn_line_compose_cluster *cl = &cl_value;
             REQUIRE(cl->run == ri && range(cl->first_glyph, cl->glyph_count, c->glyph_count));
             REQUIRE(cl->first_glyph >= r_ref.first_glyph &&
@@ -427,7 +430,9 @@ static litryn_result line_facts(builder *b, size_t li)
             REQUIRE(range(cl->display_start, cl->display_length, c->display_length));
             for (size_t gi = 0; gi < cl->glyph_count; ++gi)
             {
-                REQUIRE(litryn_line_compose_glyph_at(c, cl->first_glyph + gi).cluster == ci);
+                REQUIRE(
+                    litryn_line_compose_read_glyph(&glyph_reader, cl->first_glyph + gi).cluster ==
+                    ci);
             }
             REQUIRE(run_glyphs <= r->glyph_count - cl->glyph_count);
             run_glyphs += cl->glyph_count;
@@ -457,12 +462,14 @@ static litryn_result line_facts(builder *b, size_t li)
         if (a->kind == LITRYN_SPACING_LINE_END_SUPPRESSION)
         {
             REQUIRE(a->opportunity == SIZE_MAX);
+            litryn_line_compose_reader read = litryn_line_compose_read(c);
             for (size_t ci = a->cluster; ci < a->cluster + a->cluster_count; ++ci)
             {
                 cluster_fact *f = fact(b, ci);
                 REQUIRE(f && !f->suppressed && !f->word);
-                REQUIRE(litryn_line_compose_run_at(c, litryn_line_compose_cluster_at(c, ci).run)
-                            .measurement_fragment == a->measurement_fragment);
+                REQUIRE(
+                    litryn_line_compose_run_at(c, litryn_line_compose_read_cluster(&read, ci).run)
+                        .measurement_fragment == a->measurement_fragment);
                 f->suppressed = true;
                 f->suppression = i;
             }
@@ -510,11 +517,12 @@ static litryn_result line_facts(builder *b, size_t li)
         REQUIRE(o->line == a->line && o->measurement_fragment == a->measurement_fragment &&
                 o->first_cluster == a->first_cluster && o->cluster_count == a->cluster_count &&
                 o->base_advance == a->base_advance);
+        litryn_line_compose_reader read = litryn_line_compose_read(c);
         for (size_t ci = a->first_cluster; ci < a->first_cluster + a->cluster_count; ++ci)
         {
             cluster_fact *f = fact(b, ci);
             REQUIRE(f && !f->suppressed && f->expansion == SIZE_MAX);
-            REQUIRE(litryn_line_compose_run_at(c, litryn_line_compose_cluster_at(c, ci).run)
+            REQUIRE(litryn_line_compose_run_at(c, litryn_line_compose_read_cluster(&read, ci).run)
                         .measurement_fragment == a->measurement_fragment);
             f->expansion = i;
         }
@@ -644,10 +652,13 @@ static litryn_result fragments(builder *b, size_t li, int64_t *natural, int64_t 
         }
         REQUIRE(range(first_glyph, glyph_count, c->glyph_count));
         int64_t y = 0;
+        litryn_line_compose_glyph_reader glyph_reader = litryn_line_compose_read_glyphs(c);
+        litryn_line_compose_reader cluster_reader = litryn_line_compose_read(c);
         for (size_t g = 0; g < glyph_count; ++g)
         {
             size_t gi = first_glyph + g;
-            const litryn_typesetting_glyph glyph = litryn_line_compose_glyph_at(c, gi);
+            const litryn_typesetting_glyph glyph =
+                litryn_line_compose_read_glyph(&glyph_reader, gi);
             size_t ci = glyph.cluster;
             REQUIRE(ci >= first && ci < first + count);
             cluster_fact *f = fact(b, ci);
@@ -655,7 +666,7 @@ static litryn_result fragments(builder *b, size_t li, int64_t *natural, int64_t 
             {
                 continue;
             }
-            if (gi == litryn_line_compose_cluster_at(c, ci).first_glyph)
+            if (gi == litryn_line_compose_read_cluster(&cluster_reader, ci).first_glyph)
             {
                 f->y_before = y;
             }
@@ -663,6 +674,7 @@ static litryn_result fragments(builder *b, size_t li, int64_t *natural, int64_t 
         }
         int64_t design = 0;
         int64_t boundary = 0;
+        litryn_line_compose_reader read = litryn_line_compose_read(c);
         for (size_t i = 0; i < retained; ++i)
         {
             size_t ci = first + i;
@@ -674,7 +686,7 @@ static litryn_result fragments(builder *b, size_t li, int64_t *natural, int64_t 
             f->denominator = common.denominator;
             f->design_before = design;
             f->boundary = boundary;
-            const litryn_line_compose_cluster cl = litryn_line_compose_cluster_at(c, ci);
+            const litryn_line_compose_cluster cl = litryn_line_compose_read_cluster(&read, ci);
             const litryn_typesetting_glyph *glyphs = litryn_line_compose_glyphs(c, cl.first_glyph);
             for (size_t g = 0; g < cl.glyph_count; ++g)
             {
@@ -1319,11 +1331,11 @@ static litryn_result emit_line(builder *b, size_t li, litryn_glyph_geometry_line
         REQUIRE(pitch > 0 && pitch <= (INT64_MAX - cap_baseline) / (int64_t)cap);
         cap_baseline += (int64_t)(cap - 1) * pitch;
     }
+    litryn_line_compose_reader read = litryn_line_compose_read(&b->composed);
     for (size_t vi = 0; vi < l->visual_cluster_count; ++vi)
     {
         size_t ci = litryn_line_compose_visual_at(&b->composed, l->first_visual_cluster + vi);
-        const litryn_line_compose_cluster cl_value =
-            litryn_line_compose_cluster_at(&b->composed, ci);
+        const litryn_line_compose_cluster cl_value = litryn_line_compose_read_cluster(&read, ci);
         const litryn_line_compose_cluster *cl = &cl_value;
         const cluster_fact *f = fact(b, ci);
         REQUIRE(f);

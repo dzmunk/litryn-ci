@@ -255,31 +255,7 @@ try {
             );
             const before = app.snapshot();
             await b.type('Q');
-            try {
-                await b.wait(() => app.snapshot().revision !== before.revision);
-            } catch (error) {
-                const now = app.snapshot();
-                console.error(
-                    'DEBUG-TYPING',
-                    JSON.stringify({
-                        stage,
-                        keys: Object.keys(now),
-                        editRefusal: now.editRefusal,
-                        refusalProblem: now.refusalProblem,
-                        notice: await b.evaluate(
-                            `document.querySelector(${jsHook('status.notice')})?.textContent`,
-                        ),
-                        active: await b.evaluate(
-                            `document.activeElement?.tagName+'#'+document.activeElement?.id`,
-                        ),
-                        selection: await b.evaluate(
-                            `JSON.stringify(document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe())`,
-                        ),
-                        projection: now.projection,
-                    }),
-                );
-                throw error;
-            }
+            await b.wait(() => app.snapshot().revision !== before.revision);
             await ready();
             const typed = app.snapshot();
             check(

@@ -35,6 +35,6 @@ moves both frames and recomposes both stories. Nothing measures the text to deci
 
 Its frame's position is arithmetic over the same values: the margin, the column and the gutter.
 
-This is the \edition of \printed.
+This is the \edition{} of \printed{}.
 }
 }

@@ -43,7 +43,7 @@ try {
     const folios = path.join(directory, 'folios.litryn');
     await fs.writeFile(
         folios,
-        `\\artwork(p){\\frame(folio,x:0.75in,y:8.4in,width:4.5in,height:0.3in){\\page-number}}\n` +
+        `\\artwork(p){\\frame(folio,x:0.75in,y:8.4in,width:4.5in,height:0.3in){\\page-number{}}}\n` +
             `\\paginate(r, width: 6in, height: 9in, decorations:[p]){\n${paragraphs.slice(0, 660).join('\n\n')}\n}\n`,
     );
     const folioResult = compile(folios, path.join(directory, 'folios.pdf'));

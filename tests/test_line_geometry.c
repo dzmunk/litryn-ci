@@ -337,9 +337,9 @@ static bool inspect(const litryn_line_compose_result *c, const litryn_line_compo
 static bool cases(void)
 {
     const char *texts[] = {"a b c longlonglong",
-                           "\\newline()",
-                           "\\newline()\\newline()",
-                           "ab\\newline()\\newline()cd\\newline()",
+                           "\\newline{}",
+                           "\\newline{}\\newline{}",
+                           "ab\\newline{}\\newline{}cd\\newline{}",
                            "a\u2028b",
                            "אבג abc def",
                            "אבג דהו",
@@ -348,7 +348,7 @@ static bool cases(void)
                            "a­b c d eeeeeeee",
                            "a­b c d eeeeeeee",
                            "ab cd",
-                           "a\n\nb\n\n\\newline()"};
+                           "a\n\nb\n\n\\newline{}"};
     for (size_t i = 0; i < sizeof(texts) / sizeof(*texts); ++i)
     {
         setup s = {0};
@@ -410,7 +410,7 @@ static bool failures(void)
     setup s = {0};
     backend b = {.alternate_faces = true};
     CHECK(
-        prepare(&s, "a \\format(font-size: 2em){b} c\\newline()d", 0, &b, LITRYN_TYPESETTING_LTR));
+        prepare(&s, "a \\format(font-size: 2em){b} c\\newline{}d", 0, &b, LITRYN_TYPESETTING_LTR));
     litryn_line_compose_report c;
     litryn_line_compose_view cv;
     CHECK(compose(&s, &b, 100, &c, &cv));
@@ -483,7 +483,12 @@ static bool failures(void)
         if (bad == 6)
             mq.font_metrics = NULL;
         if (bad == 7)
+        {
+            /* Neither its runs as one array nor pieces to read them through. */
             local.runs = NULL;
+            local.pieces = NULL;
+            local.piece_count = 0;
+        }
         if (bad == 8)
             local.run_count = 0;
         if (bad == 9)
@@ -532,7 +537,7 @@ static bool locality_long(void)
             memcpy(text + used, "other\n\n", 7);
             used += 7;
         }
-        const char *target = "a b c\\newline()d e";
+        const char *target = "a b c\\newline{}d e";
         memcpy(text + used, target, strlen(target));
         used += strlen(target);
         for (size_t i = 0; i < counts[n]; ++i)
@@ -575,7 +580,7 @@ static bool locality_long(void)
     size_t used = 0;
     for (size_t i = 0; i < 512; ++i)
     {
-        const char *part = "a \\format(font-size: 2em){b} c\\newline()";
+        const char *part = "a \\format(font-size: 2em){b} c\\newline{}";
         memcpy(text + used, part, strlen(part));
         used += strlen(part);
     }
@@ -602,7 +607,7 @@ static bool identities_and_rounding(void)
 {
     setup s = {0};
     backend b = {.upem = 4};
-    CHECK(prepare(&s, "ab\\space()cd", 0, &b, LITRYN_TYPESETTING_RTL));
+    CHECK(prepare(&s, "ab\\space{}cd", 0, &b, LITRYN_TYPESETTING_RTL));
     litryn_line_compose_report c;
     litryn_line_compose_view cv;
     CHECK(planned(&s, &b, 3, 9, &c, &cv));
@@ -754,11 +759,12 @@ static bool generated_and_dominance(void)
     suite = hash(suite, fingerprint(&v, &r.work));
     litryn_line_geometry_destroy(r.result);
     /* y metrics are deliberately unrelated to the typographic box. */
-    litryn_typesetting_glyph *glyphs = (litryn_typesetting_glyph *)cv.glyphs;
     for (size_t i = 0; i < cv.glyph_count; ++i)
     {
-        glyphs[i].y_offset = INT32_MAX;
-        glyphs[i].y_advance = INT32_MIN;
+        litryn_typesetting_glyph *glyph =
+            (litryn_typesetting_glyph *)litryn_line_compose_glyphs(&cv, i);
+        glyph->y_offset = INT32_MAX;
+        glyph->y_advance = INT32_MIN;
     }
     CHECK(litryn_line_geometry_build(litryn_allocator_system(), &q, &r) == LITRYN_OK && r.result);
     CHECK(litryn_line_geometry_get(r.result, &v) == LITRYN_OK &&
@@ -985,7 +991,7 @@ static bool mixed_sizes(void)
      * Content no longer manufactures an empty logical Paragraph. */
     s = (setup){0};
     b = (backend){0};
-    CHECK(prepare(&s, "\\newline()", 0, &b, LITRYN_TYPESETTING_LTR));
+    CHECK(prepare(&s, "\\newline{}", 0, &b, LITRYN_TYPESETTING_LTR));
     CHECK(compose(&s, &b, 100, &c, &cv));
     litryn_line_geometry_work w;
     CHECK(inspect(c.result, &cv, false, NULL, NULL, &w));
