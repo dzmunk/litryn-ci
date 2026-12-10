@@ -11,6 +11,7 @@
         {"name": "editor_keyboard_browser", "lane": "acceptance", "seconds": 29},
         {"name": "editor_load_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 17},
         {"name": "editor_paragraph_controls_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 73},
+        {"name": "editor_properties_fit_browser", "lane": "acceptance", "seconds": 40},
         {"name": "editor_typing_calm_browser", "lane": "acceptance", "seconds": 26},
         {"name": "editor_selection_units_browser", "lane": "acceptance", "seconds": 29},
         {"name": "editor_page_inserts_browser", "lane": "acceptance", "seconds": 43},

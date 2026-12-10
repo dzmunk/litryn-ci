@@ -1,7 +1,6 @@
 // Source-first project bytes. This module performs no I/O, evaluation or layout.
 // The unpacked entries are canonical; JSON/base64 is only their uncompressed
 // single-file transport. There are no archive paths, links or implicit lookups.
-import { Buffer } from 'buffer';
 import { IDENTITY } from './protocol_constants.mjs';
 
 // No size or count ceiling (DEVELOPMENT "No artificial limits"): bytes and entries are bounded only by safe integers and
@@ -40,12 +39,23 @@ export const base64Text = (value) => {
           : value;
     return value.length % 4 === 0 && !/[^A-Za-z0-9+/]/.test(body);
 };
-// Bytes as base64 and back in the platform's own coder: a browser's Uint8Array.toBase64 and
-// fromBase64, or Node's Buffer. The browser bundle's Buffer codes in script, a hundred times
-// slower: some seconds for the ten megabytes of faces a project can carry.
-const viewOf = (bytes) => Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-export const base64Encode = (bytes) =>
-    typeof bytes.toBase64 === 'function' ? bytes.toBase64() : viewOf(bytes).toString('base64');
+// Node's own Buffer, where the runtime has one, so that Node callers keep receiving Buffers; a
+// browser has none and receives Uint8Arrays (a bundled Buffer would cost every page its script).
+const NodeBuffer = globalThis.Buffer;
+const viewOf = (bytes) =>
+    NodeBuffer ? NodeBuffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength) : bytes;
+const copyOf = (bytes) => (NodeBuffer ? NodeBuffer.from(bytes) : Uint8Array.from(bytes));
+// Bytes as base64 and back in the platform's own coder: Uint8Array.toBase64 and fromBase64, or
+// Node's Buffer. Coding in script, a character at a time, takes seconds for the ten megabytes of
+// faces a project can carry; it remains only for a runtime with neither.
+export const base64Encode = (bytes) => {
+    if (typeof bytes.toBase64 === 'function') return bytes.toBase64();
+    if (NodeBuffer) return viewOf(bytes).toString('base64');
+    let text = '';
+    for (let i = 0; i < bytes.length; i += 0x8000)
+        text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
+    return btoa(text);
+};
 // Canonical base64 text's bytes (base64Text, with zero bits after the last byte), else null.
 export const base64Decode = (text) => {
     if (typeof text !== 'string' || !base64Text(text)) return null;
@@ -56,8 +66,10 @@ export const base64Decode = (text) => {
             return null;
         }
     }
-    const bytes = Buffer.from(text, 'base64');
-    return bytes.toString('base64') === text ? bytes : null;
+    const bytes = NodeBuffer
+        ? NodeBuffer.from(text, 'base64')
+        : Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
+    return base64Encode(bytes) === text ? bytes : null;
 };
 // A release face's path under the release (LANGUAGE "Font catalogue"): its family's directory and
 // file, as dependencies/fonts/catalogue.json names it; the maths face's is `stix-two-math/…`.
@@ -82,7 +94,9 @@ const keys = (value, names) => {
         fail('unexpected fields');
 };
 export const projectDigest = async (bytes) =>
-    Buffer.from(await crypto.subtle.digest('SHA-256', bytes)).toString('hex');
+    Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), (byte) =>
+        byte.toString(16).padStart(2, '0'),
+    ).join('');
 const readJson = (bytes, cap) => {
     if (!(bytes instanceof Uint8Array) || bytes.length > cap) fail('JSON size limit');
     return JSON.parse(new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes));
@@ -187,7 +201,7 @@ export async function readProjectEntries(input) {
         total += bytes.length;
         if (total > PROJECT_LIMIT) fail('aggregate bytes limit');
     }
-    for (const [name, bytes] of input) entries.set(name, Buffer.from(bytes));
+    for (const [name, bytes] of input) entries.set(name, copyOf(bytes));
     const manifestBytes = entries.get('project.json');
     const manifest = readJson(manifestBytes, PROJECT_ENTRY_LIMIT);
     keys(manifest, [
@@ -362,23 +376,23 @@ export async function writeProjectEntries({
     }
     // Snapshot every caller-owned byte before the first asynchronous digest.
     // A caller changing a buffer while hashing cannot change the saved checkpoint.
-    source = Buffer.from(source);
-    profile = Buffer.from(profile);
+    source = copyOf(source);
+    profile = copyOf(profile);
     const copied = groups.map(([kind, extension, list]) => [
         kind,
         extension,
-        list.map((bytes) => Buffer.from(bytes)),
+        list.map((bytes) => copyOf(bytes)),
     ]);
     const copiedLibraries = libraries.map(({ path, bytes }) => ({
         path,
-        bytes: Buffer.from(bytes),
+        bytes: copyOf(bytes),
     }));
-    const copiedAssets = assets.map(({ path, bytes }) => ({ path, bytes: Buffer.from(bytes) }));
+    const copiedAssets = assets.map(({ path, bytes }) => ({ path, bytes: copyOf(bytes) }));
     const copiedCatalogue = catalogue.map(({ path, family, version, bytes }) => ({
         path,
         family,
         version,
-        bytes: Buffer.from(bytes),
+        bytes: copyOf(bytes),
     }));
     const entries = new Map([
         ['source.litryn', source],

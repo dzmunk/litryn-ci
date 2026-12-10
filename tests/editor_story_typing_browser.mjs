@@ -769,7 +769,9 @@ try {
                 `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-publishing-frame][aria-pressed="true"]')].map(e=>e.dataset.publishingFrame)`,
             );
         const chosenFrame = () =>
-            b.evaluate(`document.querySelector(${jsHook('frame.choice')}).value`);
+            b.evaluate(
+                `document.querySelector(${jsHook('properties.object', ':not([hidden])')})?.dataset.testKey??''`,
+            );
         await click(hook('tool.select'));
         await b.wait(() =>
             b.evaluate(
@@ -778,7 +780,8 @@ try {
         );
         await clickPage(0, 3, 7.6);
         await b.wait(async () => (await pressed()).join() === '@frame1');
-        assert.equal(await chosenFrame(), '@frame1');
+        // An object's Properties load when one is first selected.
+        await b.wait(async () => (await chosenFrame()) === '@frame1');
         const captionFrame = framed.indexOf('\\frame(x: 0.75in, y: 7.2in');
         assert(captionFrame > 0);
         const credit = '\\frame(x:0.75in,y:8.1in,width:4.5in,height:0.5in){Credit} ';

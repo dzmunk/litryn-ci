@@ -37,3 +37,20 @@ export function whenShown(element: HTMLElement, then: () => void) {
     });
     watch.observe(element);
 }
+
+/** Disables `control` with `apply`, except that a control with the focus is disabled only once it
+ * is left: disabling it would drop the focus and what is being entered (a field never goes
+ * disabled under the person mid-edit). Returns the setter. */
+export function focusSafeDisable(
+    control: HTMLElement & { disabled: boolean },
+    apply: (disabled: boolean) => void,
+) {
+    let wanted = control.disabled;
+    control.addEventListener('focusout', () => {
+        if (wanted && !control.disabled) apply(true);
+    });
+    return (disabled: boolean) => {
+        wanted = disabled;
+        if (!disabled || !control.contains(document.activeElement)) apply(disabled);
+    };
+}
