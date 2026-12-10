@@ -191,9 +191,8 @@ const litrynBuildPreview = async (
               report: (win, text) => {
                   if (associated()) rawEditorHost.report?.(win, text);
               },
-              selection: (win) => {
-                  if (associated()) rawEditorHost.selection(win);
-              },
+              // False when the editor leaves the keyboard in a field the person went to.
+              selection: (win) => (associated() ? rawEditorHost.selection(win) : undefined),
               history: (win, redo) => {
                   if (associated()) rawEditorHost.history(win, redo);
               },

@@ -7338,6 +7338,18 @@ static litryn_result general_edit(litryn_live_session *s, litryn_live_edit_targe
     {
         return LITRYN_OK;
     }
+    /* Typed text is well-formed UTF-8 without CR or NUL, as every planner's: typing never makes
+     * bytes no UTF-8 holds (EDITING "Bytes are authority"). */
+    for (size_t at = 0; action == LITRYN_LIVE_EDIT_REPLACE_RANGE && at < length;)
+    {
+        const unsigned char *typed = bytes;
+        const size_t scalar = litryn_utf8_scalar_at(typed + at, length - at);
+        if (!scalar || typed[at] == '\r' || !typed[at])
+        {
+            return LITRYN_OK;
+        }
+        at += scalar;
+    }
     /* Both ends in this file's own text or objects. */
     const size_t ends[2] = {proved->first_target, proved->last_target};
     for (size_t i = 0; i < 2; ++i)

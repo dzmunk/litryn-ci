@@ -510,9 +510,14 @@ static bool story_native_formatting(void)
         {"\\command(x, takes: inline){ return doc.strong({body=doc.forward(body)}) }\n"
          "\n"
          "\\x{world}",
-         "", 0, 0, false},
+         "\\command(x, takes: inline){ return doc.strong({body=doc.forward(body)}) }\n"
+         "\n"
+         "\\x{\\format(font-weight: 400){world}}",
+         0, 0, true},
         {"\\style(basic,font-family:\"Tinos\",font-weight:700)\n\\document(style:basic)\n\nworld",
-         "", 0, 0, false},
+         "\\style(basic,font-family:\"Tinos\",font-weight:700)\n\\document(style:basic)\n\n"
+         "\\format(font-weight: 400){world}",
+         0, 0, true},
         {"\\command(x, takes: inline){ return body }\n"
          "\n"
          "\\x{world}",

@@ -34,12 +34,6 @@ typedef struct litryn_source_projection_info
     litryn_source_eol first_eol;
 } litryn_source_projection_info;
 
-typedef struct litryn_source_projection_atom
-{
-    size_t utf16;        /* Its one unit. */
-    size_t byte, length; /* Its exact source bytes [byte, byte + length), which the source holds. */
-} litryn_source_projection_atom;
-
 /* bytes are copied/decoded, never retained; any bytes below 1 TiB are admitted, the atoms
  * among them tabled in order, eight bytes each (a run over 16 MiB is consecutive atoms).
  * storage_limit includes descriptor and all allocations, the atom table too.
@@ -53,15 +47,6 @@ litryn_result litryn_source_projection_to_byte(const litryn_source_projection *,
                                                litryn_u64 revision, size_t utf16, size_t *);
 litryn_result litryn_source_projection_to_utf16(const litryn_source_projection *,
                                                 litryn_u64 revision, size_t byte, size_t *);
-/* Atom `index` (below info.atoms), in source order; its unit from the boundary map. */
-litryn_result litryn_source_projection_atom_get(const litryn_source_projection *,
-                                                litryn_u64 revision, size_t index,
-                                                litryn_source_projection_atom *);
-/* The atoms whose unit lies in UTF-16 [from, to): indices [*first, *first + *count). Binary
- * search, no allocation. */
-litryn_result litryn_source_projection_atoms_in(const litryn_source_projection *,
-                                                litryn_u64 revision, size_t from, size_t to,
-                                                size_t *first, size_t *count);
 
 typedef struct litryn_source_projection_patch
 {

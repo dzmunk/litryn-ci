@@ -3,7 +3,6 @@
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "realization_checks.h"
-#include "shaping_records.h"
 #include "test.h"
 #include "text_itemize.h"
 
@@ -557,15 +556,8 @@ static uint64_t bytes(uint64_t h, const void *data, size_t length)
 static uint64_t snapshot(const setup *s)
 {
     uint64_t h = bytes(0, s->text.utf8, s->text.utf8_length);
-    /* Each paragraph's scalars and graphemes, in its piece. */
-    for (size_t i = 0; i < s->tv.piece_count; ++i)
-    {
-        size_t length;
-        const void *records = shaping_piece_records(&s->tv, i, LITRYN_TYPESETTING_SCALARS, &length);
-        h = bytes(h, records, length);
-        records = shaping_piece_records(&s->tv, i, LITRYN_TYPESETTING_GRAPHEMES, &length);
-        h = bytes(h, records, length);
-    }
+    h = bytes(h, s->tv.pieces->scalars, s->tv.scalar_count * sizeof(*s->tv.pieces->scalars));
+    h = bytes(h, s->tv.pieces->graphemes, s->tv.grapheme_count * sizeof(*s->tv.pieces->graphemes));
     h = bytes(h, s->tv.runs, s->tv.run_count * sizeof(*s->tv.runs));
     return bytes(h, s->bv.opportunities, s->bv.opportunity_count * sizeof(*s->bv.opportunities));
 }

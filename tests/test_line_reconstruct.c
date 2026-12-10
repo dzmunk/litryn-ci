@@ -2,7 +2,6 @@
 #include "line_reconstruct.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
-#include "shaping_records.h"
 #include "test.h"
 #include "text_itemize.h"
 #include "utf8.h"
@@ -350,10 +349,8 @@ static bool ranges(void)
         litryn_typesetting_glyph old[32];
         litryn_typesetting_cluster oldc[32];
         CHECK(s.tv.glyph_count < 32 && s.tv.cluster_count < 32);
-        const size_t old_bytes = shaping_copy(&s.tv, LITRYN_TYPESETTING_GLYPHS, old, sizeof old);
-        const size_t oldc_bytes =
-            shaping_copy(&s.tv, LITRYN_TYPESETTING_CLUSTERS, oldc, sizeof oldc);
-        CHECK(old_bytes != SIZE_MAX && oldc_bytes != SIZE_MAX);
+        memcpy(old, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof *old);
+        memcpy(oldc, s.tv.pieces->clusters, s.tv.cluster_count * sizeof *oldc);
         litryn_line_reconstruct_report r;
         litryn_line_reconstruct_view v;
         CHECK(reconstruct(&s, &b, &r, &v));
@@ -361,8 +358,8 @@ static bool ranges(void)
               v.patches[0].logical_length == 5 - cases[i].left);
         CHECK(v.patches[1].logical_start == 5 && v.patches[1].logical_length == cases[i].right - 5);
         CHECK(r.work.retries == cases[i].retries && r.work.shaper_calls == 2 + cases[i].retries);
-        CHECK(shaping_same(&s.tv, LITRYN_TYPESETTING_GLYPHS, old, old_bytes));
-        CHECK(shaping_same(&s.tv, LITRYN_TYPESETTING_CLUSTERS, oldc, oldc_bytes));
+        CHECK(memcmp(old, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof *old) == 0);
+        CHECK(memcmp(oldc, s.tv.pieces->clusters, s.tv.cluster_count * sizeof *oldc) == 0);
         for (size_t j = 0; j < b.shapes; ++j)
         {
             const litryn_typesetting_shape_request *q = &b.calls[j];

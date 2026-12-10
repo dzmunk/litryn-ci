@@ -3,6 +3,48 @@
 
 #include <string.h>
 
+/* An atom as the projection shows it: its one unit and its exact source bytes. */
+typedef struct test_atom
+{
+    size_t utf16, byte, length;
+} test_atom;
+
+/* The atoms of `p` over `bytes`, read through its public mappings alone: each U+FFFD it shows
+ * whose source span [to_byte(unit), to_byte(unit + 1)) is not a genuine U+FFFD. Fills at most
+ * `capacity` and returns how many there are; SIZE_MAX when a mapping fails. */
+static size_t table_atoms(const litryn_source_projection *p, litryn_u64 revision,
+                          const void *source, test_atom *out, size_t capacity)
+{
+    const unsigned char *bytes = source;
+    const litryn_source_projection_info info = litryn_source_projection_get(p);
+    const unsigned char *text = info.text;
+    size_t count = 0;
+    for (size_t at = 0, unit = 0; unit < info.utf16_length;)
+    {
+        const size_t width = text[at] < 0x80 ? 1 : text[at] < 0xe0 ? 2 : text[at] < 0xf0 ? 3 : 4;
+        if (width == 3 && !memcmp(text + at, "\xef\xbf\xbd", 3))
+        {
+            size_t from = 0, to = 0;
+            if (litryn_source_projection_to_byte(p, revision, unit, &from) != LITRYN_OK ||
+                litryn_source_projection_to_byte(p, revision, unit + 1, &to) != LITRYN_OK)
+            {
+                return SIZE_MAX;
+            }
+            if (to - from != 3 || memcmp(bytes + from, "\xef\xbf\xbd", 3))
+            {
+                if (count < capacity)
+                {
+                    out[count] = (test_atom){.utf16 = unit, .byte = from, .length = to - from};
+                }
+                ++count;
+            }
+        }
+        at += width;
+        unit += width == 4 ? 2 : 1;
+    }
+    return count;
+}
+
 static bool mapping(void)
 {
     /* Explicit independent boundary oracle: BOM, ASCII, æ, emoji, CRLF, CR,
@@ -140,13 +182,13 @@ static bool atoms(void)
         CHECK(info.atoms == rows[row].count && info.utf16_length == rows[row].units);
         CHECK(info.text_bytes == strlen(rows[row].text) &&
               !memcmp(info.text, rows[row].text, info.text_bytes));
+        test_atom table[4];
+        CHECK(table_atoms(p, 3, rows[row].bytes, table, 4) == rows[row].count);
         for (size_t i = 0; i < rows[row].count; ++i)
         {
             const size_t byte = rows[row].atom[i][0], length = rows[row].atom[i][1],
                          unit = rows[row].atom[i][2];
-            litryn_source_projection_atom atom;
-            CHECK(litryn_source_projection_atom_get(p, 3, i, &atom) == LITRYN_OK);
-            CHECK(atom.byte == byte && atom.length == length && atom.utf16 == unit);
+            CHECK(table[i].byte == byte && table[i].length == length && table[i].utf16 == unit);
             size_t got = SIZE_MAX;
             CHECK(litryn_source_projection_to_utf16(p, 3, byte, &got) == LITRYN_OK && got == unit);
             CHECK(litryn_source_projection_to_utf16(p, 3, byte + length, &got) == LITRYN_OK &&
@@ -161,22 +203,7 @@ static bool atoms(void)
                           LITRYN_ERROR_INVALID_ARGUMENT &&
                       got == SIZE_MAX);
             }
-            size_t first = SIZE_MAX, count = SIZE_MAX;
-            CHECK(litryn_source_projection_atoms_in(p, 3, unit, unit + 1, &first, &count) ==
-                      LITRYN_OK &&
-                  first == i && count == 1);
         }
-        size_t first = SIZE_MAX, count = SIZE_MAX;
-        CHECK(litryn_source_projection_atoms_in(p, 3, 0, info.utf16_length, &first, &count) ==
-                  LITRYN_OK &&
-              first == 0 && count == rows[row].count);
-        litryn_source_projection_atom unused;
-        CHECK(litryn_source_projection_atom_get(p, 3, rows[row].count, &unused) ==
-                  LITRYN_ERROR_INVALID_ARGUMENT &&
-              litryn_source_projection_atom_get(p, 4, 0, &unused) ==
-                  LITRYN_ERROR_REVISION_MISMATCH &&
-              litryn_source_projection_atoms_in(p, 3, 1, 0, &first, &count) ==
-                  LITRYN_ERROR_INVALID_ARGUMENT);
         litryn_source_projection_destroy(p);
         CHECK(!state.live_count && !state.metadata_error);
     }
@@ -194,12 +221,10 @@ static bool long_run(void)
     CHECK(litryn_source_projection_create(litryn_allocator_system(), raw, n, 1, SIZE_MAX, &p) ==
           LITRYN_OK);
     const litryn_source_projection_info info = litryn_source_projection_get(p);
-    litryn_source_projection_atom first, second;
-    CHECK(info.atoms == 2 && info.utf16_length == 2 &&
-          litryn_source_projection_atom_get(p, 1, 0, &first) == LITRYN_OK &&
-          litryn_source_projection_atom_get(p, 1, 1, &second) == LITRYN_OK);
-    CHECK(first.byte == 0 && first.length == most && first.utf16 == 0 && second.byte == most &&
-          second.length == 2 && second.utf16 == 1);
+    test_atom table[2];
+    CHECK(info.atoms == 2 && info.utf16_length == 2 && table_atoms(p, 1, raw, table, 2) == 2);
+    CHECK(table[0].byte == 0 && table[0].length == most && table[0].utf16 == 0 &&
+          table[1].byte == most && table[1].length == 2 && table[1].utf16 == 1);
     litryn_source_projection_destroy(p);
     litryn_deallocate(litryn_allocator_system(), raw, n, 1);
     return true;
@@ -232,16 +257,16 @@ static bool atom_fuzz(void)
                                               SIZE_MAX, &p) == LITRYN_OK);
         const litryn_source_projection_info info = litryn_source_projection_get(p);
         total_atoms += info.atoms;
+        test_atom table[sizeof(bytes)];
+        CHECK(table_atoms(p, 1, bytes, table, sizeof(bytes)) == info.atoms);
         size_t at = info.bom ? 3 : 0;
         size_t next_atom = 0;
         for (size_t unit = 0; unit < info.utf16_length;)
         {
             size_t byte = SIZE_MAX;
             CHECK(litryn_source_projection_to_byte(p, 1, unit, &byte) == LITRYN_OK && byte == at);
-            litryn_source_projection_atom atom = {0};
-            if (next_atom < info.atoms &&
-                litryn_source_projection_atom_get(p, 1, next_atom, &atom) == LITRYN_OK &&
-                atom.utf16 == unit)
+            const test_atom atom = next_atom < info.atoms ? table[next_atom] : (test_atom){0};
+            if (next_atom < info.atoms && atom.utf16 == unit)
             {
                 CHECK(atom.byte == at && atom.length);
                 for (size_t k = at; k < at + atom.length; ++k)
@@ -296,11 +321,11 @@ static bool atom_fuzz(void)
             bool same = info.text_bytes == other.text_bytes &&
                         !memcmp(info.text, other.text, info.text_bytes) &&
                         info.atoms == other.atoms;
+            test_atom changed_table[sizeof(bytes)];
+            CHECK(table_atoms(q, 2, bytes, changed_table, sizeof(bytes)) == other.atoms);
             for (size_t i = 0; same && i < info.atoms; ++i)
             {
-                litryn_source_projection_atom x, y;
-                CHECK(litryn_source_projection_atom_get(p, 1, i, &x) == LITRYN_OK &&
-                      litryn_source_projection_atom_get(q, 2, i, &y) == LITRYN_OK);
+                const test_atom x = table[i], y = changed_table[i];
                 same = x.utf16 == y.utf16 && x.length == y.length &&
                        !memcmp(original + x.byte, bytes + y.byte, x.length);
             }
@@ -615,10 +640,6 @@ static bool projection_scaling(void)
             size_t mapped = SIZE_MAX;
             CHECK(litryn_source_projection_to_byte(p, 1, positions[i], &mapped) == LITRYN_OK &&
                   mapped == positions[i]);
-            size_t first = SIZE_MAX, count = SIZE_MAX;
-            CHECK(litryn_source_projection_atoms_in(p, 1, positions[i], n, &first, &count) ==
-                      LITRYN_OK &&
-                  first == positions[i] / 2 && count == n / 2 - positions[i] / 2);
         }
         CHECK(memory.attempts == allocations);
         litryn_source_projection_destroy(p);
