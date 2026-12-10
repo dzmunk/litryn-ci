@@ -477,6 +477,27 @@ litryn_result litryn_authored_format_range_plan(litryn_allocator allocator,
                                                 litryn_authored_edit_capability *out_capability,
                                                 litryn_authored_edit_measurement *out_measurement);
 
+/* The selected text's source bytes a mark shows on, as the evaluated text reads it (a named
+ * style's, a property's, a wrapper's): ascending, disjoint [start, end) pairs, `count` of them.
+ * `on` is the mark an override writes. */
+typedef struct litryn_authored_format_shown
+{
+    const size_t *ranges;
+    size_t count;
+    bool on;
+} litryn_authored_format_shown;
+
+/* A mark set or cleared where the wrappers alone cannot (a style's, a property's own mark): each
+ * selected fragment whose mark differs from `shown->on` is wrapped, innermost, in the kind's
+ * wrapper to set it, or in a `\\format` of its one property to clear it (`font-weight: 400`,
+ * `italic: false`, `underline: false`, `strike: false`), which wins over every scope around it.
+ * Fragments already showing the mark asked for are left alone. */
+litryn_result litryn_authored_format_override_range_plan(
+    litryn_allocator, const litryn_authored_format_range *, litryn_authored_wrapper_kind,
+    const litryn_authored_format_shown *, litryn_authored_text_edit_plan **,
+    litryn_authored_edit_disposition *, litryn_authored_edit_capability *,
+    litryn_authored_edit_measurement *);
+
 /* Apply an explicit named Style to proved Text intervals. The source planner
  * validates only the bounded symbol spelling; the calling semantic owner must
  * establish that this style exists in the current publishing graph. Existing
@@ -639,22 +660,10 @@ litryn_result litryn_edit_content_interior(const litryn_authored_text_edit_reque
                                            litryn_authored_edit_measurement *,
                                            litryn_authored_edit_capability *);
 
-/* The empty input that ends a command name where text would continue or attach to it (LANGUAGE
- * "Tokens"). Every atom the planners write ends with it there, and only there. */
-#define LITRYN_EDIT_NAME_END "{}"
-
-/* Whether a command name written before `next`, then `after` (source bytes, or -1 past the end),
- * needs LITRYN_EDIT_NAME_END to end it (LANGUAGE "Tokens"): a letter or digit would continue the
- * name, `(` attach options, `{` a body and `[` a literal group, and a hyphen or dot continues it
- * when a letter or digit follows. Before anything else (a space, a line end, punctuation, a
- * closing brace or the end) the name ends by itself. The one rule for every atom the editor
- * writes (`\newline`, `\space`, `\tab`, `\blankline`, `\page-number`, `\page-count`). */
-bool litryn_edit_name_needs_end(int next, int after);
-
-/* Drops the name end of each `\newline` and `\blankline` written in `bytes` (`*length` bytes,
- * source `next` and `after` following them) where litryn_edit_name_needs_end says the name ends
- * by itself. Only planner output and escaped literal text may be passed, so every unescaped atom
- * there is one a planner wrote. `*mark`, a position in `bytes`, moves with the bytes after it. */
-void litryn_edit_end_atoms(unsigned char *bytes, size_t *length, int next, int after, size_t *mark);
-
+/* Typed text as typing writes it into prose: a line feed `\newline{}`, a space run touching a
+ * horizontal neighbour (`left`, `right`) or a second space `\space{}`, syntax-bearing punctuation
+ * escaped, a `|` too when `pipe` (a bare row's body). Sizes with destination NULL, adding the
+ * width to *at; false on overflow. */
+bool litryn_authored_edit_encode_typed(unsigned char *destination, size_t *at, const void *text,
+                                       size_t length, bool left, bool right, bool pipe);
 #endif

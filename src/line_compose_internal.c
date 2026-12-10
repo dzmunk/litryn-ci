@@ -2821,6 +2821,40 @@ static litryn_result initialize(builder *b, litryn_allocator allocator)
     return status;
 }
 
+/* A built result's arrays where growth left them an eighth or more unused (doubling runs of 536
+ * bytes each left 44% of them at 400 pages), its own pieces reading them again. A copy that fails
+ * fails the build, as any of its allocations does. */
+static litryn_result trim(litryn_line_compose_result *r)
+{
+    litryn_vector *arrays[] = {&r->bytes,    &r->mappings, &r->runs,  &r->glyphs,
+                               &r->clusters, &r->bidi,     &r->visual};
+    for (size_t i = 0; i < sizeof(arrays) / sizeof(*arrays); ++i)
+    {
+        if (arrays[i]->capacity - arrays[i]->length >= arrays[i]->length / 8 + 1)
+        {
+            const litryn_result status = litryn_vector_shrink_exact(arrays[i]);
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+        }
+    }
+    litryn_line_compose_piece *p = r->pieces.data;
+    for (size_t i = 0; i < r->pieces.length; ++i)
+    {
+        if (p[i].chunk == r)
+        {
+            p[i].bytes = r->bytes.data;
+            p[i].mappings = r->mappings.data;
+            p[i].runs = r->runs.data;
+            p[i].glyphs = r->glyphs.data;
+            p[i].clusters = r->clusters.data;
+            p[i].visual = r->visual.data;
+        }
+    }
+    return LITRYN_OK;
+}
+
 static litryn_result build_internal(litryn_allocator allocator,
                                     const litryn_line_compose_request *request,
                                     const litryn_line_plan *plan, bool mixed,
@@ -2853,6 +2887,10 @@ static litryn_result build_internal(litryn_allocator allocator,
     {
         b->report.work.flow = litryn_flow_work(b->engine);
         litryn_flow_destroy(b->engine);
+    }
+    if (status == LITRYN_OK && b->report.outcome == LITRYN_LINE_COMPOSE_READY)
+    {
+        status = trim(b->result);
     }
     if (status != LITRYN_OK || b->report.outcome != LITRYN_LINE_COMPOSE_READY)
     {

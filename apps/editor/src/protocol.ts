@@ -353,9 +353,13 @@ export type PublishingChange =
     // A use of artwork `artwork` placed on page `pageId` (LANGUAGE §3), drawn where its artwork is
     // drawn, with the inputs it gives, each [name, expression].
     | { kind: 'use-place'; artwork: string; pageId: string; inputs: [string, string][] }
-    // A drawn shape standing free in a story's text (`anchor: free`), named by that story and its
-    // index among the story's figures, moved or resized by (dx, dy) sixty-fourths of an inch.
-    | { kind: 'free-move'; story: string; figure: number; dx: number; dy: number; resize: boolean }
+    // An object standing free in a story's text (`anchor: free`), named by that story and its
+    // index among the story's figures, its box or a grip (`grip`, free_drag.ts dragWord) dragged
+    // (dx, dy) sixty-fourths of an inch.
+    | { kind: 'free-move'; story: string; figure: number; grip: number; dx: number; dy: number }
+    // An object in text that does not stand free carried to a text position, a collapsed visual
+    // target of the shown publication (the page's `dropAt`): its call moves there, its anchor kept.
+    | { kind: 'text-object-move'; story: string; figure: number; target: string[] }
     // An object in text given options as spelled, '' removing one (EDITOR_APP "Objects in
     // text"): one source edit, an anchor's change converting what it reads otherwise.
     | { kind: 'text-object-set'; story: string; figure: number; options: [string, string][] }
@@ -935,15 +939,7 @@ export type BoxField =
 export type GroupFit = 'contain' | 'cover' | 'stretch';
 /** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
 // The names a refused visual edit gives (the host's EDIT_REFUSALS, past its null).
-const EDIT_REFUSALS: ReadonlySet<string> = new Set([
-    'cell-boundary',
-    'structure',
-    'spacing',
-    'empty',
-    'selection',
-    'profile',
-    'source',
-]);
+const EDIT_REFUSALS: ReadonlySet<string> = new Set(['cell-boundary', 'profile', 'source']);
 
 const BLEND_MODES = [
     'multiply',
@@ -1034,9 +1030,8 @@ export type Snapshot = {
     flow: FlowState;
     fit?: { outcome: string; added: number; probes: number };
     treeRefusal?: string | null;
-    // A refused visual edit's named reason (EDIT_REFUSALS): 'cell-boundary', across a table
-    // cell's edge, and the planners' 'structure', 'spacing', 'empty', 'selection', 'profile' and
-    // 'source'.
+    // A refused visual edit's named reason (EDIT_REFUSALS): 'cell-boundary', from a table's cell
+    // to text outside it, and the planners' 'profile' and 'source'.
     editRefusal?: string | null;
     // A refused Open with files: the path of the file the session refused.
     refusedFile?: string | null;
@@ -1127,7 +1122,9 @@ export type Snapshot = {
     reveal: string[] | null;
     problems: Problem[];
     format: FormatInfo;
-    postSelection: null | { from: number; to: number };
+    /** The interval a reveal maps to, or Undo or Redo restored; `object` when that step changed an
+     * object (EDITOR_APP "Undo and Redo of an object"). */
+    postSelection: null | { from: number; to: number; object?: boolean };
     document: string;
     revision: string;
     content: string;

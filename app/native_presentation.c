@@ -5173,6 +5173,18 @@ static litryn_result prefix_check(litryn_allocator a, const litryn_document_resu
     return s == LITRYN_OK && !equal ? LITRYN_ERROR_INVALID_ARGUMENT : s;
 }
 
+/* A paragraph's break moved to another (its anchored object's or list marker's) takes whether it
+ * opens a `first` page along, where that is kept. */
+static void move_first(litryn_vector *firsts, size_t from, size_t to)
+{
+    if (from < firsts->length && to < firsts->length)
+    {
+        bool *first = firsts->data;
+        first[to] = first[from];
+        first[from] = false;
+    }
+}
+
 static litryn_result create(litryn_allocator a, const litryn_document_result *document,
                             const litryn_source *source, const litryn_syntax_tree *syntax,
                             const litryn_authored_result *authored, litryn_u64 publication,
@@ -5254,7 +5266,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_native_presentation p = {0};
     litryn_evaluated_report semantics = {0};
     litryn_text_layout_report layout = {0};
-    litryn_vector bounds = {0};
+    litryn_vector bounds = {0}, bound_lines = {0}; /* Only the outlines the capture reads. */
     litryn_vector packet = {0};
     litryn_vector packet_ends = {0};
     size_t packet_length = 0;
@@ -5263,6 +5275,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector frame_struts = {0};
     litryn_vector frame_composers = {0};
     litryn_vector frame_breaks = {0};
+    /* Per paragraph, for on_layout only: whether a page its break opens is a `first` page. */
+    litryn_vector frame_firsts = {0};
     litryn_vector frame_floors = {0}; /* Per paragraph: its first floor (first_floors). */
     bool has_floors = false;
     litryn_vector frame_keeps = {0};
@@ -5438,6 +5452,14 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         if (s == LITRYN_OK)
         {
             s = litryn_vector_reserve(&frame_breaks, iv.paragraph_count);
+        }
+        if (s == LITRYN_OK && policy->on_layout)
+        {
+            s = litryn_vector_init(&frame_firsts, a, sizeof(bool), _Alignof(bool));
+        }
+        if (s == LITRYN_OK && policy->on_layout)
+        {
+            s = litryn_vector_reserve(&frame_firsts, iv.paragraph_count);
         }
         if (s == LITRYN_OK)
         {
@@ -6162,6 +6184,13 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                               : paragraph->break_before);
                 s = litryn_vector_append(&frame_breaks, &transition, 1);
             }
+            if (s == LITRYN_OK && policy->on_layout)
+            {
+                /* `first` is where a `break-before` starts a page, not a `\\break` alone
+                 * (LANGUAGE §7). */
+                const bool opens_first = !iv.paragraphs[i].written_break;
+                s = litryn_vector_append(&frame_firsts, &opens_first, 1);
+            }
             if (s == LITRYN_OK)
             {
                 /* Orphans and widows are 2 unless written (LANGUAGE §6); 0 turns them off. */
@@ -6289,6 +6318,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                     {
                         breaks[i] = breaks[past];
                         breaks[past] = 0;
+                        move_first(&frame_firsts, past, i);
                     }
                 }
             }
@@ -6317,6 +6347,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                     }
                     breaks[i - 1] = breaks[i];
                     breaks[i] = 0;
+                    move_first(&frame_firsts, i, i - 1);
                 }
             }
         }
@@ -6656,8 +6687,10 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     /* The display is read here, before a capture's frame takes it. */
     if (s == LITRYN_OK && policy->on_layout && layout.display)
     {
-        s = policy->on_layout(policy->on_layout_user, layout.display, frame_breaks.data,
-                              frame_breaks.length);
+        s = frame_firsts.length == frame_breaks.length
+                ? policy->on_layout(policy->on_layout_user, layout.display, frame_breaks.data,
+                                    frame_firsts.data, frame_breaks.length)
+                : LITRYN_ERROR_INVALID_ARGUMENT;
     }
     /* Proved by records alone: only the range's records changed, every later one moved. The
      * editing targets are logical and read nothing laid out, so they follow this proof. */
@@ -7000,7 +7033,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         if (s == LITRYN_OK)
         {
             s = litryn_font_outline_bounds_pages(a, litryn_render_frame_display(p.frame), skip,
-                                                 passing, limits.outlines, &bounds, &p.bounds);
+                                                 passing, limits.outlines, &bounds, &bound_lines,
+                                                 &p.bounds);
         }
         litryn_deallocate(a, passing, lines * sizeof(bool), _Alignof(bool));
         litryn_deallocate(a, skip, skip ? page_count * sizeof(bool) : 0, _Alignof(bool));
@@ -7009,7 +7043,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     if (s == LITRYN_OK && capture)
     {
         s = litryn_inspection_capture_bands(
-            a, policy->records_allocator, p.frame, bounds.data, bounds.length,
+            a, policy->records_allocator, p.frame, bounds.data, bounds.length, &bound_lines,
             syntax ? &p.edits : NULL, syntax ? &gaps : NULL, reuse.pages ? &reuse : NULL,
             p.table_bands.data, p.table_bands.length, limits.inspection, &p.inspection,
             &report->inspection_capture_visits);
@@ -7032,8 +7066,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         if (s == LITRYN_OK)
         {
             s = litryn_inspection_capture_bands(
-                a, (litryn_allocator){0}, p.frame, every.data, every.length, &p.edits, &gaps, NULL,
-                p.table_bands.data, p.table_bands.length, limits.inspection, &cold, NULL);
+                a, (litryn_allocator){0}, p.frame, every.data, every.length, NULL, &p.edits, &gaps,
+                NULL, p.table_bands.data, p.table_bands.length, limits.inspection, &cold, NULL);
         }
         litryn_vector_destroy(&every);
         if (s == LITRYN_OK)
@@ -7212,6 +7246,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     report->gap_visits = gaps.visits;
     litryn_native_gap_destroy(&gaps);
     litryn_vector_destroy(&bounds);
+    litryn_vector_destroy(&bound_lines);
     if (s == LITRYN_OK && capture)
     {
         litryn_inspection_view descriptors;
@@ -7349,6 +7384,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector_destroy(&frame_struts);
     litryn_vector_destroy(&frame_composers);
     litryn_vector_destroy(&frame_breaks);
+    litryn_vector_destroy(&frame_firsts);
     litryn_vector_destroy(&frame_floors);
     litryn_vector_destroy(&frame_keeps);
     litryn_vector_destroy(&frame_placements);

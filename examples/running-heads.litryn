@@ -3,7 +3,7 @@
 -- title and the first section that begins there, and a folio that counts every page. Both are
 -- read-only on the page, read from the headings after the text is laid out.
 \document(size: a6, margin: (top: 16mm, bottom: 18mm, left: 12mm, right: 12mm),
-  decorations: (first: [folio], rest: [head, folio]))
+  decorations: (first: folio, rest: [head, folio]))
 \style(for: \heading(level: 1), numbering: "Chapter {n}")
 \style(for: \heading(level: 2), numbering: "{1}.{n}")
 \style(furniture, font-size: 8pt, composer: line)

@@ -879,7 +879,7 @@ try {
                 ['art', false],
             ]);
             await click(`[data-document-layer=notes] ${hook('document-layers.non-printing')}`);
-            await until(bytes.replace(', non-printing: [notes]', ''));
+            await until(bytes.replace(', non-printing: notes', ''));
             await undo(bytes);
             // The cropped river has no id: it is the page's back-most image, so its row is the
             // last image row in Layers, front first, keyed `#N` as the canvas keys it.

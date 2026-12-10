@@ -5,7 +5,11 @@
 
 /* Private source-widget adapter. No semantic/visual permission is implied.
  * UTF-16 positions address LF-normalized text, excluding an initial UTF-8 BOM.
- * Maps contain only complete scalar/EOL boundaries. Owners are immutable. */
+ * Maps contain only complete scalar/EOL/atom boundaries. Owners are immutable.
+ * An atom is bytes no text holds, kept exactly: each maximal run of bytes that are not
+ * well-formed UTF-8 (truncated or overlong sequences, surrogates, stray continuation
+ * bytes) and each NUL. It projects to one UTF-16 unit, shown as U+FFFD; positions inside
+ * it do not exist. A genuine U+FFFD is ordinary text: only the atom table tells them apart. */
 typedef enum litryn_source_eol
 {
     LITRYN_SOURCE_EOL_LF,
@@ -25,12 +29,14 @@ typedef struct litryn_source_projection_info
     size_t boundaries;
     size_t storage_bytes;
     size_t visited_bytes;
+    size_t atoms;
     bool bom;
     litryn_source_eol first_eol;
 } litryn_source_projection_info;
 
-/* bytes are copied/decoded, never retained. NUL and invalid UTF-8 refuse;
- * genuine U+FFFD is valid. storage_limit includes descriptor and all allocations.
+/* bytes are copied/decoded, never retained; any bytes below 1 TiB are admitted, the atoms
+ * among them tabled in order, eight bytes each (a run over 16 MiB is consecutive atoms).
+ * storage_limit includes descriptor and all allocations, the atom table too.
  * All fallible calls preserve outputs on failure. */
 litryn_result litryn_source_projection_create(litryn_allocator, const void *bytes, size_t length,
                                               litryn_u64 revision, size_t storage_limit,
@@ -49,12 +55,17 @@ typedef struct litryn_source_projection_patch
 } litryn_source_projection_patch;
 
 /* Presentation patch derived from the actual prospective source batch's old/new
- * projections. Scalar-safe common exterior, O(N), no allocation or source edits. */
+ * projections, each with the source bytes it was made from. Scalar-safe common exterior, an
+ * atom one unit compared by its exact bytes (two shown alike differ when their bytes or a
+ * genuine U+FFFD do), O(N), no allocation or source edits. */
 litryn_result litryn_source_projection_difference(const litryn_source_projection *,
+                                                  const void *before_bytes,
                                                   const litryn_source_projection *,
+                                                  const void *after_bytes,
                                                   litryn_source_projection_patch *);
 
-/* Newly inserted source text is well-formed LF-normalized UTF-8. CR/NUL refuse.
+/* Newly inserted source text is well-formed LF-normalized UTF-8. CR/NUL refuse, so an
+ * insertion never makes an atom.
  * No normalization except inserted LF -> chosen immutable insertion policy.
  * Caller owns returned allocation; NULL/zero describes empty insertion. */
 litryn_result litryn_source_projection_insert(litryn_allocator, const void *, size_t,

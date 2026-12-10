@@ -474,8 +474,9 @@ litryn_result litryn_options_plan(litryn_allocator, const litryn_source *, litry
  * each entry is a u64 left and a u64 right amount, thousandths from 0 to 1000 or
  * LITRYN_PROTRUSION_UNSET (one at least set), a u64 byte length and that many bytes of its
  * characters, strict UTF-8 without control characters, zero padded to a multiple of eight, all
- * words big-endian. `[(characters: ".,", right: 70%), …]`, the characters' `"` and `\` escaped;
- * no entries give no spelling. Anything else refuses, `out` as it was. */
+ * words big-endian. `[(characters: ".,", right: 70%), …]`, one entry alone without brackets, the
+ * characters' `"` and `\` escaped; no entries give no spelling. Anything else refuses, `out` as it
+ * was. */
 litryn_result litryn_protrusion_amounts_spell(const unsigned char *entries, size_t length,
                                               litryn_vector *out);
 

@@ -65,37 +65,10 @@ static bool figure_caption_typing(void)
     return true;
 }
 
-/* As delete_adjacent, refused: the bytes are kept. */
-static bool delete_adjacent_refused(litryn_editor_session *session, size_t at, bool after,
-                                    bool forward, size_t to, bool to_after, size_t sequence)
-{
-    litryn_live_edit_target caret;
-    CHECK(stop_target(session, at, after, &caret));
-    litryn_live_snapshot snap;
-    litryn_native_edit_view geometry;
-    litryn_native_edit_hit hit;
-    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
-          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
-          litryn_native_edit_adjacent(snap.interaction, geometry.identity, caret.anchor, forward,
-                                      &hit) == LITRYN_OK);
-    CHECK(hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.logical == to &&
-          hit.stop.after == to_after);
-    caret.focus = hit.stop.id;
-    litryn_editor_command c = {.sequence = sequence,
-                               .revision = litryn_editor_session_state(session).revision,
-                               .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                               .target = caret,
-                               .action = LITRYN_LIVE_EDIT_REPLACE_RANGE};
-    litryn_editor_receipt receipt;
-    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
-          !(receipt.status == LITRYN_OK && receipt.update.committed));
-    return true;
-}
-
 /* Anchored objects (LANGUAGE §5): a sized group written in text, anchored above and aligned,
  * stands on its own lines and moves with its text. Typing before it, enough to push it onto the
  * next page and back, equals a cold compile each time; its line has no caret; Backspace at the
- * paragraph after it refuses (it is no text to join), and deletion in that paragraph works. */
+ * paragraph after it takes it whole, and deletion in that paragraph works. */
 static bool anchored_objects_follow_edits(void)
 {
 #define AO_HEAD \
@@ -148,9 +121,14 @@ static bool anchored_objects_follow_edits(void)
     /* "Lead." 0-4, "One." 5-8, "Two." 9-12, "Three." 13-18, "Four." 19-23, "After it." 24 on:
      * the object's line takes no logical byte and no stop. */
     bool committed;
-    CHECK(caret_delete(session, 24, false, 0, false, 40, &committed) && !committed &&
-          bytes_are(session, source));
-    CHECK(range_edit(session, 25, false, 26, true, "", false, 41, &committed) && committed);
+    /* Backspace there takes the object whole, the text moving up (EDITING "The general
+     * edit"); Undo brings it back. */
+    CHECK(caret_delete(session, 24, false, 0, false, 40, &committed) && committed &&
+          bytes_are(session, AO_HEAD "Lead.\n\nOne.\n\nTwo.\n\nThree.\n\nFour.\n\nAfter it.}\n"));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+    CHECK(undo_step(session, 41, false, &report) && bytes_are(session, source));
+    CHECK(range_edit(session, 25, false, 26, true, "", false, 42, &committed) && committed);
     CHECK(bytes_are(session, AO_HEAD "Lead.\n\nOne.\n\nTwo.\n\nThree.\n\nFour."
                                      "\n\n\\group(width:1in,height:1in,alt:\"x\",anchor:above,"
                                      "align:center){\\mark}\n\nAter it.}\n"));
@@ -160,7 +138,8 @@ static bool anchored_objects_follow_edits(void)
     CHECK(!memory.live_count);
 #undef AO_HEAD
 #undef AO_TAIL
-    puts("PASS anchored objects follow their text, equal to cold; no caret on them");
+    puts("PASS anchored objects follow their text, equal to cold; no caret on them, Backspace "
+         "after one taking it whole");
     return true;
 }
 
@@ -1899,9 +1878,9 @@ static bool warnings_only(const litryn_editor_session *session, const litryn_liv
  * CRLF line endings, and among a scope's paragraphs; and in a \\block followed on the next line by
  * a \\heading or \\endnotes, which stand alone there (LANGUAGE §12 "Paragraphs"). Each written
  * exactly, with no problem, and equal to cold, as the session's default and with the worker's
- * plan, section and page reuse verified. Delete at the end of the paragraph and Backspace at the
- * start of the next one never join it to a \\heading or \\endnotes after it; Backspace at the start
- * of a paragraph after a heading joins it to the heading (EDITING "Enter in a heading or
+ * plan, section and page reuse verified. Delete at the end of the paragraph does nothing before
+ * \\endnotes and takes a \\heading's text after it into the paragraph, as in Word; Backspace at the
+ * start of a paragraph after a heading joins it to the heading (EDITING "Enter in a heading or
  * a list item"). */
 static bool paragraph_scopes_keep_separators(void)
 {
@@ -1939,19 +1918,20 @@ static bool paragraph_scopes_keep_separators(void)
          PS_HEAD "\\block(c){\\block(b){One.}\n\nTwo.}\n\n\\endnotes}\n"},
         {PS_HEAD "\\block(c){One.\n\nTwo.}\n\n\\endnotes}\n", 4, 7, STYLE,
          PS_HEAD "\\block(c){One.\n\n\\block(b){Two.}}\n\n\\endnotes}\n"},
-        {PS_HEAD "More.\n\n\\endnotes}\n", 4, 4, DELETE, NULL},
-        {PS_HEAD "More.\n\n\\heading{H}}\n", 4, 4, DELETE, NULL},
+        {PS_HEAD "More.\n\n\\endnotes}\n", 5, 5, DELETE, NULL},
+        {PS_HEAD "More.\n\n\\heading{H}}\n", 5, 5, DELETE, PS_HEAD "More.H}\n"},
         /* Backspace after a heading joins the paragraph to it, as after Enter's split. */
         {PS_HEAD "\\heading{H}\n\nMore.}\n", 1, 1, BACKSPACE, PS_HEAD "\\heading{HMore.}}\n"},
         {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 0, 4, STYLE,
          PS_HEAD "\\block(b){More.}\n\\heading{H}}\n"},
         {PS_HEAD "\\block(c){More.}\n\\endnotes}\n", 0, 4, COMPOSITION,
          PS_HEAD "\\block(c,hyphenate:false){More.}\n\\endnotes}\n"},
-        {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 4, 4, DELETE, NULL},
+        {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 5, 5, DELETE,
+         PS_HEAD "\\block(c){More.H}}\n"},
         /* Backspace at a heading's start makes it a plain paragraph. */
         {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 5, 5, BACKSPACE,
          PS_HEAD "\\block(c){More.}\n\nH}\n"},
-        {PS_HEAD "\\block(c){More.}\n\\endnotes}\n", 4, 4, DELETE, NULL},
+        {PS_HEAD "\\block(c){More.}\n\\endnotes}\n", 5, 5, DELETE, NULL},
         /* Limit: a paragraph sharing its source paragraph with a heading before it takes no
          * paragraph style yet (as with no \\block before the heading). */
         {PS_HEAD "\\heading{H}\n\\block(c){More.}\n\\heading{I}\nNext.}\n", 7, 11, STYLE, NULL},
@@ -2370,9 +2350,12 @@ static bool inline_object_editing(void)
         CHECK(litryn_editor_session_extract(session, a, NULL, 0, &copied) == LITRYN_OK &&
               copied == 2);
     }
-    /* Typing over a selection holding it is refused: the object is no text to replace. */
+    /* Typing over a selection holding it replaces it with the rest (EDITING "The general
+     * edit"). */
     CHECK(range_edit(session, 2, false, 10, false, "Z", false, sequence++, &committed) &&
-          !committed);
+          committed);
+    IO_SETTLED(IO_HEAD "LeZail.}\n");
+    IO_UNDO();
     /* Typing at its stops and beside them goes into the neighbouring text. */
     CHECK(type_at(session, 5, 0, "X", sequence++));
     IO_SETTLED(IO_HEAD "Lead X" IO_OBJECT " tail.}\n");
@@ -2411,7 +2394,7 @@ static bool inline_object_editing(void)
     litryn_editor_session_destroy(session);
     CHECK(!memory.live_count);
     /* An object alone in its paragraph leaves that paragraph empty, a `\blankline{}`, as deleting
-     * a whole paragraph's text does; alone in its story it stays (Source removes it). */
+     * a whole paragraph's text does; alone in its story it leaves the story's braces empty. */
     static const char alone[] = IO_HEAD "Lead.\n\n" IO_OBJECT "\n\nTail.}\n";
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1982, &policy,
                                                   alone, sizeof(alone) - 1, NULL, 0, NULL,
@@ -2430,8 +2413,10 @@ static bool inline_object_editing(void)
                                                   &session) == LITRYN_OK);
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
-    CHECK(delete_adjacent_refused(session, 3, true, false, 0, false, sequence++));
-    CHECK(bytes_are(session, only));
+    CHECK(delete_adjacent(session, 3, true, false, 0, false, sequence++));
+    CHECK(bytes_are(session, IO_HEAD "}\n"));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
     litryn_editor_session_destroy(session);
     CHECK(!memory.live_count);
     /* With plans reused: Source edits to an object's width, height or picture alone, its text

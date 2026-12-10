@@ -883,8 +883,12 @@ static bool sections_refer_to_retained_units(void)
             size_t external = 0;
             for (size_t k = 0; k < snap.piece_count; ++k)
             {
+                /* A retained piece is given its bytes as it is read. */
                 CHECK(
-                    snap.pieces[k].bytes && snap.pieces[k].length &&
+                    snap.pieces[k].length &&
+                    (snap.pieces[k].bytes ||
+                     litryn_live_snapshot_piece_bytes(&snap, k) == LITRYN_OK) &&
+                    snap.pieces[k].bytes &&
                     (!k || snap.pieces[k].at >= snap.pieces[k - 1].at + snap.pieces[k - 1].length));
                 external += snap.pieces[k].length;
             }
