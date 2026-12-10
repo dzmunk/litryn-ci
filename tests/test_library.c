@@ -149,9 +149,7 @@ static bool admission_refuses_in_the_library_bytes(void)
         /* `features` is a list of tags no other property sets, each once. */
         {"\\style(a, features: [\"liga\"])\n", "[\"liga\"]", LITRYN_LIBRARY_DECLARATION},
         {"\\style(a, features: [\"zero\", \"-zero\"])\n", "[\"zero\"", LITRYN_LIBRARY_DECLARATION},
-        /* One tag alone is the list of it, refused as that tag would be. */
-        {"\\style(a, features: \"liga\")\n", "\"liga\"", LITRYN_LIBRARY_DECLARATION},
-        {"\\style(a, features: zero)\n", "zero)", LITRYN_LIBRARY_DECLARATION},
+        {"\\style(a, features: \"zero\")\n", "\"zero\"", LITRYN_LIBRARY_DECLARATION},
         {"\\style(a, features: [zero])\n", "[zero]", LITRYN_LIBRARY_DECLARATION},
         {"\\style(a, font-size: \\lua{return 1})\n", "\\lua{return 1}", LITRYN_LIBRARY_DECLARATION},
         {"\\command(lua){ return nil }\n", "\\command(lua)", LITRYN_LIBRARY_MANIFEST},

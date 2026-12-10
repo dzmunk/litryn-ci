@@ -313,6 +313,8 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                         Escape: '\uE00C',
                         End: '\uE010',
                         Home: '\uE011',
+                        PageUp: '\uE00E',
+                        PageDown: '\uE00F',
                         F6: '\uE036',
                         F10: '\uE03A',
                         Tab: '\uE004',
@@ -457,7 +459,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     firefox: true,
                     activate: async () => {
                         await call('browsingContext.activate', { context });
-                        browser.focus(await evaluate('document.title'));
+                        await browser.focus(await evaluate('document.title'));
                     },
                     navigate: async (url) => {
                         await browser.navigate(url);
@@ -466,7 +468,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                         // title. Retry only window discovery; never change the keyboard engine.
                         for (let attempt = 0; ; attempt++) {
                             try {
-                                browser.focus(await evaluate('document.title'));
+                                await browser.focus(await evaluate('document.title'));
                                 break;
                             } catch (error) {
                                 if (
@@ -714,6 +716,8 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     Escape: '\uE00C',
                     End: '\uE010',
                     Home: '\uE011',
+                    PageUp: '\uE00E',
+                    PageDown: '\uE00F',
                     F6: '\uE036',
                     F10: '\uE03A',
                     Tab: '\uE004',

@@ -6,4 +6,4 @@
   \frame(frame, x: 1in, y: 1in, width: 6in, height: 8in)
 }
 
-\story(story, through: frame, text-style: body){\blankline}
+\story(story, through: [frame], text-style: body){\blankline}

@@ -6,7 +6,7 @@
 \style(programme, tab-stops: [18mm, 55mm])
 \style(steps, tab-size: 10mm)
 \style(costs, tab-stops: [(at: 60mm, align: center), (at: 95mm, align: decimal)])
-\style(timetable, tab-stops: (at: end, align: end, leader: ". "))
+\style(timetable, tab-stops: [(at: end, align: end, leader: ". ")])
 
 \paginate(guide){
 \heading{Saturday on the river}

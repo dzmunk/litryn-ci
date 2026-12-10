@@ -17,7 +17,7 @@
  \frame(running, x: 0.65in, y: 0.35in, width: 5in, height: 0.35in, text-style: furniture){\edition}
 }
 
-\page(cover, width: 8in, height: 10in, bleed: 0.125in, decorations: journal){
+\page(cover, width: 8in, height: 10in, bleed: 0.125in, decorations: [journal]){
   \line(x: 0.65in, y: 0.9in, to: (x: 6.7in, y: 0in), stroke: (r: 24, g: 88, b: 111))
   \group(x: 0.65in, y: 4.1in, width: 6.7in, height: 4in, fit: cover, clip: bounds){
     \image("resources/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7")
@@ -26,13 +26,13 @@
   \frame(image-caption, x: 0.65in, y: 8.3in, width: 6.5in, height: 0.7in, text-style: caption){A drawn river and three stopping places. Original illustration; the image is part of this project, not a network reference.}
   \frame(title, x: 0.65in, y: 1.15in, width: 6.7in, height: 1.4in){\block(body, composer: paragraph){\heading{A river, in four pages}}}
 }
-\page(walk, width: 8in, height: 10in, bleed: 0.125in, decorations: journal){
+\page(walk, width: 8in, height: 10in, bleed: 0.125in, decorations: [journal]){
   \rectangle(x: 0.65in, y: 5.9in, width: 6.7in, height: 2.8in, fill: (r: 237, g: 231, b: 212))
   \frame(article-open, x: 0.65in, y: 1.9in, width: 6.7in, height: 3.6in, gutter: 0.4in, columns: 2)
   \frame(quote, x: 1in, y: 6.2in, width: 5.6in, height: 2in){\block(pullquote, composer: paragraph){The thread belongs to the story. A frame gives it a place.}}
   \frame(walk-title, x: 0.65in, y: 0.95in, width: 6.7in, height: 0.65in){\block(body, composer: paragraph){\heading(level: 2){Follow the water}}}
 }
-\page(measure, width: 8in, height: 10in, bleed: 0.125in, decorations: journal){
+\page(measure, width: 8in, height: 10in, bleed: 0.125in, decorations: [journal]){
   \rectangle(x: 4.05in, y: 1.9in, width: 3.3in, height: 6.6in, fill: (r: 226, g: 236, b: 236))
   \frame(article-middle, x: 0.65in, y: 1.9in, width: 3.1in, height: 6.7in)
   \frame(measure-title, x: 0.65in, y: 0.95in, width: 6.7in, height: 0.65in){\block(body, composer: paragraph){\heading(level: 2){Keep the evidence}}}
@@ -44,7 +44,7 @@
 
 \strong{Check.} A proof is ready only when the current native publication fits.}
 }
-\page(workshop, width: 8in, height: 10in, bleed: 0.125in, decorations: journal){
+\page(workshop, width: 8in, height: 10in, bleed: 0.125in, decorations: [journal]){
   \line(x: 0.65in, y: 4.7in, to: (x: 6.7in, y: 0in), stroke: (r: 204, g: 104, b: 67))
   \frame(article-end, x: 0.65in, y: 1.9in, width: 6.7in, height: 2.5in, gutter: 0.4in, columns: 2)
   \frame(colophon, x: 0.65in, y: 5.1in, width: 6.7in, height: 3.7in, gutter: 0.4in, columns: 2){\block(body, composer: line){\strong{Make this issue your own.}

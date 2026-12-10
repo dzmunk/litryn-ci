@@ -20,7 +20,7 @@ const source = String.raw`\style(basic,align:justify)
   \frame(f,x:1in,y:1in,width:3in,height:2in)
   \frame(g,x:1in,y:3in,width:3in,height:2in)
 }
-\story(a,through:f){Alpha}
+\story(a,through:[f]){Alpha}
 \story(b,through:[g]){\block(composer:line){Beta}}
 `;
 let mismatchClosed = 0;
@@ -293,9 +293,9 @@ try {
     assert.equal(current.compositionView, 'Publication');
     // A temporarily dangling frame reference stands in, left out of its list; source and
     // history remain.
-    const listAt = Buffer.from(current.source, 'base64').toString().indexOf('through: frame');
+    const listAt = Buffer.from(current.source, 'base64').toString().indexOf('through: [frame]');
     await command('source', {
-        changes: [{ from: listAt + 9, to: listAt + 14, text: 'missing' }],
+        changes: [{ from: listAt + 10, to: listAt + 15, text: 'missing' }],
     });
     current = await post('render', { sections: true });
     assert.equal(current.renderStatus, 0);
@@ -556,7 +556,7 @@ try {
             [
                 'owner-decorations',
                 { owner: '@paginate1', decorations: ['folio'] },
-                '(decorations: folio)',
+                '(decorations: [folio])',
             ],
             ['story-style', { story: '@@paginate1', style: 'body' }, '(text-style: body)'],
         ];

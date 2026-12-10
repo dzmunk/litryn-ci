@@ -27,23 +27,4 @@ litryn_result litryn_authored_decode_string(const litryn_source *source, litryn_
 litryn_result litryn_authored_string_span(const litryn_authored_result *authored,
                                           litryn_authored_handle value, size_t start, size_t length,
                                           litryn_authored_origin *out);
-
-/* A list option's value read as a list (LANGUAGE "Values"): a sequence's entries in order,
- * or one item written without brackets, which is the list of that one item; `[]` is empty. The
- * one place a list option admits its short form: each reader then admits each item as its own.
- * `bare` says the value is that one item, `value` the value as written. */
-typedef struct litryn_authored_list
-{
-    litryn_authored_handle value;
-    size_t count;
-    bool bare;
-} litryn_authored_list;
-
-litryn_result litryn_authored_list_read(const litryn_authored_result *authored,
-                                        litryn_authored_handle value, litryn_authored_list *out);
-
-/* Item `index` of a list litryn_authored_list_read read: an entry's target, or the bare item. */
-litryn_result litryn_authored_list_item(const litryn_authored_result *authored,
-                                        const litryn_authored_list *list, size_t index,
-                                        litryn_authored_handle *out);
 #endif

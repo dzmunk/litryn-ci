@@ -1561,10 +1561,10 @@ static bool protrusion_amounts(void)
          "right"},
         {"[(characters:\".\",left:1%,left:2%)]", "left:2%", LITRYN_DOCUMENT_CONFIG_CONFLICT, NULL},
         {"[1]", "1", LITRYN_DOCUMENT_CONFIG_TYPE,
-         "composition `protrusion-amounts` expects an entry, or a list of entries, each with "
-         "characters and left, right or both"},
-        /* One entry alone is the list of it, refused as that entry would be. */
-        {"(characters:\".\")", "(characters:\".\")", LITRYN_DOCUMENT_CONFIG_MISSING, NULL},
+         "composition `protrusion-amounts` expects a list of entries, each with characters and "
+         "left, right or both"},
+        {"(characters:\".\",left:1%)", "(characters:\".\",left:1%)", LITRYN_DOCUMENT_CONFIG_TYPE,
+         NULL},
         {"true", "true", LITRYN_DOCUMENT_CONFIG_TYPE, NULL},
     };
 
@@ -1623,12 +1623,6 @@ static bool amounts_spelling(void)
     CHECK(out.length == sizeof(expected) - 1 && !memcmp(out.data, expected, out.length));
     out.length = 1;
     CHECK(litryn_protrusion_amounts_spell(NULL, 0, &out) == LITRYN_OK && out.length == 1);
-    /* One entry stands alone, without brackets. */
-    length = spelled_entry(entries, LITRYN_PROTRUSION_UNSET, 700, ".,", 2);
-    CHECK(litryn_protrusion_amounts_spell(entries, length, &out) == LITRYN_OK);
-    static const char alone[] = "x(characters: \".,\", right: 70%)";
-    CHECK(out.length == sizeof(alone) - 1 && !memcmp(out.data, alone, out.length));
-    out.length = 1;
 
     static const struct
     {

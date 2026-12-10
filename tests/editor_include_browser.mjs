@@ -367,7 +367,7 @@ try {
         await ready();
         const drawn = await source();
         assert.match(drawn, /\\page\(plate, size: a6\)\{[^]*\\frame\(\s*frame1,[^]*\}\n\\paginate/);
-        assert.match(drawn, /\\story\(story1, through: frame1\)\{\}/);
+        assert.match(drawn, /\\story\(story1, through: \[frame1\]\)\{\}/);
         await click(hook('edit.undo'));
         await b.wait(async () => (await source()) === paged);
         await ready();

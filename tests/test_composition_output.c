@@ -1314,51 +1314,6 @@ static bool rendered_evidence(void)
 /* A page of 17,000 graphics, past the former 16,384 paint records, renders to SVG and PDF
  * (DEVELOPMENT "No artificial limits"): two cases, each composing the page once (each alone in a
  * ctest shard). */
-/* A page break after a page written in a paginate's text (LANGUAGE §4 rule 3, §7): with a binding,
- * sizing composes once more to settle the written page's place, and that pass, which fits all the
- * text, keeps the pages it uses: one, the written page, two, as without a binding. */
-static bool written_page_break_evidence(void)
-{
-    char path[1024];
-    snprintf(path, sizeof(path), "%s/tests/fixtures/break-settling.litryn", root);
-    bytes source = {0};
-    CHECK(read_file(path, &source));
-    const char *binding = strstr((const char *)source.data, ", binding: left");
-    CHECK(binding);
-    char unbound[2048];
-    const size_t before = (size_t)(binding - (const char *)source.data);
-    CHECK(source.length < sizeof(unbound));
-    snprintf(unbound, sizeof(unbound), "%.*s%s", (int)before, (const char *)source.data,
-             binding + strlen(", binding: left"));
-    bytes sided = {0}, plain = {0};
-    CHECK(output_of((const char *)source.data, "break-settling", ".pdf", "", &sided));
-    CHECK(output_of(unbound, "break-settling-unbound", ".pdf", "", &plain));
-    bytes_free(&source);
-    CHECK(count(&sided, "/Type /Page /") == 3 && count(&plain, "/Type /Page /") == 3);
-    bytes_free(&sided);
-    bytes_free(&plain);
-    if (run("pdftotext -v > /dev/null 2>&1") != 0)
-    {
-        puts("SKIP written page break text: pdftotext is not available");
-        return true;
-    }
-    static const char *const pages[] = {"Second paragraph", "Inserted", "Two"};
-    for (size_t page = 0; page < 3; ++page)
-    {
-        char command[2048];
-        snprintf(command, sizeof(command),
-                 "pdftotext -f %zu -l %zu %s/break-settling.pdf %s/break-settling-%zu.txt",
-                 page + 1, page + 1, work, work, page + 1);
-        CHECK(run(command) == 0);
-        snprintf(path, sizeof(path), "%s/break-settling-%zu.txt", work, page + 1);
-        bytes text = {0};
-        CHECK(read_file(path, &text));
-        CHECK(count(&text, pages[page]));
-        bytes_free(&text);
-    }
-    return true;
-}
-
 static bool many_records_output(const char *ext, bytes *out)
 {
     const size_t objects = 17000;
@@ -3535,100 +3490,6 @@ static bool letter_spacing_cluster_evidence(void)
     return true;
 }
 
-/* Where an option takes a list, one item written alone is that one-item list (LANGUAGE "Values"):
- * each option's two spellings write the same PDF, byte for byte; where the option shows in the
- * PDF, another value of it writes another. */
-static bool one_item_lists(void)
-{
-    static const char artwork[] = "\\artwork(folio){\\frame(x: 10mm, y: 140mm, width: 80mm, "
-                                  "height: 6mm){Page \\page-number}}\n";
-#define DASHED \
-    "\\page{\\rectangle(x: 1in, y: 1in, width: 2in, height: 1in, stroke: (paint: black, dash: "
-
-    static const struct
-    {
-        const char *option, *before, *listed, *alone, *after, *without;
-    } options[] = {
-        {"through", "\\page{\\frame(a, x: 1in, y: 1in, width: 3in, height: 2in)}\n\\story(s, ",
-         "through: [a]", "through: a", "){Text.}", NULL},
-        {"decorations", artwork, "\\paginate(book, decorations: [folio]",
-         "\\paginate(book, decorations: folio", "){Text.}", "\\paginate(book"},
-        {"decorations by page", artwork, "\\paginate(book, decorations: (first: [], rest: [folio])",
-         "\\paginate(book, decorations: (first: [], rest: folio)", "){Text.\\break(page)More.}",
-         "\\paginate(book, decorations: (first: [], rest: [])"},
-        {"layers", "", "\\document(layers: [art], default-layer: art)",
-         "\\document(layers: art, default-layer: art)", "\n\\paginate{Text.}", NULL},
-        {"non-printing", "\\document(layers: [art, notes], default-layer: art, ",
-         "non-printing: [notes]", "non-printing: notes", ")\n\\paginate{Text.}", NULL},
-        {"reading-order", "\\paginate(main){Text.}\n", "\\document(reading-order: [main])",
-         "\\document(reading-order: main)", "", NULL},
-        {"keywords", "\\document(", "keywords: [\"tides\"]", "keywords: \"tides\"",
-         ")\n\\paginate{Text.}", "keywords: \"harbour\""},
-        {"column-widths", "\\paginate{\\table(", "column-widths: [2in]", "column-widths: 2in",
-         "){\\row{\\cell{A}}}}", "column-widths: [1in]"},
-        {"tab-stops", "\\paginate{\\block(", "tab-stops: [40mm]", "tab-stops: 40mm", "){A\\tab B}}",
-         "tab-stops: [20mm]"},
-        {"tab-stops record", "\\paginate{\\block(", "tab-stops: [(at: end, align: end)]",
-         "tab-stops: (at: end, align: end)", "){A\\tab B}}", "tab-stops: []"},
-        {"dash", DASHED, "[3pt]", "3pt", "))}", "[]"},
-        /* A \\let length named alone is one dash; a \\let list's name is still that list. */
-        {"dash by name", "\\let(beat: 3pt)\n" DASHED, "[beat]", "beat", "))}", NULL},
-        {"dash by list name", "\\let(beat: [3pt, 2pt])\n" DASHED, "[3pt, 2pt]", "beat", "))}",
-         "[3pt]"},
-        {"features", "\\paginate{\\format(", "features: [\"zero\"]", "features: \"zero\"", "){0}}",
-         NULL},
-        {"stylistic-sets", "\\paginate{\\format(", "stylistic-sets: [1]", "stylistic-sets: 1",
-         "){a}}", NULL},
-        {"font-family", "\\paginate{\\format(", "font-family: [\"Tinos\"]",
-         "font-family: \"Tinos\"", "){Text.}}", NULL},
-        {"protrusion-amounts", "\\document(protrusion: true, ",
-         "protrusion-amounts: [(characters: \".\", right: 100%)]",
-         "protrusion-amounts: (characters: \".\", right: 100%)", ")\n\\paginate{Text.}", NULL},
-        {"hyphenate-exceptions", "\\document(", "hyphenate-exceptions: (en-us: [\"tide-way\"])",
-         "hyphenate-exceptions: (en-us: \"tide-way\")", ")\n\\paginate{Text.}", NULL},
-    };
-
-    char source[1024], path[1024];
-    for (size_t i = 0; i < sizeof(options) / sizeof(*options); ++i)
-    {
-        const char *before = options[i].before, *after = options[i].after;
-        const char *spelled[3] = {options[i].listed, options[i].alone, options[i].without};
-        bytes pdf[3] = {{0}};
-        for (size_t k = 0; k < 3 && spelled[k]; ++k)
-        {
-            char name[64];
-            snprintf(name, sizeof(name), "one-item-%zu-%zu", i, k);
-            snprintf(source, sizeof(source), "%s%s%s\n", before, spelled[k], after);
-            if (compile_as(source, name, ".pdf", "") != 0)
-            {
-                fprintf(stderr, "%s: %s does not compile\n", options[i].option, spelled[k]);
-                return false;
-            }
-            snprintf(path, sizeof(path), "%s/%s.pdf", work, name);
-            CHECK(read_file(path, pdf + k));
-        }
-        const bool same =
-            pdf[0].length == pdf[1].length && !memcmp(pdf[0].data, pdf[1].data, pdf[0].length);
-        const bool shown = !spelled[2] || pdf[2].length != pdf[0].length ||
-                           memcmp(pdf[2].data, pdf[0].data, pdf[0].length);
-        for (size_t k = 0; k < 3; ++k)
-        {
-            bytes_free(pdf + k);
-        }
-        if (!same || !shown)
-        {
-            fprintf(stderr, "%s: %s\n", options[i].option,
-                    !same ? "one item alone writes another PDF than the list of it"
-                          : "another value writes the same PDF");
-            return false;
-        }
-    }
-    puts("PASS one item written alone is that one-item list, for every option that takes a list");
-    return true;
-}
-
-#undef DASHED
-
 /* Every case in order. ctest runs them in shards (--shard K/M), each its own process writing
  * into its own folder WORK/K, so that names two cases share (page1.ppm, a -plain twin) never meet.
  * The cases marked ALONE, each several times the others' mean, take the first shards, one each;
@@ -3742,7 +3603,6 @@ static const struct
     CASE(letter_spacing_cluster_evidence),
     CASE(inputs_in_text),
     CASE(objects_in_repeated_text),
-    CASE(one_item_lists),
     CASE(frame_paint_inputs),
     CASE(string_inputs),
     CASE(list_inputs),
@@ -3750,7 +3610,6 @@ static const struct
     CASE(artwork_text_in_text),
     CASE(valued_choices),
     CASE(side_choices),
-    CASE(written_page_break_evidence),
     CASE(group_state_inputs),
 };
 

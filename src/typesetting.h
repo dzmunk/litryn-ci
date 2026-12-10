@@ -758,6 +758,10 @@ litryn_typesetting_glyphs(const litryn_typesetting_view *v, size_t i)
 litryn_result litryn_typesetting_shape(litryn_allocator allocator,
                                        const litryn_typesetting_request *request,
                                        litryn_typesetting_report *out);
+/* A retained result read again for the same text realized again: its itemization (and the
+ * typography its runs' keys index) is now `itemization`, whose content equals the one it was made
+ * from. */
+void litryn_typesetting_rebind(litryn_typesetting_result *, const litryn_text_itemization *);
 void litryn_typesetting_destroy(litryn_typesetting_result *result);
 /* Counts the patches of a retained result: one more each time a call patches it. */
 litryn_u64 litryn_typesetting_generation(const litryn_typesetting_result *result);

@@ -282,7 +282,7 @@ formula's start stop and the object's own cell is `continued`, with only its end
 One C implementation answers point-to-stop, same-group ranges, logical adjacency and visual movement
 (`litryn_edit_move`, exact signed preferred x) from bounded indexes, without allocation or source,
 font or layout access. A horizontal press moves one visible position (co-located affinities resolve
-to `after`); carets cross into adjacent Text or blanks of their group and move vertically along its
+to `after`, a boundary at a soft line end to the next line's start); carets cross into adjacent Text or blanks of their group and move vertically along its
 lines; other ties refuse. Blanks may lie inside a range, never end one across targets; GAP cells and
 other groups never contribute. The range index answers in O(log N + K), two size_t a cell.
 JavaScript supplies only transformed input and opaque IDs and stops. Eligibility, bidi and

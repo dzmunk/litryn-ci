@@ -3489,6 +3489,22 @@ static litryn_result move_same_target(const litryn_native_edit *v, litryn_inspec
                     candidate = partner;
                 }
             }
+            /* Right onto a soft line end (a wrap, or a word hyphenated there) stands downstream,
+             * at the next line's start, where typing appears, as Word's caret does; only End
+             * gives the line end's own place (litryn_native_edit_line_edge). Left onto it from
+             * the next line stands there too, so the boundary shows once. */
+            else if (next && candidate.after && destination + 1 < v->visual_count &&
+                     v->visual[destination + 1].line != v->visual[destination].line)
+            {
+                litryn_native_edit_stop downstream;
+                TRY(visit(v, &h));
+                TRY(litryn_native_edit_stop_get(v, id, v->visual[destination + 1].stop,
+                                                &downstream));
+                if (same_boundary(&candidate, &downstream) && downstream.line != candidate.line)
+                {
+                    candidate = downstream;
+                }
+            }
             h.outcome = LITRYN_NATIVE_EDIT_CARET;
             h.stop = candidate;
         }
