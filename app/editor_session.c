@@ -430,13 +430,15 @@ static litryn_result book_step_make(litryn_allocator allocator,
  * when it continues the run (the same run, nothing else since, starting where the run's text
  * ends), and a letter typed after a space or punctuation that followed a letter opens a step of
  * its own. Cuts fall in the insertion where the typed text's scalars stand: its own bytes, a mark
- * the source escapes or a space spelled \space{}; an insertion spelled otherwise is not cut, and
- * then joins nothing if it would be. Past the history's limits the edit is one step of its own. */
+ * the source escapes or a space spelled \space (its name ended or not); an insertion spelled
+ * otherwise is not cut, and then joins nothing if it would be. Past the history's limits the edit
+ * is one step of its own. */
 static litryn_result typed_prepare(litryn_editor_session *s, const litryn_source *source,
                                    const litryn_source_edit *edit, size_t *end, typing_state *state,
                                    litryn_source_history_entry **out)
 {
-    static const unsigned char space[] = "\\space{}";
+    static const unsigned char space[] = "\\space";
+    static const unsigned char name_end[] = LITRYN_EDIT_NAME_END;
     const litryn_source_history_info info = litryn_source_history_get(s->history);
     bool join = s->typing_run == s->typing && info.content == s->typing_content && info.cursor &&
                 info.cursor == info.steps && !s->typing_deleted && !edit->delete_length &&
@@ -499,6 +501,11 @@ static litryn_result typed_prepare(litryn_editor_session *s, const litryn_source
                  !memcmp(insert + b, space, sizeof(space) - 1))
         {
             b += sizeof(space) - 1;
+            if (inserted - b >= sizeof(name_end) - 1 &&
+                !memcmp(insert + b, name_end, sizeof(name_end) - 1))
+            {
+                b += sizeof(name_end) - 1;
+            }
         }
         else
         {

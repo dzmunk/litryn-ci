@@ -777,9 +777,7 @@ static bool story_staging(void)
         "\\story(b,through:[g]){Beta}\n"
         "\n"
         "\n";
-    /* Two complete scenes coexist; expand test bookkeeping, not engine quotas. */
-    test_allocation tracking[2048] = {0};
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 2048};
+    test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
     policy.editable = true;
     litryn_live_session *session;
