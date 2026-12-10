@@ -11,7 +11,7 @@
   protrusion: true,                           -- microtype protrusion=true
   orphans: 2, widows: 2,                      -- \clubpenalty = \widowpenalty = 10000
   footnote-rule: (width: 0.4pt, length: 1.8in), footnote-space: 10.8pt,
-  hyphenate-exceptions: (en-us: ["Hal-vor-sen"]))
+  hyphenate-exceptions: (en-us: "Hal-vor-sen"))
 
 \style(for: \heading, font-size: 14.4pt, leading: 18pt, space-before: 0pt,
   space-after: 6pt, first-indent: 0pt, hyphenate: false)

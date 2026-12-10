@@ -10,7 +10,7 @@
 \document(font-size: 11pt, leading: 15pt, align: start)
 \style(notice, direction: rtl, stroke: (top: black), box-width: 20mm, inset: (top: 1.5mm))
 \style(gloss, direction: ltr, italic: true)
-\style(times, direction: rtl, tab-stops: [(at: end, align: end, leader: ". ")])
+\style(times, direction: rtl, tab-stops: (at: end, align: end, leader: ". "))
 \style(welcome, drop-cap: 2)
 
 \paginate(sign, size: a6, margin: 12mm){

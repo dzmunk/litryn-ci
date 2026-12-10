@@ -114,7 +114,15 @@ typedef enum litryn_editor_command_kind
     /* An object written in a story's text (litryn_live_text_object_at) given options: from its
      * index among its story's figures; text the story's id, then each option's name and its
      * spelling, each NUL-ended, an empty spelling removing it. One source edit. */
-    LITRYN_EDITOR_TEXT_OBJECT_SET
+    LITRYN_EDITOR_TEXT_OBJECT_SET,
+    /* An object written in a story's text carried to a text position: from its index among its
+     * story's figures; target the position, a collapsed visual target of the current publication;
+     * text the story's id. One source edit. */
+    LITRYN_EDITOR_TEXT_OBJECT_MOVE,
+    /* Every paragraph a selection touches made a heading of `level` (1 to 6), or all of them one
+     * list or one quote (`paragraph_kind`, litryn_live_paragraph_kind_apply); a selection as
+     * SET_FORMAT's. One source edit. */
+    LITRYN_EDITOR_PARAGRAPH_KIND
 } litryn_editor_command_kind;
 
 typedef struct litryn_editor_command
@@ -140,6 +148,8 @@ typedef struct litryn_editor_command
     size_t to;
     litryn_authored_wrapper_kind wrapper;
     litryn_authored_edit_wrapper_state wrapper_state;
+    litryn_live_paragraph_kind paragraph_kind; /* PARAGRAPH_KIND, with a heading's `level`. */
+    unsigned level;
     litryn_u64 snapshot;
     bool saved;
     litryn_composition_field composition_field;
@@ -221,6 +231,10 @@ typedef struct litryn_editor_receipt
     bool has_selection;
     size_t selection_from;
     size_t selection_to;
+    /* Undo or Redo took a step changing an object, on a page or written in text, as the canvas,
+     * Layers and Properties do: the selection's interval lies in that object's source, and the
+     * editor selects and shows the object. */
+    bool history_object;
     litryn_live_edit_target reveal;
     litryn_source_projection_patch patch;
     const litryn_editor_composition_state *composition; /* Borrowed query response only. */
@@ -464,5 +478,9 @@ litryn_result litryn_editor_session_prepare_story(litryn_editor_session *, litry
 litryn_result litryn_editor_session_snapshot(const litryn_editor_session *, litryn_live_snapshot *);
 /* See litryn_live_release_paint. */
 void litryn_editor_session_release_paint(litryn_editor_session *);
+/* See litryn_live_restore_units. */
+litryn_result litryn_editor_session_restore_units(litryn_editor_session *);
+/* See litryn_live_piece_bytes. */
+litryn_result litryn_editor_session_piece_bytes(litryn_editor_session *, size_t piece);
 
 #endif

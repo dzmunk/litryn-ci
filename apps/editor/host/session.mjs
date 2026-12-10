@@ -1950,8 +1950,9 @@ export async function createEditorHost({
                     Buffer.from(body.expression, 'utf8'),
                 ]);
             } else if (body.kind === 'free-move' && route === 'command') {
-                // Its index among its story's figures, 1 to resize or 0 to move, the displacement
-                // across and down in sixty-fourths of an inch, then its story's id.
+                // Its index among its story's figures, the grip dragged (0 its box; free_drag.ts
+                // dragWord), the pointer's displacement across and down in sixty-fourths of an
+                // inch, then its story's id.
                 const step = (n) => Number.isSafeInteger(n) && Math.abs(n) <= 64000000;
                 if (
                     typeof body.story !== 'string' ||
@@ -1959,17 +1960,38 @@ export async function createEditorHost({
                     body.story.includes('\0') ||
                     !Number.isSafeInteger(body.figure) ||
                     body.figure < 0 ||
-                    typeof body.resize !== 'boolean' ||
+                    !Number.isInteger(body.grip) ||
+                    body.grip < 0 ||
+                    body.grip > 63 ||
                     !step(body.dx) ||
                     !step(body.dy)
                 )
                     throw Error('Invalid free move');
                 const head = Buffer.alloc(32);
                 head.writeBigUInt64BE(BigInt(body.figure));
-                head.writeBigUInt64BE(body.resize ? 1n : 0n, 8);
+                head.writeBigUInt64BE(BigInt(body.grip), 8);
                 head.writeBigInt64BE(BigInt(body.dx), 16);
                 head.writeBigInt64BE(BigInt(body.dy), 24);
                 op = OP.free_move;
+                payload = Buffer.concat([head, Buffer.from(body.story, 'utf8')]);
+            } else if (body.kind === 'text-object-move' && route === 'command') {
+                // An object in text carried to a text position (EDITOR_APP "Objects in text"): its
+                // index among its story's figures, the position as a collapsed visual target (ten
+                // ids, as a visual edit's), then its story's id.
+                if (
+                    typeof body.story !== 'string' ||
+                    !body.story ||
+                    body.story.includes('\0') ||
+                    !Number.isSafeInteger(body.figure) ||
+                    body.figure < 0 ||
+                    !Array.isArray(body.target) ||
+                    body.target.length !== 10
+                )
+                    throw Error('Invalid move of an object in text');
+                const head = Buffer.alloc(88);
+                head.writeBigUInt64BE(BigInt(body.figure));
+                body.target.forEach((v, i) => head.writeBigUInt64BE(id(v), 8 + i * 8));
+                op = OP.text_object_move;
                 payload = Buffer.concat([head, Buffer.from(body.story, 'utf8')]);
             } else if (body.kind === 'text-object-set' && route === 'command') {
                 // Options of an object in text (EDITOR_APP "Objects in text"): its figure, its
@@ -2326,6 +2348,26 @@ export async function createEditorHost({
                 ];
                 payload = Buffer.alloc(120);
                 fields.forEach((value, i) => payload.writeBigUInt64BE(id(String(value)), i * 8));
+            } else if (body.kind === 'paragraph-kind' && route === 'command') {
+                // Every paragraph the selection touches made a heading of `level`, or all of them
+                // one list, numbered list or quote: a format's selection, then the kind in bits
+                // 0 to 7 and a heading's level in bits 8 to 15.
+                const kind = ['heading', 'list', 'numbered-list', 'quote'].indexOf(body.paragraph);
+                if (
+                    typeof body.visual !== 'boolean' ||
+                    kind < 0 ||
+                    (kind === 0
+                        ? !Number.isInteger(body.level) || body.level < 1 || body.level > 6
+                        : body.level !== undefined) ||
+                    !Array.isArray(body.target) ||
+                    body.target.length !== 10
+                )
+                    throw Error('Invalid paragraph kind intention');
+                op = OP.paragraph_kind;
+                const fields = [body.visual ? 1 : 0, 0, 0, body.from, body.to, ...body.target];
+                payload = Buffer.alloc(128);
+                fields.forEach((value, i) => payload.writeBigUInt64BE(id(String(value)), i * 8));
+                payload.writeBigUInt64BE(BigInt(kind) | (BigInt(body.level ?? 0) << 8n), 120);
             } else if (route === 'format-state') throw Error('Invalid command query');
             else if (body.kind === 'source') {
                 op = 2;

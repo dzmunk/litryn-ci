@@ -52,6 +52,9 @@ type EditorEvents = {
     'focus-source': undefined;
     /** Return the keyboard to the page or the source pane, whichever was in use. */
     'focus-page': undefined;
+    /** Undo or Redo took an object's step: select the object whose source holds the restored
+     * interval once the publication of that revision is read, and show it (edits/history_object). */
+    'history-object': { from: number; to: number; revision: string };
     'open-dialog': DialogName;
     'close-dialog': DialogName;
     'toggle-panel': PanelName;

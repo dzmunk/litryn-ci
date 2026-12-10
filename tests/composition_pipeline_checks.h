@@ -354,7 +354,7 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
                                           64000000, 10000,  10000,  10000,    false,   false};
     litryn_native_inspection *inspection;
     CHECK(litryn_inspection_capture_bands(a, (litryn_allocator){0}, frame, bounds.data,
-                                          bounds.length, &targets, &gaps, NULL, NULL, 0, il,
+                                          bounds.length, NULL, &targets, &gaps, NULL, NULL, 0, il,
                                           &inspection, NULL) == LITRYN_OK);
     litryn_native_edit_capture capture;
     CHECK(litryn_native_edit_capture_create(a, (litryn_allocator){0}, frame, inspection, &targets,
@@ -391,8 +391,8 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
             litryn_native_inspection *again = NULL;
             litryn_native_edit_capture again_edit = {0};
             litryn_result r = litryn_inspection_capture_bands(
-                c, share ? a : (litryn_allocator){0}, frame, bounds.data, bounds.length, &targets,
-                &gaps, &reuse, NULL, 0, il, &again, NULL);
+                c, share ? a : (litryn_allocator){0}, frame, bounds.data, bounds.length, NULL,
+                &targets, &gaps, &reuse, NULL, 0, il, &again, NULL);
             if (r == LITRYN_OK)
             {
                 r = litryn_native_edit_capture_create(c, share ? a : (litryn_allocator){0}, frame,

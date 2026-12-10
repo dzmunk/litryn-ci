@@ -477,6 +477,27 @@ litryn_result litryn_authored_format_range_plan(litryn_allocator allocator,
                                                 litryn_authored_edit_capability *out_capability,
                                                 litryn_authored_edit_measurement *out_measurement);
 
+/* The selected text's source bytes a mark shows on, as the evaluated text reads it (a named
+ * style's, a property's, a wrapper's): ascending, disjoint [start, end) pairs, `count` of them.
+ * `on` is the mark an override writes. */
+typedef struct litryn_authored_format_shown
+{
+    const size_t *ranges;
+    size_t count;
+    bool on;
+} litryn_authored_format_shown;
+
+/* A mark set or cleared where the wrappers alone cannot (a style's, a property's own mark): each
+ * selected fragment whose mark differs from `shown->on` is wrapped, innermost, in the kind's
+ * wrapper to set it, or in a `\\format` of its one property to clear it (`font-weight: 400`,
+ * `italic: false`, `underline: false`, `strike: false`), which wins over every scope around it.
+ * Fragments already showing the mark asked for are left alone. */
+litryn_result litryn_authored_format_override_range_plan(
+    litryn_allocator, const litryn_authored_format_range *, litryn_authored_wrapper_kind,
+    const litryn_authored_format_shown *, litryn_authored_text_edit_plan **,
+    litryn_authored_edit_disposition *, litryn_authored_edit_capability *,
+    litryn_authored_edit_measurement *);
+
 /* Apply an explicit named Style to proved Text intervals. The source planner
  * validates only the bounded symbol spelling; the calling semantic owner must
  * establish that this style exists in the current publishing graph. Existing
@@ -484,6 +505,15 @@ litryn_result litryn_authored_format_range_plan(litryn_allocator allocator,
  * The returned plan owns its copied spelling and carries normal source evidence. */
 litryn_result litryn_authored_named_style_range_plan(
     litryn_allocator, const litryn_authored_format_range *, const unsigned char *name,
+    size_t length, litryn_authored_text_edit_plan **, litryn_authored_edit_disposition *,
+    litryn_authored_edit_capability *, litryn_authored_edit_measurement *);
+
+/* A `\\format` of the caller's options, written as source spells them (`font-size: 14pt`),
+ * round proved Text intervals as a named style's is. The planner checks only that they are one
+ * line of balanced parentheses without braces; the calling owner proves them a text property's
+ * and that the result parses. */
+litryn_result litryn_authored_options_format_range_plan(
+    litryn_allocator, const litryn_authored_format_range *, const unsigned char *options,
     size_t length, litryn_authored_text_edit_plan **, litryn_authored_edit_disposition *,
     litryn_authored_edit_capability *, litryn_authored_edit_measurement *);
 
@@ -526,9 +556,21 @@ typedef struct litryn_authored_paragraph_header
     size_t count;
     const unsigned char *opening;
     size_t opening_length;
+    bool within; /* The opening written round the paragraph inside its own scope, not round it. */
 } litryn_authored_paragraph_header;
 
 litryn_authored_handle litryn_authored_paragraph_scope(const litryn_authored_format_range *);
+/* The bytes the one paragraph of `range` stands in, as a scope written round it and its
+ * neighbours would hold them: its own scope whole when it has one, else its paragraph up to the
+ * spaces and line endings that end its last line (*out_comment when a comment ends it, so a
+ * closer written there goes on a line of its own). Read only; grants no edit authority. */
+litryn_result litryn_authored_paragraph_extent(const litryn_authored_format_range *,
+                                               size_t *out_start, size_t *out_end,
+                                               bool *out_comment);
+/* The first byte of the body of the construct whose header (its name or options, before its
+ * body) holds the byte `at`: where a caret on a header line in Source reaches that construct's
+ * text. SIZE_MAX when no header holds it. Read only. */
+size_t litryn_authored_header_body(const litryn_syntax_tree *, size_t at);
 litryn_result litryn_authored_paragraph_header_range_plan(litryn_allocator,
                                                           const litryn_authored_format_range *,
                                                           const litryn_authored_paragraph_header *,
@@ -638,4 +680,11 @@ litryn_result litryn_edit_content_interior(const litryn_authored_text_edit_reque
                                            litryn_authored_content_scope, size_t *, size_t *,
                                            litryn_authored_edit_measurement *,
                                            litryn_authored_edit_capability *);
+
+/* Typed text as typing writes it into prose: a line feed `\newline{}`, a space run touching a
+ * horizontal neighbour (`left`, `right`) or a second space `\space{}`, syntax-bearing punctuation
+ * escaped, a `|` too when `pipe` (a bare row's body). Sizes with destination NULL, adding the
+ * width to *at; false on overflow. */
+bool litryn_authored_edit_encode_typed(unsigned char *destination, size_t *at, const void *text,
+                                       size_t length, bool left, bool right, bool pipe);
 #endif

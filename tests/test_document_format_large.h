@@ -56,8 +56,7 @@ static bool document_format_large(size_t paragraphs, size_t samples)
         size_t count, lead; /* lead: the bytes before the first letter */
     } rows[] = {
         {"Word", "\\strong{Word}", true, 2, 0},
-        {"a\\strong{b}\\emph{c}d", "\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}", true, 6,
-         0},
+        {"a\\strong{b}\\emph{c}d", "\\strong{ab}\\emph{\\strong{c}}\\strong{d}", true, 6, 0},
         {"\\strong{a\\emph{b}\\strong{c}d}", "a\\emph{b}cd", false, 4, 8},
         {"\\strong{a}\\strong{b}\\emph{\\strong{c}}d", "ab\\emph{c}d", false, 5, 8},
     };

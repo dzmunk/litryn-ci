@@ -131,7 +131,6 @@ static uint64_t lower_snapshot(const litryn_line_compose_view *c, const derived 
     S(d->tv, opportunities, opportunity_count);
     S(d->tv, adjustments, adjustment_count);
     S(d->pv, lines, line_count);
-    S(d->pv, opportunities, opportunity_count);
     S(d->pv, adjustments, adjustment_count);
 #undef S
     return h;

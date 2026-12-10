@@ -319,6 +319,214 @@ static bool sections_paint_allocation_failures(void)
     return true;
 }
 
+/* Whether a current output's piece has its retained bytes released. */
+static bool output_released(litryn_editor_session *session)
+{
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
+    for (size_t k = 0; k < snap.piece_count; ++k)
+    {
+        if (!snap.pieces[k].bytes && snap.pieces[k].length)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The current output whole, its released bytes made again first. */
+static bool output_whole(litryn_editor_session *session, litryn_vector *out)
+{
+    CHECK(litryn_editor_session_restore_units(session) == LITRYN_OK && !output_released(session));
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
+    CHECK(snapshot_whole(&snap, out));
+    return true;
+}
+
+/* The current output whole as a response writes it: each piece without bytes given them as it is
+ * reached, a window of pages at a time, the window before let go; at most one window's are held. */
+static bool output_streamed(litryn_editor_session *session, litryn_vector *out)
+{
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
+    CHECK(litryn_vector_init(out, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+    size_t buffer = 0, logical = 0, made = 0;
+    for (size_t k = 0; k <= snap.piece_count; ++k)
+    {
+        const size_t end = k < snap.piece_count ? snap.pieces[k].at : snap.sections_length;
+        CHECK(end >= logical && buffer + (end - logical) <= snap.html_length);
+        CHECK(litryn_vector_append(out, snap.html + buffer, end - logical) == LITRYN_OK);
+        buffer += end - logical;
+        logical = end;
+        if (k == snap.piece_count)
+        {
+            break;
+        }
+        const litryn_live_piece *piece = &snap.pieces[k];
+        if (!piece->bytes && piece->length)
+        {
+            CHECK(litryn_editor_session_piece_bytes(session, k) == LITRYN_OK && piece->bytes);
+            ++made;
+        }
+        CHECK(!piece->base64 &&
+              litryn_vector_append(out, piece->bytes, piece->length) == LITRYN_OK);
+        logical += piece->length;
+    }
+    /* Earlier windows' bytes were let go as later ones were made. */
+    size_t released = 0;
+    for (size_t k = 0; k < snap.piece_count; ++k)
+    {
+        released += !snap.pieces[k].bytes && snap.pieces[k].length;
+    }
+    CHECK(out->length == snap.sections_length && made && (made == 1 || released));
+    return true;
+}
+
+/* Retained packet bytes are released after each output (litryn_live_release_paint), new packet
+ * units are made without them, and they are made again from the publication's records when an
+ * output is written, a window of pages at a time as a response writes it or whole: through typing,
+ * lines moved onto later pages and pages added and removed, every output equals the same session's
+ * keeping them (litryn_live_native_policy.keep_retained), and under verify each release compared
+ * them with the bytes it let go. Making them again fails cleanly at each allocation and then
+ * succeeds. */
+static bool released_units_restored(void)
+{
+    char doc[16384] = "\\paginate(article){";
+    for (int k = 0; k < 90; ++k)
+    {
+        char paragraph[160];
+        snprintf(paragraph, sizeof(paragraph),
+                 "Paragraph %d tells the tide went out farther than anyone could see.%s", k,
+                 k < 89 ? "\n\n" : "}\n");
+        strcat(doc, paragraph);
+    }
+    static test_allocation tracking[1 << 16];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking,
+                                   .tracking_capacity = sizeof(tracking) / sizeof(tracking[0])};
+    litryn_live_native_policy native[3];
+    litryn_live_policy policy[3];
+    litryn_editor_session *session[3] = {NULL, NULL, NULL};
+    for (size_t i = 0; i < 3; ++i)
+    {
+        native[i] = session_native;
+        native[i].reuse_plans = native[i].update_sections = native[i].glyph_runs = true;
+        native[i].publication_reuse =
+            i == 2 ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+        native[i].keep_retained = i == 1;
+        native[i].queries_elsewhere = true;
+        native[i].retention_allocator =
+            i ? litryn_allocator_system() : test_allocator_make(&memory);
+        policy[i] = session_policy();
+        policy[i].native = &native[i];
+        CHECK(litryn_editor_session_create_with_files(
+                  i ? litryn_allocator_system() : test_allocator_make(&memory), 793 + i, &policy[i],
+                  doc, strlen(doc), NULL, 0, NULL, &session[i]) == LITRYN_OK);
+    }
+    static const char typed[] = "x";
+    static const char lines[] = "Added words that make the paragraph longer by more than two "
+                                "whole lines of this page, so that every later line moves down. ";
+    char pages[4096] = "";
+    for (int k = 0; k < 20; ++k)
+    {
+        strcat(pages, "Added paragraph that takes a page's share of lines.\n\n");
+    }
+
+    const struct
+    {
+        const char *at, *text;
+        bool erase;
+    } edits[] = {
+        {"Paragraph 40 ", typed, false}, {"Paragraph 41 ", typed, false},
+        {"Paragraph 3 ", lines, false},  {"Paragraph 3 ", lines, true},
+        {"Paragraph 2 ", pages, false},  {"Paragraph 50 ", typed, false},
+        {"Paragraph 2 ", pages, true},   {"Paragraph 60 ", typed, false},
+    };
+
+    size_t released = 0;
+    for (size_t e = 0; e <= sizeof(edits) / sizeof(edits[0]); ++e)
+    {
+        litryn_vector whole[3] = {{0}, {0}, {0}};
+        for (size_t i = 0; i < 3; ++i)
+        {
+            if (e)
+            {
+                size_t length = 0;
+                const char *bytes = (const char *)litryn_editor_session_bytes(session[i], &length);
+                const char *found =
+                    strstr(bytes, edits[e - 1].erase ? edits[e - 1].text : edits[e - 1].at);
+                CHECK(found);
+                const size_t at = (size_t)(found - bytes);
+                const size_t n = strlen(edits[e - 1].text);
+                const litryn_editor_source_change change =
+                    edits[e - 1].erase
+                        ? (litryn_editor_source_change){at, at + n, "", 0}
+                        : (litryn_editor_source_change){at, at, edits[e - 1].text, n};
+                litryn_editor_command edit = {.sequence = 1 + e,
+                                              .revision =
+                                                  litryn_editor_session_state(session[i]).revision,
+                                              .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                              .changes = &change,
+                                              .count = 1};
+                litryn_editor_receipt receipt;
+                CHECK(litryn_editor_session_execute(session[i], &edit, &receipt) == LITRYN_OK &&
+                      receipt.status == LITRYN_OK);
+            }
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session[i], &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            /* Kept units the release let go stand in this output without bytes; the control's and
+             * verify's never do. */
+            const bool none = !output_released(session[i]);
+            /* The releasing session's packet units are made without bytes, the first output's
+             * too; the control's and verify's hold them. */
+            CHECK(i ? none : !none);
+            released += !i && !none;
+            if (!i && e == 3)
+            {
+                for (size_t fail = 1;; ++fail)
+                {
+                    memory.fail_on_attempt = memory.attempts + fail;
+                    const size_t started = memory.attempts;
+                    const litryn_result r = litryn_editor_session_restore_units(session[0]);
+                    const bool reached = memory.attempts >= started + fail;
+                    memory.fail_on_attempt = 0;
+                    CHECK(!memory.metadata_error);
+                    if (!reached)
+                    {
+                        CHECK(r == LITRYN_OK && !output_released(session[0]));
+                        break;
+                    }
+                    CHECK(fail < 100000);
+                }
+            }
+            CHECK(i || e % 2 ? output_whole(session[i], &whole[i])
+                             : output_streamed(session[i], &whole[i]));
+            litryn_editor_session_release_paint(session[i]);
+        }
+        for (size_t i = 1; i < 3; ++i)
+        {
+            CHECK(whole[i].length == whole[0].length &&
+                  !memcmp(whole[i].data, whole[0].data, whole[0].length));
+        }
+        for (size_t i = 0; i < 3; ++i)
+        {
+            litryn_vector_destroy(&whole[i]);
+        }
+    }
+    CHECK(released == sizeof(edits) / sizeof(edits[0]) + 1);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        litryn_editor_session_destroy(session[i]);
+    }
+    CHECK(!memory.live_count);
+    printf("PASS released retained bytes: %zu outputs made them again equal to kept and verified "
+           "ones\n",
+           released);
+    return true;
+}
+
 /* The inspection capture stages a page's regions in parts (litryn_inspection_limits.part_regions,
  * here 40, so every page has many and lines cross them): edits that move lines onto other pages
  * pass the moved lines' regions on, a line across two parts of its old page built instead, and
@@ -774,6 +982,11 @@ static bool publication_multiline(void)
     }
     const char *boundaries[] = {"\\format(font-size:12pt){A }B", "\\strong{A }B",
                                 "\\format(font-size:12pt){A } B", "A \\format(font-size:12pt){ B}"};
+    /* A line break typed at a scope's edge is `\newline{}`; a space it would leave ending a line
+     * is written `\space{}`. */
+    const char *broken[] = {"\\format(font-size:12pt){A }\\newline{}B", "\\strong{A }\\newline{}B",
+                            "\\format(font-size:12pt){A }\\space{}\\newline{}B",
+                            "A\\newline{} \\format(font-size:12pt){ B}"};
     for (size_t i = 0; i < sizeof(boundaries) / sizeof(*boundaries); ++i)
     {
         const size_t at = (size_t)(strstr(publication_document, "Beta") - publication_document);
@@ -803,9 +1016,16 @@ static bool publication_multiline(void)
                                           .target = caret,
                                           .text = "\n",
                                           .length = 1};
+        char typed[2048];
+        CHECK(snprintf(typed, sizeof(typed), "%.*s%s%s", (int)at, publication_document, broken[i],
+                       publication_document + at + 4) > 0);
         CHECK(litryn_editor_session_execute(session, &command, &receipt) == LITRYN_OK &&
-              !receipt.update.committed && bytes_are(session, source) &&
-              litryn_editor_session_history(session).steps == 0);
+              receipt.status == LITRYN_OK && receipt.update.committed &&
+              bytes_are(session, typed) && litryn_editor_session_history(session).steps == 1);
+        command = (litryn_editor_command){.sequence = 3, .revision = 2, .kind = LITRYN_EDITOR_UNDO};
+        CHECK(litryn_editor_session_execute(session, &command, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && bytes_are(session, source) &&
+              litryn_editor_session_history(session).cursor == 0);
         litryn_editor_session_destroy(session);
     }
     return true;
@@ -1946,6 +2166,186 @@ static bool flow_counts_tried_first(void)
     return true;
 }
 
+/* Which decorations each page takes (LANGUAGE §7), as the published graph paints them: a list
+ * sets every page and a record only the keys it names, merged over the inherited value; `first`
+ * is where a paginate or a `break-before` starts a page, never a `\break` alone, which opens a
+ * page that takes `left`, `right` or `rest`; a side break's blank page takes none. Each page's
+ * decorations by artwork, pages apart, `-` for none. */
+static bool decorations_by_page(void)
+{
+    /* A body's paragraphs: #R twelve of the river's sentences, #H twelve of the harbour's, #T
+     * fourteen of the tide's. */
+    static const struct
+    {
+        char mark;
+        unsigned times;
+        const char *sentence;
+    } fills[] = {
+        {'R', 12,
+         "The river widens below the weir and the boats wait there for the tide to turn "
+         "again. "},
+        {'H', 12, "The harbour master posts the tides each morning on the board by the steps. "},
+        {'T', 14, "The river widens below the weir and the boats wait there for the tide. "},
+    };
+
+#define INSERTED "\\page{\\frame(x: 15mm, y: 20mm, width: 60mm, height: 10mm){Inserted page}}\n"
+
+    enum
+    {
+        CHAPTERS,
+        INSERTED_BEFORE,
+        INSERTED_WITHIN,
+        BREAKS
+    };
+
+    static const char *const bodies[] = {
+        "\\heading{One}\n#R\n\n#R\n\\heading{Two}\n#H\n\n#H\n",
+        "\\heading{One}\n#R\n\n#R\n" INSERTED "\\heading{Two}\n#H\n\n#H\n",
+        "\\heading{One}\n#R\n" INSERTED "\n#R\n\\heading{Two}\n#H\n\n#H\n",
+        /* One body, written on two lines. */
+        ("#T\n\n#T\n\\page{\\frame(x: 15mm, y: 20mm, width: 60mm, height: 10mm){Inserted}}\n"
+         "#T\n\n#T\n\\break(page)\n#T\n\\break(column)\n#T\n"),
+    };
+#undef INSERTED
+
+    static const struct
+    {
+        const char *document, *opener, *paginate;
+        unsigned body;
+        const char *after, *expected;
+    } cases[] = {
+        /* A list on the document: every page. */
+        {"decorations: [all]", "page", "", CHAPTERS, "", "all all all all all all"},
+        {"", "page", ", decorations: (first: [first], rest: [rest])", CHAPTERS, "",
+         "first rest rest first rest rest"},
+        {"binding: left", "page",
+         ", decorations: (first: [first], left: [left], right: [right], rest: [rest])", CHAPTERS,
+         "", "first left right first right left"},
+        {"binding: left", "page", ", decorations: (left: [left], rest: [rest])", CHAPTERS, "",
+         "rest left rest left rest left"},
+        /* The blank page a side break inserts takes none. */
+        {"binding: left", "right", ", decorations: (first: [first], left: [left], right: [right])",
+         CHAPTERS, "", "first left right - first left right"},
+        /* A record merges by key: `first: []` clears the inherited first pages only. */
+        {"binding: left, decorations: (left: [left], right: [right])", "page",
+         ", decorations: (first: [])", CHAPTERS, "", "- left right - right left"},
+        {"decorations: [all]", "page", ", decorations: (first: [first])", CHAPTERS, "",
+         "first all all first all all"},
+        /* A designed page takes `left`, `right` and `rest`, never an inherited `first`. */
+        {"binding: left, decorations: (first: [first], left: [left], right: [right], rest: [rest])",
+         "page", "", CHAPTERS,
+         "\\page{\\frame(x: 15mm, y: 20mm, width: 60mm, height: 10mm){A designed page}}\n",
+         "first left right first right left right"},
+        /* A nearer list replaces every key of an inherited record. */
+        {"decorations: (rest: [rest])", "page", ", decorations: [all]", CHAPTERS, "",
+         "all all all all all all"},
+        {"decorations: (rest: [rest])", "page", ", decorations: []", CHAPTERS, "", "- - - - - -"},
+        /* A page written in the text takes its side's; the heading after it opens a first page. */
+        {"binding: left", "page",
+         ", decorations: (first: [first], left: [left], right: [right], rest: [rest])",
+         INSERTED_BEFORE, "", "first left right left first left right"},
+        {"binding: left", "page",
+         ", decorations: (first: [first], left: [left], right: [right], rest: [rest])",
+         INSERTED_WITHIN, "", "first left right left first left right"},
+        /* `\break(page)` opens an ordinary page: page 7 is `rest`. */
+        {"", "page", ", decorations: (first: [first], rest: [rest])", BREAKS, "",
+         "first rest rest rest rest rest rest rest rest rest"},
+    };
+
+    bool passed = true;
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k)
+    {
+        static char body[16384], source[20000];
+        size_t at = 0;
+        for (const char *c = bodies[cases[k].body]; *c && at < sizeof(body); ++c)
+        {
+            if (*c != '#')
+            {
+                body[at++] = *c;
+                continue;
+            }
+            ++c;
+            size_t f = 0;
+            while (f < sizeof(fills) / sizeof(fills[0]) && fills[f].mark != *c)
+            {
+                ++f;
+            }
+            CHECK(f < sizeof(fills) / sizeof(fills[0]));
+            for (unsigned n = fills[f].times; n && at < sizeof(body); --n)
+            {
+                at += (size_t)snprintf(body + at, sizeof(body) - at, "%s", fills[f].sentence);
+            }
+        }
+        CHECK(at < sizeof(body));
+        body[at] = 0;
+        static const char *const keys[][2] = {{"all", "ALL"},
+                                              {"first", "FIRST"},
+                                              {"left", "LEFT"},
+                                              {"right", "RIGHT"},
+                                              {"rest", "REST"}};
+        int length = snprintf(source, sizeof(source), "\\document(size: a6, margin: 15mm%s%s)\n",
+                              cases[k].document[0] ? ", " : "", cases[k].document);
+        for (size_t i = 0; i < sizeof(keys) / sizeof(keys[0]) && length > 0; ++i)
+        {
+            length += snprintf(source + length, sizeof(source) - (size_t)length,
+                               "\\artwork(%s){\\frame(x: 10mm, y: 140mm, width: 80mm, height: "
+                               "6mm){%s \\page-number}}\n",
+                               keys[i][0], keys[i][1]);
+        }
+        length += snprintf(source + length, sizeof(source) - (size_t)length,
+                           "\\style(chapter, for: \\heading(level: 1), break-before: %s)\n"
+                           "\\paginate(book%s){\n%s}\n%s",
+                           cases[k].opener, cases[k].paginate, body, cases[k].after);
+        CHECK(length > 0 && (size_t)length < sizeof(source));
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2010, &policy,
+                                                      source, (size_t)length, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        litryn_publishing_report graph = {0};
+        litryn_publishing_view view;
+        CHECK(litryn_editor_session_publishing(
+                  session, litryn_editor_session_state(session).revision, &graph) == LITRYN_OK &&
+              graph.result && litryn_publishing_get(graph.result, &view) == LITRYN_OK);
+        char pages[256] = {0};
+        size_t used = 0;
+        for (size_t page = 0; page < view.page_count && used < sizeof(pages); ++page)
+        {
+            used += (size_t)snprintf(pages + used, sizeof(pages) - used, "%s", page ? " " : "");
+            const size_t named = used;
+            for (size_t i = 0; i < view.layer_count && used < sizeof(pages); ++i)
+            {
+                const litryn_publishing_layer *l = view.layers + i;
+                if (l->page == page && l->kind == LITRYN_PUBLISHING_LAYER_INSTANCE &&
+                    !view.placements[l->object].use)
+                {
+                    used += (size_t)snprintf(pages + used, sizeof(pages) - used, "%s%s",
+                                             used > named ? "," : "",
+                                             view.placements[l->object].artwork_id);
+                }
+            }
+            if (used == named && used < sizeof(pages))
+            {
+                used += (size_t)snprintf(pages + used, sizeof(pages) - used, "-");
+            }
+        }
+        litryn_publishing_report_destroy(&graph);
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+        if (strcmp(pages, cases[k].expected))
+        {
+            fprintf(stderr, "case %zu: pages take [%s], expected [%s]\n", k, pages,
+                    cases[k].expected);
+            passed = false;
+        }
+    }
+    return passed;
+}
+
 static bool session_cases(case_selection *selection)
 {
     bool passed = true;
@@ -1975,6 +2375,8 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(page_number_typing());
     SESSION_CASE(deleted_page_object_repaints());
     SESSION_CASE(inspection_parts_typing());
+    SESSION_CASE(decorations_by_page());
+    SESSION_CASE(released_units_restored());
     return passed;
 }
 

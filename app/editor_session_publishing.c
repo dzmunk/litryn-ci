@@ -36,7 +36,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
                                               const litryn_editor_command *c, litryn_vector *out)
 {
     if (!c->sequence || !c->revision || c->kind < LITRYN_EDITOR_SOURCE_EDIT ||
-        c->kind > LITRYN_EDITOR_TEXT_OBJECT_SET || (c->count && !c->changes) ||
+        c->kind > LITRYN_EDITOR_PARAGRAPH_KIND || (c->count && !c->changes) ||
         (c->length && !c->text) || (c->kind == LITRYN_EDITOR_PAGE_TREE) != (c->tree != NULL))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -61,8 +61,8 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
          c->kind != LITRYN_EDITOR_VALUE_FIX && c->kind != LITRYN_EDITOR_FONT_ADD &&
          c->kind != LITRYN_EDITOR_USE_INPUT && c->kind != LITRYN_EDITOR_USE_PLACE &&
          c->kind != LITRYN_EDITOR_FREE_MOVE && c->kind != LITRYN_EDITOR_TEXT_OBJECT_SET &&
-         c->kind != LITRYN_EDITOR_PARAGRAPH_FIELDS && c->kind != LITRYN_EDITOR_STYLE_COMPOSITION &&
-         c->length))
+         c->kind != LITRYN_EDITOR_TEXT_OBJECT_MOVE && c->kind != LITRYN_EDITOR_PARAGRAPH_FIELDS &&
+         c->kind != LITRYN_EDITOR_STYLE_COMPOSITION && c->length))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -361,6 +361,8 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
                                  c->to,
                                  (litryn_u64)c->wrapper,
                                  (litryn_u64)c->wrapper_state,
+                                 (litryn_u64)c->paragraph_kind,
+                                 c->level,
                                  c->snapshot,
                                  c->saved,
                                  c->composition_field,

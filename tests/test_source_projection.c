@@ -48,31 +48,303 @@ static bool mapping(void)
     return true;
 }
 
+/* Whether one well-formed UTF-8 scalar other than NUL starts at bytes[at], as Unicode's table of
+ * well-formed byte sequences (3-7) has it: the test's own oracle, apart from the decoder. Its
+ * length in *out. */
+static bool well_formed_at(const unsigned char *bytes, size_t length, size_t at, size_t *out)
+{
+    static const struct
+    {
+        unsigned char lead_low, lead_high, second_low, second_high;
+        size_t length;
+    } forms[] = {
+        {0x01, 0x7f, 0, 0, 1},       {0xc2, 0xdf, 0x80, 0xbf, 2}, {0xe0, 0xe0, 0xa0, 0xbf, 3},
+        {0xe1, 0xec, 0x80, 0xbf, 3}, {0xed, 0xed, 0x80, 0x9f, 3}, {0xee, 0xef, 0x80, 0xbf, 3},
+        {0xf0, 0xf0, 0x90, 0xbf, 4}, {0xf1, 0xf3, 0x80, 0xbf, 4}, {0xf4, 0xf4, 0x80, 0x8f, 4}};
+
+    for (size_t f = 0; f < sizeof(forms) / sizeof(forms[0]); ++f)
+    {
+        const size_t n = forms[f].length;
+        if (bytes[at] < forms[f].lead_low || bytes[at] > forms[f].lead_high || at + n > length)
+        {
+            continue;
+        }
+        bool ok = n == 1 ||
+                  (bytes[at + 1] >= forms[f].second_low && bytes[at + 1] <= forms[f].second_high);
+        for (size_t k = 2; ok && k < n; ++k)
+        {
+            ok = bytes[at + k] >= 0x80 && bytes[at + k] <= 0xbf;
+        }
+        *out = n;
+        return ok;
+    }
+    return false;
+}
+
+/* Bytes no text holds are atoms: each maximal run of malformed UTF-8 and each NUL, one unit
+ * shown as U+FFFD, its exact bytes tabled; no position inside one exists. */
+static bool atoms(void)
+{
+    static const struct
+    {
+        const char *bytes;
+        size_t length;
+        const char *text;
+        size_t units;
+        size_t count;
+        size_t atom[3][3]; /* byte, length, unit */
+    } rows[] = {
+        {"\0", 1, "\xef\xbf\xbd", 1, 1, {{0, 1, 0}}},
+        {"\xc0\x80", 2, "\xef\xbf\xbd", 1, 1, {{0, 2, 0}}},
+        {"\xed\xa0\x80", 3, "\xef\xbf\xbd", 1, 1, {{0, 3, 0}}},
+        {"\xf4\x90\x80\x80", 4, "\xef\xbf\xbd", 1, 1, {{0, 4, 0}}},
+        {"\xf0\x9f", 2, "\xef\xbf\xbd", 1, 1, {{0, 2, 0}}},
+        {"\x80", 1, "\xef\xbf\xbd", 1, 1, {{0, 1, 0}}},
+        {"a\xe9"
+         "b",
+         3,
+         "a\xef\xbf\xbd"
+         "b",
+         3,
+         1,
+         {{1, 1, 1}}},
+        {"\xe9\xe8", 2, "\xef\xbf\xbd", 1, 1, {{0, 2, 0}}},
+        {"\0\0", 2, "\xef\xbf\xbd\xef\xbf\xbd", 2, 2, {{0, 1, 0}, {1, 1, 1}}},
+        {"\xe9\0\xe9",
+         3,
+         "\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd",
+         3,
+         3,
+         {{0, 1, 0}, {1, 1, 1}, {2, 1, 2}}},
+        {"\xf0\x9f\x98\x80\xe9", 5, "\xf0\x9f\x98\x80\xef\xbf\xbd", 3, 1, {{4, 1, 2}}},
+        {"\xef\xbf\xbd\xe9", 4, "\xef\xbf\xbd\xef\xbf\xbd", 2, 1, {{3, 1, 1}}},
+        {"\xe0\x80\x41",
+         3,
+         "\xef\xbf\xbd"
+         "A",
+         2,
+         1,
+         {{0, 2, 0}}},
+        {"\xef\xbb\xbf\xe9", 4, "\xef\xbf\xbd", 1, 1, {{3, 1, 0}}},
+        {"\xe9\r\nx", 4, "\xef\xbf\xbd\nx", 3, 1, {{0, 1, 0}}},
+        {"\xc3\xa6\xa6\xc3", 4, "\xc3\xa6\xef\xbf\xbd", 2, 1, {{2, 2, 1}}},
+    };
+
+    for (size_t row = 0; row < sizeof(rows) / sizeof(rows[0]); ++row)
+    {
+        test_allocator_state state = {0};
+        litryn_source_projection *p = NULL;
+        CHECK(litryn_source_projection_create(test_allocator_make(&state), rows[row].bytes,
+                                              rows[row].length, 3, SIZE_MAX, &p) == LITRYN_OK);
+        const litryn_source_projection_info info = litryn_source_projection_get(p);
+        CHECK(info.atoms == rows[row].count && info.utf16_length == rows[row].units);
+        CHECK(info.text_bytes == strlen(rows[row].text) &&
+              !memcmp(info.text, rows[row].text, info.text_bytes));
+        for (size_t i = 0; i < rows[row].count; ++i)
+        {
+            const size_t byte = rows[row].atom[i][0], length = rows[row].atom[i][1],
+                         unit = rows[row].atom[i][2];
+            litryn_source_projection_atom atom;
+            CHECK(litryn_source_projection_atom_get(p, 3, i, &atom) == LITRYN_OK);
+            CHECK(atom.byte == byte && atom.length == length && atom.utf16 == unit);
+            size_t got = SIZE_MAX;
+            CHECK(litryn_source_projection_to_utf16(p, 3, byte, &got) == LITRYN_OK && got == unit);
+            CHECK(litryn_source_projection_to_utf16(p, 3, byte + length, &got) == LITRYN_OK &&
+                  got == unit + 1);
+            CHECK(litryn_source_projection_to_byte(p, 3, unit, &got) == LITRYN_OK && got == byte);
+            CHECK(litryn_source_projection_to_byte(p, 3, unit + 1, &got) == LITRYN_OK &&
+                  got == byte + length);
+            for (size_t inside = byte + 1; inside < byte + length; ++inside)
+            {
+                got = SIZE_MAX;
+                CHECK(litryn_source_projection_to_utf16(p, 3, inside, &got) ==
+                          LITRYN_ERROR_INVALID_ARGUMENT &&
+                      got == SIZE_MAX);
+            }
+            size_t first = SIZE_MAX, count = SIZE_MAX;
+            CHECK(litryn_source_projection_atoms_in(p, 3, unit, unit + 1, &first, &count) ==
+                      LITRYN_OK &&
+                  first == i && count == 1);
+        }
+        size_t first = SIZE_MAX, count = SIZE_MAX;
+        CHECK(litryn_source_projection_atoms_in(p, 3, 0, info.utf16_length, &first, &count) ==
+                  LITRYN_OK &&
+              first == 0 && count == rows[row].count);
+        litryn_source_projection_atom unused;
+        CHECK(litryn_source_projection_atom_get(p, 3, rows[row].count, &unused) ==
+                  LITRYN_ERROR_INVALID_ARGUMENT &&
+              litryn_source_projection_atom_get(p, 4, 0, &unused) ==
+                  LITRYN_ERROR_REVISION_MISMATCH &&
+              litryn_source_projection_atoms_in(p, 3, 1, 0, &first, &count) ==
+                  LITRYN_ERROR_INVALID_ARGUMENT);
+        litryn_source_projection_destroy(p);
+        CHECK(!state.live_count && !state.metadata_error);
+    }
+    return true;
+}
+
+/* A run longer than an atom's 24-bit length is consecutive atoms, each one unit. */
+static bool long_run(void)
+{
+    const size_t most = ((size_t)1 << 24) - 1, n = most + 2;
+    void *raw = NULL;
+    CHECK(litryn_allocate(litryn_allocator_system(), n, 1, &raw) == LITRYN_OK);
+    memset(raw, 0x80, n);
+    litryn_source_projection *p = NULL;
+    CHECK(litryn_source_projection_create(litryn_allocator_system(), raw, n, 1, SIZE_MAX, &p) ==
+          LITRYN_OK);
+    const litryn_source_projection_info info = litryn_source_projection_get(p);
+    litryn_source_projection_atom first, second;
+    CHECK(info.atoms == 2 && info.utf16_length == 2 &&
+          litryn_source_projection_atom_get(p, 1, 0, &first) == LITRYN_OK &&
+          litryn_source_projection_atom_get(p, 1, 1, &second) == LITRYN_OK);
+    CHECK(first.byte == 0 && first.length == most && first.utf16 == 0 && second.byte == most &&
+          second.length == 2 && second.utf16 == 1);
+    litryn_source_projection_destroy(p);
+    litryn_deallocate(litryn_allocator_system(), raw, n, 1);
+    return true;
+}
+
+/* Random bytes, most of them the edges of UTF-8's forms: every input opens, its atoms are
+ * maximal runs no well-formed scalar starts in (the independent table above), each NUL its own,
+ * every other span between boundaries is one well-formed scalar or line ending, and a byte
+ * changed shows in the patch. */
+static bool atom_fuzz(void)
+{
+    static const unsigned char alphabet[] = {0x00, 0x0a, 0x0d, 0x41, 0x7f, 0x80, 0x8f, 0x90,
+                                             0x9f, 0xa0, 0xbf, 0xc0, 0xc2, 0xdf, 0xe0, 0xe1,
+                                             0xed, 0xef, 0xf0, 0xf4, 0xf5, 0xff, 0xbb, 0xbd};
+    litryn_u32 random = 20261210u;
+    size_t total_atoms = 0;
+    for (size_t round = 0; round < 4000; ++round)
+    {
+        unsigned char bytes[48];
+        random = random * 1664525u + 1013904223u;
+        const size_t length = (random >> 8) % sizeof(bytes);
+        for (size_t i = 0; i < length; ++i)
+        {
+            random = random * 1664525u + 1013904223u;
+            bytes[i] = alphabet[(random >> 8) % sizeof(alphabet)];
+        }
+        test_allocator_state state = {0};
+        litryn_source_projection *p = NULL;
+        CHECK(litryn_source_projection_create(test_allocator_make(&state), bytes, length, 1,
+                                              SIZE_MAX, &p) == LITRYN_OK);
+        const litryn_source_projection_info info = litryn_source_projection_get(p);
+        total_atoms += info.atoms;
+        size_t at = info.bom ? 3 : 0;
+        size_t next_atom = 0;
+        for (size_t unit = 0; unit < info.utf16_length;)
+        {
+            size_t byte = SIZE_MAX;
+            CHECK(litryn_source_projection_to_byte(p, 1, unit, &byte) == LITRYN_OK && byte == at);
+            litryn_source_projection_atom atom = {0};
+            if (next_atom < info.atoms &&
+                litryn_source_projection_atom_get(p, 1, next_atom, &atom) == LITRYN_OK &&
+                atom.utf16 == unit)
+            {
+                CHECK(atom.byte == at && atom.length);
+                for (size_t k = at; k < at + atom.length; ++k)
+                {
+                    size_t n;
+                    CHECK(!well_formed_at(bytes, length, k, &n));
+                    CHECK(bytes[k] || atom.length == 1);
+                }
+                /* Maximal: a run is not followed by an invalid byte but a NUL's. */
+                size_t n;
+                CHECK(!bytes[at] || at + atom.length == length || !bytes[at + atom.length] ||
+                      well_formed_at(bytes, length, at + atom.length, &n));
+                at += atom.length;
+                ++next_atom;
+                ++unit;
+                continue;
+            }
+            size_t n = 1;
+            if (bytes[at] == '\r')
+            {
+                n = at + 1 < length && bytes[at + 1] == '\n' ? 2 : 1;
+            }
+            else
+            {
+                CHECK(well_formed_at(bytes, length, at, &n));
+            }
+            at += n;
+            unit += n == 4 ? 2 : 1;
+        }
+        CHECK(at == length && next_atom == info.atoms);
+        /* The same bytes: no patch; one byte changed: a patch over it. */
+        litryn_source_projection *q = NULL;
+        CHECK(litryn_source_projection_create(test_allocator_make(&state), bytes, length, 2,
+                                              SIZE_MAX, &q) == LITRYN_OK);
+        litryn_source_projection_patch patch;
+        CHECK(litryn_source_projection_difference(p, bytes, q, bytes, &patch) == LITRYN_OK &&
+              patch.from == patch.to && !patch.inserted);
+        litryn_source_projection_destroy(q);
+        if (length)
+        {
+            random = random * 1664525u + 1013904223u;
+            const size_t changed = (random >> 8) % length;
+            unsigned char original[sizeof(bytes)];
+            memcpy(original, bytes, length);
+            const unsigned char was = bytes[changed];
+            bytes[changed] = alphabet[(random >> 16) % sizeof(alphabet)];
+            CHECK(litryn_source_projection_create(test_allocator_make(&state), bytes, length, 2,
+                                                  SIZE_MAX, &q) == LITRYN_OK);
+            CHECK(litryn_source_projection_difference(p, original, q, bytes, &patch) == LITRYN_OK);
+            /* Shown alike, line endings aside, exactly when text and atoms are equal. */
+            const litryn_source_projection_info other = litryn_source_projection_get(q);
+            bool same = info.text_bytes == other.text_bytes &&
+                        !memcmp(info.text, other.text, info.text_bytes) &&
+                        info.atoms == other.atoms;
+            for (size_t i = 0; same && i < info.atoms; ++i)
+            {
+                litryn_source_projection_atom x, y;
+                CHECK(litryn_source_projection_atom_get(p, 1, i, &x) == LITRYN_OK &&
+                      litryn_source_projection_atom_get(q, 2, i, &y) == LITRYN_OK);
+                same = x.utf16 == y.utf16 && x.length == y.length &&
+                       !memcmp(original + x.byte, bytes + y.byte, x.length);
+            }
+            CHECK(same == (patch.from == patch.to && !patch.inserted));
+            CHECK(same || bytes[changed] != was);
+            litryn_source_projection_destroy(q);
+        }
+        litryn_source_projection_destroy(p);
+        CHECK(!state.live_count && !state.metadata_error);
+    }
+    printf("projection atom fuzz rounds=4000 atoms=%zu\n", total_atoms);
+    return true;
+}
+
 static bool failures(void)
 {
-    const unsigned char bad[][4] = {
-        {0}, {0xc0, 0x80}, {0xed, 0xa0, 0x80}, {0xf4, 0x90, 0x80, 0x80}, {0xf0, 0x9f}, {0x80}};
-    const size_t lengths[] = {1, 2, 3, 4, 2, 1};
     test_allocator_state state = {0};
     litryn_source_projection *p = NULL;
-    for (size_t i = 0; i < sizeof(lengths) / sizeof(lengths[0]); ++i)
+
+    /* Three allocations, and a fourth for the atom table. */
+    static const struct
     {
-        CHECK(litryn_source_projection_create(test_allocator_make(&state), bad[i], lengths[i], 1,
-                                              SIZE_MAX, &p) == LITRYN_ERROR_INVALID_ARGUMENT);
-        CHECK(!p && !state.live_count);
-    }
-    for (size_t fail = 1; fail <= 3; ++fail)
+        const char *bytes;
+        size_t length, allocations;
+    } inputs[] = {{"a", 1, 3}, {"a\xe9\0b", 4, 4}};
+
+    for (size_t input = 0; input < 2; ++input)
     {
-        state = (test_allocator_state){.fail_on_attempt = fail};
-        CHECK(litryn_source_projection_create(test_allocator_make(&state), "a", 1, 1, SIZE_MAX,
-                                              &p) == LITRYN_ERROR_OUT_OF_MEMORY);
-        CHECK(!p && !state.live_count && !state.metadata_error);
-        state.fail_on_attempt = 0;
-        CHECK(litryn_source_projection_create(test_allocator_make(&state), "a", 1, 1, SIZE_MAX,
-                                              &p) == LITRYN_OK);
-        litryn_source_projection_destroy(p);
-        p = NULL;
-        CHECK(!state.live_count && !state.metadata_error);
+        for (size_t fail = 1; fail <= inputs[input].allocations; ++fail)
+        {
+            state = (test_allocator_state){.fail_on_attempt = fail};
+            CHECK(litryn_source_projection_create(test_allocator_make(&state), inputs[input].bytes,
+                                                  inputs[input].length, 1, SIZE_MAX,
+                                                  &p) == LITRYN_ERROR_OUT_OF_MEMORY);
+            CHECK(!p && !state.live_count && !state.metadata_error);
+            state.fail_on_attempt = 0;
+            CHECK(litryn_source_projection_create(test_allocator_make(&state), inputs[input].bytes,
+                                                  inputs[input].length, 1, SIZE_MAX,
+                                                  &p) == LITRYN_OK);
+            CHECK(state.attempts == inputs[input].allocations + fail);
+            litryn_source_projection_destroy(p);
+            p = NULL;
+            CHECK(!state.live_count && !state.metadata_error);
+        }
     }
     CHECK(litryn_source_projection_create(test_allocator_make(&state), NULL, 0, 1, SIZE_MAX, &p) ==
           LITRYN_OK);
@@ -106,6 +378,27 @@ static bool insertion(void)
                                               (litryn_source_eol)policy, 6, &out,
                                               &length) == LITRYN_ERROR_INVALID_ARGUMENT);
         CHECK(!out);
+        /* An insertion never makes an atom: malformed UTF-8 and NUL refuse, and what it writes
+         * opens with none. */
+        static const char *const refused[] = {"\xe9", "a\0", "\xf0\x9f", "\xed\xa0\x80"};
+        static const size_t refused_lengths[] = {1, 2, 2, 3};
+        for (size_t i = 0; i < 4; ++i)
+        {
+            CHECK(litryn_source_projection_insert(litryn_allocator_system(), refused[i],
+                                                  refused_lengths[i], (litryn_source_eol)policy, 6,
+                                                  &out, &length) == LITRYN_ERROR_INVALID_ARGUMENT &&
+                  !out);
+        }
+        CHECK(litryn_source_projection_insert(litryn_allocator_system(), "\xc3\xa6\n\xef\xbf\xbd",
+                                              6, (litryn_source_eol)policy, 8, &out,
+                                              &length) == LITRYN_OK);
+        litryn_source_projection *p = NULL;
+        CHECK(litryn_source_projection_create(litryn_allocator_system(), out, length, 1, SIZE_MAX,
+                                              &p) == LITRYN_OK &&
+              !litryn_source_projection_get(p).atoms);
+        litryn_source_projection_destroy(p);
+        litryn_deallocate(litryn_allocator_system(), out, length, 1);
+        out = NULL;
     }
     return true;
 }
@@ -128,6 +421,34 @@ static bool projection_patches(void)
         {"日本", "", 0, 2, 0},
         {"éx", "êx", 0, 1, 1},
         {"abc", "abc", 3, 3, 0},
+        /* Atoms are one unit each, compared by their bytes. */
+        {"a\xe9"
+         "b",
+         "a\xe8"
+         "b",
+         1, 2, 1},
+        {"a\xe9"
+         "b",
+         "a\xef\xbf\xbd"
+         "b",
+         1, 2, 1},
+        {"a\xef\xbf\xbd"
+         "b",
+         "a\xe9"
+         "b",
+         1, 2, 1},
+        {"a\xe9"
+         "b",
+         "ab", 1, 2, 0},
+        {"ab",
+         "a\xe9"
+         "b",
+         1, 1, 1},
+        {"\xe9x\xe9", "\xe9y\xe9", 1, 2, 1},
+        {"\xe9 \xe8", "\xe9 \xe9", 2, 3, 1},
+        {"\xe8 \xe9", "\xe9 \xe9", 0, 1, 1},
+        {"x\xe9\xe8y", "x\xe9y", 1, 2, 1},
+        {"x\xe9y", "x\xe9y", 3, 3, 0},
     };
 
     test_allocator_state memory = {0};
@@ -142,10 +463,13 @@ static bool projection_patches(void)
                                               strlen(rows[i].after), 2, SIZE_MAX, &b) == LITRYN_OK);
         const size_t allocations = memory.attempts;
         litryn_source_projection_patch patch;
-        CHECK(litryn_source_projection_difference(a, b, &patch) == LITRYN_OK);
+        CHECK(litryn_source_projection_difference(a, rows[i].before, b, rows[i].after, &patch) ==
+              LITRYN_OK);
         CHECK(patch.from == rows[i].from && patch.to == rows[i].to &&
               patch.inserted == rows[i].inserted && allocations == memory.attempts);
-        CHECK(patch.visited_bytes <= 4 * (strlen(rows[i].before) + strlen(rows[i].after)));
+        /* Linear in the texts compared (an atom shows as three bytes). */
+        CHECK(patch.visited_bytes <= 4 * (litryn_source_projection_get(a).text_bytes +
+                                          litryn_source_projection_get(b).text_bytes));
         litryn_source_projection_destroy(a);
         litryn_source_projection_destroy(b);
     }
@@ -160,9 +484,17 @@ static bool generated_boundary_oracle(void)
         const char *source;
         const char *shown;
         size_t units;
-    } tokens[] = {{"a", "a", 1},     {"æ", "æ", 1},   {"ø", "ø", 1},   {"😀", "😀", 2},
-                  {"\r\n", "\n", 1}, {"\r", "\n", 1}, {"\n", "\n", 1}, {"́", "́", 1},
-                  {"\t", "\t", 1},   {"�", "�", 1}};
+    } tokens[] = {{"a", "a", 1},
+                  {"æ", "æ", 1},
+                  {"ø", "ø", 1},
+                  {"😀", "😀", 2},
+                  {"\r\n", "\n", 1},
+                  {"\r", "\n", 1},
+                  {"\n", "\n", 1},
+                  {"́", "́", 1},
+                  {"\t", "\t", 1},
+                  {"�", "�", 1},
+                  {"\xe9", "\xef\xbf\xbd", 1}};
 
     char raw[8192] = "\xef\xbb\xbf";
     char shown[8192] = {0};
@@ -177,9 +509,14 @@ static bool generated_boundary_oracle(void)
         bytes[i] = raw_length;
         units[i] = total_units;
         random = random * 1664525u + 1013904223u;
-        size_t token = random % 10;
+        size_t token = random % 11;
         /* Distinct token EOLs must not accidentally coalesce CR + LF. */
         if (raw_length > 3 && raw[raw_length - 1] == '\r' && tokens[token].source[0] == '\n')
+        {
+            token = 0;
+        }
+        /* Nor two atoms make one run. */
+        if (raw_length > 3 && (unsigned char)raw[raw_length - 1] == 0xe9 && token == 10)
         {
             token = 0;
         }
@@ -236,30 +573,52 @@ static bool generated_boundary_oracle(void)
 
 static bool projection_scaling(void)
 {
-    const size_t lengths[] = {1, 32, 1024, 32768, 1048576};
-    for (size_t row = 0; row < sizeof(lengths) / sizeof(lengths[0]); ++row)
+    const size_t lengths[] = {2, 32, 1024, 32768, 1048576};
+    for (size_t row = 0; row < 2 * sizeof(lengths) / sizeof(lengths[0]); ++row)
     {
-        const size_t n = lengths[row];
+        /* Plain text, then text with an atom every other byte: the atom table grows with its
+         * atoms, within the storage limit and as one more allocation. */
+        const bool atoms = row >= sizeof(lengths) / sizeof(lengths[0]);
+        const size_t n = lengths[row % (sizeof(lengths) / sizeof(lengths[0]))];
         test_allocator_state memory = {0};
         const litryn_allocator allocator = test_allocator_make(&memory);
         void *raw = NULL;
         CHECK(litryn_allocate(allocator, n, 1, &raw) == LITRYN_OK);
         memset(raw, 'a', n);
+        for (size_t i = 1; atoms && i < n; i += 2)
+        {
+            ((unsigned char *)raw)[i] = 0xe9;
+        }
         litryn_source_projection *p = NULL;
         CHECK(litryn_source_projection_create(allocator, raw, n, 1, 24u * 1024u * 1024u, &p) ==
               LITRYN_OK);
         const litryn_source_projection_info info = litryn_source_projection_get(p);
-        CHECK(info.text_bytes == n && info.utf16_length == n && info.boundaries == n + 1 &&
-              info.visited_bytes == 2 * n);
+        CHECK(info.utf16_length == n && info.boundaries == n + 1 &&
+              info.atoms == (atoms ? n / 2 : 0) && info.text_bytes == (atoms ? 2 * n : n));
+        CHECK(atoms ? info.visited_bytes <= 6 * n : info.visited_bytes == 2 * n);
+        /* Linear: a U+FFFD of text and one eight-byte record for each atom, its bytes left in the
+         * source. */
+        CHECK(info.storage_bytes <= 256 + n * (atoms ? 6 : 2));
         const size_t allocations = memory.attempts;
         const size_t positions[] = {0, n / 3, n / 2, n - 1, n};
-        for (size_t i = 0; i < sizeof(positions) / sizeof(positions[0]); ++i)
+        for (size_t i = 0; !atoms && i < sizeof(positions) / sizeof(positions[0]); ++i)
         {
             size_t mapped = SIZE_MAX;
             CHECK(litryn_source_projection_to_byte(p, 1, positions[i], &mapped) == LITRYN_OK &&
                   mapped == positions[i]);
             CHECK(litryn_source_projection_to_utf16(p, 1, positions[i], &mapped) == LITRYN_OK &&
                   mapped == positions[i]);
+        }
+        for (size_t i = 0; atoms && i < sizeof(positions) / sizeof(positions[0]); ++i)
+        {
+            /* Every unit is one byte here, an atom or `a`. */
+            size_t mapped = SIZE_MAX;
+            CHECK(litryn_source_projection_to_byte(p, 1, positions[i], &mapped) == LITRYN_OK &&
+                  mapped == positions[i]);
+            size_t first = SIZE_MAX, count = SIZE_MAX;
+            CHECK(litryn_source_projection_atoms_in(p, 1, positions[i], n, &first, &count) ==
+                      LITRYN_OK &&
+                  first == positions[i] / 2 && count == n / 2 - positions[i] / 2);
         }
         CHECK(memory.attempts == allocations);
         litryn_source_projection_destroy(p);
@@ -271,19 +630,98 @@ static bool projection_scaling(void)
             CHECK(limit < info.storage_bytes ? r == LITRYN_ERROR_LIMIT && !p : r == LITRYN_OK);
             litryn_source_projection_destroy(p);
         }
-        printf("projection scale bytes=%zu retained=%zu byte_visits=%zu owner_allocations=3 "
-               "query_allocations=0\n",
-               n, info.storage_bytes, info.visited_bytes);
+        printf("projection scale bytes=%zu atoms=%zu retained=%zu byte_visits=%zu "
+               "owner_allocations=%d query_allocations=0\n",
+               n, info.atoms, info.storage_bytes, info.visited_bytes, atoms ? 4 : 3);
         litryn_deallocate(allocator, raw, n, 1);
         CHECK(!memory.live_count && !memory.metadata_error);
     }
     return true;
 }
 
+/* 1 MiB of each kind of text, its retained bytes printed: Chinese, Japanese mixing kanji, kana
+ * and ASCII words, emoji in groups, and text with every other byte an atom. Each position maps
+ * back, checked against the text built alongside. */
+static bool script_storage(void)
+{
+    static const struct
+    {
+        const char *name, *unit;
+        size_t bound; /* retained bytes per source byte, at most */
+    } kinds[] = {
+        {"chinese", "\xe4\xb8\xad\xe6\x96\x87\xe6\xae\xb5\xe8\x90\xbd", 2},
+        {"japanese",
+         "\xe6\x97\xa5\xe6\x9c\xac\xe8\xaa\x9e\xe3\x81\xae\xe3\x83\x86\xe3\x82\xad"
+         "\xe3\x82\xb9\xe3\x83\x88 and ASCII words\xe3\x80\x81",
+         3},
+        {"emoji", "\xf0\x9f\x98\x80\xf0\x9f\x98\x83\xf0\x9f\x98\x84\xf0\x9f\x98\x81 ", 3},
+        {"half-atom", "a\xe9", 6},
+    };
+
+    const size_t n = 1048576;
+    for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); ++k)
+    {
+        void *memory = NULL;
+        CHECK(litryn_allocate(litryn_allocator_system(), n, 1, &memory) == LITRYN_OK);
+        unsigned char *raw = memory;
+        const size_t unit = strlen(kinds[k].unit);
+        size_t length = 0;
+        while (length + unit <= n)
+        {
+            memcpy(raw + length, kinds[k].unit, unit);
+            length += unit;
+        }
+        litryn_source_projection *p = NULL;
+        CHECK(litryn_source_projection_create(litryn_allocator_system(), raw, length, 1, SIZE_MAX,
+                                              &p) == LITRYN_OK);
+        const litryn_source_projection_info info = litryn_source_projection_get(p);
+        /* Every boundary maps both ways, and a byte inside a scalar maps to none. */
+        size_t at = 0, units = 0, checked = 0;
+        for (size_t step = 0; at < length && step < 4096; ++step)
+        {
+            size_t width = 1;
+            if (!well_formed_at(raw, length, at, &width))
+            {
+                CHECK(raw[at] == 0xe9); /* An atom of one byte. */
+                width = 1;
+            }
+            size_t got = SIZE_MAX;
+            CHECK(litryn_source_projection_to_utf16(p, 1, at, &got) == LITRYN_OK && got == units);
+            CHECK(litryn_source_projection_to_byte(p, 1, units, &got) == LITRYN_OK && got == at);
+            for (size_t inside = at + 1; inside < at + width; ++inside)
+            {
+                CHECK(litryn_source_projection_to_utf16(p, 1, inside, &got) ==
+                      LITRYN_ERROR_INVALID_ARGUMENT);
+            }
+            if (width == 4)
+            {
+                CHECK(litryn_source_projection_to_byte(p, 1, units + 1, &got) ==
+                      LITRYN_ERROR_INVALID_ARGUMENT);
+            }
+            units += width == 4 ? 2 : 1;
+            at += width;
+            ++checked;
+        }
+        size_t end = SIZE_MAX;
+        CHECK(litryn_source_projection_to_utf16(p, 1, length, &end) == LITRYN_OK &&
+              end == info.utf16_length);
+        printf("projection storage %s bytes=%zu retained=%zu per_byte=%.2f\n", kinds[k].name,
+               length, info.storage_bytes, (double)info.storage_bytes / (double)length);
+        /* A run is a stretch of one width: Chinese text is its text and one run. */
+        CHECK(info.storage_bytes <= kinds[k].bound * length + 512);
+        CHECK(k || info.storage_bytes <= length + 512);
+        (void)checked;
+        litryn_source_projection_destroy(p);
+        litryn_deallocate(litryn_allocator_system(), raw, n, 1);
+    }
+    return true;
+}
+
 int main(void)
 {
-    return mapping() && failures() && insertion() && projection_patches() &&
-                   generated_boundary_oracle() && projection_scaling()
+    return mapping() && atoms() && long_run() && atom_fuzz() && failures() && insertion() &&
+                   projection_patches() && generated_boundary_oracle() && projection_scaling() &&
+                   script_storage()
                ? 0
                : 1;
 }

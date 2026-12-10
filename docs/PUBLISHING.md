@@ -124,7 +124,8 @@ source spans and editing tokens.
 - **Insets.** An edge record naming an unknown edge or one edge twice, `inside` or `outside` without a
   binding, or both those and `left` or `right`, is 3052. Properties writes one edge, adding the record
   or splitting a single length into four edges. Document defaults reach each producer nearest first, records merging by edge and
-  decorations by key; an inherited `first:` does not apply to a designed page.
+  decorations by key, a decorations list replacing every key; an inherited `first:` does not apply to
+  a designed page, and one written there is 3050.
 - **The page box.** Bleed and `slug:` are measured from the trim; the media reaches the farther of the
   two on each edge (PDF MediaBox and CropBox; BleedBox the bleed, TrimBox the paper). A frame past it
   warns (4003). `paper:` is painted under every page in the preview, where `paper` stands for it; output
@@ -257,8 +258,9 @@ Paint order and containment have one representation: ordered bodies (`\page`, `\
   parent's coordinates, it paints nothing and its bounds are derived; an empty group paints and
   places nothing and keeps no page alive.
 - **Decorations paint first**, each named artwork whole, in list order, before the page's own
-  content ([LANGUAGE](LANGUAGE.md) §7). A record naming another key is problem 3045 (also `left:` or
-  `right:` without a binding), and `[]` is none. A decoration's text repeats read-only on every
+  content ([LANGUAGE](LANGUAGE.md) §7). A list sets every page and a record the pages its keys name,
+  each key merging over the inherited value; a record naming another key is problem 3045 (also
+  `left:` or `right:` without a binding), and `[]` is none. A decoration's text repeats read-only on every
   page, a fresh copy each, read after the text is laid out, so it may hold `\page-number`,
   `\page-count` and running heads. Generated pages hold their text and decorations only: a
   `\paginate` body is its text, and no command pins an object to a generated page.
@@ -380,9 +382,11 @@ copies it to the frames it adds.
   `bleed` follow the side; a group, one transform for every page it reaches, may not take a box that
   depends on the side (3053). Side breaks need a binding (3175); the blank page one inserts belongs to
   the paginate, counts in numbering, paints nothing (no decorations or column rule), is never source and
-  warns of nothing. A page a `page`, `left` or `right` break opens takes the paginate's `first:`
-  decorations; composition marks such occurrences and blank ones (`litryn_publishing_occurrences.marks`)
-  through the flow report, speculation and the live session.
+  warns of nothing. A page that a `break-before:` of `page`, `left` or `right` opens takes the
+  paginate's `first:` decorations; one a `\break` alone opens takes `left`, `right` or `rest`, since the
+  itemizer marks a paragraph whose break is a `\break`'s (`litryn_text_paragraph.written_break`).
+  Composition marks the occurrences a `break-before` opens and the blank ones
+  (`litryn_publishing_occurrences.marks`) through the flow report, speculation and the live session.
 - **Numbering** (LANGUAGE §7): every page counts in page order, printed or not; letters and symbols
   repeat past their alphabet as a PDF page label does (27 is `aa`), and every PDF carries `/PageLabels`
   when any page is not numbered 1, 2, 3, …; misuse is 3056. Pages → Page numbering writes `numbering:`
@@ -1300,7 +1304,8 @@ the paragraph-local edit again.
   every result with full lowering, and lowering work is the same beside 1, 100 or 1000 paragraphs.
 - **Realization by paragraph.** Itemization records live in per-paragraph reference-counted chunks
   relative to their paragraph (`litryn_text_chunk_set`), held by the story store and charged as
-  building them would be. A paragraph whose Text locators, entry state and settings equal a held
+  building them would be. A chunk packs its records in 32-bit fields (an item in 20 bytes, a mapping
+  in 44), or holds them wide when one of its numbers does not fit. A paragraph whose Text locators, entry state and settings equal a held
   chunk's takes it under the same authored lineage; one with a generated mapping, marker or heading is
   never kept. The evaluated view and the snapshot hold the same chunks, unit i being chunk i.
 - **Shaping** is one retained result per story, patched in place: the longest equal runs of
@@ -1529,6 +1534,18 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   (`litryn_native_publication_unit_reuse`), and the worker sends a `LITRYNR1` reference run for them
   when the host holds that generation, else literal units straight from the publication's buffers.
   Under `verify` it compares every reference with the whole last sections and stops on a difference.
+  The packet units' bytes are the publication's inspection and interaction records encoded, so the
+  worker keeps only their lengths: a new unit is made without its bytes, those of a kept unit go once
+  the response is written, a reference needs none, and a unit written literally is encoded again
+  from the current publication's records sixteen pages at a time as the writer reaches it
+  (`litryn_native_publication_piece_bytes`), the previous sixteen pages' let go, so the packet never
+  stands whole in memory. A repainted page's paint becomes its retained unit as the SVG writer
+  finishes the page and is taken out of the SVG then (`litryn_text_svg_paging.take`), so the SVG
+  never holds every page's paint beside those units. A unit's bytes, kept or encoded again,
+  are only ever its own publication's: a render is never replayed, and a render of an older
+  revision is refused. Under `verify` each release first encodes the units again and compares them
+  with the bytes it lets go, refusing the next render on a difference; `LITRYN_RETAINED_BYTES=keep`
+  keeps them, the same-build control.
 - **Reference runs.** A `LITRYNR1` directory has 16-byte entries: a literal unit's kind and length, or
   a run (1 + the index of its first unit in the host's last sections, kind 0xFFFF, a count of at least
   one) of units consecutive there; equal empty and plain units join runs. The host refuses a zero

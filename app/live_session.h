@@ -152,6 +152,9 @@ typedef struct litryn_live_snapshot
      * output's length counting them. Without pieces, html is the whole. */
     const litryn_live_piece *pieces;
     size_t piece_count, sections_length;
+    /* The session holding the pieces: a retained piece may stand without bytes until it is read,
+     * and litryn_live_snapshot_piece_bytes gives it them, updating `pieces` in place. */
+    litryn_live_session *owner;
     const litryn_native_edit *interaction;
     const litryn_native_inspection *inspection; /* The scene's, or the one story's. */
     /* Sections of a complete publication: per directory entry, 1 + the ordinal of the previous
@@ -246,6 +249,9 @@ typedef struct litryn_live_free_place
 {
     size_t at;
     litryn_quantity_length x, y;
+    /* The story of the page's paginate and the paragraph of the line it found on that page
+     * (litryn_live_text_object.paragraph); SIZE_MAX on a page holding no line of that text. */
+    size_t story, paragraph;
 } litryn_live_free_place;
 
 /* The free place for a drawing whose top left is `point` (x, y; paper-local, of either sign) on
@@ -277,6 +283,13 @@ typedef struct litryn_live_text_object
      * it. Not a path, whose points do, or a call, which takes no option. */
     bool sized;
     size_t frame; /* The frame of the publication its line stands in. */
+    /* Its story, and the paragraph of the text it stands with: an object on lines of its own its
+     * own paragraph, a free one the paragraph of the line it stands at. */
+    size_t story, paragraph;
+    /* Where its box's top left is painted on its frame's page, paper-local on the drawing tools'
+     * grid (litryn_live_free_place); `placed` false in a turned table cell, where it has none. */
+    bool placed;
+    litryn_quantity_length top_left[2];
 } litryn_live_text_object;
 
 /* How many figures story `story` of the last good publication holds, of every kind: the range of
@@ -447,6 +460,15 @@ litryn_result litryn_live_snapshot_get(const litryn_live_session *session, bool 
  * preparation that produced it sends it, and the next preparation serializes again. Later
  * snapshots carry no paint. */
 void litryn_live_release_paint(litryn_live_session *session);
+/* The current publication's pieces whose retained bytes were released, given their bytes again
+ * (litryn_native_publication_restore_units): for a response that writes them literally. */
+litryn_result litryn_live_restore_units(litryn_live_session *session);
+/* Piece `piece` of the current output, given its bytes as a writer going through it in order
+ * reaches it (litryn_native_publication_piece_bytes); the snapshot's pieces follow. */
+litryn_result litryn_live_piece_bytes(litryn_live_session *session, size_t piece);
+/* As litryn_live_piece_bytes, for the snapshot's own pieces: the current publication's or the
+ * candidate's. */
+litryn_result litryn_live_snapshot_piece_bytes(const litryn_live_snapshot *snapshot, size_t piece);
 /* Read-only canonical facts from the CURRENT adopted complete publication.
  * No implicit evaluation, preparation or adoption. Selected-story and stale
  * paint refuse. Failure preserves *out. Destroy the detached vector before the
@@ -523,21 +545,20 @@ litryn_result litryn_live_edit(litryn_live_session *, litryn_live_edit_target,
                                litryn_authored_edit_measurement *);
 
 /* Why the last litryn_live_edit refused (EDITING "Planners and admission"), located at the
- * source bytes it would have changed (the caret's byte for a caret). Every refusal of an edit the
- * session's own target admits is named; cleared by every visual edit. */
+ * source bytes it would have changed (the caret's byte for a caret); cleared by every visual
+ * edit. An edit the specialised planners refuse is the general edit's (EDITING "The general
+ * edit"), so only these remain named; the general edit's check failing is unnamed, an internal
+ * error. */
 typedef enum litryn_live_edit_refusal
 {
     LITRYN_LIVE_EDIT_REFUSAL_NONE = 0,
-    LITRYN_LIVE_EDIT_REFUSAL_CELL_BOUNDARY, /* A range across a table cell's edge (LANGUAGE §8). */
-    /* A split or join across a block, field, note, call or structure written there. */
-    LITRYN_LIVE_EDIT_REFUSAL_STRUCTURE,
-    LITRYN_LIVE_EDIT_REFUSAL_SPACING,   /* Spacing or a comment written at the edge would change. */
-    LITRYN_LIVE_EDIT_REFUSAL_EMPTY,     /* It would leave a scope, block or side with no text. */
-    LITRYN_LIVE_EDIT_REFUSAL_SELECTION, /* The selection spans what no one edit rewrites. */
-    LITRYN_LIVE_EDIT_REFUSAL_PROFILE,   /* The element or style admits no such edit (a caption's
-                                           one paragraph, a style's mark). */
-    LITRYN_LIVE_EDIT_REFUSAL_SOURCE     /* Text written in a form only Source edits (malformed
-                                           bytes, an escape the edit would cut). */
+    /* A range from inside a table to text outside it, whose cells no one edit clears (part of a
+     * block in a cell). */
+    LITRYN_LIVE_EDIT_REFUSAL_CELL_BOUNDARY,
+    LITRYN_LIVE_EDIT_REFUSAL_PROFILE, /* The element or style admits no such edit (a caption's
+                                         one paragraph, a style's mark). */
+    LITRYN_LIVE_EDIT_REFUSAL_SOURCE   /* Bytes only Source edits (malformed UTF-8, a NUL, a
+                                         typed CR); an escape is one atom, never cut. */
 } litryn_live_edit_refusal;
 
 litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *, size_t *start,
@@ -716,7 +737,7 @@ litryn_result litryn_live_named_style(litryn_live_session *, litryn_live_format_
                                       const char *name, litryn_live_format_info *,
                                       litryn_live_update *, litryn_authored_edit_post_selection *);
 
-/* Applies only to one fully selected current native paragraph. */
+/* Applies to every native paragraph a selection touches, in one transaction and one Undo step. */
 typedef struct litryn_live_composition_change
 {
     litryn_composition_field field;
@@ -733,6 +754,29 @@ litryn_result litryn_live_paragraph_style(litryn_live_session *, litryn_live_for
                                           const char *name, litryn_live_format_info *,
                                           litryn_live_update *,
                                           litryn_authored_edit_post_selection *);
+
+/* What the paragraphs a selection touches become (EDITING "Paragraph kinds"). */
+typedef enum litryn_live_paragraph_kind
+{
+    LITRYN_LIVE_KIND_HEADING,  /* Each one a heading of the level asked for. */
+    LITRYN_LIVE_KIND_LIST,     /* All of them one \\list, each an \\item of it. */
+    LITRYN_LIVE_KIND_NUMBERED, /* As LIST, `kind: numbered`. */
+    LITRYN_LIVE_KIND_QUOTE     /* All of them one \\quote. */
+} litryn_live_paragraph_kind;
+
+/* Makes every paragraph a selection touches (a caret's paragraph alone) a heading of `level` (1 to
+ * 6), or all of them one list or one quote, in one transaction and one Undo step: a scope is
+ * written round each paragraph's own bytes (its own scope's, a heading's say, when it has one), or
+ * round all of them, the bytes inside kept exact; a heading changes only its `level:`. The state
+ * is ON where every paragraph already is what is asked (nothing written), else OFF. A paragraph
+ * whose own scope is of another kind, a paragraph without text between list items, and a result
+ * that would not parse as cleanly as the source refuse, nothing written. `compact` spells a new
+ * `level:2`, else `level: 2`. */
+litryn_result litryn_live_paragraph_kind_apply(litryn_live_session *, litryn_live_format_selection,
+                                               litryn_live_paragraph_kind, unsigned level,
+                                               bool compact, bool apply, litryn_live_format_info *,
+                                               litryn_live_update *,
+                                               litryn_authored_edit_post_selection *);
 
 /* What a paragraph's own fields undergo (LANGUAGE §6): its text, paragraph, composition and box
  * properties written among its own scope's options. */
@@ -758,7 +802,7 @@ typedef struct litryn_live_paragraph_fields
     unsigned box;
     /* NEW_STYLE: its name, based on the paragraph's style when it has one of its own. */
     const char *style;
-    bool compact; /* NEW_STYLE: the declaration written without spaces. */
+    bool compact; /* NEW_STYLE's declaration, or a text property's \\format, without spaces. */
     /* When given, whether the planned edits, in order and not overlapping, may commit: asked
      * after they parse and before they apply, so a refusal leaves nothing. */
     litryn_result (*admits)(void *context, const litryn_source_edit *edits, size_t count,
@@ -771,12 +815,14 @@ typedef struct litryn_live_paragraph_fields
  * option; a cell's `span` and its paint are the cell's own. */
 bool litryn_live_paragraph_field(const char *name, bool cell);
 
-/* One whole native paragraph's own fields changed, one checked edit and one Undo step: among its
- * own scope's options (a new \\block, or a bare cell's \\cell, round it when it has none), and,
- * for UPDATE_STYLE and NEW_STYLE, its style's declaration in the same transaction. A field is an
- * option of the text, paragraph, composition or box class that is neither identifying nor
- * element-only, nor a cell's own `span` or paint. A scope holding other paragraphs, a style of a
- * library or of another file, a name declared already and a comment in what changes refuse. */
+/* A native paragraph's own fields changed, one checked edit and one Undo step: among its own
+ * scope's options (a new \\block, or a bare cell's \\cell, round it when it has none), and, for
+ * UPDATE_STYLE and NEW_STYLE, its style's declaration in the same transaction. A SET acts on every
+ * paragraph the selection touches, all checked together, except a text property set on selected
+ * text, which is written as `\\format(name: value){…}` round the selected text of each paragraph. A
+ * field is an option of the text, paragraph, composition or box class that is neither identifying
+ * nor element-only, nor a cell's own `span` or paint. A scope holding other paragraphs, a style of
+ * a library or of another file, a name declared already and a comment in what changes refuse. */
 litryn_result litryn_live_paragraph_fields_apply(litryn_live_session *,
                                                  litryn_live_format_selection,
                                                  const litryn_live_paragraph_fields *,

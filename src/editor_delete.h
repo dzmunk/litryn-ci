@@ -75,14 +75,16 @@ litryn_result litryn_editor_delete_validate_document_seam(
 
 /* The Unicode seams of an edit read in displayed text: `left` is the kept text before it from a
  * grapheme boundary (its paragraph's start), `payload` the typed text replacing it (may be empty)
- * and `right` the kept text after it (its first scalar is enough). *out_valid is whether every
+ * and `right` the kept text after it (its first grapheme is enough). *out_valid is whether every
  * seam between two nonempty parts is a grapheme boundary of the one stateful stream they make, as
- * the result shows it, and all three are strict UTF-8 (a typed tab is one U+0020). Bounded state,
- * no allocation; the measurement counts decoded bytes, scalars and boundary calls. */
+ * the result shows it, and all three are strict UTF-8 (a typed tab is one U+0020). *out_joined is
+ * how many of `right`'s bytes continue the grapheme before it (a combining mark joined to the
+ * letter before), 0 when that seam is a boundary or a part is not UTF-8. Bounded state, no
+ * allocation; the measurement counts decoded bytes, scalars and boundary calls. */
 litryn_result litryn_editor_delete_validate_text_seam(
     const unsigned char *left, size_t left_length, const unsigned char *payload,
     size_t payload_length, const unsigned char *right, size_t right_length, bool *out_valid,
-    litryn_editor_delete_pass_measurement *out_measurement);
+    size_t *out_joined, litryn_editor_delete_pass_measurement *out_measurement);
 
 size_t litryn_editor_delete_state_bytes(void);
 /* Complete original endpoints are validated separately. This pass streams only
