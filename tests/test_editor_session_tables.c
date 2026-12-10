@@ -1,0 +1,2234 @@
+/* Tables: structure, breaks, spans, turned cells, cell text and its deletion, container text. */
+#include "test_editor_session.h"
+
+static bool table_editing(void)
+{
+#define TABLE_SOURCE(a, b, c) \
+    "\\paginate(s){Before.\n\n\\table(column-widths: [1fr, 2fr]){\\row{" a " | " b "}\n" \
+    "\\row{\\cell{" c "} | ef}}\n\nAfter.}\n"
+    static const char source[] = TABLE_SOURCE("ab", "cd", "");
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1950, &policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    /* "Before." is logical 0 to 7, then each cell's text: ab, cd, the empty cell, ef. Down from
+     * inside "ab" moves to the next line in reading order, the next cell's, "cd" (logical 9 to
+     * 11), and Down again to the next row's first cell, the empty one. */
+    {
+        litryn_live_snapshot snap;
+        litryn_native_edit_view geometry;
+        CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+              litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+        litryn_live_edit_target caret;
+        CHECK(stop_target(session, 8, false, &caret));
+        litryn_native_edit_stop from;
+        CHECK(litryn_native_edit_stop_get(snap.interaction, geometry.identity, caret.anchor,
+                                          &from) == LITRYN_OK);
+        litryn_native_edit_hit down;
+        CHECK(litryn_native_edit_move(snap.interaction, geometry.identity, caret.anchor,
+                                      LITRYN_NATIVE_EDIT_DOWN, from.x, &down) == LITRYN_OK &&
+              down.outcome == LITRYN_NATIVE_EDIT_CARET && down.stop.line == from.line + 1 &&
+              down.stop.logical >= 9 && down.stop.logical <= 11);
+        litryn_native_edit_hit next;
+        CHECK(litryn_native_edit_move(snap.interaction, geometry.identity, down.stop.id,
+                                      LITRYN_NATIVE_EDIT_DOWN, down.stop.x, &next) == LITRYN_OK &&
+              next.outcome == LITRYN_NATIVE_EDIT_CARET && next.stop.line == from.line + 2 &&
+              next.stop.logical == 11);
+    }
+    CHECK(type_at(session, 8, 0, "X", 1));
+    CHECK(bytes_are(session, TABLE_SOURCE("aXb", "cd", "")));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    CHECK(type_at(session, 11, 0, "|", 2));
+    CHECK(bytes_are(session, TABLE_SOURCE("aXb", "c\\|d", "")));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    CHECK(type_at(session, 13, 0, "Y", 3));
+    CHECK(bytes_are(session, TABLE_SOURCE("aXb", "c\\|d", "Y")));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    /* From the end of the first cell to the start of the second: across a `|`, refused. */
+    litryn_live_edit_target from, to;
+    CHECK(stop_target(session, 10, true, &from) && stop_target(session, 10, false, &to));
+    from.focus = to.anchor;
+    litryn_editor_command across = {.sequence = 4,
+                                    .revision = litryn_editor_session_state(session).revision,
+                                    .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                    .target = from,
+                                    .action = LITRYN_LIVE_EDIT_REPLACE_RANGE};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &across, &receipt) == LITRYN_OK &&
+          !receipt.update.committed);
+    CHECK(bytes_are(session, TABLE_SOURCE("aXb", "c\\|d", "Y")));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    /* A row of bare empty cells keeps its place: one read-only line each. */
+    static const char empty[] = "\\paginate(s){Before.\n\n\\table{\\row{a | b}\n\\row{ | }\n"
+                                "\\row{| c}}\n\nAfter.}\n";
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1951, &policy,
+                                                  empty, sizeof(empty) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+#undef TABLE_SOURCE
+    puts("PASS a table's cells are typed into in place, a | escaped, Down steps to the next "
+         "cell, a selection across one refused");
+    return true;
+}
+
+/* A table of 100 columns (LANGUAGE §8), a cell of its second row spanning 70 of them: a click in
+ * its 66th cell finds that cell's text, Down from the 65th steps to it in reading order, and a key
+ * typed there lands in that cell, each equal to a cold compile; so does a cell spanning 300 rows
+ * of a table beside them. */
+static bool wide_table_editing(void)
+{
+    static char source[4096], typed[4096];
+    for (size_t k = 0; k < 2; ++k)
+    {
+        char *into = k ? typed : source;
+        size_t n = (size_t)snprintf(into, sizeof(source),
+                                    "\\style(tiny, font-size: 4pt, leading: 5pt)\n"
+                                    "\\paginate(s){Before.\n\n"
+                                    "\\table(cell-inset: 0pt, style: tiny){\\row{");
+        for (unsigned c = 0; c < 100; ++c)
+        {
+            n += (size_t)snprintf(into + n, sizeof(source) - n, "%s%s", c ? " | " : "",
+                                  c == 64   ? "p"
+                                  : c == 65 ? (k ? "Zq" : "q")
+                                            : "x");
+        }
+        n += (size_t)snprintf(into + n, sizeof(source) - n, "}\n\\row{\\cell(span: 70){w}");
+        for (unsigned c = 70; c < 100; ++c)
+        {
+            n += (size_t)snprintf(into + n, sizeof(source) - n, " | y");
+        }
+        n += (size_t)snprintf(into + n, sizeof(source) - n, "}}\n\nAfter.}\n");
+        CHECK(n < sizeof(source));
+    }
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1952, &policy,
+                                                  source, strlen(source), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    /* "Before." is logical 0 to 7, then a byte a cell: the 65th cell's "p" is logical 71, the
+     * 66th's "q" 72. */
+    {
+        litryn_live_snapshot snap;
+        litryn_native_edit_view geometry;
+        CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+              litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+        litryn_live_edit_target p, q;
+        CHECK(caret_at(session, 71, &p) && caret_at(session, 72, &q));
+        litryn_native_edit_stop from, to;
+        CHECK(litryn_native_edit_stop_get(snap.interaction, geometry.identity, p.anchor, &from) ==
+                  LITRYN_OK &&
+              litryn_native_edit_stop_get(snap.interaction, geometry.identity, q.anchor, &to) ==
+                  LITRYN_OK);
+        CHECK(to.line == from.line + 1 && to.x > from.x);
+        litryn_native_edit_hit down;
+        CHECK(litryn_native_edit_move(snap.interaction, geometry.identity, p.anchor,
+                                      LITRYN_NATIVE_EDIT_DOWN, from.x, &down) == LITRYN_OK &&
+              down.outcome == LITRYN_NATIVE_EDIT_CARET && down.stop.line == to.line &&
+              down.stop.logical >= 72 && down.stop.logical <= 73);
+        /* The middle of the 66th cell's text answers with a caret in it. */
+        const litryn_native_edit_cell cell = test_cell(snap.interaction, q.anchor / 2);
+        litryn_native_edit_hit hit;
+        CHECK(litryn_native_edit_frame_point(snap.interaction, geometry.identity, cell.target,
+                                             SIZE_MAX, cell.page, (cell.left + cell.right) / 2,
+                                             (cell.top + cell.bottom) / 2, &hit) == LITRYN_OK &&
+              hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.logical >= 72 &&
+              hit.stop.logical <= 73 && hit.stop.line == to.line);
+    }
+    CHECK(type_at(session, 72, 0, "Z", 1));
+    CHECK(bytes_are(session, typed));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    /* A cell spanning 300 rows, typed beside. */
+    static char spanning[8192];
+    size_t n = (size_t)snprintf(spanning, sizeof(spanning),
+                                "\\style(tiny, font-size: 1pt, leading: 1.2pt)\n"
+                                "\\paginate(s){Before.\n\n"
+                                "\\table(cell-inset: 0pt, style: tiny){\n"
+                                "\\row{\\cell(row-span: 300){R} | b}\n");
+    for (unsigned r = 1; r < 300; ++r)
+    {
+        n += (size_t)snprintf(spanning + n, sizeof(spanning) - n, "\\row{c}\n");
+    }
+    n += (size_t)snprintf(spanning + n, sizeof(spanning) - n, "}\n\nAfter.}\n");
+    CHECK(n < sizeof(spanning));
+    /* The 300 rows' records outnumber the allocator's own bookkeeping: give it room. */
+    static test_allocation tracking[16384];
+    memset(tracking, 0, sizeof(tracking));
+    memory = (test_allocator_state){.tracking = tracking, .tracking_capacity = 16384};
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1953, &policy,
+                                                  spanning, n, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    /* "Before." 0 to 7, "R" 7, "b" 8, the first "c" 9: typed before it. */
+    CHECK(type_at(session, 9, 0, "Z", 1));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    {
+        size_t length = 0;
+        const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        const char *at = strstr(spanning, "\\row{c}");
+        CHECK(length == n + 1 && !memcmp(bytes, spanning, (size_t)(at - spanning)) &&
+              !memcmp(bytes + (at - spanning), "\\row{Zc}", 8));
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    puts("PASS a table of 100 columns reads, steps and types past its 64th cell, and a cell "
+         "spanning 300 rows types beside it, each equal to a cold compile");
+    return true;
+}
+
+/* A table's structure and paint under edits (LANGUAGE §8): Enter in a bare cell or a written
+ * \cell writes a line break (a blank line in a bare cell would end no cell, and a cell's paragraphs
+ * are written in Source), a bare cell's only letter deleted writes \cell{}; a paint-only Source
+ * edit (a row's fill, the table's stroke, a rule) repaints as a cold open does; a paragraph added
+ * before a table moves the row that then no longer fits to the next frame, equal to cold. */
+static bool table_structure_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
+        "space-after:0pt)\n"
+        "\\document(style:basic)\n"
+        "\\page(p,width:4in,height:3in,bleed:0in){\n"
+        "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:1in,inset:0in)\n"
+        "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n"
+        "}\n"
+        "\\story(s,through:[a,b]){One.\n\nTwo.\n\n"
+        "\\table(cell-inset:0in,stroke:black,row-rule:black){\\row(fill:black){ab | c}\n"
+        "\\row{\\cell{de} | e}}\n\nAfter.}\n";
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1952, &policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+
+    /* "One." 0-4, "Two." 4-8, then ab, c, d, e. Enter inside ab writes a line break, deleting c,
+     * the second cell's only letter, writes it \\cell{} (whose empty body keeps a caret), and
+     * Enter inside the written \\cell's text writes a line break: each equal to cold, undone to the
+     * exact bytes. */
+    static const struct
+    {
+        size_t from, to; /* to == from: Enter at the caret. */
+        const char *before, *after;
+    } edits[] = {
+        {9, 9, "{ab | c}", "{a\\newline{}b | c}"},
+        {10, 11, "{ab | c}", "{ab | \\cell{}}"},
+        {12, 12, "\\cell{de}", "\\cell{d\\newline{}e}"},
+    };
+
+    for (size_t k = 0; k < sizeof(edits) / sizeof(*edits); ++k)
+    {
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        litryn_live_edit_target from, to;
+        litryn_editor_command c = {.sequence = 1 + 2 * k,
+                                   .revision = litryn_editor_session_state(session).revision,
+                                   .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                   .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
+        if (edits[k].to == edits[k].from)
+        {
+            CHECK(caret_at(session, edits[k].from, &from));
+        }
+        else
+        {
+            CHECK(stop_target(session, edits[k].from, false, &from) &&
+                  stop_target(session, edits[k].to, true, &to));
+            from.focus = to.anchor;
+            c.action = LITRYN_LIVE_EDIT_REPLACE_RANGE;
+        }
+        c.target = from;
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        char expected[sizeof(source) + 32];
+        const char *at = strstr(source, edits[k].before);
+        CHECK(at);
+        snprintf(expected, sizeof(expected), "%.*s%s%s", (int)(at - source), source, edits[k].after,
+                 at + strlen(edits[k].before));
+        CHECK(bytes_are(session, expected));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        litryn_editor_command undo = {.sequence = 2 + 2 * k,
+                                      .revision = litryn_editor_session_state(session).revision,
+                                      .kind = LITRYN_EDITOR_UNDO};
+        CHECK(litryn_editor_session_execute(session, &undo, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && bytes_are(session, source));
+    }
+    /* Paint alone. */
+    CHECK(table_source_edit(session, "row(fill:black)", "row(fill:white)", 7, &report));
+    CHECK(table_source_edit(session, "stroke:black", "stroke:white", 8, &report));
+    CHECK(table_source_edit(session, "row-rule:black", "row-rule:white", 9, &report));
+    /* Two more paragraphs before it: frame a has one line left, so the second row moves. */
+    CHECK(table_source_edit(session, "Two.\n\n", "Two.\n\nThree.\n\nFour.\n\n", 10, &report));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    puts("PASS Enter in a table cell writes a line break and a bare cell's only letter deleted "
+         "writes \\cell{}; paint edits and a table moved to the next frame each equal a cold "
+         "compile");
+    return true;
+}
+
+static bool table_break_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
+        "space-after:0pt)\n"
+        "\\document(style:basic)\n"
+        "\\page(p,width:4in,height:3in,bleed:0in){\n"
+        "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:1in,inset:0in)\n"
+        "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n"
+        "}\n"
+        "\\page(q,width:4in,height:3in,bleed:0in){\n"
+        "  \\frame(c,x:0.5in,y:0.25in,width:3in,height:1.5in,inset:0in)\n"
+        "}\n"
+        "\\story(s,through:[a,b,c]){One.\n\nTwo.\n\n"
+        "\\table(cell-inset:0in,stroke:black,row-rule:black,header-rows:1,footer-rows:1){\n"
+        "\\row(fill:black){H | h}\n\\row{a | 1}\n\\row{b | 2}\n\\row{c | 3}\n\\row{d | 4}\n"
+        "\\row{e | 5}\n\\row{f | 6}\n\\row{F | f}}\n\nAfter.}\n";
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1953, &policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    CHECK(table_packet_round_trip(session));
+    /* "One." 0-4, "Two." 4-8, H 8, h 9, a 10, 1 11, b 12, 2 13, c 14: c stands in frame b. */
+    CHECK(type_at(session, 14, 0, "x", 1));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    CHECK(table_source_edit(session, "Two.\n\n", "Two.\n\nThree.\n\n", 2, &report));
+    CHECK(table_source_edit(session, "\\row{b | 2}", "\\row{b\\newline{}b | 2}", 3, &report));
+    CHECK(table_source_edit(session, "{H | h}", "{G | g}", 4, &report));
+    CHECK(table_source_edit(session, "\\row{xc | 3}\n\\row{d | 4}\n", "", 5, &report));
+    CHECK(table_source_edit(session, "Three.\n\n", "", 6, &report));
+    /* The repeated rows themselves: two header rows, then no footer row, then both back. */
+    CHECK(table_source_edit(session, "header-rows:1", "header-rows:2", 7, &report));
+    CHECK(table_source_edit(session, "footer-rows:1", "footer-rows:0", 8, &report));
+    CHECK(table_source_edit(session, "header-rows:2,footer-rows:0", "header-rows:1,footer-rows:1",
+                            9, &report));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    puts("PASS a table breaking between rows under typing, rows moved across breaks both ways, a "
+         "deeper row and a header edit, each equal to a cold compile");
+    return true;
+}
+
+/* A cell spanning rows under edits (LANGUAGE §8), each equal to a cold compile: frames a and b
+ * of four 18pt lines; typing in the spanning cell, a paragraph added before the table (the rows
+ * spanned move together into frame b), the spanning cell made deeper than its rows (the last row
+ * spanned deepens), and each undone in Source. */
+static bool table_row_span_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
+        "space-after:0pt)\n"
+        "\\document(style:basic)\n"
+        "\\page(p,width:4in,height:3in,bleed:0in){\n"
+        "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:1in,inset:0in)\n"
+        "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n"
+        "}\n"
+        "\\story(s,through:[a,b]){One.\n\n"
+        "\\table(cell-inset:0in,row-rule:black){\\row{\\cell(row-span:2){Span} | x}\n\\row{y}\n"
+        "\\row{p | q}}}\n";
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1954, &policy,
+                                                  source, sizeof(source) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    CHECK(table_packet_round_trip(session));
+    /* "One." 0-4, "Span" 4-8: typed into before its S. */
+    CHECK(type_at(session, 4, 0, "S", 1));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    CHECK(table_source_edit(session, "One.\n\n", "One.\n\nTwo.\n\nThree.\n\n", 2, &report));
+    CHECK(
+        table_source_edit(session, "{SSpan}", "{SSpan\\newline{}more\\newline{}more}", 3, &report));
+    CHECK(table_source_edit(session, "\\newline{}more\\newline{}more", "", 4, &report));
+    CHECK(table_source_edit(session, "Two.\n\nThree.\n\n", "", 5, &report));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    puts("PASS a cell spanning rows under typing, rows spanned moved together, the spanning cell "
+         "deepened, each equal to a cold compile");
+    return true;
+}
+
+/* A spanning table under edits (LANGUAGE §8), each equal to a cold compile: in a paginate of
+ * two columns a table across both, long enough to break onto a second page, its header row
+ * repeated; typing in a cell, rows added before the break, the span narrowed to the columns' one
+ * band and back. */
+static bool table_span_editing(void)
+{
+    char source[4096];
+    int at = snprintf(source, sizeof(source),
+                      "\\style(basic,font-family:\"Tinos\",font-size:10pt,leading:13pt,"
+                      "space-before:0pt,space-after:0pt)\n"
+                      "\\document(style:basic,size:a6,margin:10mm)\n"
+                      "\\paginate(s,columns:2,gutter:5mm){Before.\n\n"
+                      "\\table(span:all,header-rows:1){\\row{Head | Note}\n");
+    for (int k = 0; k < 30; ++k)
+    {
+        at += snprintf(source + at, sizeof(source) - (size_t)at, "\\row{Row %d | %d}\n", k, k);
+    }
+    at += snprintf(source + at, sizeof(source) - (size_t)at, "}\n\nAfter.}\n");
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1955, &policy,
+                                                  source, (size_t)at, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+    CHECK(equals_cold(session, &report));
+    CHECK(table_packet_round_trip(session));
+    CHECK(table_source_edit(session, "Row 3 | 3", "Row 3 | 3 and more", 2, &report));
+    CHECK(table_source_edit(session, "\\row{Row 0 | 0}", "\\row{New | row}\n\\row{Row 0 | 0}", 3,
+                            &report));
+    CHECK(table_source_edit(session, "span:all,", "", 4, &report));
+    CHECK(table_source_edit(session, "\\table(", "\\table(span:2,", 5, &report));
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    puts("PASS a table spanning a paginate's columns under typing, added rows, its span removed "
+         "and restored, each equal to a cold compile");
+    return true;
+}
+
+/* Home and End from every stop of a turned cell (litryn_native_edit_line_edge): the least and
+ * greatest logical positions of every stop on its page and physical line (a `\strike{}` run's
+ * target among them), start and end affinity, on the same line; at least `want` turned stops. */
+static bool turned_line_edges(litryn_editor_session *session, size_t want)
+{
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    size_t turned = 0;
+    for (size_t i = 0; i < geometry.count * 2; ++i)
+    {
+        litryn_native_edit_cell cell;
+        litryn_native_edit_stop stop;
+        CHECK(litryn_native_edit_read_cell(snap.interaction, i / 2, &cell) == LITRYN_OK);
+        if (!cell.bent ||
+            litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) != LITRYN_OK)
+        {
+            continue;
+        }
+        size_t least = SIZE_MAX, most = 0;
+        for (size_t j = 0; j < geometry.count * 2; ++j)
+        {
+            litryn_native_edit_stop s;
+            if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, j, &s) ==
+                    LITRYN_OK &&
+                s.line == stop.line && s.page == stop.page)
+            {
+                least = s.logical < least ? s.logical : least;
+                most = s.logical > most ? s.logical : most;
+            }
+        }
+        litryn_native_edit_hit home, end;
+        CHECK(litryn_native_edit_line_edge(snap.interaction, geometry.identity, i, false, &home) ==
+                  LITRYN_OK &&
+              home.outcome == LITRYN_NATIVE_EDIT_CARET && home.stop.line == stop.line &&
+              home.stop.logical == least && !home.stop.after);
+        CHECK(litryn_native_edit_line_edge(snap.interaction, geometry.identity, i, true, &end) ==
+                  LITRYN_OK &&
+              end.outcome == LITRYN_NATIVE_EDIT_CARET && end.stop.line == stop.line &&
+              end.stop.logical == most && end.stop.after);
+        ++turned;
+    }
+    CHECK(turned >= want);
+    return true;
+}
+
+/* A turned cell (`rotation`, LANGUAGE §8) under edits, each equal to a cold compile: a table
+ * breaking across two frames whose header row holds a half-turned cell, repeated in the second;
+ * typing in an upright cell beside it, the turned cell's text edited in Source (a strike and an
+ * underline written in it, repeated turned with it), a body cell
+ * turned, the header's turn cleared and set again; then turned a quarter and three quarters up
+ * the row's least height, the height changed, its text made longer, and a body cell turned a
+ * quarter at the foot of a deeper row. The inspection packet round-trips. */
+static bool table_turn_editing(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
+        "space-after:0pt)\n"
+        "\\document(style:basic)\n"
+        "\\page(p,width:4in,height:3in,bleed:0in){\n"
+        "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:1in,inset:0in)\n"
+        "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n"
+        "}\n"
+        "\\story(s,through:[a,b]){One.\n\n"
+        "\\table(cell-inset:0in,row-rule:black,header-rows:1){\n"
+        "\\row{\\cell(rotation:180deg){Turned head} | h}\n\\row{a | 1}\n\\row{b | 2}\n"
+        "\\row{c | 3}\n\\row{d | 4}\n\\row{e | 5}}\n\nAfter.}\n";
+    /* As a session's default, and as the editor worker runs it, plans, sections and pages reused,
+     * each reuse checked against a cold layout. */
+    litryn_live_native_policy worker = session_native;
+    worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
+    worker.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    worker.retention_allocator = litryn_allocator_system();
+    worker.queries_elsewhere = true;
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        if (mode)
+        {
+            policy.native = &worker;
+        }
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1956, &policy,
+                                                      source, sizeof(source) - 1, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+        CHECK(table_packet_round_trip(session));
+        /* "One." 0-4, "Turned head" 4-15, h 15, a 16: typed into before a. */
+        CHECK(type_at(session, 16, 0, "x", 1));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+        /* A strike and an underline in the turned header, repeated with it in the second frame. */
+        CHECK(table_source_edit(session, "Turned head",
+                                "Turned \\strike{head} over \\underline{heels}", 2, &report));
+        CHECK(table_source_edit(session, "\\row{b | 2}", "\\row{b | \\cell(rotation:180deg){2}}", 3,
+                                &report));
+        CHECK(table_source_edit(session, "rotation:180deg){Turned", "rotation:0deg){Turned", 4,
+                                &report));
+        CHECK(table_source_edit(session, "rotation:0deg){Turned", "rotation:180deg){Turned", 5,
+                                &report));
+        CHECK(table_packet_round_trip(session));
+        /* A quarter turn in a row with a least height, then three quarters, the height changed,
+         * its text lengthened (its measure, never wrapped), a body cell turned a quarter beside a
+         * taller cell. A quarter-turned cell is as deep as its widest line: a shorter heading,
+         * since the frames are an inch tall. */
+        CHECK(table_source_edit(
+            session, "\\row{\\cell(rotation:180deg){Turned \\strike{head} over \\underline{heels}}",
+            "\\row(min-height:0.75in){\\cell(rotation:90deg){Head}", 6, &report));
+        CHECK(table_source_edit(session, "rotation:90deg){Head", "rotation:270deg){Head", 7,
+                                &report));
+        CHECK(table_source_edit(session, "min-height:0.75in", "min-height:0.5in", 8, &report));
+        CHECK(table_source_edit(session, "{Head}", "{Head over}", 9, &report));
+        CHECK(table_source_edit(
+            session, "\\row{c | 3}",
+            "\\row(min-height:0.25in){\\cell(rotation:90deg,vertical-align:bottom){c} "
+            "| 3\\newline{}4}",
+            10, &report));
+        CHECK(table_packet_round_trip(session));
+        /* Without a least height the header row is as deep as the turned cell's widest line
+         * (LANGUAGE §8): a key typed into it, or a line break, changes its measure and the
+         * row's depth, equal to cold and to the complete search. "One." 0-4, "Head over" 4-13. */
+        CHECK(table_source_edit(session, "\\row(min-height:0.5in){\\cell(rotation:270deg)",
+                                "\\row{\\cell(rotation:270deg)", 11, &report));
+        CHECK(equals_reference(session, &report));
+        CHECK(type_at(session, 5, 0, "W", 12));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        size_t typed_length = 0;
+        CHECK(strstr((const char *)litryn_editor_session_bytes(session, &typed_length),
+                     "{HWead over}"));
+        CHECK(equals_cold(session, &report) && equals_reference(session, &report));
+        CHECK(table_source_edit(session, "ead over}", "ead\\newline{}over}", 13, &report));
+        CHECK(equals_reference(session, &report));
+        CHECK(table_packet_round_trip(session));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+        /* Cells turned a quarter side by side in a header row, as the Tables example sets its
+         * gauges: searched exactly at their own measure, never replayed as a column's plan. */
+        static const char gauges[] =
+            "\\style(basic,font-family:\"Tinos\",font-size:10pt,leading:13pt)\n"
+            "\\document(style:basic,size:a5,margin:18mm)\n"
+            "\\paginate(g){Text before.\n\n"
+            "\\table(column-widths:[1fr,14mm,14mm,14mm],header-rows:1){\n"
+            "\\row(min-height:24mm){Watch | \\cell(rotation:90deg){North pier} | "
+            "\\cell(rotation:90deg){Outer \\strike{wall}} | \\cell(rotation:270deg){Inner basin}}\n"
+            "\\row{First | 2.1 m | 2.4 m | 1.8 m}\n"
+            "\\row{Middle | 1.6 m | 1.9 m | "
+            "\\cell(rotation:180deg){\\underline{off}}}}\n\nAfter.}\n";
+        memory = (test_allocator_state){0};
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1957, &policy,
+                                                      gauges, sizeof(gauges) - 1, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+        CHECK(mode || turned_line_edges(session, 20));
+        CHECK(table_source_edit(session, "Text before.", "Text before, longer.", 2, &report));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS a turned cell under typing beside it, its text, its turn set by halves and quarters "
+         "and cleared, its row's least height changed and removed, its measure changed by a key "
+         "and a line break, each equal to a cold compile and the complete search");
+    return true;
+}
+
+/* `in` with each `mark` written as `name`, into `out`; false when it does not fit. */
+static bool replace_all(char *out, size_t capacity, const char *in, char mark, const char *name)
+{
+    size_t at = 0;
+    for (; *in; ++in)
+    {
+        const char *piece = *in == mark ? name : (const char[2]){*in, 0};
+        const size_t length = strlen(piece);
+        if (at + length >= capacity)
+        {
+            return false;
+        }
+        memcpy(out + at, piece, length);
+        at += length;
+    }
+    out[at] = 0;
+    return true;
+}
+
+/* One visual edit as the hosts send it, between the stops at logical `from` (before side) and `to`
+ * (after side): typing "X" at `from`, deleting the range, Enter at `from` or over the range, Strong
+ * Emphasis or Strike over it (Format), a line break typed over it, or Backspace at `from` (the
+ * caret's adjacent stop, as evaluated_preview.js deletionSelection sends it). Whether it committed;
+ * a refusal leaves the bytes exactly as they were. */
+typedef enum structure_op
+{
+    STRUCTURE_TYPE,
+    STRUCTURE_DELETE,
+    STRUCTURE_ENTER,
+    STRUCTURE_ENTER_RANGE,
+    STRUCTURE_STRONG,
+    STRUCTURE_EMPHASIS,
+    STRUCTURE_STRIKE,
+    STRUCTURE_LINE_BREAK,
+    STRUCTURE_BACKSPACE
+} structure_op;
+
+static bool structure_edit(litryn_editor_session *session, structure_op op, size_t from, size_t to,
+                           size_t sequence, bool *committed)
+{
+    size_t length = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+    char before[1024];
+    CHECK(length < sizeof(before));
+    memcpy(before, bytes, length);
+    before[length] = 0;
+    litryn_live_edit_target a, b;
+    CHECK(stop_target(session, from, false, &a));
+    if (op == STRUCTURE_DELETE || op == STRUCTURE_ENTER_RANGE || op == STRUCTURE_STRONG ||
+        op == STRUCTURE_EMPHASIS || op == STRUCTURE_STRIKE || op == STRUCTURE_LINE_BREAK)
+    {
+        CHECK(stop_target(session, to, true, &b));
+        a.focus = b.anchor;
+    }
+    litryn_editor_command c = {.sequence = sequence,
+                               .revision = litryn_editor_session_state(session).revision,
+                               .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                               .target = a,
+                               .action = LITRYN_LIVE_EDIT_REPLACE_RANGE};
+    if (op == STRUCTURE_TYPE)
+    {
+        c.text = "X";
+        c.length = 1;
+    }
+    else if (op == STRUCTURE_LINE_BREAK)
+    {
+        c.text = "\n";
+        c.length = 1;
+    }
+    else if (op == STRUCTURE_ENTER || op == STRUCTURE_ENTER_RANGE)
+    {
+        c.action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK;
+    }
+    else if (op == STRUCTURE_STRONG || op == STRUCTURE_EMPHASIS || op == STRUCTURE_STRIKE)
+    {
+        c.kind = LITRYN_EDITOR_SET_FORMAT;
+        c.format_visual = true;
+        c.wrapper = op == STRUCTURE_STRONG     ? LITRYN_AUTHORED_WRAPPER_STRONG
+                    : op == STRUCTURE_EMPHASIS ? LITRYN_AUTHORED_WRAPPER_EMPHASIS
+                                               : LITRYN_AUTHORED_WRAPPER_STRIKE;
+        c.wrapper_state = LITRYN_AUTHORED_EDIT_WRAPPER_ON;
+    }
+    else if (op == STRUCTURE_BACKSPACE)
+    {
+        litryn_live_snapshot snap;
+        litryn_native_edit_view geometry;
+        litryn_native_edit_hit hit;
+        CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+              litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
+              litryn_native_edit_adjacent(snap.interaction, geometry.identity, a.anchor, false,
+                                          &hit) == LITRYN_OK);
+        if (hit.outcome == LITRYN_NATIVE_EDIT_CARET)
+        {
+            c.target.focus = hit.stop.id;
+        }
+        else
+        {
+            c.action = LITRYN_LIVE_EDIT_DELETE_BACKWARD;
+        }
+    }
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+    *committed = receipt.status == LITRYN_OK && receipt.update.committed;
+    if (!*committed)
+    {
+        CHECK(bytes_are(session, before));
+    }
+    return true;
+}
+
+/* A `\quote` is a block (LANGUAGE "\quote"): its paragraphs are typed into, deleted in, broken
+ * and joined, formatted and given line breaks exactly as a `\block`'s, first in its text, where
+ * it stands in a Paragraph, on its own lines after other text, and last in a `\block` wrapping
+ * its story's text (as the Tagged publication example writes its quote). Each edit runs on
+ * `\quote` and on `\block` in the three places, with the same outcome and the same bytes but for
+ * the name, and each committed one equals a cold compile. Emptying a one-paragraph quote removes
+ * it, an empty paragraph in its place, as it does a block. Logical offsets are the body's own:
+ * "ab cd" 0-5, "ef" 5-7. */
+static bool quote_editing(void)
+{
+    static const struct
+    {
+        const char *body; /* `@` stands for the command's name. */
+        structure_op op;
+        size_t from, to;
+        const char *expected; /* NULL: refused. */
+    } rows[] = {
+        {"\\@{ab cd}", STRUCTURE_TYPE, 1, 1, "\\@{aXb cd}"},
+        {"\\@{ab cd}", STRUCTURE_DELETE, 1, 2, "\\@{a cd}"},
+        {"\\@{ab cd}", STRUCTURE_ENTER, 1, 1, "\\@{a\n\nb cd}"},
+        {"\\@{ab cd}", STRUCTURE_ENTER_RANGE, 1, 2, "\\@{a\n\n\\space{}cd}"},
+        {"\\@{ab cd}", STRUCTURE_STRONG, 0, 2, "\\@{\\strong{ab} cd}"},
+        {"\\@{ab cd}", STRUCTURE_LINE_BREAK, 1, 2, "\\@{a\\newline{}\\space{}cd}"},
+        {"\\@{ab cd}", STRUCTURE_DELETE, 0, 5, "\\blankline{}"},
+        {"\\@{ab cd\n\nef}", STRUCTURE_DELETE, 1, 2, "\\@{a cd\n\nef}"},
+        {"\\@{ab cd\n\nef}", STRUCTURE_DELETE, 0, 5, "\\@{\\blankline{}\n\nef}"},
+        {"\\@{ab cd\n\nef}", STRUCTURE_BACKSPACE, 5, 5, "\\@{ab cdef}"},
+        {"\\@{ab cd\n\nef}", STRUCTURE_STRONG, 5, 7, "\\@{ab cd\n\n\\strong{ef}}"},
+    };
+
+    /* First in its text, on its own lines after a paragraph, and last in a \\block wrapping a
+     * story's text, as the Tagged publication example writes its quote. */
+    static const char *const shapes[3] = {"\\paginate(s){", "\\paginate(s){Before.\n\n",
+                                          "\\paginate(s){\\block(align:start){Before.\n\n"};
+    static const char *const ends[3] = {"\n\nAfter.}\n", "\n\nAfter.}\n", "\n}}\n"};
+    static const char *const names[2] = {"quote", "block"};
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
+    {
+        bool outcome[6];
+        for (size_t run = 0; run < 6; ++run)
+        {
+            const size_t shape = run / 2;
+            char body[128], expected_body[128], source[512], expected[512];
+            CHECK(replace_all(body, sizeof(body), rows[row].body, '@', names[run % 2]) &&
+                  replace_all(expected_body, sizeof(expected_body),
+                              rows[row].expected ? rows[row].expected : rows[row].body, '@',
+                              names[run % 2]));
+            snprintf(source, sizeof(source), "%s%s%s", shapes[shape], body, ends[shape]);
+            snprintf(expected, sizeof(expected), "%s%s%s", shapes[shape], expected_body,
+                     ends[shape]);
+            litryn_editor_session *session;
+            CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1995,
+                                                          &policy, source, strlen(source), NULL, 0,
+                                                          NULL, &session) == LITRYN_OK);
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            const size_t shift = shape ? 7 : 0; /* "Before." */
+            bool committed;
+            CHECK(structure_edit(session, rows[row].op, rows[row].from + shift,
+                                 rows[row].to + shift, 1, &committed));
+            outcome[run] = committed;
+            if (committed != (rows[row].expected != NULL) || !bytes_are(session, expected))
+            {
+                size_t length = 0;
+                const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+                fprintf(stderr, "quote editing: row %zu run %zu %s: %.*s\n", row, run,
+                        committed ? "committed" : "refused", (int)length, (const char *)bytes);
+                CHECK(false);
+            }
+            if (committed)
+            {
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+            }
+            litryn_editor_session_destroy(session);
+            CHECK(!memory.live_count);
+        }
+        for (size_t run = 1; run < 6; ++run)
+        {
+            CHECK(outcome[run] == outcome[0]);
+        }
+    }
+    puts("PASS a quote is typed into, deleted in, broken, joined and formatted as a block is, "
+         "first in its text and on its own lines, each equal to cold");
+    return true;
+}
+
+/* Text in a container (LANGUAGE §8) edits as it does wherever the container is written: first
+ * in its text, where it stands in a Paragraph, or on its own lines after other text, a standalone
+ * construct, its rows, items and caption in a line of their own or not. In a table's bare cell
+ * and a written \\cell, a list item (one paragraph or two), a figure's caption and a table's, each
+ * edit (a letter typed, one deleted, Strong, Emphasis and Strike over a word, a line break typed
+ * over a letter) commits in both places with the same bytes, each equal to a cold compile. `@`
+ * stands for the text "ab cd", logical `base` onwards (a list marker takes three, a caption's
+ * label its own). */
+static bool container_text_editing(void)
+{
+#define DOT_ART "\\artwork(dot){\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:(r:1,g:2,b:3))}\n"
+
+    static const struct
+    {
+        const char *body;
+        size_t base;
+    } bodies[] = {
+        {"\\table{\\row{@ | ef}\n\\row{\\cell{gh} | i}}", 0},
+        {"\\table{\n\\row{@ | ef}\n\\row{\\cell{gh} | i}\n}", 0},
+        {"\\table{\\row{\\cell{@} | ef}}", 0},
+        {"\\list{\\item{@}\\item{ef}}", 3},
+        {"\\list{\n\\item{@}\n\\item{ef}\n}", 3},
+        {"\\list{\\item{@\n\nef}}", 3},
+        {"\\figure{\\group(width:1in,height:1in){\\dot}\n\\caption{@}}", 10},
+        {"\\figure{\n\\group(width:1in,height:1in){\\dot}\n\\caption{@}\n}", 10},
+        {"\\table{\n\\caption{@}\n\\row{x | y}\n}", 9},
+    };
+
+    static const struct
+    {
+        structure_op op;
+        size_t from, to;
+        const char *text; /* What "ab cd" becomes. */
+    } edits[] = {
+        {STRUCTURE_TYPE, 1, 1, "aXb cd"},
+        {STRUCTURE_DELETE, 1, 2, "a cd"},
+        {STRUCTURE_STRONG, 0, 2, "\\strong{ab} cd"},
+        {STRUCTURE_EMPHASIS, 3, 5, "ab \\emph{cd}"},
+        {STRUCTURE_STRIKE, 0, 2, "\\strike{ab} cd"},
+        {STRUCTURE_LINE_BREAK, 1, 2, "a\\newline{}\\space{}cd"},
+    };
+
+    static const char *const shapes[2] = {"\\paginate(s){", "\\paginate(s){Before.\n\n"};
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    for (size_t k = 0; k < sizeof(bodies) / sizeof(*bodies); ++k)
+    {
+        for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+        {
+            for (size_t shape = 0; shape < 2; ++shape)
+            {
+                char body[256], expected_body[256], source[512], expected[512];
+                CHECK(replace_all(body, sizeof(body), bodies[k].body, '@', "ab cd") &&
+                      replace_all(expected_body, sizeof(expected_body), bodies[k].body, '@',
+                                  edits[e].text));
+                snprintf(source, sizeof(source), DOT_ART "%s%s\n\nAfter.}\n", shapes[shape], body);
+                snprintf(expected, sizeof(expected), DOT_ART "%s%s\n\nAfter.}\n", shapes[shape],
+                         expected_body);
+                litryn_editor_session *session;
+                CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1996,
+                                                              &policy, source, strlen(source), NULL,
+                                                              0, NULL, &session) == LITRYN_OK);
+                litryn_live_report report;
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+                const size_t at = bodies[k].base + (shape ? 7 : 0);
+                bool committed;
+                CHECK(structure_edit(session, edits[e].op, at + edits[e].from, at + edits[e].to, 1,
+                                     &committed));
+                if (!committed || !bytes_are(session, expected))
+                {
+                    size_t length = 0;
+                    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+                    fprintf(stderr, "container text: body %zu edit %zu shape %zu %s: %.*s\n", k, e,
+                            shape, committed ? "committed" : "refused", (int)length,
+                            (const char *)bytes);
+                    CHECK(false);
+                }
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+                litryn_editor_session_destroy(session);
+                CHECK(!memory.live_count);
+            }
+        }
+    }
+#undef DOT_ART
+    puts("PASS text in a cell, an item and a caption is typed, deleted, formatted and broken alike "
+         "in a Paragraph and on its own lines, each equal to cold");
+    return true;
+}
+
+/* Enter in a table's cell (LANGUAGE "Tables") writes a line break, `\\newline{}`, at the caret as
+ * over a selection, in a bare cell and a written one, wherever the table is written; Enter from one
+ * cell into another refuses, named. A bare cell's last letter deleted writes the cell `\\cell{}`,
+ * whose empty body keeps a caret: a letter typed there goes into it, each equal to cold, and Undo
+ * restores the exact bytes. Logical offsets are the table's own: "ab cd" 0-5, "ef" 5-7, "gh" 7-9,
+ * "p" 9-10. */
+/* A cell's paragraphs that neither open nor close it (LANGUAGE "Tables"), upright beside a deeper
+ * first cell, a list's items and the paragraph after them in a later cell, and a quarter turn's
+ * middle paragraph: typed into, the first cell made shallower and deeper, each equal to cold, as
+ * the session's default and with the worker's plans, sections and pages reused and verified. */
+static bool cell_interior_paragraphs(void)
+{
+    static const char source[] =
+        "\\paginate(s,width:4in,height:4in,margin:0.25in){Lead.\n\n"
+        "\\table{\\row{\\cell{a\n\nb\n\nc} | \\cell{One\n\nTwo\n\nThree}}\n"
+        "\\row{x | \\cell{\\list{\\item{First}\n\\item{Second}}\n\nAfter list}}\n"
+        "\\row{\\cell(rotation:90deg){Up\n\nMid\n\nTop} | y}}\n\nEnd.}\n";
+    litryn_live_native_policy worker = session_native;
+    worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
+    worker.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    worker.retention_allocator = litryn_allocator_system();
+    worker.queries_elsewhere = true;
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        if (mode)
+        {
+            policy.native = &worker;
+        }
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2011, &policy,
+                                                      source, sizeof(source) - 1, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report));
+        CHECK(table_packet_round_trip(session));
+        size_t length = 0;
+        /* "Lead." 0-5, a 5, b 6, c 7, "One" 8-11, "Two" 11-14: typed into before its "o". */
+        CHECK(type_at(session, 13, 0, "w", 1));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length), "{One\n\nTwwo"));
+        CHECK(equals_cold(session, &report));
+        CHECK(table_source_edit(session, "\n\nc}", "}", 2, &report));
+        CHECK(table_source_edit(session, "a\n\nb}", "a\n\nb\n\nc\n\nd\n\ne}", 3, &report));
+        CHECK(table_source_edit(session, "After list}", "After the list, longer}", 4, &report));
+        CHECK(
+            table_source_edit(session, "{Up\n\nMid\n\nTop}", "{Up\n\nMiddle\n\nTop}", 5, &report));
+        CHECK(table_packet_round_trip(session));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS a cell's middle paragraphs, a list's in a later cell and a quarter turn's, typed "
+         "into and beside a first cell made shallower and deeper, each equal to cold, plain and "
+         "with plan, section and page reuse verified");
+    return true;
+}
+
+static bool cell_enter_and_empty(void)
+{
+#define CELLS2(a, b, c, d) "\\table{\\row{" a " | " b "}\n\\row{\\cell{" c "} | " d "}}"
+    static const char *const shapes[2] = {"\\paginate(s){", "\\paginate(s){Before.\n\n"};
+    static const size_t shift[2] = {0, 7};
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    for (size_t shape = 0; shape < 2; ++shape)
+    {
+        char source[512], expected[512];
+        snprintf(source, sizeof(source), "%s" CELLS2("ab cd", "ef", "gh", "p") "\n\nAfter.}\n",
+                 shapes[shape]);
+        const size_t at = shift[shape];
+
+        static const struct
+        {
+            size_t from;
+            const char *expected;
+        } carets[] = {
+            {2, CELLS2("ab\\newline{}\\space{}cd", "ef", "gh", "p")},
+            {8, CELLS2("ab cd", "ef", "g\\newline{}h", "p")},
+        };
+
+        for (size_t k = 0; k < sizeof(carets) / sizeof(*carets); ++k)
+        {
+            litryn_editor_session *session;
+            CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1998,
+                                                          &policy, source, strlen(source), NULL, 0,
+                                                          NULL, &session) == LITRYN_OK);
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            bool committed;
+            CHECK(structure_edit(session, STRUCTURE_ENTER, at + carets[k].from, 0, 1, &committed));
+            snprintf(expected, sizeof(expected), "%s%s\n\nAfter.}\n", shapes[shape],
+                     carets[k].expected);
+            if (!committed || !bytes_are(session, expected))
+            {
+                size_t length = 0;
+                const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+                fprintf(stderr, "cell enter: %zu shape %zu %s: %.*s\n", k, shape,
+                        committed ? "committed" : "refused", (int)length, (const char *)bytes);
+                CHECK(false);
+            }
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+            litryn_editor_session_destroy(session);
+            CHECK(!memory.live_count);
+        }
+        /* "p" deleted, then "q" typed at the caret the edit left, in the empty written cell. */
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1999, &policy,
+                                                      source, strlen(source), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        bool committed;
+        CHECK(range_edit(session, at + 9, false, at + 10, true, "", false, 1, &committed) &&
+              committed);
+        snprintf(expected, sizeof(expected), "%s%s\n\nAfter.}\n", shapes[shape],
+                 CELLS2("ab cd", "ef", "gh", "\\cell{}"));
+        CHECK(bytes_are(session, expected));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        CHECK(type_at(session, at + 9, 0, "q", 2));
+        snprintf(expected, sizeof(expected), "%s%s\n\nAfter.}\n", shapes[shape],
+                 CELLS2("ab cd", "ef", "gh", "\\cell{q}"));
+        CHECK(bytes_are(session, expected));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        for (size_t step = 0; step < 2; ++step)
+        {
+            litryn_editor_command undo = {.sequence = 3 + step,
+                                          .revision = litryn_editor_session_state(session).revision,
+                                          .kind = LITRYN_EDITOR_UNDO};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &undo, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        CHECK(bytes_are(session, source));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+#undef CELLS2
+    puts("PASS Enter in a cell writes a line break at the caret and over a selection; a bare cell "
+         "emptied is written \\cell{} and typed into again, each equal to cold, Undo exact");
+    return true;
+}
+
+/* Cell text deletes like story text (LANGUAGE §8) wherever its table is written: first in its
+ * text, where it stands in a Paragraph, or on its own lines after other text, a standalone
+ * construct. Each edit runs on both shapes with the same outcome and the same bytes, and each
+ * committed one equals a cold compile. A range over a `|`, a written cell's braces or a row's end
+ * clears each cell's part, as does a range from the text before the table into a cell. Logical
+ * offsets are the table's own: "ab cd" 0-5,
+ * "ef" 5-7, "gh" 7-9, "i" 9, "jk" 10-12, "l" 12, "m" 13, "no" 14-16, "p" 16. */
+static bool table_cell_deletion(void)
+{
+#define CELLS(a, b, c, d, e, f) \
+    "\\table{\\row{" a " | " b "}\n\\row{\\cell{" c "} | " d "}\n\\row{\\cell{" e "} | " f "}}"
+#define TABLE CELLS("ab cd", "ef", "gh", "i\\strong{jk}l", "m\n\nno", "p")
+
+    static const struct
+    {
+        size_t from, to;      /* From `from`'s before side to `to`'s after side. */
+        bool from_after;      /* A range from a stop's after side: across an edge. */
+        const char *text;     /* The replacement; NULL: Enter over the range. */
+        const char *expected; /* NULL: refused. */
+    } rows[] = {
+        {1, 2, false, "", CELLS("a cd", "ef", "gh", "i\\strong{jk}l", "m\n\nno", "p")},
+        {0, 3, false, "", CELLS("cd", "ef", "gh", "i\\strong{jk}l", "m\n\nno", "p")},
+        {6, 7, false, "", CELLS("ab cd", "e", "gh", "i\\strong{jk}l", "m\n\nno", "p")},
+        {7, 8, false, "", CELLS("ab cd", "ef", "h", "i\\strong{jk}l", "m\n\nno", "p")},
+        {9, 11, false, "", CELLS("ab cd", "ef", "gh", "\\strong{k}l", "m\n\nno", "p")},
+        {11, 13, false, "", CELLS("ab cd", "ef", "gh", "i\\strong{j}", "m\n\nno", "p")},
+        {14, 15, false, "", CELLS("ab cd", "ef", "gh", "i\\strong{jk}l", "m\n\no", "p")},
+        {1, 2, false, "|", CELLS("a\\| cd", "ef", "gh", "i\\strong{jk}l", "m\n\nno", "p")},
+        {1, 2, false, "XY", CELLS("aXY cd", "ef", "gh", "i\\strong{jk}l", "m\n\nno", "p")},
+        /* Letters on both sides of a `|`, of a row's end and of a written cell's brace and `|`:
+         * each cell's part cleared (EDITING "Clearing cells"; Backspace and Delete at cells'
+         * edges: table_row_lines_deletion). */
+        {4, 6, false, "", CELLS("ab c", "f", "gh", "i\\strong{jk}l", "m\n\nno", "p")},
+        {6, 8, false, "", CELLS("ab cd", "e", "h", "i\\strong{jk}l", "m\n\nno", "p")},
+        {8, 10, false, "", CELLS("ab cd", "ef", "g", "\\strong{jk}l", "m\n\nno", "p")},
+        /* Enter over a selection in a bare cell and in a written one writes a line break, as one
+         * typed there; the last letter of a bare cell deleted writes it `\cell{}`. */
+        {1, 2, false, NULL,
+         CELLS("a\\newline{}\\space{}cd", "ef", "gh", "i\\strong{jk}l", "m\n\nno", "p")},
+        {7, 8, false, NULL, CELLS("ab cd", "ef", "\\newline{}h", "i\\strong{jk}l", "m\n\nno", "p")},
+        {16, 17, false, "", CELLS("ab cd", "ef", "gh", "i\\strong{jk}l", "m\n\nno", "\\cell{}")},
+    };
+
+    static const char *const shapes[2] = {"\\paginate(s){", "\\paginate(s){Before.\n\n"};
+    static const size_t shift[2] = {0, 7};
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
+    {
+        bool outcome[2];
+        for (size_t shape = 0; shape < 2; ++shape)
+        {
+            char source[512], expected[512];
+            snprintf(source, sizeof(source), "%s" TABLE "\n\nAfter.}\n", shapes[shape]);
+            snprintf(expected, sizeof(expected), "%s%s\n\nAfter.}\n", shapes[shape],
+                     rows[row].expected ? rows[row].expected : TABLE);
+            litryn_editor_session *session;
+            CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1990,
+                                                          &policy, source, strlen(source), NULL, 0,
+                                                          NULL, &session) == LITRYN_OK);
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            bool committed;
+            CHECK(range_edit(session, rows[row].from + shift[shape], rows[row].from_after,
+                             rows[row].to + shift[shape], !rows[row].from_after,
+                             rows[row].text ? rows[row].text : "", !rows[row].text, 1, &committed));
+            outcome[shape] = committed;
+            if (committed != (rows[row].expected != NULL))
+                fprintf(stderr, "table cell deletion: row %zu shape %zu %s\n", row, shape,
+                        committed ? "committed" : "refused");
+            CHECK(committed == (rows[row].expected != NULL));
+            if (!bytes_are(session, expected))
+            {
+                size_t length = 0;
+                const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+                fprintf(stderr, "table cell deletion: row %zu shape %zu wrote %.*s\n", row, shape,
+                        (int)length, (const char *)bytes);
+                CHECK(false);
+            }
+            if (committed)
+            {
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+            }
+            litryn_editor_session_destroy(session);
+            CHECK(!memory.live_count);
+        }
+        CHECK(outcome[0] == outcome[1]);
+    }
+    /* On its own lines after "Before." (0-7): Backspace at the first cell's start, and Delete at
+     * the last cell's end before "After." (24): nothing committed, the bytes kept; the keys at a
+     * cell's edge do nothing, as in Word. A range from that text into the first cell commits. */
+    {
+        static const char source[] = "\\paginate(s){Before.\n\n" TABLE "\n\nAfter.}\n";
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1992, &policy,
+                                                      source, sizeof(source) - 1, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        /* Backspace at "ef"'s start (12), as the editor sends it at a paragraph's edge (a
+         * collapsed DELETE_BACKWARD), Delete at "ab cd"'s end and at "ef"'s, before the next row:
+         * nothing done, as in Word, the bytes kept, the same answer sent again under its
+         * sequence. A selection from "d" to "e" clears each cell's part, and Enter over it writes
+         * a line break in the first (EDITING "Clearing cells"), each equal to cold, Undo exact. */
+        {
+            static const struct
+            {
+                size_t at;
+                bool after;
+                litryn_live_edit_action action;
+            } keys[] = {{12, false, LITRYN_LIVE_EDIT_DELETE_BACKWARD},
+                        {12, true, LITRYN_LIVE_EDIT_DELETE_FORWARD},
+                        {14, true, LITRYN_LIVE_EDIT_DELETE_FORWARD}};
+
+            litryn_live_edit_target a;
+            litryn_editor_receipt receipt;
+            /* The editor sends a collapsed Backspace there: no stop is adjacent across a cell's
+             * edge (evaluated_preview.js deletionSelection). */
+            {
+                litryn_live_snapshot snap;
+                litryn_native_edit_view geometry;
+                litryn_native_edit_hit hit;
+                CHECK(stop_target(session, 12, false, &a) &&
+                      litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+                      litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
+                      litryn_native_edit_adjacent(snap.interaction, geometry.identity, a.anchor,
+                                                  false, &hit) == LITRYN_OK &&
+                      hit.outcome != LITRYN_NATIVE_EDIT_CARET);
+            }
+            for (size_t k = 0; k < sizeof(keys) / sizeof(*keys); ++k)
+            {
+                CHECK(stop_target(session, keys[k].at, keys[k].after, &a));
+                litryn_editor_command key = {.sequence = 10 + k,
+                                             .revision =
+                                                 litryn_editor_session_state(session).revision,
+                                             .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                             .target = a,
+                                             .action = keys[k].action};
+                CHECK(litryn_editor_session_execute(session, &key, &receipt) == LITRYN_OK &&
+                      receipt.status == LITRYN_OK && !receipt.update.committed &&
+                      receipt.edit_refusal == LITRYN_LIVE_EDIT_REFUSAL_NONE);
+                CHECK(bytes_are(session, source));
+                litryn_editor_receipt again;
+                CHECK(litryn_editor_session_execute(session, &key, &again) == LITRYN_OK &&
+                      again.replayed && again.status == receipt.status && !again.update.committed &&
+                      again.edit_refusal == receipt.edit_refusal);
+            }
+
+            static const struct
+            {
+                bool enter;
+                const char *expected;
+            } cleared[] = {
+                {false, CELLS("ab c", "f", "gh", "i\\strong{jk}l", "m\n\nno", "p")},
+                {true, CELLS("ab c\\newline{}", "f", "gh", "i\\strong{jk}l", "m\n\nno", "p")},
+            };
+
+            for (size_t k = 0; k < sizeof(cleared) / sizeof(*cleared); ++k)
+            {
+                char expected[512];
+                snprintf(expected, sizeof(expected), "\\paginate(s){Before.\n\n%s\n\nAfter.}\n",
+                         cleared[k].expected);
+                bool done = false;
+                CHECK(range_edit(session, 11, false, 13, true, "", cleared[k].enter, 20 + 2 * k,
+                                 &done) &&
+                      done);
+                if (!bytes_are(session, expected))
+                {
+                    size_t length = 0;
+                    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+                    fprintf(stderr, "cells cleared %zu wrote %.*s\n", k, (int)length,
+                            (const char *)bytes);
+                    CHECK(false);
+                }
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+                const litryn_editor_command undo = {
+                    .sequence = 21 + 2 * k,
+                    .revision = litryn_editor_session_state(session).revision,
+                    .kind = LITRYN_EDITOR_UNDO};
+                CHECK(litryn_editor_session_execute(session, &undo, &receipt) == LITRYN_OK &&
+                      receipt.status == LITRYN_OK && receipt.update.committed);
+                CHECK(bytes_are(session, source));
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY);
+            }
+        }
+        bool committed = true;
+        CHECK(range_edit(session, 7, true, 7, false, "", false, 31, &committed) && !committed);
+        CHECK(range_edit(session, 24, true, 24, false, "", false, 32, &committed) && !committed);
+        litryn_live_edit_target caret;
+        CHECK(stop_target(session, 12, false, &caret));
+        litryn_editor_command c = {.sequence = 33,
+                                   .revision = litryn_editor_session_state(session).revision,
+                                   .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                   .target = caret,
+                                   .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              !(receipt.status == LITRYN_OK && receipt.update.committed));
+        CHECK(bytes_are(session, source));
+        /* A range from "fore." into the first cell's "ab" deletes the text and clears the cell's
+         * part (EDITING "Clearing cells"), equal to cold, Undo exact. */
+        CHECK(range_edit(session, 3, false, 9, true, "", false, 34, &committed) && committed);
+        CHECK(bytes_are(session, "\\paginate(s){Bef\n\n" CELLS(" cd", "ef", "gh", "i\\strong{jk}l",
+                                                               "m\n\nno", "p") "\n\nAfter.}\n"));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        const litryn_editor_command undo = {.sequence = 35,
+                                            .revision =
+                                                litryn_editor_session_state(session).revision,
+                                            .kind = LITRYN_EDITOR_UNDO};
+        CHECK(litryn_editor_session_execute(session, &undo, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(bytes_are(session, source));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    /* Strong over "ab" of the first cell (Format → Strong) writes its wrapper in the cell alike in
+     * both shapes, equal to cold (container_text_editing holds the other containers). */
+    for (size_t shape = 0; shape < 2; ++shape)
+    {
+        char source[512];
+        snprintf(source, sizeof(source), "%s" TABLE "\n\nAfter.}\n", shapes[shape]);
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1994, &policy,
+                                                      source, strlen(source), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        litryn_live_edit_target a, b;
+        CHECK(stop_target(session, shift[shape], false, &a) &&
+              stop_target(session, shift[shape] + 2, true, &b));
+        a.focus = b.anchor;
+        litryn_editor_command c = {.sequence = 1,
+                                   .revision = litryn_editor_session_state(session).revision,
+                                   .kind = LITRYN_EDITOR_SET_FORMAT,
+                                   .format_visual = true,
+                                   .target = a,
+                                   .wrapper = LITRYN_AUTHORED_WRAPPER_STRONG,
+                                   .wrapper_state = LITRYN_AUTHORED_EDIT_WRAPPER_ON};
+        litryn_editor_receipt receipt;
+        litryn_result rr = litryn_editor_session_execute(session, &c, &receipt);
+        CHECK(rr == LITRYN_OK && receipt.status == LITRYN_OK && receipt.update.committed);
+        char strong[512];
+        snprintf(strong, sizeof(strong), "%s%s\n\nAfter.}\n", shapes[shape],
+                 CELLS("\\strong{ab} cd", "ef", "gh", "i\\strong{jk}l", "m\n\nno", "p"));
+        CHECK(bytes_are(session, strong));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    /* A list written on its own lines after a paragraph: its items' text deletes as a list's
+     * first in its text does. The marker takes three logical bytes: "ab cd" 10-15. */
+    {
+        static const char source[] = "\\paginate(s){Before.\n\n\\list{\\item{ab cd}\\item{ef}}\n"
+                                     "\nAfter.}\n";
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1993, &policy,
+                                                      source, sizeof(source) - 1, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        bool committed = false;
+        CHECK(range_edit(session, 11, false, 12, true, "", false, 1, &committed) && committed);
+        CHECK(bytes_are(session, "\\paginate(s){Before.\n\n\\list{\\item{a cd}\\item{ef}}\n"
+                                 "\nAfter.}\n"));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+#undef TABLE
+#undef CELLS
+    puts("PASS table cell text deletes alike first in its text and on its own lines, each equal "
+         "to cold; ranges over a cell's edge refuse; Enter writes a line break, an emptied bare "
+         "cell \\cell{}");
+    return true;
+}
+
+/* Line breaks in turned cells (LANGUAGE §8), turned a quarter, half over and three quarters, as
+ * the session's default and as the worker runs it (plans, sections and pages reused and verified):
+ * Enter inside the text writes `\newline{}`, the edit index's packet round-trips, Backspace at the
+ * next line's start takes the break back, and Enter at the text's end writes one too, each equal
+ * to cold. The empty turned line that last opens takes the caret, turned as the line before it,
+ * and a key typed there lands, equal to cold; Backspace there refuses, as in an upright cell.
+ * Logical offsets: "ab cd" 0-5. */
+static bool turned_cell_breaks(void)
+{
+    static const char *const turns[3] = {"90deg", "180deg", "270deg"};
+    litryn_live_native_policy worker = session_native;
+    worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
+    worker.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    worker.retention_allocator = litryn_allocator_system();
+    worker.queries_elsewhere = true;
+    for (size_t run = 0; run < 6; ++run)
+    {
+        case_line = (int)run;
+        bool committed = false;
+        char source[256];
+        snprintf(source, sizeof(source),
+                 "\\paginate(s){\\table{\\row{\\cell(rotation:%s){ab cd} | x}}\n\nAfter.}\n",
+                 turns[run % 3]);
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        if (run >= 3)
+        {
+            policy.native = &worker;
+        }
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2010, &policy,
+                                                      source, strlen(source), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        size_t length = 0;
+        const char *bytes;
+        /* Enter between "ab" and " cd". */
+        litryn_live_edit_target at;
+        CHECK(stop_target(session, 2, false, &at));
+        litryn_editor_command enter = {.sequence = 1,
+                                       .revision = litryn_editor_session_state(session).revision,
+                                       .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                       .target = at,
+                                       .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &enter, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        CHECK(strstr(bytes, "{ab\\newline{}\\space{}cd}"));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        CHECK(table_packet_round_trip(session));
+        /* The caret that edit left stands on the next line, where a key lands. */
+        litryn_live_edit_target caret;
+        CHECK(settled_caret(session, &caret));
+        litryn_editor_command key = {.sequence = 2,
+                                     .revision = litryn_editor_session_state(session).revision,
+                                     .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                     .target = caret,
+                                     .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                                     .text = "K",
+                                     .length = 1};
+        CHECK(litryn_editor_session_execute(session, &key, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        CHECK(strstr(bytes, "{ab\\newline{}K\\space{}cd}") ||
+              strstr(bytes, "{ab\\newline{}\\space{}Kcd}"));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        CHECK(structure_edit(session, STRUCTURE_BACKSPACE, 4, 4, 3, &committed) && committed);
+        bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        CHECK(strstr(bytes, "{ab\\newline{}\\space{}cd}"));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        /* Backspace before the next line's space takes the break back. */
+        CHECK(structure_edit(session, STRUCTURE_BACKSPACE, 3, 3, 4, &committed) && committed);
+        bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        CHECK(!strstr(bytes, "\\newline"));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        /* Enter at the text's end, then a key at the caret that edit left, on the empty line. */
+        litryn_live_snapshot snap;
+        litryn_native_edit_view geometry;
+        CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+              litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+        size_t last = 0;
+        for (size_t i = 0; i < geometry.count * 2; ++i)
+        {
+            litryn_native_edit_stop stop;
+            if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) ==
+                    LITRYN_OK &&
+                stop.target == at.target && stop.logical > last)
+            {
+                last = stop.logical;
+            }
+        }
+        CHECK(stop_target(session, last, true, &at));
+        enter.sequence = 5;
+        enter.revision = litryn_editor_session_state(session).revision;
+        enter.target = at;
+        CHECK(litryn_editor_session_execute(session, &enter, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        CHECK(strstr(bytes, "cd\\newline{}}"));
+        CHECK(table_packet_round_trip(session));
+        /* The empty turned line it opens holds the caret that edit left, turned as the line
+         * before it is (its hard-line cell bent), and the next key lands there. */
+        CHECK(settled_caret(session, &caret));
+        CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+              litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+        {
+            /* A stop's cell is its id halved (litryn_native_edit_stop_ends). */
+            const size_t at_cell = (size_t)caret.anchor / 2;
+            litryn_native_edit_cell cell;
+            CHECK(litryn_native_edit_read_cell(snap.interaction, at_cell, &cell) == LITRYN_OK &&
+                  cell.kind == LITRYN_NATIVE_EDIT_HARDLINE && cell.bent);
+            litryn_native_edit_bend bend, before;
+            CHECK(litryn_native_edit_bend_get(snap.interaction, at_cell, &bend) == LITRYN_OK);
+            /* The nearest bent cell before it, the last cluster of the text's line: the same
+             * turn (one rigid map for the cell's block), whatever its anchor. */
+            size_t prior = at_cell;
+            bool bent = false;
+            while (!bent && prior-- > 0)
+            {
+                CHECK(litryn_native_edit_read_cell(snap.interaction, prior, &cell) == LITRYN_OK);
+                bent = cell.bent;
+            }
+            CHECK(bent &&
+                  litryn_native_edit_bend_get(snap.interaction, prior, &before) == LITRYN_OK &&
+                  !memcmp(bend.axes, before.axes, sizeof(bend.axes)));
+            for (int k = 0; k < 2; ++k)
+            {
+                const litryn_i64 x = cell.left + k * (INT64_C(3) << 32), y = cell.top;
+                litryn_i64 p[2], q[2];
+                CHECK(litryn_turn_point(bend.axes, bend.place, bend.anchor, x, y, p) == LITRYN_OK &&
+                      litryn_turn_point(before.axes, before.place, before.anchor, x, y, q) ==
+                          LITRYN_OK &&
+                      p[0] == q[0] && p[1] == q[1]);
+            }
+        }
+        /* Backspace there removes the break (cell_empty_line_backspace); a key types there. */
+        CHECK(settled_caret(session, &caret));
+        key.sequence = 8;
+        key.revision = litryn_editor_session_state(session).revision;
+        key.target = caret;
+        key.text = "S";
+        CHECK(litryn_editor_session_execute(session, &key, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        bytes = (const char *)litryn_editor_session_bytes(session, &length);
+        CHECK(strstr(bytes, "cd\\newline{}S}"));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        CHECK(table_packet_round_trip(session));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS Enter in cells turned a quarter, half over and three quarters writes \\newline{} "
+         "inside the text and at its end, where the empty turned line takes the caret and the next "
+         "key, Backspace takes it back: as the session's default and as the worker runs it, equal "
+         "to cold");
+    return true;
+}
+
+/* Inline pictures in turned cells (LANGUAGE §8), as the session's default and as the worker
+ * runs it: a key typed beside a picture in a quarter-turned cell, the picture removed by Backspace
+ * after it, a half-turned cell's picture made taller and a quarter-turned one's wider in Source
+ * (its line deeper across the cell and the cell's measure longer), each equal to cold and the
+ * complete search. */
+static bool turned_cell_pictures(void)
+{
+#define TP_PICTURE(width, height) "\\group(width:" width ",height:" height "){\\mark}"
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
+        "space-after:0pt)\n"
+        "\\document(style:basic)\n"
+        "\\artwork(mark){\\rectangle(x:0in,y:0in,width:0.25in,height:0.2in)}\n"
+        "\\paginate(s,width:4in,height:4in,margin:0.25in){\\table(column-widths:[1in,1fr]){"
+        "\\row{a | \\cell(rotation:90deg){Lead " TP_PICTURE(
+            "0.25in", "0.2in") " tail}}\n"
+                               "\\row{b | \\cell(rotation:180deg){Up " TP_PICTURE(
+                                   "0.25in", "0.2in") " side}}}\n\n"
+                                                      "After.}\n";
+    litryn_live_native_policy worker = session_native;
+    worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
+    worker.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    worker.retention_allocator = litryn_allocator_system();
+    worker.queries_elsewhere = true;
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        if (mode)
+        {
+            policy.native = &worker;
+        }
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1961, &policy,
+                                                      source, sizeof(source) - 1, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report) && equals_reference(session, &report));
+        /* "a" 0-1, "Lead " 1-6, the picture 6-9 (one U+FFFC), " tail" 9-14: a key after "L". */
+        CHECK(type_at(session, 2, 0, "X", 1));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        size_t length = 0;
+        CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length),
+                     "{LXead \\group(width:0.25in"));
+        CHECK(equals_cold(session, &report));
+        /* Backspace after the picture, now 7-10: its whole command, one space kept. */
+        CHECK(delete_adjacent(session, 10, true, false, 7, false, 2));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length),
+                     "rotation:90deg){LXead tail}"));
+        CHECK(equals_cold(session, &report));
+        CHECK(table_source_edit(session, "{LXead tail}",
+                                "{LXead " TP_PICTURE("0.6in", "0.2in") " tail}", 3, &report));
+        CHECK(equals_reference(session, &report));
+        CHECK(table_source_edit(session, "{Up " TP_PICTURE("0.25in", "0.2in"),
+                                "{Up " TP_PICTURE("0.25in", "0.5in"), 4, &report));
+        CHECK(equals_reference(session, &report));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+#undef TP_PICTURE
+    puts("PASS inline pictures in turned cells under typing beside them, one removed by Backspace, "
+         "made wider and taller, each equal to cold and the complete search");
+    return true;
+}
+
+/* Whether a deletion from `caret` (forward or backward) spans to a stop, as the page asks before
+ * it sends a collapsed key. */
+static bool deletion_spans(litryn_editor_session *session, litryn_live_edit_target caret,
+                           bool forward)
+{
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    litryn_native_edit_hit hit;
+    return litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+           litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
+           litryn_native_edit_adjacent(snap.interaction, geometry.identity, caret.anchor, forward,
+                                       &hit) == LITRYN_OK &&
+           hit.outcome == LITRYN_NATIVE_EDIT_CARET;
+}
+
+/* Backspace at `caret` as the page sends it: over the cluster the stop before it ends
+ * (litryn_native_edit_adjacent), or, where it finds none, as a collapsed deletion the planner
+ * decides. */
+static bool preview_backspace(litryn_editor_session *session, litryn_live_edit_target caret,
+                              litryn_u64 sequence, litryn_editor_command *out)
+{
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    litryn_native_edit_hit hit;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
+          litryn_native_edit_adjacent(snap.interaction, geometry.identity, caret.anchor, false,
+                                      &hit) == LITRYN_OK);
+    *out = (litryn_editor_command){.sequence = sequence,
+                                   .revision = litryn_editor_session_state(session).revision,
+                                   .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                   .target = caret,
+                                   .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD};
+    if (hit.outcome == LITRYN_NATIVE_EDIT_CARET)
+    {
+        out->target.focus = hit.stop.id;
+        out->action = LITRYN_LIVE_EDIT_REPLACE_RANGE;
+    }
+    return true;
+}
+
+/* Backspace on the empty line a break at a cell's text end opens (LANGUAGE "Tables"): Enter there
+ * writes `\\newline{}` and leaves the caret on the new line; Backspace at it removes that break, as
+ * Backspace at a line's start removes the break before it elsewhere, in a bare and a written
+ * upright cell and in cells turned a quarter, half over and three quarters, as the session's
+ * default and as the worker runs it, each equal to cold. The caret it leaves at the text's end
+ * takes the next Backspace, deleting the last letter; Backspace at the cell's start still refuses.
+ */
+static bool cell_empty_line_backspace(void)
+{
+    static const char *const cells[5] = {"ab cd", "\\cell{ab cd}", "\\cell(rotation:90deg){ab cd}",
+                                         "\\cell(rotation:180deg){ab cd}",
+                                         "\\cell(rotation:270deg){ab cd}"};
+    litryn_live_native_policy worker = session_native;
+    worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
+    worker.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    worker.retention_allocator = litryn_allocator_system();
+    worker.queries_elsewhere = true;
+    for (size_t run = 0; run < 10; ++run)
+    {
+        case_line = (int)run;
+        char source[256], broken[256], shortened[256];
+        snprintf(source, sizeof(source), "\\paginate(s){\\table{\\row{%s | x}}\n\nAfter.}\n",
+                 cells[run % 5]);
+        snprintf(broken, sizeof(broken), "%s", source);
+        char *end = strstr(broken, "cd") + 2;
+        memmove(end + 10, end, strlen(end) + 1);
+        memcpy(end, "\\newline{}", 10);
+        snprintf(shortened, sizeof(shortened), "%s", source);
+        end = strstr(shortened, "cd") + 1;
+        memmove(end, end + 1, strlen(end + 1) + 1);
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        if (run >= 5)
+        {
+            policy.native = &worker;
+        }
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2012, &policy,
+                                                      source, strlen(source), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        /* Enter after "cd", the cell text's last stop (logical 5). */
+        litryn_live_edit_target at;
+        CHECK(stop_target(session, 5, true, &at));
+        litryn_editor_command enter = {.sequence = 1,
+                                       .revision = litryn_editor_session_state(session).revision,
+                                       .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                       .target = at,
+                                       .action = LITRYN_LIVE_EDIT_PARAGRAPH_BREAK};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &enter, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(bytes_are(session, broken));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        /* Backspace at the caret Enter left, on the empty line. Delete there finds no stop to
+         * span to: the page sends it collapsed, and it refuses at the cell's end, bytes kept. */
+        litryn_live_edit_target caret;
+        CHECK(settled_caret(session, &caret));
+        CHECK(!deletion_spans(session, caret, true));
+        litryn_editor_command forward = {.sequence = 2,
+                                         .revision = litryn_editor_session_state(session).revision,
+                                         .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                         .target = caret,
+                                         .action = LITRYN_LIVE_EDIT_DELETE_FORWARD};
+        CHECK(litryn_editor_session_execute(session, &forward, &receipt) == LITRYN_OK &&
+              !receipt.update.committed && bytes_are(session, broken));
+        litryn_editor_command back;
+        CHECK(preview_backspace(session, caret, 3, &back));
+        CHECK(litryn_editor_session_execute(session, &back, &receipt) == LITRYN_OK);
+        if (receipt.status != LITRYN_OK || !receipt.update.committed)
+        {
+            fprintf(stderr, "empty cell line: run %zu status %u refusal %u target %zu anchor %zu\n",
+                    run, (unsigned)receipt.status, receipt.edit_refusal, caret.target,
+                    caret.anchor);
+            CHECK(false);
+        }
+        CHECK(bytes_are(session, source));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        CHECK(table_packet_round_trip(session));
+        /* The caret it leaves, at the text's end, takes the next Backspace. */
+        CHECK(settled_caret(session, &caret));
+        CHECK(preview_backspace(session, caret, 4, &back));
+        CHECK(litryn_editor_session_execute(session, &back, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        CHECK(bytes_are(session, shortened));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        /* Backspace at the cell's start joins nothing. */
+        CHECK(stop_target(session, 0, false, &at));
+        CHECK(preview_backspace(session, at, 5, &back));
+        CHECK(litryn_editor_session_execute(session, &back, &receipt) == LITRYN_OK &&
+              !receipt.update.committed && bytes_are(session, shortened));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    /* An empty first line (a text starting with its break), in a cell and in a paragraph after
+     * another: Backspace from its stop spans to nothing, so the page sends it collapsed as before
+     * and the planner decides; Delete there spans over the break to the line after it; Backspace
+     * at the line after it spans back over the break to that stop and removes the break, equal to
+     * cold. */
+    static const char *const leading[2] = {
+        "\\paginate(s){\\table{\\row{\\cell{\\newline{}ab} | x}}\n\nAfter.}\n",
+        "\\paginate(s){Before.\n\n\\newline{}ab}\n"};
+    for (size_t k = 0; k < 2; ++k)
+    {
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2013, &policy,
+                                                      leading[k], strlen(leading[k]), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        litryn_live_snapshot snap;
+        litryn_native_edit_view geometry;
+        CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+              litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+        /* The empty line's hard-line stop, and the stop before the first cluster after it. */
+        size_t empty = SIZE_MAX, first = SIZE_MAX, text = SIZE_MAX;
+        for (size_t i = 0; i < geometry.count * 2 && first == SIZE_MAX; ++i)
+        {
+            litryn_native_edit_stop stop;
+            litryn_native_edit_cell cell;
+            if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) !=
+                    LITRYN_OK ||
+                litryn_native_edit_read_cell(snap.interaction, i / 2, &cell) != LITRYN_OK ||
+                cell.kind != LITRYN_NATIVE_EDIT_HARDLINE)
+            {
+                continue;
+            }
+            for (size_t j = 0; j < geometry.count * 2 && first == SIZE_MAX; ++j)
+            {
+                litryn_native_edit_stop next;
+                litryn_native_edit_cell after;
+                if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, j, &next) ==
+                        LITRYN_OK &&
+                    litryn_native_edit_read_cell(snap.interaction, j / 2, &after) == LITRYN_OK &&
+                    after.kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && next.target == stop.target &&
+                    next.logical == stop.logical + 1 && !next.after)
+                {
+                    empty = i;
+                    first = j;
+                    text = stop.target;
+                }
+            }
+        }
+        CHECK(empty != SIZE_MAX && first != SIZE_MAX);
+        litryn_live_edit_target at = {.epoch = snap.epoch,
+                                      .generation = snap.generation,
+                                      .revision = snap.revision,
+                                      .attempt = snap.attempt,
+                                      .publication = snap.publication,
+                                      .evaluation = geometry.identity.evaluation,
+                                      .resources = geometry.identity.resources,
+                                      .target = text,
+                                      .anchor = empty,
+                                      .focus = empty};
+        CHECK(!deletion_spans(session, at, false) && deletion_spans(session, at, true));
+        litryn_native_edit_hit over;
+        CHECK(litryn_native_edit_adjacent(snap.interaction, geometry.identity, empty, true,
+                                          &over) == LITRYN_OK &&
+              over.stop.id == first);
+        at.anchor = at.focus = first;
+        CHECK(deletion_spans(session, at, false));
+        litryn_editor_command back;
+        litryn_editor_receipt receipt;
+        CHECK(preview_backspace(session, at, 1, &back) && back.target.focus == empty);
+        CHECK(litryn_editor_session_execute(session, &back, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && receipt.update.committed);
+        char joined[128];
+        snprintf(joined, sizeof(joined), "%s", leading[k]);
+        char *mark = strstr(joined, "\\newline{}");
+        memmove(mark, mark + 10, strlen(mark + 10) + 1);
+        CHECK(bytes_are(session, joined));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS Backspace on the empty line Enter opens at a cell's text end removes the break, in "
+         "bare, written and turned cells, as the session's default and as the worker runs it, "
+         "equal to cold");
+    return true;
+}
+
+/* Links and row spans in turned cells (LANGUAGE §8), as the session's default and as the worker
+ * runs it: a key typed into a link in a cell turned a quarter and one turned half over, into a
+ * quarter-turned cell spanning two rows (which a longer line deepens past them) and beside it,
+ * and the span removed: each equal to cold and to the complete search. Logical offsets before
+ * the keys: "see " 0-4, "the site" 4-12, "go " 12-15, "there" 15-20, "Spanning" 20-28; each key
+ * moves the later ones by one. */
+static bool turned_links_and_spans(void)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
+        "space-after:0pt)\n"
+        "\\document(style:basic)\n"
+        "\\paginate(s){\\table(row-rule:black){\\row{\\cell(rotation:90deg){see "
+        "\\link(\"https://example.org\"){the site}} | \\cell(rotation:180deg){go "
+        "\\link(\"https://example.org/b\"){there}} | \\cell(rotation:90deg,row-span:2){Spanning}}\n"
+        "\\row{a | b}}\n\nAfter.}\n";
+    litryn_live_native_policy worker = session_native;
+    worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
+    worker.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    worker.retention_allocator = litryn_allocator_system();
+    worker.queries_elsewhere = true;
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        if (mode)
+        {
+            policy.native = &worker;
+        }
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2011, &policy,
+                                                      source, sizeof(source) - 1, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report) && equals_reference(session, &report));
+        CHECK(table_packet_round_trip(session));
+
+        static const struct
+        {
+            size_t at;
+            const char *written;
+        } keys[] = {{6, "{thXe site}"}, {18, "{thYere}"}, {25, "{SpaZnning}"}};
+
+        for (size_t k = 0; k < sizeof(keys) / sizeof(keys[0]); ++k)
+        {
+            CHECK(type_at(session, keys[k].at, 0, k == 0 ? "X" : k == 1 ? "Y" : "Z", 1 + k));
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            size_t length = 0;
+            CHECK(strstr((const char *)litryn_editor_session_bytes(session, &length),
+                         keys[k].written));
+            CHECK(equals_cold(session, &report) && equals_reference(session, &report));
+        }
+        CHECK(table_source_edit(session, "{SpaZnning}", "{Spanning down past both rows}", 4,
+                                &report));
+        CHECK(equals_reference(session, &report));
+        CHECK(table_source_edit(session,
+                                ",row-span:2){Spanning down past both rows}}\n\\row{a | b}",
+                                "){Spanning down past both rows}}\n\\row{a | b | c}", 5, &report));
+        CHECK(equals_reference(session, &report));
+        CHECK(table_packet_round_trip(session));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    /* A quarter-turned cell of two paragraphs is set at its widest line, over both: keys typed
+     * into the shorter until it is the wider change the measure its untouched sibling is set at,
+     * each equal to cold and to the complete search. "Short." 0-6, "Longer one." 6-17. */
+    static const char two[] = "\\paginate(s){\\table{\\row{\\cell(rotation:90deg){Short.\n\n"
+                              "Longer one.} | x}}\n\nAfter.}\n";
+    for (int mode = 0; mode < 2; ++mode)
+    {
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        if (mode)
+        {
+            policy.native = &worker;
+        }
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2012, &policy,
+                                                      two, sizeof(two) - 1, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        CHECK(equals_cold(session, &report) && equals_reference(session, &report));
+        for (size_t k = 0; k < 8; ++k)
+        {
+            CHECK(type_at(session, 0, 0, "W", 1 + k));
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            CHECK(equals_cold(session, &report) && equals_reference(session, &report));
+        }
+        size_t length = 0;
+        CHECK(
+            strstr((const char *)litryn_editor_session_bytes(session, &length), "{WWWWWWWWShort."));
+        CHECK(table_packet_round_trip(session));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS links and row spans in turned cells under typing, a spanning cell deepened and its "
+         "span removed, a two-paragraph cell's shorter paragraph made its widest, each equal to "
+         "cold and the complete search");
+    return true;
+}
+
+/* Deletion in turned cells (LANGUAGE §8), the Tables example's gauges table as written, first
+ * in its text and on its own lines after a paragraph: a letter of a heading turned a quarter and
+ * of one turned three quarters, of the cell turned half over and of an upright cell, each equal to
+ * cold and alike in both shapes; a range with letters on both sides of a turned cell's edge clears
+ * each cell's part (EDITING "Clearing cells"), and Backspace at its start does nothing. Logical
+ * offsets are the table's own: "Watch" 0-5, "North pier" 5-15, "Outer wall" 15-25, "Inner basin"
+ * 25-36, "First" 36-41, "2.1 m" 41-46,
+ * ..., "off" 72-75. */
+static bool turned_cell_deletion(void)
+{
+#define GAUGE_DECLARATIONS \
+    "\\let(ink: (r: 32, g: 40, b: 52), hairline: (paint: ink, width: 0.5pt))\n" \
+    "\\style(basic, font-family: \"Tinos\", font-size: 10pt, leading: 13pt, space-after: 5pt)\n" \
+    "\\document(style: basic, size: a5, margin: 18mm)\n" \
+    "\\style(table-head, font-weight: 700, stroke: (top: (paint: ink, width: 1pt), bottom: " \
+    "hairline))\n"
+#define GAUGES(watch, north, outer, inner, first, off) \
+    "\\table(gauges, column-widths: [1fr, 14mm, 14mm, 14mm], header-rows: 1, header-style: " \
+    "table-head,\n    row-rule: hairline, column-rule: hairline){\n" \
+    "  \\row(min-height: 24mm){" watch " | \\cell(rotation: 90deg){" north "} | " \
+    "\\cell(rotation: 90deg){" outer "} | \\cell(rotation: 270deg){" inner "}}\n" \
+    "  \\row{First | " first " | 2.4 m | 1.8 m}\n" \
+    "  \\row{Middle | 1.6 m | 1.9 m | \\cell(rotation: 180deg){" off "}}\n" \
+    "  \\row{Morning | 0.9 m | 1.1 m | 0.7 m}\n" \
+    "  \\caption{Gauges along the wall.}\n}"
+#define WRITTEN GAUGES("Watch", "North pier", "Outer wall", "Inner basin", "2.1 m", "off")
+
+    static const struct
+    {
+        size_t from, to;
+        bool across;
+        const char *expected;
+    } rows[] = {
+        {5, 6, false, GAUGES("Watch", "orth pier", "Outer wall", "Inner basin", "2.1 m", "off")},
+        {30, 36, false, GAUGES("Watch", "North pier", "Outer wall", "Inner", "2.1 m", "off")},
+        {72, 73, false, GAUGES("Watch", "North pier", "Outer wall", "Inner basin", "2.1 m", "ff")},
+        {42, 43, false, GAUGES("Watch", "North pier", "Outer wall", "Inner basin", "21 m", "off")},
+        {4, 6, false, GAUGES("Watc", "orth pier", "Outer wall", "Inner basin", "2.1 m", "off")},
+        {24, 26, false, GAUGES("Watch", "North pier", "Outer wal", "nner basin", "2.1 m", "off")},
+        {5, 5, true, NULL},
+        {25, 25, true, NULL},
+    };
+
+    static const char *const shapes[2] = {"\\paginate(gauges){", "\\paginate(gauges){Before.\n\n"};
+    static const size_t shift[2] = {0, 7};
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
+    {
+        for (size_t shape = 0; shape < 2; ++shape)
+        {
+            char source[2048], expected[2048];
+            snprintf(source, sizeof(source), GAUGE_DECLARATIONS "%s" WRITTEN "\n}\n",
+                     shapes[shape]);
+            snprintf(expected, sizeof(expected), GAUGE_DECLARATIONS "%s%s\n}\n", shapes[shape],
+                     rows[row].expected ? rows[row].expected : WRITTEN);
+            litryn_editor_session *session;
+            CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1991,
+                                                          &policy, source, strlen(source), NULL, 0,
+                                                          NULL, &session) == LITRYN_OK);
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            bool committed;
+            if (rows[row].across)
+            {
+                /* Backspace at a turned cell's start, as the editor sends it there. */
+                litryn_live_edit_target caret;
+                CHECK(stop_target(session, rows[row].from + shift[shape], false, &caret));
+                litryn_editor_command c = {.sequence = 1,
+                                           .revision =
+                                               litryn_editor_session_state(session).revision,
+                                           .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                           .target = caret,
+                                           .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD};
+                litryn_editor_receipt receipt;
+                CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+                committed = receipt.status == LITRYN_OK && receipt.update.committed;
+                CHECK(receipt.status == LITRYN_OK &&
+                      receipt.edit_refusal == LITRYN_LIVE_EDIT_REFUSAL_NONE);
+            }
+            else
+            {
+                CHECK(range_edit(session, rows[row].from + shift[shape], false,
+                                 rows[row].to + shift[shape], true, "", false, 1, &committed));
+            }
+            if (committed != (rows[row].expected != NULL) || !bytes_are(session, expected))
+            {
+                size_t length = 0;
+                const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+                fprintf(stderr, "turned cell deletion: row %zu shape %zu %s: %.*s\n", row, shape,
+                        committed ? "committed" : "refused", (int)length, (const char *)bytes);
+                CHECK(false);
+            }
+            if (committed)
+            {
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+            }
+            litryn_editor_session_destroy(session);
+            CHECK(!memory.live_count);
+        }
+    }
+
+    /* Format over turned text: Emphasis is written in a cell turned a quarter, and a strike in a
+     * cell turned a quarter, three quarters or half over, drawn turned with its text, as in an
+     * upright cell beside them; each equal to cold. */
+    static const struct
+    {
+        structure_op op;
+        size_t from, to;
+        const char *expected;
+    } formats[] = {
+        {STRUCTURE_EMPHASIS, 5, 7,
+         GAUGES("Watch", "\\emph{No}rth pier", "Outer wall", "Inner basin", "2.1 m", "off")},
+        {STRUCTURE_STRIKE, 5, 7,
+         GAUGES("Watch", "\\strike{No}rth pier", "Outer wall", "Inner basin", "2.1 m", "off")},
+        {STRUCTURE_STRIKE, 25, 27,
+         GAUGES("Watch", "North pier", "Outer wall", "\\strike{In}ner basin", "2.1 m", "off")},
+        {STRUCTURE_STRIKE, 72, 74,
+         GAUGES("Watch", "North pier", "Outer wall", "Inner basin", "2.1 m", "\\strike{of}f")},
+        {STRUCTURE_STRIKE, 41, 44,
+         GAUGES("Watch", "North pier", "Outer wall", "Inner basin", "\\strike{2.1} m", "off")},
+    };
+
+    for (size_t row = 0; row < sizeof(formats) / sizeof(*formats); ++row)
+    {
+        for (size_t shape = 0; shape < 2; ++shape)
+        {
+            char source[2048], expected[2048];
+            snprintf(source, sizeof(source), GAUGE_DECLARATIONS "%s" WRITTEN "\n}\n",
+                     shapes[shape]);
+            snprintf(expected, sizeof(expected), GAUGE_DECLARATIONS "%s%s\n}\n", shapes[shape],
+                     formats[row].expected ? formats[row].expected : WRITTEN);
+            litryn_editor_session *session;
+            CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1997,
+                                                          &policy, source, strlen(source), NULL, 0,
+                                                          NULL, &session) == LITRYN_OK);
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            bool committed;
+            CHECK(structure_edit(session, formats[row].op, formats[row].from + shift[shape],
+                                 formats[row].to + shift[shape], 1, &committed));
+            CHECK(committed == (formats[row].expected != NULL) && bytes_are(session, expected));
+            if (committed)
+            {
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+            }
+            litryn_editor_session_destroy(session);
+            CHECK(!memory.live_count);
+        }
+    }
+#undef WRITTEN
+#undef GAUGES
+#undef GAUGE_DECLARATIONS
+    puts("PASS letters delete in cells turned a quarter, three quarters and half over and in an "
+         "upright cell beside them, alike in both shapes and each equal to cold; Backspace over a "
+         "turned cell's edge refuses; Emphasis and a strike are written in turned text");
+    return true;
+}
+
+/* A table written as the Tables example writes its tables, each row and its caption on their own
+ * lines (standalone constructs in the table's body), first in its text and on its own lines after a
+ * paragraph. Logical offsets are the table's own: "ab cd" 0-5, "ef" 5-7, "gh" 7-9, "ij" 9-11, then
+ * the caption's read-only label, "Cap tion." 20-29. Letters delete in a bare and a written cell,
+ * each equal to cold, alike in both shapes, and line breaks typed over a selection are written
+ * `\\newline{}` as in any cell, and a range from a row into the caption clears the cell's part and
+ * the caption's; Enter over a selection, a range over a `|` with letters on both sides and the
+ * collapsed Backspace and Delete the editor sends at a cell's edges are refused, the bytes kept. */
+static bool table_row_lines_deletion(void)
+{
+#define ROWS(a, e, b) \
+    "\\table{\n  \\row{" a " | " e "}\n  \\row{\\cell{" b "} | ij}\n  \\caption{Cap tion.}\n}"
+
+    static const struct
+    {
+        size_t from, to;
+        unsigned kind;        /* 0 range replaced by text, 1 Enter, 2 Backspace, 3 Delete. */
+        const char *text;     /* The replacement. */
+        const char *expected; /* NULL: refused. */
+    } rows[] = {
+        {1, 2, 0, "", ROWS("a cd", "ef", "gh")},
+        {7, 8, 0, "", ROWS("ab cd", "ef", "h")},
+        {1, 3, 0, "X", ROWS("aXcd", "ef", "gh")},
+        {1, 2, 1, "", ROWS("a\\newline{}\\space{}cd", "ef", "gh")},
+        {7, 8, 1, "", ROWS("ab cd", "ef", "\\newline{}h")},
+        {1, 2, 0, "x\n\ny", ROWS("ax\\newline{}\\newline{}y cd", "ef", "gh")},
+        {1, 2, 0, "x\ny", ROWS("ax\\newline{}y cd", "ef", "gh")},
+        {4, 6, 0, "", ROWS("ab c", "f", "gh")},
+        {10, 21, 0, "",
+         "\\table{\n  \\row{ab cd | ef}\n  \\row{\\cell{gh} | i}\n  \\caption{ap tion.}\n}"},
+        {5, 5, 2, "", NULL},
+        {7, 7, 2, "", NULL},
+        {5, 5, 3, "", NULL},
+        {11, 11, 3, "", NULL},
+    };
+
+    static const char *const shapes[2] = {"\\paginate(s){", "\\paginate(s){Before.\n\n"};
+    static const size_t shift[2] = {0, 7};
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
+    {
+        for (size_t shape = 0; shape < 2; ++shape)
+        {
+            char source[512], expected[512];
+            snprintf(source, sizeof(source), "%s" ROWS("ab cd", "ef", "gh") "\n\nAfter.}\n",
+                     shapes[shape]);
+            snprintf(expected, sizeof(expected), "%s%s\n\nAfter.}\n", shapes[shape],
+                     rows[row].expected ? rows[row].expected : ROWS("ab cd", "ef", "gh"));
+            litryn_editor_session *session;
+            CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1995,
+                                                          &policy, source, strlen(source), NULL, 0,
+                                                          NULL, &session) == LITRYN_OK);
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            litryn_live_edit_target a, b;
+            const size_t from = rows[row].from + shift[shape], to = rows[row].to + shift[shape];
+            const bool collapsed = rows[row].kind >= 2;
+            CHECK(stop_target(session, from, collapsed && rows[row].kind == 3, &a));
+            if (!collapsed)
+            {
+                CHECK(stop_target(session, to, true, &b));
+                a.focus = b.anchor;
+            }
+            litryn_editor_command c = {.sequence = 1,
+                                       .revision = litryn_editor_session_state(session).revision,
+                                       .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                       .target = a,
+                                       .action =
+                                           rows[row].kind == 1   ? LITRYN_LIVE_EDIT_PARAGRAPH_BREAK
+                                           : rows[row].kind == 2 ? LITRYN_LIVE_EDIT_DELETE_BACKWARD
+                                           : rows[row].kind == 3 ? LITRYN_LIVE_EDIT_DELETE_FORWARD
+                                                                 : LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                                       .text = rows[row].kind ? NULL : rows[row].text,
+                                       .length = rows[row].kind ? 0 : strlen(rows[row].text)};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+            const bool committed = receipt.status == LITRYN_OK && receipt.update.committed;
+            if (committed != (rows[row].expected != NULL) || !bytes_are(session, expected))
+            {
+                size_t length = 0;
+                const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+                fprintf(stderr, "row lines deletion: row %zu shape %zu %s: %.*s\n", row, shape,
+                        committed ? "committed" : "refused", (int)length, (const char *)bytes);
+                CHECK(false);
+            }
+            if (committed)
+            {
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+            }
+            litryn_editor_session_destroy(session);
+            CHECK(!memory.live_count);
+        }
+    }
+#undef ROWS
+    puts("PASS a table whose rows stand on their own lines: letters delete in its cells alike "
+         "first in its text and after a paragraph, each equal to cold; Enter, ranges over a | or "
+         "into the caption and Backspace and Delete at cells' edges refuse alike");
+    return true;
+}
+
+/* The publication session's cases (ctest's litryn.publication_session.<subject>.K), in order:
+ * editing composed with the native publication stack, each against a cold open. */
+static bool publication_cases(case_selection *selection)
+{
+    bool passed = true;
+    SESSION_CASE(table_editing());
+    SESSION_CASE(wide_table_editing());
+    SESSION_CASE(table_structure_editing());
+    SESSION_CASE(table_break_editing());
+    SESSION_CASE(table_row_span_editing());
+    SESSION_CASE(table_span_editing());
+    SESSION_CASE(table_turn_editing());
+    SESSION_CASE(table_cell_deletion());
+    SESSION_CASE(turned_cell_deletion());
+    SESSION_CASE(table_row_lines_deletion());
+    SESSION_CASE(quote_editing());
+    SESSION_CASE(container_text_editing());
+    SESSION_CASE(cell_enter_and_empty());
+    SESSION_CASE(cell_interior_paragraphs());
+    SESSION_CASE(turned_cell_breaks());
+    SESSION_CASE(cell_empty_line_backspace());
+    SESSION_CASE(turned_links_and_spans());
+    SESSION_CASE(turned_cell_pictures());
+    return passed;
+}
+
+#undef SESSION_CASE
+
+int main(int argc, char **argv)
+{
+    test_allocator_state fonts = {0};
+    if (!session_fonts(&fonts))
+        return 1;
+    return run_case_lists(argc, argv, NULL, publication_cases, &fonts);
+}

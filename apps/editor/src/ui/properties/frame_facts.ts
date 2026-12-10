@@ -1,0 +1,50 @@
+// What Properties' header names (the workspace design's Properties): the subject's kind and where
+// it is, and which of the sections Properties holds apply to it: a page's with nothing
+// selected, text's for a caret or a range, an object's for a selected object.
+import type { EditorState } from '../../state/slices';
+import { textWhere } from './paragraph_facts';
+
+/** The sections that apply: a page's (nothing selected), text's, an object's, or an object's
+ * written in text. */
+export type PropertiesScope = 'page' | 'text' | 'object' | 'in-text';
+
+export interface FrameHeader {
+    scope: PropertiesScope;
+    /** The subject's kind: Page, Text, Text frame, Image, Rectangle, … */
+    kind: string;
+    /** Where it is: `page 2 of 5`, `page 2`; empty when unknown. */
+    where: string;
+}
+
+/** The header of the selection's subject. */
+export function frameHeader(state: EditorState): FrameHeader {
+    const subject = state.selection.subject;
+    if (subject.kind === 'object' || subject.kind === 'in-text')
+        return { scope: subject.kind, kind: subject.what, where: `page ${subject.page}` };
+    if (subject.kind === 'text') return { scope: 'text', kind: 'Text', where: textWhere(state) };
+    const read = state.model.publishing;
+    const pages =
+        read && read.key.document === state.session.document && read.graph.outcome === 0
+            ? read.graph.pages
+            : null;
+    const index = pages?.findIndex((p) => p.id === state.selection.page) ?? -1;
+    // A document without pages shows only the document's sections.
+    if (pages && !pages.length) return { scope: 'page', kind: 'Document', where: '' };
+    if (!pages) return { scope: 'page', kind: 'Page', where: '' };
+    return {
+        scope: 'page',
+        kind: 'Page',
+        where: index < 0 ? '' : `page ${index + 1} of ${pages.length}`,
+    };
+}
+
+export const sameHeader = (a: FrameHeader, b: FrameHeader) =>
+    a.scope === b.scope && a.kind === b.kind && a.where === b.where;
+
+/** Whether a row or a section, by its label, answers the words typed in Find a property: each
+ * word begins a word of the label, in any order, ignoring case. */
+export function matchesFind(label: string, find: string): boolean {
+    const words = find.toLowerCase().split(/\s+/).filter(Boolean);
+    const own = label.toLowerCase().split(/[^\p{L}\p{N}]+/u);
+    return words.every((word) => own.some((w) => w.startsWith(word)));
+}

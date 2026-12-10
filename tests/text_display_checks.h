@@ -1,0 +1,620 @@
+#ifndef LITRYN_TEST_TEXT_DISPLAY_CHECKS_H
+#define LITRYN_TEST_TEXT_DISPLAY_CHECKS_H
+#include "text_display.h"
+
+static uint64_t display_suite = UINT64_C(14695981039346656037);
+
+static void display_hash(litryn_u64 value)
+{
+    for (unsigned byte = 0; byte < 8; ++byte)
+    {
+        display_suite ^= value & 255;
+        display_suite *= UINT64_C(1099511628211);
+        value >>= 8;
+    }
+}
+
+typedef struct display_sink_state
+{
+    const litryn_glyph_geometry_view *g;
+    size_t pages, glyphs;
+    bool fail;
+} display_sink_state;
+
+static litryn_result record_page(void *user, size_t page, const litryn_glyph_geometry_page *p,
+                                 const litryn_page_box *box)
+{
+    display_sink_state *s = user;
+    if (page != s->pages++ || box->paper_width <= 0 ||
+        p->block_extent != s->g->pages[page].block_extent)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result record_glyph(void *user, const litryn_text_draw *d)
+{
+    display_sink_state *s = user;
+    if (s->fail)
+        return LITRYN_ERROR_LIMIT;
+    const litryn_glyph_geometry_glyph *g = &s->g->glyphs[s->glyphs++];
+    if (g->glyph != d->geometry.glyph || g->face.value != d->geometry.face.value ||
+        g->inline_origin != d->geometry.inline_origin ||
+        g->block_origin != d->geometry.block_origin ||
+        g->horizontal_scale_numerator != d->geometry.horizontal_scale_numerator ||
+        g->horizontal_scale_denominator != d->geometry.horizontal_scale_denominator)
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    return LITRYN_OK;
+}
+
+/* A display's pages and draws in order, from its view: a display of another resource namespace
+ * refuses, and the first failing record stops the walk with its status. */
+static litryn_result replay(const litryn_text_display *display, litryn_u64 identity,
+                            display_sink_state *state)
+{
+    litryn_text_display_view v;
+    if (litryn_text_display_get(display, &v) != LITRYN_OK || identity != v.resource_namespace)
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    for (size_t i = 0; i < v.page_count; ++i)
+    {
+        const litryn_glyph_geometry_page *p = &v.pages[i];
+        litryn_result r = record_page(state, i, p, &v.page_boxes[i]);
+        for (size_t j = 0; r == LITRYN_OK && j < p->glyph_count; ++j)
+        {
+            const litryn_text_draw draw = litryn_text_display_page_draw(&v.page_records[i], j);
+            r = record_glyph(state, &draw);
+        }
+        if (r != LITRYN_OK)
+            return r;
+    }
+    return LITRYN_OK;
+}
+
+static bool frame_display_check(const litryn_glyph_geometry_result *geometry,
+                                const litryn_glyph_geometry_view *g,
+                                const litryn_line_compose_view *c, litryn_text_display **detached)
+{
+    unsigned char byte = 7;
+    litryn_font_resource faces[2] = {{&byte, 1, 0, 10, UINT32_MAX}, {&byte, 1, 0, 10, UINT32_MAX}};
+    for (size_t i = 0; i < c->run_count; ++i)
+    {
+        CHECK(c->runs[i].face.value >= 1 && c->runs[i].face.value <= 2);
+        faces[c->runs[i].face.value - 1].units_per_em = c->runs[i].units_per_em;
+    }
+    litryn_font_resources *resources;
+    CHECK(litryn_font_resources_create(litryn_allocator_system(), 77, faces, 2,
+                                       (litryn_font_resource_limits){2, 2, 10000},
+                                       &resources) == LITRYN_OK);
+    litryn_text_display_request q = {.geometry = geometry,
+                                     .resources = resources,
+                                     .resource_namespace = 77,
+                                     .publication = 91,
+                                     .limits = {100, 100, 100, 100, 100, 10000, 100000}};
+    litryn_text_display *result;
+    CHECK(litryn_text_display_capture(litryn_allocator_system(), &q, &result) == LITRYN_OK);
+    litryn_text_display_view v;
+    CHECK(litryn_text_display_get(result, &v) == LITRYN_OK && v.framed && v.overset &&
+          !v.inline_measure && v.line_count == 6 && v.page_count == 3 &&
+          v.mapping_count < c->mapping_count && v.display_length == c->display_length &&
+          !memcmp(v.display, c->display_utf8, v.display_length));
+    static const size_t paint_lines[] = {4, 5, 2, 3, 0, 1};
+    for (size_t i = 0; i < v.line_count; ++i)
+    {
+        CHECK(v.source_lines[i] == paint_lines[i] &&
+              v.lines[v.source_lines[i]].composition_line == i);
+    }
+    for (size_t i = 0; i < v.mapping_count; ++i)
+    {
+        const litryn_line_compose_mapping *before = &c->mappings[i];
+        const litryn_line_compose_mapping *after = &v.mappings[i];
+        CHECK(after->line == paint_lines[before->line] &&
+              after->logical_start == before->logical_start &&
+              after->logical_length == before->logical_length &&
+              after->display_start == before->display_start &&
+              after->display_length == before->display_length && after->origin == before->origin &&
+              after->affinity == before->affinity);
+    }
+    CHECK(v.page_boxes[0].source_page && v.page_boxes[0].body_left == 0 &&
+          v.page_boxes[0].body_top == 0 && v.page_boxes[0].paper_width == INT64_C(4294967296) &&
+          v.page_boxes[1].paper_height == INT64_C(8589934592) &&
+          v.page_boxes[2].paper_width == INT64_C(8589934592) && v.page_boxes[2].blank);
+    display_sink_state state = {.g = g};
+    CHECK(replay(result, 77, &state) == LITRYN_OK && state.glyphs == 6 && state.pages == 3);
+    for (size_t i = 0; i < v.cluster_count; ++i)
+    {
+        CHECK(litryn_text_display_cluster_at(&v, i).geometry.inline_start ==
+                  g->clusters[i].inline_start &&
+              litryn_text_display_cluster_at(&v, i).geometry.inline_end ==
+                  g->clusters[i].inline_end &&
+              litryn_text_display_cluster_at(&v, i).first_mapping ==
+                  litryn_line_compose_cluster_at(c, g->clusters[i].source_cluster).first_mapping);
+    }
+    test_allocator_state memory = {0};
+    litryn_text_display *copy;
+    CHECK(litryn_text_display_capture(test_allocator_make(&memory), &q, &copy) == LITRYN_OK);
+    const size_t attempts = memory.attempts;
+    litryn_text_display_destroy(copy);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    for (size_t fail = 1; fail <= attempts; ++fail)
+    {
+        memory.fail_on_attempt = memory.attempts + fail;
+        copy = result;
+        CHECK(litryn_text_display_capture(test_allocator_make(&memory), &q, &copy) ==
+                  LITRYN_ERROR_OUT_OF_MEMORY &&
+              copy == result && !memory.live_count && !memory.metadata_error);
+    }
+    memory.fail_on_attempt = 0;
+    q.limits.storage_bytes = v.storage_bytes - 1;
+    copy = result;
+    CHECK(litryn_text_display_capture(test_allocator_make(&memory), &q, &copy) ==
+              LITRYN_ERROR_LIMIT &&
+          copy == result);
+    q.limits.storage_bytes++;
+    CHECK(litryn_text_display_capture(test_allocator_make(&memory), &q, &copy) == LITRYN_OK);
+    litryn_text_display_destroy(copy);
+    q.inline_measure = 100;
+    copy = result;
+    CHECK(litryn_text_display_capture(test_allocator_make(&memory), &q, &copy) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          copy == result);
+    q.inline_measure = 0;
+    q.page = &v.page_boxes[0];
+    CHECK(litryn_text_display_capture(test_allocator_make(&memory), &q, &copy) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          copy == result);
+    q.page = NULL;
+    /* Duplicate source identity must not create two apparent current paint lines. */
+    litryn_glyph_geometry_line *lines = (litryn_glyph_geometry_line *)g->lines;
+    const litryn_glyph_geometry_line saved = lines[1];
+    lines[1].composition_line = lines[0].composition_line;
+    CHECK(litryn_text_display_capture(test_allocator_make(&memory), &q, &copy) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          copy == result);
+    lines[1] = saved;
+    CHECK(!memory.live_count && !memory.metadata_error);
+    litryn_font_resources_destroy(resources);
+    *detached = result;
+    return true;
+}
+
+/* A display captured from geometry built with a signer for request q. */
+static litryn_result signed_display(const litryn_pagination_result *pagination,
+                                    litryn_text_display_request *q, const size_t *first_lines,
+                                    size_t pages, litryn_allocator capture,
+                                    litryn_glyph_geometry_report *geometry,
+                                    litryn_text_display **out)
+{
+    litryn_text_display_signer *signer = NULL;
+    litryn_result s = litryn_text_display_signer_create(litryn_allocator_system(), q, first_lines,
+                                                        NULL, pages, &signer);
+    *geometry = (litryn_glyph_geometry_report){0};
+    if (s == LITRYN_OK)
+    {
+        const litryn_glyph_geometry_request g = {
+            .pagination = pagination, .reuse = litryn_text_display_sign_page, .reuse_user = signer};
+        s = litryn_glyph_geometry_build(litryn_allocator_system(), &g, geometry);
+    }
+    if (s == LITRYN_OK)
+    {
+        q->geometry = geometry->result;
+        q->signer = signer;
+        s = litryn_text_display_capture(capture, q, out);
+        q->signer = NULL;
+    }
+    litryn_text_display_signer_destroy(signer);
+    if (s != LITRYN_OK)
+    {
+        litryn_glyph_geometry_destroy(geometry->result);
+        geometry->result = NULL;
+    }
+    return s;
+}
+
+static bool display_check(const litryn_glyph_geometry_result *geometry,
+                          const litryn_pagination_result *pagination,
+                          const litryn_glyph_geometry_view *g, const litryn_line_compose_view *c)
+{
+    unsigned char byte = 7;
+    litryn_font_resource faces[2] = {{&byte, 1, 0, 10, UINT32_MAX}, {&byte, 1, 0, 10, UINT32_MAX}};
+    for (size_t i = 0; i < c->run_count; ++i)
+    {
+        CHECK(c->runs[i].face.value >= 1 && c->runs[i].face.value <= 2);
+        faces[c->runs[i].face.value - 1].units_per_em = c->runs[i].units_per_em;
+    }
+    test_allocator_state a = {0};
+    litryn_font_resources *resources = NULL;
+    CHECK(litryn_font_resources_create(test_allocator_make(&a), 77, faces, 2,
+                                       (litryn_font_resource_limits){2, 2, 10000},
+                                       &resources) == LITRYN_OK);
+    byte = 8;
+    litryn_font_resource f;
+    CHECK(litryn_font_resources_get(resources, 77, 1, &f) == LITRYN_OK && *f.bytes == 7);
+    CHECK(litryn_font_resources_get(resources, 78, 1, &f) == LITRYN_ERROR_INVALID_ARGUMENT);
+    litryn_text_display_request q = {geometry,
+                                     resources,
+                                     77,
+                                     91,
+                                     c->line_count ? c->lines[0].max_inline_advance : 100,
+                                     {100000, 100000, 100000, 100000, 100000, 10000000, 100000000},
+                                     NULL,
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     NULL,
+                                     0,
+                                     0,
+                                     {NULL, NULL, NULL},
+                                     {0, 0, 0},
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     NULL,
+                                     {0},
+                                     false,
+                                     0,
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     0,
+                                     false,
+                                     0};
+    litryn_text_display *result = NULL;
+    CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &result) == LITRYN_OK);
+    litryn_text_display_view v;
+    CHECK(litryn_text_display_get(result, &v) == LITRYN_OK);
+    CHECK(v.draw_count == g->glyph_count && v.page_count == g->page_count);
+    for (size_t i = 0; i < v.draw_count; ++i)
+    {
+        const litryn_line_compose_run *r =
+            &c->runs[litryn_line_compose_cluster_at(c, g->glyphs[i].source_cluster).run];
+        const litryn_text_draw_style style_record =
+            litryn_text_display_style_at(&v, litryn_text_display_draw_at(&v, i).style);
+        const litryn_text_draw_style *style = &style_record;
+        CHECK(litryn_text_display_draw_at(&v, i).style < v.draw_style_count &&
+              style->units_per_em == r->units_per_em &&
+              style->size.absolute.numerator == r->key.size.absolute.numerator &&
+              style->size.absolute.denominator == r->key.size.absolute.denominator);
+    }
+    display_hash(v.page_count);
+    display_hash(v.line_count);
+    display_hash(v.cluster_count);
+    display_hash(v.draw_count);
+    for (size_t i = 0; i < v.draw_count; ++i)
+    {
+        const litryn_text_draw draw_record = litryn_text_display_draw_at(&v, i);
+        const litryn_text_draw *draw = &draw_record;
+        const litryn_text_draw_style style_record = litryn_text_display_style_at(&v, draw->style);
+        const litryn_text_draw_style *style = &style_record;
+        display_hash(draw->geometry.glyph);
+        display_hash(draw->geometry.face.value);
+        display_hash((litryn_u64)draw->geometry.inline_origin);
+        display_hash((litryn_u64)draw->geometry.block_origin);
+        display_hash(draw->geometry.horizontal_scale_numerator);
+        display_hash(draw->geometry.horizontal_scale_denominator);
+        display_hash(style->size.absolute.numerator);
+        display_hash(style->size.absolute.denominator);
+        display_hash((litryn_u64)style->materialized_size);
+        display_hash(style->units_per_em);
+    }
+    display_sink_state state = {.g = g};
+    CHECK(replay(result, 78, &state) == LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(replay(result, 77, &state) == LITRYN_OK && state.glyphs == g->glyph_count &&
+          state.pages == g->page_count);
+    if (g->glyph_count)
+    {
+        state = (display_sink_state){.g = g, .fail = true};
+        CHECK(replay(result, 77, &state) == LITRYN_ERROR_LIMIT);
+    }
+    if (g->glyph_count)
+    {
+        litryn_glyph_geometry_glyph *mutable_glyph = (litryn_glyph_geometry_glyph *)g->glyphs;
+        const litryn_glyph_geometry_glyph saved = mutable_glyph[0];
+        for (unsigned mutation = 0; mutation < 5; ++mutation)
+        {
+            mutable_glyph[0] = saved;
+            if (mutation == 0)
+                mutable_glyph[0].glyph = UINT32_MAX;
+            if (mutation == 1)
+                mutable_glyph[0].face.value = UINT64_MAX;
+            if (mutation == 2)
+                mutable_glyph[0].horizontal_scale_denominator = 0;
+            if (mutation == 3)
+                mutable_glyph[0].source_cluster = (litryn_u32)c->cluster_count;
+            if (mutation == 4)
+                mutable_glyph[0].page = (litryn_u32)g->page_count;
+            litryn_text_display *bad = result;
+            CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &bad) ==
+                      LITRYN_ERROR_INVALID_ARGUMENT &&
+                  bad == result);
+        }
+        mutable_glyph[0] = saved;
+    }
+    /* Full failure sweep while the first publication remains live. */
+    const size_t retained = a.live_count;
+    const size_t before = a.attempts;
+    litryn_text_display *retry = NULL;
+    CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &retry) == LITRYN_OK);
+    const size_t attempts = a.attempts - before;
+    litryn_text_display_destroy(retry);
+    for (size_t i = 1; i <= attempts; ++i)
+    {
+        a.fail_on_attempt = a.attempts + i;
+        retry = result;
+        CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &retry) ==
+                  LITRYN_ERROR_OUT_OF_MEMORY &&
+              retry == result);
+        CHECK(a.live_count == retained && !a.metadata_error);
+        a.fail_on_attempt = 0;
+        CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &retry) == LITRYN_OK);
+        litryn_text_display_destroy(retry);
+    }
+    /* Signatures: equal inputs sign equal pages, which a later display matches and takes from the
+     * last one instead of building; every page equals the cold display's. A paragraph with
+     * another identity unmatches the pages it is on. */
+    size_t paragraphs = 0;
+    for (size_t i = 0; i < c->line_count; ++i)
+    {
+        paragraphs = c->lines[i].paragraph >= paragraphs ? c->lines[i].paragraph + 1 : paragraphs;
+    }
+    litryn_u64 identities[64];
+    size_t first_lines[64];
+    if (paragraphs && paragraphs <= 64 && v.page_count && pagination)
+    {
+        for (size_t i = 0; i < paragraphs; ++i)
+        {
+            identities[i] = 100 + i;
+            first_lines[i] = SIZE_MAX;
+        }
+        for (size_t i = c->line_count; i > 0; --i)
+        {
+            first_lines[c->lines[i - 1].paragraph] = i - 1;
+        }
+        litryn_text_display_request signed_q = q;
+        signed_q.paragraph_identities = identities;
+        signed_q.paragraph_identity_count = paragraphs;
+        litryn_glyph_geometry_report built[3];
+        litryn_text_display *first = NULL;
+        litryn_text_display *second = NULL;
+        litryn_text_display *third = NULL;
+        CHECK(signed_display(pagination, &signed_q, first_lines, v.page_count,
+                             test_allocator_make(&a), &built[0], &first) == LITRYN_OK);
+        litryn_text_display_view fv;
+        CHECK(litryn_text_display_get(first, &fv) == LITRYN_OK && fv.signature_ends &&
+              !fv.matches && !fv.matched_pages);
+        signed_q.previous = first;
+        CHECK(signed_display(pagination, &signed_q, first_lines, v.page_count,
+                             test_allocator_make(&a), &built[1], &second) == LITRYN_OK);
+        litryn_text_display_view sv;
+        litryn_glyph_geometry_view gv;
+        CHECK(litryn_text_display_get(second, &sv) == LITRYN_OK && sv.matches &&
+              sv.matched_pages == sv.page_count &&
+              litryn_glyph_geometry_get(built[1].result, &gv) == LITRYN_OK && gv.reused);
+        for (size_t p = 0; p < sv.page_count; ++p)
+        {
+            bool equal = false;
+            CHECK(gv.reused[p] == sv.matches[p] &&
+                  litryn_text_display_pages_equal(second, p, result, p, &equal) == LITRYN_OK &&
+                  equal);
+        }
+        CHECK(sv.draw_style_count == v.draw_style_count && sv.rule_count == v.rule_count);
+        bool equal = false;
+        CHECK(litryn_text_display_pages_equal(second, sv.page_count, first, 0, &equal) ==
+              LITRYN_ERROR_INVALID_ARGUMENT);
+        identities[0] = 99;
+        const size_t kept = a.live_count;
+        const size_t started = a.attempts;
+        CHECK(signed_display(pagination, &signed_q, first_lines, v.page_count,
+                             test_allocator_make(&a), &built[2], &third) == LITRYN_OK);
+        const size_t tries = a.attempts - started;
+        litryn_text_display_view tv;
+        CHECK(litryn_text_display_get(third, &tv) == LITRYN_OK);
+        for (size_t p = 0; p < tv.page_count; ++p)
+        {
+            bool first_paragraph = false;
+            for (size_t l = tv.pages[p].first_line;
+                 l < tv.pages[p].first_line + tv.pages[p].line_count; ++l)
+            {
+                first_paragraph |= tv.lines[l].paragraph == 0;
+            }
+            CHECK(first_paragraph == (tv.matches[p] == SIZE_MAX) &&
+                  litryn_text_display_pages_equal(third, p, result, p, &equal) == LITRYN_OK &&
+                  equal);
+        }
+        litryn_text_display_destroy(third);
+        litryn_glyph_geometry_destroy(built[2].result);
+        for (size_t i = 1; i <= tries; ++i)
+        {
+            a.fail_on_attempt = a.attempts + i;
+            third = second;
+            CHECK(signed_display(pagination, &signed_q, first_lines, v.page_count,
+                                 test_allocator_make(&a), &built[2],
+                                 &third) == LITRYN_ERROR_OUT_OF_MEMORY &&
+                  third == second);
+            CHECK(a.live_count == kept && !a.metadata_error);
+        }
+        a.fail_on_attempt = 0;
+        litryn_text_display_destroy(second);
+        litryn_text_display_destroy(first);
+        litryn_glyph_geometry_destroy(built[1].result);
+        litryn_glyph_geometry_destroy(built[0].result);
+    }
+    q.limits.storage_bytes = v.storage_bytes - 1;
+    retry = result;
+    CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &retry) == LITRYN_ERROR_LIMIT &&
+          retry == result);
+    q.limits.storage_bytes = v.storage_bytes;
+    CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &retry) == LITRYN_OK);
+    litryn_text_display_destroy(retry);
+    q.limits.storage_bytes = 100000000;
+    for (unsigned axis = 0; axis < 6; ++axis)
+    {
+        size_t *limit = NULL;
+        size_t count = 0;
+        switch (axis)
+        {
+            case 0:
+                limit = &q.limits.pages;
+                count = v.page_count;
+                break;
+            case 1:
+                limit = &q.limits.lines;
+                count = v.line_count;
+                break;
+            case 2:
+                limit = &q.limits.clusters;
+                count = v.cluster_count;
+                break;
+            case 3:
+                limit = &q.limits.glyphs;
+                count = v.draw_count;
+                break;
+            case 4:
+                limit = &q.limits.mappings;
+                count = v.mapping_count;
+                break;
+            case 5:
+                limit = &q.limits.bytes;
+                count = v.display_length;
+                break;
+        }
+        if (count < 2)
+            continue; /* Policies require positive caps. */
+        const size_t saved = *limit;
+        *limit = count - 1;
+        retry = result;
+        CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &retry) ==
+                  LITRYN_ERROR_LIMIT &&
+              retry == result);
+        *limit = count;
+        CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &retry) == LITRYN_OK);
+        litryn_text_display_destroy(retry);
+        *limit = count + 1;
+        CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &retry) == LITRYN_OK);
+        litryn_text_display_destroy(retry);
+        *limit = saved;
+    }
+    q.resource_namespace = 78;
+    retry = result;
+    CHECK(litryn_text_display_capture(test_allocator_make(&a), &q, &retry) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          retry == result);
+    q.resource_namespace = 77;
+    litryn_font_resources_destroy(resources);
+    CHECK(litryn_font_resources_get(v.resources, 77, 1, &f) == LITRYN_OK && *f.bytes == 7);
+    litryn_text_display_destroy(result);
+    CHECK(!a.live_count && !a.metadata_error);
+    return true;
+}
+
+static bool detached_display(void)
+{
+    setup source = {0};
+    backend provider = {.concat = true, .patch_advance = 2};
+    CHECK(prepare(&source, "abc", 0, &provider, LITRYN_TYPESETTING_LTR));
+    litryn_line_compose_report composition;
+    litryn_line_compose_view cv;
+    CHECK(compose(&source, &provider, 100, &composition, &cv));
+    chain c = {0};
+    CHECK(derive(composition.result, true, &c));
+    litryn_block_layout_report block;
+    CHECK(litryn_block_layout_build(litryn_allocator_system(),
+                                    &(litryn_block_layout_request){.geometry = c.g.result},
+                                    &block) == LITRYN_OK);
+    litryn_pagination_report pages;
+    CHECK(litryn_pagination_build(litryn_allocator_system(),
+                                  &(litryn_pagination_request){block.result, 1000},
+                                  &pages) == LITRYN_OK);
+    litryn_glyph_geometry_report glyphs;
+    CHECK(litryn_glyph_geometry_build(litryn_allocator_system(),
+                                      &(litryn_glyph_geometry_request){.pagination = pages.result},
+                                      &glyphs) == LITRYN_OK);
+    litryn_glyph_geometry_view view;
+    CHECK(litryn_glyph_geometry_get(glyphs.result, &view) == LITRYN_OK && view.page_count == 1 &&
+          view.glyph_count == 3);
+    litryn_glyph_geometry_page expected_page = view.pages[0];
+    litryn_glyph_geometry_glyph expected_glyphs[3];
+    memcpy(expected_glyphs, view.glyphs, sizeof(expected_glyphs));
+    unsigned char byte = 1;
+    litryn_font_resource face = {&byte, 1, 0, cv.runs[0].units_per_em, UINT32_MAX};
+    litryn_font_resources *resources;
+    CHECK(litryn_font_resources_create(litryn_allocator_system(), 9, &face, 1,
+                                       (litryn_font_resource_limits){1, 1, 10000},
+                                       &resources) == LITRYN_OK);
+    litryn_text_display *display;
+    litryn_text_display_request q = {glyphs.result,
+                                     resources,
+                                     9,
+                                     10,
+                                     100,
+                                     {100, 100, 100, 100, 100, 10000, 100000},
+                                     NULL,
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     NULL,
+                                     0,
+                                     0,
+                                     {NULL, NULL, NULL},
+                                     {0, 0, 0},
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     NULL,
+                                     {0},
+                                     false,
+                                     0,
+                                     NULL,
+                                     0,
+                                     NULL,
+                                     0,
+                                     false,
+                                     0};
+    /* Strike intervals must be sorted, nonempty, nonoverlapping and nonadjacent. */
+    const litryn_text_display_strike bad[][2] = {
+        {{0, 2}, {1, 2}}, {{0, 2}, {2, 1}}, {{3, 1}, {0, 1}}, {{0, 0}, {4, 1}}};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
+    {
+        litryn_text_display_request refused = q;
+        refused.strikes = bad[i];
+        refused.strike_count = 2;
+        litryn_text_display *kept = (litryn_text_display *)(uintptr_t)1;
+        CHECK(litryn_text_display_capture(litryn_allocator_system(), &refused, &kept) ==
+                  LITRYN_ERROR_INVALID_ARGUMENT &&
+              kept == (litryn_text_display *)(uintptr_t)1);
+    }
+    litryn_text_display_request missing = q;
+    missing.strike_count = 1;
+    CHECK(litryn_text_display_capture(litryn_allocator_system(), &missing, &display) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    CHECK(litryn_text_display_capture(litryn_allocator_system(), &q, &display) == LITRYN_OK);
+    litryn_glyph_geometry_destroy(glyphs.result);
+    litryn_pagination_destroy(pages.result);
+    litryn_block_layout_destroy(block.result);
+    release(&c);
+    litryn_line_compose_destroy(composition.result);
+    cleanup(&source);
+    litryn_font_resources_destroy(resources);
+    byte = 0;
+    litryn_glyph_geometry_view expected = {.pages = &expected_page, .glyphs = expected_glyphs};
+    display_sink_state state = {.g = &expected};
+    CHECK(replay(display, 9, &state) == LITRYN_OK && state.glyphs == 3 && state.pages == 1);
+    litryn_text_display_destroy(display);
+    puts("PASS detached recording replay after destroying every upstream owner");
+    return true;
+}
+#endif
