@@ -7,7 +7,14 @@ typedef struct tracking_test_policy
     bool lie, invalid, fail, intrinsic_fail, uncertified, scale_dependent, swap, malformed,
         geometry_dependent, generated_malformed, generated_failure;
     size_t refuse_pair;
+    /* Nonzero: the shrink of a pair with a word space on either side. */
+    int64_t space_shrink;
 } tracking_test_policy;
+
+static bool tracking_test_space(const unsigned char *utf8, size_t length)
+{
+    return length == 1 && utf8[0] == ' ';
+}
 
 static int64_t tracking_identity_bias(const unsigned char *bytes, size_t length, size_t logical,
                                       uint32_t origin, uint64_t face, int64_t design,
@@ -38,6 +45,9 @@ static litryn_result track_policy(void *user, const litryn_tracking_policy_reque
         out->stretch += (q->left.logical_start & 1) ? 1 : -1;
     if (p->scale_dependent)
         out->stretch += (q->left.expanded_advance % 3);
+    if (p->space_shrink && (tracking_test_space(q->left.display_utf8, q->left.display_length) ||
+                            tracking_test_space(q->right.display_utf8, q->right.display_length)))
+        out->shrink = p->space_shrink;
     if (p->invalid)
         out->shrink = -1;
     return LITRYN_OK;
@@ -69,6 +79,10 @@ static litryn_result track_intrinsic(void *user, const litryn_tracking_intrinsic
             q->left.natural_advance, (unsigned)q->left.shaping_direction, q->left.final_level);
     if (p->swap)
         out->capacity.stretch += (q->left.logical_start & 1) ? -1 : 1;
+    if (out->certified && p->space_shrink &&
+        (tracking_test_space(q->left.display_utf8, q->left.display_length) ||
+         tracking_test_space(q->right.display_utf8, q->right.display_length)))
+        out->capacity.shrink = p->space_shrink;
     if (p->malformed || (p->generated_malformed && generated))
         out->capacity.shrink = -1;
     return LITRYN_OK;
@@ -188,7 +202,13 @@ static uint64_t tracking_work_fingerprint(const litryn_paragraph_interactive_wor
     return h;
 }
 
-static uint64_t tracking_suite_hash = UINT64_C(1469598103934665603);
+/* Two pins over the cases before tracking_one_sided: `output` is each composition (lines, breaks,
+ * adjustments and tracking opportunities), which a change to the search's routes must keep;
+ * `work` is the search's counters (edges taken exactly or from certificates, prefix routes,
+ * intrinsic calls), which such a change may move. Each case also checks its result equals the
+ * exact search. */
+static uint64_t tracking_output_hash = UINT64_C(1469598103934665603);
+static uint64_t tracking_work_hash = UINT64_C(1469598103934665603);
 
 static bool tracking_compare(setup *s, litryn_paragraph_optimizer_request *q,
                              litryn_paragraph_interactive_options *options, bool oracle,
@@ -257,9 +277,8 @@ static bool tracking_compare(setup *s, litryn_paragraph_optimizer_request *q,
 
     if (work)
         *work = z.interactive;
-    tracking_suite_hash = hash_value(tracking_suite_hash, tracking_fingerprint(&zv));
-    tracking_suite_hash =
-        hash_value(tracking_suite_hash, tracking_work_fingerprint(&z.interactive));
+    tracking_output_hash = hash_value(tracking_output_hash, tracking_fingerprint(&zv));
+    tracking_work_hash = hash_value(tracking_work_hash, tracking_work_fingerprint(&z.interactive));
     litryn_paragraph_optimizer_destroy(a.result);
     litryn_paragraph_optimizer_destroy(z.result);
     return true;
@@ -466,22 +485,28 @@ static bool tracking_work(size_t words, bool liang, bool reference)
     CHECK(!r.work.materialized_edges && r.interactive.intrinsic_calls == words - 1);
     CHECK(r.interactive.expansion_intrinsic_calls == s.tv.run_count);
     CHECK(r.interactive.tracking_intrinsic_original_calls == s.tv.cluster_count - 1);
-    CHECK(r.interactive.tracking_original_range_queries ==
-          r.work.candidates * (r.work.candidates - 1) / 2);
+    /* One range query per edge the search composes: every pair but those leaving a start no
+     * tolerable line reaches (pass 1; here the one- and two-word line ends, which no edge leaves).
+     */
+    const size_t pairs = r.work.candidates * (r.work.candidates - 1) / 2;
+    CHECK(r.interactive.tracking_original_range_queries == r.interactive.tracking_fast_edges &&
+          r.interactive.tracking_original_range_queries < pairs);
     if (!liang)
-        CHECK(r.interactive.safe_queries == words * (words + 1) / 2 &&
+        CHECK(r.interactive.tracking_original_range_queries ==
+                  pairs - (r.work.candidates - 2) - (r.work.candidates - 3) &&
+              r.interactive.safe_queries == words * (words + 1) / 2 - (words - 1) - (words - 2) &&
               !r.interactive.search_shaper_calls);
-    uint64_t work_expected = !liang        ? UINT64_C(0x1f26f9723c3fe35d)
-                             : words == 64 ? UINT64_C(0x7e7708d452b41895)
-                                           : UINT64_C(0x888ae1349a4152a8);
+    uint64_t work_expected = !liang        ? UINT64_C(0xc9d5f4e4014d8178)
+                             : words == 64 ? UINT64_C(0xc8f5b6ab4ec7957a)
+                                           : UINT64_C(0xdcfa378dd65d9c45);
     CHECK(tracking_work_fingerprint(&r.interactive) == work_expected);
     if (liang)
         CHECK(r.work.candidates == words * 3);
     litryn_paragraph_optimizer_view v;
     CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
     uint64_t expected = !liang        ? UINT64_C(0x338612158b3bb327)
-                        : words == 64 ? UINT64_C(0xca9ef5b65ffec918)
-                                      : UINT64_C(0x6fee02bd782ad8bd);
+                        : words == 64 ? UINT64_C(0x7e138ad1860174a1)
+                                      : UINT64_C(0x774a0ea1f2026873);
     CHECK(tracking_fingerprint(&v) == expected);
     if (reference)
     {
@@ -639,7 +664,7 @@ static bool tracking_real(void)
         s.typography = tr.result;
         CHECK(finish(&s, &b, LITRYN_TYPESETTING_AUTO));
         litryn_hyphenation_liang_context lc = {.allocator = litryn_allocator_system(),
-                                               .registry = litryn_hyphenation_liang_builtin()};
+                                               .registry = test_hyphenation()};
         litryn_hyphenation_request hq = {.linebreak = s.breaks.result,
                                          .provider = litryn_hyphenation_liang_provide,
                                          .provider_user = &lc};
@@ -890,13 +915,12 @@ static bool tracking_arithmetic(void)
             CHECK(next.tracking_records[0].applied == (negative ? -cases[i][3] : cases[i][3]));
             CHECK(next.tracking_records[0].post_residual ==
                   (negative ? -cases[i][4] : cases[i][4]));
-            uint64_t cap = (uint64_t)cases[i][0];
-            if (10 > cap)
-                cap += (uint64_t)cases[i][1];
-            if (10 > cap)
-                cap += (uint64_t)cases[i][2];
+            /* Measured against every range's capacity. */
+            const uint64_t cap =
+                (uint64_t)cases[i][0] + (uint64_t)cases[i][1] + (uint64_t)cases[i][2];
             litryn_u32 bad;
-            CHECK(litryn_paragraph_badness(10, cap, &bad) == LITRYN_OK);
+            CHECK(litryn_paragraph_badness(10, cap, next.records[0].fitting_target, &bad) ==
+                  LITRYN_OK);
             CHECK(next.records[0].badness == bad);
             CHECK(next.tracking_records[0].demerits == 11 * next.tracking_records[0].badness);
             if (cases[i][3])
@@ -917,18 +941,19 @@ static bool tracking_choice(void)
     setup s = {0};
     backend b = {0};
     language lp = {0};
-    spacing p = {.stretch = 5, .shrink = 2};
+    spacing p = {.stretch = 5, .shrink = 3};
     CHECK(prepare(&s, "aaa bbbb cc ddd e", 0, &b, LITRYN_TYPESETTING_LTR));
     litryn_hyphenation_result *h;
     CHECK(hyphenate(&s, &lp, &h));
-    tracking_test_policy t = {.stretch = 3, .shrink = 2};
-    litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 75);
+    tracking_test_policy t = {.stretch = 3, .shrink = 3};
+    litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 84);
     litryn_paragraph_interactive_options o = {.spacing_intrinsic = intrinsic,
                                               .spacing_intrinsic_user = &p,
                                               .tracking_intrinsic = track_intrinsic,
                                               .tracking_intrinsic_user = &t};
     size_t first[3];
     size_t counts[3];
+    unsigned long long scores[3];
     for (unsigned mode = 0; mode < 3; ++mode)
     {
         q.tracking_policy = mode ? track_policy : NULL;
@@ -941,11 +966,16 @@ static bool tracking_choice(void)
         CHECK(tracking_compare(&s, &q, &o, false, NULL));
         first[mode] = v.lines[0].selected.consumed_boundary;
         counts[mode] = v.line_count;
+        scores[mode] = (unsigned long long)v.paragraphs[0].demerits;
+        CHECK(v.paragraphs[0].pass == 1 && !v.paragraphs[0].beyond_tolerance);
         printf("tracking choice mode=%u first=%zu lines=%zu score=%llu\n", mode, first[mode],
                v.line_count, (unsigned long long)v.paragraphs[0].demerits);
         litryn_paragraph_optimizer_destroy(r.result);
     }
-    CHECK(counts[0] == 2 && counts[1] == 3 && counts[2] == 2 && first[0] == first[2]);
+    /* Letter spacing's capacity counts in the fit even where it takes nothing (word spacing
+     * comes first): the same lines cost less, and its unused capacity costs no demerits. */
+    CHECK(counts[0] == 2 && counts[1] == 2 && counts[2] == 2 && first[0] == 9 && first[1] == 9 &&
+          first[2] == 9 && scores[0] == 3821 && scores[1] == 200 && scores[2] == 200);
     litryn_hyphenation_destroy(h);
     cleanup(&s);
     return true;
@@ -1124,9 +1154,9 @@ static bool tracking_prefix_queries(litryn_font_expansion_policy_fn expansion, v
         .terminal = true};
     if (expansion)
     {
-        CHECK(litryn_compose_prepared_measure(first.boundary) == LITRYN_OK);
-        CHECK(litryn_compose_prepared_measure(equal.boundary) == LITRYN_OK);
-        CHECK(litryn_compose_prepared_measure(second.boundary) == LITRYN_OK);
+        CHECK(litryn_compose_prepared_measure(b.evaluator, first.boundary) == LITRYN_OK);
+        CHECK(litryn_compose_prepared_measure(b.evaluator, equal.boundary) == LITRYN_OK);
+        CHECK(litryn_compose_prepared_measure(b.evaluator, second.boundary) == LITRYN_OK);
     }
     litryn_optimizer_evaluated uncached = {0};
     CHECK(litryn_optimizer_prefix_facts(&b, &prepared, 8, 0, right, &uncached) == LITRYN_OK &&
@@ -1290,12 +1320,14 @@ static bool tracking_aware_suite(void)
     CHECK(tracking_failures());
     CHECK(tracking_allocation_free());
     CHECK(tracking_prefix_queries(NULL, NULL, NULL));
+    printf("tracking optimizer fingerprints: output %016llx work %016llx\n",
+           (unsigned long long)tracking_output_hash, (unsigned long long)tracking_work_hash);
 #ifdef LITRYN_TEST_LIANG
-    CHECK(tracking_suite_hash == UINT64_C(0xd0b00efb5171dee7));
+    CHECK(tracking_output_hash == UINT64_C(0x596dc404410787ea));
+    CHECK(tracking_work_hash == UINT64_C(0x779e344e91732d45));
 #endif
-    /* After the pinned fingerprint, which these cases would change. */
+    /* After the pinned fingerprints, which these cases would change. */
     CHECK(tracking_one_sided());
-    printf("tracking optimizer fingerprint: %016llx\n", (unsigned long long)tracking_suite_hash);
     return true;
 }
 

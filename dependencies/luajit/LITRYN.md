@@ -29,7 +29,7 @@ documentation. It covers boundary ownership, chunk preambles, protected APIs,
 allocator/address constraints and the selected capability flags; it is not an
 approval or security audit. The snapshot contains no bundled upstream test suite.
 Litryn's actual source-backed adapter tests use this library as their compiler
-oracle. See [runtime contract](../../docs/LUA_RUNTIME.md) and
+oracle. See [runtime contract](../../docs/SCRIPTING.md#runtime) and
 [validation](../../docs/VALIDATION.md#isolated-luajit-witnesses).
 
 Primary upstream references: [status](https://luajit.org/status.html),

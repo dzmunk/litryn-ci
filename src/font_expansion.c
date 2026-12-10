@@ -267,7 +267,8 @@ static litryn_result line_body(builder *b, size_t li)
                                        .requested_residual = input->residual,
                                        .first_opportunity = b->result->opportunities.length,
                                        .first_adjustment = b->result->adjustments.length};
-    bool eligible = b->composed.lines[li].end == LITRYN_LINEFLOW_SOFT_WRAP &&
+    /* A justified last or forced line (`full-justify`) scales as a soft line does. */
+    bool eligible = (b->composed.lines[li].end == LITRYN_LINEFLOW_SOFT_WRAP || input->justified) &&
                     b->composed.lines[li].display_length != 0;
     if (eligible)
     {
@@ -716,9 +717,9 @@ static bool same_key(const litryn_typesetting_key *a, const litryn_typesetting_k
 {
     return a->family.offset == b->family.offset && a->family.length == b->family.length &&
            a->language.offset == b->language.offset && a->language.length == b->language.length &&
-           a->weight == b->weight && a->style == b->style && a->features_on == b->features_on &&
-           a->features_off == b->features_off && litryn_typesetting_same_tracking(a, b) &&
-           litryn_typesetting_same_position(a, b) &&
+           a->weight == b->weight && a->width == b->width && a->style == b->style &&
+           litryn_typesetting_same_features(a, b) && litryn_typesetting_same_tracking(a, b) &&
+           litryn_typesetting_same_position(a, b) && litryn_typesetting_same_transform(a, b) &&
            a->size.absolute.numerator == b->size.absolute.numerator &&
            a->size.absolute.denominator == b->size.absolute.denominator &&
            a->size.absolute.negative == b->size.absolute.negative &&

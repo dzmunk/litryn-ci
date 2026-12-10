@@ -1,4 +1,5 @@
 #include "jpeg_fixtures.h"
+#include "png_header.h"
 #include "png_seeds.h"
 #include "raster_image.h"
 #include "resource_digest.h"
@@ -356,6 +357,24 @@ static bool digest_equal(const unsigned char bytes[32], const char *hex)
 
 static bool digest_vectors(void)
 {
+    /* The PNG writers' CRC (png_header.h): the check value, then lengths 0 to 600 of varied
+     * bytes against the bitwise witness above, whole and continued at every split. */
+    CHECK(litryn_png_crc(0, (const unsigned char *)"123456789", 9) == UINT32_C(0xcbf43926));
+    unsigned char varied[600];
+    for (size_t i = 0; i < sizeof(varied); ++i)
+    {
+        varied[i] = (unsigned char)(i * 131u + (i >> 3) * 7u);
+    }
+    for (size_t n = 0; n <= sizeof(varied); n += n < 40 ? 1 : 37)
+    {
+        const uint32_t expected = crc(varied, n);
+        CHECK(litryn_png_crc(0, varied, n) == expected);
+        for (size_t split = 0; split <= n; split += 1 + split / 4)
+        {
+            CHECK(litryn_png_crc(litryn_png_crc(0, varied, split), varied + split, n - split) ==
+                  expected);
+        }
+    }
     unsigned char digest[32];
     CHECK(litryn_resource_digest(NULL, 0, digest) == LITRYN_OK);
     CHECK(digest_equal(digest, "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"));
@@ -429,12 +448,7 @@ static bool immutable_resource(void)
                        "ade26d473c75b874b4db5ffbf620097659fce1ceae14797efe22dc2e3729e829"));
     CHECK(view.encoded_bytes == s.size && view.encoded != s.bytes);
     CHECK(memcmp(view.encoded, s.bytes, s.size) == 0);
-    size_t live_bytes = 0;
-    for (size_t i = 0; i < state.live_count; ++i)
-    {
-        live_bytes += state.live[i].size;
-    }
-    CHECK(view.retained_bytes == live_bytes);
+    CHECK(view.retained_bytes == test_allocator_live_bytes(&state));
     const size_t attempts = state.attempts;
     memset(s.bytes, 0x79, sizeof(s.bytes));
     CHECK(litryn_raster_image_retain(image) == LITRYN_OK);
@@ -718,10 +732,21 @@ static bool svg_owner(void)
                                          NULL) == LITRYN_ERROR_OUT_OF_MEMORY &&
               !out && !failing.live_count && !failing.metadata_error);
     }
+    /* A run of text is kept, for its document to set; text beyond runs is left to the image. */
     static const char text[] = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" "
                                "height=\"10\"><text>a</text></svg>";
     CHECK(litryn_raster_image_create(litryn_allocator_system(), (const unsigned char *)text,
-                                     sizeof(text) - 1, limits(), NULL, &image, &why) == LITRYN_OK &&
+                                     sizeof(text) - 1, limits(), NULL, &image, &why) == LITRYN_OK);
+    const litryn_svg_drawing *run = litryn_raster_image_view(image).drawing;
+    CHECK(run->item_count == 1 && run->items[0].kind == LITRYN_SVG_TEXT_RUN &&
+          run->text_runs == 1 && run->items[0].text_length == 1 &&
+          run->text[run->items[0].text_first] == 'a');
+    litryn_raster_image_destroy(image);
+    static const char path_text[] = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" "
+                                    "height=\"10\"><text writing-mode=\"tb\">a</text></svg>";
+    CHECK(litryn_raster_image_create(litryn_allocator_system(), (const unsigned char *)path_text,
+                                     sizeof(path_text) - 1, limits(), NULL, &image,
+                                     &why) == LITRYN_OK &&
           litryn_raster_image_view(image).drawing->item_count == 0);
     litryn_raster_image_destroy(image);
     litryn_raster_image *sentinel = (litryn_raster_image *)&state;

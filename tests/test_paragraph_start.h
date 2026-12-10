@@ -14,11 +14,14 @@ static bool paragraph_position_validation(void)
             {
                 CHECK(find_core_at(&f, LITRYN_AUTHORED_CORE_BLANKLINE, body ? 10 : 0, 12, &target));
             }
-            const litryn_authored_text_edit_request valid = planner_request(
+            litryn_authored_text_edit_request valid = planner_request(
                 &f, marker ? LITRYN_AUTHORED_EDIT_BLANKLINE : LITRYN_AUTHORED_EDIT_PARAGRAPH_START,
                 target, body ? 10 : 0, 0, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                 LITRYN_AUTHORED_EDIT_BEFORE_NEXT, NULL, 0);
-            for (size_t invalid = 0; invalid < 7; ++invalid)
+            litryn_authored_content_scope scope;
+            CHECK(test_root_scope(&valid, &scope) == LITRYN_OK);
+            valid.content_scope = &scope;
+            for (size_t invalid = 0; invalid < 8; ++invalid)
             {
                 litryn_authored_text_edit_request request = valid;
                 if (invalid < 2)
@@ -44,6 +47,10 @@ static bool paragraph_position_validation(void)
                 if (invalid == 6)
                 {
                     request.selection.end_affinity = (litryn_authored_edit_affinity)99;
+                }
+                if (invalid == 7)
+                {
+                    request.content_scope = NULL; /* The session always names the Content. */
                 }
                 litryn_authored_text_edit_plan *plan =
                     (litryn_authored_text_edit_plan *)(uintptr_t)1;
@@ -145,6 +152,9 @@ static bool paragraph_start_plans(void)
                     &f, LITRYN_AUTHORED_EDIT_PARAGRAPH_START, litryn_authored_handle_null(),
                     base + cases[i].position, 0, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                     LITRYN_AUTHORED_EDIT_BEFORE_NEXT, cases[i].payload, strlen(cases[i].payload));
+                litryn_authored_content_scope scope;
+                CHECK(test_root_scope(&request, &scope) == LITRYN_OK);
+                request.content_scope = &scope;
                 litryn_authored_paragraph_gap gap;
                 litryn_authored_edit_capability capability;
                 litryn_authored_edit_measurement work;
@@ -211,6 +221,9 @@ static bool paragraph_start_plans(void)
             planner_request(&f, LITRYN_AUTHORED_EDIT_PARAGRAPH_START, litryn_authored_handle_null(),
                             misses[i].position, 0, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                             LITRYN_AUTHORED_EDIT_BEFORE_NEXT, "X", 1);
+        litryn_authored_content_scope scope;
+        CHECK(test_root_scope(&request, &scope) == LITRYN_OK);
+        request.content_scope = &scope;
         litryn_authored_text_edit_plan *plan = NULL;
         litryn_authored_edit_disposition disposition;
         litryn_authored_edit_capability capability;
@@ -233,6 +246,9 @@ static bool paragraph_start_lifetime(void)
     litryn_authored_text_edit_request request = planner_request(
         &f, LITRYN_AUTHORED_EDIT_PARAGRAPH_START, litryn_authored_handle_null(), 7, 0,
         LITRYN_AUTHORED_EDIT_BEFORE_NEXT, LITRYN_AUTHORED_EDIT_BEFORE_NEXT, payload, 5);
+    litryn_authored_content_scope scope;
+    CHECK(test_root_scope(&request, &scope) == LITRYN_OK);
+    request.content_scope = &scope;
     failing_allocator success = {0};
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
@@ -317,6 +333,9 @@ static bool paragraph_start_work(void)
                 {
                     request.result = full;
                 }
+                litryn_authored_content_scope scope;
+                CHECK(test_root_scope(&request, &scope) == LITRYN_OK);
+                request.content_scope = &scope;
                 litryn_authored_paragraph_gap gap;
                 litryn_authored_edit_capability capability;
                 litryn_authored_edit_measurement discovery;

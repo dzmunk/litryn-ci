@@ -1,0 +1,1824 @@
+/* Tables in the native scene: geometry, turned cells, moves, breaks, repeats and spans. */
+#ifndef LITRYN_NATIVE_SCENE_TABLE_CHECKS_H
+#define LITRYN_NATIVE_SCENE_TABLE_CHECKS_H
+
+/* Tables (LANGUAGE §8), every place from the source's numbers: a 3in column holds columns of
+ * 1in, 25% of the table (0.75in) and 1fr (the 1.25in left); lines are exactly 18pt (0.25in) with no
+ * cell inset, so the first row is one line deep and the second its least height, 0.5in, where a
+ * bottom-aligned cell's line sits at the row's foot. Each cell's line starts at its cell's left
+ * edge, in the frame from 0.5in: A at 0.5in, B at 1.5in, C at 2.25in. Paint, behind the text: the
+ * table's fill, the row rule under its first row, then its outer stroke. Text after the table
+ * starts below it. */
+static bool native_table_geometry(litryn_font_opentype *fonts)
+{
+    static const char source[] =
+        "\\let(ink:(r:30,g:60,b:90),sand:(r:222,g:203,b:164))\n"
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
+        "space-after:0pt,align:start)\n"
+        "\\document(style:basic)\n"
+        "\\page(p,width:4in,height:3in,bleed:0in){\n"
+        "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2.5in,inset:0in)\n"
+        "}\n"
+        "\\story(s,through:[a]){\\table(column-widths:[1in,25%,1fr],cell-inset:0in,fill:sand,"
+        "stroke:ink,row-rule:(paint:ink,width:0.5pt)){\\row{A | B | C}\n"
+        "\\row(min-height:0.5in){D | \\cell(vertical-align:bottom){E} | F}}\n\nAfter.}\n";
+    fixture f;
+    litryn_vector svg;
+    litryn_native_publication *publication = NULL;
+    litryn_publishing *graph = NULL;
+    CHECK(edges_page_svg(fonts, source, &svg, &publication, &graph, &f));
+    const litryn_native_presentation *child = NULL;
+    CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication), 0, &child) ==
+              LITRYN_OK &&
+          child);
+    litryn_text_display_view v;
+    CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK);
+    const litryn_layout_unit in = LITRYN_LAYOUT_ONE_INCH;
+    /* A B C, D E F, After: block start (quarters of an inch) and inline start (in quarters). */
+    static const long long expected[7][2] = {{1, 2}, {1, 6}, {1, 9}, {2, 2},
+                                             {3, 6}, {2, 9}, {4, 2}};
+    if (v.line_count != 7)
+        fprintf(stderr, "table lines %zu\n", v.line_count);
+    CHECK(v.line_count == 7);
+    for (size_t i = 0; i < 7; ++i)
+    {
+        if (v.lines[i].block_start != expected[i][0] * in / 4 ||
+            v.lines[i].inline_origin != expected[i][1] * in / 4)
+            fprintf(stderr, "table line %zu: block %lld inline %lld\n", i,
+                    (long long)v.lines[i].block_start, (long long)v.lines[i].inline_origin);
+        CHECK(v.lines[i].block_start == expected[i][0] * in / 4 &&
+              v.lines[i].inline_origin == expected[i][1] * in / 4 &&
+              v.lines[i].block_end - v.lines[i].block_start == in / 4);
+    }
+    static const char *const records[] = {
+        /* The table's fill: its columns' width, from its first row's top to its last's foot. */
+        ("\" d=\"M 0.500000000 0.250000000 L 3.500000000 0.250000000 L 3.500000000 1.000000000 "
+         "L 0.500000000 1.000000000 Z\" fill=\"#decba4\""),
+        /* The row rule: its first row's bottom edge. */
+        "0.500000000\" fill=\"none\" stroke=\"#1e3c5a\" stroke-width=\"0.006944444\"",
+        /* The outer stroke last. */
+        ("\" d=\"M 0.500000000 0.250000000 L 3.500000000 0.250000000 L 3.500000000 1.000000000 "
+         "L 0.500000000 1.000000000 Z\" fill=\"none\" stroke=\"#1e3c5a\"")};
+    size_t previous = 0;
+    for (size_t i = 0; i < sizeof(records) / sizeof(records[0]); ++i)
+    {
+        const char *at = strstr((const char *)svg.data + previous, records[i]);
+        if (!at)
+            fprintf(stderr, "table record %zu: %s\n%.*s\n", i, records[i], (int)svg.length,
+                    (const char *)svg.data);
+        CHECK(at);
+        previous = (size_t)(at - (const char *)svg.data) + 1;
+    }
+    CHECK(scene_occurrences(&svg, "data-graphic=") == 3);
+    litryn_vector_destroy(&svg);
+    litryn_native_publication_destroy(publication);
+    litryn_publishing_destroy(graph);
+    destroy(&f);
+    puts("PASS a table's columns, rows, aligned cell and paint follow its source's numbers");
+    return true;
+}
+
+/* A turned cell (`rotation`, LANGUAGE §8), half a turn: re-derived from the same table set with
+ * `rotation: 0deg`, every line stays where it was, and each glyph of the turned cell's lines stands
+ * at (start + end - x, top + bottom - y), turned to (-1, 0), where start and end are the cell's
+ * content edges from the source's numbers (its column, 1.5in to 3.5in on the page, no inset) and
+ * top and bottom its lines' extent; every other glyph is untouched and upright. `rotation: 0deg`
+ * paints byte for byte as no rotation, and the half-turned cell's lines are turned. */
+static bool native_table_turned(litryn_font_opentype *fonts)
+{
+#define TURNED_SOURCE(turn) \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt," \
+    "space-after:0pt,align:start)\n" \
+    "\\document(style:basic)\n" \
+    "\\page(p,width:4in,height:3in,bleed:0in){\n" \
+    "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2.5in,inset:0in)\n" \
+    "}\n" \
+    "\\story(s,through:[a]){\\table(column-widths:[1in,1fr],cell-inset:0in){" \
+    "\\row{Name | \\cell(" turn "){Turned over and over in its cell until it breaks}}\n" \
+    "\\row{Under | Upright}}\n\nAfter.}\n"
+    static const char *const sources[3] = {TURNED_SOURCE("fill:none"),
+                                           TURNED_SOURCE("rotation:0deg,fill:none"),
+                                           TURNED_SOURCE("rotation:180deg,fill:none")};
+#undef TURNED_SOURCE
+    fixture f[3];
+    litryn_vector svg[3];
+    litryn_native_publication *publication[3] = {0};
+    litryn_publishing *graph[3] = {0};
+    litryn_text_display_view v[3];
+    const litryn_native_presentation *child = NULL;
+    for (size_t k = 0; k < 3; ++k)
+    {
+        CHECK(edges_page_svg(fonts, sources[k], &svg[k], &publication[k], &graph[k], &f[k]));
+        CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication[k]), 0,
+                                        &child) == LITRYN_OK &&
+              child);
+        CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v[k]) ==
+              LITRYN_OK);
+    }
+    CHECK(svg[0].length == svg[1].length && !memcmp(svg[0].data, svg[1].data, svg[0].length));
+    const litryn_text_display_view *flat = &v[1], *turned = &v[2];
+    CHECK(flat->line_count == turned->line_count && flat->draw_count == turned->draw_count &&
+          flat->line_count > 4);
+    /* The turned cell's lines: those starting at its column's left, 1.5in, above the second row,
+     * whose first cell's line is the second line starting at the first column's, 0.5in. */
+    const litryn_layout_unit in = LITRYN_LAYOUT_ONE_INCH;
+    litryn_layout_unit top = INT64_MAX, bottom = INT64_MIN, second_row = 0;
+    bool in_cell[64] = {0};
+    CHECK(flat->line_count <= 64);
+    for (size_t i = 0, firsts = 0; i < flat->line_count && firsts < 2; ++i)
+    {
+        firsts += flat->lines[i].inline_origin == in / 2;
+        second_row = flat->lines[i].block_start;
+    }
+    for (size_t i = 0; i < flat->line_count; ++i)
+    {
+        const litryn_glyph_geometry_line *a = &flat->lines[i], *b = &turned->lines[i];
+        CHECK(a->block_start == b->block_start && a->block_end == b->block_end &&
+              a->baseline == b->baseline && a->inline_origin == b->inline_origin && !a->turned);
+        in_cell[i] = a->inline_origin == 3 * in / 2 && a->block_start < second_row;
+        CHECK(b->turned == in_cell[i]);
+        if (in_cell[i])
+        {
+            top = a->block_start < top ? a->block_start : top;
+            bottom = a->block_end > bottom ? a->block_end : bottom;
+        }
+    }
+    CHECK(top == in / 4 && bottom > top + in / 4); /* Two lines or more, from the frame's top. */
+    size_t moved = 0;
+    for (size_t i = 0; i < flat->draw_count; ++i)
+    {
+        const litryn_text_draw a = litryn_text_display_draw_at(flat, i);
+        const litryn_text_draw b = litryn_text_display_draw_at(turned, i);
+        const litryn_text_draw_style as = litryn_text_display_style_at(flat, a.style);
+        const litryn_text_draw_style bs = litryn_text_display_style_at(turned, b.style);
+        CHECK(a.geometry.line == b.geometry.line && a.geometry.line < flat->line_count &&
+              !as.axes[0] && !as.axes[1]);
+        if (!in_cell[a.geometry.line])
+        {
+            CHECK(b.geometry.inline_origin == a.geometry.inline_origin &&
+                  b.geometry.block_origin == a.geometry.block_origin && !bs.axes[0] && !bs.axes[1]);
+            continue;
+        }
+        ++moved;
+        CHECK(b.geometry.inline_origin == 3 * in / 2 + 7 * in / 2 - a.geometry.inline_origin &&
+              b.geometry.block_origin == top + bottom - a.geometry.block_origin &&
+              bs.axes[0] == -(INT64_C(1) << 32) && !bs.axes[1]);
+    }
+    CHECK(moved > 20);
+    /* Its caret stands turned with its glyphs (turned cells): its regions
+     * are outlines carrying the edit target an upright cell's would, which a point inside it finds,
+     * and a turned cell's caret ends are its unturned ends turned half over (top below bottom). */
+    litryn_inspection_view iv;
+    litryn_inspection_work iw;
+    CHECK(child->inspection &&
+          litryn_native_inspection_get(child->inspection, &iv, &iw) == LITRYN_OK);
+    size_t targets = 0, turned_regions = 0;
+    for (size_t i = 0; i < iv.region_count; ++i)
+    {
+        litryn_inspection_region region;
+        CHECK(litryn_native_inspection_region(child->inspection, i, &region) == LITRYN_OK);
+        CHECK(region.line < turned->line_count);
+        if (in_cell[region.line] && region.cluster != SIZE_MAX)
+        {
+            ++turned_regions;
+            CHECK(region.kind == LITRYN_INSPECTION_OUTLINE &&
+                  region.edit_state == LITRYN_INSPECTION_EDIT_TARGET);
+        }
+        targets += region.edit_state == LITRYN_INSPECTION_EDIT_TARGET;
+    }
+    CHECK(turned_regions && targets);
+    size_t ids[8];
+    size_t scratch[64];
+    litryn_inspection_hit hit;
+    const litryn_i64 px = 5 * in / 2, py = (top + bottom) / 2;
+    CHECK(litryn_native_inspection_hit(child->inspection, iv.identity, 0, px, py,
+                                       (litryn_inspection_scratch){scratch, 64}, ids, 8,
+                                       &hit) == LITRYN_OK &&
+          hit.edit_state == LITRYN_INSPECTION_EDIT_TARGET);
+    const litryn_native_edit *geometry = child->interaction.geometry;
+    litryn_native_edit_view ev;
+    CHECK(litryn_native_edit_get(geometry, &ev) == LITRYN_OK && ev.bent);
+    size_t bent = SIZE_MAX;
+    for (size_t i = 0; i < ev.count && bent == SIZE_MAX; ++i)
+    {
+        litryn_native_edit_cell cell;
+        CHECK(litryn_native_edit_read_cell(geometry, i, &cell) == LITRYN_OK);
+        bent = cell.bent ? i : SIZE_MAX;
+    }
+    CHECK(bent != SIZE_MAX);
+    litryn_native_edit_stop stop;
+    litryn_i64 ends[4];
+    litryn_native_edit_bend bend;
+    CHECK(litryn_native_edit_stop_get(geometry, ev.identity, 2 * bent, &stop) == LITRYN_OK &&
+          litryn_native_edit_stop_ends(geometry, ev.identity, 2 * bent, ends) == LITRYN_OK &&
+          litryn_native_edit_bend_get(geometry, bent, &bend) == LITRYN_OK);
+    CHECK(bend.axes[0] == -(INT64_C(1) << 32) && !bend.axes[1] && !bend.axes[2] &&
+          bend.axes[3] == -(INT64_C(1) << 32) && ends[0] == ends[2] && ends[1] > ends[3] &&
+          ends[0] == bend.place[0] - (stop.x - bend.anchor[0]) &&
+          ends[1] == bend.place[1] - (stop.top - bend.anchor[1]));
+    for (size_t k = 0; k < 3; ++k)
+    {
+        litryn_vector_destroy(&svg[k]);
+        litryn_native_publication_destroy(publication[k]);
+        litryn_publishing_destroy(graph[k]);
+        destroy(&f[k]);
+    }
+    puts("PASS a half-turned cell's glyphs and caret stand turned about its lines' block, all else "
+         "in place");
+    return true;
+}
+
+/* Turned cells with no ink on a line (an empty written cell turned half over, a quarter-turned
+ * cell ending in a hard line break) and a turned cell of two paragraphs: the upright text in their
+ * column above and below them keeps its edit target where a point lands on it. */
+static bool native_table_turned_blank(litryn_font_opentype *fonts)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
+        "space-after:0pt,align:start)\n"
+        "\\document(style:basic)\n"
+        "\\page(p,width:4in,height:4in,bleed:0in){\n"
+        "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:3.5in,inset:0in)\n"
+        "}\n"
+        "\\story(s,through:[a]){\\table(column-widths:[1in,1fr],cell-inset:0in){"
+        "\\row{A | Upright above}\n"
+        "\\row{B | \\cell(rotation:180deg){}}\n"
+        "\\row(min-height:1in){C | \\cell(rotation:90deg){x\\newline{}}}\n"
+        "\\row{D | \\cell(rotation:180deg){One.\n\nTwo.}}\n"
+        "\\row(min-height:1in){E | \\cell(rotation:270deg){Three.\n\nFour.}}\n"
+        "\\row{F | Upright below}}\n\nAfter.}\n";
+    fixture f;
+    litryn_vector svg;
+    litryn_native_publication *publication = NULL;
+    litryn_publishing *graph = NULL;
+    CHECK(edges_page_svg(fonts, source, &svg, &publication, &graph, &f));
+    const litryn_native_presentation *child = NULL;
+    CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication), 0, &child) ==
+              LITRYN_OK &&
+          child);
+    litryn_text_display_view v;
+    CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK);
+    litryn_inspection_view iv;
+    litryn_inspection_work iw;
+    CHECK(child->inspection &&
+          litryn_native_inspection_get(child->inspection, &iv, &iw) == LITRYN_OK);
+    const litryn_layout_unit in = LITRYN_LAYOUT_ONE_INCH;
+    size_t checked = 0, turned = 0;
+    for (size_t i = 0; i < v.line_count; ++i)
+    {
+        turned += v.lines[i].turned;
+        /* The upright lines in the second column: a point on each finds its edit target. */
+        if (v.lines[i].turned || v.lines[i].inline_origin != 3 * in / 2 || !v.lines[i].glyph_count)
+            continue;
+        size_t ids[8];
+        size_t scratch[64];
+        litryn_inspection_hit hit;
+        CHECK(litryn_native_inspection_hit(
+                  child->inspection, iv.identity, 0, v.lines[i].inline_origin + in / 20,
+                  (v.lines[i].block_start + v.lines[i].block_end) / 2,
+                  (litryn_inspection_scratch){scratch, 64}, ids, 8, &hit) == LITRYN_OK);
+        if (hit.edit_state != LITRYN_INSPECTION_EDIT_TARGET)
+            fprintf(stderr, "turned blank: line %zu hit state %d\n", i, (int)hit.edit_state);
+        CHECK(hit.edit_state == LITRYN_INSPECTION_EDIT_TARGET);
+        ++checked;
+    }
+    CHECK(checked == 2 && turned >= 6);
+    litryn_vector_destroy(&svg);
+    litryn_native_publication_destroy(publication);
+    litryn_publishing_destroy(graph);
+    destroy(&f);
+    puts("PASS turned cells with blank lines and of two paragraphs leave upright text its target");
+    return true;
+}
+
+/* Every `<path data-rule="1 line face left top right bottom"` of a page's SVG, in order. */
+static size_t rule_boxes(const litryn_vector *svg, long long boxes[][4], size_t room)
+{
+    static const char marker[] = "<path data-rule=\"1 ";
+    const char *bytes = svg->data;
+    size_t n = 0;
+    for (size_t i = 0; i + sizeof(marker) - 1 <= svg->length; ++i)
+    {
+        long long line, face;
+        if (memcmp(bytes + i, marker, sizeof(marker) - 1) || n == room ||
+            sscanf(bytes + i + sizeof(marker) - 1, "%lld %lld %lld %lld %lld %lld", &line, &face,
+                   &boxes[n][0], &boxes[n][1], &boxes[n][2], &boxes[n][3]) != 6)
+            continue;
+        ++n;
+    }
+    return n;
+}
+
+/* Strike, underline and overline in a turned cell (`rotation`, LANGUAGE §8) are drawn turned
+ * with its text, re-derived from the same text set upright in a cell 2in wide: each rule keeps its
+ * unturned extent and baseline, and its box in the page's SVG is the upright one's turned as the
+ * cell's glyphs are: half a turn about the lines' block, (3.5in + 1.5in - x, top + bottom - y); a
+ * quarter, (1.5in + y - t, t + M - (x - 1.5in)), and three quarters, (3in - (y - t), t + x -
+ * 1.5in), M the widest line's advance and t the row's top. */
+static bool native_table_turned_rules(litryn_font_opentype *fonts)
+{
+#define RULED_SOURCE(widths, cell) \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt," \
+    "space-after:0pt,align:start)\n" \
+    "\\document(style:basic)\n" \
+    "\\page(p,width:4in,height:3in,bleed:0in){\n" \
+    "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2.5in,inset:0in)\n" \
+    "}\n" \
+    "\\story(s,through:[a]){\\table(column-widths:" widths ",cell-inset:0in,align:start){" \
+    "\\row{Name | \\cell(" cell "){Struck \\strike{out}\\newline{}\\underline{under} and " \
+    "\\format(overline:true){over}}}}\n\nAfter.}\n"
+    static const char *const sources[4] = {RULED_SOURCE("[1in,2in]", "fill:none"),
+                                           RULED_SOURCE("[1in,2in]", "rotation:180deg"),
+                                           RULED_SOURCE("[1in,1.5in]", "rotation:90deg"),
+                                           RULED_SOURCE("[1in,1.5in]", "rotation:270deg")};
+#undef RULED_SOURCE
+    const litryn_layout_unit in = LITRYN_LAYOUT_ONE_INCH;
+    fixture f[4];
+    litryn_vector svg[4];
+    litryn_native_publication *publication[4] = {0};
+    litryn_publishing *graph[4] = {0};
+    litryn_text_display_view v[4];
+    long long boxes[4][8][4];
+    size_t counts[4];
+    for (size_t k = 0; k < 4; ++k)
+    {
+        CHECK(edges_page_svg(fonts, sources[k], &svg[k], &publication[k], &graph[k], &f[k]));
+        const litryn_native_presentation *child = NULL;
+        CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication[k]), 0,
+                                        &child) == LITRYN_OK &&
+              child);
+        CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v[k]) ==
+              LITRYN_OK);
+        counts[k] = rule_boxes(&svg[k], boxes[k], 8);
+    }
+    const litryn_text_display_view *flat = &v[0];
+    litryn_layout_unit widest = 0;
+    for (size_t i = 0; i < flat->line_count; ++i)
+    {
+        if (flat->lines[i].inline_origin == 3 * in / 2 && flat->lines[i].block_start < in)
+        {
+            widest = flat->lines[i].logical_inline_advance > widest
+                         ? flat->lines[i].logical_inline_advance
+                         : widest;
+        }
+    }
+    CHECK(flat->rule_count == 3 && counts[0] == 3 && widest > in / 2 && widest < 3 * in / 2);
+    for (size_t k = 1; k < 4; ++k)
+    {
+        const litryn_text_display_view *turned = &v[k];
+        CHECK(turned->rule_count == 3 && counts[k] == 3);
+        litryn_layout_unit top = INT64_MAX, bottom = INT64_MIN;
+        for (size_t i = 0; i < turned->line_count; ++i)
+        {
+            if (turned->lines[i].turned)
+            {
+                top = turned->lines[i].block_start < top ? turned->lines[i].block_start : top;
+                bottom = turned->lines[i].block_end > bottom ? turned->lines[i].block_end : bottom;
+            }
+        }
+        CHECK(top == in / 4);
+        for (size_t r = 0; r < 3; ++r)
+        {
+            const litryn_text_rule *a = &flat->rules[r], *b = &turned->rules[r];
+            CHECK(a->kind == b->kind && a->inline_start == b->inline_start &&
+                  a->inline_end == b->inline_end && a->baseline == b->baseline && !a->axes[0] &&
+                  !a->axes[1] && turned->lines[b->line].turned && (b->axes[0] || b->axes[1]));
+            const long long *u = boxes[0][r], *w = boxes[k][r];
+            long long want[4];
+            if (k == 1)
+            {
+                want[0] = 5 * in - u[2];
+                want[1] = top + bottom - u[3];
+                want[2] = 5 * in - u[0];
+                want[3] = top + bottom - u[1];
+            }
+            else if (k == 2)
+            {
+                want[0] = 3 * in / 2 + u[1] - top;
+                want[1] = top + widest - (u[2] - 3 * in / 2);
+                want[2] = 3 * in / 2 + u[3] - top;
+                want[3] = top + widest - (u[0] - 3 * in / 2);
+            }
+            else
+            {
+                want[0] = 3 * in - (u[3] - top);
+                want[1] = top + u[0] - 3 * in / 2;
+                want[2] = 3 * in - (u[1] - top);
+                want[3] = top + u[2] - 3 * in / 2;
+            }
+            if (memcmp(want, w, sizeof(want)))
+                fprintf(stderr,
+                        "turned rule %zu/%zu: %lld %lld %lld %lld want %lld %lld %lld %lld\n", k, r,
+                        w[0], w[1], w[2], w[3], want[0], want[1], want[2], want[3]);
+            CHECK(!memcmp(want, w, sizeof(want)));
+        }
+    }
+    for (size_t k = 0; k < 4; ++k)
+    {
+        litryn_vector_destroy(&svg[k]);
+        litryn_native_publication_destroy(publication[k]);
+        litryn_publishing_destroy(graph[k]);
+        destroy(&f[k]);
+    }
+    puts("PASS a strike, an underline and an overline in a cell turned 90, 180 and 270 degrees "
+         "stand "
+         "turned with its glyphs, each the upright rule's box turned exactly");
+    return true;
+}
+
+#include "turn_map.h"
+
+/* An inline picture in a turned cell (`rotation`, LANGUAGE §8) turns with its text, re-derived
+ * from the same text set upright in a cell 2in wide: its box, placed unturned on its line as an
+ * upright cell places it (the same start and baseline), stands turned exactly as the cell's
+ * glyphs: half a turn about the lines' block, a quarter at (1.5in + y - t, t + M - (x - 1.5in)),
+ * three quarters at (3in - (y - t), t + x - 1.5in), M the widest line's advance (the picture's
+ * width counted) and t the row's top; its scope's matrix in the page's SVG is that turn. */
+static bool native_table_turned_pictures(litryn_font_opentype *fonts)
+{
+#define PICTURED_SOURCE(widths, cell) \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt," \
+    "space-after:0pt,align:start)\n" \
+    "\\document(style:basic)\n" \
+    "\\artwork(sq){\\rectangle(x:0in,y:0in,width:0.25in,height:0.3in)}\n" \
+    "\\page(p,width:4in,height:3in,bleed:0in){\n" \
+    "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2.5in,inset:0in)\n" \
+    "}\n" \
+    "\\story(s,through:[a]){\\table(column-widths:" widths ",cell-inset:0in,align:start){" \
+    "\\row{Name | \\cell(" cell "){Turned \\group(width:0.25in,height:0.3in){\\sq} on\\newline{}" \
+    "its side}}}\n\nAfter.}\n"
+    static const char *const sources[4] = {PICTURED_SOURCE("[1in,2in]", "fill:none"),
+                                           PICTURED_SOURCE("[1in,2in]", "rotation:180deg"),
+                                           PICTURED_SOURCE("[1in,1.5in]", "rotation:90deg"),
+                                           PICTURED_SOURCE("[1in,1.5in]", "rotation:270deg")};
+#undef PICTURED_SOURCE
+    static const char *const matrices[4] = {
+        NULL, "transform=\"matrix(-1.000000000 0.000000000 0.000000000 -1.000000000 ",
+        "transform=\"matrix(0.000000000 -1.000000000 1.000000000 0.000000000 ",
+        "transform=\"matrix(0.000000000 1.000000000 -1.000000000 0.000000000 "};
+    const litryn_layout_unit in = LITRYN_LAYOUT_ONE_INCH;
+    fixture f[4];
+    litryn_vector svg[4];
+    litryn_native_publication *publication[4] = {0};
+    litryn_publishing *graph[4] = {0};
+    litryn_text_display_view v[4];
+    litryn_native_figure figure[4];
+    for (size_t k = 0; k < 4; ++k)
+    {
+        CHECK(edges_page_svg(fonts, sources[k], &svg[k], &publication[k], &graph[k], &f[k]));
+        const litryn_native_presentation *child = NULL;
+        CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication[k]), 0,
+                                        &child) == LITRYN_OK &&
+              child);
+        CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v[k]) ==
+              LITRYN_OK);
+        CHECK(child->figures.length == 1);
+        figure[k] = ((const litryn_native_figure *)child->figures.data)[0];
+        CHECK(figure[k].in_line && (k ? figure[k].axes[0] || figure[k].axes[1]
+                                      : !figure[k].axes[0] && !figure[k].axes[1]));
+        CHECK(!matrices[k] || scene_occurrences(&svg[k], matrices[k]) == 1);
+    }
+    const litryn_text_display_view *flat = &v[0];
+    litryn_layout_unit widest = 0;
+    for (size_t i = 0; i < flat->line_count; ++i)
+    {
+        if (flat->lines[i].inline_origin == 3 * in / 2 && flat->lines[i].block_start < in)
+        {
+            widest = flat->lines[i].logical_inline_advance > widest
+                         ? flat->lines[i].logical_inline_advance
+                         : widest;
+        }
+    }
+    /* The upright box: from its start on its line, its bottom on the baseline. */
+    const litryn_layout_unit w = in / 4, h = 3 * in / 10;
+    const litryn_layout_unit x0 = figure[0].inline_start, y1 = flat->lines[figure[0].line].baseline;
+    const litryn_layout_unit x1 = x0 + w, y0 = y1 - h;
+    CHECK(widest > in / 2 && widest < 3 * in / 2);
+    for (size_t k = 1; k < 4; ++k)
+    {
+        const litryn_text_display_view *turned = &v[k];
+        const litryn_native_figure *g = &figure[k];
+        const litryn_layout_unit base = turned->lines[g->line].baseline;
+        CHECK(turned->lines[g->line].turned && g->inline_start == x0 && base == y1);
+        litryn_layout_unit top = INT64_MAX, bottom = INT64_MIN;
+        for (size_t i = 0; i < turned->line_count; ++i)
+        {
+            if (turned->lines[i].turned)
+            {
+                top = turned->lines[i].block_start < top ? turned->lines[i].block_start : top;
+                bottom = turned->lines[i].block_end > bottom ? turned->lines[i].block_end : bottom;
+            }
+        }
+        const litryn_layout_unit t = in / 4;
+        /* A quarter turn's row is its widest line deep: "After." starts there. */
+        CHECK(top == t &&
+              (k == 1 || turned->lines[turned->line_count - 1].block_start == t + widest));
+        int64_t a[2], b[2];
+        CHECK(litryn_turn_point(g->axes, g->place, g->anchor, x0, y0, a) == LITRYN_OK &&
+              litryn_turn_point(g->axes, g->place, g->anchor, x1, y1, b) == LITRYN_OK);
+        const int64_t box[4] = {a[0] < b[0] ? a[0] : b[0], a[1] < b[1] ? a[1] : b[1],
+                                a[0] < b[0] ? b[0] : a[0], a[1] < b[1] ? b[1] : a[1]};
+        int64_t want[4];
+        if (k == 1)
+        {
+            want[0] = 5 * in - x1;
+            want[1] = top + bottom - y1;
+            want[2] = 5 * in - x0;
+            want[3] = top + bottom - y0;
+        }
+        else if (k == 2)
+        {
+            want[0] = 3 * in / 2 + y0 - t;
+            want[1] = t + widest - (x1 - 3 * in / 2);
+            want[2] = 3 * in / 2 + y1 - t;
+            want[3] = t + widest - (x0 - 3 * in / 2);
+        }
+        else
+        {
+            want[0] = 3 * in - (y1 - t);
+            want[1] = t + x0 - 3 * in / 2;
+            want[2] = 3 * in - (y0 - t);
+            want[3] = t + x1 - 3 * in / 2;
+        }
+        if (memcmp(box, want, sizeof(want)))
+            fprintf(stderr, "turned picture %zu: %lld %lld %lld %lld want %lld %lld %lld %lld\n", k,
+                    (long long)box[0], (long long)box[1], (long long)box[2], (long long)box[3],
+                    (long long)want[0], (long long)want[1], (long long)want[2], (long long)want[3]);
+        CHECK(!memcmp(box, want, sizeof(want)));
+    }
+    for (size_t k = 0; k < 4; ++k)
+    {
+        litryn_vector_destroy(&svg[k]);
+        litryn_native_publication_destroy(publication[k]);
+        litryn_publishing_destroy(graph[k]);
+        destroy(&f[k]);
+    }
+    puts("PASS an inline picture in a cell turned 90, 180 and 270 degrees stands turned with its "
+         "glyphs, its box the upright one's turned exactly, its row the widest line deep");
+    return true;
+}
+
+/* Quarter turns (`rotation: 90deg | 270deg`, LANGUAGE §8), re-derived from the same text set
+ * upright in a cell wide enough to hold each of its lines unbroken (2in, no inset): the turned
+ * cell's measure M is the widest of those lines (their advance), on every turned line; each glyph
+ * at (u, v) from the upright cell's first line's start and top stands, a quarter turned, at
+ * (1.5in + v, t + M - u) turned to (0, -1), three quarters at (3in - v, t + u) turned to (0, 1),
+ * where 1.5in and 3in are the turned cell's content edges and t its first line's top, the row's
+ * top; the row is M deep, with no `min-height`, so the text after the table starts M below the
+ * frame's top. In a row whose `min-height` (2in) is deeper, a cell turned a quarter and aligned to
+ * the bottom moves down by what the row leaves below M, and the row is 2in deep. */
+static bool native_table_quarter(litryn_font_opentype *fonts)
+{
+#define QUARTER_SOURCE(widths, row, cell) \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt," \
+    "space-after:0pt,align:start)\n" \
+    "\\document(style:basic)\n" \
+    "\\page(p,width:4in,height:3in,bleed:0in){\n" \
+    "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2.5in,inset:0in)\n" \
+    "}\n" \
+    "\\story(s,through:[a]){\\table(column-widths:" widths ",cell-inset:0in,align:start){" \
+    "\\row" row "{Name | \\cell(" cell "){Turned on\\newline{}its side to read}}}\n\nAfter.}\n"
+    static const char *const sources[4] = {
+        QUARTER_SOURCE("[1in,2in]", "", "fill:none"),
+        QUARTER_SOURCE("[1in,1.5in]", "", "rotation:90deg"),
+        QUARTER_SOURCE("[1in,1.5in]", "", "rotation:270deg"),
+        QUARTER_SOURCE("[1in,1.5in]", "(min-height:2in)", "rotation:90deg,vertical-align:bottom")};
+#undef QUARTER_SOURCE
+    const litryn_layout_unit in = LITRYN_LAYOUT_ONE_INCH;
+    fixture f[4];
+    litryn_vector svg[4];
+    litryn_native_publication *publication[4] = {0};
+    litryn_publishing *graph[4] = {0};
+    litryn_text_display_view v[4];
+    for (size_t k = 0; k < 4; ++k)
+    {
+        CHECK(edges_page_svg(fonts, sources[k], &svg[k], &publication[k], &graph[k], &f[k]));
+        const litryn_native_presentation *child = NULL;
+        CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication[k]), 0,
+                                        &child) == LITRYN_OK &&
+              child);
+        CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v[k]) ==
+              LITRYN_OK);
+    }
+    /* The upright cell's lines (those at 1.5in), their first line's top and widest advance. */
+    const litryn_text_display_view *flat = &v[0];
+    litryn_layout_unit flat_top = INT64_MAX, widest = 0;
+    size_t flat_lines = 0;
+    for (size_t i = 0; i < flat->line_count; ++i)
+    {
+        if (flat->lines[i].inline_origin == 3 * in / 2 && flat->lines[i].block_start < in)
+        {
+            flat_top =
+                flat->lines[i].block_start < flat_top ? flat->lines[i].block_start : flat_top;
+            widest = flat->lines[i].logical_inline_advance > widest
+                         ? flat->lines[i].logical_inline_advance
+                         : widest;
+            ++flat_lines;
+        }
+    }
+    CHECK(flat_lines == 2 && flat_top == in / 4 && widest > in / 2 && widest < 3 * in / 2);
+    for (size_t k = 1; k < 4; ++k)
+    {
+        const litryn_text_display_view *turned = &v[k];
+        size_t turned_lines = 0;
+        for (size_t i = 0; i < turned->line_count; ++i)
+        {
+            turned_lines += turned->lines[i].turned;
+            CHECK(turned->lines[i].turn_measure == (turned->lines[i].turned ? widest : 0));
+        }
+        CHECK(turned_lines == flat_lines);
+        /* After the table: the row's depth below the frame's top, the measure or 2in. */
+        const litryn_layout_unit depth = k == 3 ? 2 * in : widest;
+        CHECK(turned->lines[turned->line_count - 1].block_start == in / 4 + depth);
+        size_t a = 0, moved = 0;
+        for (size_t i = 0; i < turned->draw_count; ++i)
+        {
+            const litryn_text_draw d = litryn_text_display_draw_at(turned, i);
+            if (!turned->lines[d.geometry.line].turned)
+                continue;
+            /* The flat cell's draws in order. */
+            litryn_text_draw e;
+            do
+            {
+                CHECK(a < flat->draw_count);
+                e = litryn_text_display_draw_at(flat, a++);
+            } while (flat->lines[e.geometry.line].inline_origin != 3 * in / 2 ||
+                     flat->lines[e.geometry.line].block_start >= in);
+            const litryn_text_draw_style st = litryn_text_display_style_at(turned, d.style);
+            const litryn_layout_unit u = e.geometry.inline_origin - 3 * in / 2;
+            const litryn_layout_unit w = e.geometry.block_origin - flat_top;
+            const litryn_layout_unit top = in / 4 + (k == 3 ? 2 * in - widest : 0);
+            const litryn_layout_unit x = k != 2 ? 3 * in / 2 + w : 3 * in - w;
+            const litryn_layout_unit y = k != 2 ? top + widest - u : top + u;
+            if (d.geometry.inline_origin != x || d.geometry.block_origin != y)
+                fprintf(stderr, "quarter %zu draw %zu: (%lld, %lld) want (%lld, %lld)\n", k, i,
+                        (long long)d.geometry.inline_origin, (long long)d.geometry.block_origin,
+                        (long long)x, (long long)y);
+            CHECK(d.geometry.inline_origin == x && d.geometry.block_origin == y &&
+                  st.axes[0] == 0 && st.axes[1] == (k != 2 ? -1 : 1) * (INT64_C(1) << 32));
+            ++moved;
+        }
+        CHECK(moved > 15);
+    }
+    for (size_t k = 0; k < 4; ++k)
+    {
+        litryn_vector_destroy(&svg[k]);
+        litryn_native_publication_destroy(publication[k]);
+        litryn_publishing_destroy(graph[k]);
+        destroy(&f[k]);
+    }
+    puts(
+        "PASS a quarter- and a three-quarter-turned cell's glyphs stand turned along the widest of "
+        "its lines, its row that deep, from the same text set upright; in a deeper row, aligned "
+        "to its foot");
+    return true;
+}
+
+/* A quarter-turned cell's measure under the terms the search measures a line by: justified, with
+ * protrusion and a first indent (the cell's style's), of two paragraphs and a hard break. No turned
+ * line ends but at a hard break or its paragraph's end, every turned line carries the cell's
+ * measure, and the widest line needs exactly that measure: its advance (a line ending at a break
+ * is neither stretched nor optically fitted) plus the first indent on its paragraph's first line.
+ */
+static bool native_table_quarter_terms(litryn_font_opentype *fonts)
+{
+    static const char source[] =
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
+        "space-after:0pt,align:justify,protrusion:true)\n"
+        "\\style(indented,first-indent:0.25in)\n"
+        "\\document(style:basic)\n"
+        "\\page(p,width:5in,height:5in,bleed:0in){\n"
+        "  \\frame(a,x:0.5in,y:0.25in,width:4in,height:4.5in,inset:0in)\n"
+        "}\n"
+        "\\story(s,through:[a]){\\table(column-widths:[1in,1.5in],cell-inset:0in,align:start){"
+        "\\row{Name | \\cell(rotation:90deg,style:indented){\"Turned, on its side.\"\\newline{}to "
+        "be read.\n\n"
+        "A second paragraph, longer.}}}\n\nAfter.}\n";
+    fixture f;
+    litryn_vector svg;
+    litryn_native_publication *publication = NULL;
+    litryn_publishing *graph = NULL;
+    CHECK(edges_page_svg(fonts, source, &svg, &publication, &graph, &f));
+    const litryn_native_presentation *child = NULL;
+    CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication), 0, &child) ==
+              LITRYN_OK &&
+          child);
+    litryn_text_display_view v;
+    CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK);
+    const litryn_layout_unit indent = LITRYN_LAYOUT_ONE_INCH / 4;
+    litryn_layout_unit measure = 0, widest = 0;
+    size_t turned = 0;
+    for (size_t i = 0; i < v.line_count; ++i)
+    {
+        const litryn_glyph_geometry_line *l = &v.lines[i];
+        if (!l->turned)
+        {
+            continue;
+        }
+        ++turned;
+        CHECK(l->turn_measure > 0 && (!measure || l->turn_measure == measure));
+        measure = l->turn_measure;
+        const bool first = !i || v.lines[i - 1].paragraph != l->paragraph;
+        const litryn_layout_unit needs = l->logical_inline_advance + (first ? indent : 0);
+        if (needs > l->turn_measure)
+            fprintf(stderr, "quarter terms: line %zu needs %lld of %lld\n", i, (long long)needs,
+                    (long long)l->turn_measure);
+        CHECK(needs <= l->turn_measure);
+        widest = needs > widest ? needs : widest;
+    }
+    /* Two lines (the hard break), then the second paragraph's one. */
+    CHECK(turned == 3);
+    if (widest != measure)
+        fprintf(stderr, "quarter terms: widest %lld, measure %lld\n", (long long)widest,
+                (long long)measure);
+    CHECK(widest == measure);
+    litryn_vector_destroy(&svg);
+    litryn_native_publication_destroy(publication);
+    litryn_publishing_destroy(graph);
+    destroy(&f);
+    puts("PASS a justified, protruding, first-indented quarter-turned cell's widest line needs "
+         "exactly its measure, and none breaks but where written");
+    return true;
+}
+
+/* A table in columns (LANGUAGE §8): in a two- and a three-column paginate and frame, the
+ * three-column frame's columns rounding a unit apart, between and below span bands, and in a
+ * balanced frame, its cells stand side by side, each a half of the column's measure wide from the
+ * column's left (both cells' insets zero), the second cell's line no more than a unit from where
+ * the narrowest column puts it. */
+static bool native_table_columns(litryn_font_opentype *fonts)
+{
+#define COLUMNS_HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:10pt,leading:13pt,space-before:0pt," \
+    "space-after:0pt,align:start)\n" \
+    "\\style(wide,span:all)\n"
+#define COLUMNS_TABLE "\\table(cell-inset:0in){\\row{Alpha | Beta}}"
+    static const char *const sources[] = {
+        COLUMNS_HEAD "\\document(style:basic,size:a5,margin:18mm)\n"
+                     "\\paginate(story,columns:2,gutter:6mm){Before.\n\n" COLUMNS_TABLE
+                     "\n\nAfter.}\n",
+        COLUMNS_HEAD "\\document(style:basic,size:a5,margin:17mm)\n"
+                     "\\paginate(story,columns:3,gutter:0.1in){Before.\n\n" COLUMNS_TABLE
+                     "\n\nAfter.}\n",
+        COLUMNS_HEAD "\\document(style:basic)\n"
+                     "\\page(p,width:5in,height:4in,bleed:0in){\n"
+                     "  \\frame(a,x:0.5in,y:0.5in,width:3in,height:2in,inset:0in,columns:2,"
+                     "gutter:0.25in)\n}\n"
+                     "\\story(s,through:[a]){Before.\n\n" COLUMNS_TABLE "\n\nAfter.}\n",
+        COLUMNS_HEAD "\\document(style:basic)\n"
+                     "\\page(p,width:5in,height:4in,bleed:0in){\n"
+                     "  \\frame(a,x:0.5in,y:0.5in,width:3in,height:2in,inset:0in,columns:3,"
+                     "gutter:0.1in)\n}\n"
+                     "\\story(s,through:[a]){Before.\n\n" COLUMNS_TABLE "\n\nAfter.}\n",
+        COLUMNS_HEAD "\\document(style:basic)\n"
+                     "\\page(p,width:5in,height:4in,bleed:0in){\n"
+                     "  \\frame(a,x:0.5in,y:0.5in,width:3in,height:2in,inset:0in,columns:2,"
+                     "gutter:0.25in)\n}\n"
+                     "\\story(s,through:[a]){\\block(wide){Title.}\n\nBefore.\n\n" COLUMNS_TABLE
+                     "\n\n\\block(wide){Between.}\n\n" COLUMNS_TABLE "\n\nAfter.}\n",
+        COLUMNS_HEAD "\\document(style:basic)\n"
+                     "\\page(p,width:5in,height:4in,bleed:0in){\n"
+                     "  \\frame(a,x:0.5in,y:0.5in,width:3in,height:2in,inset:0in,columns:3,"
+                     "gutter:0.1in,column-balance:true)\n}\n"
+                     "\\story(s,through:[a]){One.\n\nTwo.\n\nThree.\n\n" COLUMNS_TABLE
+                     "\n\nAfter.}\n",
+    };
+#undef COLUMNS_HEAD
+#undef COLUMNS_TABLE
+    for (size_t k = 0; k < sizeof(sources) / sizeof(sources[0]); ++k)
+    {
+        fixture f;
+        litryn_vector svg;
+        litryn_native_publication *publication = NULL;
+        litryn_publishing *graph = NULL;
+        if (!edges_page_svg(fonts, sources[k], &svg, &publication, &graph, &f))
+            fprintf(stderr, "table in columns, case %zu: refused\n", k);
+        CHECK(publication);
+        const litryn_native_presentation *child = NULL;
+        CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication), 0, &child) ==
+                  LITRYN_OK &&
+              child);
+        litryn_text_display_view v;
+        CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK &&
+              v.line_boxes);
+        size_t rows = 0;
+        for (size_t i = 0; i + 1 < v.line_count; ++i)
+        {
+            const litryn_line_box *box = &v.line_boxes[i];
+            if (v.lines[i].block_start != v.lines[i + 1].block_start ||
+                box->left != v.line_boxes[i + 1].left)
+            {
+                continue;
+            }
+            /* Alpha at its column's left, Beta half the table's width on. */
+            const litryn_layout_unit half = child->table_measure / 2;
+            const litryn_layout_unit step = v.lines[i + 1].inline_origin - v.lines[i].inline_origin;
+            CHECK(v.lines[i].inline_origin == box->left && step >= half - 1 && step <= half + 1 &&
+                  child->table_measure <= box->right - box->left &&
+                  box->right - box->left - child->table_measure <= 1);
+            ++rows;
+            ++i;
+        }
+        if (rows != (k == 4 ? 2u : 1u))
+            fprintf(stderr, "table in columns, case %zu: %zu rows side by side\n", k, rows);
+        CHECK(rows == (k == 4 ? 2u : 1u));
+        litryn_vector_destroy(&svg);
+        litryn_native_publication_destroy(publication);
+        litryn_publishing_destroy(graph);
+        destroy(&f);
+    }
+    puts("PASS a table in two and three columns of paginates and frames, columns a unit apart, "
+         "between span bands and in a balanced frame");
+    return true;
+}
+
+/* A table's rows move (LANGUAGE §8): a row that does not fit what is left of frame a moves to
+ * frame b's top, the rest of the table with it, its first row kept with a caption before it, or
+ * when only its row's least height overflows; one taller than every frame is overset, and so is
+ * what follows it. Lines are 18pt (0.25in); frame a holds four, from 0.25in, frame b from 1.5in. */
+static bool native_table_moves(litryn_font_opentype *fonts)
+{
+#define MOVES_HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt," \
+    "space-after:0pt,align:start)\n" \
+    "\\document(style:basic)\n" \
+    "\\page(p,width:4in,height:3in,bleed:0in){\n" \
+    "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:1in,inset:0in)\n" \
+    "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n" \
+    "}\n" \
+    "\\story(s,through:[a,b]){One.\n\nTwo.\n\nThree.\n\n"
+#define BALANCE_HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt," \
+    "space-after:0pt,align:start)\n" \
+    "\\document(style:basic)\n" \
+    "\\page(p,width:4in,height:3in,bleed:0in){\n" \
+    "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2in,inset:0in,columns:2,gutter:0.5in," \
+    "column-balance:true)\n" \
+    "}\n" \
+    "\\story(s,through:[a]){One.\n\nTwo.\n\n"
+#define SPLIT_HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt," \
+    "space-after:0pt,align:start)\n" \
+    "\\document(style:basic)\n" \
+    "\\style(two,split:2,split-gutter:0.25in)\n" \
+    "\\page(p,width:4in,height:3in,bleed:0in){\n" \
+    "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2in,inset:0in,columns:2,gutter:0.5in," \
+    "column-balance:true)\n" \
+    "}\n" \
+    "\\story(s,through:[a]){"
+
+    static const struct
+    {
+        const char *source;
+        size_t lines;
+        long long tops[9]; /* Each placed line's top, in quarters of an inch. */
+    } cases[] = {
+        /* The table breaks between its rows: the first fits in frame a, the second does not. */
+        {MOVES_HEAD "\\table(cell-inset:0in){\\row{A | B}\n\\row{C | D}}\n\nAfter.}\n",
+         8,
+         {1, 2, 3, 4, 4, 6, 6, 7}},
+        {MOVES_HEAD "\\table(cell-inset:0in){\\caption{Cap.}\n\\row{A | B}\n\\row{C | D}}\n\n"
+                    "After.}\n",
+         9,
+         {1, 2, 3, 6, 7, 7, 8, 8, 9}},
+        {MOVES_HEAD "\\table(cell-inset:0in){\\row(min-height:0.5in){A | B}}\n\nAfter.}\n",
+         6,
+         {1, 2, 3, 6, 6, 8}},
+        {MOVES_HEAD "\\table(cell-inset:0in){\\row(min-height:1.5in){A | B}}\n\nAfter.}\n",
+         3,
+         {1, 2, 3}},
+        /* Balanced columns (column-balance): plain lines balance, a table's stay as placed. */
+        {BALANCE_HEAD "A.\n\nB.\n\nAfter.}\n", 5, {1, 2, 3, 1, 2}},
+        {BALANCE_HEAD "\\table(cell-inset:0in){\\row{A | B}}\n\nAfter.}\n", 5, {1, 2, 3, 3, 4}},
+        /* A split paragraph's lanes, then a table's cells, each side by side, unbalanced. */
+        {SPLIT_HEAD "\\block(two){A\\newline{}B\\newline{}C\\newline{}D}\n\n"
+                    "\\table(cell-inset:0in){\\row{E | F}}\n\nAfter.}\n",
+         7,
+         {1, 2, 1, 2, 3, 3, 4}},
+    };
+
+#undef MOVES_HEAD
+#undef BALANCE_HEAD
+#undef SPLIT_HEAD
+    const litryn_layout_unit in = LITRYN_LAYOUT_ONE_INCH;
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k)
+    {
+        fixture f;
+        litryn_vector svg;
+        litryn_native_publication *publication = NULL;
+        litryn_publishing *graph = NULL;
+        CHECK(edges_page_svg(fonts, cases[k].source, &svg, &publication, &graph, &f));
+        const litryn_native_presentation *child = NULL;
+        CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication), 0, &child) ==
+                  LITRYN_OK &&
+              child);
+        litryn_text_display_view v;
+        CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK);
+        bool same = v.line_count == cases[k].lines;
+        for (size_t i = 0; same && i < v.line_count; ++i)
+        {
+            same = v.lines[i].block_start == cases[k].tops[i] * in / 4;
+        }
+        if (!same)
+        {
+            fprintf(stderr, "table move case %zu: %zu lines\n", k, v.line_count);
+            for (size_t i = 0; i < v.line_count; ++i)
+                fprintf(stderr, "  line %zu top %lld\n", i, (long long)v.lines[i].block_start);
+        }
+        CHECK(same);
+        litryn_vector_destroy(&svg);
+        litryn_native_publication_destroy(publication);
+        litryn_publishing_destroy(graph);
+        destroy(&f);
+    }
+    puts("PASS a table's row that does not fit moves to the next frame, with its caption; one "
+         "taller than every frame is overset");
+    return true;
+}
+
+/* Where a story's lines go by the rule of LANGUAGE §8, worked out apart from layout: regions
+ * a (1in), b (1in) on page 1 and c (1.5in) on page 2, in quarters of an inch (one 18pt line); a
+ * group (a paragraph's line, or rows kept together: header rows with the first body row, the last
+ * body row with the footer rows) stands where the last one ended when it fits there, else at the
+ * top of the first region it fits from its top, else it and all that follows are overset. A body
+ * row group opening another region than the row before continues the table: it stands below the
+ * header rows' extent, repeated there (refused when that leaves no room). Once the table has
+ * broken, every body row ends the footer rows' extent above its region's end, where they are
+ * repeated: the table is placed again holding that back. Each row's first cell holds its
+ * `heights[k]` lines, its second cell one. */
+typedef struct table_break_line
+{
+    long long top;
+    size_t page;
+} table_break_line;
+
+static size_t table_break_place(size_t prefix, const unsigned *heights, size_t rows,
+                                unsigned header, unsigned footer, long long reserve,
+                                table_break_line *out, size_t *parts, bool *continued,
+                                bool *refused)
+{
+    static const long long tops[] = {1, 6, 1}, extents[] = {4, 4, 6};
+    static const size_t pages[] = {0, 0, 1};
+    size_t region = 0, n = 0, last_region = SIZE_MAX, row_region = SIZE_MAX;
+    long long used = 0, repeated = 0;
+    bool overset = false;
+    *parts = 0;
+    *continued = *refused = false;
+    for (size_t k = 0; k < header; ++k)
+    {
+        repeated += heights[k];
+    }
+    /* Groups: prefix paragraphs, then rows [from, to), then After. */
+    size_t group_rows[16][2];
+    size_t groups = 0;
+    for (size_t k = 0; k < rows;)
+    {
+        size_t to = k + 1;
+        if (k < header)
+        {
+            to = header < rows ? header + 1 : rows; /* Header rows and the first body row. */
+        }
+        if (footer && to < rows && to + footer >= rows)
+        {
+            to = rows; /* The last body row and the footer rows. */
+        }
+        group_rows[groups][0] = k;
+        group_rows[groups++][1] = to;
+        k = to;
+    }
+    for (size_t g = 0; g < prefix + groups + 1 && !overset; ++g)
+    {
+        const bool table = g >= prefix && g < prefix + groups;
+        const size_t from = table ? group_rows[g - prefix][0] : 0;
+        const size_t to = table ? group_rows[g - prefix][1] : 0;
+        for (;;)
+        {
+            if (used == extents[region])
+            {
+                used = 0;
+                overset = ++region == 3;
+            }
+            if (overset)
+            {
+                break;
+            }
+            if (table && !from && header && reserve && reserve >= extents[region] - repeated)
+            {
+                *refused = true; /* No room beside the header rows and the footer rows. */
+                return 0;
+            }
+            long long at = used;
+            const bool continues = table && from >= header && from > 0 && region != row_region;
+            if (continues)
+            {
+                if (repeated >= extents[region] || reserve >= extents[region] - repeated)
+                {
+                    *refused = true;
+                    return 0;
+                }
+                at = repeated;
+            }
+            long long end = at;
+            bool fits = true;
+            for (size_t k = from; table && k < to; ++k)
+            {
+                end += heights[k];
+                fits &= end <= extents[region] - (k >= header && k + footer < rows ? reserve : 0);
+            }
+            fits &= table || used + 1 <= extents[region];
+            if (fits)
+            {
+                *continued |= continues;
+                used = at;
+                break;
+            }
+            used = 0;
+            overset = ++region == 3;
+            if (overset)
+            {
+                break;
+            }
+        }
+        if (overset)
+        {
+            break;
+        }
+        if (!table)
+        {
+            out[n++] = (table_break_line){tops[region] + used, pages[region]};
+            ++used;
+            continue;
+        }
+        *parts += region != last_region;
+        last_region = row_region = region;
+        for (size_t k = from; k < to; ++k)
+        {
+            for (unsigned l = 0; l < heights[k]; ++l)
+            {
+                out[n++] = (table_break_line){tops[region] + used + l, pages[region]};
+            }
+            out[n++] = (table_break_line){tops[region] + used, pages[region]};
+            used += heights[k];
+        }
+    }
+    return n;
+}
+
+static size_t table_break_oracle(size_t prefix, const unsigned *heights, size_t rows,
+                                 unsigned header, unsigned footer, table_break_line *out,
+                                 size_t *parts, bool *refused)
+{
+    long long footers = 0;
+    for (size_t k = rows - footer; k < rows; ++k)
+    {
+        footers += heights[k];
+    }
+    bool continued = false;
+    size_t n = table_break_place(prefix, heights, rows, header, footer, 0, out, parts, &continued,
+                                 refused);
+    if (!*refused && continued && footers)
+    {
+        n = table_break_place(prefix, heights, rows, header, footer, footers, out, parts,
+                              &continued, refused);
+    }
+    return n;
+}
+
+/* A table breaks between rows across frames and pages (LANGUAGE §8): every placement of nine
+ * rows of one and two lines, after zero to five paragraphs, with and without a header and a
+ * footer row, against table_break_oracle; each part is painted as a table of its own. */
+static bool native_table_breaks(litryn_font_opentype *fonts)
+{
+    static const unsigned shape[] = {1, 1, 2, 1, 1, 2, 1, 1, 1};
+    const litryn_layout_unit in = LITRYN_LAYOUT_ONE_INCH;
+    size_t split = 0, overset = 0; /* Cases of three parts, and of rows overset. */
+    for (unsigned header = 0; header < 2; ++header)
+    {
+        for (unsigned footer = 0; footer < 2; ++footer)
+        {
+            for (size_t prefix = 0; prefix < 6; ++prefix)
+            {
+                char source[2048];
+                int at = snprintf(source, sizeof(source),
+                                  "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,"
+                                  "space-before:0pt,space-after:0pt,align:start)\n"
+                                  "\\document(style:basic)\n"
+                                  "\\page(p,width:4in,height:3in,bleed:0in){\n"
+                                  "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:1in,inset:0in)\n"
+                                  "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n"
+                                  "}\n"
+                                  "\\page(q,width:4in,height:3in,bleed:0in){\n"
+                                  "  \\frame(c,x:0.5in,y:0.25in,width:3in,height:1.5in,inset:0in)\n"
+                                  "}\n"
+                                  "\\story(s,through:[a,b,c]){");
+                for (size_t k = 0; k < prefix; ++k)
+                {
+                    at += snprintf(source + at, sizeof(source) - (size_t)at, "P%zu.\n\n", k);
+                }
+                at += snprintf(source + at, sizeof(source) - (size_t)at,
+                               "\\table(cell-inset:0in,stroke:black,header-rows:%u,"
+                               "footer-rows:%u){",
+                               header, footer);
+                for (size_t k = 0; k < sizeof(shape) / sizeof(shape[0]); ++k)
+                {
+                    at += snprintf(source + at, sizeof(source) - (size_t)at,
+                                   shape[k] == 2 ? "\\row{R%zu\\newline{}more | x}\n"
+                                                 : "\\row{R%zu | x}\n",
+                                   k);
+                }
+                snprintf(source + at, sizeof(source) - (size_t)at, "}\n\nAfter.}\n");
+                table_break_line want[64];
+                size_t parts = 0;
+                bool refused = false;
+                const size_t count =
+                    table_break_oracle(prefix, shape, sizeof(shape) / sizeof(shape[0]), header,
+                                       footer, want, &parts, &refused);
+                CHECK(!refused);
+                fixture f;
+                litryn_vector svg;
+                litryn_native_publication *publication = NULL;
+                litryn_publishing *graph = NULL;
+                CHECK(edges_page_svg(fonts, source, &svg, &publication, &graph, &f));
+                const litryn_native_presentation *child = NULL;
+                CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication), 0,
+                                                &child) == LITRYN_OK &&
+                      child);
+                litryn_text_display_view v;
+                CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) ==
+                      LITRYN_OK);
+                bool same = v.line_count == count;
+                for (size_t i = 0; same && i < count; ++i)
+                {
+                    same = v.lines[i].block_start == want[i].top * in / 4 &&
+                           v.lines[i].page == want[i].page;
+                }
+                if (!same)
+                {
+                    fprintf(stderr, "table break header %u footer %u prefix %zu: %zu lines, %zu\n",
+                            header, footer, prefix, v.line_count, count);
+                    for (size_t i = 0; i < v.line_count || i < count; ++i)
+                        fprintf(
+                            stderr, "  line %zu: page %zu top %lld, want page %zu top %lld\n", i,
+                            i < v.line_count ? v.lines[i].page : SIZE_MAX,
+                            i < v.line_count ? (long long)(v.lines[i].block_start * 4 / in) : -1LL,
+                            i < count ? want[i].page : SIZE_MAX, i < count ? want[i].top : -1LL);
+                }
+                CHECK(same);
+                /* One part a column its placed rows stand in, each painted from its first line. */
+                size_t anchors = 0;
+                for (size_t i = 0; i < child->line_tables.length; ++i)
+                {
+                    anchors += ((const size_t *)child->line_tables.data)[i] != 0;
+                }
+                if (anchors != parts)
+                    fprintf(stderr, "table break header %u footer %u prefix %zu: %zu parts, %zu\n",
+                            header, footer, prefix, anchors, parts);
+                CHECK(anchors == parts);
+                split += parts == 3;
+                overset += count < prefix + 21;
+                litryn_vector_destroy(&svg);
+                litryn_native_publication_destroy(publication);
+                litryn_publishing_destroy(graph);
+                destroy(&f);
+            }
+        }
+    }
+    CHECK(split && overset);
+    puts("PASS a table breaks between rows across frames and pages, header rows with the first "
+         "body row and the last with footer rows, as first fit over its rows");
+    return true;
+}
+
+/* Repeated rows' limits (LANGUAGE §8). Header rows taller than the 1in frame at whose top they
+ * stand, and header and footer rows that leave no room for a row in the frames the table continues
+ * in, stand in (LANGUAGE "Problems and their stand-ins"): the table is set with them standing once,
+ * where written, its keeps kept, listed at its first row (problem TABLE_ROWS), as the table
+ * written without them is set, and none is painted again. A row whose cells' top inset fits what
+ * is left of frame a but not its line opens at frame b's top (its floor), as placement requires. */
+static bool native_table_repeat_limits(litryn_font_opentype *fonts)
+{
+#define LIMITS_HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt," \
+    "space-after:0pt,align:start)\n" \
+    "\\document(style:basic)\n" \
+    "\\page(p,width:4in,height:3in,bleed:0in){\n" \
+    "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:1in,inset:0in)\n" \
+    "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n" \
+    "}\n"
+#define LIMITS_TALL \
+    "{\\row{H0\\newline{}1\\newline{}2\\newline{}3\\newline{}4 | h}\n\\row{A | B}}}\n"
+#define LIMITS_ROOMLESS \
+    "{\\row{H0\\newline{}1 | h}\n\\row{A | B}\n\\row{C | D}\n\\row{E | F}\n" \
+    "\\row{G\\newline{}g | f}}}\n"
+    static const char *const repeated[][2] = {
+        {LIMITS_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in,header-rows:1)" LIMITS_TALL,
+         LIMITS_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in)" LIMITS_TALL},
+        {LIMITS_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in,header-rows:1,"
+                     "footer-rows:1)" LIMITS_ROOMLESS,
+         LIMITS_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in)" LIMITS_ROOMLESS},
+    };
+#undef LIMITS_TALL
+#undef LIMITS_ROOMLESS
+    for (size_t k = 0; k < sizeof(repeated) / sizeof(repeated[0]); ++k)
+    {
+        CHECK(stands_in_plain(fonts, repeated[k][0], repeated[k][1],
+                              LITRYN_PUBLISHING_HINT_TABLE_ROWS, "H0"));
+        fixture f;
+        litryn_publishing_report graph;
+        litryn_document_report document;
+        litryn_native_presentation p;
+        litryn_native_report report;
+        litryn_result result;
+        CHECK(split_capture(fonts, repeated[k][0], &f, &graph, &document, &p, &report, &result));
+        CHECK(result == LITRYN_OK && !p.table_repeats.length && !p.table_bands.length);
+        litryn_native_presentation_destroy(&p);
+        litryn_document_destroy(document.result);
+        litryn_publishing_report_destroy(&graph);
+        destroy(&f);
+    }
+    const litryn_layout_unit in = LITRYN_LAYOUT_ONE_INCH;
+    const litryn_layout_unit two = (2 * in + 36) / 72;
+    {
+        static const char moved[] =
+            LIMITS_HEAD "\\story(s,through:[a,b]){One.\n\nTwo.\n\nThree.\n\n"
+                        "\\table(cell-inset:(top:2pt,right:0pt,bottom:0pt,left:0pt)){"
+                        "\\row{A | B}\n\\row{C | D}}}\n";
+        fixture f;
+        litryn_vector svg;
+        litryn_native_publication *publication = NULL;
+        litryn_publishing *graph = NULL;
+        CHECK(edges_page_svg(fonts, moved, &svg, &publication, &graph, &f));
+        const litryn_native_presentation *child = NULL;
+        CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication), 0, &child) ==
+                  LITRYN_OK &&
+              child);
+        litryn_text_display_view v;
+        CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK &&
+              v.line_count == 7);
+        if (v.lines[3].block_start != 6 * in / 4 + two)
+            fprintf(stderr, "a row on from its inset: %lld\n", (long long)v.lines[3].block_start);
+        CHECK(v.lines[3].block_start == 6 * in / 4 + two &&
+              v.lines[4].block_start == 6 * in / 4 + two &&
+              v.lines[5].block_start == 7 * in / 4 + 2 * two);
+        litryn_vector_destroy(&svg);
+        litryn_native_publication_destroy(publication);
+        litryn_publishing_destroy(graph);
+        destroy(&f);
+    }
+#undef LIMITS_HEAD
+    puts("PASS repeated rows: a header taller than its column and header and footer rows leaving "
+         "no room refused at the table; a row on from its inset");
+    return true;
+}
+
+/* Header and footer rows repeated after every break (LANGUAGE §8): with a footer row held back,
+ * frame a holds the header and two body rows, b and c on the next page two and one, each part
+ * after a break below the header's line repeated at its top and each part before one above the
+ * footer's line repeated below its last row. Their lines are painted again there (the records
+ * the scene orders among the lines: which line, its page and offset), as paint only, and each
+ * part's table fill covers them; the PDF is deterministic and its repeated text untagged. */
+static bool native_table_repeated(litryn_font_opentype *fonts, const char *proof_path)
+{
+    static const char source[] =
+        "\\let(sand:(r:222,g:203,b:164))\n"
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
+        "space-after:0pt,align:start)\n"
+        "\\document(style:basic)\n"
+        "\\page(p,width:4in,height:3in,bleed:0in){\n"
+        "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:1in,inset:0in)\n"
+        "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n"
+        "}\n"
+        "\\page(q,width:4in,height:3in,bleed:0in){\n"
+        "  \\frame(c,x:0.5in,y:0.25in,width:3in,height:1.5in,inset:0in)\n"
+        "}\n"
+        "\\story(s,through:[a,b,c]){\\table(cell-inset:0in,fill:sand,header-rows:1,"
+        "footer-rows:1){\\row{Head | Note}\n\\row{A | 1}\n\\row{B | 2}\n\\row{C | 3}\n"
+        "\\row{D | 4}\n\\row{E | 5}\n\\row{Foot | End}}}\n";
+    fixture f;
+    litryn_vector svg;
+    litryn_native_publication *publication = NULL;
+    litryn_publishing *graph = NULL;
+    CHECK(edges_page_svg(fonts, source, &svg, &publication, &graph, &f));
+    const litryn_native_scene *scene = litryn_native_publication_scene(publication);
+    const litryn_native_presentation *child = NULL;
+    CHECK(litryn_native_scene_child(scene, 0, &child) == LITRYN_OK && child);
+    litryn_text_display_view v;
+    CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK);
+    const litryn_layout_unit in = LITRYN_LAYOUT_ONE_INCH, q = in / 4;
+    /* Head, Note, A, 1, B, 2 in a; C, 3, D, 4 in b below a line left for Head; E, 5, Foot, End
+     * in c, likewise. */
+    static const long long tops[14] = {1, 1, 2, 2, 3, 3, 7, 7, 8, 8, 2, 2, 3, 3};
+    CHECK(v.line_count == 14);
+    for (size_t i = 0; i < 14; ++i)
+    {
+        if (v.lines[i].block_start != tops[i] * q)
+            fprintf(stderr, "repeated rows line %zu at %lld\n", i,
+                    (long long)(v.lines[i].block_start / (q / 4)));
+        CHECK(v.lines[i].block_start == tops[i] * q && v.lines[i].page == (i < 10 ? 0u : 1u));
+    }
+
+    /* Head and Note before C (line 6) and before E (line 10); Foot and End after 2 (line 5) and
+     * after 4 (line 9). */
+    static const struct
+    {
+        size_t line, anchor, page;
+        long long offset; /* In quarters of an inch. */
+        bool after;
+    } want[8] = {{12, 5, 0, 1, true},  {13, 5, 0, 1, true}, {0, 6, 0, 5, false},
+                 {1, 6, 0, 5, false},  {12, 9, 0, 6, true}, {13, 9, 0, 6, true},
+                 {0, 10, 1, 0, false}, {1, 10, 1, 0, false}};
+
+    const litryn_native_table_repeat *r = child->table_repeats.data;
+    CHECK(child->table_repeats.length == 8);
+    size_t glyphs = 0, repeated = 0;
+    for (size_t i = 0; i < 10; ++i)
+    {
+        glyphs += v.lines[i].glyph_count; /* The first page's: the SVG is that page's. */
+    }
+    for (size_t k = 0; k < 8; ++k)
+    {
+        bool found = false;
+        for (size_t j = 0; j < 8 && !found; ++j)
+        {
+            found = r[j].line == want[k].line && r[j].anchor == want[k].anchor &&
+                    r[j].page == want[k].page && r[j].block_offset == want[k].offset * q &&
+                    r[j].inline_offset == 0 && r[j].after == want[k].after;
+        }
+        if (!found)
+            fprintf(stderr, "repeated rows: no record %zu\n", k);
+        CHECK(found);
+        repeated += want[k].page ? 0 : v.lines[want[k].line].glyph_count;
+    }
+    /* Each repetition stands in a band of its column the inspection finds read-only, generated
+     * paint with no edit target: frame b's header band from b's top, a line high. */
+    litryn_inspection_view iv;
+    litryn_inspection_work iw;
+    CHECK(child->inspection &&
+          litryn_native_inspection_get(child->inspection, &iv, &iw) == LITRYN_OK);
+    size_t bands = 0;
+    litryn_inspection_region band = {0};
+    for (size_t i = 0; i < iv.region_count; ++i)
+    {
+        litryn_inspection_region region;
+        CHECK(litryn_native_inspection_region(child->inspection, i, &region) == LITRYN_OK);
+        if (region.edit_state == LITRYN_INSPECTION_EDIT_REPEATED)
+        {
+            CHECK(region.kind == LITRYN_INSPECTION_BLANK && !region.edit_target);
+            band = region.line == 6 ? region : band;
+            ++bands;
+        }
+    }
+    CHECK(bands == 4 && band.page == 0 && band.top == 6 * q && band.bottom == 7 * q);
+    size_t ids[8];
+    size_t scratch[64];
+    litryn_inspection_hit hit;
+    CHECK(litryn_native_inspection_hit(child->inspection, iv.identity, 0, band.left + q,
+                                       band.top + q / 2, (litryn_inspection_scratch){scratch, 64},
+                                       ids, 8, &hit) == LITRYN_OK &&
+          hit.region_count && hit.edit_state == LITRYN_INSPECTION_EDIT_REPEATED);
+    /* Every glyph of the first page once, and the lines repeated there once more. */
+    if (scene_occurrences(&svg, "<use ") != glyphs + repeated)
+        fprintf(stderr, "repeated rows: %zu glyphs drawn, %zu + %zu\n",
+                scene_occurrences(&svg, "<use "), glyphs, repeated);
+    CHECK(scene_occurrences(&svg, "<use ") == glyphs + repeated);
+    /* Frame b's part filled from b's top, where the header row is repeated. */
+    CHECK(scene_occurrences(&svg, "\" d=\"M 0.500000000 1.500000000 L 3.500000000 1.500000000 ") ==
+          1);
+    /* Every glyph the page draws, repeated ones included, has its outline defined there (the
+     * bytes end with a NUL for the search, which reads to it). */
+    CHECK(litryn_vector_append(&svg, "", 1) == LITRYN_OK);
+    for (const char *at = strstr((const char *)svg.data, "href=\"#"); at;
+         at = strstr(at + 1, "href=\"#"))
+    {
+        char id[64];
+        const char *from = at + 7, *end = strchr(from, '"');
+        CHECK(end && (size_t)(end - from) < sizeof(id) - 8);
+        snprintf(id, sizeof(id), "id=\"%.*s\"", (int)(end - from), from);
+        if (!scene_occurrences(&svg, id))
+            fprintf(stderr, "repeated rows: no definition %s\n", id);
+        CHECK(scene_occurrences(&svg, id) == 1);
+    }
+    litryn_vector_destroy(&svg);
+    CHECK(scene_pdf_checks(scene, proof_path, "repeated-rows", 2, 0, 0));
+    /* Its repeated lines are untagged pagination artifacts, each its own sequence; the lines
+     * written are tagged. */
+    litryn_vector pdf;
+    litryn_text_svg_work work;
+    CHECK(scene_pdf(scene, litryn_allocator_system(), svg_limits(), &pdf, &work) == LITRYN_OK);
+    if (scene_occurrences(&pdf, "/Artifact << /Type /Pagination >> BDC") != 8)
+        fprintf(stderr, "repeated rows: %zu artifacts\n",
+                scene_occurrences(&pdf, "/Artifact << /Type /Pagination >> BDC"));
+    CHECK(scene_occurrences(&pdf, "/Artifact << /Type /Pagination >> BDC") == 8);
+    litryn_vector_destroy(&pdf);
+    litryn_native_publication_destroy(publication);
+    litryn_publishing_destroy(graph);
+    destroy(&f);
+    puts("PASS header and footer rows repeated after every break: their lines painted again at "
+         "each part's top and foot, inside its fill, in SVG and PDF");
+    return true;
+}
+
+/* Repeated rows with the default cell insets, a header row of a least height and a bottom-aligned
+ * header cell, in two-column frames on two pages, with and without a baseline grid (whose rule
+ * leaves a table's rows, written or repeated, at their leading), in the band of columns below a
+ * spanning paragraph, and in frames that balance their columns (holding a table, they do not): each
+ * repeated header stands at its part's column's top, and the part's first body row stands below it
+ * exactly as the first body row stands below the header written; each repeated footer stands right
+ * below its part's last row. */
+static bool native_table_repeat_columns(litryn_font_opentype *fonts)
+{
+    /* Plain, with a baseline grid, below a spanning paragraph (a band of columns under a span
+     * band) and in balanced frames. */
+    for (unsigned variant = 0; variant < 4; ++variant)
+    {
+        const bool grid = variant == 1;
+        const char *balance = variant == 3 ? ",column-balance:true" : "";
+        char source[4096];
+        int at = snprintf(
+            source, sizeof(source),
+            "\\style(basic,font-family:\"Tinos\",font-size:10pt,leading:13pt,"
+            "space-before:0pt,space-after:0pt,align:start%s)\n"
+            "\\style(wide,span:all)\n"
+            "\\document(style:basic%s)\n"
+            "\\page(p,width:4in,height:3in,bleed:0in){\\frame(a,x:0.25in,y:0.25in,"
+            "width:3.5in,height:2.5in,inset:0in,columns:2,gutter:0.25in%s)}\n"
+            "\\page(q,width:4in,height:3in,bleed:0in){\\frame(b,x:0.25in,y:0.25in,"
+            "width:3.5in,height:2.5in,inset:0in,columns:2,gutter:0.25in%s)}\n"
+            "\\story(s,through:[a,b]){%s\n\n\\table(header-rows:1,footer-rows:1,stroke:black){"
+            "\\row(min-height:0.4in){Head | \\cell(vertical-align:bottom){Low}}\n",
+            grid ? ",baseline-grid-align:true" : "", grid ? ",baseline-grid:18pt" : "", balance,
+            balance, variant == 2 ? "\\block(wide){Before.}" : "Before.");
+        for (int k = 0; k < 24; ++k)
+        {
+            at += snprintf(source + at, sizeof(source) - (size_t)at, "\\row{Row %d | %d}\n", k, k);
+        }
+        snprintf(source + at, sizeof(source) - (size_t)at, "\\row{Foot | End}}\n\nAfter.}\n");
+        fixture f;
+        litryn_vector svg;
+        litryn_native_publication *publication = NULL;
+        litryn_publishing *graph = NULL;
+        CHECK(edges_page_svg(fonts, source, &svg, &publication, &graph, &f));
+        const litryn_native_presentation *child = NULL;
+        CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication), 0, &child) ==
+                  LITRYN_OK &&
+              child);
+        litryn_text_display_view v;
+        CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK &&
+              v.line_boxes);
+        /* Lines: Before, Head, Low, Row 0, 0, ...: the header's first line is 1, the first body
+         * row's 3, the footer's first the last but two. */
+        if (v.line_count != 1 + 2 + 48 + 2 + 1)
+            fprintf(stderr, "repeated rows in columns, variant %u: %zu lines on %zu pages\n",
+                    variant, v.line_count, v.page_count);
+        CHECK(v.line_count == 1 + 2 + 48 + 2 + 1);
+        const size_t head = 1, body = 3, foot = v.line_count - 3;
+        const litryn_layout_unit below = v.lines[body].block_start - v.lines[head].block_start;
+        const litryn_native_table_repeat *r = child->table_repeats.data;
+        size_t heads = 0, feet = 0, pages = 0;
+        for (size_t k = 0; k < child->table_repeats.length; ++k)
+        {
+            const litryn_line_box column = v.line_boxes[r[k].anchor];
+            pages = r[k].page > pages ? r[k].page : pages;
+            CHECK(r[k].page == v.lines[r[k].anchor].page &&
+                  r[k].inline_offset == column.left - v.line_boxes[r[k].line].left);
+            if (r[k].line == head)
+            {
+                /* At its column's top less the header's inset, the body row below as written. */
+                const litryn_layout_unit copy = v.lines[head].block_start + r[k].block_offset;
+                if (v.lines[r[k].anchor].block_start - copy != below || copy < column.top)
+                    fprintf(stderr, "repeated header at %lld, anchor %lld, column %lld\n",
+                            (long long)copy, (long long)v.lines[r[k].anchor].block_start,
+                            (long long)column.top);
+                CHECK(!r[k].after && v.lines[r[k].anchor].block_start - copy == below &&
+                      copy >= column.top &&
+                      copy - column.top == v.lines[head].block_start - v.lines[head - 1].block_end);
+                ++heads;
+            }
+            if (r[k].line == foot)
+            {
+                /* Right below its part's last row: as far below the anchor's line as the footer
+                 * written is below the row before it. */
+                const litryn_layout_unit copy = v.lines[foot].block_start + r[k].block_offset;
+                CHECK(r[k].after && copy > v.lines[r[k].anchor].block_end &&
+                      copy - v.lines[r[k].anchor].block_end ==
+                          v.lines[foot].block_start - v.lines[foot - 1].block_end);
+                ++feet;
+            }
+        }
+        if (!heads || heads != feet || pages != 1)
+            fprintf(stderr,
+                    "repeated rows in columns, variant %u: %zu headers, %zu footers, last page "
+                    "%zu\n",
+                    variant, heads, feet, pages);
+        CHECK(heads && heads == feet && pages == 1);
+        if (grid)
+        {
+            /* With a baseline grid the rows keep their leading and the paragraph after the table
+             * stands on the grid: its baseline a whole number of 18pt steps below its column's top,
+             * within the grid's tolerance. */
+            const size_t after = v.line_count - 1;
+            const litryn_layout_unit step = (18 * LITRYN_LAYOUT_ONE_INCH + 36) / 72;
+            const litryn_layout_unit down = v.lines[after].baseline - v.line_boxes[after].top;
+            const litryn_layout_unit off = down % step;
+            if (off > (litryn_layout_unit)1 << 16 && step - off > (litryn_layout_unit)1 << 16)
+                fprintf(stderr, "after the table, off the grid by %lld\n", (long long)off);
+            CHECK(off <= (litryn_layout_unit)1 << 16 || step - off <= (litryn_layout_unit)1 << 16);
+        }
+        litryn_vector_destroy(&svg);
+        litryn_native_publication_destroy(publication);
+        litryn_publishing_destroy(graph);
+        destroy(&f);
+    }
+    puts("PASS repeated rows in two-column frames with insets, a least height and a bottom "
+         "cell, on a baseline grid, below a span and in balanced frames: each header at its "
+         "column's top, each body row below it and each footer below its part as written");
+    return true;
+}
+
+/* `alternate-fill` (LANGUAGE §8): the second, fourth and sixth body rows take it, counted from
+ * the first body row across the break into frame b, the repeated header row not counted and not
+ * filled; a row's own fill is painted over it. Lines are 18pt (0.25in): frame a holds the header
+ * and three body rows from 0.25in, frame b the repeated header and three more from 1.5in. */
+static bool native_table_alternate(litryn_font_opentype *fonts)
+{
+    static const char source[] =
+        "\\let(sand:(r:222,g:203,b:164))\n"
+        "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt,"
+        "space-after:0pt,align:start)\n"
+        "\\document(style:basic)\n"
+        "\\page(p,width:4in,height:3in,bleed:0in){\n"
+        "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:1in,inset:0in)\n"
+        "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n"
+        "}\n"
+        "\\story(s,through:[a,b]){\\table(cell-inset:0in,alternate-fill:sand,header-rows:1){"
+        "\\row{Head | h}\n\\row{A | 0}\n\\row{B | 1}\n\\row{C | 2}\n"
+        "\\row(fill:black){D | 3}\n\\row{E | 4}\n\\row{F | 5}}}\n";
+    fixture f;
+    litryn_vector svg;
+    litryn_native_publication *publication = NULL;
+    litryn_publishing *graph = NULL;
+    CHECK(edges_page_svg(fonts, source, &svg, &publication, &graph, &f));
+    /* B (0.75in), D (1.75in, under its own black fill) and F (2.25in). */
+    static const char *const rows[3] = {
+        "\" d=\"M 0.500000000 0.750000000 L 3.500000000 0.750000000 L 3.500000000 1.000000000 "
+        "L 0.500000000 1.000000000 Z\" fill=\"#decba4\"",
+        "\" d=\"M 0.500000000 1.750000000 L 3.500000000 1.750000000 L 3.500000000 2.000000000 "
+        "L 0.500000000 2.000000000 Z\" fill=\"#decba4\"",
+        "\" d=\"M 0.500000000 2.250000000 L 3.500000000 2.250000000 L 3.500000000 2.500000000 "
+        "L 0.500000000 2.500000000 Z\" fill=\"#decba4\""};
+    for (size_t k = 0; k < 3; ++k)
+    {
+        if (scene_occurrences(&svg, rows[k]) != 1)
+            fprintf(stderr, "alternate fill %zu missing:\n%.*s\n", k, (int)svg.length,
+                    (const char *)svg.data);
+        CHECK(scene_occurrences(&svg, rows[k]) == 1);
+    }
+    CHECK(scene_occurrences(&svg, "fill=\"#decba4\"") == 3);
+    const char *sand = strstr((const char *)svg.data, rows[1]);
+    const char *black =
+        strstr((const char *)svg.data,
+               "\" d=\"M 0.500000000 1.750000000 L 3.500000000 1.750000000 L 3.500000000 "
+               "2.000000000 L 0.500000000 2.000000000 Z\" fill=\"#000000\"");
+    CHECK(sand && black && sand < black);
+    litryn_vector_destroy(&svg);
+    litryn_native_publication_destroy(publication);
+    litryn_publishing_destroy(graph);
+    destroy(&f);
+    puts("PASS alternate fills: every other body row counted across a break, header rows apart, "
+         "under a row's own fill");
+    return true;
+}
+
+/* `row-span` (LANGUAGE §8), every place from the source: 18pt lines, no inset, two columns of
+ * 1.5in from 0.5in. The first row's first cell spans two rows and holds three lines; the second row
+ * has its one cell in the second column, from the first row's foot; the second row ends at the
+ * spanning cell's foot, so the third row starts there. The spanning cell's fill covers both rows;
+ * the row rule under the first row stops at it. In frames a (four lines) and b, two paragraphs
+ * before the table leave a line too few for the two rows spanned, which move together. */
+static bool native_table_row_span(litryn_font_opentype *fonts)
+{
+#define ROW_SPAN_HEAD \
+    "\\let(sand:(r:222,g:203,b:164))\n" \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt,leading:18pt,space-before:0pt," \
+    "space-after:0pt,align:start)\n" \
+    "\\document(style:basic)\n" \
+    "\\page(p,width:4in,height:3in,bleed:0in){\n" \
+    "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:1in,inset:0in)\n" \
+    "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n" \
+    "}\n"
+#define ROW_SPAN_TABLE \
+    "\\table(cell-inset:0in,row-rule:black){" \
+    "\\row{\\cell(row-span:2,fill:sand){A\\newline{}B\\newline{}C} | x}\n\\row{y}\n" \
+    "\\row{p | q}}"
+
+    static const struct
+    {
+        const char *source;
+        size_t skip, count;
+        long long tops[11], lefts[11]; /* Quarters of an inch, from the table's first line. */
+    } cases[] = {
+        /* A, B, C, x, y, p, q. */
+        {ROW_SPAN_HEAD "\\story(s,through:[a,b]){" ROW_SPAN_TABLE "}\n",
+         0,
+         7,
+         {1, 2, 3, 1, 2, 4, 4},
+         {2, 2, 2, 8, 8, 2, 8}},
+        {ROW_SPAN_HEAD "\\story(s,through:[a,b]){One.\n\nTwo.\n\n" ROW_SPAN_TABLE "}\n",
+         2,
+         7,
+         {6, 7, 8, 6, 7, 9, 9},
+         {2, 2, 2, 8, 8, 2, 8}},
+        /* Centred in the two rows it spans, the first two lines deep: A, x, x, y, p, q. */
+        {ROW_SPAN_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in){"
+                       "\\row{\\cell(row-span:2,vertical-align:center){A} | x\\newline{}x}\n"
+                       "\\row{y}\n\\row{p | q}}}\n",
+         0,
+         6,
+         {2, 1, 2, 3, 4, 4},
+         {2, 8, 8, 8, 2, 8}},
+        /* Two header rows, a cell spanning both, then four body rows: H, h, g, then r and its
+         * number four times; frame b holds the last two below the header rows repeated. */
+        {ROW_SPAN_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in,header-rows:2){"
+                       "\\row{\\cell(row-span:2,fill:sand){H} | h}\n\\row{g}\n"
+                       "\\row{r | 0}\n\\row{r | 1}\n\\row{r | 2}\n\\row{r | 3}}}\n",
+         0,
+         11,
+         {1, 1, 2, 3, 3, 4, 4, 8, 8, 9, 9},
+         {2, 8, 8, 2, 8, 2, 8, 2, 8, 2, 8}},
+        /* After three paragraphs the first row, a one-line span beside x, would fit frame a's
+         * last line and the second row would not: they move to frame b together. A, x, y, p, q. */
+        {ROW_SPAN_HEAD "\\story(s,through:[a,b]){One.\n\nTwo.\n\nThree.\n\n"
+                       "\\table(cell-inset:0in){\\row{\\cell(row-span:2){A} | x}\n\\row{y}\n"
+                       "\\row{p | q}}}\n",
+         3,
+         5,
+         {6, 6, 7, 8, 8},
+         {2, 8, 8, 2, 8}},
+    };
+
+#undef ROW_SPAN_HEAD
+#undef ROW_SPAN_TABLE
+    const litryn_layout_unit q = LITRYN_LAYOUT_ONE_INCH / 4;
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k)
+    {
+        fixture f;
+        litryn_vector svg;
+        litryn_native_publication *publication = NULL;
+        litryn_publishing *graph = NULL;
+        CHECK(edges_page_svg(fonts, cases[k].source, &svg, &publication, &graph, &f));
+        const litryn_native_presentation *child = NULL;
+        CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication), 0, &child) ==
+                  LITRYN_OK &&
+              child);
+        litryn_text_display_view v;
+        CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK);
+        const size_t skip = cases[k].skip;
+        bool same = v.line_count == cases[k].count + skip;
+        for (size_t i = 0; same && i < cases[k].count; ++i)
+        {
+            same = v.lines[skip + i].block_start == cases[k].tops[i] * q &&
+                   v.lines[skip + i].inline_origin == cases[k].lefts[i] * q;
+        }
+        if (k == 3)
+        {
+            /* The header rows repeated in frame b, five quarters down: H, h and g. */
+            const litryn_native_table_repeat *r = child->table_repeats.data;
+            size_t repeated = 0;
+            for (size_t j = 0; j < child->table_repeats.length; ++j)
+            {
+                repeated += !r[j].after && r[j].line < 3 && r[j].block_offset == 5 * q;
+            }
+            if (repeated != 3 || child->table_repeats.length != 3)
+                fprintf(stderr, "row span repeats: %zu of %zu\n", repeated,
+                        child->table_repeats.length);
+            same = same && repeated == 3 && child->table_repeats.length == 3;
+            /* H's fill over both header rows, in frame a and repeated in frame b. */
+            static const char *const fills[2] = {
+                "\" d=\"M 0.500000000 0.250000000 L 2.000000000 0.250000000 L 2.000000000 "
+                "0.750000000 L 0.500000000 0.750000000 Z\" fill=\"#decba4\"",
+                "\" d=\"M 0.500000000 1.500000000 L 2.000000000 1.500000000 L 2.000000000 "
+                "2.000000000 L 0.500000000 2.000000000 Z\" fill=\"#decba4\""};
+            for (size_t j = 0; j < 2; ++j)
+            {
+                if (scene_occurrences(&svg, fills[j]) != 1)
+                    fprintf(stderr, "row span header fill %zu:\n%.*s\n", j, (int)svg.length,
+                            (const char *)svg.data);
+                same = same && scene_occurrences(&svg, fills[j]) == 1;
+            }
+        }
+        if (!same)
+        {
+            fprintf(stderr, "row span case %zu: %zu lines\n", k, v.line_count);
+            for (size_t i = 0; i < v.line_count; ++i)
+                fprintf(stderr, "  line %zu top %lld left %lld\n", i,
+                        (long long)(v.lines[i].block_start * 4 / LITRYN_LAYOUT_ONE_INCH),
+                        (long long)(v.lines[i].inline_origin * 4 / LITRYN_LAYOUT_ONE_INCH));
+        }
+        CHECK(same);
+        if (!k)
+        {
+            /* The spanning cell's fill: column one, from the first row's top to the second's
+             * foot. The rule under the first row, in the second column only. */
+            static const char fill[] =
+                "\" d=\"M 0.500000000 0.250000000 L 2.000000000 0.250000000 L 2.000000000 "
+                "1.000000000 L 0.500000000 1.000000000 Z\" fill=\"#decba4\"";
+            if (scene_occurrences(&svg, fill) != 1)
+                fprintf(stderr, "row span fill:\n%.*s\n", (int)svg.length, (const char *)svg.data);
+            CHECK(scene_occurrences(&svg, fill) == 1);
+            CHECK(scene_occurrences(
+                      &svg, "d=\"M 3.500000000 0.500000000 L 2.000000000 0.500000000\"") == 1 &&
+                  !scene_occurrences(&svg,
+                                     "d=\"M 3.500000000 0.500000000 L 0.500000000 0.500000000\"") &&
+                  scene_occurrences(
+                      &svg, "d=\"M 3.500000000 1.000000000 L 0.500000000 1.000000000\"") == 1);
+        }
+        litryn_vector_destroy(&svg);
+        litryn_native_publication_destroy(publication);
+        litryn_publishing_destroy(graph);
+        destroy(&f);
+    }
+    puts("PASS row spans: a cell over two rows, the row beside it from the first's foot, the next "
+         "below it, its fill over both rows and no rule across it; the rows spanned move together");
+    return true;
+}
+
+/* `span` on a table (LANGUAGE §8): in two-column frames 3.5in wide, a table spanning all their
+ * columns resolves against the span's measure, its cells set in span bands across the frame; it
+ * breaks into the next frame still spanning, its header row repeated there; the paragraph after it
+ * goes back to a column. */
+static bool native_table_spanning(litryn_font_opentype *fonts)
+{
+    char source[4096];
+    int at = snprintf(source, sizeof(source),
+                      "\\style(basic,font-family:\"Tinos\",font-size:10pt,leading:13pt,"
+                      "space-before:0pt,space-after:0pt,align:start)\n"
+                      "\\document(style:basic)\n"
+                      "\\page(p,width:4in,height:3in,bleed:0in){\\frame(a,x:0.25in,y:0.25in,"
+                      "width:3.5in,height:2.5in,inset:0in,columns:2,gutter:0.25in)}\n"
+                      "\\page(q,width:4in,height:3in,bleed:0in){\\frame(b,x:0.25in,y:0.25in,"
+                      "width:3.5in,height:2.5in,inset:0in,columns:2,gutter:0.25in)}\n"
+                      "\\story(s,through:[a,b]){Before.\n\n"
+                      "\\table(span:all,header-rows:1,stroke:black){\\row{Head | Note}\n");
+    for (int k = 0; k < 16; ++k)
+    {
+        at += snprintf(source + at, sizeof(source) - (size_t)at, "\\row{Row %d | %d}\n", k, k);
+    }
+    snprintf(source + at, sizeof(source) - (size_t)at, "}\n\nAfter.}\n");
+    fixture f;
+    litryn_vector svg;
+    litryn_native_publication *publication = NULL;
+    litryn_publishing *graph = NULL;
+    CHECK(edges_page_svg(fonts, source, &svg, &publication, &graph, &f));
+    const litryn_native_presentation *child = NULL;
+    CHECK(litryn_native_scene_child(litryn_native_publication_scene(publication), 0, &child) ==
+              LITRYN_OK &&
+          child);
+    litryn_text_display_view v;
+    CHECK(litryn_text_display_get(litryn_render_frame_display(child->frame), &v) == LITRYN_OK &&
+          v.line_boxes);
+    const litryn_layout_unit in = LITRYN_LAYOUT_ONE_INCH;
+    if (v.line_count != 1 + 34 + 1)
+        fprintf(stderr, "spanning table: %zu lines\n", v.line_count);
+    CHECK(v.line_count == 1 + 34 + 1);
+    /* Before and After in a column; every cell in a band across the frame. */
+    const litryn_layout_unit column = v.line_boxes[0].right - v.line_boxes[0].left;
+    CHECK(column < 2 * in &&
+          v.line_boxes[v.line_count - 1].right - v.line_boxes[v.line_count - 1].left == column);
+    size_t pages = 0;
+    for (size_t i = 1; i + 1 < v.line_count; ++i)
+    {
+        if (v.line_boxes[i].right - v.line_boxes[i].left != 7 * in / 2 ||
+            v.line_boxes[i].left != in / 4)
+            fprintf(stderr, "spanning table line %zu box %lld..%lld\n", i,
+                    (long long)v.line_boxes[i].left, (long long)v.line_boxes[i].right);
+        CHECK(v.line_boxes[i].right - v.line_boxes[i].left == 7 * in / 2 &&
+              v.line_boxes[i].left == in / 4);
+        pages |= (size_t)1 << v.lines[i].page;
+    }
+    /* Two columns of 1.75in, half the span's measure: each row's second cell that far right of its
+     * first. */
+    for (size_t i = 1; i + 1 < v.line_count; i += 2)
+    {
+        CHECK(v.lines[i + 1].inline_origin - v.lines[i].inline_origin == 7 * in / 4);
+    }
+    /* Broken onto the next page, the header row repeated there. */
+    const litryn_native_table_repeat *r = child->table_repeats.data;
+    size_t repeated = 0;
+    for (size_t k = 0; k < child->table_repeats.length; ++k)
+    {
+        repeated += r[k].page == 1 && !r[k].after;
+    }
+    /* The last measure is the span of all the columns. */
+    const litryn_layout_unit *spans = child->table_spans.data;
+    CHECK(pages == 3 && repeated == 2 && child->table_spans.length &&
+          spans[child->table_spans.length - 1] == 7 * in / 2);
+    litryn_vector_destroy(&svg);
+    litryn_native_publication_destroy(publication);
+    litryn_publishing_destroy(graph);
+    destroy(&f);
+    puts("PASS a table spanning its frames' columns: resolved at the span's measure, broken onto "
+         "the next page still spanning, its header row repeated there");
+    return true;
+}
+
+#endif

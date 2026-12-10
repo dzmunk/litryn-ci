@@ -9,13 +9,13 @@ import path from 'node:path';
 import { EditorWorker } from '../apps/editor/host/worker.mjs';
 import { createEditorHost } from '../apps/editor/host/session.mjs';
 import { VERSION } from '../apps/editor/host/protocol_constants.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [workerPath, cliPath] = process.argv.slice(2).map((p) => path.resolve(p));
 const worker = new EditorWorker(workerPath, [
-    '--evaluate',
     'Tinos',
     ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
     ),
 ]);
 const host = await createEditorHost({
@@ -25,7 +25,7 @@ const host = await createEditorHost({
     fontIdentities: [],
 });
 const owner = { writer: 'frame-fit-writer-aaaaaaaaaaa', page: 'frame-fit-page-aaaaaaaaaaaaa' };
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-fit-'));
+const directory = temporaryDirectory('litryn-fit-');
 const sentence = 'One line of steady ordinary text set in this frame. ';
 // Short paragraphs, so the bounded paragraph search is not what any assertion measures.
 const words = (n) =>
@@ -75,7 +75,7 @@ try {
                     input,
                     '--check',
                     '--font-dir',
-                    path.resolve('tests/fonts/tinos'),
+                    path.resolve('dependencies/fonts/tinos'),
                 ]),
             );
     };
@@ -101,11 +101,12 @@ try {
     assert.equal(current.fit.outcome, 'ready');
     assert(current.fit.probes >= 3 && current.fit.probes <= 24);
     const grown = decode(current);
-    const match = /x:1in,y:1in,width:4in,height:([0-9.]+)in\)/.exec(grown);
+    // A worked-out length is written in points; the fit's grid is a hundredth of an inch.
+    const match = /x:1in,y:1in,width:4in,height:([0-9.]+)pt\)/.exec(grown);
     assert(match, grown);
-    const height = Number(match[1]);
+    const height = Number(match[1]) / 72;
     assert(height > 1 && height < 8);
-    assert.equal(grown, before.replace('height:1in)', `height:${match[1]}in)`));
+    assert.equal(grown, before.replace('height:1in)', `height:${match[1]}pt)`));
     assert.equal(await overset('s'), false);
     assert.equal((await compiled(grown, 'grown')).status, 0, 'saved source compiles headlessly');
     // One grid step shorter is overset, so the result just fits.
@@ -128,7 +129,7 @@ try {
     await command('source', {
         changes: [{ from: storyStart, to: storyStart, text: 'More. ' }],
     });
-    assert(decode(current).includes(`width:4in,height:${match[1]}in)`));
+    assert(decode(current).includes(`width:4in,height:${match[1]}pt)`));
     // Fit again at the exact fit is an empty no-op with no history entry.
     await open(grown);
     await fit('f');
@@ -142,7 +143,7 @@ try {
     await open(before);
     await fit('f');
     assert.equal(current.fit.outcome, 'ready');
-    assert(Number(/width:4in,height:([0-9.]+)in\)/.exec(decode(current))[1]) < 1);
+    assert(Number(/width:4in,height:([0-9.]+)pt\)/.exec(decode(current))[1]) < 72);
     assert.equal(await overset('s'), false);
 
     // A selected earlier frame changes only the thread's tail.
@@ -184,7 +185,7 @@ try {
     await open(finite(words(30)).replace('height:1in', 'height:\n-- measured\n1in'));
     await fit('f');
     assert.equal(current.fit.outcome, 'ready');
-    assert(/height:\n-- measured\n[0-9.]+in\)/.test(decode(current)));
+    assert(/height:\n-- measured\n[0-9.]+pt\)/.test(decode(current)));
     // Lua needs authorization before anything is composed for measurement.
     await open(`\\lua{}\n` + finite(words(30)));
     await fit('f');
@@ -204,10 +205,10 @@ try {
     let source = decode(current);
     assert.equal(await overset('s'), false);
     assert.equal((await compiled(source, 'extended')).status, 0);
-    // Each new page has no id (nothing names it); each new frame has one, threaded.
+    // Each new page has no id, its paper worked out from the reference page's and so in points (nothing names it); each new frame has one, threaded.
     assert.equal(
-        source.split('\\page(width: 6in, height: 9in)').length -
-            before.split('\\page(width: 6in, height: 9in)').length,
+        source.split('\\page(width: 432pt, height: 648pt)').length -
+            before.split('\\page(width: 432pt, height: 648pt)').length,
         added,
         source,
     );
@@ -236,7 +237,7 @@ try {
     await open(before);
     await command('frame-fit', { frame: 'f', action: 'extend', sourceFormat: 'compact' });
     assert.equal(current.fit.outcome, 'ready');
-    assert(decode(current).includes('\\page(width:6in,height:9in)'), decode(current));
+    assert(decode(current).includes('\\page(width:432pt,height:648pt)'), decode(current));
     assert.equal(await overset('s'), false);
 
     // A painted frame's new frames copy its own paint and its object style as written, a
@@ -255,7 +256,7 @@ try {
     source = decode(current);
     assert(
         source.includes(
-            'height: 1in, columns: 2,\n    fill: sand,\n    stroke: (top:rust, bottom:(paint:rust,width:2pt)),\n' +
+            'height: 72pt, columns: 2,\n    fill: sand,\n    stroke: (top:rust, bottom:(paint:rust,width:2pt)),\n' +
                 '    corner: (top-left:4pt),\n    column-rule: rust,\n    style: boxed\n  )\n}',
         ),
         source,
@@ -266,7 +267,7 @@ try {
     assert.equal(current.fit.outcome, 'ready');
     assert(
         decode(current).includes(
-            'height:1in,columns:2,fill:sand,stroke:(top:rust,bottom:(paint:rust,width:2pt)),' +
+            'height:72pt,columns:2,fill:sand,stroke:(top:rust,bottom:(paint:rust,width:2pt)),' +
                 'corner:(top-left:4pt),column-rule:rust,style:boxed)',
         ),
         decode(current),
@@ -287,7 +288,7 @@ try {
     await refuses(tiny, 'f', 'extend', 'page-bound');
     // Text that needs more than sixteen more short frames also refuses whole.
     await refuses(finite(words(60), '0.3in'), 'f', 'extend', 'page-bound');
-    // Past the former 32-page ceiling of declared pages, Extend still adds pages (ROADMAP D11).
+    // Past the former 32-page ceiling of declared pages, Extend still adds pages (DEVELOPMENT "No artificial limits").
     const crowded =
         `\\style(basic,font-family:"Tinos",font-size:11pt)
 \\document(style:basic)\n` +

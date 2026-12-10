@@ -35,9 +35,9 @@ litryn_result litryn_fragment_measure(const litryn_line_compose_view *v,
     litryn_fragment_measurement m = {0};
     if (run->tab)
     {
-        /* Its line's stop sets a tab's advance, not its glyph (LANGUAGE_12 §4); suppressed at a
+        /* Its line's stop sets a tab's advance, not its glyph (LANGUAGE §4); suppressed at a
          * line's end like a space, it takes none. */
-        m.glyphs_inspected = count ? v->clusters[first].glyph_count : 0;
+        m.glyphs_inspected = count ? litryn_line_compose_cluster_at(v, first).glyph_count : 0;
         m.advance = run->tab_advance;
         m.retained_advance = retained == count ? run->tab_advance : 0;
         *out = m;
@@ -45,9 +45,9 @@ litryn_result litryn_fragment_measure(const litryn_line_compose_view *v,
     }
     if (run->object)
     {
-        /* An inline object's width, never its glyph's (LANGUAGE_12 §5); never suppressed, it
+        /* An inline object's width, never its glyph's (LANGUAGE §5); never suppressed, it
          * keeps it at a line's end. */
-        m.glyphs_inspected = count ? v->clusters[first].glyph_count : 0;
+        m.glyphs_inspected = count ? litryn_line_compose_cluster_at(v, first).glyph_count : 0;
         m.advance = count ? run->object_advance : 0;
         m.retained_advance = retained ? run->object_advance : 0;
         *out = m;
@@ -55,11 +55,12 @@ litryn_result litryn_fragment_measure(const litryn_line_compose_view *v,
     }
     for (size_t ci = 0; ci < count; ++ci)
     {
-        const litryn_line_compose_cluster *c = &v->clusters[first + ci];
+        const litryn_line_compose_cluster c = litryn_line_compose_cluster_at(v, first + ci);
+        const litryn_typesetting_glyph *glyphs = litryn_line_compose_glyphs(v, c.first_glyph);
         int64_t cluster_sum = 0;
-        for (size_t g = 0; g < c->glyph_count; ++g)
+        for (size_t g = 0; g < c.glyph_count; ++g)
         {
-            int64_t a = v->glyphs[c->first_glyph + g].x_advance;
+            int64_t a = glyphs[g].x_advance;
             if ((a > 0 && cluster_sum > INT64_MAX - a) || (a < 0 && cluster_sum < INT64_MIN - a))
             {
                 return LITRYN_ERROR_LIMIT;

@@ -1,13 +1,12 @@
 -- Continuous pages: a fixed cover, a body that grows and shrinks with the text,
 -- and a fixed back page. The guide is a paginate between the fixed pages,
 -- and the pages it derives are never written to source.
-\style(basic,font-size:11pt)
-\document(style:basic)
+\document(font-size: 11pt)
 
-\page(cover,width:6in,height:9in){
-  \frame(title-frame,x:0.75in,y:3in,width:4.5in,height:2in)
+\page(cover, width: 6in, height: 9in){
+  \frame(title-frame, x: 0.75in, y: 3in, width: 4.5in, height: 2in, text-style: title-style){A Field Guide to Slow Walking}
 }
-\paginate(guide,decorations:[folios]){
+\paginate(guide, width: 6in, height: 9in, decorations: [folios]){
 This guide begins on the page after the cover. Type anywhere in it: when a page fills, the next line moves to a new page made from the body flow, and the back page stays last. Delete text and the extra pages disappear again. Undo restores the exact source, and with it the original number of pages.
 
 Slow walking is not a sport and has no rules worth writing down. It asks only that you leave a little earlier than you need to, carry less than you think you will want, and agree with yourself in advance that arriving is optional. The route matters less than the attention you bring to it.
@@ -48,13 +47,9 @@ Children are the best slow walkers. They stop for snails, for gaps in fences and
 
 When the guide runs out, keep the last page empty. The back page of this booklet stays where it is however long the guide becomes; the space before it belongs to whatever you add next.
 }
-\page(back,width:6in,height:9in){
-  \frame(colophon-frame,x:0.75in,y:7in,width:4.5in,height:1in)
+\page(back, width: 6in, height: 9in){
+  \frame(colophon-frame, x: 0.75in, y: 7in, width: 4.5in, height: 1in){Set in Tinos. The pages between the cover and this page were derived from the body flow while you typed.}
 }
 
-\style(title-style,font-size:28pt,leading:34pt,composer:line)
-\story(title,through:[title-frame]){\block(title-style){A Field Guide to Slow Walking}}
-
-\story(colophon,through:[colophon-frame]){Set in Tinos. The pages between the cover and this page were derived from the body flow while you typed.}
-
-\artwork(folios){\frame(folio,x:0.75in,y:8.4in,width:4.5in,height:0.3in){\page-number}}
+\style(title-style, font-size: 28pt, leading: 34pt, composer: line)
+\artwork(folios){\frame(folio, x: 0.75in, y: 8.4in, width: 4.5in, height: 0.3in){\page-number}}

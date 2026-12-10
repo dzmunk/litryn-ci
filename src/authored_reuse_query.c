@@ -93,32 +93,6 @@ litryn_result litryn_authored_locator_from_handle(const litryn_authored_result *
     return status;
 }
 
-litryn_result litryn_authored_locator_to_handle(const litryn_authored_result *result,
-                                                litryn_authored_locator locator,
-                                                litryn_authored_handle *out_handle)
-{
-    if (!litryn_authored_result_has_locators(result) || out_handle == NULL ||
-        locator.domain != result->reuse->domain || locator.token == 0 ||
-        locator.token == REUSE_REF_NONE)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_authored_handle handle;
-    litryn_result status = litryn_reuse_query_ref_to_public(result->reuse, locator.token, &handle);
-    /* Check both directions and current membership, not only a catalog slot. */
-    if (status == LITRYN_OK &&
-        (handle.index >= result->reuse->node_count ||
-         pv_get(&result->reuse->forward_nodes, handle.index) != locator.token))
-    {
-        status = LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (status == LITRYN_OK)
-    {
-        *out_handle = handle;
-    }
-    return status;
-}
-
 size_t litryn_authored_reuse_source_count(const litryn_authored_result *result)
 {
     return result != NULL && result->reuse != NULL ? 1 : 0;

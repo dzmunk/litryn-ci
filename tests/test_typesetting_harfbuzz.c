@@ -137,10 +137,342 @@ static bool plumbing(void)
     return true;
 }
 
+#ifdef LITRYN_TEST_FONT_ROOT
+#include "optical_kerning_oracle.h"
+
+/* The test's own outline reader: segments as the slow reference takes them. */
+typedef struct recorded
+{
+    oracle_segment segments[4096];
+    size_t count;
+} recorded;
+
+static long long whole(float v)
+{
+    const double d = v;
+    return d >= 0 ? (long long)(d + 0.5) : -(long long)(-d + 0.5);
+}
+
+static void add(recorded *r, oracle_kind kind, long long a, long long b, long long c, long long d,
+                long long e, long long f)
+{
+    if (r->count < 4096)
+        r->segments[r->count++] = (oracle_segment){kind, {a, b, c, d, e, f}};
+}
+
+static void rec_move(hb_draw_funcs_t *f, void *d, hb_draw_state_t *s, float x, float y, void *u)
+{
+    (void)f, (void)s, (void)u;
+    add(d, ORACLE_MOVE, whole(x), whole(y), 0, 0, 0, 0);
+}
+
+static void rec_line(hb_draw_funcs_t *f, void *d, hb_draw_state_t *s, float x, float y, void *u)
+{
+    (void)f, (void)s, (void)u;
+    add(d, ORACLE_LINE, whole(x), whole(y), 0, 0, 0, 0);
+}
+
+static void rec_quadratic(hb_draw_funcs_t *f, void *d, hb_draw_state_t *s, float a, float b,
+                          float x, float y, void *u)
+{
+    (void)f, (void)s, (void)u;
+    add(d, ORACLE_QUADRATIC, whole(a), whole(b), whole(x), whole(y), 0, 0);
+}
+
+static void rec_cubic(hb_draw_funcs_t *f, void *d, hb_draw_state_t *s, float a, float b, float c,
+                      float e, float x, float y, void *u)
+{
+    (void)f, (void)s, (void)u;
+    add(d, ORACLE_CUBIC, whole(a), whole(b), whole(c), whole(e), whole(x), whole(y));
+}
+
+static void rec_close(hb_draw_funcs_t *f, void *d, hb_draw_state_t *s, void *u)
+{
+    (void)f, (void)s, (void)u;
+    add(d, ORACLE_CLOSE, 0, 0, 0, 0, 0, 0);
+}
+
+typedef struct shaped_text
+{
+    size_t count;
+    litryn_typesetting_shaper_glyph glyphs[64];
+} shaped_text;
+
+static litryn_result keep(void *user, const litryn_typesetting_shaper_glyph *glyphs, size_t count,
+                          litryn_u32 upem, litryn_u32 capabilities)
+{
+    (void)upem, (void)capabilities;
+    shaped_text *s = user;
+    if (count > 64)
+        return LITRYN_ERROR_LIMIT;
+    memcpy(s->glyphs, glyphs, count * sizeof(*glyphs));
+    s->count = count;
+    return LITRYN_OK;
+}
+
+static litryn_result shape_text(litryn_typesetting_harfbuzz_context *context, hb_font_t *font,
+                                const char *text, litryn_u64 on, bool rtl, shaped_text *out)
+{
+    const size_t length = strlen(text);
+    litryn_typesetting_shape_request q = {
+        .utf8 = (const unsigned char *)text,
+        .logical_length = length,
+        .context_length = length,
+        .font_token = font,
+        .direction = rtl ? LITRYN_TYPESETTING_RTL : LITRYN_TYPESETTING_LTR,
+        .script = {.tag = {'L', 'a', 't', 'n'}},
+        .beginning = true,
+        .ending = true,
+        .key = {.features_on = on, .features_off = UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_KERN}};
+    bool accepted = false;
+    *out = (shaped_text){0};
+    const litryn_result status =
+        litryn_typesetting_harfbuzz_shape(context, &q, keep, out, &accepted);
+    return status == LITRYN_OK && !accepted ? LITRYN_ERROR_INVALID_ARGUMENT : status;
+}
+
+/* `kerning: optical` through the adapter on Source Serif 4: every pair's advance is the face's
+ * (kerning off) plus the slow reference's move from outlines this test reads itself; moved pairs
+ * are unsafe to break or concatenate; a context cache, none, and every allocation failure
+ * give the same glyphs or nothing; right-to-left runs are left as shaped. */
+static bool optical_kerning_face(void)
+{
+    hb_blob_t *blob = hb_blob_create_from_file_or_fail(
+        LITRYN_TEST_FONT_ROOT "/tests/fonts/source-serif/SourceSerif4-Regular.otf");
+    CHECK(blob != NULL);
+    hb_face_t *face = hb_face_create(blob, 0);
+    hb_font_t *font = hb_font_create(face);
+    const unsigned upem = hb_face_get_upem(face);
+    hb_draw_funcs_t *functions = hb_draw_funcs_create();
+    hb_draw_funcs_set_move_to_func(functions, rec_move, NULL, NULL);
+    hb_draw_funcs_set_line_to_func(functions, rec_line, NULL, NULL);
+    hb_draw_funcs_set_quadratic_to_func(functions, rec_quadratic, NULL, NULL);
+    hb_draw_funcs_set_cubic_to_func(functions, rec_cubic, NULL, NULL);
+    hb_draw_funcs_set_close_path_func(functions, rec_close, NULL, NULL);
+    hb_font_t *scaled = hb_font_create_sub_font(font);
+    hb_font_set_scale(scaled, (int)upem, (int)upem);
+    const litryn_u64 optical = UINT64_C(1) << LITRYN_TYPOGRAPHY_FEATURE_OPTICAL;
+    static const char *const texts[] = {"AVATAR To The vow, Wave.", "nnoo HH OO ll", "Ty-pe"};
+    size_t moved = 0;
+    for (size_t t = 0; t < 3; ++t)
+    {
+        litryn_typesetting_harfbuzz_context plain = {.allocator = litryn_allocator_system()};
+        shaped_text base, fast, cached;
+        CHECK(shape_text(&plain, font, texts[t], 0, false, &base) == LITRYN_OK);
+        CHECK(shape_text(&plain, font, texts[t], optical, false, &fast) == LITRYN_OK);
+        CHECK(fast.count == base.count);
+        for (size_t i = 0; i < base.count; ++i)
+        {
+            litryn_typesetting_shaper_glyph *a = &base.glyphs[i];
+            long long expected = a->x_advance;
+            bool pair = i + 1 < base.count;
+            const litryn_typesetting_shaper_glyph *b = pair ? &base.glyphs[i + 1] : NULL;
+            pair = pair && a->cluster_start != b->cluster_start && !a->x_offset && !a->y_offset &&
+                   !b->x_offset && !b->y_offset && a->x_advance > 0 && b->x_advance > 0;
+            long long move = 0;
+            if (pair)
+            {
+                static recorded ra, rb;
+                ra.count = rb.count = 0;
+                hb_font_draw_glyph(scaled, (hb_codepoint_t)a->glyph, functions, &ra);
+                hb_font_draw_glyph(scaled, (hb_codepoint_t)b->glyph, functions, &rb);
+                CHECK(ra.count < 4096 && rb.count < 4096);
+                litryn_optical_profile pa, pb;
+                oracle_profile(ra.segments, ra.count, upem, &pa);
+                oracle_profile(rb.segments, rb.count, upem, &pb);
+                move = oracle_pair(&pa, a->x_advance, &pb, upem);
+            }
+            expected += move;
+            moved += move != 0;
+            if (fast.glyphs[i].x_advance != expected)
+                fprintf(stderr, "%s: glyph %zu advance %lld, expected %lld\n", texts[t], i,
+                        (long long)fast.glyphs[i].x_advance, expected);
+            CHECK(fast.glyphs[i].x_advance == expected);
+            CHECK(fast.glyphs[i].glyph == a->glyph && fast.glyphs[i].x_offset == a->x_offset);
+            const litryn_u32 unsafe =
+                LITRYN_TYPESETTING_UNSAFE_TO_BREAK | LITRYN_TYPESETTING_UNSAFE_TO_CONCAT;
+            /* Only the boundary inside a moved pair is made unsafe. */
+            if (move != 0)
+                CHECK((fast.glyphs[i + 1].flags & unsafe) == unsafe);
+            const litryn_u32 before =
+                i && fast.glyphs[i - 1].x_advance != base.glyphs[i - 1].x_advance ? unsafe : 0;
+            CHECK((fast.glyphs[i].flags & ~before) == (a->flags & ~before));
+        }
+        /* A context's cache gives the same glyphs, kept across calls. */
+        litryn_optical_cache cache;
+        litryn_optical_cache_init(&cache, litryn_allocator_system());
+        litryn_typesetting_harfbuzz_context kept = {.allocator = litryn_allocator_system(),
+                                                    .optical = &cache};
+        for (int again = 0; again < 2; ++again)
+        {
+            CHECK(shape_text(&kept, font, texts[t], optical, false, &cached) == LITRYN_OK);
+            CHECK(cached.count == fast.count &&
+                  !memcmp(cached.glyphs, fast.glyphs, fast.count * sizeof(*fast.glyphs)));
+        }
+        CHECK(cache.count > 0);
+        litryn_optical_cache_destroy(&cache);
+        /* Every allocation failure: nothing, or the same glyphs; nothing leaks. */
+        for (size_t fail = 1;; ++fail)
+        {
+            test_allocator_state state = {.fail_on_attempt = fail};
+            litryn_optical_cache failing;
+            litryn_optical_cache_init(&failing, test_allocator_make(&state));
+            litryn_typesetting_harfbuzz_context context = {.allocator = test_allocator_make(&state),
+                                                           .optical = fail % 2 ? &failing : NULL};
+            shaped_text out;
+            const litryn_result status = shape_text(&context, font, texts[t], optical, false, &out);
+            litryn_optical_cache_destroy(&failing);
+            CHECK(state.live_count == 0);
+            if (status == LITRYN_OK)
+            {
+                CHECK(out.count == fast.count &&
+                      !memcmp(out.glyphs, fast.glyphs, fast.count * sizeof(*fast.glyphs)));
+                if (state.attempts < fail)
+                    break;
+            }
+            else
+                CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY && out.count == 0);
+        }
+        /* Right to left: left as shaped. */
+        shaped_text rtl_base, rtl;
+        CHECK(shape_text(&plain, font, texts[t], 0, true, &rtl_base) == LITRYN_OK);
+        CHECK(shape_text(&plain, font, texts[t], optical, true, &rtl) == LITRYN_OK);
+        CHECK(rtl.count == rtl_base.count &&
+              !memcmp(rtl.glyphs, rtl_base.glyphs, rtl.count * sizeof(*rtl.glyphs)));
+    }
+    CHECK(moved >= 10);
+    hb_font_destroy(scaled);
+    hb_draw_funcs_destroy(functions);
+    hb_font_destroy(font);
+    hb_face_destroy(face);
+    hb_blob_destroy(blob);
+    printf("PASS: kerning: optical through the adapter equals the slow reference on Source Serif "
+           "(%zu pairs moved)\n",
+           moved);
+    return true;
+}
+
+/* text shaped with `kern` on (its local-kerning marks too) through context. */
+static litryn_result shape_kerned(litryn_typesetting_harfbuzz_context *context, hb_font_t *font,
+                                  const char *text, shaped_text *out)
+{
+    const size_t length = strlen(text);
+    litryn_typesetting_shape_request q = {.utf8 = (const unsigned char *)text,
+                                          .logical_length = length,
+                                          .context_length = length,
+                                          .font_token = font,
+                                          .direction = LITRYN_TYPESETTING_LTR,
+                                          .script = {.tag = {'L', 'a', 't', 'n'}},
+                                          .beginning = true,
+                                          .ending = true};
+    bool accepted = false;
+    *out = (shaped_text){0};
+    const litryn_result status =
+        litryn_typesetting_harfbuzz_shape(context, &q, keep, out, &accepted);
+    return status == LITRYN_OK && !accepted ? LITRYN_ERROR_INVALID_ARGUMENT : status;
+}
+
+/* A shaping cache answers as no cache does: Source Serif's and Tinos' kerning, interleaved over
+ * more fonts than the cache holds (each a font of its own, the same face), and under every
+ * allocation failure nothing or the same glyphs, with nothing left once it is destroyed. */
+static bool shaping_cache(void)
+{
+    static const char *const paths[] = {
+        LITRYN_TEST_FONT_ROOT "/tests/fonts/source-serif/SourceSerif4-Regular.otf",
+        LITRYN_TEST_FONT_ROOT "/dependencies/fonts/tinos/Tinos-Regular.ttf"};
+
+    enum
+    {
+        FONTS = 10
+    };
+
+    hb_face_t *faces[2];
+    hb_font_t *fonts[FONTS];
+    for (size_t f = 0; f < 2; ++f)
+    {
+        hb_blob_t *blob = hb_blob_create_from_file_or_fail(paths[f]);
+        CHECK(blob != NULL);
+        faces[f] = hb_face_create(blob, 0);
+        hb_blob_destroy(blob);
+    }
+    for (size_t f = 0; f < FONTS; ++f)
+    {
+        fonts[f] = hb_font_create(faces[f % 2]);
+        hb_font_set_scale(fonts[f], 77, 99);
+    }
+    static const char *const texts[] = {"AVATAR To The vow, Wave.", "Ty-pe", "fi ffl office",
+                                        "LT Yo P. Wa"};
+    litryn_typesetting_harfbuzz_context plain = {.allocator = litryn_allocator_system()};
+    litryn_typesetting_harfbuzz_cache *cache = NULL;
+    CHECK(litryn_typesetting_harfbuzz_cache_create(litryn_allocator_system(), &cache) == LITRYN_OK);
+    litryn_typesetting_harfbuzz_context kept = {.allocator = litryn_allocator_system(),
+                                                .cache = cache};
+    size_t unsafe = 0;
+    for (size_t round = 0; round < 3; ++round)
+    {
+        for (size_t f = 0; f < FONTS; ++f)
+        {
+            for (size_t t = 0; t < 4; ++t)
+            {
+                shaped_text cold, warm;
+                CHECK(shape_kerned(&plain, fonts[f], texts[t], &cold) == LITRYN_OK);
+                CHECK(shape_kerned(&kept, fonts[f], texts[t], &warm) == LITRYN_OK);
+                CHECK(warm.count == cold.count &&
+                      !memcmp(warm.glyphs, cold.glyphs, cold.count * sizeof(*cold.glyphs)));
+                for (size_t g = 0; g < cold.count; ++g)
+                    unsafe += (cold.glyphs[g].flags & LITRYN_TYPESETTING_UNSAFE_TO_CONCAT) != 0;
+                int x;
+                int y;
+                hb_font_get_scale(fonts[f], &x, &y);
+                CHECK(x == 77 && y == 99);
+            }
+        }
+    }
+    CHECK(unsafe > 0);
+    litryn_typesetting_harfbuzz_cache_destroy(cache);
+    for (size_t fail = 1;; ++fail)
+    {
+        test_allocator_state state = {.fail_on_attempt = fail};
+        litryn_allocator failing = test_allocator_make(&state);
+        litryn_typesetting_harfbuzz_cache *c = NULL;
+        litryn_result status = litryn_typesetting_harfbuzz_cache_create(failing, &c);
+        litryn_typesetting_harfbuzz_context context = {.allocator = failing, .cache = c};
+        for (size_t f = 0; status == LITRYN_OK && f < 3; ++f)
+        {
+            shaped_text cold, warm;
+            CHECK(shape_kerned(&plain, fonts[f], texts[0], &cold) == LITRYN_OK);
+            status = shape_kerned(&context, fonts[f], texts[0], &warm);
+            CHECK(status != LITRYN_OK ||
+                  (warm.count == cold.count &&
+                   !memcmp(warm.glyphs, cold.glyphs, cold.count * sizeof(*cold.glyphs))));
+        }
+        litryn_typesetting_harfbuzz_cache_destroy(c);
+        CHECK(state.live_count == 0);
+        if (status == LITRYN_OK)
+        {
+            if (state.attempts < fail)
+                break;
+        }
+        else
+            CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY);
+    }
+    for (size_t f = 0; f < FONTS; ++f)
+        hb_font_destroy(fonts[f]);
+    hb_face_destroy(faces[0]);
+    hb_face_destroy(faces[1]);
+    printf("PASS: a shaping cache shapes as none does, over more fonts than it holds\n");
+    return true;
+}
+#endif
+
 int main(void)
 {
     if (!plumbing())
         return 1;
+#ifdef LITRYN_TEST_FONT_ROOT
+    if (!optical_kerning_face() || !shaping_cache())
+        return 1;
+#endif
     puts("PASS: exact-version HarfBuzz design-unit/cluster adapter");
     return 0;
 }

@@ -7,7 +7,7 @@ export async function createBrowserPublishing(base = new URL('./', import.meta.u
     if (base.origin !== location.origin || !isSecureContext)
         throw Error('Same-origin secure publishing assets required');
     const manifest = await (await fetch(new URL('manifest.json', base))).json();
-    if (manifest.version !== 8 || manifest.execution !== 'browser-lua51-v1')
+    if (manifest.version !== 13 || manifest.execution !== 'browser-lua51-v1')
         throw Error('Browser publishing asset mismatch');
     const engine = new Worker(new URL('browser-engine.js', base), {
         type: 'module',
@@ -29,8 +29,15 @@ export async function createBrowserPublishing(base = new URL('./', import.meta.u
     };
     const ready = new Promise((resolve, reject) => {
         readyReject = reject;
-        engine.onmessage = ({ data }) =>
-            data.ready ? resolve() : close(String(data.error || 'Invalid engine startup'));
+        // The engine also tells a page which files it read (`held`, for an app's service worker
+        // to keep) and when it is online again (`republish`); a publishing host keeps no files
+        // and serves no page, so only `ready` and `error` concern it.
+        engine.onmessage = ({ data }) => {
+            if (data?.ready) resolve();
+            else if (data?.error !== undefined) close(String(data.error));
+            else if (data?.held === undefined && data?.republish === undefined)
+                close('Invalid engine startup');
+        };
         engine.onerror = (event) => close(event.message);
     });
     try {
@@ -38,7 +45,6 @@ export async function createBrowserPublishing(base = new URL('./', import.meta.u
             kind: 'start',
             manifest,
             starter: '\\paginate(text){Litryn.}\n',
-            fonts: manifest.fonts,
         });
         await ready;
         readyReject = null;

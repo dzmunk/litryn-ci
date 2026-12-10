@@ -33,3 +33,14 @@ files; esbuild uses MIT and TypeScript Apache-2.0. The build retains bundled leg
 comments. The build copies all installed dependency licenses into `LICENSES.txt`, emits a
 version/integrity/license-hash manifest, and refuses missing licenses or a
 lockfile/version mismatch. Both files are locally served from hash-bound assets.
+
+The interface's icons and faces are vendored rather than installed: unmodified files of three
+npm release archives, each in `dependencies/` with a manifest of the archive's integrity and every
+retained file's SHA-256, `LITRYN_VENDORED.json` (not a `*MANIFEST*` name: the interface's files are
+not inputs of the native layout identity, which hashes dependency manifests) ([Lucide](../../dependencies/lucide/LITRYN.md) 1.73.0, ISC;
+[Inter](../../dependencies/inter/LITRYN.md) and
+[JetBrains Mono](../../dependencies/jetbrains-mono/LITRYN.md) from Fontsource 5.3.0, OFL-1.1,
+Latin subsets). `vendored.mjs` checks them at build; `tools/validate.py modules` checks them too.
+The build credits them in `LICENSES.txt` and `dependencies.json` and copies the faces beside
+`style.css`, served under `font-src 'self'`. The icons reach the app through the generated
+`src/ui/kit/icon_data.ts` (`node tools/editor_icons.mjs --write`).

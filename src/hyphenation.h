@@ -39,7 +39,7 @@ typedef struct litryn_hyphenation_request
      * discovery of the same retained shaping before the patch `shaped` reports, the paragraphs
      * the patch kept whose key is unchanged are copied from it, renumbered, not discovered again.
      * `previous` is only read. */
-    const unsigned char *paragraph_keys;
+    const litryn_u64 *paragraph_keys;
     size_t paragraph_key_count;
     const litryn_typesetting_report *shaped;
     const struct litryn_hyphenation_result *previous;

@@ -28,9 +28,9 @@ litryn_compatibility_report litryn_compatibility_check(const litryn_compatibilit
 }
 
 /* The releases this build carries, oldest first. Each entry is data: the default family's and
- * maths face's bytes by digest (tests/fonts/tinos and tests/fonts/stix-two-math manifests), and
- * the compiled-in providers' pinned versions (dependencies/hyphenation, harfbuzz, libunibreak and
- * utf8proc); `litryn.compile_refusals` compares each with its manifest. */
+ * maths face's bytes by digest (dependencies/fonts/tinos and dependencies/fonts/stix-two-math
+ * manifests), and the compiled-in providers' pinned versions (dependencies/hyphenation, harfbuzz,
+ * libunibreak and utf8proc); `litryn.compile_refusals` compares each with its manifest. */
 static const litryn_release releases[] = {
     {.name = "2026.1",
      .family =

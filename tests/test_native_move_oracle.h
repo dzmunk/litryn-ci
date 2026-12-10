@@ -94,6 +94,10 @@ static bool blank_step(const litryn_native_edit_cell *c, size_t n, size_t id, bo
     if (!b.after && (next || br != 0) && blank_at_rank(c, n, id, next ? br + 1 : br - 1, &p) &&
         oracle_co_located(b, p))
         b = p;
+    /* Right onto a soft line end stands at the next line's start (downstream). */
+    else if (next && b.after && blank_at_rank(c, n, id, br + 1, &p) && oracle_same_boundary(b, p) &&
+             p.line != b.line)
+        b = p;
     *out = b;
     return true;
 }
@@ -127,6 +131,20 @@ static bool blank_line_step(size_t from, size_t to, bool next)
     return to == from || (next ? to == from + 1 : from && to == from - 1);
 }
 
+/* The next line holding a cell after `from` (before it, `next` false): a line holding none, as
+ * a list item's marker line, lies between no two lines. */
+static bool blank_lines_adjacent(const litryn_native_edit_cell *c, size_t n, size_t from, size_t to,
+                                 bool next)
+{
+    const size_t lo = next ? from : to, hi = next ? to : from;
+    if (hi <= lo)
+        return false;
+    for (size_t i = 0; i < n; ++i)
+        if (c[i].line > lo && c[i].line < hi)
+            return false;
+    return true;
+}
+
 /* Cross-target horizontal step in group order; a neighboring Text edge at the
  * current group boundary is skipped to that Text's next placement. */
 static litryn_native_edit_hit blank_cross_step(const litryn_native_edit_cell *c, size_t n,
@@ -138,7 +156,7 @@ static litryn_native_edit_hit blank_cross_step(const litryn_native_edit_cell *c,
     litryn_native_edit_stop b;
     if ((!next && r == 0) || !blank_group_at_rank(c, n, id, next ? r + 1 : r - 1, &b) ||
         b.target == a.target || !blank_cross_kinds(&c[id / 2], &c[b.id / 2]) ||
-        !blank_line_step(a.line, b.line, next))
+        (b.line != a.line && !blank_lines_adjacent(c, n, a.line, b.line, next)))
         return h;
     if (c[id / 2].kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER &&
         c[b.id / 2].kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && a.logical == b.logical &&
@@ -169,7 +187,7 @@ static litryn_native_edit_hit blank_group_vertical(const litryn_native_edit_cell
         if (!blank_valid(c, i) || c[i / 2].navigation_group != c[id / 2].navigation_group)
             continue;
         litryn_native_edit_stop b = blank_edge(c, i);
-        if (next ? b.line != a.line + 1 : !a.line || b.line != a.line - 1)
+        if (!blank_lines_adjacent(c, n, a.line, b.line, next))
             continue;
         if (b.target != a.target && !blank_cross_kinds(&c[id / 2], &c[i / 2]))
             continue;
@@ -251,9 +269,8 @@ static litryn_native_edit_hit blank_oracle(const litryn_native_edit_cell *c, siz
                 if (direction ? r != rank_ + 1 : r + 1 != rank_)
                     continue;
             }
-            else if (cross
-                         ? (direction == 2 ? !a.line || b.line != a.line - 1 : b.line != a.line + 1)
-                         : b.line != line)
+            else if (cross ? !blank_lines_adjacent(c, n, a.line, b.line, direction == 3)
+                           : b.line != line)
                 continue;
             if (cross && (a.target == b.target || !blank_cross_kinds(&c[id / 2], &c[i / 2])))
                 continue;

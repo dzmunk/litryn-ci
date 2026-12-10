@@ -3,22 +3,37 @@
 -- the PDF: shapes, gradients, clips and transparency stay vector.
 \document(title: "Placed SVG", description: "A compass rose drawn in SVG, placed twice")
 
+-- Text in a placed SVG is set in the document's declared faces: the cartouche's words name Tinos.
+\font("Tinos", file: "mixed-publication/fonts/Tinos-Regular.ttf")
+\font("Tinos", file: "mixed-publication/fonts/Tinos-Italic.ttf", italic: true)
+
 \style(note, font-size: 10pt, leading: 13pt, space-after: 4pt)
 
-\story(notes, through: [text]){\block(note){
+\page(sheet, width: 6in, height: 6in){
+ \image("resources/compass.svg", x: 0.75in, y: 0.75in,
+   sha256: "d3791eb69e15b71089576cb9d64ffc11fb52c8541fddac854674acb92ef9b8f8")
+ \image("resources/compass.svg", x: 3.5in, y: 1.25in, width: 1in,
+   sha256: "d3791eb69e15b71089576cb9d64ffc11fb52c8541fddac854674acb92ef9b8f8")
+ \image("resources/chart-label.svg", x: 0.75in, y: 2.75in,
+   sha256: "aa4f79e6c2f7b8ea7a2dec75264ae3fa8888ebeffb7348bd112ec1f015b7fbf5")
+ \image("resources/tide-sign.svg", x: 3.5in, y: 2.4in,
+   sha256: "6866a79413c9edaf05fbc88dcec993f50d7ba3aa53916cc0c29699b6e6c4bca3")
+ \image("resources/harbour-banner.svg", x: 4.75in, y: 1.25in, width: 1in,
+   sha256: "57c9d545b0ad5f70d7608b8619baf2ccd5b3dd539d37bd3a2864794da5179837")
+ \image("resources/harbour-arch.svg", x: 3.5in, y: 0.25in,
+   sha256: "6597ecac0ba1efed004f0ea96caa557af27efbdd1f0e92ee771b8d0f7ba14546")
+ \frame(text, x: 0.75in, y: 3.25in, width: 4.5in, height: 2.5in, text-style: note){
 The compass rose above is an SVG file placed at its natural size, 2 by 2 inches; beside it the same
 file placed 1in wide. Its circles, needles, radial and linear gradients, the clipped sea and its
 transparency are read into the editor's own paint, so the page shows exactly what the PDF prints.
 
-An SVG with a script, text, an embedded picture, a filter or a mask, a style sheet or animation is
-refused where the image names it, with the reason: convert text to outlines and flatten effects
-before placing it.
-}}
-
-\page(sheet, width: 6in, height: 6in){
- \image("resources/compass.svg", x: 0.75in, y: 0.75in,
-   sha256: "7791e2d9c47a558f481359e5a78907fa798123ee41e123a7835f4e3350617b3c")
- \image("resources/compass.svg", x: 3.5in, y: 1.25in, width: 1in,
-   sha256: "7791e2d9c47a558f481359e5a78907fa798123ee41e123a7835f4e3350617b3c")
- \frame(text, x: 0.75in, y: 3.25in, width: 4.5in, height: 2.25in)
+The cartouche under the large rose is another SVG: its words are text, set in this document's own
+Tinos, which \verb{\font} declares, and painted as their outlines. The tide board writes its port's
+name once and sets it twice by \verb{<tref>}. The banner's letters, outlined by a stroke, take
+their own places, by lists of \verb{x}, \verb{dy} and \verb{rotate}, and its last line goes on
+through an italic \verb{<tspan>}. The arch spaces its name along a curve by \verb{<textPath>}. An SVG
+whose text names a family the document does not declare, or one with a script, an embedded picture,
+a filter or a mask, a style sheet or animation, is refused where the image names it, with the
+reason: declare the font, convert text to outlines and flatten effects before placing it.
+}
 }

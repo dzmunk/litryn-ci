@@ -27,7 +27,8 @@ file(GLOB_RECURSE litryn_luajit_inputs CONFIGURE_DEPENDS "${litryn_luajit_source
 # The pin's state-creation OOM uses direct assembly unwinding. NO_UNWIND
 # selects the upstream frame layout that saves all callee-saved registers,
 # including r12/r13. No foreign exceptions may cross this private C boundary.
-set(litryn_luajit_flags "-DLUAJIT_DISABLE_FFI -DLUAJIT_USE_SYSMALLOC -DLUAJIT_NO_UNWIND")
+set(litryn_luajit_flags
+    "-DLUAJIT_DISABLE_FFI -DLUAJIT_USE_SYSMALLOC -DLUAJIT_NO_UNWIND -ffp-contract=off")
 # Target C must notify ASan before the noreturn internal-unwind assembly entries,
 # including lj_err_mem's direct state-initialization OOM path. Host generators
 # remain unsanitized; the project consumer supplies the final sanitizer link.

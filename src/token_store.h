@@ -51,7 +51,7 @@ struct litryn_token_stream
     litryn_u64 source_revision;
     litryn_u64 publication;
     litryn_lexical_update *latest_update;
-    size_t test_retain_failure;
+    size_t test_retain_failure; /* Test hook: the update's retain that fails (zero: none). */
     litryn_incremental_stats stats;
 };
 
@@ -65,7 +65,6 @@ litryn_result litryn_lexical_update_check(const litryn_lexical_update *update,
                                           const litryn_token_stream *stream,
                                           const litryn_blocks *old_tokens,
                                           const litryn_text_transition *transition);
-void litryn_token_stream_test_fail_retain(litryn_token_stream *stream, size_t retain_ordinal);
 /* Own an independent ledger, sharing only with its own old store. */
 litryn_result litryn_tokens_ledger(litryn_blocks *out, const litryn_blocks *old,
                                    litryn_u64 old_token_publication, const litryn_token_stream *now,
