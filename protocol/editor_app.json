@@ -1,5 +1,5 @@
 {
-  "payloadLayouts": "6886340ea8a55317",
+  "payloadLayouts": "98be25265354152b",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -270,8 +270,7 @@
     "projection_kept_start",
     "projection_kept_end",
     "projection_units_start",
-    "projection_units_end",
-    "history_object"
+    "projection_units_end"
   ],
   "operations": {
     "open": 1,
@@ -357,8 +356,7 @@
     "use_place": 114,
     "free_move": 115,
     "text_object_set": 116,
-    "text_objects": 117,
-    "text_object_move": 118
+    "text_objects": 117
   },
   "limits": {
     "problems": 4294967295,

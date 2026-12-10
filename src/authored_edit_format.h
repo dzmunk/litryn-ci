@@ -50,14 +50,11 @@ static inline bool litryn_edit_format_marks(const litryn_edit_format_scope *scop
     return scope->spelling.opening != NULL && !scope->source_header && scope->kind == kind;
 }
 
-/* Whether the boundary splitter can close and reopen `scopes` (innermost first) for `kind` at
- * `position` (the range's start when `left`, its end otherwise): no scope it would write again
- * lacks a spelling (a span's copied header is one) inside the outermost wrapper of `kind`. At the
- * range's end, a scope ending there with the scopes inside it (a `\\link` whose text the range
- * ends with) is closed by its own `}` and never reopened, so it needs none. */
+/* Whether the boundary splitter can close and reopen `scopes` (innermost first) for `kind`: no
+ * scope without a spelling (a span's copied header is one) lies inside the outermost wrapper of
+ * `kind`, which it could not reopen. */
 bool litryn_edit_format_split_supported(const litryn_edit_format_scope *scopes, size_t count,
-                                        litryn_authored_wrapper_kind kind, size_t position,
-                                        bool left);
+                                        litryn_authored_wrapper_kind kind);
 
 void litryn_edit_format_split_boundary(const litryn_edit_format_scope *scopes, size_t count,
                                        litryn_authored_wrapper_kind kind, size_t position,
@@ -75,15 +72,11 @@ bool litryn_edit_format_effective(litryn_authored_profile_context context,
 /* With `spans`, a span the range crosses or holds is a scope of its own source header
  * (source_header), closed and reopened as a fixed scope is, a \\link too (a container: never
  * split by a break); without, it is a container the range stays within. Only a planner that
- * copies those headers from the source passes `spans`. With `crossing`, a `\\block` or
- * `\\format` the range crosses is no boundary: its delimiters' places are kept without a
- * spelling, so formatting set on wraps each side in its own context, and formatting taken off
- * splits it at the range's edge with its copied header (or keeps it whole where the range ends
- * with it) before unformatting inside. */
+ * copies those headers from the source passes `spans`. */
 litryn_result
 litryn_edit_format_projection_scopes(const litryn_authored_paragraph_text_request *r,
                                      const litryn_authored_profile_projection *projection,
-                                     bool spans, bool crossing, litryn_edit_format_scope *scopes,
+                                     bool spans, litryn_edit_format_scope *scopes,
                                      litryn_authored_edit_measurement *work,
                                      litryn_authored_edit_capability *capability);
 

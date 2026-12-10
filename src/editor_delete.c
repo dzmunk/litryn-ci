@@ -718,10 +718,10 @@ litryn_result litryn_editor_delete_validate_document_seam(
 litryn_result litryn_editor_delete_validate_text_seam(
     const unsigned char *left, size_t left_length, const unsigned char *payload,
     size_t payload_length, const unsigned char *right, size_t right_length, bool *out_valid,
-    size_t *out_joined, litryn_editor_delete_pass_measurement *out_measurement)
+    litryn_editor_delete_pass_measurement *out_measurement)
 {
     if ((!left && left_length) || (!payload && payload_length) || (!right && right_length) ||
-        !out_valid || !out_joined || !out_measurement)
+        !out_valid || !out_measurement)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -729,19 +729,17 @@ litryn_result litryn_editor_delete_validate_text_seam(
     const unsigned char *parts[3] = {left, payload, right};
     const size_t lengths[3] = {left_length, payload_length, right_length};
     utf8proc_int32_t previous = 0, state = 0;
-    bool have_previous = false, utf8 = true, boundaries = true;
-    size_t joined = 0;
-    for (size_t part = 0; part < 3 && utf8; ++part)
+    bool have_previous = false, valid = true;
+    for (size_t part = 0; part < 3 && valid; ++part)
     {
         bool seam = have_previous && lengths[part];
-        bool done = false;
         litryn_utf8_decoder decoder = {.valid = true};
-        for (size_t i = 0; i < lengths[part] && utf8 && !done; ++i)
+        for (size_t i = 0; i < lengths[part] && valid; ++i)
         {
             observe(&measured.bytes_decoded);
             if (!litryn_utf8_decode_byte(&decoder, parts[part][i]))
             {
-                utf8 = decoder.valid;
+                valid = decoder.valid;
                 continue;
             }
             utf8proc_int32_t scalar = (utf8proc_int32_t)litryn_utf8_decoded_scalar(&decoder);
@@ -750,25 +748,26 @@ litryn_result litryn_editor_delete_validate_text_seam(
                 scalar = ' ';
             }
             observe(&measured.scalars_emitted);
-            bool boundary = true;
             if (have_previous)
             {
                 observe(&measured.boundary_calls);
-                boundary = utf8proc_grapheme_break_stateful(previous, scalar, &state);
-                boundaries = boundaries && (!seam || boundary);
+                const bool boundary = utf8proc_grapheme_break_stateful(previous, scalar, &state);
+                if (seam && !boundary)
+                {
+                    valid = false;
+                }
             }
+            seam = false;
             previous = scalar;
             have_previous = true;
-            /* The kept text after is read to its first boundary: the bytes before it continue
-             * the grapheme the seam into it joins. */
-            done = part == 2 && boundary;
-            joined = part == 2 && !boundary ? i + 1 : joined;
-            seam = false;
+            if (part == 2)
+            {
+                break; /* The seam into the kept text after is all that is asked of it. */
+            }
         }
-        utf8 = utf8 && decoder.valid && decoder.have == 0;
+        valid = valid && decoder.valid && decoder.have == 0;
     }
-    *out_valid = utf8 && boundaries;
-    *out_joined = utf8 ? joined : 0;
+    *out_valid = valid;
     *out_measurement = measured;
     return LITRYN_OK;
 }

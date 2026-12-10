@@ -214,8 +214,7 @@ range_text_plan(litryn_allocator allocator, const litryn_authored_format_range *
     }
     /* A span the range crosses or holds is closed and reopened with its own header (LANGUAGE
      * §12: a blank line inside an inline body is an error). */
-    status = litryn_edit_format_projection_scopes(r, projection, true, false, scopes, &work,
-                                                  &capability);
+    status = litryn_edit_format_projection_scopes(r, projection, true, scopes, &work, &capability);
     if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
     {
         goto done;
@@ -948,7 +947,7 @@ static litryn_result splice_edge_acquire(const litryn_authored_format_range *ran
     /* A span or a link on an edge's path is closed and reopened with its own header, copied by
      * document_splice_acquire. */
     litryn_result status =
-        litryn_edit_format_projection_scopes(r, projection, true, false, scopes, work, capability);
+        litryn_edit_format_projection_scopes(r, projection, true, scopes, work, capability);
     if (status != LITRYN_OK || *capability != LITRYN_AUTHORED_EDIT_CAPABLE)
     {
         return status;
