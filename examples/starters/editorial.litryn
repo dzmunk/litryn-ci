@@ -14,7 +14,7 @@
   }
   \frame(title, x: 0.75in, y: 2.5in, width: 4.5in, height: 2in, text-style: cover-title){Publication title}
 }
-\paginate(article, decorations: folios, text-style: article-body){
+\paginate(article, decorations: [folios], text-style: article-body){
 \heading{Opening article}
 
 Replace this text with the article. It runs through as many body pages as it needs, between the cover and the back page, and those pages are never written to the source.

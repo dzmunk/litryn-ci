@@ -1388,19 +1388,14 @@ static void hold_scope(builder *b, const litryn_publishing_paragraph *block)
 }
 
 /* A `\\break` before it (litryn_text_flow_break): its held block `*defaults` becomes a copy
- * whose own `break-before` is the break's, held in its place. `*written` says the break is the
- * `\\break`'s alone: the block's own `break-before` starts no page. */
-static litryn_result take_break(builder *b, const litryn_publishing_paragraph **defaults,
-                                bool *written)
+ * whose own `break-before` is the break's, held in its place. */
+static litryn_result take_break(builder *b, const litryn_publishing_paragraph **defaults)
 {
     b->taken_break = b->pending_break;
-    *written = false;
     if (!b->pending_break)
     {
         return LITRYN_OK;
     }
-    *written = !(((*defaults)->specified & (1u << LITRYN_PUBLISHING_BREAK_BEFORE)) &&
-                 (*defaults)->break_before >= 3);
     litryn_publishing_paragraph broken = **defaults;
     broken.break_before = b->pending_break;
     broken.specified |= 1u << LITRYN_PUBLISHING_BREAK_BEFORE;
@@ -1450,8 +1445,7 @@ static litryn_result begin_paragraph(builder *b)
     {
         litryn_typography_paragraph_hold(defaults);
     }
-    bool written = false;
-    const litryn_result broken = take_break(b, &defaults, &written);
+    const litryn_result broken = take_break(b, &defaults);
     if (broken != LITRYN_OK)
     {
         litryn_typography_paragraph_release(r->typography, defaults);
@@ -1459,7 +1453,6 @@ static litryn_result begin_paragraph(builder *b)
     }
     const litryn_text_paragraph paragraph = {
         .paragraph_defaults = defaults,
-        .written_break = written,
         .continues = continues,
         .unindented = !continues && !b->list_marker && unindented(b, b->flow_context),
         .continues_lead = lead,
@@ -2143,15 +2136,13 @@ static litryn_result empty_paragraph(builder *b, litryn_flow_owner identity,
     const litryn_publishing_paragraph *defaults =
         b->paragraph_defaults ? b->paragraph_defaults : &litryn_typography_no_paragraph;
     litryn_typography_paragraph_hold(defaults);
-    bool written = false;
-    const litryn_result broken = take_break(b, &defaults, &written);
+    const litryn_result broken = take_break(b, &defaults);
     if (broken != LITRYN_OK)
     {
         litryn_typography_paragraph_release(b->result->typography, defaults);
         return broken;
     }
     const litryn_text_paragraph p = {.paragraph_defaults = defaults,
-                                     .written_break = written,
                                      .paragraph_composition = b->paragraph_composition,
                                      .identity = identity,
                                      .owner = marker,

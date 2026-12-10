@@ -612,17 +612,6 @@ await scenario('tests/fixtures/spread-settling.litryn', [
     { label: 'undo-spread-move', undo: true },
     { label: 'spread-character', at: start('Three.'), text: 'Z' },
 ]);
-// A page break after a written page, with a binding: the pass that settles the written page's
-// place fits all the text and keeps its pages, before and after the text before it grows.
-await scenario('tests/fixtures/break-settling.litryn', [
-    { label: 'break-character', at: start('Third.'), text: 'Z' },
-    {
-        label: 'break-moves',
-        at: start('First paragraph.'),
-        text: 'More words fill the first page until it runs on. '.repeat(30),
-    },
-    { label: 'undo-break-move', undo: true },
-]);
 // Page producers without ids are @paginateN and @pageN in source order: a paginate written before
 // them renumbers every one, and warm equals cold through it, typing and both undos.
 await scenario('tests/fixtures/idless-producers.litryn', [

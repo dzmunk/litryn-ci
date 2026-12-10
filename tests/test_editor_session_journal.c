@@ -3079,7 +3079,7 @@ static bool decorations_journal(unsigned operation)
     const char *before[] = {"\\page(p,width:8in,height:10in,bleed:0in)",
                             "\\page(p,width:8in,height:10in,bleed:0in,decorations:[base])",
                             "\\page(p,width:8in,height:10in,bleed:0in,decorations:[base])"};
-    const char *after[] = {"\\page(p,width:8in,height:10in,bleed:0in, decorations: base)",
+    const char *after[] = {"\\page(p,width:8in,height:10in,bleed:0in, decorations: [base])",
                            "\\page(p,width:8in,height:10in,bleed:0in,decorations:[base, other])",
                            "\\page(p,width:8in,height:10in,bleed:0in,decorations:[])"};
     static const char *const lists[3][2] = {{"base"}, {"base", "other"}, {""}};
@@ -3329,14 +3329,8 @@ static bool frame_record_journal(bool create)
                                         .revision = 4,
                                         .kind = LITRYN_EDITOR_PAGE_TREE,
                                         .tree = &remove_copy};
-            /* The list left with one frame names it alone, as the editor writes a list of one. */
-            char alone[sizeof(frame_document)];
-            const size_t list = (size_t)(strstr(frame_document, "[f]") - frame_document);
-            memcpy(alone, frame_document, list);
-            alone[list] = 'f';
-            strcpy(alone + list + 1, frame_document + list + 3);
             CHECK(litryn_editor_session_execute(s, &c, &r) == LITRYN_OK && r.status == LITRYN_OK &&
-                  r.update.committed && bytes_are(s, alone) &&
+                  r.update.committed && bytes_are(s, frame_document) &&
                   litryn_editor_session_history(s).steps == 2);
         }
         litryn_editor_session_destroy(s);

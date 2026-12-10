@@ -6606,11 +6606,11 @@ static bool list_inputs(void)
          LIST_HEAD LIST_ART("rule, inputs: (pattern: [3pt, 2pt])",
                             "pattern") "\\page(p, width: 4in, height: 3in){\\rule(pattern: [1pt, "
                                        "-2pt])}\n",
-         ".litryn:3:", "dash: 3pt or [3pt, 2pt]"},
+         ".litryn:3:", "dash: [3pt, 2pt]"},
         {"list-input-default",
          LIST_HEAD LIST_ART("rule, inputs: (pattern: [3pt, -2pt])",
                             "pattern") "\\page(p, width: 4in, height: 3in){\\rule}\n",
-         ".litryn:2:", "dash: 3pt or [3pt, 2pt]"},
+         ".litryn:2:", "dash: [3pt, 2pt]"},
         {"list-input-width",
          LIST_HEAD "\\artwork(rule, inputs: (pattern: [3pt])){\\rectangle(width: pattern, height: "
                    "1in)}\n\\page(p, width: 4in, height: 3in){\\rule}\n",
@@ -6619,8 +6619,7 @@ static bool list_inputs(void)
          LIST_HEAD "\\artwork(rule, inputs: (tone: black)){\\line(x: 0in, y: 0in, to: (x: 1in, y: "
                    "0in), stroke: (width: 1pt, dash: tone))}\n\\page(p, width: 4in, height: "
                    "3in){\\rule}\n",
-         /* A colour's name where a dash goes is one dash written alone, as in `[tone]`. */
-         ".litryn:2:", "this name is not a shared value"},
+         ".litryn:2:", "a line is a paint"},
     };
 
     for (size_t i = 0; i < sizeof(refused) / sizeof(refused[0]); ++i)

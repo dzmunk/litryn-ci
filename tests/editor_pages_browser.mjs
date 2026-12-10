@@ -365,11 +365,11 @@ try {
                 b.evaluate(
                     `(()=>{const s=document.querySelector(${jsHook('paginate.size', ' select')});s.value=${JSON.stringify(value)};s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
                 );
-            const written = '\\paginate(guide, width: 6in, height: 9in, decorations: folios)';
+            const written = '\\paginate(guide, width: 6in, height: 9in, decorations: [folios])';
             await length('width', '6.5in');
             const wide = example.replace(
                 written,
-                '\\paginate(guide, width: 6.5in, height: 9in, decorations: folios)',
+                '\\paginate(guide, width: 6.5in, height: 9in, decorations: [folios])',
             );
             await b.wait(async () => (await source()) === wide);
             await ready();
@@ -377,7 +377,7 @@ try {
             await b.wait(
                 async () =>
                     (await source()) ===
-                    example.replace(written, '\\paginate(guide, size: a5, decorations: folios)'),
+                    example.replace(written, '\\paginate(guide, size: a5, decorations: [folios])'),
             );
             await ready();
             assert.equal(
@@ -779,7 +779,7 @@ try {
                 await ready();
                 assert(
                     (await source()).includes(
-                        '\\page(next, width: 6in, height: 8.5in, decorations: furniture){',
+                        '\\page(next, width: 6in, height: 8.5in, decorations: [furniture]){',
                     ),
                 );
                 await click(hook('decoration.open'));

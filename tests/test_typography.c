@@ -303,9 +303,7 @@ static bool features_property(void)
         {"\\format(features: [\"zero\", \"-zero\"]){x}", LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
          "[\"zero\", \"-zero\"]"},
         {"\\format(features: [zero]){x}", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, "zero"},
-        /* One tag alone is the list of it, refused as that tag would be. */
-        {"\\format(features: \"liga\"){x}", LITRYN_TYPOGRAPHY_OWNED_FEATURE, "\"liga\""},
-        {"\\format(features: zero){x}", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, "zero"},
+        {"\\format(features: \"zero\"){x}", LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, "\"zero\""},
     };
 
     for (size_t i = 0; i < sizeof(refused) / sizeof(*refused); ++i)

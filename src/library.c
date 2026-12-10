@@ -513,18 +513,16 @@ static litryn_result read_more(litryn_library_module *m, litryn_authored_handle 
             }
             return LITRYN_OK;
         case LITRYN_PRESENTATION_STYLISTIC_SETS:
-            /* [1, 3], or one set alone, 3; [] asks for none. */
+            /* [1, 3]; [] asks for none. */
             p->as.choice = 0;
-            litryn_authored_list sets;
-            TRY(litryn_authored_list_read(m->authored, value, &sets));
-            *valid = true;
-            for (size_t i = 0; *valid && i < sets.count; ++i)
+            *valid = n.kind == LITRYN_AUTHORED_SEQUENCE;
+            for (size_t i = 0; *valid && i < n.entry_count; ++i)
             {
-                litryn_authored_handle set = litryn_authored_handle_null();
-                TRY(litryn_authored_list_item(m->authored, &sets, i, &set));
+                litryn_authored_entry e;
+                TRY(litryn_authored_result_entry(m->authored, value, i, &e));
                 litryn_quantity_evaluation q;
-                TRY(litryn_quantity_evaluate_named(m->allocator, m->source, m->id, m->authored, set,
-                                                   names, budget, &q));
+                TRY(litryn_quantity_evaluate_named(m->allocator, m->source, m->id, m->authored,
+                                                   e.target, names, budget, &q));
                 const litryn_quantity_rational *r = &q.value.as.scalar;
                 *valid = q.outcome == LITRYN_QUANTITY_EVALUATED &&
                          q.value.kind == LITRYN_QUANTITY_SCALAR && !r->negative &&
@@ -537,14 +535,12 @@ static litryn_result read_more(litryn_library_module *m, litryn_authored_handle 
             /* ["zero", "-calt"] as source's, kept canonical (litryn_presentation_features_sort)
              * in the module's text, which holds as many bytes as its source: each entry's five
              * bytes replace its string's six or more. */
-            litryn_authored_list tags;
-            TRY(litryn_authored_list_read(m->authored, value, &tags));
-            *valid = true;
+            *valid = n.kind == LITRYN_AUTHORED_SEQUENCE;
             const size_t start = m->text.length;
-            for (size_t i = 0; *valid && i < tags.count; ++i)
+            for (size_t i = 0; *valid && i < n.entry_count; ++i)
             {
-                litryn_authored_entry e = {0};
-                TRY(litryn_authored_list_item(m->authored, &tags, i, &e.target));
+                litryn_authored_entry e;
+                TRY(litryn_authored_result_entry(m->authored, value, i, &e));
                 litryn_authored_node_info s;
                 TRY(litryn_authored_result_node(m->authored, e.target, &s));
                 const size_t at = m->text.length;
@@ -567,7 +563,7 @@ static litryn_result read_more(litryn_library_module *m, litryn_authored_handle 
                 }
             }
             *valid = *valid && litryn_presentation_features_sort(
-                                   (unsigned char *)m->text.data + start, tags.count);
+                                   (unsigned char *)m->text.data + start, n.entry_count);
             p->as.text.data = (const unsigned char *)m->text.data + start;
             p->as.text.length = *valid ? m->text.length - start : 0;
             return LITRYN_OK;

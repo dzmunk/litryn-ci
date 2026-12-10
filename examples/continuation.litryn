@@ -6,7 +6,7 @@
 \page(cover, width: 6in, height: 9in){
   \frame(title-frame, x: 0.75in, y: 3in, width: 4.5in, height: 2in, text-style: title-style){A Field Guide to Slow Walking}
 }
-\paginate(guide, width: 6in, height: 9in, decorations: folios){
+\paginate(guide, width: 6in, height: 9in, decorations: [folios]){
 This guide begins on the page after the cover. Type anywhere in it: when a page fills, the next line moves to a new page made from the body flow, and the back page stays last. Delete text and the extra pages disappear again. Undo restores the exact source, and with it the original number of pages.
 
 Slow walking is not a sport and has no rules worth writing down. It asks only that you leave a little earlier than you need to, carry less than you think you will want, and agree with yourself in advance that arriving is optional. The route matters less than the attention you bring to it.

@@ -5,6 +5,7 @@
         "app/native_presentation.c": 7900,
         "app/native_publication.c": 8600,
         "src/authored_edit_range.c": 13400,
+        "src/publishing.c": 40600,
         "src/text_layout.c": 7300,
         "src/typography.c": 14600
     }

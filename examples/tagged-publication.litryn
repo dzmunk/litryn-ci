@@ -42,13 +42,13 @@ Read on to \link(details){the details on the next page}, or see the
 \quote{A quotation is set in from the text and read as one.}
 }}
 
-\story(sidebar, through: aside){A sidebar painted first and read last.}
+\story(sidebar, through: [aside]){A sidebar painted first and read last.}
 
-\page(first, width: 6in, height: 9in, decorations: running){
+\page(first, width: 6in, height: 9in, decorations: [running]){
  \rectangle(width: 6in, height: 0.25in, fill: (r: 228, g: 236, b: 244))
  \frame(aside, x: 1in, y: 7.5in, width: 4in, height: 1in)
  \frame(one, x: 1in, y: 1in, width: 4in, height: 6in)
 }
-\page(second, width: 6in, height: 9in, decorations: running){
+\page(second, width: 6in, height: 9in, decorations: [running]){
  \frame(two, x: 1in, y: 1in, width: 4in, height: 6in)
 }

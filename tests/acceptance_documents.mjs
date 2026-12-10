@@ -1532,7 +1532,7 @@ async function fixedCapacity() {
         await session.command('undo');
         assert.deepEqual(session.source, source);
         // Every frame has one text owner: a frame no story lists is a located refusal.
-        await session.replace('through: brief-frame', 'through: []');
+        await session.replace('through: [brief-frame]', 'through: []');
         await session.render();
         assert(session.current.problems.some((p) => p.code === 3047));
         await session.command('undo');
