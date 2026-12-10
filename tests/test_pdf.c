@@ -824,10 +824,36 @@ static void corruptions(void)
     printf("corruptions: %zu read, %zu refused\n", admitted, refused);
 }
 
+/* A value nested PDF_DEPTH deep (the page's dictionary and 31 levels in it, arrays and dictionaries
+ * in turn) reads in the stack a test has (docs/VALIDATION.md "Stack"); one level more is past the
+ * reader's bounds. */
+static litryn_pdf_refusal nested(size_t levels)
+{
+    static char page[1024];
+    size_t at = (size_t)snprintf(page, sizeof(page), "/Nested ");
+    for (size_t k = 0; k < levels; ++k)
+    {
+        at += (size_t)snprintf(page + at, sizeof(page) - at, k % 2 ? "<< /K " : "[");
+    }
+    at += (size_t)snprintf(page + at, sizeof(page) - at, "1");
+    for (size_t k = levels; k-- > 0;)
+    {
+        at += (size_t)snprintf(page + at, sizeof(page) - at, k % 2 ? " >>" : "]");
+    }
+    return page_alone(page, "<< >>");
+}
+
+static void nesting(void)
+{
+    CHECK(nested(31) == LITRYN_PDF_ADMITTED);
+    CHECK(nested(32) == LITRYN_PDF_BOUND);
+}
+
 int main(void)
 {
     fixtures();
     refusals();
+    nesting();
     damaged();
     hybrid();
     inflater();
@@ -835,7 +861,8 @@ int main(void)
     pdfx_scan();
     corruptions();
     puts("PASS pdf: classic and compressed cross-references, hybrid files, incremental updates, "
-         "rotation, every box and joined content streams read; encryption, annotations, optional "
+         "rotation, every box, joined content streams and values nested to the limit read; "
+         "encryption, annotations, optional "
          "content, unembedded fonts, filters, damaged tables, pages past the document, the memory "
          "bound, allocation failure and random corruption refused or read in bounds; PDF/X-4's "
          "DefaultRGB scopes and ICC versions");

@@ -186,7 +186,7 @@ int main(void)
 {
     const size_t mib = (size_t)1024 * 1024;
     const unsigned char structures[] =
-        "\\figure(width: 70%, caption: {Raw Content}, image: \"plot.png\")\n";
+        "\\figure(width: 70%, caption: [[Raw Content]], image: \"plot.png\")\n";
     const unsigned char expressions[] =
         "\\x(width: \\lua{return units.min(page.width / 2, units.cm(14))}, visible: \\lua{return n "
         "> 3 and enabled}, x: 2 * 3)\n";

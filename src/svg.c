@@ -9,7 +9,9 @@
 
 /* ---- Bounds --------------------------------------------------------------------------------- */
 
-#define SVG_DEPTH 64u       /* XML elements inside one another. */
+/* XML elements inside one another: a drawing this deep places in under 200 KiB of stack (test
+ * litryn.stack_svg-62; docs/VALIDATION.md "Stack"). */
+#define SVG_DEPTH 64u
 #define SVG_SCOPES 24u      /* Scopes a drawing opens inside one another. */
 #define SVG_NAMESPACES 16u  /* Namespace declarations one element makes. */
 #define SVG_REFERENCES 8u   /* Gradients referring to gradients. */

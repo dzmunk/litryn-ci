@@ -205,6 +205,7 @@ static const struct
     {3199u, "this command's Lua stopped with an error or a limit before giving its value: correct the Lua or its arguments", LITRYN_PROBLEM_CLASS_TEXT},
     {3200u, "a library's own value cannot come from Lua: the document using it may call this command in an option", LITRYN_PROBLEM_CLASS_DECLARATION},
     {3201u, "this script is nested too deep to be sized exactly: each script is 7/12 of the size of the text holding it; write fewer scripts inside one another", LITRYN_PROBLEM_CLASS_LAYOUT},
+    {3202u, "this maths is nested too deeply: at most 48 groups, scripts and arguments stand inside one another; nest fewer", LITRYN_PROBLEM_CLASS_TEXT},
     {3215u, "this image's file ends before its picture does, as a copy or download cut short leaves it: supply the whole file again, or open it in an image program and save it again", LITRYN_PROBLEM_CLASS_FILE},
     {3216u, "this image's data is damaged: a PNG chunk's checksum or compressed data, a JPEG's coded data or markers, a TIFF's strips or tiles, or bytes after a PNG's end do not read: save it again from the program that made it", LITRYN_PROBLEM_CLASS_FILE},
     {3217u, "decoding this image needs more memory than this computer could give it: close other work, or save a copy with fewer pixels", LITRYN_PROBLEM_CLASS_FILE},

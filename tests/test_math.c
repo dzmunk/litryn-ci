@@ -190,7 +190,7 @@ static void parse_refusals(void)
         deep[n++] = '}';
     }
     deep[n] = 0;
-    refused(deep, false, LITRYN_MATH_MALFORMED, LITRYN_MATH_DEPTH, 1);
+    refused(deep, false, LITRYN_MATH_NESTED, LITRYN_MATH_DEPTH, 1);
 }
 
 /* Every allocation may fail: the parse reports it, leaving nothing behind. */

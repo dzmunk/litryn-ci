@@ -147,6 +147,8 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
     add_test(NAME litryn.native_paint COMMAND litryn_native_paint_tests)
     if(LITRYN_BUILD_EDITOR)
         add_test(NAME litryn.native_edit_retries COMMAND litryn_native_paint_tests --edit-retries)
+        add_test(NAME litryn.native_deep_edit COMMAND litryn_native_paint_tests --deep-edit)
+        set_tests_properties(litryn.native_deep_edit PROPERTIES LABELS "stack;editor")
     endif()
     # White-box boundary checks compile the actual file-local writer, without a
     # production test API or a second decimal implementation.

@@ -298,7 +298,7 @@ static litryn_result enter(parser *p, size_t start)
 {
     if (++p->depth > LITRYN_MATH_DEPTH)
     {
-        return refuse(p, LITRYN_MATH_MALFORMED, start, 1,
+        return refuse(p, LITRYN_MATH_NESTED, start, 1,
                       "maths nests too deeply here: at most 48 groups, scripts or arguments");
     }
     return LITRYN_OK;

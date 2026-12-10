@@ -14,6 +14,8 @@
  * offset, occurrence or page number never stands in for one. Its names (ids, styles, kinds) are
  * held whole in its text, as long as they are written, and its records point to them there. */
 #define LITRYN_SEMANTIC_MAX_DEPTH 32
+/* Lists nest at most this deep; so deep they compile whole in under 192 KiB of stack (test
+ * litryn.stack_list-8; docs/VALIDATION.md "Stack"). */
 #define LITRYN_SEMANTIC_MAX_LIST_DEPTH 8
 
 typedef enum litryn_semantic_kind

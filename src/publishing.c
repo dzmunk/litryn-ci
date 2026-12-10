@@ -367,6 +367,8 @@ litryn_publishing_hint litryn_publishing_lowering_hint(litryn_u32 code)
             return LITRYN_PUBLISHING_HINT_MATH_FORM;
         case LITRYN_AUTHORED_LOWERING_MATH_ALIGN:
             return LITRYN_PUBLISHING_HINT_MATH_ALIGN;
+        case LITRYN_AUTHORED_LOWERING_MATH_DEPTH:
+            return LITRYN_PUBLISHING_HINT_MATH_DEPTH;
         default:
             return LITRYN_PUBLISHING_HINT_FORM;
     }

@@ -674,6 +674,42 @@ in place of 2 MiB), `syntax_revision` (patterns of 256 groups grow to 101 copies
 SHA-256 (`src/resource_digest.c`), which digests every font, image and pack a compile loads, is
 compiled optimized in a sanitizer tree and stays instrumented.
 
+### Stack
+
+Every native test program runs in the stack of the smallest supported host. Windows gives a
+program's main thread 1 MiB, and the CLI and the native editor worker run there; Linux and macOS give
+8 MiB and the Wasm worker has 2 MiB (`-sSTACK_SIZE`). CMake's test launcher (`tests/stack_limit.c`)
+lowers the soft stack limit to `LITRYN_TEST_STACK` before each test whose command is a target:
+1 MiB in an optimized tree, 4 MiB in a Debug or sanitizer tree, whose frames are larger and are not
+shipped (0 runs tests in the shell's stack). `litryn.test_stack_fits` and `litryn.test_stack_overflows` prove the limit is
+in force: half of it fits and one and a half times it overflows.
+
+A frame has a budget, enforced by the compiler in the optimized builds the engine ships as: 32 KiB
+for production code (`-Wframe-larger-than`, and GCC's `-Wstack-usage`), 512 KiB for a test
+program's fixtures. With link-time optimization (the Wasm engine, and native Clang programs
+linked by LLD or a GNU linker) code is generated at the link, so the link reports such a frame and
+its warnings are errors. A report too large for a frame lives in its owner or on the heap.
+`litryn.frame_budget` compiles a 64 KiB frame with the core library's options and requires the
+compiler to refuse it.
+
+Recursion is bounded by nesting limits, each documented beside its definition. At each limit's
+deepest admitted level a whole compile runs in the test stack, and one level deeper is a located
+refusal (`litryn.stack_*`). The smallest stack each compile needs, found by lowering `ulimit -s`:
+
+| Nesting | Deepest admitted | Release (GCC) | Debug, ASan (Clang) |
+| --- | --- | --- | --- |
+| Inline commands (the parser's depth) | 61 | 271 KiB | 503 KiB |
+| Lists | 8 | 159 KiB | 455 KiB |
+| Groups | 15 | 135 KiB | 327 KiB |
+| Maths | 48 | 207 KiB | 599 KiB |
+| SVG elements | 64 | 167 KiB | 327 KiB |
+
+A PDF value nested 32 deep reads in about 70 KiB (`litryn.pdf`), and a Lua value is spelled at most
+16 levels deep in a few KiB. Typing inside the 61st inline level prepares, edits and prepares again
+in 415 KiB (`litryn.native_deep_edit`), and every bundled example compiles in 176 KiB. A parser
+nesting level costs about 4 KiB. A change that grows a recursive frame or a limit repeats these
+measurements.
+
 ## Results and reproducibility
 
 `--evidence-dir NEW_DIRECTORY` optionally records source SHA/dirty state, commands,

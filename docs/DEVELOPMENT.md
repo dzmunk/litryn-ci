@@ -75,8 +75,9 @@ byte-identical.
 Root CMake composes options/warnings, providers, engine targets, host tools,
 EditorHost, TextDisplay, native hosts, tests and benchmarks. Upstream settings stay
 isolated. `Warnings.cmake` applies strict C17 warnings and warnings-as-errors to
-project targets; there are no source-local Clang demotions. Upstream libraries do
-not inherit project warning flags. Sanitizer instrumentation and link requirements
+project targets; there are no source-local Clang demotions. In optimized builds it also holds
+each production frame to 32 KiB and each test program's to 512 KiB ([VALIDATION](VALIDATION.md#stack)).
+Upstream libraries do not inherit project warning flags. Sanitizer instrumentation and link requirements
 remain explicit, including propagation from static archives to consumers.
 
 The native gate covers GCC Debug/Release and Clang Release. Compiler versions in
