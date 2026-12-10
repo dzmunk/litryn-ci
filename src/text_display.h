@@ -7,9 +7,6 @@
 #include "page_box.h"
 #include "stop_table.h"
 
-#include <limits.h>
-#include <stdint.h>
-
 /* Portable capture; no backend, VM, file or font-selection interfaces. */
 typedef struct litryn_text_display litryn_text_display;
 
@@ -311,58 +308,6 @@ litryn_result litryn_text_display_sign_line(void *user, size_t line,
  * range of the display's style numbers its draws use, from first_style. */
 typedef struct litryn_text_display_chunk litryn_text_display_chunk;
 
-/* A cluster as a page chunk keeps it (litryn_text_display_unpack_cluster): its numbers relative to
- * the page as above; its inline start a 40-bit signed number (high byte and low word: 128 inches
- * either side of the paper's origin), its width and shape advance 32-bit (under half an inch
- * across); its line, ordinal and counts 16-bit. Its spacing terms (word space, tracking, fixed
- * tracking, desired spacing, maths glue), zero for most clusters, are the chunk's spacing record
- * `extra` when SPACING; a cluster any of whose values would not fit is kept whole, the chunk's
- * wide cluster `extra` (WIDE). */
-typedef struct litryn_text_display_packed_cluster
-{
-    litryn_u32 inline_start;
-    int32_t width, shape_advance;
-    litryn_u32 source_cluster, first_glyph, text_start, logical_start, first_mapping, extra;
-    uint16_t line, visual_ordinal, glyph_count, logical_length, text_length, mapping_count;
-    signed char inline_start_high;
-    unsigned char flags, level, direction;
-} litryn_text_display_packed_cluster;
-
-#define LITRYN_TEXT_DISPLAY_PACKED_SUPPRESSED 1u
-#define LITRYN_TEXT_DISPLAY_PACKED_EMPTY 2u
-#define LITRYN_TEXT_DISPLAY_PACKED_SPACING 4u
-#define LITRYN_TEXT_DISPLAY_PACKED_WIDE 8u
-
-typedef struct litryn_text_display_spacing
-{
-    litryn_layout_unit word_space_delta, tracking_delta, fixed_tracking, desired_word_space,
-        desired_letter_spacing, math_glue_delta;
-} litryn_text_display_spacing;
-
-/* A draw as a page chunk keeps it: its numbers relative to the page; its origins 40-bit signed
- * numbers, its advances 32-bit; its line and style 16-bit; its face and horizontal scale entries
- * of the chunk's faces and scales. A draw any of whose values would not fit is kept whole: face
- * is then LITRYN_TEXT_DISPLAY_WIDE_DRAW and glyph the chunk's wide draw. */
-typedef struct litryn_text_display_packed_draw
-{
-    litryn_u32 inline_origin, block_origin;
-    int32_t inline_advance, block_advance;
-    litryn_u32 source_glyph, source_cluster, cluster, glyph;
-    uint16_t line, style;
-    unsigned char face, scale;
-    signed char inline_origin_high, block_origin_high;
-} litryn_text_display_packed_draw;
-
-#define LITRYN_TEXT_DISPLAY_WIDE_DRAW UCHAR_MAX
-/* The faces, and the scales, a chunk lists at most: a draw using another is kept whole. */
-#define LITRYN_TEXT_DISPLAY_CHUNK_FACES 255u
-
-/* A 40-bit signed number kept as its high byte and low word. */
-static inline litryn_layout_unit litryn_text_display_wide40(signed char high, litryn_u32 low)
-{
-    return (litryn_layout_unit)high * INT64_C(4294967296) + (litryn_layout_unit)low;
-}
-
 /* A range of another page's chunk standing for records [first_cluster, + cluster_count) and
  * [first_draw, + draw_count) of a page whose lines moved (PUBLISHING
  * "Proportionate updates"): its records, each page-relative number moved by these differences
@@ -380,8 +325,8 @@ typedef struct litryn_text_display_line_least
 typedef struct litryn_text_display_piece
 {
     const litryn_text_display_chunk *source; /* Whose records these are; NULL: the page's own. */
-    const litryn_text_display_packed_cluster *clusters;
-    const litryn_text_display_packed_draw *draws;
+    const litryn_text_display_cluster *clusters;
+    const litryn_text_draw *draws;
     size_t first_cluster, cluster_count, first_draw, draw_count;
     litryn_u32 line, source_cluster, source_glyph, glyph, mapping, cluster, style;
     size_t text, logical;
@@ -391,12 +336,8 @@ typedef struct litryn_text_display_piece
 typedef struct litryn_text_display_page_records
 {
     const litryn_text_display_chunk *chunk;
-    /* The chunk's records; NULL when the chunk is pieces. Without a chunk (a merged view's page),
-     * wide_clusters and wide_draws hold its records instead, every number global. */
-    const litryn_text_display_packed_cluster *clusters;
-    const litryn_text_display_packed_draw *draws;
-    const litryn_text_display_cluster *wide_clusters;
-    const litryn_text_draw *wide_draws;
+    const litryn_text_display_cluster *clusters; /* NULL when the chunk is pieces. */
+    const litryn_text_draw *draws;
     const litryn_text_draw_style *styles;
     /* A chunk of moved lines' ranges of other pages' chunks, read through these pieces. */
     const litryn_text_display_piece *pieces;
@@ -492,9 +433,6 @@ typedef struct litryn_text_display_view
     /* Of the matched lines, those carried: moved lines referenced as ranges of the previous
      * display's chunks without their records being built (PUBLISHING "Proportionate updates"). */
     size_t carried_lines;
-    /* Of the records this capture packed into chunks, those kept whole because a value would not
-     * fit (litryn_text_display_packed_cluster, _draw): none for ordinary text. */
-    size_t wide_records;
     /* Lines of pending pages (exact_pages) whose clusters and glyphs geometry took from the
      * previous display, on a matched page or matched alone: those it did not build again. */
     size_t pending_taken_lines;
@@ -514,109 +452,6 @@ typedef struct litryn_text_display_view
      * exact, no later text reading them); exact_pages is at least this. */
     size_t sources_exact;
 } litryn_text_display_view;
-
-/* One allocation: this header, then its pieces, styles, glyph uses, spacing records, wide records,
- * faces and scales, then its packed clusters and draws. Immutable once built. */
-struct litryn_text_display_chunk
-{
-    litryn_allocator allocator;
-    size_t references, bytes;
-    /* Its clusters' lines, and its draws', never decrease (litryn_text_display_lines_ascending). */
-    bool ascending;
-    /* Each face and glyph its draws use, once, in the order of first use: face << 32 | glyph; none
-     * (unlisted) when a draw's face value names a variable face's instance, which that packing
-     * cannot hold (font_resources.h), and readers walk its draws instead. */
-    const litryn_u64 *uses;
-    size_t use_count;
-    bool unlisted;
-    /* A chunk of pieces: its records are ranges of other flat chunks, each held once per piece
-     * that names it, and its own records for lines built afresh. */
-    const litryn_text_display_piece *pieces;
-    size_t piece_count;
-    /* What its packed records name (litryn_text_display_packed_cluster, _draw): face values, and
-     * horizontal scales as numerator and denominator. */
-    const litryn_text_display_spacing *spacing;
-    const litryn_text_display_cluster *wide_clusters;
-    const litryn_text_draw *wide_draws;
-    const litryn_u64 *faces, *scales;
-};
-
-/* A packed cluster and draw of chunk c as their records. */
-static inline litryn_text_display_cluster
-litryn_text_display_unpack_cluster(const litryn_text_display_chunk *c,
-                                   const litryn_text_display_packed_cluster *x)
-{
-    if (x->flags & LITRYN_TEXT_DISPLAY_PACKED_WIDE)
-    {
-        return c->wide_clusters[x->extra];
-    }
-    const litryn_layout_unit start =
-        litryn_text_display_wide40(x->inline_start_high, x->inline_start);
-    litryn_text_display_cluster y = {
-        .geometry = {.inline_start = start,
-                     .shape_advance = x->shape_advance,
-                     .inline_end = start + x->width,
-                     .source_cluster = x->source_cluster,
-                     .line = x->line,
-                     .visual_ordinal = x->visual_ordinal,
-                     .first_glyph = x->first_glyph,
-                     .glyph_count = x->glyph_count,
-                     .suppressed = (x->flags & LITRYN_TEXT_DISPLAY_PACKED_SUPPRESSED) != 0,
-                     .display_empty = (x->flags & LITRYN_TEXT_DISPLAY_PACKED_EMPTY) != 0},
-        .logical_start = x->logical_start,
-        .text_start = x->text_start,
-        .logical_length = x->logical_length,
-        .first_mapping = x->first_mapping,
-        .mapping_count = x->mapping_count,
-        .text_length = x->text_length,
-        .level = x->level,
-        .direction = (litryn_typesetting_direction)x->direction};
-    if (x->flags & LITRYN_TEXT_DISPLAY_PACKED_SPACING)
-    {
-        const litryn_text_display_spacing *s = &c->spacing[x->extra];
-        y.geometry.word_space_delta = s->word_space_delta;
-        y.geometry.tracking_delta = s->tracking_delta;
-        y.geometry.fixed_tracking = s->fixed_tracking;
-        y.geometry.desired_word_space = s->desired_word_space;
-        y.geometry.desired_letter_spacing = s->desired_letter_spacing;
-        y.geometry.math_glue_delta = s->math_glue_delta;
-    }
-    return y;
-}
-
-static inline litryn_text_draw
-litryn_text_display_unpack_draw(const litryn_text_display_chunk *c,
-                                const litryn_text_display_packed_draw *x)
-{
-    if (x->face == LITRYN_TEXT_DISPLAY_WIDE_DRAW)
-    {
-        return c->wide_draws[x->glyph];
-    }
-    return (litryn_text_draw){
-        .geometry = {.face = {c->faces[x->face]},
-                     .inline_origin =
-                         litryn_text_display_wide40(x->inline_origin_high, x->inline_origin),
-                     .block_origin =
-                         litryn_text_display_wide40(x->block_origin_high, x->block_origin),
-                     .inline_advance = x->inline_advance,
-                     .block_advance = x->block_advance,
-                     .horizontal_scale_numerator = c->scales[2u * x->scale],
-                     .horizontal_scale_denominator = c->scales[2u * x->scale + 1u],
-                     .source_glyph = x->source_glyph,
-                     .source_cluster = x->source_cluster,
-                     .line = x->line,
-                     .cluster = x->cluster,
-                     .glyph = x->glyph},
-        .style = x->style};
-}
-
-/* The chunk holding a piece's records: its source, or the page's own chunk. */
-static inline const litryn_text_display_chunk *
-litryn_text_display_piece_chunk(const litryn_text_display_page_records *r,
-                                const litryn_text_display_piece *p)
-{
-    return p->source ? p->source : r->chunk;
-}
 
 /* The piece holding cluster k (draws: draw k) of a page whose chunk is pieces: the last one
  * starting at or before it, found by halving (pieces are in record order). */
@@ -647,12 +482,10 @@ litryn_text_display_raw_cluster(const litryn_text_display_page_records *r, size_
 {
     if (!r->piece_count)
     {
-        return r->wide_clusters ? r->wide_clusters[k]
-                                : litryn_text_display_unpack_cluster(r->chunk, r->clusters + k);
+        return r->clusters[k];
     }
     const litryn_text_display_piece *p = litryn_text_display_piece_of(r, k, false);
-    litryn_text_display_cluster c = litryn_text_display_unpack_cluster(
-        litryn_text_display_piece_chunk(r, p), p->clusters + (k - p->first_cluster));
+    litryn_text_display_cluster c = p->clusters[k - p->first_cluster];
     c.geometry.source_cluster += p->source_cluster;
     c.geometry.line += p->line;
     c.geometry.first_glyph += p->glyph;
@@ -669,12 +502,10 @@ litryn_text_display_raw_draw(const litryn_text_display_page_records *r, size_t k
 {
     if (!r->piece_count)
     {
-        return r->wide_draws ? r->wide_draws[k]
-                             : litryn_text_display_unpack_draw(r->chunk, r->draws + k);
+        return r->draws[k];
     }
     const litryn_text_display_piece *p = litryn_text_display_piece_of(r, k, true);
-    litryn_text_draw d = litryn_text_display_unpack_draw(litryn_text_display_piece_chunk(r, p),
-                                                         p->draws + (k - p->first_draw));
+    litryn_text_draw d = p->draws[k - p->first_draw];
     d.geometry.source_glyph += p->source_glyph;
     d.geometry.source_cluster += p->source_cluster;
     d.geometry.line += p->line;

@@ -439,13 +439,10 @@ static size_t cluster_lower(const builder *b, size_t boundary)
         low = buckets[bucket];
         high = buckets[bucket + 1];
     }
-    /* The range lies in a paragraph or a few: the reader seeks its piece once or a few times. */
-    litryn_typesetting_reader read = litryn_typesetting_read(&b->text, LITRYN_TYPESETTING_CLUSTERS);
     while (low < high)
     {
         size_t mid = low + (high - low) / 2;
-        if (litryn_typesetting_cluster_in(litryn_typesetting_reader_piece(&read, mid), mid)
-                .logical_start < boundary)
+        if (litryn_typesetting_cluster_at(&b->text, mid).logical_start < boundary)
         {
             low = mid + 1;
         }
