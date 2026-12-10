@@ -135,7 +135,7 @@ try {
             second.at >= first.at &&
                 second.at < blockEnd + shift &&
                 !second.taken.trim() &&
-                !second.written.replace(/\\blankline(\(\))?/g, '').trim(),
+                !second.written.replace(/\\blankline\{\}/g, '').trim(),
             `${stage}: the second Enter adds an empty paragraph at the caret, in the block: ${JSON.stringify(second)}`,
         );
         assert.equal(

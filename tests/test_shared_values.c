@@ -890,13 +890,13 @@ static bool lua_visuals(void)
 {
     const litryn_allocator a = litryn_allocator_system();
     static const char text[] = "\\command(drawn, returns: visual){ return 1 }\n"
-                               "\\page(p,width:4in,height:4in){\n  \\drawn()\n}\n";
-    const size_t call = (size_t)(strstr(text, "\\drawn()") - text);
+                               "\\page(p,width:4in,height:4in){\n  \\drawn{}\n}\n";
+    const size_t call = (size_t)(strstr(text, "\\drawn{}") - text);
     litryn_publishing_lua_values *values = NULL;
     CHECK(litryn_publishing_lua_values_create(a, &values) == LITRYN_OK);
     doc d;
     CHECK(doc_open_values(&d, text, values));
-    CHECK(refused_at(&d, text, "\\drawn()", LITRYN_PUBLISHING_HINT_LUA_TRUST));
+    CHECK(refused_at(&d, text, "\\drawn{}", LITRYN_PUBLISHING_HINT_LUA_TRUST));
     litryn_publishing_lua_miss miss;
     CHECK(litryn_publishing_lua_values_misses(values) == 1 &&
           litryn_publishing_lua_values_miss(values, 0, &miss) == LITRYN_OK && miss.visual &&
@@ -918,7 +918,7 @@ static bool lua_visuals(void)
     for (size_t i = 0; i < d.view.graphic_count; ++i)
     {
         CHECK(d.view.graphics[i].whole.start == call &&
-              d.view.graphics[i].whole.length == strlen("\\drawn()"));
+              d.view.graphics[i].whole.length == strlen("\\drawn{}"));
     }
 
     /* Each allocation of the build failing in turn. */

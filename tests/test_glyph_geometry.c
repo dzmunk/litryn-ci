@@ -286,7 +286,7 @@ static bool signed_fixtures(void)
                      .empty = mode == 3,
                      .combined = mode == 4,
                      .zero = mode == 5};
-        const char *text = mode == 6   ? "ab\\space()cd"
+        const char *text = mode == 6   ? "ab\\space{}cd"
                            : mode == 7 ? "אבג דהו"
                            : mode == 9 ? "a b c"
                                        : "abcde f";
@@ -545,7 +545,7 @@ static bool logical_start(void)
 
 static bool fixtures(void)
 {
-    const char *texts[] = {"", "abc", "a b c", "אבג דהו", "abc אבג", "\\newline()\\newline()",
+    const char *texts[] = {"", "abc", "a b c", "אבג דהו", "abc אבג", "\\newline{}\\newline{}",
                            "ab­", "a \\format(font-family: \"Other\", font-size: 2em){b}",
                            /* Fixed letter spacing (LANGUAGE §6) of a size of one unit: mixed
                             * runs, a word space, a right-to-left run, a negative amount, a run
@@ -920,7 +920,7 @@ static bool frame_paint(void)
     destroy(&f);
     setup s = {0};
     backend backend_value = {0};
-    CHECK(prepare(&s, "a\\newline()b\\newline()c\\newline()d\\newline()e\\newline()f\\newline()g",
+    CHECK(prepare(&s, "a\\newline{}b\\newline{}c\\newline{}d\\newline{}e\\newline{}f\\newline{}g",
                   0, &backend_value, LITRYN_TYPESETTING_LTR));
     litryn_line_compose_report cr;
     litryn_line_compose_view cv;

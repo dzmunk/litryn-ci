@@ -451,7 +451,7 @@ const start = (needle) => (source) => source.indexOf(needle);
 const report = await scenario('tests/fixtures/flow/uniform-report.litryn', [
     { label: 'one-character', at: start('Continuation places'), text: 'Z' },
     { label: 'undo', undo: true },
-    { label: 'placement', at: start('Continuation places'), text: '\\blankline\n\n' },
+    { label: 'placement', at: start('Continuation places'), text: '\\blankline{}\n\n' },
     { label: 'undo-placement', undo: true },
     {
         label: 'line-added',
@@ -479,7 +479,7 @@ const fieldNotes = await scenario(
     [
         { label: 'one-character', at: start('The river begins here'), text: 'Z' },
         { label: 'undo', undo: true },
-        { label: 'placement', at: start('The river begins here'), text: '\\blankline\n\n' },
+        { label: 'placement', at: start('The river begins here'), text: '\\blankline{}\n\n' },
         { label: 'undo-placement', undo: true },
         { label: 'later-character', at: start('The pale strip makes'), text: 'Z' },
         { label: 'undo-later', undo: true },

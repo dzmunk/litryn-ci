@@ -531,7 +531,7 @@ static bool neighbors(void)
                  {"אב גד", 5},
                  {"אב abc", 5},
                  {"ab \\format(font-family: \"Other\"){cd}", 3},
-                 {"x\\newline()ab cd", 5}};
+                 {"x\\newline{}ab cd", 5}};
 
     for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i)
     {
@@ -623,7 +623,7 @@ static bool admission(void)
     CHECK(b.fonts == 0 && b.shapes == 0);
     cleanup(&s);
     b = (backend){.boundary = 5};
-    CHECK(prepare(&s, "x\\newline()ab cd", &b, 0, 15));
+    CHECK(prepare(&s, "x\\newline{}ab cd", &b, 0, 15));
     q = request(&s, &b);
     q.handoff.line_start = 0;
     CHECK(litryn_line_reconstruct_build(litryn_allocator_system(), &q, &r) == LITRYN_OK &&

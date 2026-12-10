@@ -100,7 +100,7 @@ static bool continuations_answer(const litryn_native_edit *v, size_t start, size
  * text and a selection holding it each remove its whole command in one Undo step (with one of the
  * spaces around it, so no two collapse), equal to a cold compile; typing at its stops goes into
  * the text beside it; text elsewhere in its paragraph is deleted as before; an object alone in its
- * paragraph leaves `\blankline`; random edits commit equal to cold with their braces
+ * paragraph leaves `\blankline{}`; random edits commit equal to cold with their braces
  * kept, or refuse unchanged. */
 /* Inline maths broken across lines (math_parse.h) is one object for editing: no caret stop
  * inside it; Backspace after it and Delete before it, from its own stops and from the text's
@@ -1111,9 +1111,9 @@ static bool boxes_resume_search(bool verify)
                          "\\paginate(s,width:4in,height:11in,margin:0.5in){");
     for (size_t i = 0; i < 260; ++i)
     {
-        const char *box = i == 60    ? " \\mark()"
+        const char *box = i == 60    ? " \\mark{}"
                           : i == 120 ? " \\(a^2 + b^2 = c^2\\)"
-                          : i == 180 ? "\\tab()"
+                          : i == 180 ? "\\tab{}"
                                      : "";
         n += (size_t)snprintf(source + n, sizeof(source) - n, "%s%s%s", i ? " " : "",
                               words[(i * 7 + i / 3) % 12], box);
@@ -1144,7 +1144,9 @@ static bool boxes_resume_search(bool verify)
 
     size_t edges[sizeof(edits) / sizeof(*edits) + 1] = {0};
     session_native.verify_pages = verify;
-    test_allocator_state memory = {0};
+    static test_allocation tracking[16384];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
     litryn_live_policy policy = session_policy();
     policy.editable = true;
     litryn_editor_session *session;

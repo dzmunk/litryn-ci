@@ -162,10 +162,10 @@ static bool prefix_matrix(void)
 {
     const char *texts[] = {"aa bb abcdefghijklmnop zz",
                            "aa bb ab­cdefghijklmnop zz",
-                           "aa bb abcdefghijklmnop\\newline()zz",
+                           "aa bb abcdefghijklmnop\\newline{}zz",
                            "aa bb abcdefghijklmnop\xe2\x80\xa8zz",
                            "aa bb abcdefghijklmnop\xe2\x80\xa8",
-                           "aa bb abcdefghijklmnop\\space()zz",
+                           "aa bb abcdefghijklmnop\\space{}zz",
                            "aa bb abcאבגdef zz",
                            "אב גד אבגדהוזחטיכלמנסעפצקרשת אב",
                            "aa bb abcdefgh\\format(font-size: 1.5em){ijkl}mnop zz",

@@ -30,7 +30,7 @@ recorded reason.
 | P4 | **Writing reads like writing.** Semantic commands are short and LaTeX-like; prose never needs a property bag; common source stays short. | HTML-like tag and attribute soup. |
 | P5 | **A name means one thing everywhere**, with one type. | `layout` as both a command and an option; `none` meaning "off" in one place and "jump" in another. |
 | P6 | **Reuse whole things by name.** Styles, values, artworks and commands are declared with a name and used whole. A use varies only through what the thing offers: inputs, a style's `base`, options. | Overrides of a reused thing's parts; hidden linked state. |
-| P7 | **Omission is the documented default.** Where no default means anything, the option is required. `()` is the empty option list, accepted on any command: it sets nothing, so it means exactly what omitting the options does. | `auto` spellings, arbitrary sizes. |
+| P7 | **Omission is the documented default.** Where no default means anything, the option is required. | `auto` spellings, empty parentheses, arbitrary sizes. |
 | P8 | **Refer to a thing by writing it.** A call can stand as a value: `clip: \ellipse(…)`, `for: \heading(level: 2)`. | Parallel record spellings such as `(kind: ellipse)`; role strings such as `heading-2`. |
 | P9 | **Separate operations are separate commands.** An option is a setting of one operation, never a switch between operations; neither is the layout of the source. | `op: intersect`, `block: true`, a command whose meaning depends on standing alone on its lines, `data: "M0 0 L…"`. |
 | P10 | **Source and release decide the pages.** The language holds exactly what decides what appears on the pages. The Litryn release (its bundled fonts, hyphenation patterns, shaping and line-breaking data) is chosen in the editor or project settings, or `litryn compile --release 2026.1`, as a LaTeX user chooses a compiler; it is never written in the document. The GUI copies and performs one-time actions that write ordinary source; workspace state never changes the pages. How pages are written out (PDF standard, compression, marks, page range) is a tool setting, not language. The same source and release give the same pages on every machine. The document's identity (title, author, description, keywords) is part of its output. | Hidden template, preset or layer state; date- or machine-dependent output; release or export settings in the document. |
@@ -3112,7 +3112,7 @@ its natural size (the far corner of its bounds from its origin), with a group's 
 `Lead \rectangle(width: 4mm, height: 2mm, fill: black) tail.` A `returns: visual` call is drawn
 alike, as an artwork holding what its Lua builds, and takes no option of its own
 ([SCRIPTING](SCRIPTING.md#visual-results)). An artwork's use, `\cone(alt: "…")`, stands as a group
-with no box holding it does, with `alt`, a size, its inputs and a group's anchors; `\cone()` ends
+with no box holding it does, with `alt`, a size, its inputs and a group's anchors; `\cone{}` ends
 its name where text follows. Its frames' text is set in each copy, reading that page's fields. Tagged
 PDF reads each object's `alt` as [OUTPUT](OUTPUT.md#tagged-pdf-profile) says. Editing an object in
 its line is [EDITOR_APP's](EDITOR_APP.md#structure-on-the-page).
@@ -3417,11 +3417,10 @@ The second part starts on a page of its own.
 
 #### Exact behaviour
 
-`\space` is one word space written explicitly, which the source's own spacing does not merge away
+`\space{}` is one word space written explicitly, which the source's own spacing does not merge away
 ([EDITING](EDITING.md#literal-spaces)). Unicode spaces typed directly are kept, and ordinary spaces
 beside `\space`, `\tab` and `\newline` merge into them. `\blankline` is one line high and draws
-nothing. An atom takes no body: `()` ends its name before text (`\tab()x`), and `{}` after one is the
-takes-no-body problem.
+nothing. An atom takes no body: `{}` after one only ends its name (`\tab{}x`).
 
 `\break` stands between paragraphs, as `\blankline` does, and draws nothing: the paragraph after it
 starts where its kind says, whatever its own style's `break-before` says, and the paragraph before
@@ -3683,8 +3682,7 @@ formats, `\verb` and `\verbatim`.
 
 **Option classes.** Every option is a *property* (styles may set it, and the cascade resolves it), *identifying* (it selects the element in `for:` and is written on the element: `\heading(level)`, `\list(kind, level)`, `\figure(kind)`) or *element-only* (identity, structure, placement and content: `id`, `x`, `y`, `width`, `height`, `area`, `through`, `anchor`, `alt`, `layer`, `file`, `start`, `header-rows`, …). The reference marks each option. A style that sets an identifying or element-only option is an error.
 
-**Tokens** ([FRONTEND](FRONTEND.md#grammar) owns their exact form). A command name is letters, digits and hyphens, starting with a letter; a hyphen continues it only when a letter or digit follows. Dotted segments qualify a name (`house.body`, `\tide.round`) or read a record field (`card.width`). Options attach only directly after the name: in `\ref(wall) (above)` the second parenthesis is text. At most one body or literal group follows, directly after the name or the options; anything after it is text. Ordinary spaces next to `\tab`, `\newline` or `\space` merge into it; next to any other command they are kept. Parentheses hold options and braces hold content. A command written without options or a body ends at a space, punctuation or a line end; before a letter, a digit, `(`, a hyphen that a letter or digit follows, or a dot that a letter follows, it ends with
-empty options `()` (the editor writes them before any hyphen, which typing could extend, and keeps a sentence's dot bare, `\tab.`, ending the name before it when a letter comes after it): `\page-number()th`, `\page-number()(draft)`. `()` is accepted after any command and means nothing (`\strong(){word}` is `\strong{word}`); after a command whose options are required it is that command's missing-option problem. `{}` is always a body: after a command that takes none it is the takes-no-body problem, and on a content command it formats nothing. Escapes: `\\`, `\{`, `\}`, `\^`, `\_` and `\|` write those characters; `\(` starts inline maths and `\)` ends it; `\-` is a discretionary hyphen; `\--` writes two hyphens; a backslash before any other punctuation writes it.
+**Tokens** ([FRONTEND](FRONTEND.md#grammar) owns their exact form). A command name is letters, digits and hyphens, starting with a letter; a hyphen continues it only when a letter or digit follows. Dotted segments qualify a name (`house.body`, `\tide.round`) or read a record field (`card.width`). Options attach only directly after the name: in `\ref(wall) (above)` the second parenthesis is text. At most one body or literal group follows, directly after the name or the options; anything after it is text. Ordinary spaces next to `\tab`, `\newline` or `\space` merge into it; next to any other command they are kept. Any command may be followed by an empty body `{}`, which means nothing, to end it before text: `\page-number{}(draft)`. Escapes: `\\`, `\{`, `\}`, `\^`, `\_` and `\|` write those characters; `\(` starts inline maths and `\)` ends it; `\-` is a discretionary hyphen; `\--` writes two hyphens; a backslash before any other punctuation writes it.
 
 **Names in use.** A declared name written as a command uses it. An artwork is placed: `\tag(x: 5mm){Methods}`, with a use's options (`x`, `y`, `anchor`, `layer`, `style`, `alt` and the wrap options) and the artwork's inputs, its body shown at `\body`. A `\let` string or number is shown as text: `\edition`. A `\let` outline is drawn, with placement and paint options only: `\badge(x: 5mm, fill: sand)`; it joins a `\union`, `\intersect` or `\subtract` the same way. A `\command` is called. A value of any other kind written as a command is an error. In option values names stay bare, `fill: rust`, `decorations: [folio]`, and a call is written only to give inputs: `[\header(tone: rust){Results}]`.
 

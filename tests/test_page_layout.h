@@ -144,7 +144,7 @@ static bool page_layout_frames(void)
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&memory, &fonts, 0));
     const char *body = "Alpha beta fi é punctuation. More words wrap onto the next line.\n\n"
-                       "\\blankline()\n\n\\blankline()\n\nאבג English words.\n\n"
+                       "\\blankline{}\n\n\\blankline{}\n\nאבג English words.\n\n"
                        "Another paragraph with enough text to make a later page.\n\nFinal.";
     for (unsigned variant = 0; variant < 4; ++variant)
     {
