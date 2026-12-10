@@ -84,7 +84,7 @@ static bool examples(const char *main_example)
                         "doc.strong({body=doc.forward(body)}) }",
                         0, cross, 2, 1, 1));
     const char *breaks[] = {"a \n\nb"};
-    CHECK(check_preview("a\\space{}\\newline{}\\newline{}b", 0, breaks, 1, 0, 0));
+    CHECK(check_preview("a\\space()\\newline()\\newline()b", 0, breaks, 1, 0, 0));
     for (unsigned newline = 0; newline < 2; ++newline)
     {
         char converted[8192];

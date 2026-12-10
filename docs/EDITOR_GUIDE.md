@@ -134,7 +134,7 @@ The editor's address with `#kit` shows every control in each state.
 Open: **File → New…**, **Create document**.
 
 1. Click in the page and type `Hej med dig! Hvordan går det.` Open Source (Ctrl+`): the text
-   stands inside `\paginate(text){…}`, a space typed last written `\space{}` until a word follows.
+   stands inside `\paginate(text){…}`, a space typed last written `\space` until a word follows.
 2. Click to the right of the text or below it: the caret goes to the nearest place in the text.
    Hold Backspace until the paragraph is empty: the caret stays in it, and one **Edit → Undo**
    brings every character back, the caret after them on the page, which keeps the keyboard.
@@ -274,7 +274,7 @@ Open **Balanced columns**.
    text goes into the first cell.
 4. Open **Counters**, click in the caption `Depths at the weir.` after `Depths ` and press Enter:
    the figure ends there and `at the weir.` follows it as a paragraph. Undo and press Shift+Enter
-   instead: the caption keeps one paragraph, `\newline{}` breaking its line.
+   instead: the caption keeps one paragraph, `\newline` breaking its line.
 5. Open **Text in a frame**, click in the headline and Shift+click in the article: the selection
    stays in the headline, reaching its end toward the article, as a selection never spans two
    stories, and nothing is refused.

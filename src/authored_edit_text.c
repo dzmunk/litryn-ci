@@ -8,6 +8,9 @@
 #include "syntax_internal.h"
 #include <string.h>
 
+/* The explicit space the planners write where a space would otherwise merge or be lost. */
+#define SPACE_ATOM "\\space" LITRYN_EDIT_NAME_END
+
 typedef struct retained_line
 {
     bool affected, left_break, right_break, left_edge, right_edge;
@@ -258,14 +261,110 @@ static bool command_input_ahead(const command_stream *stream)
     return next == '[';
 }
 
+/* The command ending exactly at `position` whose name nothing ends (no options, body or literal
+ * group), or a comment holding the byte before it, read up from that byte's leaf. */
+static litryn_result atom_ending(const litryn_syntax_tree *syntax, size_t position,
+                                 litryn_authored_edit_measurement *work, size_t *atom,
+                                 size_t *comment)
+{
+    *atom = LITRYN_SYNTAX_NONE;
+    *comment = LITRYN_SYNTAX_NONE;
+    size_t leaf;
+    const litryn_result status = litryn_edit_leaf_at(syntax, position - 1, &leaf, work);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    for (size_t entry = leaf; entry != LITRYN_SYNTAX_NONE;
+         entry = litryn_syntax_parent_entry(syntax, entry))
+    {
+        const litryn_syntax_record *record = litryn_syntax_record_at(syntax, entry);
+        ++work->syntax_records_inspected;
+        if (record->as.node.kind == LITRYN_SYNTAX_COMMENT)
+        {
+            *comment = entry;
+            break;
+        }
+        if (record->as.node.kind == LITRYN_SYNTAX_SPACE ||
+            record->as.node.kind == LITRYN_SYNTAX_NEWLINE ||
+            record->as.node.kind == LITRYN_SYNTAX_CONSTRUCT ||
+            record->as.node.kind == LITRYN_SYNTAX_STRONG ||
+            record->as.node.kind == LITRYN_SYNTAX_EMPHASIS ||
+            record->as.node.kind == LITRYN_SYNTAX_STRIKE ||
+            record->as.node.kind == LITRYN_SYNTAX_UNDERLINE ||
+            record->as.node.kind == LITRYN_SYNTAX_SUPERSCRIPT ||
+            record->as.node.kind == LITRYN_SYNTAX_SUBSCRIPT ||
+            record->as.node.kind == LITRYN_SYNTAX_LUA)
+        {
+            if (record->as.node.flags == 0 &&
+                litryn_edit_record_start(syntax, entry) + record->as.node.length == position)
+            {
+                *atom = entry;
+            }
+            break;
+        }
+        if (record->as.node.kind == LITRYN_SYNTAX_PARAGRAPH)
+        {
+            break;
+        }
+    }
+    return LITRYN_OK;
+}
+
+static bool ascii_letter(int byte)
+{
+    return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z');
+}
+
+/* Whether a bare name ends at `position - 1`, before the retained dot there: a letter written at
+ * `position` would make the name, the dot and the letter one qualified name (`\\tab.x`). The
+ * caller read the dot; the name must be retained too, no earlier edit reaching it. */
+static litryn_result name_before_dot(const litryn_source *source, const litryn_syntax_tree *syntax,
+                                     const litryn_authored_plan_edit *edits, size_t index,
+                                     size_t position, litryn_authored_edit_measurement *work,
+                                     bool *found)
+{
+    *found = false;
+    if (position < 3 ||
+        (index != 0 && edits[index - 1].start + edits[index - 1].delete_length >= position - 1))
+    {
+        return LITRYN_OK;
+    }
+    unsigned char last = 0;
+    litryn_source_cursor cursor;
+    litryn_result status = litryn_source_cursor_seek(source, position - 2, &cursor);
+    const unsigned char *bytes = NULL;
+    size_t length = 0;
+    if (status == LITRYN_OK && litryn_source_cursor_span(&cursor, &bytes, &length))
+    {
+        last = bytes[0];
+        ++work->context_bytes_inspected;
+    }
+    if (status != LITRYN_OK || last == 0 || last == ')' || last == '}')
+    {
+        return status;
+    }
+    size_t atom;
+    size_t comment;
+    status = atom_ending(syntax, position - 1, work, &atom, &comment);
+    if (status == LITRYN_OK && atom != LITRYN_SYNTAX_NONE)
+    {
+        const size_t atom_start = litryn_edit_record_start(syntax, atom);
+        *found =
+            index == 0 || edits[index - 1].start + edits[index - 1].delete_length <= atom_start;
+    }
+    return status;
+}
+
 litryn_result litryn_edit_command_join(const litryn_source *source,
                                        const litryn_syntax_tree *syntax,
                                        const litryn_authored_plan_edit *edits, size_t count,
-                                       size_t index, bool *terminate,
+                                       size_t index, bool *terminate, bool *dot,
                                        litryn_authored_edit_measurement *work,
                                        litryn_authored_edit_capability *capability)
 {
     *terminate = false;
+    *dot = false;
     /* A generated closing wrapper can expose a new input at the right join.
      * Inspect the complete batch directly after that payload. */
     const litryn_authored_plan_edit *edit = &edits[index];
@@ -350,6 +449,15 @@ litryn_result litryn_edit_command_join(const litryn_source *source,
         }
         const unsigned char byte = left_bytes[position - left_start - 1];
         ++work->context_bytes_inspected;
+        if (byte == '.' && position == edits[index].start && ascii_letter(first))
+        {
+            status = name_before_dot(source, syntax, edits, index, position, work, dot);
+            *terminate = *dot;
+            if (status != LITRYN_OK || *dot)
+            {
+                return status;
+            }
+        }
         /* A retained partial literal opener can be completed by this edit. */
         if (byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n' || byte == '[' ||
             byte == '=')
@@ -357,46 +465,12 @@ litryn_result litryn_edit_command_join(const litryn_source *source,
             --position;
             continue;
         }
-        size_t leaf;
-        status = litryn_edit_leaf_at(syntax, position - 1, &leaf, work);
+        size_t atom;
+        size_t comment;
+        status = atom_ending(syntax, position, work, &atom, &comment);
         if (status != LITRYN_OK)
         {
             return status;
-        }
-        size_t atom = LITRYN_SYNTAX_NONE;
-        size_t comment = LITRYN_SYNTAX_NONE;
-        for (size_t entry = leaf; entry != LITRYN_SYNTAX_NONE;
-             entry = litryn_syntax_parent_entry(syntax, entry))
-        {
-            const litryn_syntax_record *record = litryn_syntax_record_at(syntax, entry);
-            ++work->syntax_records_inspected;
-            if (record->as.node.kind == LITRYN_SYNTAX_COMMENT)
-            {
-                comment = entry;
-                break;
-            }
-            if (record->as.node.kind == LITRYN_SYNTAX_SPACE ||
-                record->as.node.kind == LITRYN_SYNTAX_NEWLINE ||
-                record->as.node.kind == LITRYN_SYNTAX_CONSTRUCT ||
-                record->as.node.kind == LITRYN_SYNTAX_STRONG ||
-                record->as.node.kind == LITRYN_SYNTAX_EMPHASIS ||
-                record->as.node.kind == LITRYN_SYNTAX_STRIKE ||
-                record->as.node.kind == LITRYN_SYNTAX_UNDERLINE ||
-                record->as.node.kind == LITRYN_SYNTAX_SUPERSCRIPT ||
-                record->as.node.kind == LITRYN_SYNTAX_SUBSCRIPT ||
-                record->as.node.kind == LITRYN_SYNTAX_LUA)
-            {
-                if (record->as.node.flags == 0 &&
-                    litryn_edit_record_start(syntax, entry) + record->as.node.length == position)
-                {
-                    atom = entry;
-                }
-                break;
-            }
-            if (record->as.node.kind == LITRYN_SYNTAX_PARAGRAPH)
-            {
-                break;
-            }
         }
         if (comment != LITRYN_SYNTAX_NONE)
         {
@@ -419,16 +493,16 @@ litryn_result litryn_edit_command_join(const litryn_source *source,
         {
             return status;
         }
-        const int next = command_peek(&stream, 0);
         const bool bare = byte != ')' && byte != '}';
-        /* A hyphen is shielded whatever follows it: a letter typed next would join the name. */
+        /* The one rule of every name the editor ends (litryn_edit_name_needs_end). */
+        const int next = command_peek(&stream, 0);
         const bool extends_name =
-            bare && (litryn_parser_name_continues(next, -1) || next == '-' || next == '.');
+            bare && litryn_edit_name_needs_end(next, next == '.' ? command_peek(&stream, 1) : -1);
         if (command_input_ahead(&stream))
         {
             *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
         }
-        else if (extends_name || (bare && next == '('))
+        else if (extends_name)
         {
             /* Inserting at a later gap would absorb previously visible trivia.
              * Only the exact surviving atom end is a proved shielding seam. */
@@ -851,8 +925,9 @@ litryn_result litryn_edit_command_batch_check(const litryn_source *source,
     for (size_t i = 0; i < count; ++i)
     {
         bool terminate;
-        litryn_result status =
-            litryn_edit_command_join(source, syntax, edits, count, i, &terminate, work, capability);
+        bool dot;
+        litryn_result status = litryn_edit_command_join(source, syntax, edits, count, i, &terminate,
+                                                        &dot, work, capability);
         bool shield = false;
         if (status == LITRYN_OK && *capability == LITRYN_AUTHORED_EDIT_CAPABLE)
         {
@@ -1497,8 +1572,8 @@ bool litryn_edit_encode_literal(unsigned char *destination, size_t *at, const un
                                 size_t length, bool left_horizontal, bool right_horizontal,
                                 bool pipe)
 {
-    static const unsigned char space[] = "\\space{}";
-    static const unsigned char newline[] = "\\newline{}";
+    static const unsigned char space[] = "\\space" LITRYN_EDIT_NAME_END;
+    static const unsigned char newline[] = "\\newline" LITRYN_EDIT_NAME_END;
     size_t i = 0;
     while (i < length)
     {
@@ -1577,6 +1652,205 @@ bool litryn_authored_edit_encode_typed(unsigned char *destination, size_t *at, c
     return litryn_edit_encode_literal(destination, at, text, length, left, right, pipe);
 }
 
+/* The atoms whose name end the planners drop where nothing would continue the name: the ones they
+ * write. */
+static const char *const written_atoms[] = {
+    "\\newline" LITRYN_EDIT_NAME_END, "\\blankline" LITRYN_EDIT_NAME_END,
+    "\\space" LITRYN_EDIT_NAME_END, "\\tab" LITRYN_EDIT_NAME_END};
+
+static bool ascii_alnum(int byte)
+{
+    return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+           (byte >= '0' && byte <= '9');
+}
+
+bool litryn_edit_name_needs_end(int next, int after)
+{
+    return ascii_alnum(next) || next == '(' || next == '{' || next == '[' || next == '-' ||
+           (next == '.' && ascii_letter(after));
+}
+
+void litryn_edit_end_atoms(unsigned char *bytes, size_t *length, int next, int after, size_t *mark)
+{
+    const size_t cut = sizeof(LITRYN_EDIT_NAME_END) - 1;
+    for (size_t i = 0; i < *length;)
+    {
+        if (bytes[i] != '\\')
+        {
+            ++i;
+            continue;
+        }
+        size_t width = 0;
+        for (size_t a = 0; a < sizeof(written_atoms) / sizeof(written_atoms[0]) && width == 0; ++a)
+        {
+            const size_t n = strlen(written_atoms[a]);
+            width = *length - i >= n && memcmp(bytes + i, written_atoms[a], n) == 0 ? n : 0;
+        }
+        if (width == 0)
+        {
+            /* An escape, or another written command whose rest holds no backslash. */
+            i += 2;
+            continue;
+        }
+        const size_t end = i + width;
+        const int first = end < *length ? bytes[end] : next;
+        const int second = end + 1 < *length ? bytes[end + 1] : end + 1 == *length ? next : after;
+        if (litryn_edit_name_needs_end(first, second))
+        {
+            i = end;
+            continue;
+        }
+        memmove(bytes + end - cut, bytes + end, *length - end);
+        *length -= cut;
+        if (mark != NULL && *mark > end - cut)
+        {
+            *mark = *mark >= end ? *mark - cut : end - cut;
+        }
+        i = end - cut;
+    }
+}
+
+litryn_result litryn_edit_end_atoms_at(const litryn_source *source, litryn_u64 revision,
+                                       size_t source_length, size_t position, unsigned char *bytes,
+                                       size_t *length, size_t *mark,
+                                       litryn_authored_edit_measurement *measurement)
+{
+    /* The source is read only for an atom at the end of the bytes. */
+    bool last = false;
+    for (size_t a = 0; a < sizeof(written_atoms) / sizeof(written_atoms[0]); ++a)
+    {
+        const size_t n = strlen(written_atoms[a]);
+        last = last || (*length >= n && memcmp(bytes + *length - n, written_atoms[a], n) == 0);
+    }
+    /* The byte after the next only behind a dot, which it decides. */
+    int next[2] = {-1, -1};
+    for (size_t i = 0; last && i < 2 && (i == 0 || next[0] == '.') && position + i < source_length;
+         ++i)
+    {
+        unsigned char byte;
+        const litryn_result status =
+            litryn_edit_source_byte(source, revision, position + i, &byte, measurement);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        next[i] = byte;
+    }
+    litryn_edit_end_atoms(bytes, length, next[0], next[1], mark);
+    return LITRYN_OK;
+}
+
+/* The byte at `at` of the document the edits make, counted from edits[i]'s insert start (`bytes`
+ * holding it): -1 past its end. */
+static litryn_result planned_byte(const litryn_source *source, litryn_u64 revision,
+                                  size_t source_length, const litryn_authored_plan_edit *edits,
+                                  size_t count, size_t i, const unsigned char *bytes, size_t at,
+                                  int *out, litryn_authored_edit_measurement *measurement)
+{
+    *out = -1;
+    if (at < edits[i].insert_length)
+    {
+        *out = bytes[at];
+        return LITRYN_OK;
+    }
+    at -= edits[i].insert_length;
+    size_t position = edits[i].start + edits[i].delete_length;
+    for (size_t j = i + 1;;)
+    {
+        if (j < count && edits[j].start == position)
+        {
+            if (at < edits[j].insert_length)
+            {
+                *out = edits[j].insert[at];
+                return LITRYN_OK;
+            }
+            at -= edits[j].insert_length;
+            position += edits[j].delete_length;
+            ++j;
+            continue;
+        }
+        const size_t gap = j < count ? edits[j].start - position : source_length - position;
+        if (at < gap)
+        {
+            unsigned char byte;
+            const litryn_result status =
+                litryn_edit_source_byte(source, revision, position + at, &byte, measurement);
+            *out = status == LITRYN_OK ? byte : -1;
+            return status;
+        }
+        if (j >= count)
+        {
+            return LITRYN_OK;
+        }
+        at -= gap;
+        position += gap;
+    }
+}
+
+litryn_result litryn_edit_end_planned_atoms(const litryn_source *source, litryn_u64 revision,
+                                            size_t source_length, litryn_authored_plan_edit *edits,
+                                            size_t count, size_t i, unsigned char *bytes,
+                                            size_t from, size_t *to, size_t *mark,
+                                            litryn_authored_edit_measurement *measurement)
+{
+    int next;
+    int after = -1;
+    litryn_result status = planned_byte(source, revision, source_length, edits, count, i, bytes,
+                                        *to, &next, measurement);
+    if (status == LITRYN_OK && next == '.')
+    {
+        status = planned_byte(source, revision, source_length, edits, count, i, bytes, *to + 1,
+                              &after, measurement);
+    }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    size_t length = *to - from;
+    size_t moved = mark != NULL && *mark >= from ? *mark - from : SIZE_MAX;
+    litryn_edit_end_atoms(bytes + from, &length, next, after, moved != SIZE_MAX ? &moved : NULL);
+    const size_t cut = *to - from - length;
+    if (cut != 0)
+    {
+        memmove(bytes + from + length, bytes + *to, edits[i].insert_length - *to);
+        edits[i].insert_length -= cut;
+        *to -= cut;
+        if (moved != SIZE_MAX)
+        {
+            *mark = from + moved;
+        }
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_edit_end_planned_atom(const litryn_source *source, litryn_u64 revision,
+                                           size_t source_length, litryn_authored_plan_edit *edits,
+                                           size_t count, size_t i,
+                                           litryn_authored_edit_measurement *measurement)
+{
+    const size_t end = sizeof(LITRYN_EDIT_NAME_END) - 1;
+    const unsigned char *insert = edits[i].insert;
+    if (edits[i].insert_length < end ||
+        memcmp(insert + edits[i].insert_length - end, LITRYN_EDIT_NAME_END, end) != 0)
+    {
+        return LITRYN_OK;
+    }
+    int next;
+    int after = -1;
+    litryn_result status = planned_byte(source, revision, source_length, edits, count, i, insert,
+                                        edits[i].insert_length, &next, measurement);
+    if (status == LITRYN_OK && next == '.')
+    {
+        status = planned_byte(source, revision, source_length, edits, count, i, insert,
+                              edits[i].insert_length + 1, &after, measurement);
+    }
+    if (status == LITRYN_OK && !litryn_edit_name_needs_end(next, after))
+    {
+        edits[i].insert_length -= end;
+    }
+    return status;
+}
+
 /* Only buffers produced by the literal encoder/retained-source shielding enter
  * here. A literal backslash is escaped, so this exact suffix preceded by an even
  * backslash run can only be an emitted command, never command-looking user text. Check the
@@ -1586,7 +1860,8 @@ litryn_result litryn_edit_validate_generated_command_boundary(
     size_t edit_end, const unsigned char *insert, size_t insert_length,
     litryn_authored_edit_measurement *measurement, litryn_authored_edit_capability *capability)
 {
-    static const char *const commands[] = {"\\space{}", "\\newline{}"};
+    static const char *const commands[] = {"\\space" LITRYN_EDIT_NAME_END,
+                                           "\\newline" LITRYN_EDIT_NAME_END};
     size_t suffix_end = insert_length;
     while (suffix_end != 0)
     {
@@ -1695,9 +1970,26 @@ litryn_result litryn_edit_validate_generated_command_boundary(
  * ordinary/intentional separators and cross-owner suppliers remain explicit.
  * Canonical simplification is limited to ordinary word continuation, including
  * after readable literal punctuation such as a sentence period. */
-static size_t continuation_space(const litryn_edit_text_context *context, size_t position,
-                                 litryn_authored_edit_measurement *measurement)
+static bool space_atom(const litryn_edit_text_context *context, litryn_authored_text_fragment atom,
+                       litryn_authored_edit_measurement *measurement)
 {
+    /* `\\space`, ended by its name end or not. */
+    const size_t bare = sizeof("\\space") - 1;
+    if (atom.kind != LITRYN_AUTHORED_TEXT_EXPLICIT_SPACE ||
+        (atom.origin.length != bare && atom.origin.length != sizeof(SPACE_ATOM) - 1))
+    {
+        return false;
+    }
+    measurement->context_bytes_inspected += atom.origin.length;
+    return memcmp(context->bytes + atom.origin.start - context->start, SPACE_ATOM,
+                  atom.origin.length) == 0;
+}
+
+/* The run's count of atoms, its bytes in *width. */
+static size_t continuation_space(const litryn_edit_text_context *context, size_t position,
+                                 size_t *width, litryn_authored_edit_measurement *measurement)
+{
+    *width = 0;
     if (context->fragment_count < 2)
     {
         return 0;
@@ -1724,7 +2016,7 @@ static size_t continuation_space(const litryn_edit_text_context *context, size_t
     }
     const litryn_authored_text_fragment atom = context->fragments[low];
     ++measurement->text_fragments_inspected;
-    if (atom.kind != LITRYN_AUTHORED_TEXT_EXPLICIT_SPACE || atom.origin.length != 8 ||
+    if (!space_atom(context, atom, measurement) ||
         atom.origin.start + atom.origin.length != position)
     {
         return 0;
@@ -1732,9 +2024,10 @@ static size_t continuation_space(const litryn_edit_text_context *context, size_t
     /* A contiguous run of explicit spaces after literal content: its first unit
      * becomes the run's single ordinary space (the encoder's canonical form). */
     size_t first = low;
-    while (first > 1 && context->fragments[first - 1].kind == LITRYN_AUTHORED_TEXT_EXPLICIT_SPACE &&
-           context->fragments[first - 1].origin.length == 8 &&
-           context->fragments[first - 1].origin.start + 8 == context->fragments[first].origin.start)
+    while (first > 1 && space_atom(context, context->fragments[first - 1], measurement) &&
+           context->fragments[first - 1].origin.start +
+                   context->fragments[first - 1].origin.length ==
+               context->fragments[first].origin.start)
     {
         ++measurement->text_fragments_inspected;
         --first;
@@ -1770,15 +2063,7 @@ static size_t continuation_space(const litryn_edit_text_context *context, size_t
     {
         return 0;
     }
-    for (size_t i = first; i <= low; ++i)
-    {
-        measurement->context_bytes_inspected += 8;
-        if (memcmp(context->bytes + context->fragments[i].origin.start - context->start,
-                   "\\space{}", 8) != 0)
-        {
-            return 0;
-        }
-    }
+    *width = position - run;
     return low - first + 1;
 }
 
@@ -2159,7 +2444,7 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
     bool empties_text, left_horizontal = false, right_horizontal = false;
     bool shield_horizontal = false, shield_left = false, simplify_space = false;
     size_t merged_after = 0;
-    size_t simplify_atoms = 0;
+    size_t simplify_atoms = 0, simplify_width = 0;
     bool terminate_name = false;
     retained_line line = {0};
     litryn_result status = litryn_edit_find_scoped_text_context(request, allocator, scope, &context,
@@ -2507,7 +2792,7 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
         status = LITRYN_ERROR_OVERFLOW;
         goto done;
     }
-    /* A typed line break is no word continuation: `\\space{}` before it stays, as a raw space
+    /* A typed line break is no word continuation: `\\space` before it stays, as a raw space
      * there would be hidden at the line's end. */
     if (have_replacement && request->selection.length == 0 &&
         !horizontal_scalar(((const unsigned char *)request->replacement)[0]) &&
@@ -2515,7 +2800,8 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
         ((const unsigned char *)request->replacement)[0] != '\r' &&
         edit_start == request->selection.start)
     {
-        simplify_atoms = continuation_space(&context, request->selection.start, &measurement);
+        simplify_atoms =
+            continuation_space(&context, request->selection.start, &simplify_width, &measurement);
     }
     if (simplify_atoms != 0)
     {
@@ -2536,7 +2822,7 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
         }
         if (simplify_space)
         {
-            edit_start -= 8 * simplify_atoms;
+            edit_start -= simplify_width;
         }
     }
     prefix_length = request->selection.start - edit_start;
@@ -2554,9 +2840,10 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
         status = LITRYN_ERROR_OVERFLOW;
         goto done;
     }
-    /* Two bytes for a terminated command name, one for a respelled `\\--` and three for a comment
-     * opener's shield (a backslash and the two retained hyphens it moves before). */
-    if (!litryn_edit_add_size(candidate_capacity, 6, &candidate_capacity))
+    /* Three for a terminated command name and the dot it is written before, one for a respelled
+     * `\\--` and three for a comment opener's shield (a backslash and the two retained hyphens it
+     * moves before). */
+    if (!litryn_edit_add_size(candidate_capacity, 7, &candidate_capacity))
     {
         status = LITRYN_ERROR_OVERFLOW;
         goto done;
@@ -2576,13 +2863,13 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
         candidate[at++] = ' ';
         for (size_t i = 1; i < simplify_atoms; ++i)
         {
-            memcpy(candidate + at, "\\space{}", 8);
-            at += 8;
+            memcpy(candidate + at, SPACE_ATOM, sizeof(SPACE_ATOM) - 1);
+            at += sizeof(SPACE_ATOM) - 1;
         }
     }
     else if (shield_left)
     {
-        memcpy(candidate, "\\space{}", 8);
+        memcpy(candidate, SPACE_ATOM, sizeof(SPACE_ATOM) - 1);
         at = 8;
     }
     else
@@ -2595,27 +2882,40 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
     caret_prefix = at;
     if (shield_horizontal)
     {
-        memcpy(candidate + at, "\\space{}", 8);
-        at += 8;
+        memcpy(candidate + at, SPACE_ATOM, sizeof(SPACE_ATOM) - 1);
+        at += sizeof(SPACE_ATOM) - 1;
     }
     else
     {
         litryn_edit_append_escaped(candidate, &at, context.bytes + selection_end - context.start,
                                    suffix_length);
     }
+    /* A space or line break written ends its name by itself before what follows it, `()` only
+     * where that would continue or attach to it. */
+    status = litryn_edit_end_atoms_at(request->source, request->expected_revision,
+                                      request->expected_length, edit_end, candidate, &at,
+                                      &caret_prefix, &measurement);
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
     litryn_authored_plan_edit proposed = {edit_start, edit_end - edit_start, candidate, at};
+    bool before_dot;
     status = litryn_edit_command_join(request->source, request->syntax, &proposed, 1, 0,
-                                      &terminate_name, &measurement, &capability);
+                                      &terminate_name, &before_dot, &measurement, &capability);
     if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
     {
         goto done;
     }
     if (terminate_name)
     {
-        memmove(candidate + 2, candidate, at);
-        memcpy(candidate, "{}", 2);
-        at += 2;
-        caret_prefix += 2;
+        /* The name end, and the dot it goes before, which the edit then takes in. */
+        const size_t end = sizeof(LITRYN_EDIT_NAME_END) - 1 + before_dot;
+        memmove(candidate + end, candidate, at);
+        memcpy(candidate, LITRYN_EDIT_NAME_END ".", end);
+        at += end;
+        caret_prefix += end;
+        edit_start -= before_dot;
     }
     proposed.insert_length = at;
     /* An edit just after the `\\-` of a `\\--` that leaves no hyphen after it respells that pair's

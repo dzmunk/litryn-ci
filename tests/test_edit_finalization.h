@@ -5,16 +5,15 @@
 static bool finalization_error(const litryn_authored_edit_test_batch *request,
                                litryn_result expected, bool fail_allocation)
 {
-    failing_allocator counter = {.fail_on_attempt = fail_allocation ? 1u : 0u};
+    test_allocator_state counter = {.fail_on_attempt = fail_allocation ? 1u : 0u};
     litryn_authored_text_edit_plan *plan = (void *)(uintptr_t)1;
     litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
     litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
     litryn_authored_edit_measurement work = {.allocation_calls = 123};
     unsigned char saved[sizeof(work)];
     memcpy(saved, &work, sizeof(work));
-    CHECK(litryn_authored_text_edit_plan_test_batch(failing_allocator_make(&counter), request,
-                                                    &plan, &disposition, &capability,
-                                                    &work) == expected &&
+    CHECK(litryn_authored_text_edit_plan_test_batch(test_allocator_make(&counter), request, &plan,
+                                                    &disposition, &capability, &work) == expected &&
           plan == (void *)(uintptr_t)1 && disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED &&
           capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY &&
           memcmp(saved, &work, sizeof(work)) == 0 && allocator_balanced(&counter));
@@ -24,7 +23,7 @@ static bool finalization_error(const litryn_authored_edit_test_batch *request,
 static bool edit_finalization_structural(void)
 {
     litryn_source *source = NULL;
-    CHECK(litryn_source_create(litryn_allocator_system(), "\\blankline{}\\blankline{}", 24,
+    CHECK(litryn_source_create(litryn_allocator_system(), "\\blankline()\\blankline()", 24,
                                &source) == LITRYN_OK);
 
     const struct
@@ -52,12 +51,12 @@ static bool edit_finalization_structural(void)
             .post = {cases[i].position, 0, cases[i].start, cases[i].end},
             .roles = {cases[i].first, cases[i].last}};
         CHECK(finalization_error(&request, LITRYN_ERROR_OUT_OF_MEMORY, true));
-        failing_allocator counter = {0};
+        test_allocator_state counter = {0};
         litryn_authored_text_edit_plan *plan = NULL;
         litryn_authored_edit_disposition disposition;
         litryn_authored_edit_capability capability;
         litryn_authored_edit_measurement work;
-        CHECK(litryn_authored_text_edit_plan_test_batch(failing_allocator_make(&counter), &request,
+        CHECK(litryn_authored_text_edit_plan_test_batch(test_allocator_make(&counter), &request,
                                                         &plan, &disposition, &capability,
                                                         &work) == LITRYN_OK &&
               disposition == LITRYN_AUTHORED_EDIT_NOOP &&
@@ -77,7 +76,7 @@ static bool edit_finalization_structural(void)
         CHECK(litryn_source_compact(source, 1) == LITRYN_OK &&
               litryn_authored_text_edit_plan_apply(plan, source, &changed) == LITRYN_OK &&
               !changed && litryn_source_revision(source) == 1 &&
-              source_is(source, "\\blankline{}\\blankline{}", 24));
+              source_is(source, "\\blankline()\\blankline()", 24));
         litryn_authored_text_edit_plan_destroy(plan);
         CHECK(allocator_balanced(&counter));
     }
@@ -183,14 +182,14 @@ static bool edit_finalization_bytes(void)
                 .post = {rows[row].post, 1, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                          LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS}};
             CHECK(finalization_error(&request, LITRYN_ERROR_OUT_OF_MEMORY, true));
-            failing_allocator counter = {0};
+            test_allocator_state counter = {0};
             litryn_authored_text_edit_plan *plan = NULL;
             litryn_authored_edit_disposition disposition;
             litryn_authored_edit_capability capability;
             litryn_authored_edit_measurement work;
-            CHECK(litryn_authored_text_edit_plan_test_batch(failing_allocator_make(&counter),
-                                                            &request, &plan, &disposition,
-                                                            &capability, &work) == LITRYN_OK &&
+            CHECK(litryn_authored_text_edit_plan_test_batch(test_allocator_make(&counter), &request,
+                                                            &plan, &disposition, &capability,
+                                                            &work) == LITRYN_OK &&
                   disposition == (rows[row].effective ? LITRYN_AUTHORED_EDIT_PREPARED
                                                       : LITRYN_AUTHORED_EDIT_NOOP) &&
                   capability == LITRYN_AUTHORED_EDIT_CAPABLE && work.allocation_calls == 1 &&
@@ -280,13 +279,13 @@ static bool edit_finalization_variable_batch(void)
         const size_t allocations = count > 4 ? 3 : 1;
         for (size_t fail = 1; fail <= allocations; ++fail)
         {
-            failing_allocator counter = {.fail_on_attempt = fail};
+            test_allocator_state counter = {.fail_on_attempt = fail};
             litryn_authored_text_edit_plan *plan = (void *)(uintptr_t)1;
             litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_NOOP;
             litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
-            CHECK(litryn_authored_text_edit_plan_test_batch(
-                      failing_allocator_make(&counter), &request, &plan, &disposition, &capability,
-                      NULL) == LITRYN_ERROR_OUT_OF_MEMORY &&
+            CHECK(litryn_authored_text_edit_plan_test_batch(test_allocator_make(&counter), &request,
+                                                            &plan, &disposition, &capability,
+                                                            NULL) == LITRYN_ERROR_OUT_OF_MEMORY &&
                   plan == (void *)(uintptr_t)1 && disposition == LITRYN_AUTHORED_EDIT_NOOP &&
                   capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY &&
                   allocator_balanced(&counter));
@@ -331,7 +330,7 @@ static bool edit_finalization_literal_planner(void)
         bool noop;
     } rows[] = {{"word", "a word z\n", 4, true},     {"Word", "a Word z\n", 4, false},
                 {"woRd", "a woRd z\n", 4, false},    {"worD", "a worD z\n", 4, false},
-                {"x", "a x z\n", 4, false},          {"", "a \\space{}z\n", 4, false},
+                {"x", "a x z\n", 4, false},          {"", "a \\space()z\n", 4, false},
                 {"next", "a nextword z\n", 0, false}};
 
     for (size_t i = 0; i < COUNT(rows); ++i)
@@ -355,8 +354,9 @@ static bool edit_finalization_literal_planner(void)
                                     &capability, &work) == LITRYN_OK &&
               disposition ==
                   (rows[i].noop ? LITRYN_AUTHORED_EDIT_NOOP : LITRYN_AUTHORED_EDIT_PREPARED) &&
-              /* Two are the byte before the edit, read by the `\\-` and comment checks. */
-              work.allocation_calls == 4 && work.source_bytes_copied == 10 &&
+              /* Two are the byte before the edit, read by the `\\-` and comment checks; the
+               * `\\space` row reads the byte after it too, which decides its `()`. */
+              work.allocation_calls == 4 && work.source_bytes_copied == (i == 5 ? 11u : 10u) &&
               work.source_bytes_compared == (i < 4 ? 4u : 0u));
         if (!rows[i].noop)
         {
@@ -365,7 +365,7 @@ static bool edit_finalization_literal_planner(void)
                   litryn_authored_text_edit_plan_edit(plan, 0, &edit) == LITRYN_OK &&
                   edit.start == 2 && edit.delete_length == (i == 5 ? 5 : rows[i].removed) &&
                   edit.insert_length == (i == 5 ? 8 : inserted) &&
-                  memcmp(edit.insert, i == 5 ? "\\space{}" : rows[i].replacement,
+                  memcmp(edit.insert, i == 5 ? "\\space()" : rows[i].replacement,
                          i == 5 ? 8 : inserted) == 0);
         }
         litryn_authored_edit_post_selection post;

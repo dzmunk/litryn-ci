@@ -6872,7 +6872,7 @@ static bool empty_body_warnings(void)
         "\\paginate(t){A \\emph{}B \\strong{} \\strike{} \\underline{}C "
         "\\color((r: 200, g: 0, b: 0)){}D \\format(x){} \\nobreak{} \\link(to: "
         "\"https://a.org\"){} "
-        "\\nobreak{ }E \\emph{ } \\strong{F} \\color((r: 9, g: 9, b: 9)){G} \\tab{}H\n\n"
+        "\\nobreak{ }E \\emph{ } \\strong{F} \\color((r: 9, g: 9, b: 9)){G} \\tab()H\n\n"
         "\\footnote{\\emph{}}}\n";
     static const char *const warned[] = {"\\emph{}B",     "\\strong{} ",        "\\strike{}",
                                          "\\underline{}", "\\color((r: 200",    "\\format(x)",

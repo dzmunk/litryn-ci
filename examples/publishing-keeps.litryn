@@ -13,8 +13,8 @@
 
 \story(split, through: [first, later]){\block(body, composer: line){Lead.}
 
-\block(body, composer: line){One two three four five six seven eight.\newline{}B\newline{}C}}
-\story(chain, through: [chain-first, chain-later]){\block(body, composer: paragraph){A\newline{}B
+\block(body, composer: line){One two three four five six seven eight.\newline()B\newline()C}}
+\story(chain, through: [chain-first, chain-later]){\block(body, composer: paragraph){A\newline()B
 
 C}}
 
