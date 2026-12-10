@@ -1,0 +1,9 @@
+Hyphenation patterns for Bahasa Indonesia (id), version 1.3 19-SEP-1997.
+Copyright (C) 1996, 1997 Jörg Knappen, Terry Mart
+Authors: Jörg Knappen, Terry Mart.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-id.tex is the original source, and upstream/hyph-id.pat.txt and upstream/hyph-id.hyp.txt its plain patterns and exceptions, copied unchanged.
+Litryn's packs/id.hyph is generated from hyph-id.pat.txt and hyph-id.hyp.txt by tools/compile_hyphenation.py.
+
+Licence: GPL-2.0-only; see LICENSE.

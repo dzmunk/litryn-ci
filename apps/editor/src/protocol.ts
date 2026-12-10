@@ -1,0 +1,1355 @@
+import type { ProjectionPatch } from './core/source_queue';
+/** The numbered kinds a counter style selects (LANGUAGE §8). */
+type CountedElement = 'heading' | 'figure' | 'list' | 'table' | 'footnote' | 'endnote' | 'equation';
+
+/** The numbered element round a paragraph (LANGUAGE §8): its kind, its label, and the counter
+ * options it writes itself (`numbering`, `start`, `style`) and those its kind's `for:` style
+ * writes (`numbering`, `reset-at`, `mark-style`, `label-style`; null when no editable style sets any), each as
+ * written; in a caption, the `label-separator` its `for: \caption` style writes (null outside one). */
+/** One option a call writes itself: its name, its value as written (null when it is no text) and
+ * the byte where that value starts in the source, which a fixed value replaces. */
+export type WrittenOption = readonly [name: string, value: string | null, start?: number];
+
+export interface CountedReading {
+    element: Exclude<CountedElement, 'list'>;
+    /** A heading's level; zero for the others. */
+    level: number;
+    /** A figure's kind, '' for the default. */
+    kind: string;
+    number: string;
+    own: readonly WrittenOption[];
+    style: readonly WrittenOption[] | null;
+    caption: readonly WrittenOption[] | null;
+}
+
+/** A declared artwork's name: no `@artworkN`, an artwork no declaration names (a one-off mask, a
+ * shape in text), which nothing may name. */
+export function declaredArtwork(id: string) {
+    return id !== '' && !id.startsWith('@');
+}
+
+/** A story for people: an id-less paginate's text `@@paginateN` is "Paginate N text". */
+export function storyName(id: string) {
+    const text = /^@@paginate([1-9][0-9]{0,5})$/.exec(id);
+    return text ? `Paginate ${text[1]} text` : id;
+}
+/**
+ * The page, frame, paginate or story an id names (LANGUAGE §12), as "page map": a reference to
+ * one reads its page and a link leads there in PDF; null when none has the id.
+ */
+export function elementTarget(
+    state: Pick<PublishingState, 'pages' | 'frames' | 'flows' | 'stories'> | null | undefined,
+    label: string,
+) {
+    if (!state) return null;
+    if (state.pages.some((p) => p.id === label)) return `page ${label}`;
+    if (state.frames.some((f) => f.id === label)) return `frame ${label}`;
+    if (state.flows.some((f) => f.id === label)) return `paginate ${label}`;
+    if (state.stories.some((s) => s.id === label)) return `story ${label}`;
+    return null;
+}
+/** Where the page marks a problem when no text stands in its place (LANGUAGE "Problems and
+ * their stand-ins"): its page, the graph frame whose coordinates its box is in (null: the page's),
+ * and its box, left, top, right and bottom in layout units, a point when left equals right. */
+export type ProblemMark = {
+    page: number;
+    frame: number | null;
+    box: [number, number, number, number];
+};
+// `note`: what follows the problem's text where the source before it decides it, as `litryn
+// compile` says it (for a value its option refuses, what the option takes); absent for none.
+export type Problem = { code: number; from: number; to: number; mark?: ProblemMark; note?: string };
+export type FormatInfo = { state: number; on: boolean; off: boolean; reason: number };
+export type CompositionState = {
+    specified: number;
+    paragraphs: number;
+    mixed: number;
+    scopeMixed: number;
+    style: number;
+    styleMixed: boolean;
+    scopes: number[];
+    language: {
+        present: boolean;
+        outcome: number;
+        text: string;
+        revealable: boolean;
+        from: number;
+        to: number;
+    };
+    capabilities: number;
+    present: boolean;
+    scoring: number[];
+    optimized: boolean;
+    justify: boolean;
+    alignment: number; // 0 start, 1 justify, 2 center, 3 end, 4 center-justify, 5 full-justify.
+    hyphenation: boolean;
+    // Each justification range as exact source values: '75%', '99.9999%', '-0.4%'.
+    wordSpacing: CompositionRange;
+    glyphScaling: CompositionRange;
+    letterSpacing: CompositionRange;
+    protrusion: boolean;
+    /** 0 from its text, 1 left to right, 2 right to left (LANGUAGE §6). */
+    direction: number;
+    composer: 'paragraph' | 'line';
+    outcome: number;
+    revealable: number;
+    origins: { from: number; to: number }[];
+    /** The `protrusion-amounts` list as Source writes it where it is written in this file, read
+     * at the revision of the reading; absent when nothing is written there. */
+    amountsText?: string;
+};
+/** One entry of a `protrusion-amounts` list (LANGUAGE §6): its characters and the Ratios they
+ * hang at a line's left and right edges, '50%' or '50.5%', one or both. */
+export type AmountEntry = { characters: string; left?: string; right?: string };
+type CompositionRange = { min: string; desired: string; max: string };
+export type ExactInches = { numerator: string; denominator: string };
+export type SignedInches = ExactInches & { negative: boolean };
+/** A frame's length as a change writes it: x and y may be negative. */
+export type FrameInches = ExactInches & { negative?: boolean };
+type GraphicChange = {
+    kind: 'graphic-edit';
+    graphicId: string;
+    operation: 'create' | 'update';
+    pageId: string;
+    shape: 'rectangle' | 'ellipse' | 'line';
+    lengths: SignedInches[];
+    rgb: number[];
+};
+// The image tools. Create and update write the image's own placement: x and y, and at most one of
+// width and height (both null: its natural size). Fit once, crop and fit edit the group holding the
+// image alone, or wrap it in a new one; their lengths are in crop space (see the image row).
+export type ImageChange = { kind: 'image-edit'; imageId: string } & (
+    | { operation: 'fit-once' }
+    | {
+          operation: 'crop';
+          // The group's new box, and the image's x, y and width, in crop space.
+          window: SignedInches[];
+          placed: SignedInches[];
+      }
+    // `none` clears the group's fit and content-align; a fit's position is centre when omitted.
+    | { operation: 'fit'; fit: GroupFit | 'none'; contentAlign?: ContentAlign }
+    | {
+          operation: 'create' | 'update';
+          pageId: string;
+          // The SHA-256 of the image file's exact bytes (a PNG, a JPEG, a PDF or an SVG).
+          digest: string;
+          // x, y, width, height: at most one size, and a null one follows the natural aspect.
+          lengths: (SignedInches | null)[];
+          // The file's bytes, base64: a PNG, a JPEG, a PDF or an SVG, told by its signature.
+          png?: string;
+      }
+);
+// Composition properties by their value-matrix paths, in wire order
+// (protocol/editor_app.json compositionFields; tools/editor_protocol.py --check verifies this
+// copy). Indices address the decoded scopes/origins arrays and specified/mixed masks; intentions
+// name the field and give a limit as its exact source value, such as '50%' or '0.002em'.
+export const COMPOSITION_FIELDS = [
+    'align',
+    'hyphenate',
+    'word-spacing',
+    'word-spacing.min',
+    'word-spacing.desired',
+    'word-spacing.max',
+    'glyph-scaling',
+    'glyph-scaling.min',
+    'glyph-scaling.desired',
+    'glyph-scaling.max',
+    'letter-spacing',
+    'letter-spacing.min',
+    'letter-spacing.desired',
+    'letter-spacing.max',
+    'protrusion',
+    'scoring',
+    'scoring.line-penalty',
+    'scoring.auto-hyphen-penalty',
+    'direction',
+    'composer',
+    'protrusion-amounts',
+] as const;
+export type CompositionField = Exclude<
+    (typeof COMPOSITION_FIELDS)[number],
+    'word-spacing' | 'glyph-scaling' | 'letter-spacing' | 'scoring'
+>;
+export type FrameField = 'x' | 'y' | 'width' | 'height' | 'inset' | 'gutter';
+export type TextStyleField =
+    | 'font-family'
+    | 'font-size'
+    | 'language'
+    | 'font-weight'
+    | 'italic'
+    | 'underline'
+    | 'overline'
+    | 'color'
+    // OpenType (LANGUAGE §6): each sent as its spelling, `small`, `false`, `[1, 3]`.
+    | 'caps'
+    | 'figures'
+    | 'figure-spacing'
+    | 'ligatures'
+    | 'discretionary-ligatures'
+    | 'kerning'
+    | 'fractions'
+    | 'ordinals'
+    | 'swash'
+    | 'stylistic-sets'
+    // Fixed letter spacing, sent as its spelling, `0.05em`.
+    | 'tracking'
+    // Maths' face, a family name (LANGUAGE §6).
+    | 'math-font'
+    // A strike, sent as its spelling: `true`, `false` or a line, `(paint: rust, dash: [3pt, 2pt])`.
+    | 'strike'
+    // Which of the text's paints print over what is under them: `none`, `fill`, `stroke`, `both`.
+    | 'overprint'
+    // The glyphs' outlines stroked, sent as its spelling: `none`, a paint or a line,
+    // `(paint: rust, width: 0.5pt, join: round)`.
+    | 'text-stroke'
+    // The character transforms, each sent as its spelling: `2pt`, `-0.2em`, `80%`, `12deg`.
+    | 'baseline-shift'
+    | 'horizontal-scale'
+    | 'vertical-scale'
+    | 'slant'
+    | 'font-width'
+    // The OpenType features no other property sets, sent as its spelling: `["zero", "-calt"]`.
+    | 'features';
+
+/** The unit a length was typed in: the source writes it in that unit when it is exact there. */
+export type LengthUnit = 'in' | 'mm' | 'cm' | 'pt' | 'pc';
+
+/** A text property's value, as a style or a paragraph writes it (LANGUAGE §6). */
+type PropertyChange = {
+    field: TextStyleField;
+    inherit: boolean;
+    value?: ExactInches;
+    /** A size's unit as typed. */
+    unit?: LengthUnit;
+    text?: string;
+    boolean?: boolean;
+};
+
+/** A paragraph field's value, as a style or a paragraph writes it (LANGUAGE §4, §6). */
+type ParagraphFieldChange = {
+    field:
+        | 'leading'
+        | 'space-before'
+        | 'space-after'
+        | 'break-before'
+        | 'keep-with-next'
+        | 'orphans'
+        | 'widows'
+        | 'drop-cap'
+        | 'start-indent'
+        | 'first-indent'
+        | 'end-indent'
+        | 'split'
+        | 'split-gutter'
+        | 'span'
+        | 'first-line-style'
+        | 'baseline-grid-align'
+        | 'hyphenate-min-word'
+        | 'hyphenate-before'
+        | 'hyphenate-after'
+        | 'hyphenate-limit'
+        | 'hyphenate-capitalized'
+        | 'hyphenate-zone'
+        | 'keep-together'
+        | 'indent-after'
+        | 'balance-lines'
+        | 'hyphenate-across';
+    inherit: boolean;
+    /** A first-line style's name (LANGUAGE §4), a declared style. */
+    name?: string;
+    value?: ExactInches;
+    /** A length's unit as typed. */
+    unit?: LengthUnit;
+    /** A first-line indent's sign: it hangs the first line back toward the start edge. */
+    negative?: boolean;
+    breakBefore?: 'none' | 'column' | 'frame' | 'page' | 'left' | 'right';
+    keepWithNext?: number;
+    count?: number;
+};
+
+/** A paragraph's own box option Properties for text writes (operation 95's box options). */
+export type ParagraphBoxField =
+    | 'fill'
+    | 'corner'
+    | 'inset'
+    | 'box-width'
+    | 'stroke'
+    | 'stroke-width'
+    | 'rule-top'
+    | 'rule-top-width'
+    | 'rule-bottom'
+    | 'rule-bottom-width';
+export type PublishingChange =
+    | {
+          kind: 'style-create';
+          style: string;
+          settings: Record<string, unknown>;
+          composition: readonly (readonly [string, number | string])[];
+      }
+    | GraphicChange
+    | ImageChange
+    | {
+          kind: 'paragraph-composition';
+          target: string[];
+          field: CompositionField;
+          inherit: boolean;
+          value?: number | string;
+      }
+    | {
+          kind: 'style-composition';
+          style: string;
+          field: CompositionField;
+          inherit: boolean;
+          /** `protrusion-amounts` takes its list's entries; 0 writes the empty list. */
+          value?: number | string | readonly AmountEntry[];
+      }
+    | ({ kind: 'style-property'; style: string } & PropertyChange)
+    | { kind: 'text-style' | 'paragraph-style'; target: string[]; style: string }
+    | ({ kind: 'style-paragraph'; style: string } & ParagraphFieldChange)
+    // A paragraph's own fields (LANGUAGE §6), one checked edit: one set or removed (inherit),
+    // all removed, all moved into its style, or all moved into a new style it then takes.
+    | {
+          kind: 'paragraph-fields';
+          target: string[];
+          /** remove-style: the style the paragraph takes itself removed. */
+          action: 'set' | 'clear' | 'update-style' | 'new-style' | 'remove-style';
+          property?: PropertyChange;
+          /** A paragraph field; a first line's style names a declared style. */
+          paragraph?: ParagraphFieldChange;
+          /** One of its box's options; the stroke's and the top and bottom edges' paint (by name
+           * or `none`) and width (in points) change the stroke its scope or its style writes. */
+          box?: { field: ParagraphBoxField; value: string };
+          /** An option of the list round the paragraph, spelled as Source writes it ('' removes
+           * it), written on that `\list`. */
+          list?: { field: 'marker' | 'marker-gap' | 'numbering' | 'label-style'; value: string };
+          /** The numbering, start or style of the numbered element round the paragraph (a
+           * heading, a caption's figure, a cell's table, a note, an equation), written on it. */
+          counted?: { field: 'numbering' | 'start' | 'style' | 'label-style'; value: string };
+          /** An option of the numbered element's kind, in its `for:` style (or a new one); a
+           * caption's `label-separator` in its `for: \caption` style. */
+          countedKind?: {
+              field: 'numbering' | 'reset-at' | 'mark-style' | 'label-style' | 'label-separator';
+              value: string;
+          };
+          /** An option bound to a shared value: `field` written as `value`, an expression
+           * reading a `\let` value. */
+          bound?: { field: string; value: string };
+          /** Its `protrusion-amounts` list's entries, spelled natively. */
+          amounts?: readonly AmountEntry[];
+          style?: string;
+      }
+    | { kind: 'story-style'; story: string; style: string }
+    // A story's composition: one field of the \block wrapping all of its text (LANGUAGE §6).
+    | {
+          kind: 'story-composition';
+          story: string;
+          field: CompositionField;
+          inherit: boolean;
+          value?: number | string;
+      }
+    | { kind: 'value-set'; value: string; expression: string }
+    // One input of a use, its node `#N` (LANGUAGE §3): the value's expression, '' the default.
+    | { kind: 'use-input'; use: string; input: string; expression: string }
+    // A use of artwork `artwork` placed on page `pageId` (LANGUAGE §3), drawn where its artwork is
+    // drawn, with the inputs it gives, each [name, expression].
+    | { kind: 'use-place'; artwork: string; pageId: string; inputs: [string, string][] }
+    // A drawn shape standing free in a story's text (`anchor: free`), named by that story and its
+    // index among the story's figures, moved or resized by (dx, dy) sixty-fourths of an inch.
+    | { kind: 'free-move'; story: string; figure: number; dx: number; dy: number; resize: boolean }
+    // An object in text given options as spelled, '' removing one (EDITOR_APP "Objects in
+    // text"): one source edit, an anchor's change converting what it reads otherwise.
+    | { kind: 'text-object-set'; story: string; figure: number; options: [string, string][] }
+    | { kind: 'font-add'; paths: string[] }
+    | { kind: 'value-fix'; starts: number[] }
+    /** The cells of the UTF-16 source range's first and last characters, and every cell between
+     * them in the table's grid, joined as one. */
+    | { kind: 'table-join'; from: number; to: number }
+    | {
+          kind: 'frame-geometry';
+          frame: string;
+          values: Partial<Record<FrameField, FrameInches>>;
+          /** The values' typed unit; none for a derived change (a drag). */
+          unit?: LengthUnit;
+      }
+    // `column-balance` (LANGUAGE §5): true writes it, false removes it.
+    | { kind: 'frame-properties'; frame: string; columns: number; columnBalance: boolean }
+    | {
+          kind: 'page-tree';
+          action: TreeAction;
+          ids: string[];
+          target?: string;
+          before?: string;
+          name?: string;
+          dx?: SignedInches;
+          dy?: SignedInches;
+          // `set`: one group field and its value; null removes the field. A shadow's or a
+          // glow's value is that of `part`.
+          field?: TreeField;
+          value?: TreeValue;
+          part?: ShadePart;
+      }
+    // `\document(non-printing: [...])`: the document layers by index, bottom first from 0, each
+    // once; none removes the field.
+    | { kind: 'non-printing'; layers: number[] }
+    | { kind: 'frame-thread'; story: string; order: string[] }
+    | { kind: 'page-order'; order: string[] }
+    // A declared page's or a flow's `decorations:`, artwork names in paint order.
+    | { kind: 'owner-decorations'; owner: string; decorations: string[] }
+    | {
+          kind: 'frame-create';
+          frame: string;
+          pageId: string;
+          story: string;
+          after: string;
+          values: Record<FrameField, FrameInches>;
+          columns: number;
+          unit?: LengthUnit;
+      }
+    | {
+          kind: 'frame-auto';
+          pageId: string;
+          story: string;
+          after: string;
+          values: Record<FrameField, FrameInches>;
+          columns: number;
+      }
+    | { kind: 'frame-fit'; frame: string; action: 'fit' | 'extend' }
+    | {
+          kind: 'flow-set';
+          flow: string;
+          field: FlowField;
+          value?: ExactInches;
+          /** A length's typed unit. */
+          unit?: LengthUnit;
+          columns?: number;
+          // `column-balance` only: true writes it, false removes it.
+          balance?: boolean;
+      }
+    | { kind: 'label-rename'; from: string; to: string }
+    | { kind: 'figure-set'; figure: number; field: FigureField; value: string }
+    | { kind: 'document-identity'; field: IdentityField; value: string }
+    // One language's hyphenation exceptions (LANGUAGE §6), the words as typed: none removes it.
+    | { kind: 'hyphenate-exceptions'; language: string; words: string }
+    | { kind: 'page-numbering'; owner: string; field: 'numbering' | 'start'; value: string }
+    // A running head or the page count at the end of an artwork frame's text (LANGUAGE §8);
+    // frame '' is the artwork's first text frame, level 0 any heading.
+    | {
+          kind: 'decoration-field';
+          artwork: string;
+          frame: string;
+          field: 'running-head' | 'page-count';
+          level?: number;
+          which?: '' | 'first' | 'last';
+          show?: HeadShow;
+      }
+    | {
+          kind: 'counter-style';
+          element: CountedElement;
+          level: number;
+          /** A figure's kind: '' (or 'figure') every figure. */
+          figureKind?: string;
+          field?: 'numbering' | 'reset-at' | 'mark-style' | 'label-style';
+          /** An empty value removes the option. */
+          value: string;
+      }
+    | { kind: 'graphic-paint'; graphic: string; color: string }
+    | { kind: 'graphic-line'; graphic: string; part: StrokePart; value: string }
+    | {
+          kind: 'box-edit';
+          box: string;
+          field: BoxField;
+          value: string;
+          edge?: BoxEdge;
+          style?: true;
+          corner?: BoxCorner; // One corner of a `corner` change.
+      }
+    | { kind: 'page-create'; pageId: string };
+/** A part of a drawn shape's stroke the inspector writes (LANGUAGE §5). */
+// A shape's stroke part, its overprint, or its paint as CMYK, `80 10 0 20` (LANGUAGE §5).
+type StrokePart =
+    | 'width'
+    | 'dash'
+    | 'cap'
+    | 'join'
+    | 'position'
+    | 'start'
+    | 'end'
+    | 'overprint'
+    | 'cmyk'
+    | 'wrap'
+    | 'wrap-gap'
+    | 'wrap-side';
+export type TreeAction =
+    | 'move'
+    | 'group'
+    | 'ungroup'
+    | 'rename'
+    | 'translate'
+    | 'delete'
+    | 'front'
+    | 'back'
+    | 'set'
+    | 'materialize'
+    | 'copy'
+    // ids[0] painted through artwork `name`, or `value: null` to take the mask away.
+    | 'mask'
+    // Master page ids[0]'s content and own decorations copied into page `target`.
+    | 'page-copy'
+    // Artwork `name`, page `target`'s last decoration, copied into the page.
+    | 'detach'
+    // Designed page `target` deleted with all it holds.
+    | 'page-delete';
+export type TreeField =
+    | 'position'
+    | 'rotation'
+    | 'scale'
+    | 'origin'
+    | 'clip'
+    | 'mask'
+    | 'opacity'
+    | 'matrix'
+    | 'box'
+    | 'fit'
+    | 'content-align'
+    | 'blend'
+    | 'shadow'
+    | 'glow'
+    | 'feather'
+    | 'wrap'
+    | 'wrap-gap'
+    | 'wrap-side'
+    // x's skew in degrees, an exact ratio (LANGUAGE §5).
+    | 'skew'
+    // A group's arrangement (LANGUAGE §5): row, column or grid; a grid's columns
+    // or rows, a whole number; the gap, a length.
+    | 'arrange'
+    | 'columns'
+    | 'rows'
+    | 'gap';
+export type TreeValue =
+    | null
+    | true // An effect added with its defaults.
+    | string // A shape or `bounds`, an artwork, a fit or a position; an effect's paint by name.
+    | SignedInches // A rotation or an opacity, as an exact ratio; an effect's blur or opacity.
+    | SignedInches[] // A translation, an origin, a scale or a group's width and height.
+    | { rect: SignedInches[] }
+    | { rgb: number[] }; // An effect's paint as (r:, g:, b:).
+/** A shadow's or a glow's part (LANGUAGE §5), or `effect`, the option itself. */
+export type ShadePart = 'paint' | 'offset' | 'blur' | 'opacity' | 'effect';
+/** A group's shadow or glow as the graph merged it over the defaults. */
+type ShadeValues = {
+    paint: number[]; // sRGB
+    offset: SignedInches[];
+    blur: SignedInches;
+    opacity: SignedInches;
+};
+type FigureField = 'width' | 'height' | 'alt' | 'label' | 'anchor' | 'align' | 'span';
+export type IdentityField =
+    | 'title'
+    | 'author'
+    | 'description'
+    | 'keywords'
+    | 'cmyk-profile'
+    | 'baseline-grid'
+    | 'baseline-grid-start'
+    | 'paper'
+    | 'slug';
+export type FlowField =
+    | 'width'
+    | 'height'
+    | 'margin.top'
+    | 'margin.right'
+    | 'margin.bottom'
+    | 'margin.left'
+    | 'gutter'
+    | 'columns'
+    | 'column-balance'
+    | 'bleed.top'
+    | 'bleed.right'
+    | 'bleed.bottom'
+    | 'bleed.left'
+    | 'size';
+export type PublishingState = {
+    version: 1;
+    outcome: number;
+    origin: { start: number; length: number };
+    // The document's identity, from \document (LANGUAGE §7); keywords joined with ", ".
+    // Its CMYK profile's project path (LANGUAGE §5), empty for device CMYK. Its hyphenation
+    // exceptions (LANGUAGE §6), each language's words as written, in source order.
+    identity?: {
+        title: string;
+        author: string;
+        description: string;
+        keywords: string;
+        cmykProfile: string;
+        exceptions: { language: string; words: string[] }[];
+    };
+    // \document(layers: [...]) bottom first, each with whether non-printing: lists it.
+    documentLayers: { name: string; nonPrinting: boolean }[];
+    // \document(baseline-grid:, baseline-grid-start:) (LANGUAGE §4): a zero increment is none.
+    baselineGrid?: { increment: ExactInches; start: ExactInches };
+    // The size a paginate or page writing none takes (PUBLISHING "Paginate and page order"):
+    // \document's size, else A4.
+    pageSize?: { width: ExactInches; height: ExactInches };
+    // \document(paper:) (LANGUAGE §5): the preview's paper colour, 0xRRGGBB, and its name
+    // when it is one; absent without one (white).
+    paper?: { rgb: number; name: string };
+    pages: {
+        id: string;
+        width: ExactInches;
+        height: ExactInches;
+        // Each edge from the trim, top, right, bottom, left (LANGUAGE §7).
+        bleed: ExactInches[];
+        slug: ExactInches[];
+        // Generated occurrence `occurrence` of `flow`; null/0 for declared pages.
+        flow: number | null;
+        occurrence: number;
+        // A page written in a paginate's text: that paginate, and whether it paints its
+        // decorations for want of its own. Null/false otherwise.
+        written: number | null;
+        inherits: boolean;
+        side: 'left' | 'right' | null; // With a binding.
+        // What a break made of it (LANGUAGE §7): a page a `break-before` page break opens
+        // (it takes first: decorations), or a blank page a side break or a root spread inserts,
+        // which carries nothing and is never source.
+        opening: 'opened' | 'blank' | null;
+        // A page of a spread (LANGUAGE §7): its first, or one after it; the canvas shows a
+        // spread's pages side by side.
+        spread: 'first' | 'next' | null;
+        // Its label (LANGUAGE §7), and its producer's numbering: and start: as written.
+        label: string;
+        numbering: string | null;
+        start: number | null;
+    }[];
+    flows: {
+        id: string;
+        lengths: ExactInches[];
+        columns: number;
+        columnBalance: boolean; // `column-balance: true`: its last page's columns balance.
+        story: number;
+        minimum: number;
+        occurrences: number;
+        firstPage: number | null;
+        bleed: ExactInches[]; // Its generated pages', top to left, as on a right page.
+    }[];
+    furniture: { id: string }[];
+    images: {
+        id: string;
+        page: number;
+        digest: string;
+        lengths: (SignedInches | null)[];
+        // The group holding the image alone (its fit and box are that node's values), and that
+        // group when a crop or fit edits it in place; otherwise they wrap the image in a new one.
+        parent: number | null;
+        group: number | null;
+        // In crop space: the group node's own coordinates, where its box is (0, 0, width,
+        // height), or the image's parent's when group is null. The window is the box (the
+        // image's rectangle without one); placed is the image's rectangle through the fit.
+        window: SignedInches[];
+        placed: SignedInches[];
+        paint: number;
+        node: number;
+    }[];
+    graphics: {
+        id: string;
+        page: number;
+        shape: 'rectangle' | 'ellipse' | 'line' | 'path' | 'shape';
+        // A drawn outline's ('shape'): its declared name, or union, intersect or subtract.
+        outline: string;
+        lengths: SignedInches[];
+        rgb: number[];
+        paint: number;
+        node: number;
+        // Its stroke: whether it paints one, how it is written, its width and its parts' words.
+        stroke: {
+            painted: boolean;
+            form: 'none' | 'paint' | 'record' | 'named' | 'edges';
+            width: SignedInches;
+            cap: 'butt' | 'round' | 'square';
+            join: 'miter' | 'round' | 'bevel';
+            position: 'center' | 'inside' | 'outside';
+            start: 'none' | 'arrow' | 'triangle' | 'circle' | 'bar';
+            end: 'none' | 'arrow' | 'triangle' | 'circle' | 'bar';
+            dash: 'solid' | 'dashed' | 'dotted' | 'custom';
+        };
+        // Print colour (LANGUAGE §5): which paints overprint, its fill's ink (a line's
+        // stroke's), and a CMYK ink's shares in hundredths of a percent.
+        overprint: 'none' | 'fill' | 'stroke' | 'both';
+        ink: 'rgb' | 'gray' | 'cmyk' | 'lab' | 'spot' | 'registration';
+        cmyk: number[] | null;
+        wrap: 'none' | 'bounds' | 'jump' | 'jump-column' | 'outline';
+        wrapSide: 'largest' | 'left' | 'right' | 'inside' | 'outside' | 'both';
+        wrapGap: string;
+    }[];
+    instances: {
+        page: number;
+        item: number;
+        lengths: ExactInches[];
+        paint: number;
+    }[];
+    stories: {
+        id: string;
+        firstFrame: number | null;
+        style: number | null;
+        flow: number | null;
+    }[];
+    styles: {
+        // `#N` (or `library.#N`) for a `for:` style with no name of its own.
+        id: string;
+        base: number | null;
+        // Its `for:` selector: the command it styles by default, and the options naming it.
+        for: { command: string; level: number | null; kind: string | null } | null;
+        paragraph: {
+            specified: number;
+            // A relative leading (LANGUAGE §6) is `relative`, its em written in Source.
+            lengths: (ExactInches & { relative?: boolean })[];
+            breakBefore: 'none' | 'column' | 'frame' | 'page' | 'left' | 'right';
+            keepWithNext: number;
+            orphans: number;
+            widows: number;
+        };
+        // The paragraph box properties it sets (LANGUAGE §6).
+        box: ('fill' | 'stroke' | 'corner' | 'inset' | 'box-width')[];
+        // Each option it writes, by name, with its value's byte span in the source; none for a
+        // library's or another file's.
+        written: Record<string, { start: number; length: number }>;
+    }[];
+    frames: {
+        // Generated flow body frames are derived and read-only.
+        generated: boolean;
+        flow: number | null;
+        occurrence: number;
+        id: string;
+        page: number;
+        story: number;
+        next: number | null;
+        columns: number;
+        columnBalance: boolean; // `column-balance: true`; a generated frame takes its flow's.
+        // `vertical-align`: where its composed text stands in its box.
+        verticalAlign: 'top' | 'center' | 'bottom' | 'justify';
+        // `first-baseline`, and its length when it is one (else zero).
+        firstBaseline: 'ascent' | 'cap-height' | 'x-height' | 'leading' | 'length';
+        firstBaselineLength: ExactInches & { negative: false };
+        // Auto-size (`grow`): null for a height written; otherwise its height (and
+        // with up its y) are derived from its text, read-only.
+        grow: 'down' | 'up' | null;
+        // `shape:` (LANGUAGE §5): its kind, and a declared outline's index into `shapes`.
+        // Text on a path: `along` a declared outline or another call, and its side.
+        frameShape: {
+            kind: 'ellipse' | 'rectangle' | 'named' | 'other' | 'along' | 'along-other';
+            outline: number | null;
+            bottom: boolean;
+            align: 'baseline' | 'center' | 'ascender' | 'descender'; // `path-align`.
+            effect: 'rainbow' | 'skew' | 'ribbon' | 'stair' | 'gravity'; // `path-effect` (93).
+            offset: [string, string]; // Its bounds' start from x and y, Q31.32 inches.
+        } | null;
+        paint: number;
+        node: number | null;
+        lengths: SignedInches[]; // x and y may be negative; the others never are.
+    }[];
+    // The ordered page tree: containment and sibling order, derived from source.
+    owners: {
+        kind: 'page' | 'flow' | 'artwork';
+        id: string;
+        flow: number | null;
+        first: number;
+        end: number;
+        reveal: { start: number; length: number };
+    }[];
+    nodes: {
+        id: string;
+        kind: 'group' | 'frame' | 'graphic' | 'image' | 'instance' | 'text';
+        owner: number;
+        parent: number | null;
+        end: number;
+        depth: number;
+        leaves: number;
+        reveal: { start: number; length: number };
+        effects: Record<
+            | 'position'
+            | 'rotation'
+            | 'scale'
+            | 'clip'
+            | 'mask'
+            | 'opacity'
+            | 'matrix'
+            | 'blend'
+            | 'shadow'
+            | 'glow'
+            | 'feather',
+            boolean
+        >;
+        nonPrinting: boolean; // On a non-printing document layer: shown here, never output.
+        artwork?: number; // The artwork an instance places, as an owner row.
+        use?: boolean; // An instance written as the artwork's name, not a decoration.
+        on: 'all' | 'first' | 'rest' | 'side'; // A decoration's pages; 'side' by left or right.
+        layer: string | null; // Its document layer, on a top-level row when layers are declared.
+        world: string[]; // Local to page coordinates: a, b, c, d, e, f as signed Q31.32.
+        content: string[]; // Its children's coordinates to the page: world, then a group's fit.
+        values?: GroupValues;
+        box?: BoxValues; // A frame's own paint and a frame's or rectangle's corner.
+    }[];
+    // Each resolved page's flattened paint order, earliest first.
+    layers: {
+        page: number;
+        owner: number;
+        node: number | null;
+        object: number | null;
+        kind: 'group' | 'frame' | 'graphic' | 'image' | 'region' | 'item' | 'instance';
+        depth: number;
+        paint: number;
+        source: number | null; // A graphic or image's index in the installed page's paint.
+        // An artwork painting on several document layers: the layer this row paints its part of.
+        part: number | null;
+    }[];
+    shapes: { id: string }[]; // Declared shapes a clip can name.
+    fonts: { family: string; face: string }[]; // What this document's \\font declarations provide.
+    // Shared values with their readers, and each field that reads one. Explanation only.
+    values: {
+        id: string;
+        start: number;
+        length: number;
+        readers: number;
+        spelled: string;
+        expression: string; // Empty when too long to edit here, or a library's.
+    }[];
+    bindings: {
+        owner: string;
+        field: string;
+        start: number;
+        length: number;
+        value: number; // Index into values; -1 when a value function's call computes the field.
+        spelled: string;
+    }[];
+    // Artworks' inputs (LANGUAGE §3): the artwork's owner row, the default as
+    // written (the type a required one names), '' when too long to edit here.
+    inputs: {
+        owner: number;
+        id: string;
+        kind:
+            | 'length'
+            | 'color'
+            | 'paint'
+            | 'string'
+            | 'list'
+            | 'choice'
+            | 'angle'
+            | 'percentage'
+            | 'number'
+            | 'integer'
+            | 'boolean'
+            | 'geometry';
+        required: boolean;
+        text: string;
+    }[];
+    // What each use gives its artwork's inputs: the use's node, the input's row, the value's
+    // bytes in source and its text, '' when too long to edit here.
+    useArguments: { node: number; input: number; start: number; length: number; text: string }[];
+};
+type GroupValues = {
+    position: SignedInches[] | null;
+    origin: SignedInches[] | null;
+    rotation: SignedInches | null;
+    scale: SignedInches[] | null;
+    opacity: SignedInches | null;
+    clipId: string;
+    maskId: string;
+    clipRect: SignedInches[] | null;
+    clipBounds: boolean; // `clip: bounds`: the group's own box.
+    clipOutline: boolean; // `clip: outline`: its children's combined outline.
+    box: SignedInches[] | null; // A group's width and height.
+    fit: GroupFit | null;
+    contentAlign: ContentAlign; // Meaningful with a fit; `center` otherwise.
+    blend: BlendMode | null; // How the finished group composites; null for normal.
+    shadow: ShadeValues | null;
+    glow: ShadeValues | null;
+    feather: SignedInches | null; // A feather's length.
+    // A group's text wrap, as a graphic's: none, around what it shows, or jumps; its side;
+    // its gap in points, '' for none, 'edges' when written by edge. A leaf's are its row's.
+    wrap: 'none' | 'bounds' | 'jump' | 'jump-column' | 'outline';
+    wrapSide: 'largest' | 'left' | 'right' | 'inside' | 'outside' | 'both';
+    wrapGap: string;
+    // How a group arranges its children (LANGUAGE §5), a grid's count and the
+    // gap; `arranged`: this node's place is its group's arrangement, so it does not move alone.
+    arrange: 'none' | 'row' | 'column' | 'grid';
+    columns: number | null;
+    rows: number | null;
+    gap: SignedInches | null;
+    arranged: boolean;
+};
+/** What a running head shows of its heading (LANGUAGE §8). */
+export type HeadShow = 'label' | 'number' | 'title' | 'label-title';
+
+/** A paint as a box's inspector shows it: none, written otherwise than by a name, or a
+ * built-in colour or shared value (an index into values) by its name. */
+export type BoxPaint =
+    | { kind: 'none' }
+    | { kind: 'written' }
+    | { kind: 'named'; name?: string; value?: number };
+/** A box's edges, clockwise from the top (LANGUAGE §12). */
+export type BoxEdge = 'top' | 'right' | 'bottom' | 'left';
+/** One edge of a box's stroke by edge: how it is written, its paint, and its width when it
+ * paints. */
+type EdgeValues = {
+    edge: BoxEdge;
+    form: 'none' | 'paint' | 'record' | 'named';
+    paint: BoxPaint;
+    width: SignedInches | null;
+};
+/** A frame's own paint and a frame's or rectangle's corner (LANGUAGE §5), and its stroke's
+ * edges when it is stroked by edge (§12). */
+export type BoxValues = {
+    fill: BoxPaint;
+    stroke: BoxPaint;
+    strokeForm: 'none' | 'paint' | 'record' | 'named' | 'edges';
+    strokeWidth: SignedInches | null;
+    corner: 'none' | 'length' | 'record';
+    radius: SignedInches | null;
+    // Each corner's radius, top-left, top-right, bottom-right, bottom-left, when one is written,
+    // and what the box takes from its object style (§6), not written on it.
+    radii: SignedInches[] | null;
+    styled: { fill: boolean; stroke: boolean; corner: boolean };
+    edges: EdgeValues[] | null;
+};
+/** A box's corners, clockwise from the top left (LANGUAGE §5). */
+export type BoxCorner = 'top-left' | 'top-right' | 'bottom-right' | 'bottom-left';
+/** The box option the frame and shape inspectors write (LANGUAGE §5): `edge-paint` and
+ * `edge-width` with the edge they change. */
+export type BoxField =
+    | 'fill'
+    | 'stroke'
+    | 'stroke-width'
+    | 'corner'
+    | 'edge-paint'
+    | 'edge-width'
+    | 'inset'
+    | 'box-width'
+    | 'shape'
+    | 'path-side'
+    | 'path-align'
+    | 'path-effect'
+    | 'vertical-align'
+    | 'first-baseline'
+    // A frame's `column-rule:` as a colour's name, or none.
+    | 'column-rule';
+export type GroupFit = 'contain' | 'cover' | 'stretch';
+/** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
+// The names a refused visual edit gives (the host's EDIT_REFUSALS, past its null).
+const EDIT_REFUSALS: ReadonlySet<string> = new Set([
+    'cell-boundary',
+    'structure',
+    'spacing',
+    'empty',
+    'selection',
+    'profile',
+    'source',
+]);
+
+const BLEND_MODES = [
+    'multiply',
+    'screen',
+    'overlay',
+    'darken',
+    'lighten',
+    'color-dodge',
+    'color-burn',
+    'hard-light',
+    'soft-light',
+    'difference',
+    'exclusion',
+    'hue',
+    'saturation',
+    'color',
+    'luminosity',
+] as const;
+type BlendMode = (typeof BLEND_MODES)[number];
+export type ContentAlign =
+    | 'top-left'
+    | 'top'
+    | 'top-right'
+    | 'left'
+    | 'center'
+    | 'right'
+    | 'bottom-left'
+    | 'bottom'
+    | 'bottom-right';
+// An export with `problems` writes a document with problems as it composes, each standing in (the
+// user's Export anyway; LANGUAGE "Problems and their stand-ins"); without it such a
+// document is refused.
+export type ProofRequest =
+    | { kind: 'preflight' }
+    | { kind: 'pdf'; problems?: true }
+    | { kind: 'svg'; page: number; problems?: true }
+    // PDF/X-4, made at `time`, whole seconds since 1970 UTC.
+    | { kind: 'pdfx'; time: number; problems?: true };
+// Why PDF/X-4 export refused: each reason's problem code (3225 to 3233) and its place in the
+// source as UTF-16 offsets, null where it has none (OUTPUT "PDF/X-4").
+type ProofRefusal = { code: number; from: number | null; to: number | null }[];
+// What PDF/X-4 export wrote with a warning (4020, an ICC profile of version 4.3 or 4.4): each one's
+// place, as a refusal's, and the profile's ICC version, "4.3" or "4.4".
+type PdfxWarnings = {
+    code: number;
+    from: number | null;
+    to: number | null;
+    version: string;
+}[];
+type Preflight = { pages: number; blocked: number; flags: number[] };
+type FlowState = {
+    outcome: 'ready' | 'unplaceable' | 'limit';
+    failed: number | null;
+    passes: number;
+    unplaced: number;
+};
+// A book context's two project paths (relative, `.litryn`, no `.` or `..` part), distinct.
+function validBook(value: unknown): value is { main: string; path: string } {
+    const path = (p: unknown) =>
+        typeof p === 'string' &&
+        p.length < 256 &&
+        /^[A-Za-z0-9._-]+(?:\/[A-Za-z0-9._-]+)*\.litryn$/.test(p) &&
+        !p.split('/').some((part) => part === '.' || part === '..');
+    const b = value as { main: unknown; path: unknown } | null;
+    return (
+        !!b &&
+        typeof b === 'object' &&
+        Object.keys(b).length === 2 &&
+        path(b.main) &&
+        path(b.path) &&
+        b.main !== b.path
+    );
+}
+/** A written scope round a paragraph, nearest first: whether it is the paragraph's own (it holds
+ * no other paragraph) and a cell, the style it names, and the paragraph fields it writes, each
+ * value as written (null when it is no text). */
+export interface ParagraphScope {
+    own: boolean;
+    cell: boolean;
+    /** Its `indent-after` (LANGUAGE §4) as the publication resolved it, from its options, its
+     * style and its `for:` styles; null where it takes none. */
+    after: boolean | null;
+    style: string;
+    fields: readonly WrittenOption[];
+}
+
+export type Snapshot = {
+    flow: FlowState;
+    fit?: { outcome: string; added: number; probes: number };
+    treeRefusal?: string | null;
+    // A refused visual edit's named reason (EDIT_REFUSALS): 'cell-boundary', across a table
+    // cell's edge, and the planners' 'structure', 'spacing', 'empty', 'selection', 'profile' and
+    // 'source'.
+    editRefusal?: string | null;
+    // A refused Open with files: the path of the file the session refused.
+    refusedFile?: string | null;
+    // A refused image tool's file, supply or Open with files: its image file's problem code.
+    refusalProblem?: number | null;
+    commandSchema?: string | null;
+    /** value-given: the value each field named gives, as a fixed value writes it, with the
+     * expression's UTF-16 range in the source; null where none. */
+    given?: readonly (readonly [value: string, from: number, to: number] | null)[];
+    outline?: string | null;
+    /** text-objects: the objects written in text, as JSON (EDITOR_APP "Objects in text"). */
+    objects?: string | null;
+    explanation?: string | null;
+    libraryGeneration?: number;
+    // The book this document is one file of (LANGUAGE §7): its main file's project path and
+    // this file's; null when it is a book's main file or no book's.
+    book?: { main: string; path: string } | null;
+    resource?: { sha256: string; bytes: string } | null;
+    preflight?: Preflight | null;
+    proof?: string | null;
+    proofRefusal?: ProofRefusal | null;
+    // A written project's warnings: 4065 at each carried font file licensed for preview and
+    // print only, with its family where the file names one.
+    projectWarnings?: { code: number; path: string; family: string | null }[];
+    // An opened project's release faces this build does not have, as "FAMILY VERSION": this
+    // build's faces of those families are used.
+    releaseDiffers?: string[];
+    pdfxWarnings?: PdfxWarnings | null;
+    proofPublication?: string;
+    selectedStory?: string | null;
+    publishing?: PublishingState | null;
+    clipboard?: string | null;
+    compositionView?: string;
+    commandCpuUs: number;
+    liveBytes: string;
+    peakBytes: string;
+    policies: unknown;
+    fonts: { name: string; sha256: string }[];
+    composition: CompositionState | null;
+    /** paragraph-settings: the written scopes round the one paragraph. */
+    scopes?: readonly ParagraphScope[];
+    /** paragraph-settings: the options the list round the paragraph writes
+     * itself, each as written (null when no UTF-8 text); null when it stands in no list. */
+    list?: readonly WrittenOption[] | null;
+    /** paragraph-settings: the numbered element round the paragraph, null when it
+     * stands in none. */
+    counted?: CountedReading | null;
+    usage: {
+        packetBytes: number;
+        svgBytes: number;
+        totalOverflow: string;
+        searchDetails: Record<string, number>;
+        cpuUs: number[];
+        lineDetails: {
+            line: number;
+            page: number;
+            body: string;
+            target: string;
+            logical: string;
+            optical: string;
+            residual: string;
+            origin: string;
+            left: string;
+            right: string;
+            flags: number;
+        }[];
+        shaperCalls: number;
+        outlineCalls: number;
+        providerCalls: number;
+        expansion: number;
+        tracking: number;
+        optical: number;
+        overfull: number;
+        candidates: number;
+        automaticBreaks: number;
+        unavailableLanguages: number;
+        optimized: boolean;
+        states: number;
+        edges: number;
+        certified: number;
+        exact: number;
+        lines: number;
+        spaces: number;
+        configured: boolean;
+        unavailable: boolean;
+    };
+    patch: ProjectionPatch;
+    reveal: string[] | null;
+    problems: Problem[];
+    format: FormatInfo;
+    postSelection: null | { from: number; to: number };
+    document: string;
+    revision: string;
+    content: string;
+    ackRevision: string;
+    projection: string;
+    source: string;
+    // Changes whenever the project's files do; recovery reads them again then.
+    filesGeneration?: number;
+    recoveryFiles?: { path: string; bytes: string }[] | null;
+    projectProfile?: string | null;
+    projectError?: string;
+    project?: string;
+    highWater: string;
+    cursor: number;
+    steps: number;
+    truncated: number;
+    status: number;
+    committed: boolean;
+    trusted: boolean;
+    authorized: boolean;
+    preview: string;
+    name: string;
+    nameVersion: string;
+    build: string;
+    buildDirty: boolean;
+    workerBuild: string;
+    eol: string;
+    bom: boolean;
+    diagnostic: string;
+    phase: number;
+    renderStatus: number;
+    documentOutcome: number;
+    artifact: null | {
+        url: string;
+        revision: string;
+        publication: string;
+        generation: string;
+        sections?: boolean;
+    };
+    protocols: Record<string, number>;
+    snapshot: string;
+    saved: boolean;
+    exported: boolean;
+    savedRevision: string;
+    exportedRevision: string;
+};
+export type SourceChange = { from: number; to: number; text: string };
+
+// These identities have different owners. A publication never
+// advances the source revision or grants permission to edit it.
+type SourceIdentity = Pick<Snapshot, 'document' | 'revision'>;
+
+const U64_MAX = (1n << 64n) - 1n;
+export function decimalIdentity(value: unknown): value is string {
+    return typeof value === 'string' && /^\d{1,20}$/.test(value) && BigInt(value) <= U64_MAX;
+}
+
+/** Validate authority-bearing JSON before it enters session state. Diagnostic
+ * payloads remain observations; they are never permission or source authority. */
+// Canonical base64 text: whole quanta of the alphabet, `=` only as one quantum's padding. Checked
+// without a pattern that backtracks per quantum, which overflows the regular expression stack on
+// a file of a few megabytes.
+function base64Text(value: string) {
+    const body = value.endsWith('==')
+        ? value.slice(0, -2)
+        : value.endsWith('=')
+          ? value.slice(0, -1)
+          : value;
+    return value.length % 4 === 0 && !/[^A-Za-z0-9+/]/.test(body);
+}
+
+export function parseSnapshot(value: unknown): Snapshot {
+    if (!value || typeof value !== 'object') throw Error('Malformed editor snapshot');
+    const item = value as Record<string, unknown>;
+    if (item.proofPublication !== undefined && !decimalIdentity(item.proofPublication))
+        throw Error('Invalid proof publication');
+    if (item.preflight !== undefined && item.preflight !== null) {
+        const report = item.preflight as Preflight;
+        if (
+            !Number.isInteger(report.pages) ||
+            report.pages < 0 ||
+            !Array.isArray(report.flags) ||
+            report.flags.some((flag) => !Number.isInteger(flag) || flag < 0 || flag > 15) ||
+            report.blocked !== report.flags.filter((flag) => flag !== 0).length ||
+            item.status !== 0 ||
+            !decimalIdentity(item.proofPublication)
+        )
+            throw Error('Invalid native preflight report');
+    }
+    if (item.proof !== undefined && item.proof !== null) {
+        const proof = item.proof;
+        if (
+            typeof proof !== 'string' ||
+            proof.length < 12 ||
+            proof.length % 4 !== 0 ||
+            /[^A-Za-z0-9+/]/.test(proof.replace(/={1,2}$/, '')) ||
+            item.status !== 0 ||
+            !decimalIdentity(item.proofPublication)
+        )
+            throw Error('Invalid native proof bytes');
+        const size =
+            (proof.length / 4) * 3 - (proof.endsWith('==') ? 2 : proof.endsWith('=') ? 1 : 0);
+    }
+    for (const key of [
+        'document',
+        'revision',
+        'content',
+        'highWater',
+        'ackRevision',
+        'snapshot',
+        'savedRevision',
+        'exportedRevision',
+        'nameVersion',
+    ]) {
+        if (!decimalIdentity(item[key])) throw Error(`Invalid snapshot identity: ${key}`);
+    }
+    const flow = item.flow as FlowState | undefined;
+    if (
+        !flow ||
+        !['ready', 'unplaceable', 'limit'].includes(flow.outcome) ||
+        !(flow.failed === null || (Number.isSafeInteger(flow.failed) && flow.failed >= 0)) ||
+        !Number.isSafeInteger(flow.passes) ||
+        flow.passes < 0 ||
+        !Number.isSafeInteger(flow.unplaced) ||
+        flow.unplaced < 0
+    )
+        throw Error('Invalid continuation state');
+    for (const key of ['committed', 'trusted', 'saved', 'exported', 'bom']) {
+        if (typeof item[key] !== 'boolean') throw Error(`Invalid snapshot flag: ${key}`);
+    }
+    for (const key of ['status', 'phase', 'renderStatus', 'cursor', 'steps']) {
+        if (!Number.isSafeInteger(item[key]) || Number(item[key]) < 0)
+            throw Error(`Invalid snapshot count: ${key}`);
+    }
+    for (const key of ['projection', 'source', 'name', 'preview']) {
+        if (typeof item[key] !== 'string') throw Error(`Invalid snapshot text: ${key}`);
+    }
+    if (
+        item.clipboard !== undefined &&
+        item.clipboard !== null &&
+        (typeof item.clipboard !== 'string' || !item.clipboard.isWellFormed())
+    )
+        throw Error('Invalid native clipboard text');
+    if (
+        item.filesGeneration !== undefined &&
+        (!Number.isSafeInteger(item.filesGeneration) || Number(item.filesGeneration) < 0)
+    )
+        throw Error('Invalid files generation');
+    if (
+        item.editRefusal !== undefined &&
+        item.editRefusal !== null &&
+        (typeof item.editRefusal !== 'string' || !EDIT_REFUSALS.has(item.editRefusal))
+    )
+        throw Error('Invalid edit refusal');
+    if (
+        item.refusalProblem !== undefined &&
+        item.refusalProblem !== null &&
+        (!Number.isSafeInteger(item.refusalProblem) ||
+            Number(item.refusalProblem) < 3000 ||
+            Number(item.refusalProblem) >= 4000)
+    )
+        throw Error('Invalid image refusal');
+    if (
+        item.refusedFile !== undefined &&
+        item.refusedFile !== null &&
+        (typeof item.refusedFile !== 'string' || !item.refusedFile.length)
+    )
+        throw Error('Invalid refused file');
+    if (item.recoveryFiles !== undefined && item.recoveryFiles !== null) {
+        if (!Array.isArray(item.recoveryFiles)) throw Error('Invalid recovery files');
+        const paths = new Set<string>();
+        for (const entry of item.recoveryFiles) {
+            if (
+                !entry ||
+                typeof entry.path !== 'string' ||
+                !entry.path.length ||
+                paths.has(entry.path) ||
+                typeof entry.bytes !== 'string' ||
+                !entry.bytes.length ||
+                !base64Text(entry.bytes)
+            )
+                throw Error('Invalid recovery file');
+            paths.add(entry.path);
+        }
+    }
+    // A project has no ceiling (DEVELOPMENT "No artificial limits"), as the host's PROJECT_LIMIT says: a print TIFF alone
+    // is often larger than the former 8 MiB.
+    for (const [key, limit] of [
+        ['project', Number.MAX_SAFE_INTEGER],
+        ['projectProfile', 87384],
+    ] as const) {
+        const value = item[key];
+        if (
+            value !== undefined &&
+            !(key === 'projectProfile' && value === null) &&
+            (typeof value !== 'string' || value.length > limit || !base64Text(value))
+        )
+            throw Error('Invalid project snapshot bytes: ' + key);
+    }
+    if (item.book !== undefined && item.book !== null && !validBook(item.book))
+        throw Error('Invalid book context');
+    if (
+        item.projectError !== undefined &&
+        (typeof item.projectError !== 'string' || item.projectError.length > 512)
+    )
+        throw Error('Invalid project availability diagnostic');
+    if (
+        !item.protocols ||
+        typeof item.protocols !== 'object' ||
+        (item.protocols as Record<string, unknown>).app !== 7
+    )
+        throw Error('Unsupported editor snapshot protocol');
+    if (item.artifact !== null) {
+        const artifact = item.artifact as Record<string, unknown> | undefined;
+        if (
+            !artifact ||
+            typeof artifact.url !== 'string' ||
+            !['revision', 'publication', 'generation'].every((key) =>
+                decimalIdentity(artifact[key]),
+            )
+        )
+            throw Error('Invalid publication identity');
+    }
+    return value as Snapshot;
+}
