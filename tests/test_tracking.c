@@ -619,7 +619,9 @@ static bool protrusion(const derived *d, uint64_t *hash_out)
     CHECK(litryn_line_compose_get(d->jv.composition, &cv) == LITRYN_OK);
     for (size_t i = 0; i < v.opportunity_count; ++i)
     {
-        const litryn_margin_protrusion_opportunity *o = &v.opportunities[i];
+        litryn_margin_protrusion_opportunity read;
+        CHECK(litryn_margin_protrusion_opportunity_at(&v, i, &read) == LITRYN_OK);
+        const litryn_margin_protrusion_opportunity *o = &read;
         for (size_t k = 0; k < d->tv.opportunity_count; ++k)
         {
             const litryn_tracking_opportunity *t = &d->tv.opportunities[k];

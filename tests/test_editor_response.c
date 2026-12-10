@@ -77,8 +77,8 @@ static bool response_contract(void)
     CHECK(litryn_editor_write_sections_response(session, 2, 17, LITRYN_OK, &receipt, &report, false,
                                                 11, 22, NULL, 0, NULL, NULL, NULL, NULL, NULL, NULL,
                                                 collect, &c));
-    CHECK(c.length == 4 + 2008 + 6 + 2);
-    CHECK(c.bytes[0] == 0 && c.bytes[1] == 0 && c.bytes[2] == 7 && c.bytes[3] == 224);
+    CHECK(c.length == 4 + 2016 + 6 + 2);
+    CHECK(c.bytes[0] == 0 && c.bytes[1] == 0 && c.bytes[2] == 7 && c.bytes[3] == 232);
     CHECK(word(&c, 0) == LITRYN_APP_VERSION && word(&c, 1) == 2 && word(&c, 2) == 17);
     CHECK(word(&c, 3) == 9 && word(&c, 4) == 1 && word(&c, 6) == 1);
     CHECK(word(&c, 7) == LITRYN_ERROR_LIMIT && word(&c, 20) == LITRYN_ERROR_LIMIT);
@@ -87,8 +87,8 @@ static bool response_contract(void)
     /* Flow outcome, failing flow, passes, unplaced stories and the reserved word. */
     CHECK(word(&c, 186) == 0 && word(&c, 187) == 0 && word(&c, 188) == 0 && word(&c, 189) == 0 &&
           word(&c, 190) == 0);
-    CHECK(!memcmp(c.bytes + 4 + 2008, source, 6));
-    CHECK(!memcmp(c.bytes + 4 + 2008 + 6, "A\n", 2));
+    CHECK(!memcmp(c.bytes + 4 + 2016, source, 6));
+    CHECK(!memcmp(c.bytes + 4 + 2016 + 6, "A\n", 2));
     for (size_t limit = 0; limit < c.length; ++limit)
     {
         capture refused = {.limit = limit};
@@ -135,7 +135,7 @@ static bool response_contract(void)
                                                 false, 0, 0, NULL, 0, NULL, &facts, NULL, NULL,
                                                 NULL, NULL, collect, &c));
     CHECK(word(&c, 183) == 56 && word(&c, 0) == LITRYN_APP_VERSION && word(&c, 1) == 44 &&
-          c.length == 4 + 2008 + 6 + 2 + 56 && !memcmp(c.bytes + c.length - 56, fact_bytes, 56));
+          c.length == 4 + 2016 + 6 + 2 + 56 && !memcmp(c.bytes + c.length - 56, fact_bytes, 56));
     for (size_t limit = 0; limit < c.length; ++limit)
     {
         capture short_write = {.limit = limit};
@@ -325,7 +325,7 @@ static bool publishing_contract(void)
                               (16 + 56) + (16 + 3 * 8 + 912) + 64 + 48 + 8 + 32 + 32 + (8 + 16) +
                               16;
     CHECK(word(&c, 179) == graph_size);
-    const size_t start = 4 + 2008 + (sizeof(source) - 1) * 2;
+    const size_t start = 4 + 2016 + (sizeof(source) - 1) * 2;
     CHECK(c.length == start + graph_size);
     for (size_t i = c.length - 16; i < c.length; ++i)
     {
@@ -447,7 +447,7 @@ static bool publishing_contract(void)
     CHECK(litryn_editor_write_sections_response(session, 24, 17, LITRYN_OK, &receipt, &report,
                                                 false, 0, 0, NULL, 0, NULL, NULL, NULL, NULL, NULL,
                                                 NULL, collect, &r));
-    const size_t refused_start = 4 + 2008 + (sizeof(refused_source) - 1) * 2;
+    const size_t refused_start = 4 + 2016 + (sizeof(refused_source) - 1) * 2;
     CHECK(word(&r, 179) == 168 && r.length == refused_start + 168);
     capture header = {.length = 148, .limit = sizeof(header.bytes)};
     memcpy(header.bytes + 4, r.bytes + refused_start, 144);
@@ -548,8 +548,8 @@ static bool resource_contract(void)
                                                 collect, &c));
     CHECK(word(&c, 0) == LITRYN_APP_VERSION && word(&c, 1) == 76 && word(&c, 181) == 1 &&
           word(&c, 182) == 32 + sizeof(test_png_bytes));
-    CHECK(c.length == 4 + 2008 + 9 + 9 + 32 + sizeof(test_png_bytes));
-    CHECK(!memcmp(c.bytes + 4 + 2008 + 18, test_png_digest, 32) &&
+    CHECK(c.length == 4 + 2016 + 9 + 9 + 32 + sizeof(test_png_bytes));
+    CHECK(!memcmp(c.bytes + 4 + 2016 + 18, test_png_digest, 32) &&
           !memcmp(c.bytes + c.length - sizeof(test_png_bytes), test_png_bytes,
                   sizeof(test_png_bytes)));
     for (size_t n = 0; n < c.length; ++n)
@@ -738,7 +738,7 @@ static bool source_replacements(void)
     CHECK(respond_with(&memory, second, sizeof(second) - 1, &sources, &c));
     CHECK(kept_words(&c, 1, 17, 12, 16, 11, 16, 9));
     CHECK(word(&c, 16) == 1 && word(&c, 17) == 2 && word(&c, 13) == 16 + 1 + 9);
-    CHECK(!memcmp(c.bytes + 4 + 2008, "\xa8", 1) && !memcmp(c.bytes + 4 + 2008 + 1, "\xc3\xa8", 2));
+    CHECK(!memcmp(c.bytes + 4 + 2016, "\xa8", 1) && !memcmp(c.bytes + 4 + 2016 + 1, "\xc3\xa8", 2));
     /* Equal sources keep everything and carry nothing; the kept ends never overlap. */
     CHECK(respond_with(&memory, second, sizeof(second) - 1, &sources, &c));
     CHECK(kept_words(&c, 1, sizeof(second) - 1, 0, sizeof(second) - 2, 0, 26, 0) &&

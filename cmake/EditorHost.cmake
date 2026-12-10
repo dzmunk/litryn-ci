@@ -64,8 +64,8 @@ if(LITRYN_BUILD_EDITOR)
     target_include_directories(litryn_platform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/app")
     litryn_configure_target(litryn_platform)
     # A problem's note (app/scope_names.h) is said alike by `litryn compile` and the editor's worker.
-    add_library(litryn_live_session STATIC app/live_session.c app/preview_policy.c app/evaluated_html.c
-        app/scope_names.c)
+    add_library(litryn_live_session STATIC app/live_session.c app/live_session_format.c
+        app/preview_policy.c app/evaluated_html.c app/scope_names.c)
     target_include_directories(litryn_live_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(litryn_live_session PUBLIC litryn::luajit litryn_platform)
     litryn_configure_target(litryn_live_session)

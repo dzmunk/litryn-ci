@@ -39,7 +39,7 @@
         litryn_editor_delete_pass_measurement *); \
     litryn_result prefix##_validate_text_seam( \
         const unsigned char *, size_t, const unsigned char *, size_t, const unsigned char *, \
-        size_t, bool *, litryn_editor_delete_pass_measurement *); \
+        size_t, bool *, size_t *, litryn_editor_delete_pass_measurement *); \
     size_t prefix##_state_bytes(void); \
     extern size_t prefix##_decoded_scalars; \
     extern size_t prefix##_traversed

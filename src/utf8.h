@@ -17,4 +17,6 @@ typedef struct litryn_utf8_decoder
 bool litryn_utf8_decode_byte(litryn_utf8_decoder *decoder, unsigned char byte);
 litryn_u32 litryn_utf8_decoded_scalar(const litryn_utf8_decoder *decoder);
 size_t litryn_utf8_encode_scalar(litryn_u32 scalar, unsigned char bytes[4]);
+/* The bytes of the well-formed scalar `bytes` starts with, or 0 when it starts with none. */
+size_t litryn_utf8_scalar_at(const unsigned char *bytes, size_t length);
 #endif

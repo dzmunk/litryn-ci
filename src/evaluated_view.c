@@ -596,7 +596,8 @@ static litryn_result chunk(litryn_evaluated_view *v, const litryn_text_itemizati
     for (size_t j = 0; !decided && j < k->mapping_count; ++j)
     {
         TRY(visit(v, 1));
-        const litryn_text_mapping_record *m = &k->mappings[j];
+        const litryn_text_mapping_record record = litryn_text_chunk_mapping(k, j);
+        const litryn_text_mapping_record *m = &record;
         if (m->supplier >= k->supplier_count ||
             !range(m->logical_start, m->logical_length, k->byte_count))
         {
@@ -628,9 +629,12 @@ static litryn_result chunk(litryn_evaluated_view *v, const litryn_text_itemizati
     for (size_t j = 0; !decided && j < k->item_count; ++j)
     {
         TRY(visit(v, 1));
-        const litryn_text_item_record *item = &k->items[j];
+        const litryn_text_item_record record = litryn_text_chunk_item(k, j);
+        const litryn_text_item_record *item = &record;
         const size_t context =
-            item->mapping_count ? suppliers[k->mappings[item->first_mapping].supplier].context : 0;
+            item->mapping_count
+                ? suppliers[litryn_text_chunk_supplier(k, item->first_mapping)].context
+                : 0;
         if (!range(item->logical_start, item->logical_length, k->byte_count) ||
             !range(item->first_mapping, item->mapping_count, k->mapping_count) ||
             context >= contexts)

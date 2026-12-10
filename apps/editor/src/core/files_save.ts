@@ -3,7 +3,7 @@
 // snapshot after the source barrier, and the copy is marked saved or exported only once it is
 // written and the document is still the one copied.
 import { Refusal, fault, refusal, say, shown } from '../messages/say';
-import { base64Decode } from '../../host/project.mjs';
+import { base64Decode } from '../edits/base64';
 import type { Snapshot } from '../protocol';
 import { bytes, download, renameDocument, type Files } from './files_document';
 import { problemName } from './problem_names';

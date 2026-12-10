@@ -2064,11 +2064,6 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             /* All of a paragraph's text among others leaves its empty paragraph (EDITING
              * "Clearing"); a body's only text leaves its braces empty. */
             const scope *holder = &pa.at[common - 1];
-            if (holder->caption && !length && start == holder->open_end &&
-                end == holder->close_start)
-            {
-                return LITRYN_OK; /* A caption holds one paragraph and keeps text. */
-            }
             if (holder->emptied && common > 1 && !length && e.length == 0 &&
                 blank_between(c, holder->open_end, start) &&
                 blank_between(c, end, holder->close_start))

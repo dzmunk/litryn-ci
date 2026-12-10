@@ -108,13 +108,16 @@ typedef enum edit_class
                               one caret unit, however it is shaped: Backspace or Delete beside it
                               takes it whole, the emptied span with it, and its end stop stands
                               in the span */
+    CLASS_JOINED,          /* the edit brings a combining mark against the text before it, which
+                              joins it, one grapheme: the caret stands after that grapheme, at the
+                              first stop past the edit's end (EDITING "Displayed seams") */
     CLASS_COUNT
 } edit_class;
 
 static const char *const class_names[CLASS_COUNT] = {
-    "same",           "line ending",     "story emptied",   "no vacancy",  "gap target",
-    "no stop",        "visible no-op",   "admits",          "seam spaces", "marker side",
-    "blank endpoint", "separators only", "inside grapheme", "across texts"};
+    "same",           "line ending",     "story emptied",   "no vacancy",   "gap target",
+    "no stop",        "visible no-op",   "admits",          "seam spaces",  "marker side",
+    "blank endpoint", "separators only", "inside grapheme", "across texts", "joined"};
 
 typedef struct edit_case
 {
@@ -325,6 +328,21 @@ static bool caret_settled(litryn_editor_session *s, const edit_case *c, const si
     }
     const size_t first = a.logical < b.logical ? a.logical : b.logical;
     const size_t last = a.logical < b.logical ? b.logical : a.logical;
+    if (c->relation == CLASS_JOINED && first == last && first > want)
+    {
+        /* No stop stands between the edit's end and the caret: it is the grapheme's end. */
+        for (size_t i = 0; i < geometry.count * 2; ++i)
+        {
+            litryn_native_edit_stop between;
+            if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &between) ==
+                    LITRYN_OK &&
+                between.logical >= want && between.logical < first)
+            {
+                return false;
+            }
+        }
+        want = want_end = first;
+    }
     if (first != want || last != want_end)
         fprintf(stderr, "  caret [%zu, %zu], want [%zu, %zu] (edit [%zu, %zu])\n", first, last,
                 want, want_end, extent[0], extent[1]);

@@ -214,18 +214,34 @@ scope-boundary operation (`authored_edit_format.c`, `litryn_authored_content_for
 wraps each contiguous selected portion lacking the mark (selected `Hello Litryn` with Litryn strong
 becomes `\emph{Hello }\strong{\emph{Litryn}}`); OFF closes retained prefix paths, deletes selected
 matching delimiters and reopens suffix paths, each shared scope once. Other marks and unselected
-content stay; coincident boundaries leave no empty wrapper; redundant markup is never normalized. A
-satisfied command is a zero-edit plan. Both endpoints map through the finalized edits, keeping
-highlight and direction. Ranges may cross Text owners and Paragraphs of one body; markers between
-stay and hold no mark; a range ending at a marker's cell refuses. The session certifies grapheme
-endpoints over whole projections (`litryn_editor_range_certify`). Selected HardBreaks, configured or
-header-trivia scopes, comments, malformed and opaque content refuse.
+content stay; coincident boundaries leave no empty wrapper. A new wrapper meeting a scope of its
+kind with no byte between them merges with it (`Fo` selected before `\emph{ur}` becomes
+`\emph{Four}`); other redundant markup is never normalized. A satisfied command is a zero-edit plan.
+Both endpoints map through the finalized edits, keeping highlight and direction. Ranges may cross
+Text owners; markers between stay and hold no mark; a range ending at a marker's cell refuses. A
+selection across paragraphs is planned per paragraph (`format_split` in `live_session_format.c`):
+each paragraph's selected text takes its own scope, inside a heading's, item's or cell's braces,
+and the parts commit together, one transaction and one Undo step. The state is on or off where every
+part's is, otherwise mixed, so Strong over a heading (bold by its style) and plain text makes all of
+it strong, writing nothing in the heading, and Strong again clears all of it, the heading's by the
+property written over it (below); a paragraph with no selected text (a comment line, a blank line)
+has no part; a part that refuses refuses the whole. The session certifies grapheme endpoints over
+whole projections (`litryn_editor_range_certify`). Selected HardBreaks, configured or header-trivia
+scopes, comments within a paragraph, malformed and opaque content refuse.
 
 Text inside a `\format` or `\block` takes the wrapper inside its body
 (`ab \format(font-size: 11pt){\strong{cd} ef}`); a scope wholly beside the selection is a
 neighbour. ON over a scope's edge (a `\format`, `\block` or `\link` the selection crosses) wraps
 the text on each side in its own context (`a[b \link(x){c]d}` gives
-`a\strong{b }\link(x){\strong{c}d}`); OFF over one refuses with UNSUPPORTED_STRUCTURED_BOUNDARY. OFF of a wrapper holding a span reopens the span with its own header bytes
+`a\strong{b }\link(x){\strong{c}d}`). OFF over one splits it at the range's edge, closed there and
+opened again with its own header bytes, then takes the wrapper off inside
+(`\strong{\format(big){ab cd} ef}`, `cd ef` selected, becomes
+`\strong{\format(big){ab }}\format(big){cd} ef`); a scope the range ends with at its own end stays
+whole. A `\link` the range starts or ends inside is never split in two: the range's part inside
+it is written over with the property cleared, as a mark from outside is, and the wrapper split at
+the link's edge (`\strong{a \link(x){bc} d}`, `c d` selected, becomes
+`\strong{a \link(x){b\format(font-weight: 400){c}}} d`); a wrapper of the kind inside such a link
+refuses with UNSUPPORTED_STRUCTURED_BOUNDARY. OFF of a wrapper holding a span reopens the span with its own header bytes
 (`ab \strong{\format(font-size: 11pt){cd} ef}`, `cd` selected, becomes
 `ab \format(font-size: 11pt){cd}\strong{ ef}`); a header with a line break or comment, or a
 container inside the wrapper, refuses. Where the scope's properties set the mark (`font-weight`
@@ -280,8 +296,8 @@ side has blocks (a heading, `\block`, `\quote`, list, item, note, figure) and th
   no blank line parts the paragraph. All of a heading's, `\block`'s or `\quote`'s text deleted
   removes it, an empty paragraph, `\blankline{}`, in its place, as the language has no empty
   heading; all of a paragraph's among others leaves `\blankline{}` too, and all of a story's
-  leaves its braces empty. A caption keeps text: all of
-  it deleted is not rewritten.
+  leaves its braces empty. All of a caption's text deleted leaves `\caption{}`, its label alone
+  shown.
 - Enter: the selection goes and each end keeps its scopes, the start's closed, a blank line, the
   end's opened again. A wrapper, link or heading holding both ends is split too, the heading's
   second half written with its `level` and `style` and no id, as Enter in a heading writes it; an
@@ -289,13 +305,17 @@ side has blocks (a heading, `\block`, `\quote`, list, item, note, figure) and th
   paragraph, `\blankline{}` (an item's stays an empty item), and comments the selection held stay
   at the first half's end. A caption holds one paragraph: Enter in one standing last in its figure
   ends the caption and the figure there, the caption's rest (its wrappers opened again) a
-  paragraph after the figure; a split leaving the caption no text is not rewritten.
+  paragraph after the figure; a split leaving the caption no text is not rewritten. Enter in a
+  caption written before its picture refuses by design: Word's new paragraph would stand between
+  the caption and the picture, where a figure's body, its picture and one caption, holds none, and
+  moving the rest after the figure or before it would put the picture between the halves or turn
+  their order. Shift+Enter breaks the caption's line.
 - A bare command's name the edit would extend gets `{}`; typed text opening with `[` right after a
   call's closer, which would take it as a literal body, is not rewritten. A typed line feed is a line break,
   `\newline{}` (Shift+Enter), as typing writes it, spaces written beside it `\space{}`; typed text holding a carriage return is not
-  rewritten, the host sending paragraph breaks as Enter. The seams the result shows are proved as
-  any join's ([displayed seams](#displayed-seams)): a combining mark brought against the text
-  before it refuses with the bytes kept.
+  rewritten, the host sending paragraph breaks as Enter. A combining mark the edit brings against the
+  text before it joins it as written, one grapheme, the caret after it
+  ([displayed seams](#displayed-seams)).
 
 The plan is checked before it commits, never by parsing the whole document: the body's children
 the edits reach, with one neighbour on each side, are lexed, parsed and lowered alone inside the
@@ -455,7 +475,7 @@ start after an empty paragraph takes that paragraph, the inverse of Enter at the
 Backspace at any other heading's start makes it a plain paragraph, with the line endings that set
 it apart from text written beside it. Deleting all of a heading's or caption's text refuses here
 (UNSUPPORTED_EMPTY_BLOCK), the language having no empty heading (3301); the general edit then
-removes the heading for an empty paragraph, and a caption's stays refused. Scopes stay as
+removes the heading for an empty paragraph, and leaves a caption `\caption{}`. Scopes stay as
 written; bytes the join would fuse refuse. The empty story's two-paragraph rewrite
 (`two_paragraphs` in `app/live_session.c`) applies only to an insertion.
 
@@ -546,7 +566,7 @@ paragraph leaving `\blankline{}` (never the story's only text). Typing over such
 range ending inside one, refuses. Enter at a caret whose whole projection refuses is planned again
 windowed and committed only where the window holds an ATOM (`atoms` in
 `litryn_edit_paragraph_context`). A paragraph style or composition change over such a paragraph is
-planned windowed at its start (`format_selection` in `app/live_session.c`,
+planned windowed at its start (`format_selection` in `app/live_session_format.c`,
 `litryn_authored_format_range_atoms`) within the paragraph's or its scope's bytes; one refused for
 another reason, or a cell's or item's paragraph holding an object, stays refused. A paragraph's new
 scope closes before the whitespace ending its last line. A window in a note's body plans there.
@@ -1083,14 +1103,16 @@ edit's), a payload left empty going with its command.
 #### Displayed seams
 
 A native edit joining text across a paragraph break, or typing over a range ending in another
-paragraph, proves its seams in the evaluated text it shows
+paragraph, reads its seams in the evaluated text it shows
 (`litryn_editor_delete_validate_text_seam`, called by the live session before commit): the kept
-text from the first paragraph's start, the typed text and the first kept scalar after stream
-through one grapheme context, and every seam must be a boundary. Backspace at a paragraph's start
-and Delete at its end stream both whole paragraphs. A combining mark, ZWJ continuation, Hangul jamo
-continuation or regional-indicator pair across the seam refuses with the bytes kept; any other
-scalar joins as written; a typed tab streams as a space. Root text, a `\block`'s body and an inline
-scope use the same proof.
+text from the first paragraph's start, the typed text and the kept text after stream through one
+grapheme context, the last to its first boundary. Backspace at a paragraph's start and Delete at
+its end stream both whole paragraphs. Every scalar joins as written, as Word joins it; a typed tab
+streams as a space. Where the seam is no boundary (a combining mark, ZWJ continuation, Hangul jamo
+continuation or regional-indicator pair after it), the kept bytes continuing the grapheme are
+mapped through the edit and the caret lands after them, at the grapheme's end, as a caret stands
+only at boundaries; bytes not written byte for byte leave the planned caret. Root text, a
+`\block`'s body and an inline scope read it the same way.
 
 #### Conformance and evidence
 

@@ -496,11 +496,11 @@ static bool paragraph_join_in_block(void)
 /* Text in a heading, a list item, a caption and a table's cells takes Backspace, Delete and a
  * selection's Delete in place, in a block or in root text, each equal to a cold compile (random
  * edits too, with their braces kept). Deleting a heading's last text leaves an empty paragraph
- * (the language has no empty heading) and a caption's refuses; an item's leaves `\item{}`, as
- * Word keeps an emptied bullet; a written \cell(…){…} is emptied to `{}`, a bare cell's text
- * written `\cell{}` (an empty bare cell is a generated, read-only no-break space); a range from
- * one item into the next joins them, one across a `|` clears each cell's part (EDITING "The
- * general edit"). */
+ * (the language has no empty heading), a caption's leaves `\caption{}` and its label; an item's
+ * leaves `\item{}`, as Word keeps an emptied bullet; a written \cell(…){…} is emptied to `{}`, a
+ * bare cell's text written `\cell{}` (an empty bare cell is a generated, read-only no-break
+ * space); a range from one item into the next joins them, one across a `|` clears each cell's part
+ * (EDITING "The general edit"). */
 static bool deletion_in_structure_text(void)
 {
 #define DT "\\style(b,leading:15pt)\n\\paginate(s){"
@@ -541,7 +541,7 @@ static bool deletion_in_structure_text(void)
          DT "\\table{\\row{a | d}\n\\row{\\cell{e} | f}}}\n"},
         /* A caption's text: "ab" 0-1, the caption 12 on. */
         {DTF("cap tion"), 13, 14, DTF("cp tion")},
-        {DTF("c"), 12, 13, NULL},
+        {DTF("c"), 12, 13, DTF("")},
     };
 
     test_allocator_state memory = {0};

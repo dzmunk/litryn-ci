@@ -3144,8 +3144,10 @@ static bool same_item_records(const litryn_evaluated_snapshot *s, const litryn_f
 {
     const litryn_text_chunk *ka = a->chunk;
     const litryn_text_chunk *kb = b->chunk;
-    const litryn_text_item_record *u = &ka->items[i - a->item];
-    const litryn_text_item_record *v = &kb->items[j - b->item];
+    const litryn_text_item_record ur = litryn_text_chunk_item(ka, i - a->item);
+    const litryn_text_item_record vr = litryn_text_chunk_item(kb, j - b->item);
+    const litryn_text_item_record *u = &ur;
+    const litryn_text_item_record *v = &vr;
     if (u->kind != v->kind || u->suppression != v->suppression ||
         u->logical_length != v->logical_length || u->mapping_count != v->mapping_count ||
         a->logical + u->logical_start - from != b->logical + v->logical_start - pfrom ||
@@ -3158,8 +3160,10 @@ static bool same_item_records(const litryn_evaluated_snapshot *s, const litryn_f
     const size_t *my = pt->mappings.data;
     for (size_t m = 0; m < u->mapping_count; ++m)
     {
-        const litryn_text_mapping_record *x = &ka->mappings[u->first_mapping + m];
-        const litryn_text_mapping_record *y = &kb->mappings[v->first_mapping + m];
+        const litryn_text_mapping_record xr = litryn_text_chunk_mapping(ka, u->first_mapping + m);
+        const litryn_text_mapping_record yr = litryn_text_chunk_mapping(kb, v->first_mapping + m);
+        const litryn_text_mapping_record *x = &xr;
+        const litryn_text_mapping_record *y = &yr;
         if (x->supplier >= ka->supplier_count || y->supplier >= kb->supplier_count ||
             x->generated_start != y->generated_start ||
             x->generated_length != y->generated_length || x->fragment_index != y->fragment_index ||
@@ -3246,7 +3250,8 @@ static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_
         const size_t last = hi - a->item < k->item_count ? hi - a->item : k->item_count;
         for (size_t r = first; r < last; ++r)
         {
-            const litryn_text_item_record *item = &k->items[r];
+            const litryn_text_item_record record = litryn_text_chunk_item(k, r);
+            const litryn_text_item_record *item = &record;
             for (size_t m = item->first_mapping; m < item->first_mapping + item->mapping_count; ++m)
             {
                 if (!same_target(t, pt, mx[a->mapping + m], my[b->mapping + m], d))

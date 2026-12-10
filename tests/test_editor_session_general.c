@@ -356,11 +356,18 @@ static bool blocks_and_lists(void)
         {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea[st bank.}}\n\nNe]xt.}\n",
          GENERAL_ENTER, NULL,
          GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea}}\n\nxt.}\n"},
+        /* A caption's text deleted whole leaves it empty, its label alone shown. */
+        {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{[The east bank.]}}\n\nNext.}\n",
+         GENERAL_DELETE, NULL,
+         GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{}}\n\nNext.}\n"},
+        {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{B[}}\n\nNext.}\n",
+         GENERAL_BACKSPACE, NULL,
+         GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{}}\n\nNext.}\n"},
     };
     CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "blocks and lists"));
     puts("PASS the general edit across quotes, blocks and list items keeps the earlier one's "
-         "kind and reopens or removes the later one, an emptied quote goes, and Enter in a caption "
-         "ends its figure there; equal to cold, one Undo step");
+         "kind and reopens or removes the later one, an emptied quote goes, Enter in a caption "
+         "ends its figure there and a caption emptied stays; equal to cold, one Undo step");
     return true;
 }
 

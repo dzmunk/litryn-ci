@@ -1972,6 +1972,13 @@ static bool marks_in_format_scope(void)
          "ab \\format(heavy){cd \\strong{\\format(font-weight: 400){ef}}} gh"},
         {"\\style(heavy,font-weight:700)\n", "ab \\format(heavy){cd ef} gh",
          LITRYN_AUTHORED_WRAPPER_STRONG, true, 0, 5, 0, "\\strong{ab }\\format(heavy){cd ef} gh"},
+        /* The override's own \\strong{ merges with one it meets; the cleared mark's
+         * \\format(font-weight: 400){ never does. */
+        {"\\style(heavy,font-weight:700)\n", "\\strong{ab }cd \\format(heavy){ef} gh",
+         LITRYN_AUTHORED_WRAPPER_STRONG, true, 3, 8, 0, "\\strong{ab cd }\\format(heavy){ef} gh"},
+        {"\\style(heavy,font-weight:700)\n", "\\block(heavy){ab \\strong{cd} ef gh}",
+         LITRYN_AUTHORED_WRAPPER_STRONG, false, 0, 3, 0,
+         "\\block(heavy){\\format(font-weight: 400){ab }\\strong{cd} ef gh}"},
         {"\\style(lean,italic:true)\n", "\\block(lean){ab cd ef gh}",
          LITRYN_AUTHORED_WRAPPER_EMPHASIS, true, 3, 5, 0, NOOP},
         /* A named style taking the weight away inside a \strong: not bold, so on is no no-op and
@@ -2039,6 +2046,49 @@ static bool marks_in_format_scope(void)
          "11pt){\\underline{ gh}}}"},
         {"", "ab \\strong{\\format(font-size: 11pt -- [x]\n){cd} ef} gh",
          LITRYN_AUTHORED_WRAPPER_STRONG, false, 3, 5, 0, NULL},
+        /* Strong or Emphasis off over a range crossing a scope's edge inside the wrapper: the
+         * scope is closed at the range's edge and opened again with its own header, then the
+         * wrapper taken off inside, each equal to cold. A \\link the range ends at the end of
+         * stays one. */
+        {"\\style(big,font-size:14pt)\n", "ab \\strong{cd \\format(big){ef} gh}",
+         LITRYN_AUTHORED_WRAPPER_STRONG, false, 3, 8, 0, "ab cd \\format(big){ef}\\strong{ gh}"},
+        {"", "\\strong{ab \\format(font-size: 11pt){cd} ef} gh", LITRYN_AUTHORED_WRAPPER_STRONG,
+         false, 0, 5, 0, "ab \\format(font-size: 11pt){cd}\\strong{ ef} gh"},
+        {"\\style(big,font-size:14pt)\n", "ab \\strong{cd} \\format(big){\\strong{ef}} gh",
+         LITRYN_AUTHORED_WRAPPER_STRONG, false, 3, 8, 0, "ab cd \\format(big){ef} gh"},
+        {"", "\\strong{ab \\link(\"https://example.org\"){cd} ef} gh",
+         LITRYN_AUTHORED_WRAPPER_STRONG, false, 0, 5, 0,
+         "ab \\link(\"https://example.org\"){cd}\\strong{ ef} gh"},
+        {"\\style(big,font-size:14pt)\n", "\\strong{\\format(big){ab cd} ef} gh",
+         LITRYN_AUTHORED_WRAPPER_STRONG, false, 3, 8, 0,
+         "\\strong{\\format(big){ab }}\\format(big){cd} ef gh"},
+        {"\\style(big,font-size:14pt)\n", "\\emph{ab \\format(big){cd \\strong{ef}} gh}",
+         LITRYN_AUTHORED_WRAPPER_EMPHASIS, false, 0, 5, 0,
+         "ab \\format(big){cd}\\emph{\\format(big){ \\strong{ef}} gh}"},
+        {"\\style(big,font-size:14pt)\n",
+         "\\strong{\\format(big){ab cd} \\format(font-size: 11pt){ef gh}}",
+         LITRYN_AUTHORED_WRAPPER_STRONG, false, 3, 8, 0,
+         "\\strong{\\format(big){ab }}\\format(big){cd} \\format(font-size: 11pt){ef}"
+         "\\strong{\\format(font-size: 11pt){ gh}}"},
+        /* A \\link the range starts or ends inside is never split: its part of the range is
+         * written over with the property cleared, the wrapper split at the link's edge. */
+        {"", "\\strong{\\link(\"https://example.org\"){ab cd} ef} gh",
+         LITRYN_AUTHORED_WRAPPER_STRONG, false, 3, 8, 0,
+         "\\strong{\\link(\"https://example.org\"){ab \\format(font-weight: 400){cd}}} ef gh"},
+        {"", "\\strong{ab \\link(\"https://example.org\"){cd ef} gh}",
+         LITRYN_AUTHORED_WRAPPER_STRONG, false, 6, 11, 0,
+         "\\strong{ab \\link(\"https://example.org\"){cd \\format(font-weight: 400){ef}}} gh"},
+        {"", "\\strong{ab \\link(\"https://example.org\"){cd ef} gh}",
+         LITRYN_AUTHORED_WRAPPER_STRONG, false, 0, 5, 0,
+         "ab \\strong{\\link(\"https://example.org\"){\\format(font-weight: 400){cd} ef} gh}"},
+        {"", "\\strong{ab \\link(\"https://example.org\"){cd ef gh}}",
+         LITRYN_AUTHORED_WRAPPER_STRONG, false, 6, 8, 0,
+         "\\strong{ab \\link(\"https://example.org\"){cd \\format(font-weight: 400){ef} gh}}"},
+        {"", "\\strong{ab \\link(\"https://example.org\"){cd ef}} gh",
+         LITRYN_AUTHORED_WRAPPER_STRONG, false, 6, 11, 0,
+         "\\strong{ab \\link(\"https://example.org\"){cd \\format(font-weight: 400){ef}}} gh"},
+        {"", "\\emph{ab \\link(\"https://example.org\"){cd \\emph{ef}} gh}",
+         LITRYN_AUTHORED_WRAPPER_EMPHASIS, false, 6, 11, 0, NULL},
     };
 
     litryn_vector font;
@@ -2194,22 +2244,38 @@ static bool flow_typing_and_seams(void)
          FS "\\block{aX\xc3\xa5"
             "d}}\n",
          2},
-        /* A combining mark after the seam would join the letter before: refused. */
+        /* A combining mark brought against the text before it joins as written, one grapheme
+         * with it, as Word joins it; the caret after that grapheme. */
         {FS "x\\strong{ab}\n\n\\strong{\xcc\x81"
             "d}y}\n",
-         1, 3, false, 0, false, NULL, NULL, 0},
+         1, 3, false, 0, false, NULL,
+         FS "x\\strong{ab\xcc\x81"
+            "d}y}\n",
+         5},
         {FS "\\block{ab\n\n\xcc\x81"
             "d}}\n",
-         2, 2, true, 0, false, NULL, NULL, 0},
+         2, 2, true, 0, false, NULL,
+         FS "\\block{ab\xcc\x81"
+            "d}}\n",
+         4},
         {FS "\\block{ab\n\n\xcc\x81"
             "d}}\n",
-         0, 1, false, 2, false, "", NULL, 0},
+         0, 1, false, 2, false, "",
+         FS "\\block{a\xcc\x81"
+            "d}}\n",
+         3},
         {FS "\\block{ab\n\n\xcc\x81"
             "d}}\n",
-         0, 1, false, 2, false, "X", NULL, 0},
+         0, 1, false, 2, false, "X",
+         FS "\\block{aX\xcc\x81"
+            "d}}\n",
+         4},
         {FS "ab\n\n\xcc\x81"
             "d}\n",
-         1, 2, false, 0, false, NULL, NULL, 0},
+         1, 2, false, 0, false, NULL,
+         FS "ab\xcc\x81"
+            "d}\n",
+         4},
         /* A paragraph's whole wrapper: a `\blankline{}` there takes the caret. */
         {FS "Ab\n\n\\strong{cd}\n\n\\strong{v}}\n", 0, 4, false, 5, true, "",
          FS "Ab\n\n\\strong{cd}\n\n\\blankline{}}\n", 4},
@@ -2791,6 +2857,137 @@ static bool keys_edit_at_every_stop(void)
     return true;
 }
 
+/* Strong or Emphasis (`wrapper`) set or cleared (`state`) on the source selection `[`…`]` of
+ * `marked`, as the Source selection sends it (UTF-16 units). The resulting bytes in `out` and
+ * whether it committed: a commit equals cold and is one Undo step, Redo exact; a refusal keeps
+ * every byte. */
+static bool format_marked(const char *marked, litryn_authored_wrapper_kind wrapper,
+                          litryn_authored_edit_wrapper_state state, char *out, size_t out_size,
+                          bool *committed)
+{
+    char source[1024];
+    const char *from_mark = strchr(marked, '[');
+    const char *to_mark = strchr(marked, ']');
+    CHECK(from_mark && to_mark && from_mark < to_mark && strlen(marked) < sizeof(source));
+    const size_t from_byte = (size_t)(from_mark - marked);
+    const size_t to_byte = (size_t)(to_mark - marked) - 1;
+    snprintf(source, sizeof(source), "%.*s%.*s%s", (int)from_byte, marked,
+             (int)(to_mark - from_mark - 1), from_mark + 1, to_mark + 1);
+    size_t from = 0, to = 0;
+    for (size_t i = 0; i < to_byte; ++i)
+    {
+        const unsigned char byte = (unsigned char)source[i];
+        const size_t units = (byte & 0xc0u) == 0x80u ? 0 : byte >= 0xf0u ? 2 : 1;
+        from += i < from_byte ? units : 0;
+        to += units;
+    }
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2036, &policy,
+                                                  source, strlen(source), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    litryn_editor_command c = {.sequence = 1,
+                               .revision = litryn_editor_session_state(session).revision,
+                               .kind = LITRYN_EDITOR_SET_FORMAT,
+                               .wrapper = wrapper,
+                               .wrapper_state = state,
+                               .from = from,
+                               .to = to};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+    *committed = receipt.status == LITRYN_OK && receipt.update.committed;
+    size_t length = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+    CHECK(length < out_size);
+    memcpy(out, bytes, length);
+    out[length] = 0;
+    if (*committed)
+    {
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        CHECK(undo_step(session, 2, false, &report) && bytes_are(session, source));
+        CHECK(undo_step(session, 3, true, &report) && bytes_are(session, out));
+    }
+    else
+    {
+        CHECK(bytes_are(session, source));
+    }
+    litryn_editor_session_destroy(session);
+    CHECK(!memory.live_count);
+    return true;
+}
+
+/* Select, then apply (EDITOR_APP "Select, then apply"): Strong and Emphasis on a selection across
+ * paragraphs, a heading's among them, cover exactly the selected text of each paragraph, one scope
+ * in each, one Undo step. */
+static bool format_across_paragraphs(void)
+{
+    static const struct
+    {
+        const char *marked;
+        litryn_authored_wrapper_kind wrapper;
+        litryn_authored_edit_wrapper_state state;
+        const char *expected; /* NULL: refused. */
+    } cases[] = {
+        /* A heading's text is strong by its style: Strong writes only the paragraph's. */
+        {"\\paginate(text){\\heading{The [title}\n\nBody te]xt.}\n", LITRYN_AUTHORED_WRAPPER_STRONG,
+         LITRYN_AUTHORED_EDIT_WRAPPER_ON,
+         "\\paginate(text){\\heading{The title}\n\n\\strong{Body te}xt.}\n"},
+        {"\\paginate(text){\\heading{The [title}\n\nBody te]xt.}\n",
+         LITRYN_AUTHORED_WRAPPER_EMPHASIS, LITRYN_AUTHORED_EDIT_WRAPPER_ON,
+         "\\paginate(text){\\heading{The \\emph{title}}\n\n\\emph{Body te}xt.}\n"},
+        {"\\paginate(text){[Fo]\\emph{ur} five.}\n", LITRYN_AUTHORED_WRAPPER_EMPHASIS,
+         LITRYN_AUTHORED_EDIT_WRAPPER_ON, "\\paginate(text){\\emph{Four} five.}\n"},
+        {"\\paginate(text){\\emph{ab}[cd] e.}\n", LITRYN_AUTHORED_WRAPPER_EMPHASIS,
+         LITRYN_AUTHORED_EDIT_WRAPPER_ON, "\\paginate(text){\\emph{abcd} e.}\n"},
+        {"\\paginate(text){[a \\emph{b} c].}\n", LITRYN_AUTHORED_WRAPPER_EMPHASIS,
+         LITRYN_AUTHORED_EDIT_WRAPPER_ON, "\\paginate(text){\\emph{a b c}.}\n"},
+        {"\\paginate(text){\\strong{[a} b].}\n", LITRYN_AUTHORED_WRAPPER_EMPHASIS,
+         LITRYN_AUTHORED_EDIT_WRAPPER_ON, "\\paginate(text){\\strong{\\emph{a}}\\emph{ b}.}\n"},
+        /* Three paragraphs, the middle one whole, the last's start meeting a scope it merges with.
+         */
+        {"\\paginate(text){One [two.\n\nThree.\n\nFo]\\emph{ur} five.}\n",
+         LITRYN_AUTHORED_WRAPPER_EMPHASIS, LITRYN_AUTHORED_EDIT_WRAPPER_ON,
+         "\\paginate(text){One \\emph{two.}\n\n\\emph{Three.}\n\n\\emph{Four} five.}\n"},
+        /* Cleared from each paragraph that has it, a heading's bold, its style's, by the property
+         * written over it. */
+        {"\\paginate(text){\\heading{[Title}\n\n\\strong{Body]}}\n", LITRYN_AUTHORED_WRAPPER_STRONG,
+         LITRYN_AUTHORED_EDIT_WRAPPER_OFF,
+         "\\paginate(text){\\heading{\\format(font-weight: 400){Title}}\n\nBody}\n"},
+        /* Strong again on what the first case made: all of it strong, so all of it cleared. */
+        {"\\paginate(text){\\heading{The [title}\n\n\\strong{Body te]}xt.}\n",
+         LITRYN_AUTHORED_WRAPPER_STRONG, LITRYN_AUTHORED_EDIT_WRAPPER_OFF,
+         "\\paginate(text){\\heading{The \\format(font-weight: 400){title}}\n\nBody text.}\n"},
+        {"\\paginate(text){\\emph{[One}\n\nTwo \\emph{three]}}\n", LITRYN_AUTHORED_WRAPPER_EMPHASIS,
+         LITRYN_AUTHORED_EDIT_WRAPPER_OFF, "\\paginate(text){One\n\nTwo three}\n"},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
+    {
+        char out[1024];
+        bool committed = false;
+        CHECK(format_marked(cases[i].marked, cases[i].wrapper, cases[i].state, out, sizeof(out),
+                            &committed));
+        const bool expected =
+            cases[i].expected ? committed && !strcmp(out, cases[i].expected) : !committed;
+        if (!expected)
+        {
+            fprintf(stderr, "across paragraphs %zu: %s\n got  %s\n want %s\n", i,
+                    committed ? "committed" : "refused", out,
+                    cases[i].expected ? cases[i].expected : "(refused)");
+        }
+        CHECK(expected);
+    }
+    printf("PASS Strong and Emphasis across paragraphs, a heading's among them, cover the selected "
+           "text of each, one Undo step\n");
+    return true;
+}
+
 static bool session_cases(case_selection *selection)
 {
     bool passed = true;
@@ -2807,6 +3004,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(span_breaks());
     SESSION_CASE(flow_typing_and_seams());
     SESSION_CASE(marks_in_format_scope());
+    SESSION_CASE(format_across_paragraphs());
     return passed;
 }
 

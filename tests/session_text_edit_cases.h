@@ -1473,7 +1473,7 @@ static const edit_case edit_cases[] = {
     {22, EDIT_ERASE, 1, 22, AT_RANGE, "", 0, true, 1, 21, "", 0, CLASS_ADMITS},
     {23, EDIT_ERASE, 1, 22, AT_RANGE, "", 0, true, 1, 22, "d\n-- [ comment ] \n", 18, CLASS_ADMITS},
     {24, EDIT_ERASE, 1, 18, AT_RANGE, "", 0, true, 1, 17, "", 0, CLASS_ADMITS},
-    {25, EDIT_ERASE, 1, 4, AT_RANGE, "", 0, false, 7, 0, "", 0, CLASS_SAME},
+    {25, EDIT_ERASE, 1, 4, AT_RANGE, "", 0, true, 1, 3, "", 0, CLASS_JOINED},
     {26, EDIT_ERASE, 2, 6, AT_RANGE, "", 0, false, 7, 0, "", 0, CLASS_SAME},
     {27, EDIT_ERASE, 10, 49, AT_RANGE, "", 0, true, 10, 40, "}\\emph{\\space{}", 15, CLASS_SAME},
     {28, EDIT_ERASE, 0, 15, AT_RANGE, "", 0, false, 16, 0, "", 0, CLASS_BLANK_ENDPOINT},
@@ -1626,8 +1626,8 @@ static const edit_case edit_cases[] = {
     {23, EDIT_REPLACE, 1, 22, AT_RANGE, "X", 1, true, 1, 22, "Xd\n-- [ comment ] \n", 19,
      CLASS_ADMITS},
     {24, EDIT_REPLACE, 1, 18, AT_RANGE, "X", 1, true, 1, 17, "X", 1, CLASS_ADMITS},
-    {68, EDIT_REPLACE, 1, 5, AT_RANGE, "\314\201", 2, false, 6, 0, "", 0, CLASS_SAME},
-    {25, EDIT_REPLACE, 1, 4, AT_RANGE, "X", 1, false, 7, 0, "", 0, CLASS_SAME},
+    {68, EDIT_REPLACE, 1, 5, AT_RANGE, "\314\201", 2, true, 1, 4, "\314\201", 2, CLASS_SAME},
+    {25, EDIT_REPLACE, 1, 4, AT_RANGE, "X", 1, true, 1, 3, "X", 1, CLASS_JOINED},
     {68, EDIT_REPLACE, 1, 5, AT_RANGE, "\377", 1, false, 6, 0, "", 0, CLASS_SAME},
     {68, EDIT_REPLACE, 1, 5, AT_RANGE, "X\rY", 3, false, 6, 0, "", 0, CLASS_SAME},
     {68, EDIT_REPLACE, 1, 5, AT_RANGE, "", 0, true, 1, 4, "", 0, CLASS_ADMITS},
@@ -1887,7 +1887,8 @@ static const edit_case edit_cases[] = {
      "\\strong{a\\*}\\emph{\\strong{b}", 28, CLASS_SAME},
     {203, EDIT_FORMAT, 0, 8, AT_RANGE, "\000\001", 2, true, 0, 8, "\\strong{a}\\emph{\\strong{b}",
      26, CLASS_SAME},
-    {204, EDIT_FORMAT, 0, 16, AT_RANGE, "\000\001", 2, false, 16, 0, "", 0, CLASS_SAME},
+    {204, EDIT_FORMAT, 0, 16, AT_RANGE, "\000\001", 2, true, 0, 16,
+     "\\strong{a}\n\n-- [keep] \n\n\\strong{b}", 34, CLASS_SAME},
     {205, EDIT_FORMAT, 0, 12, AT_RANGE, "\000\001", 2, true, 0, 12,
      "\\strong{a}\n\n\\format{\\strong{o}", 30, CLASS_SAME},
     {206, EDIT_FORMAT, 0, 18, AT_RANGE, "\000\001", 2, true, 0, 18,
@@ -2070,7 +2071,7 @@ static const edit_case edit_cases[] = {
     {260, EDIT_BACKSPACE, 10, 10, AT_AFTER, "", 0, true, 1, 3, "blank", 5, CLASS_SAME},
     {215, EDIT_REPLACE, 1, 17, AT_RANGE, "X", 1, true, 1, 16, "X", 1, CLASS_SAME},
     {261, EDIT_LINE_BREAK, 9, 9, AT_AFTER, "", 0, true, 9, 0, "\\newline{}", 10, CLASS_ADMITS},
-    {262, EDIT_BACKSPACE, 11, 11, AT_AFTER, "", 0, false, 14, 0, "", 0, CLASS_SAME},
+    {262, EDIT_BACKSPACE, 11, 11, AT_AFTER, "", 0, true, 1, 10, "", 0, CLASS_JOINED},
     {228, EDIT_BACKSPACE, 1, 1, AT_AFTER, "", 0, true, 0, 1, "", 0, CLASS_ADMITS},
     {263, EDIT_LINE_BREAK, 71, 71, AT_AFTER, "", 0, true, 71, 1, "\\newline{}\\space{}", 18,
      CLASS_SAME},
@@ -2206,7 +2207,7 @@ static const edit_case edit_cases[] = {
     {325, EDIT_BACKSPACE, 6, 6, AT_BEFORE, "", 0, true, 2, 4, "", 0, CLASS_SAME},
     {326, EDIT_DELETE, 10, 10, AT_AFTER, "", 0, true, 11, 14, "", 0, CLASS_SEAM_SPACES},
     {326, EDIT_BACKSPACE, 25, 25, AT_BEFORE, "", 0, true, 11, 14, "", 0, CLASS_SEAM_SPACES},
-    {327, EDIT_DELETE, 1, 1, AT_AFTER, "", 0, false, 6, 0, "", 0, CLASS_SAME},
+    {327, EDIT_DELETE, 1, 1, AT_AFTER, "", 0, true, 1, 2, "", 0, CLASS_JOINED},
     {328, EDIT_DELETE, 1, 1, AT_AFTER, "", 0, true, 2, 12, "-- barrier", 10, CLASS_ADMITS},
     {329, EDIT_DELETE, 2, 2, AT_AFTER, "", 0, true, 2, 2, "", 0, CLASS_ADMITS},
     {105, EDIT_BACKSPACE, 19, 19, AT_BEFORE, "", 0, true, 11, 2, "", 0, CLASS_SAME},
@@ -2600,7 +2601,7 @@ static const edit_case edit_cases[] = {
     {594, EDIT_ERASE, 8, 12, AT_RANGE, "", 0, true, 1, 11, "blankline{", 10, CLASS_SAME},
     {595, EDIT_ERASE, 14, 18, AT_RANGE, "", 0, true, 0, 20, "", 0, CLASS_STORY_EMPTIED},
     {596, EDIT_ERASE, 14, 18, AT_RANGE, "", 0, true, 1, 18, "blankline{", 10, CLASS_SAME},
-    {262, EDIT_ERASE, 1, 11, AT_RANGE, "", 0, false, 14, 0, "", 0, CLASS_SAME},
+    {262, EDIT_ERASE, 1, 11, AT_RANGE, "", 0, true, 1, 10, "", 0, CLASS_JOINED},
     {577, EDIT_REPLACE, 2, 4, AT_RANGE, "", 0, true, 2, 2, "", 0, CLASS_ADMITS},
     {597, EDIT_ERASE, 1, 17, AT_RANGE, "", 0, true, 1, 16, "", 0, CLASS_SAME},
     {598, EDIT_ERASE, 3, 8, AT_RANGE, "", 0, true, 3, 5, "\\blankline{}", 12, CLASS_SAME},
@@ -2992,31 +2993,28 @@ static const edit_case edit_cases[] = {
     {808, EDIT_REPLACE, 65, 191, AT_RANGE, "X", 1, true, 65, 126, "X", 1, CLASS_SAME},
     {809, EDIT_REPLACE, 65, 191, AT_RANGE, "X", 1, true, 65, 126, "X", 1, CLASS_SAME},
     {810, EDIT_FORMAT, 0, 926, AT_RANGE, "\000\001", 2, true, 0, 926,
-     "\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{"
-     "b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}",
-     1790, CLASS_SAME},
+     "\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\"
+     "strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}"
+     "\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\s"
+     "trong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{"
+     "ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}"
+     "}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\str"
+     "ong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}"
+     "\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emp"
+     "h{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\stron"
+     "g{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}"
+     "\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\bl"
+     "ankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\stro"
+     "ng{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n"
+     "\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\"
+     "strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}"
+     "\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\s"
+     "trong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{"
+     "ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}"
+     "}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\str"
+     "ong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}"
+     "\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}",
+     1502, CLASS_SAME},
     {811, EDIT_FORMAT, 8, 1213, AT_RANGE, "\000\000", 2, true, 0, 1214,
      "a\\emph{b}cd\n\n\\blankline{}\n\na\\emph{b}cd\n\na\\emph{b}cd\n\n\\blankline{}\n\na\\emph{b}"
      "cd\n\na\\emph{b}cd\n\n\\blankline{}\n\na\\emph{b}cd\n\na\\emph{b}cd\n\n\\blankline{}"
