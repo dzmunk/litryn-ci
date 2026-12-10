@@ -1950,9 +1950,8 @@ export async function createEditorHost({
                     Buffer.from(body.expression, 'utf8'),
                 ]);
             } else if (body.kind === 'free-move' && route === 'command') {
-                // Its index among its story's figures, the grip dragged (0 its box; free_drag.ts
-                // dragWord), the pointer's displacement across and down in sixty-fourths of an
-                // inch, then its story's id.
+                // Its index among its story's figures, 1 to resize or 0 to move, the displacement
+                // across and down in sixty-fourths of an inch, then its story's id.
                 const step = (n) => Number.isSafeInteger(n) && Math.abs(n) <= 64000000;
                 if (
                     typeof body.story !== 'string' ||
@@ -1960,38 +1959,17 @@ export async function createEditorHost({
                     body.story.includes('\0') ||
                     !Number.isSafeInteger(body.figure) ||
                     body.figure < 0 ||
-                    !Number.isInteger(body.grip) ||
-                    body.grip < 0 ||
-                    body.grip > 63 ||
+                    typeof body.resize !== 'boolean' ||
                     !step(body.dx) ||
                     !step(body.dy)
                 )
                     throw Error('Invalid free move');
                 const head = Buffer.alloc(32);
                 head.writeBigUInt64BE(BigInt(body.figure));
-                head.writeBigUInt64BE(BigInt(body.grip), 8);
+                head.writeBigUInt64BE(body.resize ? 1n : 0n, 8);
                 head.writeBigInt64BE(BigInt(body.dx), 16);
                 head.writeBigInt64BE(BigInt(body.dy), 24);
                 op = OP.free_move;
-                payload = Buffer.concat([head, Buffer.from(body.story, 'utf8')]);
-            } else if (body.kind === 'text-object-move' && route === 'command') {
-                // An object in text carried to a text position (EDITOR_APP "Objects in text"): its
-                // index among its story's figures, the position as a collapsed visual target (ten
-                // ids, as a visual edit's), then its story's id.
-                if (
-                    typeof body.story !== 'string' ||
-                    !body.story ||
-                    body.story.includes('\0') ||
-                    !Number.isSafeInteger(body.figure) ||
-                    body.figure < 0 ||
-                    !Array.isArray(body.target) ||
-                    body.target.length !== 10
-                )
-                    throw Error('Invalid move of an object in text');
-                const head = Buffer.alloc(88);
-                head.writeBigUInt64BE(BigInt(body.figure));
-                body.target.forEach((v, i) => head.writeBigUInt64BE(id(v), 8 + i * 8));
-                op = OP.text_object_move;
                 payload = Buffer.concat([head, Buffer.from(body.story, 'utf8')]);
             } else if (body.kind === 'text-object-set' && route === 'command') {
                 // Options of an object in text (EDITOR_APP "Objects in text"): its figure, its

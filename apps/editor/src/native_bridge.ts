@@ -29,10 +29,6 @@ export type NativePreview = {
     identity: { revision: string; publication: string; resources: string; generation: string };
     focusInput: (token: string) => boolean;
     focusOwner: (token: string) => boolean;
-    /** The text position under client point (x, y) as a collapsed edit target of this
-     * publication, with the drop caret drawn there and the selection left as it is; null (no
-     * point, or no editable text there) takes the drop caret away. */
-    dropAt?: (token: string, x: number | null, y: number | null) => string[] | null;
     commandSelection: (token: string) => string[] | null;
     publication: string;
     isActive: () => boolean;

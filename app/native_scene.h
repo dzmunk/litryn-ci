@@ -219,13 +219,6 @@ litryn_result litryn_native_scene_facts(const litryn_native_scene *, const litry
                                         const litryn_authored_result *, const litryn_publishing *,
                                         litryn_allocator, size_t cap, litryn_vector *out);
 
-/* Where figure `figure` of a presentation, standing in display line `line`, paints its box's top
- * left, paper-local, as paint places it (its nudge included); INVALID_ARGUMENT for one in a turned
- * table cell, which turns with its line. */
-litryn_result litryn_native_figure_top_left(const litryn_native_figure *figure,
-                                            const litryn_glyph_geometry_line *line,
-                                            litryn_layout_unit *out_x, litryn_layout_unit *out_y);
-
 /* One PNG or JPEG painted in a scene, in paint order (not an effect's pixels, a placed PDF page
  * or SVG, or a picture inside a mask): its file's digest, its page, whether it is left out of
  * output (a non-printing layer), and its effective resolution as placed, in pixels per inch along
