@@ -194,6 +194,12 @@ litryn_result litryn_editor_session_text_object_set_command(litryn_editor_sessio
                                                             const litryn_editor_command *c,
                                                             litryn_editor_receipt *receipt);
 
+/* An object written in text carried to the text position a drop names (EDITOR_APP "Objects in
+ * text"), its anchor kept. */
+litryn_result litryn_editor_session_text_object_move_command(litryn_editor_session *s,
+                                                             const litryn_editor_command *c,
+                                                             litryn_live_update *out);
+
 litryn_result litryn_editor_session_graphic_command(litryn_editor_session *s,
                                                     const litryn_editor_command *c,
                                                     litryn_live_update *out);
