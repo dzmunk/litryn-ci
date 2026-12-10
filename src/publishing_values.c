@@ -1799,10 +1799,6 @@ static litryn_result tab_leader(collector *c, litryn_authored_handle h, litryn_v
     size_t copied = 0;
     TRY(litryn_authored_decode_string(c->model->source, c->model->id, c->authored, h, &c->budget,
                                       text, &copied, &valid));
-    if (!valid)
-    {
-        TRY(malformed_value(c, h));
-    }
     const unsigned char *bytes = (const unsigned char *)text->data + start;
     const size_t length = text->length - start;
     bool fits = valid && length;
@@ -3450,7 +3446,6 @@ litryn_result litryn_publish_label_separator(collector *c, litryn_authored_handl
                                           &c->budget, &text, &read, &decoded);
         valid = r == LITRYN_OK && decoded && litryn_counter_separator_valid(text.data, text.length);
         r = valid ? held_name(c->model, text.length ? text.data : "", text.length, out) : r;
-        r = r == LITRYN_OK && !decoded ? malformed_value(c, value) : r;
     }
     litryn_vector_destroy(&text);
     TRY(r);
@@ -3523,10 +3518,6 @@ litryn_result litryn_publish_numbering_value(collector *c, litryn_authored_handl
     }
     litryn_vector_destroy(&text);
     TRY(r);
-    if (!valid)
-    {
-        TRY(malformed_value(c, h));
-    }
     return style != LITRYN_COUNTER_UNSET ? LITRYN_OK
            : valid                       ? hinted(c, place, LITRYN_PUBLISHING_HINT_PAGE_FORMAT)
                                          : hinted(c, out->origin, LITRYN_PUBLISHING_HINT_NUMBERING);

@@ -178,7 +178,7 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"font",
      "sha256",
-     "a String of 64 lowercase hexadecimal digits, checked against the bytes of its file",
+     "a String of 64 lowercase hexadecimal digits, checked against the bytes at `path`",
      "no",
      DERIVED("unpinned: the bytes the file holds"),
      "",
@@ -676,18 +676,17 @@ static const litryn_value_row rows[] = {
      * max (the default desired values are 100%, 100% and 0%). */
     {"composition",
      "align",
-     "the Symbol start, justify (a justified paragraph's last line at the start), center, end, "
-     "center-justify (its last line centred), end-justify (its last line at the end) or "
-     "full-justify (every line justified, the last too)",
+     "the Symbol start, justify (start-justify), center, end, center-justify (a justified "
+     "paragraph's last line centred) or full-justify (every line justified, the last too)",
      inherit,
      WRITTEN("start"),
      "",
      EVALUATION,
      "\\style(basic,align:@)\n\\document(style:basic)\n" STORY("x"),
-     {S(SYMBOL, "start"), S(SYMBOL, "center"), S(SYMBOL, "end"), S(SYMBOL, "justify"),
-      S(SYMBOL, "center-justify"), S(SYMBOL, "end-justify"), S(SYMBOL, "full-justify")},
+     {S(SYMBOL, "start"), S(SYMBOL, "center"), S(SYMBOL, "end"), S(SYMBOL, "start-justify"),
+      S(SYMBOL, "center-justify"), S(SYMBOL, "full-justify")},
      {"middle", "justify-all"},
-     {"start", "justify", "center", "end", "center-justify", "end-justify", "full-justify"}},
+     {"start", "justify", "start-justify", "center", "end", "center-justify", "full-justify"}},
     {"composition",
      "direction",
      "the Symbol ltr or rtl: the paragraph's writing direction, from its text when none is written",
@@ -1799,7 +1798,7 @@ static const litryn_value_row rows[] = {
      "a nonnegative absolute Length, or a record of top, right, bottom and left (inside and "
      "outside with a binding), each edge merged with its paginate's and the document's; none on "
      "an edge shared with another page of its spread",
-     "its paginate, then the document",
+     "no",
      WRITTEN("0in"),
      "",
      GRAPH,
@@ -1921,7 +1920,7 @@ static const litryn_value_row rows[] = {
      {"page", "margins", "bleed"}},
     {"frame",
      "x",
-     "a signed absolute Length, in the parent's coordinates, as every object's; 0in when omitted",
+     "a signed absolute Length from the page's top left, as every object's; 0in when omitted",
      "no",
      WRITTEN("0in"),
      "",
@@ -1932,7 +1931,7 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"frame",
      "y",
-     "a signed absolute Length, in the parent's coordinates, as every object's; 0in when omitted",
+     "a signed absolute Length from the page's top left, as every object's; 0in when omitted",
      "no",
      WRITTEN("0in"),
      "",
@@ -1988,7 +1987,7 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"frame",
      "columns",
-     "a whole number from 1",
+     "a whole number from 1 to 16",
      "its object style: its `style:` chain, then `for:` styles",
      WRITTEN("1"),
      "",
@@ -3441,7 +3440,7 @@ bool litryn_value_row_reads_names(const litryn_value_row *row)
 {
     /* Each of these is decided by a closed literal schema, or names a thing and not a number;
      * \document's options are read before the shared values are declared, but for its footnote
-     * area and baseline grid, read once they are. */
+     * area, read once they are. */
     static const char *const counted[] = {"heading",  "endnote", "footnote", "figure",
                                           "equation", "table",   "list"};
     for (size_t i = 0; i < sizeof(counted) / sizeof(counted[0]); ++i)
@@ -3455,8 +3454,7 @@ bool litryn_value_row_reads_names(const litryn_value_row *row)
         }
     }
     return strcmp(row->context, "composition") != 0 && strcmp(row->context, "caption") != 0 &&
-           (strcmp(row->context, "document") != 0 || !strncmp(row->property, "footnote-", 9) ||
-            !strncmp(row->property, "baseline-grid", 13)) &&
+           (strcmp(row->context, "document") != 0 || !strncmp(row->property, "footnote-", 9)) &&
            strcmp(row->property, "color") != 0 && strcmp(row->property, "tab-stops.at") != 0;
 }
 

@@ -741,70 +741,42 @@ static litryn_result refuse(builder *b, litryn_text_itemize_outcome outcome)
     return LITRYN_OK;
 }
 
-/* The first run in [from, past) of `own`'s bytes that no well-formed UTF-8 holds, in
- * [*run_from, *run_to): the malformed sequences it is made of abut, so the run is maximal, as the
- * source projection's atom is. Both are `past` when there is none. Each byte is read once up to
- * the run's end and the scalar after it. */
-static litryn_result malformed_run(const litryn_source *own, size_t from, size_t past,
-                                   size_t *run_from, size_t *run_to)
+/* A literal's bytes decoded one at a time, keeping where the sequence each belongs to starts and,
+ * at the first that is not UTF-8, the bytes that sequence spans. */
+typedef struct utf8_reader
 {
-    *run_from = *run_to = past;
-    if (from >= past)
+    litryn_utf8_decoder decoder;
+    size_t sequence; /* Where the sequence being read starts. */
+    size_t from, to; /* The first malformed sequence; empty while none is. */
+} utf8_reader;
+
+static void read_byte(utf8_reader *r, unsigned char byte, size_t at)
+{
+    const bool was_valid = r->decoder.valid;
+    const bool fresh = r->decoder.have == 0;
+    if (fresh)
     {
-        return LITRYN_OK;
+        r->sequence = at;
     }
-    litryn_source_cursor cursor;
-    const litryn_result sought = litryn_source_cursor_seek(own, from, &cursor);
-    if (sought != LITRYN_OK)
+    (void)litryn_utf8_decode_byte(&r->decoder, byte);
+    if (was_valid && !r->decoder.valid)
     {
-        return sought;
+        /* A byte that cannot continue the sequence begins none of it: the sequence ends before
+         * it. Any other ends the sequence with it. */
+        r->from = r->sequence;
+        r->to = fresh || (byte & 0xc0u) == 0x80u ? at + 1 : at;
     }
-    litryn_utf8_decoder decoder = {.valid = true};
-    size_t at = from, sequence = from, start = past, end = past;
-    while (at < past)
-    {
-        const unsigned char *bytes;
-        size_t count;
-        if (!litryn_source_cursor_span(&cursor, &bytes, &count))
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        count = count > past - at ? past - at : count;
-        for (size_t i = 0; i < count;)
-        {
-            const bool fresh = decoder.have == 0;
-            sequence = fresh ? at + i : sequence;
-            const bool scalar = litryn_utf8_decode_byte(&decoder, bytes[i]);
-            if (decoder.valid)
-            {
-                if (scalar && start != past)
-                {
-                    *run_from = start;
-                    *run_to = end;
-                    return LITRYN_OK;
-                }
-                ++i;
-                continue;
-            }
-            /* A byte that cannot continue the sequence begins none of it: the sequence ends
-             * before it, and the byte is read again as a sequence's first. */
-            const bool taken = fresh || (bytes[i] & 0xc0u) == 0x80u;
-            start = start == past ? sequence : start;
-            end = at + i + taken;
-            decoder = (litryn_utf8_decoder){.valid = true};
-            i += taken;
-        }
-        litryn_source_cursor_advance(&cursor, count);
-        at += count;
-    }
-    if (decoder.have != 0)
-    {
-        start = start == past ? sequence : start; /* A sequence cut short by the text's end. */
-        end = past;
-    }
-    *run_from = start;
-    *run_to = end;
-    return LITRYN_OK;
+}
+
+/* Refuses malformed text, located at its bytes in `within`'s file. */
+static litryn_result refuse_malformed(builder *b, litryn_authored_origin within, size_t from,
+                                      size_t to)
+{
+    b->report.has_malformed = true;
+    b->report.malformed = within;
+    b->report.malformed.start = from;
+    b->report.malformed.length = to - from;
+    return refuse(b, LITRYN_TEXT_ITEMIZE_INVALID_UTF8);
 }
 
 /* True paragraph and hard-break edges suppress ordinary whitespace across
@@ -928,8 +900,7 @@ static litryn_result literal_chunk(builder *b, const litryn_typography_fragment 
             map->owner.domain == LITRYN_FLOW_AUTHORED &&
             map->owner.occurrence == fragment->owner.occurrence &&
             item->kind == LITRYN_TEXT_ITEM_TEXT && item->mapping_count == 1 &&
-            map->role == LITRYN_TEXT_ITEM_TEXT && map->context == fragment->context &&
-            map->fragment_index == fragment->fragment_index &&
+            map->context == fragment->context && map->fragment_index == fragment->fragment_index &&
             map->origin.start + map->origin.length == origin.start)
         {
             TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_LOGICAL, origin.length));
@@ -1082,23 +1053,6 @@ static litryn_result verbatim_shape(builder *b, const litryn_source *own,
     return LITRYN_OK;
 }
 
-/* A run of bytes no UTF-8 holds, as its stand-in (LANGUAGE "Problems and their stand-ins",
- * 3380): one U+FFFD mapped to the whole run, a mapping of its own that no text joins. */
-static litryn_result replacement(builder *b, const litryn_typography_fragment *fragment,
-                                 litryn_authored_origin run)
-{
-    static const unsigned char character[3] = {0xefu, 0xbfu, 0xbdu};
-    TRY(contribution(b, fragment, run, LITRYN_TEXT_ITEM_TEXT, character, sizeof(character)));
-    litryn_text_itemization *r = b->result;
-    ((litryn_text_mapping *)r->mappings.data)[r->mappings.length - 1].role =
-        LITRYN_TEXT_ITEM_MALFORMED;
-    if (b->paragraph < r->paragraphs.length)
-    {
-        ((litryn_text_paragraph *)r->paragraphs.data)[b->paragraph].malformed = true;
-    }
-    return LITRYN_OK;
-}
-
 static litryn_result literal(builder *b, const litryn_typography_fragment *fragment)
 {
     const bool verbatim = fragment->authored.kind == LITRYN_AUTHORED_TEXT_VERBATIM;
@@ -1131,9 +1085,8 @@ static litryn_result literal(builder *b, const litryn_typography_fragment *fragm
     litryn_source_cursor cursor;
     TRY(litryn_source_cursor_seek(own, origin.start, &cursor));
     size_t remaining = origin.length;
+    utf8_reader reader = {.decoder = {.valid = true}};
     const size_t past = origin.start + origin.length;
-    size_t run_from, run_to, run_left = 0; /* The next run no UTF-8 holds; of it, what is left. */
-    TRY(malformed_run(own, origin.start, past, &run_from, &run_to));
     bool carriage_return = false; /* A CRLF pair may straddle storage pieces. */
     while (remaining != 0)
     {
@@ -1153,35 +1106,17 @@ static litryn_result literal(builder *b, const litryn_typography_fragment *fragm
         size_t start = 0;
         while (start < count)
         {
-            if (run_left == 0 && origin.start == run_from)
-            {
-                litryn_authored_origin run = origin;
-                run.length = run_to - run_from;
-                TRY(replacement(b, fragment, run));
-                carriage_return = false;
-                skip = 0;
-                run_left = run.length;
-                TRY(malformed_run(own, run_to, past, &run_from, &run_to));
-            }
-            if (run_left != 0)
-            {
-                const size_t taken = count - start < run_left ? count - start : run_left;
-                start += taken;
-                origin.start += taken;
-                run_left -= taken;
-                continue;
-            }
             if (origin.start >= tail || (skip != 0 && indent_byte(bytes[start])))
             {
                 /* Unshown: suppressed ordinary space, so its bytes stay mapped. */
                 size_t end = start;
                 do
                 {
+                    read_byte(&reader, bytes[end], origin.start + (end - start));
                     skip -= origin.start + (end - start) < tail;
                     ++end;
-                } while (end < count && origin.start + (end - start) < run_from &&
-                         (origin.start + (end - start) >= tail ||
-                          (skip != 0 && indent_byte(bytes[end]))));
+                } while (end < count && (origin.start + (end - start) >= tail ||
+                                         (skip != 0 && indent_byte(bytes[end]))));
                 litryn_authored_origin part = origin;
                 part.length = end - start;
                 TRY(literal_chunk(b, fragment, part, true, bytes + start));
@@ -1195,9 +1130,13 @@ static litryn_result literal(builder *b, const litryn_typography_fragment *fragm
             size_t end = start;
             do
             {
+                read_byte(&reader, bytes[end], origin.start + (end - start));
+                if (!reader.decoder.valid)
+                {
+                    return refuse_malformed(b, origin, reader.from, reader.to);
+                }
                 ++end;
             } while ((kind == LITERAL_TEXT || kind == LITERAL_ORDINARY) && end < count &&
-                     origin.start + (end - start) < run_from &&
                      classify(bytes[end], verbatim, mode) == kind);
             litryn_authored_origin part = origin;
             part.length = end - start;
@@ -1235,7 +1174,12 @@ static litryn_result literal(builder *b, const litryn_typography_fragment *fragm
         litryn_source_cursor_advance(&cursor, count);
         remaining -= count;
     }
-    return LITRYN_OK;
+    if (reader.decoder.have == 0)
+    {
+        return LITRYN_OK;
+    }
+    return reader.decoder.valid ? refuse_malformed(b, origin, reader.sequence, past)
+                                : refuse_malformed(b, origin, reader.from, reader.to);
 }
 
 static size_t scalar_bytes(litryn_u32 scalar, unsigned char bytes[4])

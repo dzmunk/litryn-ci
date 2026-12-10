@@ -212,7 +212,7 @@ static const pair pairs[] = {
      "}} | x | y}\n"
      "}",
      "doc.table{body = {doc.row{body = {doc.content{doc.strong{body = 'bold'}, ' text'}, "
-     "doc.emph{body = 'it'}, doc.link{target = 'https://example.org', body = 'link'}}}, "
+     "doc.emph{body = 'it'}, doc.link{to = 'https://example.org', body = 'link'}}}, "
      "doc.row{body = {doc.cell{body = doc.list{body = {doc.item{body = 'one'}, doc.item{body = "
      "'two'}}}}, 'x', 'y'}}}}",
      NULL, NULL, NULL},
@@ -1869,12 +1869,11 @@ int main(int argc, char **argv)
     ok &= compare("nobreak", "a \\nobreak{kept words} d", "a \\gen-inline d",
                   "doc.nobreak{'kept words'}", TEXT, TEXT, "s", 0);
     ok &= compare("ref", "See \\ref(intro, show: title).", "See \\gen-inline.",
-                  "doc.ref{target = 'intro', show = 'title'}", "\\heading(intro){Intro}", TEXT, "s",
-                  0);
+                  "doc.ref{to = 'intro', show = 'title'}", "\\heading(intro){Intro}", TEXT, "s", 0);
     /* Asked for the number of an unnumbered heading, written or generated alike, it is a
      * problem (2006), and the document is not written. */
     ok &= compare("ref-unnumbered", "See \\ref(intro).", "See \\gen-inline.",
-                  "doc.ref{target = 'intro'}", "\\heading(intro){Intro}", TEXT, "s", 7);
+                  "doc.ref{to = 'intro'}", "\\heading(intro){Intro}", TEXT, "s", 7);
     ok &= compare("page-count", "Pages: \\page-count{} in all.", "Pages: \\gen-inline in all.",
                   "doc.page_count()", TEXT, TEXT, "s", 0);
     /* In a paginate's own text, the page of the line it is set on, on the first page and later. */

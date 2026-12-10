@@ -1024,11 +1024,3 @@ body[data-workspace='write'] #publishing-panel section[data-context='graphic'] {
 .problem-row__fix {
     margin-inline-start: var(--s-4);
 }
-/* Bytes no text holds, in Source: a box of their hexadecimal, one caret stop (core/source_atoms.ts). */
-.cm-atom {
-    border: var(--line-width) solid var(--c-danger);
-    border-radius: var(--r-1);
-    padding: 0 var(--s-1);
-    font-size: 0.85em;
-    color: var(--c-danger);
-}

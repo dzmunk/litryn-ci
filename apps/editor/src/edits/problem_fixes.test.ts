@@ -242,7 +242,7 @@ test('a reference to an unnumbered target numbers it, numbers its kind, or shows
     );
     // An equation has no title; its kind's style setting numbering: none takes arabic instead.
     const equation =
-        '\\style(for: \\equation, numbering: none)\n\\equation(mean, numbering: none){x}\nSee \\ref(target: mean).';
+        '\\style(for: \\equation, numbering: none)\n\\equation(mean, numbering: none){x}\nSee \\ref(to: mean).';
     const at = equation.indexOf('\\ref');
     const own = problemFixes(equation, { code: UNNUMBERED_TARGET, from: at, to: at + 15 }, names);
     assert.deepEqual(

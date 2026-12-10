@@ -15,7 +15,6 @@ import {
     type ViewUpdate,
 } from '@codemirror/view';
 import { say } from '../messages/say';
-import { sourceAtoms } from './source_atoms';
 import { sourceProblems } from './source_problems';
 import { remote, type Projection } from './source_projection';
 import { litrynSyntax } from './source_syntax';
@@ -132,7 +131,6 @@ export function makeState(p: Projection, text: string) {
         extensions: [
             EditorState.transactionFilter.of((transaction) => admitted(p, transaction)),
             sourceProblems,
-            sourceAtoms,
             ...views.extensions,
             lineNumbers(),
             highlightActiveLine(),

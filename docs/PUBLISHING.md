@@ -1582,9 +1582,7 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
 - **Source deltas.** A reply carrying source names it (`sourceName`); the transport sends the newest
   it holds as `X-Litryn-Source`, and when the host remembers it (the last four,
   `apps/editor/host/source_delta.mjs`) the reply carries `sourceDelta`: base, a byte range and its
-  bytes, a UTF-16 range and its projection, both lengths, and the atoms (EDITOR_APP "Source
-  projection") between the ones kept of the base's at each end, the end's moved by the change in
-  units and bytes. The transport (`apps/editor/src/source_delta.ts`) rebuilds all three and refuses a delta against a
+  bytes, a UTF-16 range and its projection, and both lengths. The transport rebuilds both and refuses a delta against a
   base it did not send; replays, the state route and the service worker get whole source. Arbitrary
   bytes and split surrogates rebuild exactly (`tests/editor_transport.mjs`,
   `tests/editor_update_host.mjs`); `LITRYN_SOURCE_DELTA=off` sends source whole.

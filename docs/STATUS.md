@@ -58,7 +58,7 @@ the engine cannot build is refused where written.
 | Drop cap: caret height at the cap | not built | [EDITOR_APP](EDITOR_APP.md#structure-on-the-page) | the caret takes its first line's height |
 | Lua results of other kinds | partial | [LANGUAGE](LANGUAGE.md) §9 | a result other than a number's in a Content option, a style, or a field other than a colour or paint field (refused at the call) |
 | Unequal-measure stories with no wrap | not built | [ROADMAP](ROADMAP.md) "Language rulings" | refused |
-| Problems stand in | partial | [LANGUAGE](LANGUAGE.md) "Problems and their stand-ins" | stand-ins, marks, quick fixes, Export anyway; refused: 3004 (a library's problems), 3201 (maths only), 3251, 3273 (a guard), a missing include (or one its path's bytes do not name); not built: marks in artworks and decorations, a reference's mark, a file only Lua names, mark units in the publication record |
+| Problems stand in | partial | [LANGUAGE](LANGUAGE.md) "Problems and their stand-ins" | stand-ins, marks, quick fixes, Export anyway; refused: 3004 (a library's problems), 3201 (maths only), 3251, 3273 (a guard), 3380, a missing include; not built: marks in artworks and decorations, a reference's mark, a file only Lua names, mark units in the publication record |
 
 ## Language: syntax, declarations and vocabulary
 
@@ -66,7 +66,6 @@ The engine implements the frozen language of [LANGUAGE](LANGUAGE.md) and [FRONTE
 
 | Capability | State | Contract | Pending, refused or broken |
 | --- | --- | --- | --- |
-| Language size | works | [LANGUAGE](LANGUAGE.md), [VALUE_MATRIX](VALUE_MATRIX.md) | 64 built-in commands; 76 style properties (27 text, 31 paragraph, 5 box, 10 composition, 3 object); 154 option names; 313 problem codes (18 syntax, 17 below 3000, 260 from 3000, 18 warnings); precedence: 5 levels for text, 3 for objects |
 | Names | works | [FRONTEND](FRONTEND.md) "Commands and attachment" | ASCII letters, digits, inner hyphens; `_` is no name character (`\my_note` is `\my` and text `_note`) |
 | Comments | works | [FRONTEND](FRONTEND.md) "Comments and Lua" | Line comments only; `--[[` in code is a line comment; mid-line `--` in text is prose. The comment-prefix guard may over-refuse edits beside a literal payload line starting `--` |
 | One body; `{}` ends a command | works | [LANGUAGE](LANGUAGE.md) §12 | `\name()` is `EMPTY_OPTIONS`; a nonempty group after a bodiless command is `CONTENT_COUNT` (16); `{}` after a value call is part of the call |
@@ -212,7 +211,7 @@ One cascade serves text, paragraph, counter and object properties: an element's 
 | Language list | works | [TEXT_COMPOSITION](TEXT_COMPOSITION.md) "Language tags" | every language of the release's table by name and tag, marked hyphenation or none, lines breaking between words (Thai, Lao, Khmer, Burmese) and held offline; not built: quotes and sentence rules by language (no language sets them) |
 | Dictionary line breaking | works | [TEXT_COMPOSITION](TEXT_COMPOSITION.md) "Dictionary line breaking" | Thai, Lao, Khmer and Burmese break between the words of ICU's pinned word lists, read on first use beside the hyphenation packs; a list not to be had warns once per script (4066); not built: inter-character justification for these scripts |
 | Hyphenation settings | works | [LANGUAGE](LANGUAGE.md) §6 | exceptions 3260, `hyphenate-zone` 3261; unhyphenated text in a language with no patterns warns (4041) |
-| Alignments | works | [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) "Justified last lines" | `justify`, `center-justify`, `end-justify`, `full-justify`; none |
+| Alignments | works | [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) "Justified last lines" | `start-justify`, `center-justify`, `full-justify`; `justify-all` refused as unknown; none |
 | Ragged and saturated line scoring | works | [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) "Ragged lines", "Integer scoring" | none |
 | Justified hyphenation and spacing | works | [PARAGRAPH_OPTIMIZATION](PARAGRAPH_OPTIMIZATION.md) "Hyphen frequency" | glyph scaling first, counted in the fit; hyphen penalty 100 justified, 5 ragged (unwritten: by alignment), with consecutive and final costs; searched first without hyphens where that proves the lines; Hyphen penalty a slider from Better spacing to Fewer hyphens |
 | Optical margin alignment | works | [TEXT_COMPOSITION](TEXT_COMPOSITION.md) "Optical margin alignment" | `protrusion-amounts` per character first, editable in Properties and Edit Style, then the face's own `lfbd`/`rtbd` amounts, else microtype's; end-aligned and centred lines hang at their aligned edges; never into a first-line indent, from a drop cap or toward one beside it |
@@ -339,7 +338,6 @@ The editor is a canvas-first page editor over one authoritative source and journ
 | Styles dock | works | [EDITOR_GUIDE](EDITOR_GUIDE.md) "Styles: one cascade" | not built: groups by kind, use counts, Duplicate, Delete, Show in Source |
 | Commands at the caret | works | [EDITOR_APP](EDITOR_APP.md#commands-at-the-caret) | generated text takes none; an insert with no caret in text is disabled with its reason; Heading, List and Quote take the caret's paragraph, a story's first and last too, and an empty paragraph |
 | Messages | works | [EDITOR_APP](EDITOR_APP.md#messages) | none |
-| Files holding bytes that are not UTF-8 or NUL | works | [EDITING](EDITING.md#bytes-are-authority), [EDITOR_APP](EDITOR_APP.md#source-projection) | Open admits any bytes; each run is one U+FFFD on the page (3380) and a box of its bytes in Source, deleted whole, saved exactly (example **Kept bytes**); reading it as Latin-1 is [later](ROADMAP.md#reading-a-run-of-kept-bytes-as-latin-1) |
 | What still needs Source | partial | [EDITOR_APP](EDITOR_APP.md#commands-at-the-caret) | by design: the source text, a formula's rewrite, a commented value, a library's styles; not built, each refused with its reason: artwork declarations and bodies, path and flattened text, segment resizing, decorations by page, moving table cells and the rest listed there |
 | Rebuild decisions | partial | [EDITOR_APP](EDITOR_APP.md#workspace-rebuild) | Write/Design/Review built (Review shows Problems under the canvas); not built: Proof and Press presets, Adjust Image… copy, table cell selection and Insert Row/Column, history step kinds, multi-object sets |
 | App guard rails | works | [EDITOR_APP](EDITOR_APP.md#enforcement) | `tools/editor_architecture.mjs` ratchets layers, cycles, DOM lookups, sizes, storage, writers, hooks and tokens against `apps/editor/architecture-baseline.json`; hook map `tests/editor_hook_map.json` |
@@ -380,7 +378,7 @@ The editor is a canvas-first page editor over one authoritative source and journ
 | Fonts with no option | works | [PUBLISHING_SDK](PUBLISHING_SDK.md) "Compile flags and rendering entry points" | none |
 | Quiet compile | works | [VALIDATION](VALIDATION.md) "Standalone compile" | a run of `litryn compile` that succeeds prints nothing; problems and warnings print on stderr; `--verbose` adds the report of what the run used and the release fallback notes, which `--json` keeps; none |
 | Compile output naming | works | [VALIDATION](VALIDATION.md) "Standalone compile" | `litryn compile notes.litryn` writes `notes.pdf` beside the input; `-o` names the output and `-o -` writes it to standard output with `--format`; `--check` writes nothing; none |
-| Compile messages and close names | works | [PUBLISHING_SDK](PUBLISHING_SDK.md) "Compile flags and rendering entry points", [VALIDATION](VALIDATION.md) "Standalone compile" | text that is not UTF-8 is 3380 at its bytes, one U+FFFD standing in; in a value, the option is left out; no editor quick fix |
+| Compile messages and close names | works | [PUBLISHING_SDK](PUBLISHING_SDK.md) "Compile flags and rendering entry points", [VALIDATION](VALIDATION.md) "Standalone compile" | text that is not UTF-8 is 3380 at its bytes, with no editor quick fix |
 | Compile help | works | [PUBLISHING_SDK](PUBLISHING_SDK.md) "Compile flags and rendering entry points" | none |
 | Watch and new | works | [PUBLISHING_SDK](PUBLISHING_SDK.md) "Compile flags and rendering entry points", [VALIDATION](VALIDATION.md) "Standalone compile" | the Wasm build refuses `--watch` |
 | Public hosting | works | — | Optional manual hosting of exact master commits; documents stay in memory and need explicit download |
@@ -426,7 +424,7 @@ Lanes and commands are in [VALIDATION](VALIDATION.md); the full release matrix i
 | Native lanes | works | [VALIDATION](VALIDATION.md) "Production-C acceptance" | GCC and Clang lanes with `paragraph_tracking_work`; `libraries`; `luajit-native`; none |
 | Sanitizers | works | [VALIDATION](VALIDATION.md) "Production-C acceptance" | Clang ASan/UBSan/leak lane, with the PNG provider so it holds `image_fuzz` and `raster_png`, and editor sanitizer, capacity and stress tests at reduced size ("Sanitizer sizes"): 36 min at `-j5`, longest test 5 min |
 | Static analysis | partial | [VALIDATION](VALIDATION.md) "Commands" | clang-tidy (`tools/run-clang-tidy.sh`) and GCC `-fanalyzer` on changed units; `app/inspection_wasm.c` is outside the analyzers' compilation database |
-| Wasm lanes | works | [VALIDATION](VALIDATION.md) "Application and Wasm" | Wasm build, Wasm ctest, Lua and value oracles in Wasm; none |
+| Wasm lanes | works | [VALIDATION](VALIDATION.md) "Application and Wasm" | Wasm build, Wasm ctest, Lua and value oracles in Wasm; `paragraph_tracking_work` can pass its 600 s timeout under `-j4` and passes alone |
 | Repository checks | works | [VALIDATION](VALIDATION.md) "Commands" | `format`, `modules` (with the editor architecture ratchet and vendored digests), `check_docs`, `tsc`, `test_validation`, `git diff --check` |
 | Release gate on hosted runners | works | [VALIDATION](VALIDATION.md) "CI mirror" | The full matrix with every listed journey and Linux aarch64 in the public mirror (`gate/**`), the hand-off scope on `agent/**`, chosen lanes by dispatch; macOS on Apple silicon and Windows x86-64 gating; local runs the fallback; desktop IME and timing stay local |
 | Editor unit and component tests | works | [EDITOR_APP](EDITOR_APP.md#testing) | node:test units, component tests in both browsers, `editor_test_hooks.mjs` with the hook map, `editor_keyboard_browser.mjs` (proves the editor takes a key, not that a browser yields it) |

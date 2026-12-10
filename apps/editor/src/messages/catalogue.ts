@@ -210,9 +210,6 @@ export const MESSAGES = Object.freeze({
     "format.refused.6": "The selection crosses the edge of a list, table, note or link: select text on one side of it.",
     "format.refused.7": "Type some text first, then format it.",
     "format.refused.9": "Select some text, not only the space between words.",
-    "input.atom-byte": "invalid byte {bytes}",
-    "input.atom-bytes": "invalid bytes {bytes}",
-    "input.atom-kept": "These bytes are not UTF-8, so no character shows them: the file keeps them exactly as they are. Delete them, or type the character they stand for.",
     "input.clipboard-denied": "The browser did not let the editor use the clipboard.",
     "input.compose-again": "This character was not taken: compose it again in the text.",
     "input.copied": "Copied to the clipboard.",
@@ -713,9 +710,6 @@ export interface MessageValues {
     "format.refused.6": {};
     "format.refused.7": {};
     "format.refused.9": {};
-    "input.atom-byte": { "bytes": string | number };
-    "input.atom-bytes": { "bytes": string | number };
-    "input.atom-kept": {};
     "input.clipboard-denied": {};
     "input.compose-again": {};
     "input.copied": {};

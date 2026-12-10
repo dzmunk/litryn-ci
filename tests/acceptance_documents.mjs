@@ -1133,8 +1133,8 @@ async function generatedReport() {
             .split('\n').length;
         assert(twice.stderr.includes(`:${line}:`), twice.stderr);
         const dangling = text.replace(
-            "c.ref({target = 'sec-' .. found.next})",
-            "c.ref({target = 'nowhere'})",
+            "c.ref({to = 'sec-' .. found.next})",
+            "c.ref({to = 'nowhere'})",
         );
         const missing = await compile(Buffer.from(dangling), {
             flags: ['--evaluate'],

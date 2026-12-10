@@ -30,7 +30,6 @@ export const LIMITS = { lines: 400, function: 60 };
 export const WIRE = new Set([
     'protocol.ts',
     'transport.ts',
-    'source_delta.ts',
     'publication.ts',
     'section_bytes.ts',
     'section_head.ts',

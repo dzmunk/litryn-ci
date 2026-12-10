@@ -477,48 +477,6 @@ static size_t unit_at(const litryn_source_projection *p, size_t byte, size_t *ru
     return at->utf16 + (offset ? offset / run_bytes(at) * run_units(at) : 0);
 }
 
-litryn_result litryn_source_projection_atoms(const litryn_source_projection *p, litryn_u64 revision,
-                                             size_t first, size_t count,
-                                             litryn_source_projection_atom *out)
-{
-    if (!p || (count && !out) || first > p->info.atoms || count > p->info.atoms - first)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (revision != p->info.revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    if (!count)
-    {
-        return LITRYN_OK;
-    }
-    /* The last run starting at or before the first atom's byte, then forward from it. */
-    const size_t byte = atom_byte(p->atoms[first]);
-    size_t lo = 0, hi = p->runs;
-    while (lo < hi)
-    {
-        const size_t mid = lo + (hi - lo) / 2;
-        if (p->map[mid].byte <= byte)
-        {
-            lo = mid + 1;
-        }
-        else
-        {
-            hi = mid;
-        }
-    }
-    size_t run = lo ? lo - 1 : 0;
-    for (size_t i = 0; i < count; ++i)
-    {
-        const atom_record a = p->atoms[first + i];
-        out[i] = (litryn_source_projection_atom){.utf16 = unit_at(p, atom_byte(a), &run),
-                                                 .byte = atom_byte(a),
-                                                 .length = atom_length(a)};
-    }
-    return LITRYN_OK;
-}
-
 litryn_result litryn_source_projection_insert(litryn_allocator allocator, const void *input,
                                               size_t length, litryn_source_eol eol, size_t limit,
                                               unsigned char **out, size_t *out_length)
