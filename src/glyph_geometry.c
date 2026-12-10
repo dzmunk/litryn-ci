@@ -21,7 +21,8 @@ struct litryn_glyph_geometry_result
 {
     litryn_allocator allocator;
     litryn_glyph_geometry_view view;
-    size_t glyph_capacity, cluster_capacity;
+    size_t glyph_capacity, cluster_capacity; /* The story's: no ordinal passes them. */
+    size_t glyphs_held, clusters_held;       /* The records stored for the lines built. */
 };
 
 typedef struct cluster_fact
@@ -106,6 +107,10 @@ typedef struct builder
     cell_block *line_cell;
     /* The cells of a column spanning rows whose rows are not all opened (span_below). */
     litryn_vector spanning;
+    /* The clusters numbered while pages and lines are taken or kept for building (decide_page);
+     * then the records the lines to build need, and where the next is stored. */
+    size_t decided_clusters, built_clusters, built_glyphs, cluster_at, glyph_at;
+    bool turned; /* A line's glyphs may be turned: turns are held beside the glyphs. */
 } builder;
 
 /* A record's 32-bit index; at or past UINT32_MAX marks the build for refusal (LITRYN_ERROR_LIMIT)
@@ -255,8 +260,8 @@ static litryn_result retrieve(builder *b, const litryn_glyph_geometry_request *q
     /* A composition's records are its arrays or its pieces. */
 #define STORAGE(view, field, count) REQUIRE(!(view).count || (view).field || (view).piece_count)
     STORAGE(b->composed, runs, run_count);
-    STORAGE(b->composed, clusters, cluster_count);
-    STORAGE(b->composed, glyphs, glyph_count);
+    STORAGE(b->composed, cluster_array, cluster_count);
+    STORAGE(b->composed, glyph_array, glyph_count);
     STORAGE(b->composed, visual_clusters, visual_cluster_count);
 #undef STORAGE
     REQUIRE(b->composed.visual_cluster_count == b->composed.cluster_count);
@@ -825,9 +830,10 @@ static litryn_result emit_glyphs(builder *b, size_t ci, size_t output_cluster,
         }
         previous_x = next_x;
         previous_y = next_y;
-        REQUIRE(b->result->view.glyph_count < b->result->glyph_capacity);
-        ((litryn_glyph_geometry_glyph *)b->result->view.glyphs)[b->result->view.glyph_count++] =
-            glyph;
+        REQUIRE(b->result->view.glyph_count < b->result->glyph_capacity &&
+                b->glyph_at < b->result->glyphs_held);
+        ((litryn_glyph_geometry_glyph *)b->result->view.glyphs)[b->glyph_at++] = glyph;
+        ++b->result->view.glyph_count;
         ++emitted;
     }
     out->glyph_count = narrow(b, emitted);
@@ -1092,20 +1098,24 @@ static litryn_result path_axes(const litryn_publishing_path *path, const int64_t
  * glyphs keeps its offset (u, v) from that midpoint and the anchor line through them:
  * (a u + c v, b u + d v), rainbow's (tx u - ty v, ty u + tx v). A place before the path's start
  * or past its end (an overfull line) follows its first or last chord on. */
-static litryn_result bend(builder *b, const litryn_glyph_geometry_line *line,
+static litryn_result bend(builder *b, size_t li, const litryn_glyph_geometry_line *line,
                           const litryn_publishing_flow_column *column)
 {
     litryn_glyph_geometry_view *v = &b->result->view;
-    litryn_glyph_geometry_cluster *clusters = (litryn_glyph_geometry_cluster *)v->clusters;
-    litryn_glyph_geometry_glyph *glyphs = (litryn_glyph_geometry_glyph *)v->glyphs;
-    litryn_glyph_turn *turns = (litryn_glyph_turn *)v->turns;
+    /* The line's records, from its first cluster and glyph. */
+    const litryn_glyph_geometry_cluster *clusters =
+        line->cluster_count ? v->clusters + v->line_clusters[li] : NULL;
+    litryn_glyph_geometry_glyph *glyphs =
+        line->glyph_count ? (litryn_glyph_geometry_glyph *)v->glyphs + v->line_glyphs[li] : NULL;
+    litryn_glyph_turn *turns =
+        line->glyph_count && v->turns ? (litryn_glyph_turn *)v->turns + v->line_glyphs[li] : NULL;
     const litryn_path_chord *chords = b->flow.chords + column->chord_first;
     const litryn_publishing_path *path = &column->path;
     REQUIRE((turns || !line->glyph_count) && column->chord_count &&
             column->chord_first + column->chord_count <= b->flow.chord_count);
     litryn_layout_unit anchor;
     TRY(anchor_line(b, line, path->align, &anchor));
-    for (size_t k = line->first_cluster; k < line->first_cluster + line->cluster_count; ++k)
+    for (size_t k = 0; k < line->cluster_count; ++k)
     {
         const litryn_glyph_geometry_cluster *c = &clusters[k];
         if (!c->glyph_count)
@@ -1122,7 +1132,11 @@ static litryn_result bend(builder *b, const litryn_glyph_geometry_line *line,
         TRY(litryn_path_place(chords, column->chord_count, at, path->reversed, point, turn));
         int64_t axes[4];
         TRY(path_axes(path, point, turn, axes));
-        for (size_t g = c->first_glyph; g < c->first_glyph + c->glyph_count; ++g)
+        REQUIRE(c->first_glyph >= line->first_glyph &&
+                c->first_glyph - line->first_glyph <= line->glyph_count &&
+                c->glyph_count <= line->glyph_count - (c->first_glyph - line->first_glyph));
+        for (size_t g = c->first_glyph - line->first_glyph;
+             g < c->first_glyph - line->first_glyph + c->glyph_count; ++g)
         {
             litryn_glyph_geometry_glyph *glyph = &glyphs[g];
             int64_t u, w, offset[2];
@@ -1142,22 +1156,26 @@ static litryn_result bend(builder *b, const litryn_glyph_geometry_line *line,
  * with its cell's block, and the glyph with it; its clusters stay unturned. Half a turn is about
  * the block's centre; a quarter stands the block (its measure long, its lines' depth across) at the
  * cell's left from its top, three quarters at its right. */
-static litryn_result turn_cell(builder *b, const litryn_glyph_geometry_line *line,
+static litryn_result turn_cell(builder *b, size_t li, const litryn_glyph_geometry_line *line,
                                const cell_block *cell)
 {
     litryn_glyph_geometry_view *v = &b->result->view;
-    litryn_glyph_geometry_glyph *glyphs = (litryn_glyph_geometry_glyph *)v->glyphs;
-    litryn_glyph_turn *turns = (litryn_glyph_turn *)v->turns;
-    const litryn_glyph_geometry_cluster *clusters = v->clusters;
+    /* The line's records, from its first cluster and glyph. */
+    litryn_glyph_geometry_glyph *glyphs =
+        line->glyph_count ? (litryn_glyph_geometry_glyph *)v->glyphs + v->line_glyphs[li] : NULL;
+    litryn_glyph_turn *turns =
+        line->glyph_count && v->turns ? (litryn_glyph_turn *)v->turns + v->line_glyphs[li] : NULL;
+    const litryn_glyph_geometry_cluster *clusters =
+        line->cluster_count ? v->clusters + v->line_clusters[li] : NULL;
     REQUIRE((turns || !line->glyph_count) && cell->turn && cell->turn < 4);
     const int64_t one = INT64_C(1) << 32;
-    for (size_t g = line->first_glyph; g < line->first_glyph + line->glyph_count; ++g)
+    for (size_t g = 0; g < line->glyph_count; ++g)
     {
         litryn_glyph_geometry_glyph *glyph = &glyphs[g];
         /* Its cluster's anchor (litryn_glyph_turn), placed as its glyphs' origins are below. */
         REQUIRE(glyph->cluster >= line->first_cluster &&
                 glyph->cluster - line->first_cluster < line->cluster_count);
-        const litryn_glyph_geometry_cluster *k = &clusters[glyph->cluster];
+        const litryn_glyph_geometry_cluster *k = &clusters[glyph->cluster - line->first_cluster];
         int64_t advance, middle, au, aw, place[2];
         TRY(subtract(k->inline_end, k->inline_start, &advance));
         TRY(add(k->inline_start, advance / 2, &middle));
@@ -1215,6 +1233,9 @@ static litryn_result emit_line(builder *b, size_t li, litryn_glyph_geometry_line
     litryn_glyph_geometry_view *v = &b->result->view;
     out.first_cluster = v->cluster_count;
     out.first_glyph = v->glyph_count;
+    REQUIRE(b->cluster_at <= UINT32_MAX && b->glyph_at <= UINT32_MAX);
+    ((litryn_u32 *)v->line_clusters)[li] = (litryn_u32)b->cluster_at;
+    ((litryn_u32 *)v->line_glyphs)[li] = (litryn_u32)b->glyph_at;
     int64_t natural = 0;
     int64_t effective = 0;
     TRY(line_facts(b, ci_line));
@@ -1372,7 +1393,9 @@ static litryn_result emit_line(builder *b, size_t li, litryn_glyph_geometry_line
         {
             TRY(subtract(cluster.inline_end, cap_shift, &cluster.inline_end));
         }
-        ((litryn_glyph_geometry_cluster *)v->clusters)[v->cluster_count++] = cluster;
+        REQUIRE(b->cluster_at < b->result->clusters_held);
+        ((litryn_glyph_geometry_cluster *)v->clusters)[b->cluster_at++] = cluster;
+        ++v->cluster_count;
     }
     const litryn_justification_line j_line =
         litryn_justification_line_at(&b->spacing_reader, ci_line);
@@ -1411,11 +1434,11 @@ static litryn_result emit_line(builder *b, size_t li, litryn_glyph_geometry_line
     out.glyph_count = v->glyph_count - out.first_glyph;
     if (b->line_path && b->line_path[li] != SIZE_MAX)
     {
-        TRY(bend(b, &out, &b->flow.columns[b->line_path[li]]));
+        TRY(bend(b, li, &out, &b->flow.columns[b->line_path[li]]));
     }
     if (b->line_cell && b->line_cell[li].turn)
     {
-        TRY(turn_cell(b, &out, &b->line_cell[li]));
+        TRY(turn_cell(b, li, &out, &b->line_cell[li]));
     }
     if (out.cluster_count > b->work.peak_clusters_per_line)
     {
@@ -1430,78 +1453,147 @@ static litryn_result emit_line(builder *b, size_t li, litryn_glyph_geometry_line
     return LITRYN_OK;
 }
 
-/* A page whose lines are placed at [first, end): its clusters and glyphs, or, when the request's
- * reuse names a previous page, only their counts. */
-static litryn_result fill_page(builder *b, litryn_glyph_geometry_page *p)
+/* The glyphs a line can hold: its composition's (a suppressed cluster's emit none). */
+static size_t line_glyph_bound(const builder *b, size_t li)
+{
+    const litryn_line_compose_line *l =
+        &b->composed.lines[b->result->view.lines[li].composition_line];
+    size_t n = 0;
+    for (size_t ri = l->first_run; ri < l->first_run + l->run_count; ++ri)
+    {
+        n += litryn_line_compose_run_at(&b->composed, ri).record->glyph_count;
+    }
+    return n;
+}
+
+/* A page whose lines are placed at [first, end): whether the request's reuse names a previous page
+ * for it or an earlier line for each of its lines, those lines' glyph counts taken from there;
+ * every other line is to be built, and counted (built_clusters, built_glyphs) so that the records
+ * the build stores are allocated once, before any is written (fill_page). */
+static litryn_result decide_page(builder *b, litryn_glyph_geometry_page *p)
 {
     litryn_glyph_geometry_view *v = &b->result->view;
     litryn_glyph_geometry_line *lines = (litryn_glyph_geometry_line *)v->lines;
     size_t previous = SIZE_MAX;
     const litryn_glyph_geometry_line *was = NULL;
+    p->first_cluster = b->decided_clusters;
+    p->cluster_count = 0;
+    for (size_t li = p->first_line; li < p->first_line + p->line_count; ++li)
+    {
+        lines[li].first_cluster = b->decided_clusters + p->cluster_count;
+        REQUIRE(lines[li].first_cluster <= b->result->cluster_capacity &&
+                lines[li].cluster_count <= b->result->cluster_capacity - lines[li].first_cluster);
+        p->cluster_count += lines[li].cluster_count;
+    }
     if (b->reuse)
     {
-        p->first_cluster = v->cluster_count;
-        p->first_glyph = v->glyph_count;
-        p->cluster_count = 0;
-        p->glyph_count = 0;
-        for (size_t li = p->first_line; li < p->first_line + p->line_count; ++li)
-        {
-            lines[li].first_cluster = v->cluster_count + p->cluster_count;
-            p->cluster_count += lines[li].cluster_count;
-        }
         TRY(b->reuse(b->reuse_user, p->input_page, p, lines + p->first_line, &previous, &was));
         REQUIRE(previous == SIZE_MAX || was || !p->line_count);
     }
-    if (previous == SIZE_MAX)
-    {
-        for (size_t li = p->first_line; li < p->first_line + p->line_count; ++li)
-        {
-            size_t earlier = SIZE_MAX;
-            const litryn_glyph_geometry_line *line = NULL;
-            if (b->reuse_line)
-            {
-                lines[li].first_cluster = v->cluster_count;
-                lines[li].first_glyph = v->glyph_count;
-                TRY(b->reuse_line(b->reuse_user, li, &lines[li], &earlier, &line));
-                REQUIRE(earlier == SIZE_MAX || line);
-            }
-            if (earlier == SIZE_MAX)
-            {
-                TRY(emit_line(b, li, &lines[li]));
-                continue;
-            }
-            litryn_glyph_geometry_line *l = &lines[li];
-            REQUIRE(line->cluster_count == l->cluster_count &&
-                    l->cluster_count <= b->result->cluster_capacity - v->cluster_count &&
-                    line->glyph_count <= b->result->glyph_capacity - v->glyph_count);
-            l->first_cluster = v->cluster_count;
-            l->first_glyph = v->glyph_count;
-            l->glyph_count = line->glyph_count;
-            v->cluster_count += l->cluster_count;
-            v->glyph_count += l->glyph_count;
-            ((size_t *)v->reused_lines)[li] = earlier;
-            ++b->work.reused_lines;
-        }
-    }
-    else
+    if (previous != SIZE_MAX)
     {
         for (size_t k = 0; k < p->line_count; ++k)
         {
             litryn_glyph_geometry_line *l = &lines[p->first_line + k];
-            REQUIRE(was[k].cluster_count == l->cluster_count &&
-                    l->cluster_count <= b->result->cluster_capacity - v->cluster_count &&
-                    was[k].glyph_count <= b->result->glyph_capacity - v->glyph_count);
-            l->first_cluster = v->cluster_count;
-            l->first_glyph = v->glyph_count;
+            REQUIRE(was[k].cluster_count == l->cluster_count);
             l->glyph_count = was[k].glyph_count;
-            v->cluster_count += l->cluster_count;
-            v->glyph_count += l->glyph_count;
         }
         ((size_t *)v->reused)[p->input_page] = previous;
         ++b->work.reused_pages;
+        b->decided_clusters += p->cluster_count;
+        return LITRYN_OK;
+    }
+    for (size_t li = p->first_line; li < p->first_line + p->line_count; ++li)
+    {
+        size_t earlier = SIZE_MAX;
+        const litryn_glyph_geometry_line *line = NULL;
+        if (b->reuse_line)
+        {
+            TRY(b->reuse_line(b->reuse_user, li, &lines[li], &earlier, &line));
+            REQUIRE(earlier == SIZE_MAX || line);
+        }
+        litryn_glyph_geometry_line *l = &lines[li];
+        if (earlier == SIZE_MAX)
+        {
+            b->built_clusters += l->cluster_count;
+            b->built_glyphs += line_glyph_bound(b, li);
+            continue;
+        }
+        REQUIRE(line->cluster_count == l->cluster_count);
+        l->glyph_count = line->glyph_count;
+        ((size_t *)v->reused_lines)[li] = earlier;
+        ++b->work.reused_lines;
+    }
+    b->decided_clusters += p->cluster_count;
+    return LITRYN_OK;
+}
+
+/* Storage for the records of the lines to build, counted by decide_page: the whole story's when
+ * nothing is taken, else only theirs; one turn beside each glyph when a line is turned. */
+static litryn_result hold_records(builder *b)
+{
+    litryn_glyph_geometry_result *r = b->result;
+    litryn_glyph_geometry_view *v = &r->view;
+    REQUIRE(b->built_clusters <= r->cluster_capacity);
+    r->clusters_held = b->built_clusters;
+    r->glyphs_held = b->built_glyphs < r->glyph_capacity ? b->built_glyphs : r->glyph_capacity;
+    void *storage = NULL;
+    /* Each record whole as it is built; a held glyph past those emitted is never read. */
+    TRY(allocate_records(r->allocator, r->clusters_held, sizeof(litryn_glyph_geometry_cluster),
+                         _Alignof(litryn_glyph_geometry_cluster), true, &storage));
+    v->clusters = storage;
+    TRY(allocate_records(r->allocator, r->glyphs_held, sizeof(litryn_glyph_geometry_glyph),
+                         _Alignof(litryn_glyph_geometry_glyph), true, &storage));
+    v->glyphs = storage;
+    if (b->turned)
+    {
+        /* A path frame's glyphs are turned, and a turned table cell's (cell_turns); every
+         * other upright. */
+        TRY(allocate(r->allocator, r->glyphs_held, sizeof(litryn_glyph_turn),
+                     _Alignof(litryn_glyph_turn), &storage));
+        v->turns = storage;
+    }
+    return LITRYN_OK;
+}
+
+/* A page decided by decide_page: its lines numbered from the clusters and glyphs before them, and
+ * the lines to build built. */
+static litryn_result fill_page(builder *b, litryn_glyph_geometry_page *p)
+{
+    litryn_glyph_geometry_view *v = &b->result->view;
+    litryn_glyph_geometry_line *lines = (litryn_glyph_geometry_line *)v->lines;
+    const bool kept = v->reused && v->reused[p->input_page] != SIZE_MAX;
+    p->first_cluster = v->cluster_count;
+    p->first_glyph = v->glyph_count;
+    for (size_t li = p->first_line; li < p->first_line + p->line_count; ++li)
+    {
+        litryn_glyph_geometry_line *l = &lines[li];
+        if (!kept && (!v->reused_lines || v->reused_lines[li] == SIZE_MAX))
+        {
+            TRY(emit_line(b, li, l));
+            continue;
+        }
+        REQUIRE(l->cluster_count <= b->result->cluster_capacity - v->cluster_count &&
+                l->glyph_count <= b->result->glyph_capacity - v->glyph_count);
+        l->first_cluster = v->cluster_count;
+        l->first_glyph = v->glyph_count;
+        v->cluster_count += l->cluster_count;
+        v->glyph_count += l->glyph_count;
     }
     p->cluster_count = v->cluster_count - p->first_cluster;
     p->glyph_count = v->glyph_count - p->first_glyph;
+    return LITRYN_OK;
+}
+
+/* Every page decided, the records held, then every page filled in order. */
+static litryn_result fill_pages(builder *b)
+{
+    litryn_glyph_geometry_view *v = &b->result->view;
+    TRY(hold_records(b));
+    for (size_t pi = 0; pi < v->page_count; ++pi)
+    {
+        TRY(fill_page(b, (litryn_glyph_geometry_page *)v->pages + pi));
+    }
     return LITRYN_OK;
 }
 
@@ -1901,10 +1993,11 @@ static litryn_result build_thread(builder *b)
         }
         p.line_count = output_line - p.first_line;
         p.blank = !p.line_count;
-        TRY(fill_page(b, &p));
+        TRY(decide_page(b, &p));
         ((litryn_glyph_geometry_page *)v->pages)[page] = p;
     }
     REQUIRE(output_line == v->line_count);
+    TRY(fill_pages(b));
     b->work.pages = v->page_count;
     b->work.lines = v->line_count;
     b->work.visual_clusters = v->cluster_count;
@@ -1938,9 +2031,10 @@ static litryn_result build(builder *b)
             TRY(place_line(b, pi, &b->pages.lines[li], 0,
                            (litryn_glyph_geometry_line *)v->lines + li));
         }
-        TRY(fill_page(b, &p));
+        TRY(decide_page(b, &p));
         ((litryn_glyph_geometry_page *)v->pages)[pi] = p;
     }
+    TRY(fill_pages(b));
     b->work.pages = v->page_count;
     b->work.lines = v->line_count;
     b->work.visual_clusters = v->cluster_count;
@@ -1958,8 +2052,10 @@ void litryn_glyph_geometry_destroy(litryn_glyph_geometry_result *r)
     litryn_deallocate(r->allocator, (void *)r->view.field, (count) * sizeof(type), _Alignof(type))
     FREE(pages, r->view.page_count, litryn_glyph_geometry_page);
     FREE(lines, r->view.line_count, litryn_glyph_geometry_line);
-    FREE(clusters, r->cluster_capacity, litryn_glyph_geometry_cluster);
-    FREE(glyphs, r->glyph_capacity, litryn_glyph_geometry_glyph);
+    FREE(clusters, r->clusters_held, litryn_glyph_geometry_cluster);
+    FREE(glyphs, r->glyphs_held, litryn_glyph_geometry_glyph);
+    FREE(line_clusters, r->view.line_count, litryn_u32);
+    FREE(line_glyphs, r->view.line_count, litryn_u32);
     if (r->view.reused)
     {
         FREE(reused, r->view.page_count, size_t);
@@ -1970,7 +2066,7 @@ void litryn_glyph_geometry_destroy(litryn_glyph_geometry_result *r)
     }
     if (r->view.turns)
     {
-        FREE(turns, r->glyph_capacity, litryn_glyph_turn);
+        FREE(turns, r->glyphs_held, litryn_glyph_turn);
     }
 #undef FREE
     litryn_deallocate(r->allocator, r, sizeof(*r), _Alignof(litryn_glyph_geometry_result));
@@ -2032,12 +2128,9 @@ litryn_result litryn_glyph_geometry_build(litryn_allocator a,
 #define ALLOC(field, count, type) ALLOCATE(field, count, type, false)
     ALLOC(pages, b.result->view.page_count, litryn_glyph_geometry_page);
     ALLOC(lines, b.result->view.line_count, litryn_glyph_geometry_line);
-    /* Sized to the whole story, but written only for the lines built (each record whole); a
-     * reused page's or line's stay unwritten and are never read (litryn_glyph_geometry_view), so
-     * they are not zeroed: zeroing them was most of a typing edit's geometry, and leaves the pages
-     * of a story's untouched records uncommitted. */
-    ALLOCATE(clusters, b.composed.cluster_count, litryn_glyph_geometry_cluster, true);
-    ALLOCATE(glyphs, b.composed.glyph_count, litryn_glyph_geometry_glyph, true);
+    /* Where each built line's records are held (hold_records): a taken line's is never read. */
+    ALLOCATE(line_clusters, b.result->view.line_count, litryn_u32, true);
+    ALLOCATE(line_glyphs, b.result->view.line_count, litryn_u32, true);
     if (q->reuse)
     {
         ALLOC(reused, b.result->view.page_count, size_t);
@@ -2059,17 +2152,7 @@ litryn_result litryn_glyph_geometry_build(litryn_allocator a,
     {
         turned_cells |= b.cells[i] && b.cell_turns[i];
     }
-    if (b.threaded && (b.flow.chord_count || turned_cells))
-    {
-        /* A path frame's glyphs are turned, and a turned table cell's
-         * (cell_turns); every other upright. */
-        ALLOC(turns, b.composed.glyph_count, litryn_glyph_turn);
-        if (b.composed.glyph_count) /* None is no storage, which memset may not be given. */
-        {
-            memset((void *)b.result->view.turns, 0,
-                   b.composed.glyph_count * sizeof(litryn_glyph_turn));
-        }
-    }
+    b.turned = b.threaded && (b.flow.chord_count || turned_cells);
     if (turned_cells)
     {
         status = allocate(a, b.result->view.line_count, sizeof(cell_block), _Alignof(cell_block),

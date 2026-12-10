@@ -319,6 +319,214 @@ static bool sections_paint_allocation_failures(void)
     return true;
 }
 
+/* Whether a current output's piece has its retained bytes released. */
+static bool output_released(litryn_editor_session *session)
+{
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
+    for (size_t k = 0; k < snap.piece_count; ++k)
+    {
+        if (!snap.pieces[k].bytes && snap.pieces[k].length)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* The current output whole, its released bytes made again first. */
+static bool output_whole(litryn_editor_session *session, litryn_vector *out)
+{
+    CHECK(litryn_editor_session_restore_units(session) == LITRYN_OK && !output_released(session));
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
+    CHECK(snapshot_whole(&snap, out));
+    return true;
+}
+
+/* The current output whole as a response writes it: each piece without bytes given them as it is
+ * reached, a window of pages at a time, the window before let go; at most one window's are held. */
+static bool output_streamed(litryn_editor_session *session, litryn_vector *out)
+{
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
+    CHECK(litryn_vector_init(out, litryn_allocator_system(), 1, 1) == LITRYN_OK);
+    size_t buffer = 0, logical = 0, made = 0;
+    for (size_t k = 0; k <= snap.piece_count; ++k)
+    {
+        const size_t end = k < snap.piece_count ? snap.pieces[k].at : snap.sections_length;
+        CHECK(end >= logical && buffer + (end - logical) <= snap.html_length);
+        CHECK(litryn_vector_append(out, snap.html + buffer, end - logical) == LITRYN_OK);
+        buffer += end - logical;
+        logical = end;
+        if (k == snap.piece_count)
+        {
+            break;
+        }
+        const litryn_live_piece *piece = &snap.pieces[k];
+        if (!piece->bytes && piece->length)
+        {
+            CHECK(litryn_editor_session_piece_bytes(session, k) == LITRYN_OK && piece->bytes);
+            ++made;
+        }
+        CHECK(!piece->base64 &&
+              litryn_vector_append(out, piece->bytes, piece->length) == LITRYN_OK);
+        logical += piece->length;
+    }
+    /* Earlier windows' bytes were let go as later ones were made. */
+    size_t released = 0;
+    for (size_t k = 0; k < snap.piece_count; ++k)
+    {
+        released += !snap.pieces[k].bytes && snap.pieces[k].length;
+    }
+    CHECK(out->length == snap.sections_length && made && (made == 1 || released));
+    return true;
+}
+
+/* Retained packet bytes are released after each output (litryn_live_release_paint), new packet
+ * units are made without them, and they are made again from the publication's records when an
+ * output is written, a window of pages at a time as a response writes it or whole: through typing,
+ * lines moved onto later pages and pages added and removed, every output equals the same session's
+ * keeping them (litryn_live_native_policy.keep_retained), and under verify each release compared
+ * them with the bytes it let go. Making them again fails cleanly at each allocation and then
+ * succeeds. */
+static bool released_units_restored(void)
+{
+    char doc[16384] = "\\paginate(article){";
+    for (int k = 0; k < 90; ++k)
+    {
+        char paragraph[160];
+        snprintf(paragraph, sizeof(paragraph),
+                 "Paragraph %d tells the tide went out farther than anyone could see.%s", k,
+                 k < 89 ? "\n\n" : "}\n");
+        strcat(doc, paragraph);
+    }
+    static test_allocation tracking[1 << 16];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking,
+                                   .tracking_capacity = sizeof(tracking) / sizeof(tracking[0])};
+    litryn_live_native_policy native[3];
+    litryn_live_policy policy[3];
+    litryn_editor_session *session[3] = {NULL, NULL, NULL};
+    for (size_t i = 0; i < 3; ++i)
+    {
+        native[i] = session_native;
+        native[i].reuse_plans = native[i].update_sections = native[i].glyph_runs = true;
+        native[i].publication_reuse =
+            i == 2 ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
+        native[i].keep_retained = i == 1;
+        native[i].queries_elsewhere = true;
+        native[i].retention_allocator =
+            i ? litryn_allocator_system() : test_allocator_make(&memory);
+        policy[i] = session_policy();
+        policy[i].native = &native[i];
+        CHECK(litryn_editor_session_create_with_files(
+                  i ? litryn_allocator_system() : test_allocator_make(&memory), 793 + i, &policy[i],
+                  doc, strlen(doc), NULL, 0, NULL, &session[i]) == LITRYN_OK);
+    }
+    static const char typed[] = "x";
+    static const char lines[] = "Added words that make the paragraph longer by more than two "
+                                "whole lines of this page, so that every later line moves down. ";
+    char pages[4096] = "";
+    for (int k = 0; k < 20; ++k)
+    {
+        strcat(pages, "Added paragraph that takes a page's share of lines.\n\n");
+    }
+
+    const struct
+    {
+        const char *at, *text;
+        bool erase;
+    } edits[] = {
+        {"Paragraph 40 ", typed, false}, {"Paragraph 41 ", typed, false},
+        {"Paragraph 3 ", lines, false},  {"Paragraph 3 ", lines, true},
+        {"Paragraph 2 ", pages, false},  {"Paragraph 50 ", typed, false},
+        {"Paragraph 2 ", pages, true},   {"Paragraph 60 ", typed, false},
+    };
+
+    size_t released = 0;
+    for (size_t e = 0; e <= sizeof(edits) / sizeof(edits[0]); ++e)
+    {
+        litryn_vector whole[3] = {{0}, {0}, {0}};
+        for (size_t i = 0; i < 3; ++i)
+        {
+            if (e)
+            {
+                size_t length = 0;
+                const char *bytes = (const char *)litryn_editor_session_bytes(session[i], &length);
+                const char *found =
+                    strstr(bytes, edits[e - 1].erase ? edits[e - 1].text : edits[e - 1].at);
+                CHECK(found);
+                const size_t at = (size_t)(found - bytes);
+                const size_t n = strlen(edits[e - 1].text);
+                const litryn_editor_source_change change =
+                    edits[e - 1].erase
+                        ? (litryn_editor_source_change){at, at + n, "", 0}
+                        : (litryn_editor_source_change){at, at, edits[e - 1].text, n};
+                litryn_editor_command edit = {.sequence = 1 + e,
+                                              .revision =
+                                                  litryn_editor_session_state(session[i]).revision,
+                                              .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                              .changes = &change,
+                                              .count = 1};
+                litryn_editor_receipt receipt;
+                CHECK(litryn_editor_session_execute(session[i], &edit, &receipt) == LITRYN_OK &&
+                      receipt.status == LITRYN_OK);
+            }
+            litryn_live_report report;
+            CHECK(litryn_editor_session_prepare(session[i], &report) == LITRYN_OK &&
+                  report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+            /* Kept units the release let go stand in this output without bytes; the control's and
+             * verify's never do. */
+            const bool none = !output_released(session[i]);
+            /* The releasing session's packet units are made without bytes, the first output's
+             * too; the control's and verify's hold them. */
+            CHECK(i ? none : !none);
+            released += !i && !none;
+            if (!i && e == 3)
+            {
+                for (size_t fail = 1;; ++fail)
+                {
+                    memory.fail_on_attempt = memory.attempts + fail;
+                    const size_t started = memory.attempts;
+                    const litryn_result r = litryn_editor_session_restore_units(session[0]);
+                    const bool reached = memory.attempts >= started + fail;
+                    memory.fail_on_attempt = 0;
+                    CHECK(!memory.metadata_error);
+                    if (!reached)
+                    {
+                        CHECK(r == LITRYN_OK && !output_released(session[0]));
+                        break;
+                    }
+                    CHECK(fail < 100000);
+                }
+            }
+            CHECK(i || e % 2 ? output_whole(session[i], &whole[i])
+                             : output_streamed(session[i], &whole[i]));
+            litryn_editor_session_release_paint(session[i]);
+        }
+        for (size_t i = 1; i < 3; ++i)
+        {
+            CHECK(whole[i].length == whole[0].length &&
+                  !memcmp(whole[i].data, whole[0].data, whole[0].length));
+        }
+        for (size_t i = 0; i < 3; ++i)
+        {
+            litryn_vector_destroy(&whole[i]);
+        }
+    }
+    CHECK(released == sizeof(edits) / sizeof(edits[0]) + 1);
+    for (size_t i = 0; i < 3; ++i)
+    {
+        litryn_editor_session_destroy(session[i]);
+    }
+    CHECK(!memory.live_count);
+    printf("PASS released retained bytes: %zu outputs made them again equal to kept and verified "
+           "ones\n",
+           released);
+    return true;
+}
+
 /* The inspection capture stages a page's regions in parts (litryn_inspection_limits.part_regions,
  * here 40, so every page has many and lines cross them): edits that move lines onto other pages
  * pass the moved lines' regions on, a line across two parts of its old page built instead, and
@@ -1975,6 +2183,7 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(page_number_typing());
     SESSION_CASE(deleted_page_object_repaints());
     SESSION_CASE(inspection_parts_typing());
+    SESSION_CASE(released_units_restored());
     return passed;
 }
 

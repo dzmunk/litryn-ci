@@ -2762,6 +2762,16 @@ static bool worker_init(worker *w, char **argv)
         return false;
     }
     native->flat_snapshot = snapshot_form && !strcmp(snapshot_form, "off");
+    /* Retained packet bytes released between outputs and made again from records, or kept: the
+     * same-build control (litryn_live_native_policy.keep_retained). */
+    const char *retained_bytes = getenv("LITRYN_RETAINED_BYTES");
+    if (retained_bytes && strcmp(retained_bytes, "release") && strcmp(retained_bytes, "keep"))
+    {
+        fputs("LITRYN_RETAINED_BYTES must be release or keep\n", stderr);
+        litryn_font_opentype_destroy(native->fonts);
+        return false;
+    }
+    native->keep_retained = retained_bytes && !strcmp(retained_bytes, "keep");
     native->glyph_runs = true;
     const char *page_reuse = getenv("LITRYN_PUBLICATION_REUSE");
     if (page_reuse && strcmp(page_reuse, "on") && strcmp(page_reuse, "off") &&

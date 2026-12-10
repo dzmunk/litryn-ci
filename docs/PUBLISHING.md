@@ -1300,12 +1300,18 @@ the paragraph-local edit again.
   every result with full lowering, and lowering work is the same beside 1, 100 or 1000 paragraphs.
 - **Realization by paragraph.** Itemization records live in per-paragraph reference-counted chunks
   relative to their paragraph (`litryn_text_chunk_set`), held by the story store and charged as
-  building them would be. A paragraph whose Text locators, entry state and settings equal a held
+  building them would be. A chunk packs its records in 32-bit fields (an item in 20 bytes, a mapping
+  in 44), or holds them wide when one of its numbers does not fit. A paragraph whose Text locators, entry state and settings equal a held
   chunk's takes it under the same authored lineage; one with a generated mapping, marker or heading is
   never kept. The evaluated view and the snapshot hold the same chunks, unit i being chunk i.
-- **Shaping** is one retained result per story, patched in place: the longest equal runs of
-  paragraphs at the front and back are kept as pieces of the chunks that shaped them, and only those
-  between are shaped. A paragraph is equal when its signature (its chunk's bytes and records, its place,
+- **Shaping** is one retained result per story, patched in place: each paragraph's records are a
+  reference-counted chunk of their own, the longest equal runs of paragraphs at the front and back
+  keep theirs, and only those between are shaped, each into a new chunk. A record is read through
+  its paragraph's piece, which an index by record number finds without a search; nothing is ever
+  copied into one chunk, so whatever holds a paragraph's records holds that paragraph's alone. A
+  built composition keeps no copy of the clusters and glyphs it took from shaping: a run whose
+  records equal what its shaping records make of them (checked when it is built) reads them there,
+  holding their paragraph's chunk, and only the other runs keep their own. A paragraph is equal when its signature (its chunk's bytes and records, its place,
   its contexts by value and its plan inputs) is. Stores end when fonts change. Line-break and
   hyphenation analyses of kept paragraphs follow the patch, each recording the shaping generation it
   was made from, so one left by a failed layout is never kept from.
@@ -1529,6 +1535,18 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   (`litryn_native_publication_unit_reuse`), and the worker sends a `LITRYNR1` reference run for them
   when the host holds that generation, else literal units straight from the publication's buffers.
   Under `verify` it compares every reference with the whole last sections and stops on a difference.
+  The packet units' bytes are the publication's inspection and interaction records encoded, so the
+  worker keeps only their lengths: a new unit is made without its bytes, those of a kept unit go once
+  the response is written, a reference needs none, and a unit written literally is encoded again
+  from the current publication's records sixteen pages at a time as the writer reaches it
+  (`litryn_native_publication_piece_bytes`), the previous sixteen pages' let go, so the packet never
+  stands whole in memory. A repainted page's paint becomes its retained unit as the SVG writer
+  finishes the page and is taken out of the SVG then (`litryn_text_svg_paging.take`), so the SVG
+  never holds every page's paint beside those units. A unit's bytes, kept or encoded again,
+  are only ever its own publication's: a render is never replayed, and a render of an older
+  revision is refused. Under `verify` each release first encodes the units again and compares them
+  with the bytes it lets go, refusing the next render on a difference; `LITRYN_RETAINED_BYTES=keep`
+  keeps them, the same-build control.
 - **Reference runs.** A `LITRYNR1` directory has 16-byte entries: a literal unit's kind and length, or
   a run (1 + the index of its first unit in the host's last sections, kind 0xFFFF, a count of at least
   one) of units consecutive there; equal empty and plain units join runs. The host refuses a zero

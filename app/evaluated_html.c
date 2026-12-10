@@ -146,24 +146,67 @@ static void refer(writer *w, const unsigned char *bytes, size_t length, size_t b
 litryn_result litryn_section_unit_create(litryn_allocator a, const unsigned char *bytes,
                                          size_t length, litryn_section_unit **out)
 {
-    if (length > SIZE_MAX - sizeof(litryn_section_unit))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
     litryn_section_unit *u = NULL;
-    const litryn_result made =
-        litryn_allocate(a, sizeof(*u) + length, _Alignof(litryn_section_unit), (void **)&u);
+    litryn_result made = litryn_allocate(a, sizeof(*u), _Alignof(litryn_section_unit), (void **)&u);
     if (made != LITRYN_OK)
     {
         return made;
     }
     *u = (litryn_section_unit){.allocator = a, .references = 1, .length = length};
-    if (length)
+    made = litryn_section_unit_restore(u, bytes, length);
+    if (made != LITRYN_OK)
     {
-        memcpy(u + 1, bytes, length);
+        litryn_deallocate(a, u, sizeof(*u), _Alignof(litryn_section_unit));
+        return made;
     }
     *out = u;
     return LITRYN_OK;
+}
+
+litryn_result litryn_section_unit_create_released(litryn_allocator a, size_t length,
+                                                  litryn_section_unit **out)
+{
+    litryn_section_unit *u = NULL;
+    const litryn_result made =
+        litryn_allocate(a, sizeof(*u), _Alignof(litryn_section_unit), (void **)&u);
+    if (made == LITRYN_OK)
+    {
+        *u = (litryn_section_unit){.allocator = a, .references = 1, .length = length};
+        *out = u;
+    }
+    return made;
+}
+
+litryn_result litryn_section_unit_restore(litryn_section_unit *u, const unsigned char *bytes,
+                                          size_t length)
+{
+    if (u->bytes || length != u->length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (!length) /* None is no storage: an empty unit's bytes are a place holding none. */
+    {
+        static const unsigned char none[1];
+        u->bytes = (unsigned char *)none;
+        return LITRYN_OK;
+    }
+    void *storage = NULL;
+    const litryn_result made = litryn_allocate(u->allocator, length, 1, &storage);
+    if (made == LITRYN_OK)
+    {
+        memcpy(storage, bytes, length);
+        u->bytes = storage;
+    }
+    return made;
+}
+
+void litryn_section_unit_release(litryn_section_unit *u)
+{
+    if (u && u->bytes && u->length)
+    {
+        litryn_deallocate(u->allocator, u->bytes, u->length, 1);
+        u->bytes = NULL;
+    }
 }
 
 void litryn_section_unit_hold(litryn_section_unit *u)
@@ -175,7 +218,8 @@ void litryn_section_unit_drop(litryn_section_unit *u)
 {
     if (u && !--u->references)
     {
-        litryn_deallocate(u->allocator, u, sizeof(*u) + u->length, _Alignof(litryn_section_unit));
+        litryn_section_unit_release(u);
+        litryn_deallocate(u->allocator, u, sizeof(*u), _Alignof(litryn_section_unit));
     }
 }
 
@@ -367,14 +411,24 @@ static void packet_text(writer *w, const litryn_native_html_parts *native, bool 
     for (size_t unit = 0; unit < units && w->status == LITRYN_OK; ++unit)
     {
         const size_t end = native->packet_ends ? native->packet_ends[unit] : length;
+        /* A retained unit whose bytes are released (litryn_section_unit_release) has none here:
+         * its piece names none until they are made again. */
         const litryn_native_html_kept_unit *kept =
-            native->packet_reuse && native->packet_reuse[unit].bytes ? &native->packet_reuse[unit]
-                                                                     : NULL;
+            native->packet_reuse &&
+                    (native->packet_reuse[unit].bytes || native->packet_reuse[unit].external)
+                ? &native->packet_reuse[unit]
+                : NULL;
         const unsigned char *data = kept ? kept->bytes : bytes + i - absent;
         const size_t count = kept ? kept->length : end - i;
         if (kept && kept->absent)
         {
             absent += end - i;
+        }
+        /* Released bytes stand only as a piece, or where nothing is written. */
+        if (!data && count && (!binary || (!w->skip && !(w->pieces && kept->external))))
+        {
+            w->status = w->status == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : w->status;
+            break;
         }
         if (!binary)
         {

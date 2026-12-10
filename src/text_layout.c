@@ -3066,7 +3066,7 @@ static bool passed_over(const litryn_text_itemization_view *v, size_t c, litryn_
     *closes = false;
     for (size_t j = 0; j < k->mapping_count && !*closes; ++j)
     {
-        *closes = k->mappings[j].logical_length != 0;
+        *closes = litryn_text_chunk_mapping(k, j).logical_length != 0;
     }
     return true;
 }
@@ -3594,7 +3594,7 @@ static bool stroke_passed_over(const litryn_text_itemization_view *v, size_t c, 
     *closes = false;
     for (size_t j = 0; j < k->mapping_count && !*closes; ++j)
     {
-        *closes = k->mappings[j].logical_length != 0;
+        *closes = litryn_text_chunk_mapping(k, j).logical_length != 0;
     }
     return true;
 }

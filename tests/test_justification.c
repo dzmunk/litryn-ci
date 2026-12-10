@@ -403,7 +403,8 @@ static bool controls(void)
             for (size_t o = 0; o < v.opportunity_count; ++o)
             {
                 CHECK(v.opportunities[o].design_advance == (mode == 2 ? -10 : 10));
-                CHECK(cv.clusters[v.opportunities[o].cluster].glyph_count == (mode == 1 ? 2U : 1U));
+                CHECK(litryn_line_compose_cluster_at(&cv, v.opportunities[o].cluster).glyph_count ==
+                      (mode == 1 ? 2U : 1U));
             }
             for (size_t l = 0; l < v.line_count; ++l)
             {
@@ -468,7 +469,8 @@ static bool bidi_fragments(void)
         for (size_t j = 0; j < v.opportunity_count; ++j)
         {
             const litryn_spacing_opportunity *o = &v.opportunities[j];
-            CHECK(cv.display_utf8[cv.clusters[o->cluster].display_start] == ' ');
+            CHECK(cv.display_utf8[litryn_line_compose_cluster_at(&cv, o->cluster).display_start] ==
+                  ' ');
             if (j > 0)
                 CHECK(v.opportunities[j - 1].cluster < o->cluster);
         }
@@ -515,7 +517,8 @@ static bool varied_runs(void)
     for (size_t i = 0; i < v.lines[0].opportunity_count; ++i)
     {
         const litryn_spacing_opportunity *o = &v.opportunities[i];
-        const litryn_line_compose_run *run = &cv.runs[cv.clusters[o->cluster].run];
+        const litryn_line_compose_run *run =
+            &cv.runs[litryn_line_compose_cluster_at(&cv, o->cluster).run];
         litryn_layout_unit size;
         CHECK(litryn_layout_from_length(run->key.size, &size) == LITRYN_OK);
         if (run->face.value == 2)
@@ -641,8 +644,16 @@ static uint64_t snapshot(const litryn_line_compose_view *v)
     h = bytes_hash(h, v->lines, v->line_count * sizeof(*v->lines));
     h = bytes_hash(h, v->mappings, v->mapping_count * sizeof(*v->mappings));
     h = bytes_hash(h, v->runs, v->run_count * sizeof(*v->runs));
-    h = bytes_hash(h, v->glyphs, v->glyph_count * sizeof(*v->glyphs));
-    h = bytes_hash(h, v->clusters, v->cluster_count * sizeof(*v->clusters));
+    for (size_t i = 0; i < v->glyph_count; ++i)
+    {
+        const litryn_typesetting_glyph g = litryn_line_compose_glyph_at(v, i);
+        h = bytes_hash(h, &g, sizeof g);
+    }
+    for (size_t i = 0; i < v->cluster_count; ++i)
+    {
+        const litryn_line_compose_cluster c = litryn_line_compose_cluster_at(v, i);
+        h = bytes_hash(h, &c, sizeof c);
+    }
     h = bytes_hash(h, v->bidi_runs, v->bidi_run_count * sizeof(*v->bidi_runs));
     h = bytes_hash(h, v->visual_clusters, v->visual_cluster_count * sizeof(*v->visual_clusters));
     return h;

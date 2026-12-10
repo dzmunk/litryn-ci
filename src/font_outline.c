@@ -3,6 +3,7 @@
 #include "integer_ratio.h"
 #include <hb.h>
 #include <math.h>
+#include <stdint.h>
 #include <string.h>
 
 #define TRY(x) \
@@ -249,10 +250,10 @@ litryn_result litryn_font_outline_coordinate(litryn_i64 design, litryn_i64 size,
 
 static litryn_result emit(const litryn_text_display_view *d, const bool *skip,
                           const bool *skip_draws, hb_font_t **fonts, entry *cache, size_t slots,
-                          size_t limit, litryn_inspection_outline *out, size_t *calls,
-                          hb_draw_funcs_t *functions, bounds_sink *sink)
+                          size_t limit, litryn_inspection_outline *out, size_t *written,
+                          size_t *calls, hb_draw_funcs_t *functions, bounds_sink *sink)
 {
-    if (!cache || !slots || (d->draw_count && (!fonts || !out)))
+    if (!cache || !slots || (d->draw_count && !fonts))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -357,7 +358,11 @@ static litryn_result emit(const litryn_text_display_view *d, const bool *skip,
             }
             TRY(mapped);
         }
-        out[i] = o;
+        if (!out)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        out[(*written)++] = o;
     }
     return LITRYN_OK;
 }
@@ -366,15 +371,15 @@ litryn_result litryn_font_outline_bounds(litryn_allocator a, const litryn_text_d
                                          litryn_font_outline_limits limits, litryn_vector *out,
                                          litryn_font_outline_work *work)
 {
-    return litryn_font_outline_bounds_pages(a, display, NULL, NULL, limits, out, work);
+    return litryn_font_outline_bounds_pages(a, display, NULL, NULL, limits, out, NULL, work);
 }
 
 /* litryn_font_outline_bounds_pages with the skipped lines' draws marked (skip_draws, optional) and
- * the number of draws visited. */
+ * the number of draws visited; `held` holds only theirs, in draw order. */
 static litryn_result bounds_visiting(litryn_allocator a, const litryn_text_display_view *view,
                                      const bool *skip, const bool *skip_draws, size_t drawn,
-                                     litryn_font_outline_limits limits, litryn_vector *out,
-                                     litryn_font_outline_work *work)
+                                     bool held, litryn_font_outline_limits limits,
+                                     litryn_vector *out, litryn_font_outline_work *work)
 {
     const litryn_text_display_view d = *view;
     size_t unique = limits.unique_glyphs;
@@ -401,8 +406,9 @@ static litryn_result bounds_visiting(litryn_allocator a, const litryn_text_displ
         return LITRYN_ERROR_LIMIT;
     }
     used += slots * sizeof(entry);
-    size_t output_capacity = d.draw_count ? 1 : 0;
-    while (output_capacity < d.draw_count)
+    const size_t outlines = held ? drawn : d.draw_count;
+    size_t output_capacity = outlines ? 1 : 0;
+    while (output_capacity < outlines)
     {
         if (output_capacity > SIZE_MAX / 2)
         {
@@ -417,10 +423,10 @@ static litryn_result bounds_visiting(litryn_allocator a, const litryn_text_displ
     hb_font_t **fonts = NULL;
     entry *cache = NULL;
     litryn_vector result = {0};
-    size_t calls = 0;
+    size_t calls = 0, written = 0;
     TRY(litryn_vector_init(&result, a, sizeof(litryn_inspection_outline),
                            _Alignof(litryn_inspection_outline)));
-    litryn_result s = litryn_vector_reserve(&result, d.draw_count);
+    litryn_result s = litryn_vector_reserve(&result, outlines);
     if (s == LITRYN_OK && faces)
     {
         s = litryn_allocate(a, faces * sizeof(*fonts), _Alignof(hb_font_t *), (void **)&fonts);
@@ -465,8 +471,9 @@ static litryn_result bounds_visiting(litryn_allocator a, const litryn_text_displ
             hb_draw_funcs_set_close_path_func(functions, close_path, NULL, NULL);
             hb_draw_funcs_set_get_budget_remaining_func(functions, remaining, NULL, NULL);
             hb_draw_funcs_make_immutable(functions);
-            s = emit(&d, skip, skip_draws, fonts, cache, slots, unique, result.data, &calls,
-                     functions, &sink);
+            s = emit(&d, skip, skip_draws, fonts, cache, slots, unique, result.data, &written,
+                     &calls, functions, &sink);
+            s = s == LITRYN_OK && held && written != drawn ? LITRYN_ERROR_INVALID_ARGUMENT : s;
         }
     }
     hb_draw_funcs_destroy(functions);
@@ -484,7 +491,7 @@ static litryn_result bounds_visiting(litryn_allocator a, const litryn_text_displ
         litryn_vector_destroy(&result);
         return s;
     }
-    result.length = d.draw_count;
+    result.length = outlines;
     *out = result;
     *work = (litryn_font_outline_work){
         .calls = calls,
@@ -498,7 +505,8 @@ litryn_result litryn_font_outline_bounds_pages(litryn_allocator a,
                                                const litryn_text_display *display, const bool *skip,
                                                const bool *skip_lines,
                                                litryn_font_outline_limits limits,
-                                               litryn_vector *out, litryn_font_outline_work *work)
+                                               litryn_vector *out, litryn_vector *lines,
+                                               litryn_font_outline_work *work)
 {
     if (!limits.unique_glyphs || !limits.storage_bytes || !limits.segments ||
         limits.provider_work <= 0 || !out || !work)
@@ -551,10 +559,43 @@ litryn_result litryn_font_outline_bounds_pages(litryn_allocator a,
         }
         drawn += r->draw_count - skipped;
     }
+    litryn_vector starts = {0};
+    if (s == LITRYN_OK && lines)
+    {
+        /* Where each line's outlines start among those held: its draws follow the last visited
+         * line's, as the lines partition the draws in order; a line not visited holds none. */
+        s = litryn_vector_init(&starts, a, sizeof(litryn_u32), _Alignof(litryn_u32));
+        s = s == LITRYN_OK ? litryn_vector_reserve(&starts, d.exact_lines) : s;
+        size_t at = 0, draw = 0;
+        for (size_t l = 0; s == LITRYN_OK && l < d.exact_lines; ++l)
+        {
+            const litryn_glyph_geometry_line *line = &d.lines[l];
+            const bool visited = !(skip && skip[line->page]) && !(skip_lines && skip_lines[l]);
+            if (line->first_glyph != draw || line->glyph_count > d.exact_draws - draw ||
+                at >= UINT32_MAX)
+            {
+                s = LITRYN_ERROR_INVALID_ARGUMENT;
+                break;
+            }
+            ((litryn_u32 *)starts.data)[l] = visited ? (litryn_u32)at : UINT32_MAX;
+            draw += line->glyph_count;
+            at += visited ? line->glyph_count : 0;
+        }
+        starts.length = s == LITRYN_OK ? d.exact_lines : 0;
+    }
     if (s == LITRYN_OK)
     {
-        s = bounds_visiting(a, &d, skip, skip_draws, drawn, limits, out, work);
+        s = bounds_visiting(a, &d, skip, skip_draws, drawn, lines != NULL, limits, out, work);
     }
     litryn_deallocate(a, skip_draws, skip_draws ? d.exact_draws * sizeof(bool) : 0, _Alignof(bool));
-    return s;
+    if (s != LITRYN_OK)
+    {
+        litryn_vector_destroy(&starts);
+        return s;
+    }
+    if (lines)
+    {
+        *lines = starts;
+    }
+    return LITRYN_OK;
 }

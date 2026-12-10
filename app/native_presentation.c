@@ -5254,7 +5254,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_native_presentation p = {0};
     litryn_evaluated_report semantics = {0};
     litryn_text_layout_report layout = {0};
-    litryn_vector bounds = {0};
+    litryn_vector bounds = {0}, bound_lines = {0}; /* Only the outlines the capture reads. */
     litryn_vector packet = {0};
     litryn_vector packet_ends = {0};
     size_t packet_length = 0;
@@ -7000,7 +7000,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         if (s == LITRYN_OK)
         {
             s = litryn_font_outline_bounds_pages(a, litryn_render_frame_display(p.frame), skip,
-                                                 passing, limits.outlines, &bounds, &p.bounds);
+                                                 passing, limits.outlines, &bounds, &bound_lines,
+                                                 &p.bounds);
         }
         litryn_deallocate(a, passing, lines * sizeof(bool), _Alignof(bool));
         litryn_deallocate(a, skip, skip ? page_count * sizeof(bool) : 0, _Alignof(bool));
@@ -7009,7 +7010,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     if (s == LITRYN_OK && capture)
     {
         s = litryn_inspection_capture_bands(
-            a, policy->records_allocator, p.frame, bounds.data, bounds.length,
+            a, policy->records_allocator, p.frame, bounds.data, bounds.length, &bound_lines,
             syntax ? &p.edits : NULL, syntax ? &gaps : NULL, reuse.pages ? &reuse : NULL,
             p.table_bands.data, p.table_bands.length, limits.inspection, &p.inspection,
             &report->inspection_capture_visits);
@@ -7032,8 +7033,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         if (s == LITRYN_OK)
         {
             s = litryn_inspection_capture_bands(
-                a, (litryn_allocator){0}, p.frame, every.data, every.length, &p.edits, &gaps, NULL,
-                p.table_bands.data, p.table_bands.length, limits.inspection, &cold, NULL);
+                a, (litryn_allocator){0}, p.frame, every.data, every.length, NULL, &p.edits, &gaps,
+                NULL, p.table_bands.data, p.table_bands.length, limits.inspection, &cold, NULL);
         }
         litryn_vector_destroy(&every);
         if (s == LITRYN_OK)
@@ -7212,6 +7213,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     report->gap_visits = gaps.visits;
     litryn_native_gap_destroy(&gaps);
     litryn_vector_destroy(&bounds);
+    litryn_vector_destroy(&bound_lines);
     if (s == LITRYN_OK && capture)
     {
         litryn_inspection_view descriptors;
