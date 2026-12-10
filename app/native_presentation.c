@@ -4611,18 +4611,6 @@ static bool plain_paragraph(const litryn_evaluated_snapshot *v, size_t paragraph
     return true;
 }
 
-/* Whether an empty paragraph's marker (a `\blankline{}`'s bytes, which no chunk maps) moved by
- * `source` from the last paragraph `x` to `y`: in this file by it, in an included one not at
- * all. */
-static bool marker_moved(const litryn_text_paragraph *x, const litryn_text_paragraph *y,
-                         litryn_i64 source)
-{
-    const litryn_authored_origin a = x->marker_origin;
-    const litryn_authored_origin b = y->marker_origin;
-    return a.length == b.length && a.source_entry == b.source_entry &&
-           (!a.length || (litryn_i64)(b.start - a.start) == (a.source_entry ? 0 : source));
-}
-
 /* Whether a story's last capture holds nothing whose records name logical positions or that one
  * paragraph's text could change elsewhere: links, maths, spans, notes, labels, headings, figures,
  * tables and paragraph boxes. */
@@ -4737,25 +4725,7 @@ static litryn_result edit_records(litryn_allocator a, const litryn_native_presen
     edit->count = n;
     edit->was_count = m;
     edit->logical = (litryn_i64)(yc[p + n].logical - xc[p + m].logical);
-    /* The source moved by what the first later record stating one moved by: a chunk's base, or
-     * an empty paragraph's marker, which no chunk maps. With none, nothing later names source. */
-    edit->source = 0;
-    for (size_t i = p + n; i < count; ++i)
-    {
-        const size_t j = i - n + m;
-        if (x.bases[j].source != UINT64_MAX)
-        {
-            edit->source = (litryn_i64)(y.bases[i].source - x.bases[j].source);
-            break;
-        }
-        const litryn_authored_origin marker =
-            j < x.paragraph_count ? x.paragraphs[j].marker_origin : (litryn_authored_origin){0};
-        if (marker.length && !marker.source_entry && i < y.paragraph_count)
-        {
-            edit->source = (litryn_i64)(y.paragraphs[i].marker_origin.start - marker.start);
-            break;
-        }
-    }
+    edit->source = (litryn_i64)(y.bases[p + n].source - x.bases[p + m].source);
     const size_t items = yc[p + n].item - xc[p + m].item;
     const size_t mappings = yc[p + n].mapping - xc[p + m].mapping;
     const size_t occurrences = y.occurrence_count - x.occurrence_count;
@@ -4773,12 +4743,8 @@ static litryn_result edit_records(litryn_allocator a, const litryn_native_presen
         if (edit->chunks[i] != j || (litryn_i64)(yc[i].logical - xc[j].logical) != logical ||
             yc[i].item - xc[j].item != (after ? items : 0) ||
             yc[i].mapping - xc[j].mapping != (after ? mappings : 0) ||
-            (x.bases[j].source == UINT64_MAX) != (y.bases[i].source == UINT64_MAX) ||
             (x.bases[j].source != UINT64_MAX &&
              (litryn_i64)(y.bases[i].source - x.bases[j].source) != source) ||
-            (i < y.paragraph_count &&
-             (j >= x.paragraph_count ||
-              !marker_moved(&x.paragraphs[j], &y.paragraphs[i], source))) ||
             (m != n &&
              ((x.bases[j].occurrence == SIZE_MAX) != (y.bases[i].occurrence == SIZE_MAX) ||
               (x.bases[j].context == SIZE_MAX) != (y.bases[i].context == SIZE_MAX) ||

@@ -788,17 +788,12 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
         };
         const editRange = (anchor, focus, paint = true) => {
             if (!active) throw Error('Retired geometry');
-            const a = stop(anchor);
-            if (pages[a.page]?.pending || pages[stop(focus).page]?.pending)
-                throw Error(stillPending);
-            // A selection stays in its anchor's story: a focus in another takes the story's end
-            // toward it (litryn_native_edit_clamp).
+            const a = stop(anchor),
+                f = stop(focus);
+            if (pages[a.page]?.pending || pages[f.page]?.pending) throw Error(stillPending);
             const r = engine._litryn_edit_range(anchor, focus);
             charged();
             if (r) throw Error(`Native range refused (${r})`);
-            focus = engine._litryn_edit_stop();
-            const f = stop(focus);
-            if (pages[f.page]?.pending) throw Error(stillPending);
             const selection = {
                 target: a.target,
                 anchor,

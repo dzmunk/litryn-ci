@@ -638,11 +638,4 @@ litryn_result litryn_edit_content_interior(const litryn_authored_text_edit_reque
                                            litryn_authored_content_scope, size_t *, size_t *,
                                            litryn_authored_edit_measurement *,
                                            litryn_authored_edit_capability *);
-
-/* Typed text as typing writes it into prose: a line feed `\newline{}`, a space run touching a
- * horizontal neighbour (`left`, `right`) or a second space `\space{}`, syntax-bearing punctuation
- * escaped, a `|` too when `pipe` (a bare row's body). Sizes with destination NULL, adding the
- * width to *at; false on overflow. */
-bool litryn_authored_edit_encode_typed(unsigned char *destination, size_t *at, const void *text,
-                                       size_t length, bool left, bool right, bool pipe);
 #endif
