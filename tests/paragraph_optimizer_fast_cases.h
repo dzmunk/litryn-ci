@@ -171,12 +171,12 @@ static bool differential(const litryn_paragraph_optimizer_request *q, bool index
 static bool fast_matrix(void)
 {
     const char *texts[] = {"a b c d",
-                           "a\\space()b c d",
+                           "a\\space{}b c d",
                            "abc def ghi",
                            "אב ג ד",
                            "abc אב def gh",
                            "a\\format(font-size: 2em){ b} c d",
-                           "a b\\newline()c d\\newline()",
+                           "a b\\newline{}c d\\newline{}",
                            "a b\342\200\250c d",
                            "hy\302\255phenation xx",
                            "abc def ghi",
@@ -770,7 +770,7 @@ static bool fast_locality(void)
 static bool fast_fragments(void)
 {
     const char *texts[] = {"a b c b d", "a\\format(font-size: 1.5em){ b c} d e", "אב ג ד",
-                           "abc אב def gh", "\\space()"};
+                           "abc אב def gh", "\\space{}"};
     for (size_t i = 0; i < 5; ++i)
         for (unsigned metric = 0; metric < 4; ++metric)
         {
@@ -801,7 +801,7 @@ static bool fast_capacity_limits(void)
         backend b = {0};
         language lp = {0};
         CHECK(
-            prepare(&s, separated ? "a b\\newline()c d" : "a b c", 0, &b, LITRYN_TYPESETTING_AUTO));
+            prepare(&s, separated ? "a b\\newline{}c d" : "a b c", 0, &b, LITRYN_TYPESETTING_AUTO));
         litryn_hyphenation_result *h;
         CHECK(hyphenate(&s, &lp, &h));
         spacing p = {.stretch = INT64_MAX / 2 + 1, .shrink = 0};
@@ -947,7 +947,7 @@ static bool certificate_differential(const litryn_paragraph_optimizer_request *q
 
 static bool policy_certificates(void)
 {
-    const char *texts[] = {"aaa bbb ccc ddd", "aaa\\space()bbb ccc ddd", "abc אב def gh"};
+    const char *texts[] = {"aaa bbb ccc ddd", "aaa\\space{}bbb ccc ddd", "abc אב def gh"};
     for (size_t t = 0; t < 3; ++t)
     {
         setup s = {0};
@@ -1164,7 +1164,7 @@ static bool multiple_suppressed_certificates(void)
     backend backend_state = {.upem = 6};
     language lp = {0};
     spacing unused = {0};
-    CHECK(prepare(&s, "a\\space()\\space()b", 0, &backend_state, LITRYN_TYPESETTING_AUTO));
+    CHECK(prepare(&s, "a\\space{}\\space{}b", 0, &backend_state, LITRYN_TYPESETTING_AUTO));
     CHECK(s.tv.scalar_count == 4 && s.tv.cluster_count == 4);
     litryn_typesetting_scalar scalars[4];
     for (size_t i = 0; i < 4; ++i)
@@ -1338,7 +1338,7 @@ static bool history_independent_frontier(void)
     const char *texts[] = {"a bb c ddd e ff",
                            "aa b ccc dd e fff",
                            "a b c d e f g h i j k l m n o p",
-                           "a bb\\newline()ccc d e ff g hh",
+                           "a bb\\newline{}ccc d e ff g hh",
                            "ab­cdefgh ij kl mn op qr",
                            "abc אבג def ghi j kl"};
     bool reduced = false;

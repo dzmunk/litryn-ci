@@ -218,9 +218,9 @@ static bool semantics(void)
         {"é λ", "é λ", 1, 2, {4, 6}, 2, 0, 2},
         {"\\strong{ }", "", 0, 0, {0}, 0, 0, 0},
         {"", "", 0, 0, {0}, 0, 0, 0},
-        {"\\newline()", "\n", 1, 1, {1}, 1, 1, 1},
-        {"a\\newline()b", "a\nb", 1, 2, {2, 3}, 3, 1, 2},
-        {"\\newline()\\newline()a\\newline()", "\n\na\n", 1, 3, {1, 2, 4}, 7, 7, 4},
+        {"\\newline{}", "\n", 1, 1, {1}, 1, 1, 1},
+        {"a\\newline{}b", "a\nb", 1, 2, {2, 3}, 3, 1, 2},
+        {"\\newline{}\\newline{}a\\newline{}", "\n\na\n", 1, 3, {1, 2, 4}, 7, 7, 4},
         {"ab\n\ncd ef", "abcd ef", 2, 3, {2, 5, 7}, 5, 0, 5},
         {"ab\\strong{cd}ef", "abcdef", 1, 1, {6}, 1, 0, 1},
         {"a \\strong{b c}", "a b c", 1, 3, {2, 4, 5}, 4, 0, 4},
@@ -350,7 +350,7 @@ static bool safety_mapping(void)
     /* Unsafe cluster at a new shape run, and true HardBreak/Paragraph edges. */
     setup s;
     backend b = {.unsafe = true};
-    CHECK(prepare(&s, "a \\strong{b}\\newline()c", 0, &b));
+    CHECK(prepare(&s, "a \\strong{b}\\newline{}c", 0, &b));
     litryn_linebreak_report r;
     CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL, &r) ==
           LITRYN_OK);
@@ -463,7 +463,7 @@ static bool failures_lifetime(void)
 {
     setup s;
     backend b = {0};
-    CHECK(prepare(&s, "x\n\na b c d e f g h i j k l m n o p q r s t\n\nx\\newline()y", 2, &b));
+    CHECK(prepare(&s, "x\n\na b c d e f g h i j k l m n o p q r s t\n\nx\\newline{}y", 2, &b));
     CHECK(litryn_source_compact(s.f.source, litryn_source_revision(s.f.source)) == LITRYN_OK);
     litryn_source_destroy(s.f.source);
     s.f.source = NULL;
@@ -514,7 +514,7 @@ static bool locality(void)
             memcpy(text + used, "other\n\n", 7);
             used += 7;
         }
-        const char *target = "a b\\newline()c d";
+        const char *target = "a b\\newline{}c d";
         memcpy(text + used, target, strlen(target));
         used += strlen(target);
         for (size_t i = 0; i < unrelated[n]; ++i)

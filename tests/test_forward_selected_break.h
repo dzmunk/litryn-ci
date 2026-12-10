@@ -11,10 +11,10 @@ static bool selected_native_breaks(void)
         const char *body, *left, *right;
         size_t start, end;
     } rows[] = {{"abcdef", "ab", "ef", 2, 4},
-                {"abcdef", "\\blankline", "cdef", 0, 2},
-                {"abcdef", "abcd", "\\blankline", 4, 6},
-                {"abcdef", "\\blankline", "\\blankline", 0, 6},
-                {"abc אבג xyz", "abc\\space", "\\space()xyz", 4, 10},
+                {"abcdef", "\\blankline{}", "cdef", 0, 2},
+                {"abcdef", "abcd", "\\blankline{}", 4, 6},
+                {"abcdef", "\\blankline{}", "\\blankline{}", 0, 6},
+                {"abc אבג xyz", "abc\\space{}", "\\space{}xyz", 4, 10},
                 {"First paragraph wraps over several physical lines.", "Firs", "ines.", 4, 45}};
 
     const char *setup = "\\command(x, takes: blocks){ return doc.forward(body) }\n"
@@ -128,7 +128,7 @@ static bool selected_native_breaks(void)
                                    &update, &work) == LITRYN_OK &&
                   update.committed && update.revision == 3);
             snprintf(text, sizeof(text), "%s%s\n\nX%s}", setup, rows[row].left,
-                     !strcmp(rows[row].right, "\\blankline") ? "" : rows[row].right);
+                     !strcmp(rows[row].right, "\\blankline{}") ? "" : rows[row].right);
             CHECK(story_source(expected, sizeof(expected), text, STORY_FLOW_BODY("1in", "6in")));
             memset(actual, 0, sizeof(actual));
             CHECK(litryn_source_copy(litryn_live_source(session), 3, 0,

@@ -1222,7 +1222,7 @@ static bool baseline_validation_and_projection(void)
           text_equal(result.result, local.values->language, "da"));
     litryn_typography_destroy(result.result);
     destroy(&f);
-    CHECK(create(&f, "é\\.\\space()  b\nc\\newline()d", 2));
+    CHECK(create(&f, "é\\.\\space{}  b\nc\\newline{}d", 2));
     CHECK(resolved(&f, &result));
     size_t logical = 0;
     const litryn_authored_text_fragment_kind kinds[] = {

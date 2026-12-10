@@ -578,7 +578,7 @@ try {
         await caretAtOffset(b, word);
         const inserted = (await state()).cursor;
         await click(hook('menu.inline-artwork'));
-        await until(example.slice(0, word) + '\\buoy()' + example.slice(word));
+        await until(example.slice(0, word) + '\\buoy{}' + example.slice(word));
         assert.equal((await state()).cursor, inserted + 1, 'one history step');
         await b.wait(async () => (await sand()) > sanded);
         await click(hook('edit.undo'));

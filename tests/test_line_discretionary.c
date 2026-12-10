@@ -656,7 +656,7 @@ static bool display_shapes(void)
 static bool inherited_context(void)
 {
     const char *texts[] = {"ab­\\strong{cd}", "ab­אב", "ab­\\format(font-family: \"Other\"){cd}",
-                           "x\\newline()ab­cd"};
+                           "x\\newline{}ab­cd"};
     for (size_t i = 0; i < 4; ++i)
     {
         setup s;
@@ -726,7 +726,7 @@ static bool invalid_inputs(void)
         const char *text;
         unsigned invalid;
     } cases[] = {{"ab­cd", 1},      {"ab­cd", 2},           {"ab­cd", 3},
-                 {"ab­cd", 4},      {"ab­cd", 5},           {"x\\newline()ab­cd", 6},
+                 {"ab­cd", 4},      {"ab­cd", 5},           {"x\\newline{}ab­cd", 6},
                  {"x\n\nab­cd", 6}, {"a\\strong{b­cd}", 6}, {"é­cd", 7},
                  {"ab­é", 8},       {"ab­cd", 10},          {"ab­cd", 11},
                  {"ab­cd", 12},     {"ab­cd", 13},          {"ab­c\\strong{d}", 5}};

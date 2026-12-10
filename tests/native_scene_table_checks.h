@@ -243,7 +243,7 @@ static bool native_table_turned_blank(litryn_font_opentype *fonts)
         "\\story(s,through:[a]){\\table(column-widths:[1in,1fr],cell-inset:0in){"
         "\\row{A | Upright above}\n"
         "\\row{B | \\cell(rotation:180deg){}}\n"
-        "\\row(min-height:1in){C | \\cell(rotation:90deg){x\\newline()}}\n"
+        "\\row(min-height:1in){C | \\cell(rotation:90deg){x\\newline{}}}\n"
         "\\row{D | \\cell(rotation:180deg){One.\n\nTwo.}}\n"
         "\\row(min-height:1in){E | \\cell(rotation:270deg){Three.\n\nFour.}}\n"
         "\\row{F | Upright below}}\n\nAfter.}\n";
@@ -325,7 +325,7 @@ static bool native_table_turned_rules(litryn_font_opentype *fonts)
     "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2.5in,inset:0in)\n" \
     "}\n" \
     "\\story(s,through:[a]){\\table(column-widths:" widths ",cell-inset:0in,align:start){" \
-    "\\row{Name | \\cell(" cell "){Struck \\strike{out}\\newline()\\underline{under} and " \
+    "\\row{Name | \\cell(" cell "){Struck \\strike{out}\\newline{}\\underline{under} and " \
     "\\format(overline:true){over}}}}\n\nAfter.}\n"
     static const char *const sources[4] = {RULED_SOURCE("[1in,2in]", "fill:none"),
                                            RULED_SOURCE("[1in,2in]", "rotation:180deg"),
@@ -445,7 +445,7 @@ static bool native_table_turned_pictures(litryn_font_opentype *fonts)
     "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2.5in,inset:0in)\n" \
     "}\n" \
     "\\story(s,through:[a]){\\table(column-widths:" widths ",cell-inset:0in,align:start){" \
-    "\\row{Name | \\cell(" cell "){Turned \\group(width:0.25in,height:0.3in){\\sq} on\\newline()" \
+    "\\row{Name | \\cell(" cell "){Turned \\group(width:0.25in,height:0.3in){\\sq} on\\newline{}" \
     "its side}}}\n\nAfter.}\n"
     static const char *const sources[4] = {PICTURED_SOURCE("[1in,2in]", "fill:none"),
                                            PICTURED_SOURCE("[1in,2in]", "rotation:180deg"),
@@ -577,7 +577,7 @@ static bool native_table_quarter(litryn_font_opentype *fonts)
     "  \\frame(a,x:0.5in,y:0.25in,width:3in,height:2.5in,inset:0in)\n" \
     "}\n" \
     "\\story(s,through:[a]){\\table(column-widths:" widths ",cell-inset:0in,align:start){" \
-    "\\row" row "{Name | \\cell(" cell "){Turned on\\newline()its side to read}}}\n\nAfter.}\n"
+    "\\row" row "{Name | \\cell(" cell "){Turned on\\newline{}its side to read}}}\n\nAfter.}\n"
     static const char *const sources[4] = {
         QUARTER_SOURCE("[1in,2in]", "", "fill:none"),
         QUARTER_SOURCE("[1in,1.5in]", "", "rotation:90deg"),
@@ -691,7 +691,7 @@ static bool native_table_quarter_terms(litryn_font_opentype *fonts)
         "  \\frame(a,x:0.5in,y:0.25in,width:4in,height:4.5in,inset:0in)\n"
         "}\n"
         "\\story(s,through:[a]){\\table(column-widths:[1in,1.5in],cell-inset:0in,align:start){"
-        "\\row{Name | \\cell(rotation:90deg,style:indented){\"Turned, on its side.\"\\newline()to "
+        "\\row{Name | \\cell(rotation:90deg,style:indented){\"Turned, on its side.\"\\newline{}to "
         "be read.\n\n"
         "A second paragraph, longer.}}}\n\nAfter.}\n";
     fixture f;
@@ -891,7 +891,7 @@ static bool native_table_moves(litryn_font_opentype *fonts)
         {BALANCE_HEAD "A.\n\nB.\n\nAfter.}\n", 5, {1, 2, 3, 1, 2}},
         {BALANCE_HEAD "\\table(cell-inset:0in){\\row{A | B}}\n\nAfter.}\n", 5, {1, 2, 3, 3, 4}},
         /* A split paragraph's lanes, then a table's cells, each side by side, unbalanced. */
-        {SPLIT_HEAD "\\block(two){A\\newline()B\\newline()C\\newline()D}\n\n"
+        {SPLIT_HEAD "\\block(two){A\\newline{}B\\newline{}C\\newline{}D}\n\n"
                     "\\table(cell-inset:0in){\\row{E | F}}\n\nAfter.}\n",
          7,
          {1, 2, 1, 2, 3, 3, 4}},
@@ -1122,7 +1122,7 @@ static bool native_table_breaks(litryn_font_opentype *fonts)
                 for (size_t k = 0; k < sizeof(shape) / sizeof(shape[0]); ++k)
                 {
                     at += snprintf(source + at, sizeof(source) - (size_t)at,
-                                   shape[k] == 2 ? "\\row{R%zu\\newline()more | x}\n"
+                                   shape[k] == 2 ? "\\row{R%zu\\newline{}more | x}\n"
                                                  : "\\row{R%zu | x}\n",
                                    k);
                 }
@@ -1206,10 +1206,10 @@ static bool native_table_repeat_limits(litryn_font_opentype *fonts)
     "  \\frame(b,x:0.5in,y:1.5in,width:3in,height:1in,inset:0in)\n" \
     "}\n"
 #define LIMITS_TALL \
-    "{\\row{H0\\newline()1\\newline()2\\newline()3\\newline()4 | h}\n\\row{A | B}}}\n"
+    "{\\row{H0\\newline{}1\\newline{}2\\newline{}3\\newline{}4 | h}\n\\row{A | B}}}\n"
 #define LIMITS_ROOMLESS \
-    "{\\row{H0\\newline()1 | h}\n\\row{A | B}\n\\row{C | D}\n\\row{E | F}\n" \
-    "\\row{G\\newline()g | f}}}\n"
+    "{\\row{H0\\newline{}1 | h}\n\\row{A | B}\n\\row{C | D}\n\\row{E | F}\n" \
+    "\\row{G\\newline{}g | f}}}\n"
     static const char *const repeated[][2] = {
         {LIMITS_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in,header-rows:1)" LIMITS_TALL,
          LIMITS_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in)" LIMITS_TALL},
@@ -1608,7 +1608,7 @@ static bool native_table_row_span(litryn_font_opentype *fonts)
     "}\n"
 #define ROW_SPAN_TABLE \
     "\\table(cell-inset:0in,row-rule:black){" \
-    "\\row{\\cell(row-span:2,fill:sand){A\\newline()B\\newline()C} | x}\n\\row{y}\n" \
+    "\\row{\\cell(row-span:2,fill:sand){A\\newline{}B\\newline{}C} | x}\n\\row{y}\n" \
     "\\row{p | q}}"
 
     static const struct
@@ -1630,7 +1630,7 @@ static bool native_table_row_span(litryn_font_opentype *fonts)
          {2, 2, 2, 8, 8, 2, 8}},
         /* Centred in the two rows it spans, the first two lines deep: A, x, x, y, p, q. */
         {ROW_SPAN_HEAD "\\story(s,through:[a,b]){\\table(cell-inset:0in){"
-                       "\\row{\\cell(row-span:2,vertical-align:center){A} | x\\newline()x}\n"
+                       "\\row{\\cell(row-span:2,vertical-align:center){A} | x\\newline{}x}\n"
                        "\\row{y}\n\\row{p | q}}}\n",
          0,
          6,

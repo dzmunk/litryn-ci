@@ -16,7 +16,7 @@
 
 \story(article, through: [lead, continued]){\block(composer: paragraph){Across the quiet workshop, daylight falls on paper and ink. Every word belongs to this story, while its frames belong to the pages. Resize a frame in the source and the native composer follows the actual remaining measure. \strong{Source remains authoritative}. The shared journal records edits from either pane, and Undo restores the exact original bytes. An explicit thread carries this paragraph into its next frame when the available height is exhausted. The second frame has a different width; its line breaks are chosen for that real geometry rather than clipped from a wider paragraph.}}
 
-\story(caption, through: caption-box){\block(composer: line){A short \emph{caption} uses the line-oriented composer.\newline()Its frame is independent of the article thread.}}
+\story(caption, through: caption-box){\block(composer: line){A short \emph{caption} uses the line-oriented composer.\newline{}Its frame is independent of the article thread.}}
 
 \story(note, through: note-box){\generated-note}
 

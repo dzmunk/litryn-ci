@@ -8,9 +8,6 @@ typedef struct litryn_incremental_stats
 {
     size_t bytes, records, reused_records, reused_views, escalations;
     size_t change_entries, mapping_candidates, lexical_regions, lexical_merges;
-    /* Bytes a syntax update parsed into an island it then gave up for a wider one: work beyond
-     * `bytes` that a linear update keeps near zero. */
-    size_t reparsed_bytes;
     bool full_fallback;
     litryn_blocks_work primary_publication, secondary_publication;
     litryn_blocks_work primary_cleanup, secondary_cleanup;

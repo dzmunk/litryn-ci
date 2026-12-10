@@ -39,7 +39,7 @@ const source = String.raw`\document(width: 6in, height: 9in, margin: 0.75in, fon
 
 \block(scene-break){*\space(em)*\space(em)*}
 
-\quote{Do not throw these out,\newline“They prove it very carefully.”}
+\quote{Do not throw these out,\newline{}“They prove it very carefully.”}
 }
 `;
 let stage = 'start';

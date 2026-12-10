@@ -3839,11 +3839,11 @@ static int visual_call(lua_State *state)
         visual_text(state, &s, "}");
         lua_pop(state, 1);
     }
-    else if (!count)
+    else if (!count && kind != VISUAL_USE)
     {
-        /* `()` ends a command without options (LANGUAGE §12 "Tokens"), whatever a script puts
-         * after its spelling. */
-        visual_text(state, &s, "()");
+        /* `{}` ends a command without options (LANGUAGE §2); a use's would be its `\\body`
+         * text, and a visual's spelling stands only among visuals, where nothing follows it. */
+        visual_text(state, &s, "{}");
     }
     visual_join(state, &s);
     size_t length = 0;

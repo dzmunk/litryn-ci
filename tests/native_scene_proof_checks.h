@@ -3071,7 +3071,7 @@ static bool native_proof_paragraphs(litryn_font_opentype *fonts, const char *pro
         "\n"
         "\\block(callout){One\n"
         "\n"
-        "Two\\newline()Three}\n"
+        "Two\\newline{}Three}\n"
         "\n"
         "\\block(side){Side}}\n";
     fixture f;
@@ -3171,7 +3171,7 @@ static bool native_proof_paragraphs(litryn_font_opentype *fonts, const char *pro
         "\\style(snug,fill:black,box-width:text,inset:(left:2pt,right:3pt))\n"
         "\\page(p,width:4in,height:3in,bleed:0in){\\frame(a,x:0.5in,y:0.5in,width:3in,height:1in)}"
         "\n"
-        "\\story(s,through:[a]){\\block(snug){Snug\\newline()Wider line}}\n";
+        "\\story(s,through:[a]){\\block(snug){Snug\\newline{}Wider line}}\n";
     CHECK(edges_page_svg(fonts, snug, &svg, &publication, &graph, &f));
     scene = litryn_native_publication_scene(publication);
     const litryn_native_presentation *child = NULL;

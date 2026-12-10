@@ -2546,14 +2546,14 @@ static bool free_graphic_journal(unsigned operation)
 {
     static const char *const documents[] = {
         "\\paginate(text,width:5in,height:4in,margin:1in){First words.\n\nSecond words.}\n",
-        "\\paginate(text,width:5in,height:4in,margin:1in){First\\newline()second words.}\n",
+        "\\paginate(text,width:5in,height:4in,margin:1in){First\\newline{}second words.}\n",
         "\\paginate(text,width:5in,height:4in,margin:1in){}\n"};
     /* Drawn, so worked out: written in points, as a drawing on a page is. */
     static const char *const expected[] = {
         "\\paginate(text,width:5in,height:4in,margin:1in){\\rectangle(anchor: free, x: 36pt, "
         "y: 1.125pt, width: 72pt, height: 36pt, fill: (r: 1, g: 2, b: 3))First words.\n\nSecond "
         "words.}\n",
-        "\\paginate(text,width:5in,height:4in,margin:1in){First\\newline()\\ellipse(anchor: free, "
+        "\\paginate(text,width:5in,height:4in,margin:1in){First\\newline{}\\ellipse(anchor: free, "
         "x: 36pt, y: 6.75pt, width: 72pt, height: 36pt, fill: (r: 1, g: 2, b: 3))second words.}\n",
         "\\paginate(text,width:5in,height:4in,margin:1in){\\line(anchor: free, x: 72pt, y: 72pt, "
         "to: (x: 72pt, y: 36pt), stroke: (r: 1, g: 2, b: 3))}\n"};

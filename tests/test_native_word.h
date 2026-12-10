@@ -80,7 +80,10 @@ static int word_scaling(void)
     const size_t sizes[] = {1, 32, 1024, 32768};
     for (size_t k = 0; k < sizeof(sizes) / sizeof(*sizes); ++k)
     {
-        test_allocator_state memory = {0};
+        /* One cell chunk per page: more live allocations than the default bookkeeping. */
+        static test_allocation tracking[4096];
+        memset(tracking, 0, sizeof(tracking));
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 4096};
         size_t n = sizes[k];
         litryn_vector cells;
         CHECK(litryn_vector_init(&cells, test_allocator_make(&memory),
