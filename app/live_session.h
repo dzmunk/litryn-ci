@@ -246,6 +246,9 @@ typedef struct litryn_live_free_place
 {
     size_t at;
     litryn_quantity_length x, y;
+    /* The story of the page's paginate and the paragraph of the line it found on that page
+     * (litryn_live_text_object.paragraph); SIZE_MAX on a page holding no line of that text. */
+    size_t story, paragraph;
 } litryn_live_free_place;
 
 /* The free place for a drawing whose top left is `point` (x, y; paper-local, of either sign) on
@@ -277,6 +280,13 @@ typedef struct litryn_live_text_object
      * it. Not a path, whose points do, or a call, which takes no option. */
     bool sized;
     size_t frame; /* The frame of the publication its line stands in. */
+    /* Its story, and the paragraph of the text it stands with: an object on lines of its own its
+     * own paragraph, a free one the paragraph of the line it stands at. */
+    size_t story, paragraph;
+    /* Where its box's top left is painted on its frame's page, paper-local on the drawing tools'
+     * grid (litryn_live_free_place); `placed` false in a turned table cell, where it has none. */
+    bool placed;
+    litryn_quantity_length top_left[2];
 } litryn_live_text_object;
 
 /* How many figures story `story` of the last good publication holds, of every kind: the range of
