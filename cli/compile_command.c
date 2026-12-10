@@ -2847,6 +2847,10 @@ static int document_refusal(job *j, const litryn_document_report *d)
             }
             report_in(j, at, "command evaluation refused: %s", text);
             break;
+        case LITRYN_DOCUMENT_MANIFEST:
+            /* A \\command declaration refused before Lua runs, at its part in error. */
+            report_in(j, d->origin, "%s", located_said(j, d, text));
+            break;
         case LITRYN_DOCUMENT_ASSEMBLY:
             if (d->has_origin)
             {

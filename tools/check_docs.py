@@ -320,7 +320,10 @@ def status_errors():
 
 
 def main():
+    import spec_checks
+
     errors = surface_errors() + limit_errors() + status_errors() + ui_name_errors()
+    errors += spec_checks.errors()
     files = [*ROOT.glob("*.md"), *(ROOT / "docs").glob("*.md")]
     for file in files:
         text = file.read_text()
@@ -339,8 +342,8 @@ def main():
     if errors:
         return 1
     print(
-        f"PASS local links, anchors, public surface, limits and STATUS size in {len(files)}"
-        " project documents"
+        f"PASS local links, anchors, public surface, limits, STATUS size and LANGUAGE's codes,"
+        f" claims, ranges and forms in {len(files)} project documents"
     )
     return 0
 

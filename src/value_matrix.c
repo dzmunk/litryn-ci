@@ -383,7 +383,7 @@ static const litryn_value_row rows[] = {
      STORY("\\format(color:@){x}"),
      {S(RECORD, "(r:10,g:20,b:30)"), S(SYMBOL, "black"), S(RECORD, "(c:10%,m:20%,y:0%,k:5%)"),
       S(RECORD, "(l:60,a:30,b:-40)")},
-     {"red", "(r:300,g:0,b:0)", "(r:1,g:2)", "(c:120%,m:0%,y:0%,k:0%)", "(spot:\"Ink\")",
+     {"red", "(r:256,g:0,b:0)", "(r:1,g:2)", "(c:120%,m:0%,y:0%,k:0%)", "(spot:\"Ink\")",
       "\\linear-gradient([(c:1%,m:0%,y:0%,k:0%),(r:1,g:2,b:3)])"},
      {"black", "white", "paper", "registration"}},
     {"text",
@@ -966,7 +966,8 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"paragraph",
      "split",
-     "a whole number from 2: lanes of one width side by side in the paragraph's column, "
+     "a whole number from 2 to 4294967294: lanes of one width side by side in the paragraph's "
+     "column, "
      "filled in order to the least height (LANGUAGE §4)",
      inherit,
      DERIVED("one lane"),
@@ -1097,7 +1098,8 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"paragraph",
      "span",
-     "all, or a whole number from 2: the columns of its frame the paragraph spans, the band "
+     "all, or a whole number from 2 to 4294967294: the columns of its frame the paragraph spans, "
+     "the band "
      "of columns above it balanced (LANGUAGE §4)",
      inherit,
      DERIVED("its own column"),
@@ -1988,7 +1990,7 @@ static const litryn_value_row rows[] = {
      {NULL}},
     {"frame",
      "columns",
-     "a whole number from 1",
+     "a whole number from 1 to 4294967294",
      "its object style: its `style:` chain, then `for:` styles",
      WRITTEN("1"),
      "",
@@ -2675,7 +2677,7 @@ static const litryn_value_row rows[] = {
      GRAPH,
      FITTED("arrange:grid,columns:@"),
      {S(INTEGER, "2")},
-     {"0", "1.5", "1in"},
+     {"0", "65536", "1.5", "1in"},
      {NULL}},
     {"group",
      "rows",
@@ -2686,7 +2688,7 @@ static const litryn_value_row rows[] = {
      GRAPH,
      FITTED("arrange:grid,rows:@"),
      {S(INTEGER, "3")},
-     {"0", "-1"},
+     {"0", "65536", "-1"},
      {NULL}},
     {"group",
      "gap",
