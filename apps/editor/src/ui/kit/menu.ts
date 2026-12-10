@@ -38,6 +38,10 @@ export function applyMenuItem(b: HTMLButtonElement, item: Entry) {
 }
 
 /** A menu item's button: choosing it closes the menu, then runs it. */
+/** The event a menu entry chosen with the mouse sends up, for the shell to give the keyboard
+ * back to the pane the person was editing in. */
+export const RETURN_KEYBOARD = 'kit-return-keyboard';
+
 export function menuEntry(item: Entry, close: Close) {
     const b = hooked(make('button', 'kit-menu__item'), item.test);
     b.type = 'button';
@@ -46,8 +50,12 @@ export function menuEntry(item: Entry, close: Close) {
     b.append(make('span', 'kit-menu__label'));
     if (item.command) b.dataset.commandId = item.command;
     applyMenuItem(b, item);
-    b.addEventListener('click', () => {
-        close(true);
+    b.addEventListener('click', (event) => {
+        // A choice made with the mouse gives the keyboard back to where the person was editing
+        // (a dialog keeps it); one made with the keys returns it to the menu's control.
+        const pointed = event.detail > 0 && !b.closest('dialog');
+        close(!pointed);
+        if (pointed) b.dispatchEvent(new Event(RETURN_KEYBOARD, { bubbles: true }));
         item.onSelect();
     });
     return b;

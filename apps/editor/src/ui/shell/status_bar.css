@@ -7,10 +7,25 @@
     padding: 0 var(--s-4);
     border-top: var(--line-width) solid var(--c-line);
     background: var(--c-bar);
-    color: var(--c-fg-2);
+    color: var(--c-fg-3);
     font-size: var(--fs-xs);
     white-space: nowrap;
     overflow: hidden;
+}
+.status-bar__hint b,
+.status-bar__page {
+    color: var(--c-fg);
+}
+.status-bar__hint b {
+    font-weight: var(--w-medium);
+}
+/* Read by assistive technology, not drawn. */
+.status-bar__unseen {
+    position: absolute;
+    width: var(--line-width);
+    height: var(--line-width);
+    overflow: hidden;
+    clip-path: inset(50%);
 }
 /* Texts give way (ellipsis) before the controls do: zoom and the save state stay whole. */
 .status-bar > * {

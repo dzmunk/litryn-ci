@@ -2,6 +2,7 @@
 // consumer decides whether to act. Emitting is synchronous, so a request lands before the
 // emitter's next step, as the direct calls it replaces did.
 
+import type { PublishingChange } from '../protocol';
 import type { LeftTab } from './slices';
 
 export type DialogName =
@@ -26,7 +27,7 @@ export type ObjectAction =
     | 'ungroup'
     | 'isolate';
 /** A verb of the Page menu: Pages acts on the page the selection is about. */
-export type PageAction = 'add' | 'delete' | 'earlier' | 'later' | 'decorations' | 'copy-layout';
+export type PageAction = 'add' | 'delete' | 'earlier' | 'later' | 'decorations';
 /** One target the Reference dialog lists: its kind, what names it, and what a reference to it
  * may show, the first the default. */
 export interface ReferenceRow {
@@ -48,6 +49,8 @@ interface Verb<A> {
     done(reason: string): void;
 }
 type EditorEvents = {
+    /** The canvas tool in force changed: the Text tool, or a frame-mode tool. */
+    'tool-shown': string;
     /** Move focus to the source pane, unless a menu or dialog the person opened holds it. */
     'focus-source': undefined;
     /** Return the keyboard to the page or the source pane, whichever was in use. */
@@ -62,8 +65,17 @@ type EditorEvents = {
     'show-panel': LeftTab;
     /** Window › Styles: the dock shows the tab and takes the keyboard. */
     'show-dock': DockTab;
+    /** The Properties menu's Advanced Publication: the story list, its composer and Refresh. */
+    'show-advanced': undefined;
     /** File › Document Settings: select nothing, so Properties shows the page and the document. */
     'show-document': undefined;
+    /** Page › Decorations…: Properties shows the page's Decorations section. */
+    'show-decorations': undefined;
+    /** A picture's change Properties is about to send, so a picture with no id that a new
+     * group wraps stays selected (`#N` becomes `#N+1`); null when it was refused. */
+    'image-change': PublishingChange | null;
+    /** Properties' Replace: the picture `key` takes `file`, kept in place (one Undo step). */
+    'image-replace': { key: string; document: string; file: File };
     'object-action': Verb<ObjectAction>;
     'page-action': Verb<PageAction>;
     /** Find on the page (Ctrl+F while the page holds the keyboard); true opens its Replace row. */

@@ -19,12 +19,14 @@ import { compositionSpecs } from './composition_commands';
 import { pagePropertySpecs } from './page_commands';
 import { layerSpecs } from './layer_commands';
 import { textObjectSpecs } from './text_object_commands';
+import { objectPropertySpecs } from './object_property_commands';
 import { objectSpecs, pageMenuSpecs } from './object_commands';
 import { outlineSpecs } from './outline_commands';
 import { pageFindSpecs } from './page_find';
 import { paginateSpecs } from './paginate_commands';
 import { paragraphSpecs } from './paragraph_commands';
 import { styleApplySpecs } from './style_apply_commands';
+import { storySpecs } from './story_commands';
 import { styleSpecs } from './style_commands';
 import { propertySpecs } from './property_commands';
 import { reveal } from './reveal_command';
@@ -347,11 +349,13 @@ export const commandSpecs: readonly CommandSpec[] = [
     ...propertySpecs,
     ...layerSpecs,
     ...textObjectSpecs,
+    ...objectPropertySpecs,
     ...pagePropertySpecs,
     ...compositionSpecs,
     ...paragraphSpecs,
     ...styleSpecs,
     ...styleApplySpecs,
+    ...storySpecs,
     ...objectSpecs,
     ...pageMenuSpecs,
     ...paginateSpecs,

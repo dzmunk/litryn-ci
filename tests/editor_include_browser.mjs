@@ -22,12 +22,15 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
+    chooseFromMenu,
     clickExample,
-    queriesQuiet,
-    withEditorBrowser,
+    openAdvanced,
     openSourcePane,
+    queriesQuiet,
+    selectObject,
+    withEditorBrowser,
 } from './editor_browser_driver.mjs';
-import { hook, hookKey, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, hookKey, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -179,7 +182,7 @@ try {
             await click(`${hook('pages.list')} li:nth-child(${i}) button`);
             await b.wait(() =>
                 b.evaluate(
-                    `!document.querySelector(${jsHook('page-numbering.style', ' select')}).disabled&&document.querySelector(${jsHook('properties.page')}).dataset.owner.length>0`,
+                    `!document.querySelector(${jsHook('page-numbering.style', ' .kit-dropdown__trigger')}).disabled&&document.querySelector(${jsHook('properties.page')}).dataset.owner.length>0`,
                 ),
             );
             return b.evaluate(`document.querySelector(${jsHook('properties.page')}).dataset.owner`);
@@ -187,7 +190,7 @@ try {
         // Choosing a style commits it.
         const roman = () =>
             b.evaluate(
-                `(()=>{const s=document.querySelector(${jsHook('page-numbering.style', ' select')});s.value="roman";s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
+                `(()=>{const s=document.querySelector(${jsHook('page-numbering.style', ' .kit-dropdown__trigger')});s.value="roman";s.dispatchEvent(new Event("change",{bubbles:true}))})()`,
             );
         assert.match(await ownerOf(1), /opening/);
         await roman();
@@ -273,15 +276,9 @@ try {
                 await refused(hook('paginate.error'));
                 assert.equal((await state()).revision, before);
             }
-            await click(`${hook('pages.list')} li:nth-child(${page}) button`);
-            await b.wait(async () =>
-                [
-                    ...(await b.evaluate(
-                        `[...document.querySelector(${jsHook('decoration.owner')}).selectedOptions].map(o=>o.value)`,
-                    )),
-                ].includes(own ? 'opening' : 'river'),
-            );
-            await set(hook('decoration.artwork'), 'mark', 'change');
+            // The page's Decorations: a page a paginate makes paints that paginate's.
+            assert.equal(await ownerOf(page), own ? 'opening' : 'river');
+            await chooseFromMenu(b, fieldControl('decoration.artwork'), 'mark');
             await click(hook('decoration.add'));
             if (own) {
                 await b.wait(async () => onOpening(await source()));
@@ -292,7 +289,7 @@ try {
                 await ready();
                 await back();
             } else {
-                await refused();
+                await refused(hook('decoration.error'));
                 assert.equal((await state()).revision, before);
             }
         };
@@ -505,40 +502,27 @@ try {
             if (!(await b.evaluate(`document.querySelector(${jsHook('properties.panel')}).hidden`)))
                 await click(hook('properties.toggle'));
             await click(hook('properties.toggle'));
-            if (
-                !(await b.evaluate(`document.querySelector(${jsHook('properties.advanced')}).open`))
-            )
-                await click(`${hook('properties.advanced')}>summary`);
+            await openAdvanced(b);
         };
-        // A real enabled select, chosen by keyboard without opening its popup.
-        const chooseIn = async (selector, value) => {
-            const e = `document.querySelector(${JSON.stringify(selector)})`;
-            await b.reveal(selector);
-            await b.wait(() =>
-                b.evaluate(
-                    `(()=>{const e=${e};return !!e&&!e.matches(':disabled')&&[...e.options].some((o)=>o.value===${JSON.stringify(value)})})()`,
-                ),
+        // The page chosen in Pages, from the last: Page › Move Page Earlier moves it.
+        const earlier = async (id) => {
+            const count = await b.evaluate(
+                `document.querySelectorAll(${jsHook('pages.list', ' li')}).length`,
             );
-            await b.evaluate(`${e}.focus()`);
-            await b.key('Home');
-            const at = await b.evaluate(
-                `[...${e}.options].findIndex((o)=>o.value===${JSON.stringify(value)})`,
-            );
-            for (let n = 0; n < at; n++) await b.key('ArrowDown');
-            await b.key('Tab');
-            assert.equal(await b.evaluate(`${e}.value`), value);
+            let at = count;
+            while (at > 0 && (await ownerOf(at)) !== id) at--;
+            assert(at > 0, `page ${id} listed`);
+            await click(hook('menu.page'));
+            await click(hook('page-menu.earlier'));
         };
-        const choosePage = (value) => chooseIn(hook('page-order.choice'), value);
         await openProperties();
-        await choosePage('colophon');
-        await click(hook('page-order.earlier'));
+        await earlier('colophon');
         const reordered = book + '\\page(colophon, size: a6){}\n\\page(endpaper, size: a6){}\n';
         await b.wait(async () => (await source()) === reordered);
         await click(hook('properties.toggle'));
         await ready();
         await openProperties();
-        await choosePage('colophon');
-        await click(hook('page-order.earlier'));
+        await earlier('colophon');
         // The engine's own refusal (included), not a stale-panel error.
         await b.wait(() =>
             b.evaluate(
@@ -568,8 +552,7 @@ try {
         await b.wait(async () => (await source()) === slipped);
         await ready();
         await openProperties();
-        await chooseIn(hook('story.choice'), 'notes');
-        await chooseIn(hook('frame.choice'), 'note');
+        await selectObject(b, 'note');
         await click(hook('story.fit-frame'));
         const fitted = /height: 5mm\)/;
         await b.wait(async () => {
