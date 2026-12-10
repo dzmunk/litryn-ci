@@ -80,7 +80,6 @@ export const problemTexts: Readonly<Record<number, string>> = Object.freeze({
     3047: "Each frame takes its text from one place: its own text, \\frame(...){text}, or the through: list of one story",
     3048: "An artwork or an outline is used by writing its name as a command, so it cannot take the name of a built-in command: rename it",
     3049: "An artwork input has a default value of its kind, inputs: (size: 1in, cols: 2, tone: sand, legend: \"Methods\"), a choice of different values or of different words, the first its default, ends: \\choice([butt, round]), or a type a use must give, tone: color; it is named like no option of a use, and a use gives each input a value of its kind, one of a choice's",
-    3050: "A designed page has no first page: its decorations are a list, or a record of rest:, and left: and right: with a binding",
     3051: "Name a paper with size: (a3, a4, a5, a6, b5, letter, legal or tabloid), or give width and height, not both",
     3052: "A margin, bleed, slug or a paragraph box's inset is a length, or a record of top, right, bottom and left: margin: (top: 1in); inside and outside need a binding",
     3053: "A box of the page, area: page, bleed or margins, sizes a frame, rectangle, ellipse or top-level group with no x, y, width or height of its own, in a page or a decoration's artwork; a group's box is one for every page it decorates and may not depend on the page's side",

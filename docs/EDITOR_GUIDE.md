@@ -1118,9 +1118,6 @@ every other page (`rest:`) a head and the folio, read from where the headings we
    that frame's text, and each head adds the last section on its page. Undo.
 4. In Source write `\ref(\heading(level: 1), show: title)` in a chapter's own text: Problems locates
    it, since a running head there could move the text it reads. Undo.
-5. Click before "Where the path drops" and press **Ctrl+Enter**: Source writes `\break(page)`, and
-   the page it opens has the head and the folio (`rest:`), since `first:` is where a paginate or a
-   `break-before` starts a page. Undo.
 
 Rules: [\link, \ref](LANGUAGE.md#link-ref), [decorations](LANGUAGE.md#paginate).
 

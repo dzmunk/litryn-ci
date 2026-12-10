@@ -135,18 +135,17 @@ typedef enum litryn_publishing_hint
     LITRYN_PUBLISHING_HINT_FRAME_OWNER,     /* A frame in no story's through:, or in two. */
     LITRYN_PUBLISHING_HINT_ARTWORK_NAME,    /* An artwork named like a built-in command. */
     LITRYN_PUBLISHING_HINT_INPUT_FORM,      /* An input's type, or a use's value of another. */
-    LITRYN_PUBLISHING_HINT_DECORATION_FIRST, /* `first:` in a designed page's decorations. */
-    LITRYN_PUBLISHING_HINT_SIZE = 51,    /* An unknown paper size, or one beside width/height. */
-    LITRYN_PUBLISHING_HINT_INSETS,       /* A margin that is no length or edge record. */
-    LITRYN_PUBLISHING_HINT_AREA,         /* An area: no box, beside geometry, or on no box. */
-    LITRYN_PUBLISHING_HINT_LAYERS,       /* A layer undeclared, nested or out of order. */
-    LITRYN_PUBLISHING_HINT_SPREAD,       /* A spread of fewer than two pages, or misplaced. */
-    LITRYN_PUBLISHING_HINT_NUMBERING,    /* A page numbering no style or page format. */
-    LITRYN_PUBLISHING_HINT_COUNTER,      /* A style's numbering no style or format. */
-    LITRYN_PUBLISHING_HINT_FIGURE_STYLE, /* A `for: \figure` style setting text or paragraph. */
-    LITRYN_PUBLISHING_HINT_COLOR,        /* No colour, or a colour's part out of range. */
-    LITRYN_PUBLISHING_HINT_COLOR_NUMBER, /* A colour value read as a number. */
-    LITRYN_PUBLISHING_HINT_GRADIENT,     /* A gradient written wrongly, or as a colour. */
+    LITRYN_PUBLISHING_HINT_SIZE = 51,       /* An unknown paper size, or one beside width/height. */
+    LITRYN_PUBLISHING_HINT_INSETS,          /* A margin that is no length or edge record. */
+    LITRYN_PUBLISHING_HINT_AREA,            /* An area: no box, beside geometry, or on no box. */
+    LITRYN_PUBLISHING_HINT_LAYERS,          /* A layer undeclared, nested or out of order. */
+    LITRYN_PUBLISHING_HINT_SPREAD,          /* A spread of fewer than two pages, or misplaced. */
+    LITRYN_PUBLISHING_HINT_NUMBERING,       /* A page numbering no style or page format. */
+    LITRYN_PUBLISHING_HINT_COUNTER,         /* A style's numbering no style or format. */
+    LITRYN_PUBLISHING_HINT_FIGURE_STYLE,    /* A `for: \figure` style setting text or paragraph. */
+    LITRYN_PUBLISHING_HINT_COLOR,           /* No colour, or a colour's part out of range. */
+    LITRYN_PUBLISHING_HINT_COLOR_NUMBER,    /* A colour value read as a number. */
+    LITRYN_PUBLISHING_HINT_GRADIENT,        /* A gradient written wrongly, or as a colour. */
     LITRYN_PUBLISHING_HINT_GROUP_BOX,    /* A group's box, fit, content-align or bounds misused. */
     LITRYN_PUBLISHING_HINT_GROUP_FIT,    /* Content a group cannot fit: no exact bounds. */
     LITRYN_PUBLISHING_HINT_IMAGE_HEADER, /* An image's file whose PNG or JPEG header does not
@@ -913,8 +912,7 @@ typedef struct litryn_publishing_page
     litryn_publishing_edges margin_edges; /* Its own `margin:`, resolved by side once ordered. */
     unsigned char side; /* litryn_publishing_side, from its place in page order. */
     /* What a break made of it (LANGUAGE §4 rules 3 and 7, §7): LITRYN_PUBLISHING_PAGE_OPENED,
-     * a paginate's page a `break-before:` page break opens, which takes `first:` decorations (a
-     * `\\break` alone opens an ordinary page); or
+     * a paginate's page a `break-before` page break opens, which takes `first:` decorations; or
      * LITRYN_PUBLISHING_PAGE_BLANK, the blank page a side break inserts (one of its paginate's
      * occurrences) or one inserted so that a root spread starts on a left page (no sequence, id
      * `@blankN`, the spread's first page's paper): it carries nothing, decorations included, and

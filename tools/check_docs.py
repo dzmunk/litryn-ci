@@ -25,17 +25,6 @@ def anchors(text):
 # Every file the public surface and the limits are derived from (besides the contracts under docs/).
 SOURCES = (
     "src/publishing.c",
-    "src/publishing_values.c",
-    "src/publishing_styles.c",
-    "src/publishing_objects.c",
-    "src/publishing_tree.c",
-    "src/publishing_place.c",
-    "src/publishing_expand.c",
-    "src/publishing_names.c",
-    "src/publishing_plans.c",
-    "src/publishing_page_plans.c",
-    "src/publishing_box_plans.c",
-    "src/publishing_tree_plans.c",
     "src/command_names.h",
     "src/root_declaration.h",
     "src/typography.c",
@@ -59,7 +48,7 @@ def quoted(text):
 
 def surface():
     """The public surface, derived from its owners. Each name needs a code span in its contract."""
-    publishing = "".join(read(name) for name in SOURCES if name.startswith("src/publishing"))
+    publishing = read("src/publishing.c")
     html = read("apps/editor/src/index.html")
     client = read("apps/publishing/client.mjs")
     profile = read("apps/editor/host/project_profile.mjs")
