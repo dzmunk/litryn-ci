@@ -4866,21 +4866,21 @@ static bool paragraph_break_edges_and_middle(void)
 {
     printf("Generated ParagraphBreak routes\n");
     static const unsigned char bom_before[] = {0xefu, 0xbbu, 0xbfu, 'H', 'e', 'l', 'l', 'o'};
-    static const unsigned char bom_after[] = "\xef\xbb\xbf\\blankline{}\n\nHello";
+    static const unsigned char bom_after[] = "\xef\xbb\xbf\\blankline\n\nHello";
     const paragraph_break_case cases[] = {
         {.before = B("Hello"),
-         .after = B("\\blankline{}\n\nHello"),
-         .inserted = B("\\blankline{}\n\n"),
+         .after = B("\\blankline\n\nHello"),
+         .inserted = B("\\blankline\n\n"),
          .text_position = 0,
          .caret = 0,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
-         .result_caret = 14,
+         .result_caret = 12,
          .block_count = 2,
          .route = BREAK_START,
          .check_origins = true,
-         .first_origin_length = 12,
-         .second_origin_start = 14,
+         .first_origin_length = 10,
+         .second_origin_start = 12,
          .second_origin_length = 5},
         {.before = B("Hello"),
          .after = B("He\n\nllo"),
@@ -4898,8 +4898,8 @@ static bool paragraph_break_edges_and_middle(void)
          .second_origin_start = 4,
          .second_origin_length = 3},
         {.before = B("Hello"),
-         .after = B("Hello\n\n\\blankline{}"),
-         .inserted = B("\n\n\\blankline{}"),
+         .after = B("Hello\n\n\\blankline"),
+         .inserted = B("\n\n\\blankline"),
          .text_position = 0,
          .caret = 5,
          .affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
@@ -4911,15 +4911,15 @@ static bool paragraph_break_edges_and_middle(void)
          .check_origins = false,
          .first_origin_length = 6,
          .second_origin_start = 6,
-         .second_origin_length = 12},
+         .second_origin_length = 10},
         {.before = B("Hello"),
-         .after = B("\\blankline{}\r\n\r\nHello"),
-         .inserted = B("\\blankline{}\r\n\r\n"),
+         .after = B("\\blankline\r\n\r\nHello"),
+         .inserted = B("\\blankline\r\n\r\n"),
          .text_position = 0,
          .caret = 0,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_CRLF,
-         .result_caret = 16,
+         .result_caret = 14,
          .block_count = 2,
          .route = BREAK_START},
         {.before = B("Hello"),
@@ -4934,8 +4934,8 @@ static bool paragraph_break_edges_and_middle(void)
          .block_count = 2,
          .route = BREAK_MIDDLE},
         {.before = B("Hello"),
-         .after = B("Hello\r\n\r\n\\blankline{}"),
-         .inserted = B("\r\n\r\n\\blankline{}"),
+         .after = B("Hello\r\n\r\n\\blankline"),
+         .inserted = B("\r\n\r\n\\blankline"),
          .text_position = 0,
          .caret = 5,
          .affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
@@ -4945,8 +4945,8 @@ static bool paragraph_break_edges_and_middle(void)
          .block_count = 2,
          .route = BREAK_END},
         {.before = B("Hello\n"),
-         .after = B("Hello\n\n\\blankline{}"),
-         .inserted = B("\n\\blankline{}"),
+         .after = B("Hello\n\n\\blankline"),
+         .inserted = B("\n\\blankline"),
          .text_position = 0,
          .caret = 5,
          .affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
@@ -4956,14 +4956,14 @@ static bool paragraph_break_edges_and_middle(void)
          .block_count = 2,
          .route = BREAK_END},
         {.before = B("\\document\n\nHello\n "),
-         .after = B("\\document\n\n\\blankline{}\n\nHello\n "),
-         .inserted = B("\\blankline{}\n\n"),
+         .after = B("\\document\n\n\\blankline\n\nHello\n "),
+         .inserted = B("\\blankline\n\n"),
          .text_position = 11,
          .caret = 11,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
          .edit_start = 11,
-         .result_caret = 25,
+         .result_caret = 23,
          .block_count = 2,
          .route = BREAK_START},
         {.before = B("\\document\n\nHello\n "),
@@ -4978,8 +4978,8 @@ static bool paragraph_break_edges_and_middle(void)
          .block_count = 2,
          .route = BREAK_MIDDLE},
         {.before = B("\\document\n\nHello\n "),
-         .after = B("\\document\n\nHello\n\n\\blankline{} "),
-         .inserted = B("\n\\blankline{}"),
+         .after = B("\\document\n\nHello\n\n\\blankline "),
+         .inserted = B("\n\\blankline"),
          .text_position = 11,
          .caret = 16,
          .affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
@@ -4989,36 +4989,36 @@ static bool paragraph_break_edges_and_middle(void)
          .block_count = 2,
          .route = BREAK_END},
         {.before = B("A\n\nHello\n\nZ"),
-         .after = B("A\n\n\\blankline{}\n\nHello\n\nZ"),
-         .inserted = B("\\blankline{}\n\n"),
+         .after = B("A\n\n\\blankline\n\nHello\n\nZ"),
+         .inserted = B("\\blankline\n\n"),
          .text_position = 3,
          .caret = 3,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
          .edit_start = 3,
-         .result_caret = 17,
+         .result_caret = 15,
          .block_count = 4,
          .route = BREAK_START},
         {.before = {(const char *)bom_before, sizeof(bom_before)},
          .after = {(const char *)bom_after, sizeof(bom_after) - 1},
-         .inserted = B("\\blankline{}\n\n"),
+         .inserted = B("\\blankline\n\n"),
          .text_position = 3,
          .caret = 3,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
          .edit_start = 3,
-         .result_caret = 17,
+         .result_caret = 15,
          .block_count = 2,
          .route = BREAK_START},
         /* A paragraph wholly a \\format: the new empty paragraph goes before it. */
         {.before = B("\\format{text}"),
-         .after = B("\\blankline{}\n\n\\format{text}"),
-         .inserted = B("\\blankline{}\n\n"),
+         .after = B("\\blankline\n\n\\format{text}"),
+         .inserted = B("\\blankline\n\n"),
          .text_position = 8,
          .caret = 8,
          .affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
          .ending = LITRYN_AUTHORED_EDIT_LINE_LF,
-         .result_caret = 22,
+         .result_caret = 20,
          .block_count = 2,
          .route = BREAK_START,
          .formatted = true},
@@ -5191,15 +5191,15 @@ static bool generated_paragraph_break_histories(void)
         litryn_authored_text_edit_plan *plan = NULL;
         litryn_authored_edit_disposition disposition;
         litryn_authored_edit_capability capability;
-        CHECK(find_text_at(&f, iteration * 14, &text));
+        CHECK(find_text_at(&f, iteration * 12, &text));
         const litryn_authored_text_edit_request request =
-            paragraph_break_request(&f, text, iteration * 14, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
+            paragraph_break_request(&f, text, iteration * 12, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                                     LITRYN_AUTHORED_EDIT_LINE_LF);
         CHECK(enter_plan_create(litryn_allocator_system(), &request, &plan, &disposition,
                                 &capability, NULL) == LITRYN_OK);
-        memmove(start_source + 14, start_source, start_length);
-        memcpy(start_source, "\\blankline{}\n\n", 14);
-        start_length += 14;
+        memmove(start_source + 12, start_source, start_length);
+        memcpy(start_source, "\\blankline\n\n", 12);
+        start_length += 12;
         CHECK(apply_owned_plan(&f, plan, start_source, start_length, NULL));
         CHECK(expect_supported_body_blocks(&f, iteration + 2));
         litryn_authored_text_edit_plan_destroy(plan);
@@ -5222,9 +5222,9 @@ static bool generated_paragraph_break_histories(void)
                                 &capability, NULL) == LITRYN_OK);
         /* Each Enter at the end of "Hello" writes one more empty paragraph straight after it, the
          * caret on the new one. */
-        memmove(end_source + 19, end_source + 5, end_length - 5);
-        memcpy(end_source + 5, "\n\n\\blankline{}", 14);
-        end_length += 14;
+        memmove(end_source + 17, end_source + 5, end_length - 5);
+        memcpy(end_source + 5, "\n\n\\blankline", 12);
+        end_length += 12;
         CHECK(apply_owned_plan(&f, plan, end_source, end_length, NULL));
         litryn_authored_edit_post_selection post;
         CHECK(litryn_authored_text_edit_plan_post_selection(plan, &post) == LITRYN_OK &&
@@ -5371,7 +5371,7 @@ static bool generated_paragraph_break_storage_variants(void)
         &f, text, 0, LITRYN_AUTHORED_EDIT_BEFORE_NEXT, LITRYN_AUTHORED_EDIT_LINE_LF);
     CHECK(enter_plan_create(litryn_allocator_system(), &fragmented, &plan, &disposition,
                             &capability, NULL) == LITRYN_OK);
-    CHECK(apply_owned_plan(&f, plan, "\\blankline{}\n\nHello", 19, NULL));
+    CHECK(apply_owned_plan(&f, plan, "\\blankline\n\nHello", 17, NULL));
     CHECK(expect_supported_body_blocks(&f, 2));
     litryn_authored_text_edit_plan_destroy(plan);
     destroy_fixture(&f);
@@ -6489,8 +6489,76 @@ static bool wrapped_flow_deletions(void)
     return true;
 }
 
+/* An atom the planners write ends its name with LITRYN_EDIT_NAME_END only where what follows
+ * would continue the name or attach to it (LANGUAGE "Tokens"); before anything else it is bare. */
+static bool written_atom_name_ends(void)
+{
+    static const struct
+    {
+        int next, after;
+        bool needed;
+    } ends[] = {
+        {'a', -1, true},     {'Z', ' ', true},  {'7', -1, true},     {'(', -1, true},
+        {'{', -1, true},     {'[', '[', true},  {'-', 'x', true},    {'.', '5', true},
+        {'-', ' ', false},   {'-', -1, false},  {'.', -1, false},    {'.', '.', false},
+        {' ', 'a', false},   {'\n', -1, false}, {'\r', '\n', false}, {'}', -1, false},
+        {'\\', 'a', false},  {',', 'a', false}, {')', -1, false},    {-1, -1, false},
+        {0xc3, 0xa9, false},
+    };
+
+    for (size_t i = 0; i < COUNT(ends); ++i)
+    {
+        CHECK(litryn_edit_name_needs_end(ends[i].next, ends[i].after) == ends[i].needed);
+    }
+
+    static const struct
+    {
+        const char *written;
+        int next, after;
+        const char *kept;
+        size_t mark, moved;
+    } rows[] = {
+        /* Before the source: a letter keeps the end, a space, a line end, a brace or the end
+         * drop it. */
+        {"a\\newline{}", 'b', -1, "a\\newline{}", 11, 11},
+        {"a\\newline{}", ' ', 'b', "a\\newline", 11, 9},
+        {"a\\newline{}", '}', -1, "a\\newline", 11, 9},
+        {"a\\newline{}", -1, -1, "a\\newline", 11, 9},
+        {"a\\newline{}", '-', 'x', "a\\newline{}", 11, 11},
+        {"a\\newline{}", '-', ' ', "a\\newline", 11, 9},
+        /* Within the bytes: the written text decides. */
+        {"a\\newline{}b", -1, -1, "a\\newline{}b", 11, 11},
+        {"a\\newline{}\\newline{}\\space{}b", -1, -1, "a\\newline\\newline\\space{}b", 21, 17},
+        {"\\blankline{}\n\n", 'x', -1, "\\blankline\n\n", 0, 0},
+        {"\n\n\\blankline{}", '}', -1, "\n\n\\blankline", 2, 2},
+        {"a\\newline{}-", 'x', -1, "a\\newline{}-", 13, 13},
+        {"a\\newline{}-", ' ', -1, "a\\newline-", 13, 11},
+        /* Escaped text is never an atom, nor another command. */
+        {"\\\\newline{}", -1, -1, "\\\\newline{}", 0, 0},
+        {"\\\\\\newline{}", -1, -1, "\\\\\\newline", 0, 0},
+        {"\\space{}", -1, -1, "\\space{}", 8, 8},
+        {"\\tab{}", -1, -1, "\\tab{}", 6, 6},
+        /* A mark inside a dropped end moves to where it was. */
+        {"\\newline{}", -1, -1, "\\newline", 9, 8},
+    };
+
+    for (size_t i = 0; i < COUNT(rows); ++i)
+    {
+        unsigned char written[64];
+        size_t length = strlen(rows[i].written);
+        memcpy(written, rows[i].written, length);
+        size_t mark = rows[i].mark;
+        litryn_edit_end_atoms(written, &length, rows[i].next, rows[i].after, &mark);
+        CHECK(length == strlen(rows[i].kept) && memcmp(written, rows[i].kept, length) == 0 &&
+              mark == rows[i].moved);
+    }
+    puts("PASS a written atom ends its name only where text would continue or attach to it");
+    return true;
+}
+
 static bool all_tests(void)
 {
+    CHECK(written_atom_name_ends());
     CHECK(attached_header_edits());
     CHECK(paragraph_position_validation() && paragraph_start_plans() &&
           paragraph_start_lifetime() && paragraph_start_work());

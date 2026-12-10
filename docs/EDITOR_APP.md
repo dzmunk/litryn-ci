@@ -397,7 +397,8 @@ Gestures use the current native capability; refusals are explicit, change nothin
 back to source editing. A source barrier orders earlier source input before a visual intention.
 Accepted continuations keep their proven owner and cannot retarget a replacement publication; a
 layout or admission failure never discards committed source. Enter submits a paragraph intention;
-Shift+Enter a line break, `\newline{}` at the caret or over the selection, an Undo step of its own
+Shift+Enter a line break, `\newline` at the caret or over the selection (`\newline{}` where what
+follows would continue its name), an Undo step of its own
 whose caret stands at the next line's start, where Backspace takes it whole; in a caption it is
 the way to break a line, though a caption holding one refuses Backspace and Delete for now (Undo
 takes it back) (`tests/editor_line_break_browser.mjs`). Collapsed deletion sends the key with its adjacent native range, widened to
@@ -580,7 +581,7 @@ How writing commands ([LANGUAGE §8](LANGUAGE.md#8-writing-details)) behave unde
 - Table cells are their text's: typed into, deleted in and formatted (Strong, Emphasis, Strike,
   Underline, a named format) in place, upright or turned, wherever the table is written, as a list
   item's and a caption's text are. Enter in a cell, at the caret or over a selection, writes a line
-  break, `\newline{}`, as one typed there: a bare cell holds no blank line, and a cell's paragraphs
+  break, `\newline`, as one typed there: a bare cell holds no blank line, and a cell's paragraphs
   are written in Source as `\cell{…}`. The empty line a break at a cell's text end opens takes the
   caret (turned as the line before it), and Backspace there removes that break. Deleting a bare
   cell's last character writes it `\cell{}`, whose empty body keeps the caret, as emptying a written
@@ -1003,7 +1004,7 @@ else the exact range the worker maps the page's selection to (generated text has
 on the caret's empty line, else after its paragraph; a list, quote or heading takes the caret's
 paragraph: its own text, inside the bodies around it, so a story's first and last paragraphs
 (`\paginate(text){First.` … `Last.}`) convert as the others do, and an empty paragraph
-(`\blankline{}`) becomes one with text to type over. Document commands refuse while a composition or the page's input is unfinished.
+(`\blankline`) becomes one with text to type over. Document commands refuse while a composition or the page's input is unfinished.
 
 Insert Heading, Insert Contents (and the lists of tables and figures) and Insert Endnotes write
 their command on a line of its own.

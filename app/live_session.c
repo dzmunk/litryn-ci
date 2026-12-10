@@ -7534,10 +7534,11 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
     }
     /* Enter on an empty story's caret line makes two real paragraphs and moves to the
      * second, as Enter does on any empty paragraph. The caret line itself is not one. An empty
-     * item's caret line, whose Enter ends its list, replaces bytes and is planned whole. */
-    static const char *const two_paragraphs[] = {"\\blankline{}\n\n\\blankline{}",
-                                                 "\\blankline{}\r\n\r\n\\blankline{}",
-                                                 "\\blankline{}\r\r\\blankline{}"};
+     * item's caret line, whose Enter ends its list, replaces bytes and is planned whole. Each
+     * marker is bare: a line ending or the story's closing brace follows it. */
+    static const char *const two_paragraphs[] = {"\\blankline\n\n\\blankline",
+                                                 "\\blankline\r\n\r\n\\blankline",
+                                                 "\\blankline\r\r\\blankline"};
     if (r == LITRYN_OK && edit_count == 1 && !edits[0].delete_length &&
         action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK &&
         ((const litryn_forward_target *)targets->targets.data)[proved.target].kind ==
@@ -7550,7 +7551,7 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
         edits[0] = (litryn_source_edit){.start = edits[0].start,
                                         .insert = story_end,
                                         .insert_length = spelled_length + story_ending};
-        post.start = edits[0].start + spelled_length - (sizeof("\\blankline{}") - 1);
+        post.start = edits[0].start + spelled_length - (sizeof("\\blankline") - 1);
         post.length = 0;
         post.kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
     }
