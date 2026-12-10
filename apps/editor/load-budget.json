@@ -23,10 +23,10 @@
     },
     "bytes-wasm": {
         "html": 12288,
-        "script": 236544,
-        "style": 8192,
+        "script": 254448,
+        "style": 8704,
         "fonts": 96256,
-        "total": 352256
+        "total": 370672
     },
     "requests-wasm": {
         "script": 2

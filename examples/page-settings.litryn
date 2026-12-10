@@ -5,7 +5,7 @@
 -- the printer's job line.
 \let(cream: (r: 250, g: 244, b: 230))
 \document(size: a5, margin: (top: 20mm, bottom: 25mm), paper: cream, slug: (bottom: 12mm),
-  decorations: (first: band, rest: folio))
+  decorations: (first: [band], rest: [folio]))
 
 \artwork(band){
   \rectangle(width: 148mm, height: 12mm, fill: (r: 214, g: 226, b: 236))
@@ -46,7 +46,7 @@ And a last one, long enough to fill the rest of the measure on that second page 
 }
 
 \paginate(notes, margin: (left: 30mm), columns: 2, gutter: 5mm,
-  decorations: (rest: notes-folio)){
+  decorations: (rest: [notes-folio])){
 Notes keep their own folio on the pages after their first, and the document's band on the first.
 
 Two columns, a gutter of five millimetres, and a left margin of thirty millimetres: the rest of each page comes from the document, its top and bottom margins included.

@@ -5173,18 +5173,6 @@ static litryn_result prefix_check(litryn_allocator a, const litryn_document_resu
     return s == LITRYN_OK && !equal ? LITRYN_ERROR_INVALID_ARGUMENT : s;
 }
 
-/* A paragraph's break moved to another (its anchored object's or list marker's) takes whether it
- * opens a `first` page along, where that is kept. */
-static void move_first(litryn_vector *firsts, size_t from, size_t to)
-{
-    if (from < firsts->length && to < firsts->length)
-    {
-        bool *first = firsts->data;
-        first[to] = first[from];
-        first[from] = false;
-    }
-}
-
 static litryn_result create(litryn_allocator a, const litryn_document_result *document,
                             const litryn_source *source, const litryn_syntax_tree *syntax,
                             const litryn_authored_result *authored, litryn_u64 publication,
@@ -5275,8 +5263,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector frame_struts = {0};
     litryn_vector frame_composers = {0};
     litryn_vector frame_breaks = {0};
-    /* Per paragraph, for on_layout only: whether a page its break opens is a `first` page. */
-    litryn_vector frame_firsts = {0};
     litryn_vector frame_floors = {0}; /* Per paragraph: its first floor (first_floors). */
     bool has_floors = false;
     litryn_vector frame_keeps = {0};
@@ -5452,14 +5438,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         if (s == LITRYN_OK)
         {
             s = litryn_vector_reserve(&frame_breaks, iv.paragraph_count);
-        }
-        if (s == LITRYN_OK && policy->on_layout)
-        {
-            s = litryn_vector_init(&frame_firsts, a, sizeof(bool), _Alignof(bool));
-        }
-        if (s == LITRYN_OK && policy->on_layout)
-        {
-            s = litryn_vector_reserve(&frame_firsts, iv.paragraph_count);
         }
         if (s == LITRYN_OK)
         {
@@ -6184,13 +6162,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                                               : paragraph->break_before);
                 s = litryn_vector_append(&frame_breaks, &transition, 1);
             }
-            if (s == LITRYN_OK && policy->on_layout)
-            {
-                /* `first` is where a `break-before` starts a page, not a `\\break` alone
-                 * (LANGUAGE §7). */
-                const bool opens_first = !iv.paragraphs[i].written_break;
-                s = litryn_vector_append(&frame_firsts, &opens_first, 1);
-            }
             if (s == LITRYN_OK)
             {
                 /* Orphans and widows are 2 unless written (LANGUAGE §6); 0 turns them off. */
@@ -6318,7 +6289,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                     {
                         breaks[i] = breaks[past];
                         breaks[past] = 0;
-                        move_first(&frame_firsts, past, i);
                     }
                 }
             }
@@ -6347,7 +6317,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
                     }
                     breaks[i - 1] = breaks[i];
                     breaks[i] = 0;
-                    move_first(&frame_firsts, i, i - 1);
                 }
             }
         }
@@ -6687,10 +6656,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     /* The display is read here, before a capture's frame takes it. */
     if (s == LITRYN_OK && policy->on_layout && layout.display)
     {
-        s = frame_firsts.length == frame_breaks.length
-                ? policy->on_layout(policy->on_layout_user, layout.display, frame_breaks.data,
-                                    frame_firsts.data, frame_breaks.length)
-                : LITRYN_ERROR_INVALID_ARGUMENT;
+        s = policy->on_layout(policy->on_layout_user, layout.display, frame_breaks.data,
+                              frame_breaks.length);
     }
     /* Proved by records alone: only the range's records changed, every later one moved. The
      * editing targets are logical and read nothing laid out, so they follow this proof. */
@@ -7382,7 +7349,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     litryn_vector_destroy(&frame_struts);
     litryn_vector_destroy(&frame_composers);
     litryn_vector_destroy(&frame_breaks);
-    litryn_vector_destroy(&frame_firsts);
     litryn_vector_destroy(&frame_floors);
     litryn_vector_destroy(&frame_keeps);
     litryn_vector_destroy(&frame_placements);

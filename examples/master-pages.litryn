@@ -15,7 +15,7 @@
   \ellipse(x: 0.75in, y: 1in, width: 4.5in, height: 2.5in, fill: (r: 0, g: 0, b: 0))
 }
 
-\page(layout, width: 6in, height: 8.5in, decorations: furniture){
+\page(layout, width: 6in, height: 8.5in, decorations: [furniture]){
   \rectangle(x: 0.75in, y: 1in, width: 4.5in, height: 2.5in, fill: (r: 46, g: 104, b: 140))
   \frame(caption, x: 0.75in, y: 3.6in, width: 4.5in, height: 0.4in){The outer harbour at low water.}
   \frame(column, x: 0.75in, y: 4.2in, width: 4.5in, height: 3.4in)
@@ -23,6 +23,6 @@
 
 \page(next, width: 6in, height: 8.5in)
 
-\story(guide, through: column){The harbour is sheltered by two breakwaters, and between their heads the fairway is buoyed in red and green. Inside the quay the water stays calm even when the wind turns north.
+\story(guide, through: [column]){The harbour is sheltered by two breakwaters, and between their heads the fairway is buoyed in red and green. Inside the quay the water stays calm even when the wind turns north.
 
 At low water the sand bar at the mouth shows as a pale line. Visitors should enter on the rising tide and keep the green buoys close to starboard; the leading lights on the hill mark the line after dark.}

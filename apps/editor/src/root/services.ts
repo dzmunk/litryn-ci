@@ -20,7 +20,7 @@ import type { Hosts } from '../editor_ports';
 import type { Events } from '../state/events';
 import type { Formats, ModelState, SourceFormat } from '../state/slices';
 import type { Writer } from '../state/store';
-import { ConnectionLost } from '../messages/say';
+import { ConnectionLost, refusal } from '../messages/say';
 import { createTransport, type Transport } from '../transport';
 import type { Ui } from '../ui';
 import { createProblemPopover } from '../ui/canvas/problem_popover';
@@ -272,6 +272,7 @@ export function createServices(root: ServiceRoot, parts: Parts) {
     parts.transport = createTransport({
         stageTiming: root.stageTiming,
         lost: (cause) => new ConnectionLost(cause),
+        stale: () => refusal('editor.changed-meanwhile'),
         viewport: () => parts.publication?.frame.contentWindow?.litrynViewportEnd?.() ?? 0,
     });
     parts.session = createSession(root, parts);

@@ -1252,8 +1252,7 @@ static litryn_result line_word(const reader *r, const litryn_line_names *lines, 
 static litryn_result dash_sequence(const reader *r, litryn_authored_handle h,
                                    litryn_line_value *line, bool *valid);
 
-/* `[3pt, 2pt]`: positive lengths, on and off alternately, any number of them; `[]` is solid;
- * one written without brackets, `3pt` or a length's name, is the list of it alone. */
+/* `[3pt, 2pt]`: positive lengths, on and off alternately, any number of them; `[]` is solid. */
 static litryn_result line_dash(const reader *r, const litryn_line_names *lines,
                                litryn_authored_handle h, litryn_line_value *line, bool *valid)
 {
@@ -1277,15 +1276,11 @@ static litryn_result line_dash(const reader *r, const litryn_line_names *lines,
         if (!found && lines->library_dash)
         {
             /* A library's list, read in the library's own bytes and names. */
-            TRY(lines->library_dash(lines->user, name, r->stops, line, valid));
-            if (*valid)
-            {
-                return LITRYN_OK;
-            }
+            return lines->library_dash(lines->user, name, r->stops, line, valid);
         }
         if (!found)
         {
-            h = name; /* No list's name: one length's, a list of it alone. */
+            return LITRYN_OK;
         }
     }
     return dash_sequence(r, h, line, valid);
@@ -1318,9 +1313,7 @@ static litryn_result dash_sequence(const reader *r, litryn_authored_handle h,
     *valid = false;
     litryn_authored_node_info n;
     TRY(litryn_authored_result_node(r->authored, h, &n));
-    litryn_authored_list listed;
-    TRY(litryn_authored_list_read(r->authored, h, &listed));
-    if (!listed.bare && n.issue_count)
+    if (n.issue_count || n.kind != LITRYN_AUTHORED_SEQUENCE)
     {
         return LITRYN_OK;
     }
@@ -1328,16 +1321,16 @@ static litryn_result dash_sequence(const reader *r, litryn_authored_handle h,
     litryn_vector read;
     TRY(litryn_vector_init(&read, r->allocator, sizeof(litryn_quantity_length),
                            _Alignof(litryn_quantity_length)));
-    litryn_result status = litryn_vector_reserve(&read, listed.count);
+    litryn_result status = litryn_vector_reserve(&read, n.entry_count);
     bool all = true;
-    for (size_t i = 0; status == LITRYN_OK && all && i < listed.count; ++i)
+    for (size_t i = 0; status == LITRYN_OK && all && i < n.entry_count; ++i)
     {
-        litryn_authored_handle item = litryn_authored_handle_null();
+        litryn_authored_entry item;
         litryn_quantity_length length = {0};
-        status = litryn_authored_list_item(r->authored, &listed, i, &item);
+        status = litryn_authored_result_entry(r->authored, h, i, &item);
         if (status == LITRYN_OK)
         {
-            status = line_length(r, item, false, &length, &all);
+            status = line_length(r, item.target, false, &length, &all);
         }
         if (status == LITRYN_OK && all)
         {

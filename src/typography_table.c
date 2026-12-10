@@ -1,5 +1,4 @@
 /* Tables: their widths, rules, rows and cells, written in text or set natively. */
-#include "authored_value.h"
 #include "litryn/vector.h"
 #include "presentation_value.h"
 #include "typography_build.h"
@@ -974,16 +973,13 @@ litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle
                 return LITRYN_OK;
             }
         }
-        /* A library's list is read in its own bytes; the document's here, one width written
-         * without brackets the list of it alone. */
-        litryn_authored_list listed;
-        TRY(litryn_authored_list_read(b->request->authored, list, &listed));
-        if (!library && !listed.bare && own_issue(l))
+        /* A library's list is read in its own bytes; the document's here. */
+        if (!library && (l.kind != LITRYN_AUTHORED_SEQUENCE || own_issue(l)))
         {
             return refuse(b, LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, list,
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
-        if (!library && listed.count != table.columns)
+        if (!library && l.entry_count != table.columns)
         {
             /* One width a column. */
             return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, list,
@@ -994,11 +990,11 @@ litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle
         {
             TRY(table_widths(b, &table, &widths));
         }
-        for (size_t k = 0; !library && k < listed.count; ++k)
+        for (size_t k = 0; !library && k < l.entry_count; ++k)
         {
-            litryn_authored_handle item = litryn_authored_handle_null();
-            TRY(litryn_authored_list_item(b->request->authored, &listed, k, &item));
-            TRY(table_width(b, item, true, &widths[k]));
+            litryn_authored_entry e;
+            TRY(litryn_authored_result_entry(b->request->authored, list, k, &e));
+            TRY(table_width(b, e.target, true, &widths[k]));
         }
     }
     /* Its own box: fill, the outer stroke and corner, its options over its style's. */

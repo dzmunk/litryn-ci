@@ -953,8 +953,7 @@ static litryn_result amount_characters(composition_reader *b, litryn_authored_ha
 }
 
 /* `protrusion-amounts: [(characters: ".,", right: 70%), …]` (LANGUAGE §6): each entry's characters
- * take its sides, at least one written, appended to `out` as written; one entry may stand without
- * brackets, and `[]` is none. A refusal is
+ * take its sides, at least one written, appended to `out` as written; `[]` is none. A refusal is
  * located at what it refuses: the list, an entry, or one of its fields. */
 static litryn_result amounts_read(composition_reader *b, litryn_authored_handle list,
                                   litryn_vector *out)
@@ -964,25 +963,18 @@ static litryn_result amounts_read(composition_reader *b, litryn_authored_handle 
     TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
     TRY(litryn_authored_result_node(b->authored, list, &n));
     b->result.amounts_part = 0;
-    litryn_authored_list listed;
-    TRY(litryn_authored_list_read(b->authored, list, &listed));
-    if (!listed.bare &&
-        (!clean(n) || n.kind != LITRYN_AUTHORED_SEQUENCE || n.child_count || n.reference_count))
+    if (!clean(n) || n.kind != LITRYN_AUTHORED_SEQUENCE || n.child_count || n.reference_count)
     {
         b->result.outcome = n.kind == LITRYN_AUTHORED_LUA ? LITRYN_DOCUMENT_CONFIG_UNSUPPORTED
                                                           : LITRYN_DOCUMENT_CONFIG_TYPE;
         return LITRYN_OK;
     }
-    for (size_t i = 0; i < listed.count; ++i)
+    for (size_t i = 0; i < n.entry_count; ++i)
     {
-        litryn_authored_entry item = {.kind = LITRYN_AUTHORED_ENTRY_ELEMENT};
+        litryn_authored_entry item;
         litryn_authored_node_info entry;
         TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, 1));
-        if (!listed.bare)
-        {
-            TRY(litryn_authored_result_entry(b->authored, list, i, &item));
-        }
-        TRY(litryn_authored_list_item(b->authored, &listed, i, &item.target));
+        TRY(litryn_authored_result_entry(b->authored, list, i, &item));
         if (litryn_publishing_omits(b->publishing, item.target))
         {
             continue;
@@ -1433,8 +1425,8 @@ size_t litryn_composition_explain(const litryn_composition_resolution *r, unsign
         else if (amounts && r->amounts_part == 0)
         {
             n = snprintf(text, sizeof(text),
-                         "composition `%s` expects an entry, or a list of entries, each with "
-                         "characters and left, right or both",
+                         "composition `%s` expects a list of entries, each with characters and "
+                         "left, right or both",
                          property);
         }
         else if (amounts && r->amounts_part == 4)
@@ -3436,8 +3428,7 @@ litryn_result litryn_protrusion_amounts_spell(const unsigned char *entries, size
     }
     const size_t mark = out->length;
     litryn_result r = length ? litryn_vector_append(out, "[", 1) : LITRYN_OK;
-    size_t written = 0;
-    for (size_t at = 0; r == LITRYN_OK && at < length; ++written)
+    for (size_t at = 0; r == LITRYN_OK && at < length;)
     {
         litryn_u64 words[3] = {0};
         for (size_t w = 0; w < 3 && at + 24 <= length; ++w)
@@ -3492,13 +3483,6 @@ litryn_result litryn_protrusion_amounts_spell(const unsigned char *entries, size
         r = r == LITRYN_OK ? litryn_vector_append(out, ")", 1) : r;
     }
     r = r == LITRYN_OK && length ? litryn_vector_append(out, "]", 1) : r;
-    if (r == LITRYN_OK && written == 1)
-    {
-        /* One entry stands alone, as the editor writes every one-item list (LANGUAGE "Values"). */
-        unsigned char *bytes = out->data;
-        memmove(bytes + mark, bytes + mark + 1, out->length - mark - 2);
-        out->length -= 2;
-    }
     if (r != LITRYN_OK)
     {
         out->length = mark;

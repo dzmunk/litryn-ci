@@ -158,7 +158,9 @@ async function visit(b) {
     await b.navigate(link?.url ?? app.url);
     await b.wait(async () => {
         try {
-            return await b.evaluate(`performance.getEntriesByName('litryn-revealed').length > 0`);
+            return await b.evaluate(
+                `['litryn-revealed','litryn-editable'].every((m)=>performance.getEntriesByName(m).length > 0)`,
+            );
         } catch {
             return false; // the browser route redirects once to its own page while loading
         }

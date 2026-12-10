@@ -3,6 +3,7 @@
     "files": {
         "app/live_session.c": 10000,
         "app/native_presentation.c": 7900,
+        "src/publishing.c": 40600,
         "src/text_layout.c": 7300
     }
 }

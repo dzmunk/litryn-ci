@@ -15,7 +15,7 @@
   \frame(title, x: 12mm, y: 50mm, width: 81mm, height: 30mm){The Lower Reach}
 }
 
-\paginate(front, numbering: roman, decorations: folio){
+\paginate(front, numbering: roman, decorations: [folio]){
 \heading{Preface}
 
 This survey was walked over three summers, from the weir to the estuary. Its pages are numbered
@@ -26,7 +26,7 @@ as a book's are: the front matter in roman numerals, the chapters from 1.
 The river, its banks, and the tide that reaches up it twice a day.
 }
 
-\paginate(chapter, start: 1, decorations: folio-of){
+\paginate(chapter, start: 1, decorations: [folio-of]){
 \heading{The river}
 
 Below the weir the river widens and slows. The banks are soft, the water brown with the silt of

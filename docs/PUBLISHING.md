@@ -124,8 +124,7 @@ source spans and editing tokens.
 - **Insets.** An edge record naming an unknown edge or one edge twice, `inside` or `outside` without a
   binding, or both those and `left` or `right`, is 3052. Properties writes one edge, adding the record
   or splitting a single length into four edges. Document defaults reach each producer nearest first, records merging by edge and
-  decorations by key, a decorations list replacing every key; an inherited `first:` does not apply to
-  a designed page, and one written there is 3050.
+  decorations by key; an inherited `first:` does not apply to a designed page.
 - **The page box.** Bleed and `slug:` are measured from the trim; the media reaches the farther of the
   two on each edge (PDF MediaBox and CropBox; BleedBox the bleed, TrimBox the paper). A frame past it
   warns (4003). `paper:` is painted under every page in the preview, where `paper` stands for it; output
@@ -258,9 +257,8 @@ Paint order and containment have one representation: ordered bodies (`\page`, `\
   parent's coordinates, it paints nothing and its bounds are derived; an empty group paints and
   places nothing and keeps no page alive.
 - **Decorations paint first**, each named artwork whole, in list order, before the page's own
-  content ([LANGUAGE](LANGUAGE.md) §7). A list sets every page and a record the pages its keys name,
-  each key merging over the inherited value; a record naming another key is problem 3045 (also
-  `left:` or `right:` without a binding), and `[]` is none. A decoration's text repeats read-only on every
+  content ([LANGUAGE](LANGUAGE.md) §7). A record naming another key is problem 3045 (also `left:` or
+  `right:` without a binding), and `[]` is none. A decoration's text repeats read-only on every
   page, a fresh copy each, read after the text is laid out, so it may hold `\page-number`,
   `\page-count` and running heads. Generated pages hold their text and decorations only: a
   `\paginate` body is its text, and no command pins an object to a generated page.
@@ -382,11 +380,9 @@ copies it to the frames it adds.
   `bleed` follow the side; a group, one transform for every page it reaches, may not take a box that
   depends on the side (3053). Side breaks need a binding (3175); the blank page one inserts belongs to
   the paginate, counts in numbering, paints nothing (no decorations or column rule), is never source and
-  warns of nothing. A page that a `break-before:` of `page`, `left` or `right` opens takes the
-  paginate's `first:` decorations; one a `\break` alone opens takes `left`, `right` or `rest`, since the
-  itemizer marks a paragraph whose break is a `\break`'s (`litryn_text_paragraph.written_break`).
-  Composition marks the occurrences a `break-before` opens and the blank ones
-  (`litryn_publishing_occurrences.marks`) through the flow report, speculation and the live session.
+  warns of nothing. A page a `page`, `left` or `right` break opens takes the paginate's `first:`
+  decorations; composition marks such occurrences and blank ones (`litryn_publishing_occurrences.marks`)
+  through the flow report, speculation and the live session.
 - **Numbering** (LANGUAGE §7): every page counts in page order, printed or not; letters and symbols
   repeat past their alphabet as a PDF page label does (27 is `aa`), and every PDF carries `/PageLabels`
   when any page is not numbered 1, 2, 3, …; misuse is 3056. Pages → Page numbering writes `numbering:`

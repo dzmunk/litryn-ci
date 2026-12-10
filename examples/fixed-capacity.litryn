@@ -12,7 +12,7 @@
 \page(notes, width: 6in, height: 9in)
 
 \style(brief-body, font-size: 11pt, leading: 15pt, space-after: 6pt, composer: line)
-\story(brief-text, through: brief-frame, text-style: brief-body){
+\story(brief-text, through: [brief-frame], text-style: brief-body){
 The harbour board meets on the first Tuesday of each month and publishes this brief a week before, so that anyone with a mooring, a stall or an opinion can read what is proposed and arrive prepared. Nothing in it is decided. It is a list of questions with the figures that bear on them.
 
 The first question is the north slipway. Its lower courses have shifted again after the winter storms, and the engineer's survey describes the movement as slow but continuing. Repair in the coming season would close the slip for nine weeks. Deferring it another year keeps the slip open but raises the likely cost by a third, because the footing would by then need underpinning as well as resetting.

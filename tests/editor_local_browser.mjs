@@ -730,9 +730,10 @@ try {
     try {
         await withEditorBrowser(browser, async (b) => {
             await b.navigate(badApp.url);
+            // The person reads it: the shell shows, and its message line says it.
             await b.wait(() =>
                 b.evaluate(
-                    `document.querySelector(${jsHook('status.notice')})?.textContent==="This copy of the editor is damaged or incomplete, so it cannot start. Reload the page to fetch it again."`,
+                    `(()=>{const n=document.querySelector(${jsHook('status.notice')});return !document.documentElement.hasAttribute('data-starting')&&!!n?.checkVisibility()&&n.textContent==="This copy of the editor is damaged or incomplete, so it cannot start. Reload the page to fetch it again."})()`,
                 ),
             );
             assert.equal(await b.evaluate('!!document.querySelector(".cm-content")'), false);

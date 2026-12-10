@@ -1,7 +1,7 @@
 -- Non-printing layers: notes for the people making a document, not for its readers. The notes layer
 -- is listed in non-printing: its frame takes its text and lays out, and it shows in the editor, but
 -- no export paints it, tags it or may refer into it.
-\document(layers: [art, text, notes], default-layer: text, non-printing: notes)
+\document(layers: [art, text, notes], default-layer: text, non-printing: [notes])
 
 \page(sheet, width: 6in, height: 9in){
   \group(layer: art){

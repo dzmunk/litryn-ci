@@ -158,7 +158,7 @@ Default is what an option is when it is omitted, as lowering reads it. Written a
 | document | `paper` | Record, Symbol | a colour: the paper's, which the editor's preview paints under each page and the paint `paper` stands for; output never paints it | no | unset: white, never painted | — | graph | no |
 | document | `baseline-grid` | absolute Length | a positive absolute Length: the grid's increment, its lines from each frame's columns' top | no | no grid | — | graph | no |
 | document | `baseline-grid-start` | absolute Length | a nonnegative absolute Length: the first grid line's distance below the columns' top | no | `0pt` | — | graph | no |
-| document | `hyphenate-exceptions` | Record, Record | a record of languages, each a String or a list of them: words with a hyphen wherever each may break and nowhere else, single hyphens between letters, each listed once (3260) | no | `()` | — | graph | no |
+| document | `hyphenate-exceptions` | Record | a record of languages, each a list of Strings: words with a hyphen wherever each may break and nowhere else, single hyphens between letters, each listed once (3260) | no | `()` | — | graph | no |
 | document | `footnote-rule` | none, Symbol, Record, Record | none, a colour (the rule's paint) or a record of `paint` (a colour), `width` (a positive absolute Length), `length` (a positive absolute Length, or `column`, the notes' measure) and `gap` (a nonnegative absolute Length), merging by part with the defaults: the rule over each column's footnote area, `gap` above its first note | no | `(paint: black, width: 0.5pt, length: 30mm, gap: 4pt)` | — | graph | yes |
 | document | `footnote-space` | absolute Length | a nonnegative absolute Length: the space between a column's text and its footnote area | no | `8pt` | — | graph | yes |
 | table | `width` | absolute Length, Ratio | a positive absolute Length, or a Ratio up to 100% of its column's measure | no | its column's measure | its column's measure, for a Ratio | evaluation | yes |
@@ -224,7 +224,7 @@ Default is what an option is when it is omitted, as lowering reads it. Written a
 | object style | `wrap-gap` | absolute Length, Record | as an object's own `wrap-gap`; ignored where the object has no wrap, its own or a style's | named style, for: styles (the object's own option first) | `0pt` | — | graph | yes |
 | object style | `wrap-side` | Symbol, Symbol | as an object's own `wrap-side`; ignored where the object has no wrap, its own or a style's | named style, for: styles (the object's own option first) | `largest` | — | graph | yes |
 | rectangle | `overprint` | Symbol, none | none, fill, stroke or both: which paints print over what is under them; none when omitted; on an ellipse, a path, a boolean and a declared outline too, and on a line none or stroke | its object style: its `style:` chain, then `for:` styles | `none` | — | graph | yes |
-| rectangle | `stroke` | Record, none, Symbol, Record, Record, Record | a line: a paint (a colour, a tint, a gradient spanning the box the line paints, or none), a `\let` line's name, or a record of `paint`, `width`, `dash` (a positive length or a list of them, on and off; `[]` is solid), `cap`, `join` and `position`, merging by part with the default line (1pt, solid, butt, miter, center); none when omitted; on an ellipse and a boolean too; a path and a drawn outline also take `start` and `end`, and a line every part but `position` (black when omitted); on a rectangle and a frame, also a record of its edges, `top`, `right`, `bottom` and `left`, each at most once and never beside a line's part, each a line, in place or named with `\let`, running along rounded corners' arcs | its object style: its `style:` chain, then `for:` styles | `none` | — | graph | yes |
+| rectangle | `stroke` | Record, none, Symbol, Record, Record, Record | a line: a paint (a colour, a tint, a gradient spanning the box the line paints, or none), a `\let` line's name, or a record of `paint`, `width`, `dash` (positive lengths, any number of them, on and off; `[]` is solid), `cap`, `join` and `position`, merging by part with the default line (1pt, solid, butt, miter, center); none when omitted; on an ellipse and a boolean too; a path and a drawn outline also take `start` and `end`, and a line every part but `position` (black when omitted); on a rectangle and a frame, also a record of its edges, `top`, `right`, `bottom` and `left`, each at most once and never beside a line's part, each a line, in place or named with `\let`, running along rounded corners' arcs | its object style: its `style:` chain, then `for:` styles | `none` | — | graph | yes |
 | rectangle | `stroke.top` | Symbol, none, Record | a box's line: a paint (a gradient spanning what the line stroking the whole box would), a `\let` line's name, or a record of `paint`, `width`, `dash`, `cap`, `join` and `position`, merging by part with the default line; not stroked when omitted; `right`, `bottom` and `left` the same; on a frame too | no | `none` | — | graph | yes |
 | rectangle | `stroke.cap` | Symbol | butt, round or square; butt when omitted; on every drawn shape | no | `butt` | — | graph | yes |
 | rectangle | `stroke.join` | Symbol | miter (limit 4), round or bevel; miter when omitted; on every drawn shape | no | `miter` | — | graph | yes |
@@ -318,32 +318,3 @@ Default is what an option is when it is omitted, as lowering reads it. Written a
 | heading | `id` | Symbol | a Symbol, the subject | no | no id | — | evaluation | no |
 | heading | `style` | Symbol | a declared style's name | no | its `for:` styles | — | evaluation | no |
 <!-- value-matrix:end -->
-
-## One-item lists
-
-Where an option takes a list, one item may be written alone and is that one-item list
-([LANGUAGE](LANGUAGE.md#values)); `[]` is the empty list and two or more items need
-brackets. Each option that takes a list was checked for a single value that already meant
-something else there; none did, and the options below that keep their brackets need more than one
-item. `one_item_lists` in `tests/test_composition_output.c` proves each option's two spellings
-write the same PDF. Command inputs declare their own kinds, and a `\let` value is what is
-written: these are not options taking a list.
-
-| Option | One item alone | Note |
-| --- | --- | --- |
-| `\story` `through` | `through: column` | a frame's name; `[]` places the story nowhere |
-| `\paginate`, `\page` `decorations` | `decorations: folio` | an artwork's name; also each key of a record by page, `(first: opener, rest: folio)` |
-| `\document` `layers`, `non-printing` | `layers: art` | a layer's name |
-| `\document` `reading-order` | `reading-order: main` | a story's or paginate's name |
-| `\document` `keywords` | `keywords: "tides"` | a String |
-| `\document` `hyphenate-exceptions` | `(en-us: "tide-way")` | each language's words: one String alone |
-| `protrusion-amounts` | `protrusion-amounts: (characters: ".", right: 100%)` | one entry, a record; a record of entries never meant anything else here |
-| `tab-stops` | `tab-stops: 40mm`, `tab-stops: (at: end, align: end)` | one stop, its length or its record |
-| `column-widths` | `column-widths: 2in` | one column's width; a `\let` list's name still reads as that list |
-| a line's `dash` | `dash: 3pt` | one length, on and off alike; a `\let` list's name still reads as that list, a `\let` length's as one length |
-| `font-family` | `font-family: "Tinos"` | one family |
-| `features` | `features: "zero"` | one tag |
-| `stylistic-sets` | `stylistic-sets: 1` | one set |
-| a group's `matrix` | keeps brackets | six numbers are always needed |
-| a gradient's stops | keeps brackets | two stops at least |
-| `\choice` | keeps brackets | a choice offers several values; an input with one has it as its default |

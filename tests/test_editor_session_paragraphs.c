@@ -1119,9 +1119,8 @@ static bool protrusion_amounts_editing(const litryn_live_policy *policy,
     CHECK(amounts_style(session, &sequence, LITRYN_PUBLISHING_DOCUMENT_STYLE, hyphen, one, false,
                         &committed) &&
           committed);
-    /* One entry is written alone, as a new one-item list is. */
-    CHECK(session_holds(session, "\\document(style: basic, protrusion-amounts: (characters: "
-                                 "\"-\", left: 0%, right: 100%))"));
+    CHECK(session_holds(session, "\\document(style: basic, protrusion-amounts: [(characters: "
+                                 "\"-\", left: 0%, right: 100%)])"));
     CHECK(proof_of(session, &page));
     litryn_vector_destroy(&page);
     litryn_editor_command empty = {.sequence = sequence++,

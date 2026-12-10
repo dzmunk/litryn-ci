@@ -242,7 +242,7 @@ const worker = new EditorWorker(workerPath, workerArguments);
         const set = await own.request(OP.non_printing, 1, 2, opened.revision, notes, 1);
         assert.equal(set.status, 0);
         assert(set.committed);
-        assert(Buffer.from(set.source, 'base64').includes('non-printing:notes'));
+        assert(Buffer.from(set.source, 'base64').includes('non-printing:[notes]'));
         const after = await listed(set.revision);
         assert.deepEqual(
             after.flatMap((l, k) => (l.nonPrinting ? [k] : [])),
@@ -629,7 +629,7 @@ try {
   \frame(f,x:1in / 3,y:1in,width:3in,height:2in)
   \frame(g,x:1in,y:3in,width:3in,height:2in)
 }
-\story(a,through:f){Alpha}
+\story(a,through:[f]){Alpha}
 \story(b,through:[g]){\block(composer:line){Beta}}
 `;
     r = await worker.request(1, 4, 16, 12, Buffer.from(publication));
@@ -878,8 +878,8 @@ try {
     assert.equal(r.revision, '4');
     const composed = Buffer.from(
         publication.replace(
-            '\\story(a,through:f){Alpha}',
-            '\\story(a,through:f){\\block(composer:line){Alpha}}',
+            '\\story(a,through:[f]){Alpha}',
+            '\\story(a,through:[f]){\\block(composer:line){Alpha}}',
         ),
     ).toString('base64');
     assert.equal(r.source, composed);
@@ -1033,8 +1033,8 @@ try {
     assert.equal(
         r.projection,
         styledSource.replace(
-            '\\story(a,through:f){Alpha}',
-            '\\story(a,text-style:body,through:f){Alpha}',
+            '\\story(a,through:[f]){Alpha}',
+            '\\story(a,text-style:body,through:[f]){Alpha}',
         ),
     );
     r = await worker.request(31, 6, 1, 1, stylePayload);
@@ -1256,8 +1256,8 @@ try {
     }
     {
         const original = styledSource.replace(
-            '\\story(a,through:f){Alpha}',
-            '\\story(a,through:f){\\block(body){Alpha}}',
+            '\\story(a,through:[f]){Alpha}',
+            '\\story(a,through:[f]){\\block(body){Alpha}}',
         );
         r = await worker.request(1, 8, 6, 5, Buffer.from(original));
         assert.equal(r.status, 0);
@@ -1322,8 +1322,8 @@ try {
     }
     {
         const original = styledSource.replace(
-            '\\story(a,through:f){Alpha}',
-            '\\story(a,through:f){\\block(body){Alpha}}',
+            '\\story(a,through:[f]){Alpha}',
+            '\\story(a,through:[f]){\\block(body){Alpha}}',
         );
         r = await worker.request(1, 9, BigInt(r.highWater) + 1n, r.revision, Buffer.from(original));
         assert.equal(r.status, 0);
