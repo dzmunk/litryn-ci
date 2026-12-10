@@ -36,7 +36,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
                                               const litryn_editor_command *c, litryn_vector *out)
 {
     if (!c->sequence || !c->revision || c->kind < LITRYN_EDITOR_SOURCE_EDIT ||
-        c->kind > LITRYN_EDITOR_PARAGRAPH_KIND || (c->count && !c->changes) ||
+        c->kind > LITRYN_EDITOR_TEXT_OBJECT_MOVE || (c->count && !c->changes) ||
         (c->length && !c->text) || (c->kind == LITRYN_EDITOR_PAGE_TREE) != (c->tree != NULL))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -361,8 +361,6 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
                                  c->to,
                                  (litryn_u64)c->wrapper,
                                  (litryn_u64)c->wrapper_state,
-                                 (litryn_u64)c->paragraph_kind,
-                                 c->level,
                                  c->snapshot,
                                  c->saved,
                                  c->composition_field,

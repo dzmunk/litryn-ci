@@ -187,7 +187,7 @@ static bool verify(const litryn_line_compose_view *c, const litryn_justification
                 suppressed |= a->kind == LITRYN_SPACING_LINE_END_SUPPRESSION && ci >= a->cluster &&
                               ci - a->cluster < a->cluster_count;
             }
-            if (!suppressed && c->clusters[ci].display_length)
+            if (!suppressed && litryn_line_compose_cluster_at(c, ci).display_length)
             {
                 if (left == SIZE_MAX)
                     left = ci;
@@ -205,7 +205,8 @@ static bool verify(const litryn_line_compose_view *c, const litryn_justification
     {
         const litryn_margin_protrusion_opportunity read = opportunity_of(v, i);
         const litryn_margin_protrusion_opportunity *o = &read;
-        const litryn_line_compose_cluster *cl = &c->clusters[o->cluster];
+        const litryn_line_compose_cluster cl_value = litryn_line_compose_cluster_at(c, o->cluster),
+                                          *cl = &cl_value;
         const litryn_line_compose_run *r = &c->runs[cl->run];
         CHECK(o->geometry.shaping_direction == r->shaping_direction &&
               o->geometry.final_direction == r->direction);
@@ -217,7 +218,7 @@ static bool verify(const litryn_line_compose_view *c, const litryn_justification
               (i % 2 ? LITRYN_MARGIN_PROTRUSION_RIGHT : LITRYN_MARGIN_PROTRUSION_LEFT));
         int64_t sum = 0;
         for (size_t g = 0; g < cl->glyph_count; ++g)
-            sum += c->glyphs[cl->first_glyph + g].x_advance;
+            sum += litryn_line_compose_glyph_at(c, cl->first_glyph + g).x_advance;
         CHECK(o->geometry.design_advance == sum);
         litryn_u64 n = 1;
         litryn_u64 d = 1;
@@ -294,10 +295,10 @@ static bool cases(void)
     const char *text[] = {"(text.",
                           ".",
                           "a b c longlonglong",
-                          "ab\\space{}cd",
+                          "ab\\space()cd",
                           "אבג.",
                           "אבג abc.",
-                          "ab\\newline{}cd",
+                          "ab\\newline()cd",
                           "ab\u2028cd",
                           "a­b c d eeeeeeee",
                           "a­",
@@ -459,7 +460,7 @@ static bool edge_witnesses(void)
                            ".",
                            "אבג.",
                            "אבג abc.",
-                           "ab\\space{}cd",
+                           "ab\\space()cd",
                            "a b c longlonglong",
                            "ab­",
                            "a­b c d eeeeeeee",

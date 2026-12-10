@@ -4,8 +4,10 @@ import {
     endnotesChanges,
     footnoteChanges,
     linkChanges,
-    kindSkeleton,
+    listChanges,
+    quoteChanges,
     tabChanges,
+    atomSource,
     tableChanges,
     cellRotationChanges,
     contentsChanges,
@@ -21,6 +23,7 @@ import {
     inlineImageChanges,
 } from '../apps/editor/src/edits/picture_source.ts';
 import { breakChanges } from '../apps/editor/src/edits/break_source.ts';
+import { headingChanges } from '../apps/editor/src/edits/heading_source.ts';
 import {
     referenceChanges,
     referenceTargets,
@@ -32,18 +35,52 @@ const apply = (text, changes) =>
         .reverse()
         .reduce((s, c) => s.slice(0, c.from) + c.insert + s.slice(c.to), text);
 
-// Text becomes a list or a quote natively (EDITING "Paragraph kinds"); a caret on an empty line,
-// or an empty paragraph's marker, takes a list, quote or heading to type over in its place.
-const skeleton = (text, at, kind) => apply(text, kindSkeleton(text, at, at, kind));
-assert.equal(skeleton('', 0, 'list'), '\\list{\n\\item{Item}\n}');
-assert.equal(skeleton('', 0, 'numbered-list'), '\\list(kind: numbered){\n\\item{Item}\n}');
-assert.equal(skeleton('', 0, 'quote'), '\\quote{Quotation}');
-const empty = 'a\n\n\\blankline{}\n\nb';
+// Whole lines become items; surrounding bytes and line endings survive.
+const lines = 'Before\n\nOne\nTwo\n\nAfter';
+const from = lines.indexOf('One'),
+    to = lines.indexOf('Two') + 3;
+assert.equal(
+    apply(lines, listChanges(lines, from, to, true)),
+    'Before\n\n\\list(kind: numbered){\n\\item{One}\n\\item{Two}\n}\n\nAfter',
+);
+assert.equal(apply('', listChanges('', 0, 0, false)), '\\list{\n\\item{Item}\n}');
+assert.throws(() => listChanges('\\strong{x}', 0, 10, false));
+assert.throws(() => listChanges('-- note', 0, 7, false));
+
+// A caret's paragraph is its own text inside the bodies around it, so a story's first and last
+// paragraphs convert, and an empty paragraph's marker takes a list, quote or heading to type over.
+const story = '\\paginate(text){First one.\n\nMiddle.\n\nLast one.}\n';
+assert.equal(
+    apply(story, listChanges(story, 18, 18, false)),
+    '\\paginate(text){\\list{\n\\item{First one.}\n}\n\nMiddle.\n\nLast one.}\n',
+);
+assert.equal(
+    apply(story, quoteChanges(story, story.indexOf('Last') + 2, story.indexOf('Last') + 2)),
+    '\\paginate(text){First one.\n\nMiddle.\n\n\\quote{Last one.}}\n',
+);
+assert.equal(
+    apply(story, headingChanges(story, 18, 18, 2)),
+    '\\paginate(text){\\heading(level: 2){First one.}\n\nMiddle.\n\nLast one.}\n',
+);
+const empty = 'a\n\n\\blankline\n\nb';
 const marker = empty.indexOf('\\blankline');
-assert.equal(skeleton(empty, marker, 'list'), 'a\n\n\\list{\n\\item{Item}\n}\n\nb');
-assert.equal(skeleton(empty, marker, 'quote'), 'a\n\n\\quote{Quotation}\n\nb');
-assert.equal(kindSkeleton('One\nTwo', 1, 1, 'list'), null);
-assert.equal(kindSkeleton('\n\n', 0, 2, 'quote'), null);
+assert.equal(
+    apply(empty, listChanges(empty, marker, marker, false)),
+    'a\n\n\\list{\n\\item{Item}\n}\n\nb',
+);
+assert.equal(apply(empty, quoteChanges(empty, marker, marker)), 'a\n\n\\quote{Quotation}\n\nb');
+assert.equal(
+    apply(empty, headingChanges(empty, marker, marker, 1)),
+    'a\n\n\\heading{Heading}\n\nb',
+);
+// The editor writes an empty paragraph's marker bare when nothing follows it on its line.
+const bare = 'a\n\n\\blankline\n\nb';
+assert.equal(
+    apply(bare, quoteChanges(bare, bare.indexOf('\\blankline'), bare.indexOf('\\blankline'))),
+    'a\n\n\\quote{Quotation}\n\nb',
+);
+// A scope the paragraph closes itself stays inside it.
+assert.throws(() => listChanges('\\heading{Ti}\n', 11, 11, false));
 
 // A link wraps exactly its selection and quotes the address as a value.
 const link = apply('See this page.', linkChanges('See this page.', 4, 13, 'https://a.b/"x"'));
@@ -88,7 +125,41 @@ assert.equal(
     'See page \\ref(steps, show: page).',
 );
 assert.throws(() => referenceChanges('See', 0, 3, 'x'));
-assert.equal(apply('Name.', tabChanges('Name.', 4, 4)), 'Name\\tab .');
+// An atom's name ends by itself before a sentence's dot, other punctuation, a space, a line end, a
+// closing brace or the end; `()` ends it only where what follows would continue it, make it
+// qualified (a dot before a letter) or attach to it, and before a hyphen always, as typing after
+// one could continue the name (LANGUAGE "Tokens").
+assert.equal(apply('Name.', tabChanges('Name.', 4, 4)), 'Name\\tab.');
+assert.equal(apply('Name. Next', tabChanges('Name. Next', 4, 4)), 'Name\\tab. Next');
+assert.equal(apply('Name.x', tabChanges('Name.x', 4, 4)), 'Name\\tab().x');
+assert.equal(apply('Name.5', tabChanges('Name.5', 4, 4)), 'Name\\tab.5');
+assert.equal(apply('Name-', tabChanges('Name-', 4, 4)), 'Name\\tab()-');
+assert.equal(apply('Name;', tabChanges('Name;', 4, 4)), 'Name\\tab;');
+assert.equal(apply('Name price', tabChanges('Name price', 4, 4)), 'Name\\tab price');
+assert.equal(apply('Name', tabChanges('Name', 4, 4)), 'Name\\tab');
+assert.equal(apply('Name12', tabChanges('Name12', 4, 4)), 'Name\\tab()12');
+assert.equal(apply('NameQ', tabChanges('NameQ', 4, 4)), 'Name\\tab()Q');
+for (const [after, spelling] of [
+    ['x', '\\tab()'],
+    ['7', '\\tab()'],
+    ['(', '\\tab()'],
+    ['{', '\\tab()'],
+    ['[', '\\tab()'],
+    ['-x', '\\tab()'],
+    ['.x', '\\tab()'],
+    ['- x', '\\tab()'],
+    ['-', '\\tab()'],
+    ['.5', '\\tab'],
+    ['. x', '\\tab'],
+    ['.', '\\tab'],
+    [' ', '\\tab'],
+    ['\n', '\\tab'],
+    ['}', '\\tab'],
+    ['\\x', '\\tab'],
+    [',', '\\tab'],
+    ['', '\\tab'],
+])
+    assert.equal(atomSource('tab', after, 0), spelling, JSON.stringify(after));
 assert.throws(() => tabChanges('Name', 0, 4));
 // A table on an empty line: a header row of the given columns, then its body rows.
 assert.equal(
@@ -104,6 +175,15 @@ assert.equal(
 assert.equal(
     apply('Name\nmore\n\nnext', tableChanges('Name\nmore\n\nnext', 0, 0, '1 x 1')),
     'Name\nmore\n\n\\table{\n  \\row{Text}\n}\n\nnext',
+);
+// The caret's paragraph, as the page gives it, becomes one item; a quote takes it whole.
+assert.equal(
+    apply('a\nOne line\nand more\n\nb', listChanges('a\nOne line\nand more\n\nb', 4, 4, false)),
+    '\\list{\n\\item{a One line and more}\n}\n\nb',
+);
+assert.equal(
+    apply('{\nWords here\n}', quoteChanges('{\nWords here\n}', 4, 4)),
+    '{\n\\quote{Words here}\n}',
 );
 assert.throws(() => tableChanges('', 0, 0, '0 x 3'));
 assert.throws(() => tableChanges('', 0, 0, '21 x 3'));
@@ -165,17 +245,18 @@ assert.deepEqual(
 );
 assert.throws(() => artworkFigureChanges('', 0, 0, '', 'x'));
 assert.throws(() => artworkFigureChanges('', 0, 0, 'buoy', 'not an id'));
-// An artwork's use in its line at the caret, `{}` ending its name before a letter, a dot or an
-// opening bracket, nothing before a space.
+// An artwork's use in its line at the caret, `()` ending its name before a letter, a hyphen, a dot
+// or an opening bracket, nothing before a space.
 assert.equal(
     apply('A mark here.', inlineArtworkChanges('A mark here.', 7, 7, 'buoy')),
-    'A mark \\buoy{}here.',
+    'A mark \\buoy()here.',
 );
 assert.equal(
     apply('A mark here.', inlineArtworkChanges('A mark here.', 6, 6, 'buoy')),
     'A mark\\buoy here.',
 );
-assert.equal(apply('A mark.', inlineArtworkChanges('A mark.', 6, 6, 'buoy')), 'A mark\\buoy{}.');
+assert.equal(apply('A mark.', inlineArtworkChanges('A mark.', 6, 6, 'buoy')), 'A mark\\buoy.');
+assert.equal(apply('A mark!', inlineArtworkChanges('A mark!', 6, 6, 'buoy')), 'A mark\\buoy!');
 assert.throws(() => inlineArtworkChanges('A mark', 0, 2, 'buoy'));
 assert.throws(() => inlineArtworkChanges('A mark', 1, 1, ''));
 // A drawn shape in its line at the caret, painted so it shows; never over a selection.
@@ -199,6 +280,16 @@ assert.deepEqual(
     ),
     ['b.png', 'a/r.png'],
 );
+// Whole lines become one quotation, its paragraphs kept; an empty line a skeleton.
+const prose = 'Before\n\nSaid once.\n\nSaid twice.\n\nAfter';
+const quoteFrom = prose.indexOf('Said once'),
+    quoteTo = prose.indexOf('twice.') + 6;
+assert.equal(
+    apply(prose, quoteChanges(prose, quoteFrom, quoteTo)),
+    'Before\n\n\\quote{Said once.\n\nSaid twice.}\n\nAfter',
+);
+assert.equal(apply('', quoteChanges('', 0, 0)), '\\quote{Quotation}');
+assert.throws(() => quoteChanges('A \\emph{b}', 0, 3));
 // An endnote at the caret, the caret left between its braces; \endnotes on an empty line.
 const essay = 'The mill ground corn.\n\n';
 const note = endnoteChanges(essay, 14, 14);
@@ -352,7 +443,7 @@ console.log('PASS a reference to an Outline target writes its id on demand');
     );
     assert.equal(
         made(doc, doc.indexOf('}'), 'frame'),
-        '\\paginate(body){One two.\n\nThree.\n\n\\break(frame)\n\n|\\blankline{}}\n',
+        '\\paginate(body){One two.\n\nThree.\n\n\\break(frame)\n\n|\\blankline}\n',
     );
     const crlf = 'A b.\r\n\r\nC.';
     assert.equal(made(crlf, 1), 'A\r\n\r\n\\break(page)\r\n\r\n|b.\r\n\r\nC.');

@@ -693,8 +693,6 @@ const char *litryn_syntax_diagnostic_name(litryn_syntax_diagnostic_code value)
             return "UNTERMINATED_MATH";
         case LITRYN_SYNTAX_DIAG_SPACE_KIND:
             return "SPACE_KIND";
-        case LITRYN_SYNTAX_DIAG_EMPTY_OPTIONS:
-            return "EMPTY_OPTIONS";
         case LITRYN_SYNTAX_DIAG_CONTENT_VALUE:
             return "CONTENT_VALUE";
         case LITRYN_SYNTAX_DIAG_BARE_GROUP:

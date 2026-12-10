@@ -113,6 +113,7 @@ export const MESSAGES = Object.freeze({
     "edits.heading-bottom": "A level 6 heading is the lowest: it cannot be demoted.",
     "edits.heading-caret": "Put the caret in a heading to promote or demote it.",
     "edits.heading-level": "This heading's level is not a number from 1 to 6: change it in Source.",
+    "edits.heading-plain": "Select one line of plain text to make it a heading.",
     "edits.heading-top": "A level 1 heading is the highest: it cannot be promoted.",
     "edits.hyphen-before-hyphen": "The word already breaks at this hyphen.",
     "edits.hyphen-caret": "Put the caret inside the word, where it may break.",
@@ -130,6 +131,7 @@ export const MESSAGES = Object.freeze({
     "edits.list-caret": "Put the caret in a list to set its options.",
     "edits.list-marker-numbered": "A numbered list shows its numbers, not a marker: write kind: bulleted on it first, then its marker.",
     "edits.list-numbering-bulleted": "A bulleted list has no numbers: write kind: numbered on it first, then its numbering.",
+    "edits.list-plain": "Select whole lines of plain text to make a list.",
     "edits.listed-value": "Choose one of the listed values.",
     "edits.listing-lines": "Select whole lines to make a listing, or text within one line to mark it as code.",
     "edits.marker-gap": "Enter a marker gap as a length, such as 6pt or 2mm, zero or more.",
@@ -149,6 +151,7 @@ export const MESSAGES = Object.freeze({
     "edits.percentage-whole": "Enter a whole percentage from {range}.",
     "edits.points": "Enter a length in points, to four decimals, such as 1.5pt.",
     "edits.protrusion-amounts": "Give each row its characters and a left or right hang: a percentage from 0 to 100, to one decimal place.",
+    "edits.quote-plain": "Select whole lines of plain text to make a quotation.",
     "edits.reference-id": "An id is a name such as install-steps.",
     "edits.reference-outside": "Put the caret outside what it refers to.",
     "edits.shape-size": "A shape takes its size from how it is declared, in Source.",
@@ -207,6 +210,9 @@ export const MESSAGES = Object.freeze({
     "format.refused.6": "The selection crosses the edge of a list, table, note or link: select text on one side of it.",
     "format.refused.7": "Type some text first, then format it.",
     "format.refused.9": "Select some text, not only the space between words.",
+    "input.atom-byte": "invalid byte {bytes}",
+    "input.atom-bytes": "invalid bytes {bytes}",
+    "input.atom-kept": "These bytes are not UTF-8, so no character shows them: the file keeps them exactly as they are. Delete them, or type the character they stand for.",
     "input.clipboard-denied": "The browser did not let the editor use the clipboard.",
     "input.compose-again": "This character was not taken: compose it again in the text.",
     "input.copied": "Copied to the clipboard.",
@@ -490,7 +496,6 @@ export const MESSAGES = Object.freeze({
     "text.merge-refused": "These cells cannot be merged: select across cells of one table, leaving every row a cell of its own, with no comment among them.",
     "text.no-artwork": "This document has no artwork to show: an artwork is declared in Source, with \\artwork.",
     "text.no-caret": "Put the caret in text first.",
-    "text.paragraph-kind-refused": "These paragraphs cannot be made {kind}: a list item, table cell or caption keeps its kind, and a selection across formatting that spans paragraphs is changed in Source.",
     "text.reference-none": "Nothing here can be referred to yet: a heading, a figure, a table or an equation can.",
     "text.reference-unavailable": "What a reference can name shows once the problems listed under Problems are fixed.",
     "text.select-for-script": "Select text to make it a {script}.",
@@ -611,6 +616,7 @@ export interface MessageValues {
     "edits.heading-bottom": {};
     "edits.heading-caret": {};
     "edits.heading-level": {};
+    "edits.heading-plain": {};
     "edits.heading-top": {};
     "edits.hyphen-before-hyphen": {};
     "edits.hyphen-caret": {};
@@ -628,6 +634,7 @@ export interface MessageValues {
     "edits.list-caret": {};
     "edits.list-marker-numbered": {};
     "edits.list-numbering-bulleted": {};
+    "edits.list-plain": {};
     "edits.listed-value": {};
     "edits.listing-lines": {};
     "edits.marker-gap": {};
@@ -647,6 +654,7 @@ export interface MessageValues {
     "edits.percentage-whole": { "range": string | number };
     "edits.points": {};
     "edits.protrusion-amounts": {};
+    "edits.quote-plain": {};
     "edits.reference-id": {};
     "edits.reference-outside": {};
     "edits.shape-size": {};
@@ -705,6 +713,9 @@ export interface MessageValues {
     "format.refused.6": {};
     "format.refused.7": {};
     "format.refused.9": {};
+    "input.atom-byte": { "bytes": string | number };
+    "input.atom-bytes": { "bytes": string | number };
+    "input.atom-kept": {};
     "input.clipboard-denied": {};
     "input.compose-again": {};
     "input.copied": {};
@@ -988,7 +999,6 @@ export interface MessageValues {
     "text.merge-refused": {};
     "text.no-artwork": {};
     "text.no-caret": {};
-    "text.paragraph-kind-refused": { "kind": string | number };
     "text.reference-none": {};
     "text.reference-unavailable": {};
     "text.select-for-script": { "script": string | number };

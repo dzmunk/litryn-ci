@@ -53,9 +53,10 @@ litryn_result litryn_fragment_measure(const litryn_line_compose_view *v,
         *out = m;
         return LITRYN_OK;
     }
+    litryn_line_compose_reader read = litryn_line_compose_read(v);
     for (size_t ci = 0; ci < count; ++ci)
     {
-        const litryn_line_compose_cluster c = litryn_line_compose_cluster_at(v, first + ci);
+        const litryn_line_compose_cluster c = litryn_line_compose_read_cluster(&read, first + ci);
         const litryn_typesetting_glyph *glyphs = litryn_line_compose_glyphs(v, c.first_glyph);
         int64_t cluster_sum = 0;
         for (size_t g = 0; g < c.glyph_count; ++g)
@@ -82,7 +83,12 @@ litryn_result litryn_fragment_measure(const litryn_line_compose_view *v,
     litryn_result status = magnitude(run, m.design_advance, &m.advance);
     if (status == LITRYN_OK)
     {
-        status = magnitude(run, m.retained_design_advance, &m.retained_advance);
+        /* Wholly retained, its retained advance is its advance. */
+        m.retained_advance = m.advance;
+        if (retained < count)
+        {
+            status = magnitude(run, m.retained_design_advance, &m.retained_advance);
+        }
     }
     if (status == LITRYN_OK)
     {

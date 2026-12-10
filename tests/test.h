@@ -39,17 +39,16 @@ typedef struct test_allocation
 
 typedef struct test_allocator_state
 {
-    /* Simultaneous old/candidate interaction owners add tracked allocations, and each holds its
-     * names whole in held text. This is bookkeeping capacity, not an engine memory allowance. */
-    test_allocation live[2048];
-    /* Optional caller-owned zeroed bookkeeping for multi-owner tests. This does
-     * not change any production allowance; it must outlive the allocator. */
-    test_allocation *tracking;
-    size_t tracking_capacity;
+    /* The live allocations, an open-addressed table of live_capacity records that doubles before
+     * it is half full and is released when the last allocation is: bookkeeping of any size, not an
+     * engine memory allowance. A state is not copied while it holds allocations. */
+    test_allocation *live;
+    size_t live_capacity;
     size_t attempts;
     size_t allocations;
     size_t deallocations;
     size_t live_count;
+    size_t live_bytes;
     bool fail;
     size_t fail_on_attempt; /* Zero disables; otherwise fail this 1-based attempt. */
     bool metadata_error;
@@ -58,6 +57,8 @@ typedef struct test_allocator_state
 litryn_allocator test_allocator_make(test_allocator_state *state);
 /* The bytes of the live allocations. */
 size_t test_allocator_live_bytes(const test_allocator_state *state);
+/* The size of live allocation `memory`; zero when it is not one. */
+size_t test_allocator_size(const test_allocator_state *state, const void *memory);
 bool test_allocator(void);
 bool test_arena(void);
 bool test_handle(void);

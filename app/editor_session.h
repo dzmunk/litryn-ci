@@ -118,11 +118,7 @@ typedef enum litryn_editor_command_kind
     /* An object written in a story's text carried to a text position: from its index among its
      * story's figures; target the position, a collapsed visual target of the current publication;
      * text the story's id. One source edit. */
-    LITRYN_EDITOR_TEXT_OBJECT_MOVE,
-    /* Every paragraph a selection touches made a heading of `level` (1 to 6), or all of them one
-     * list or one quote (`paragraph_kind`, litryn_live_paragraph_kind_apply); a selection as
-     * SET_FORMAT's. One source edit. */
-    LITRYN_EDITOR_PARAGRAPH_KIND
+    LITRYN_EDITOR_TEXT_OBJECT_MOVE
 } litryn_editor_command_kind;
 
 typedef struct litryn_editor_command
@@ -148,8 +144,6 @@ typedef struct litryn_editor_command
     size_t to;
     litryn_authored_wrapper_kind wrapper;
     litryn_authored_edit_wrapper_state wrapper_state;
-    litryn_live_paragraph_kind paragraph_kind; /* PARAGRAPH_KIND, with a heading's `level`. */
-    unsigned level;
     litryn_u64 snapshot;
     bool saved;
     litryn_composition_field composition_field;
@@ -462,6 +456,10 @@ litryn_result litryn_editor_session_extract(litryn_editor_session *, litryn_live
 litryn_live_state litryn_editor_session_state(const litryn_editor_session *);
 litryn_source_history_info litryn_editor_session_history(const litryn_editor_session *);
 litryn_source_projection_info litryn_editor_session_projection(const litryn_editor_session *);
+/* The current projection's atoms [first, first + count), each a unit shown as U+FFFD and its exact
+ * bytes (litryn_source_projection_atoms). */
+litryn_result litryn_editor_session_atoms(const litryn_editor_session *, size_t first, size_t count,
+                                          litryn_source_projection_atom *);
 litryn_source_eol litryn_editor_session_eol(const litryn_editor_session *);
 litryn_u64 litryn_editor_session_sequence(const litryn_editor_session *);
 bool litryn_editor_session_trusted(const litryn_editor_session *);

@@ -1,5 +1,5 @@
 {
-  "payloadLayouts": "2cefefe87fe0cf91",
+  "payloadLayouts": "6886340ea8a55317",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -271,7 +271,10 @@
     "projection_kept_end",
     "projection_units_start",
     "projection_units_end",
-    "history_object"
+    "history_object",
+    "atoms_kept_start",
+    "atoms_kept_end",
+    "atom_count"
   ],
   "operations": {
     "open": 1,
@@ -358,8 +361,7 @@
     "free_move": 115,
     "text_object_set": 116,
     "text_objects": 117,
-    "text_object_move": 118,
-    "paragraph_kind": 119
+    "text_object_move": 118
   },
   "limits": {
     "problems": 4294967295,
@@ -367,6 +369,7 @@
   },
   "records": {
     "problem": 80,
+    "atom": 24,
     "line": 88,
     "publishing_header": 168,
     "publishing_page": 296,

@@ -80,7 +80,7 @@ test('typing keeps the last reading: no field empties, is disabled or is rebuilt
     text.destroy();
 });
 
-test('a mixed field is empty and writes every paragraph selected; their style is one at a time', async (root) => {
+test('a mixed field is empty; several paragraphs are read but not written', async (root) => {
     const { ui, caret, read } = setup();
     const text = createTextProperties(ui);
     root.append(text.root);
@@ -89,11 +89,9 @@ test('a mixed field is empty and writes every paragraph selected; their style is
     await settle();
     const align = hooked<HTMLSelectElement>(text.root, 'paragraph.alignment');
     assert.equal(align.selectedIndex, -1, 'mixed');
-    assert.ok(!align.disabled, 'a field writes several paragraphs');
-    const style = hooked<HTMLSelectElement>(text.root, 'style-bar.paragraph');
-    assert.ok(style.disabled, 'a style is given to one paragraph');
+    assert.ok(align.disabled, 'several paragraphs');
     const note = text.root.querySelector('[data-test="properties.text-state"]')!;
-    assert.equal(note.textContent, '', 'nothing to say');
+    assert.ok(/one paragraph/.test(note.textContent!), 'says why');
     text.destroy();
 });
 

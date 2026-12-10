@@ -1041,7 +1041,7 @@ static bool settings(void)
                         "\\paginate(s){Body}",
                         "\\document\n"
                         "\\paginate(s){Body}",
-                        LITRYN_COMPOSITION_ALIGNMENT, 6, false));
+                        LITRYN_COMPOSITION_ALIGNMENT, 7, false));
 
     CHECK(settings_case("\\document(align:start)\n"
                         "\\paginate(s){Body}",
@@ -1189,14 +1189,20 @@ static bool settings(void)
                         "\n"
                         "\\paginate(s){Hello}\n",
                         LITRYN_COMPOSITION_ALIGNMENT, 4, true));
-    /* Every line justified, the last too; nothing past it. */
+    /* Every line justified, the last too. */
     CHECK(settings_case("\\paginate(s){Hello}\n",
                         "\\document(align: full-justify)\n"
                         "\n"
                         "\\paginate(s){Hello}\n",
                         LITRYN_COMPOSITION_ALIGNMENT, 5, true));
+    /* Justified, the last line at the end; nothing past it. */
+    CHECK(settings_case("\\paginate(s){Hello}\n",
+                        "\\document(align: end-justify)\n"
+                        "\n"
+                        "\\paginate(s){Hello}\n",
+                        LITRYN_COMPOSITION_ALIGNMENT, 6, true));
     CHECK(settings_case("\\paginate(s){Hello}\n", "\\paginate(s){Hello}\n",
-                        LITRYN_COMPOSITION_ALIGNMENT, 6, false));
+                        LITRYN_COMPOSITION_ALIGNMENT, 7, false));
     CHECK(settings_case("\357\273\277\\paginate(s){Hello\r\n"
                         "Tail\rEnd}\n",
                         "\357\273\277\\document(align: justify)\r\n"
@@ -2546,14 +2552,14 @@ static bool free_graphic_journal(unsigned operation)
 {
     static const char *const documents[] = {
         "\\paginate(text,width:5in,height:4in,margin:1in){First words.\n\nSecond words.}\n",
-        "\\paginate(text,width:5in,height:4in,margin:1in){First\\newline{}second words.}\n",
+        "\\paginate(text,width:5in,height:4in,margin:1in){First\\newline()second words.}\n",
         "\\paginate(text,width:5in,height:4in,margin:1in){}\n"};
     /* Drawn, so worked out: written in points, as a drawing on a page is. */
     static const char *const expected[] = {
         "\\paginate(text,width:5in,height:4in,margin:1in){\\rectangle(anchor: free, x: 36pt, "
         "y: 1.125pt, width: 72pt, height: 36pt, fill: (r: 1, g: 2, b: 3))First words.\n\nSecond "
         "words.}\n",
-        "\\paginate(text,width:5in,height:4in,margin:1in){First\\newline{}\\ellipse(anchor: free, "
+        "\\paginate(text,width:5in,height:4in,margin:1in){First\\newline()\\ellipse(anchor: free, "
         "x: 36pt, y: 6.75pt, width: 72pt, height: 36pt, fill: (r: 1, g: 2, b: 3))second words.}\n",
         "\\paginate(text,width:5in,height:4in,margin:1in){\\line(anchor: free, x: 72pt, y: 72pt, "
         "to: (x: 72pt, y: 36pt), stroke: (r: 1, g: 2, b: 3))}\n"};

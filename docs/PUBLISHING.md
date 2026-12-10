@@ -1308,9 +1308,15 @@ the paragraph-local edit again.
   in 44), or holds them wide when one of its numbers does not fit. A paragraph whose Text locators, entry state and settings equal a held
   chunk's takes it under the same authored lineage; one with a generated mapping, marker or heading is
   never kept. The evaluated view and the snapshot hold the same chunks, unit i being chunk i.
-- **Shaping** is one retained result per story, patched in place: the longest equal runs of
-  paragraphs at the front and back are kept as pieces of the chunks that shaped them, and only those
-  between are shaped. A paragraph is equal when its signature (its chunk's bytes and records, its place,
+- **Shaping** is one retained result per story, patched in place: Open shapes the story into one
+  reference-counted chunk, the longest equal runs of paragraphs at the front and back of a change
+  stay pieces of the chunks that shaped them, and only those between are shaped, into a new chunk.
+  A record is read through its piece, which past a few pieces an index by record number finds
+  without a search. Records are never copied into another chunk, so whatever holds a chunk holds
+  only the records shaped with it, the paragraphs a change replaced among them. A
+  built composition keeps no copy of the clusters and glyphs it took from shaping: a run whose
+  records equal what its shaping records make of them (checked when it is built) reads them there,
+  holding their chunk, and only the other runs keep their own. A paragraph is equal when its signature (its chunk's bytes and records, its place,
   its contexts by value and its plan inputs) is. Stores end when fonts change. Line-break and
   hyphenation analyses of kept paragraphs follow the patch, each recording the shaping generation it
   was made from, so one left by a failed layout is never kept from.
@@ -1367,7 +1373,13 @@ the paragraph-local edit again.
   each chunk about one extent per line. Under verify the capture from nothing compares equal.
 - **Page records** live in immutable reference-counted chunks read through a page directory of bases,
   numbers relative to their page and run in 32-bit fields (a width refused past, never truncated);
-  consumers walk pages by cursor and hold no pointer into another generation. A matched page
+  consumers walk pages by cursor and hold no pointer into another generation. A chunk packs its
+  records: a cluster in 52 bytes and a draw in 40, starts and origins in 40 bits (128 inches either
+  side of the paper's origin), widths and advances in 32 (half an inch), lines, ordinals and counts in
+  16, faces and horizontal scales numbered in the chunk's own lists, and a cluster's spacing terms,
+  zero for most, kept beside it only when one is not. A record any of whose values would not fit is
+  kept whole, so packing is exact for every record (the view counts those, none for ordinary text);
+  under verify every page read back through its directory equals the records its capture built. A matched page
   references the last capture's chunk; staging takes references before commitment and a failed build
   releases exactly those. Indexes are assembled from page chunks checked by summary, page box, line
   boxes and seams; a segment may stand for a range of a chunk, and a display page may be up to eight
@@ -1582,7 +1594,9 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
 - **Source deltas.** A reply carrying source names it (`sourceName`); the transport sends the newest
   it holds as `X-Litryn-Source`, and when the host remembers it (the last four,
   `apps/editor/host/source_delta.mjs`) the reply carries `sourceDelta`: base, a byte range and its
-  bytes, a UTF-16 range and its projection, and both lengths. The transport rebuilds both and refuses a delta against a
+  bytes, a UTF-16 range and its projection, both lengths, and the atoms (EDITOR_APP "Source
+  projection") between the ones kept of the base's at each end, the end's moved by the change in
+  units and bytes. The transport (`apps/editor/src/source_delta.ts`) rebuilds all three and refuses a delta against a
   base it did not send; replays, the state route and the service worker get whole source. Arbitrary
   bytes and split surrogates rebuild exactly (`tests/editor_transport.mjs`,
   `tests/editor_update_host.mjs`); `LITRYN_SOURCE_DELTA=off` sends source whole.

@@ -56,8 +56,14 @@ well-formed UTF-8, and each NUL, is an atom: one UTF-16 unit shown as U+FFFD, no
 it, its place in an ordered table of eight bytes an atom (its bytes stay in the source; its unit
 comes from the boundary map), so a mostly binary file opens within the projection's storage; a
 genuine U+FFFD is ordinary text, and patches compare atoms by their source bytes. Insertions are well-formed UTF-8 without CR or NUL, so they never make one.
-The editor opens a file with no atom (valid UTF-8 without NUL, U+FFFD included); a file holding one
-leaves the previous document. An initial BOM is kept and hidden from selection; CRLF, CR and LF
+The editor opens any file. A response carries the projection's atoms after the projection,
+`atom_count` records of three words (its unit, its first byte and its length), and Source draws
+each as a box of its bytes in hexadecimal (`core/source_atoms.ts`, at most four spelled and how many
+more): its accessible label reads "invalid byte E9", its tooltip says the file keeps the bytes
+exactly, and it is one caret stop that Backspace or Delete takes whole. Until the next response
+gives them again, the atoms are carried through the edits made since, an atom an edit replaced
+gone. A UTF-16 position becomes a byte of the page's source ranges with each atom counting its own
+bytes. An initial BOM is kept and hidden from selection; CRLF, CR and LF
 display as LF; UTF-16 positions map only at whole scalars and line endings; an inserted LF uses the
 first original line ending (LF if none). The projection is a revision-bound presentation, built and
 indexed in O(N) with no source cap ([DEVELOPMENT](DEVELOPMENT.md#no-artificial-limits)) and mapped
@@ -150,7 +156,11 @@ sends each as a replacement of the last response's (only the bytes between their
 end, kept projection parts ending on character boundaries), or whole when it holds no copy of the
 last. The host (`ProtocolWorker`) keeps both as pieces (`apps/editor/host/source_pieces.mjs`), so a
 keystroke allocates only what changed, and refuses a replacement without a base, kept parts beyond
-it or a projection of another length; responses arrive in order. `LITRYN_SOURCE_DELTA=off` on the
+it or a projection of another length; responses arrive in order. Atoms likewise: the response keeps
+`atoms_kept_start` of the last one's atoms at the start and `atoms_kept_end` at the end, each of
+those moved by the change in units and bytes, and carries the records between; the host and the
+page refuse kept atoms beyond the last ones and atoms out of order or outside the source and its
+projection. `LITRYN_SOURCE_DELTA=off` on the
 native host is the whole-response control (`tests/test_editor_response.c`). JSON replies may carry
 the source likewise ([PUBLISHING](PUBLISHING.md#update-transport)), rebuilt exactly before anything
 reads them.
@@ -343,7 +353,6 @@ What each writes is [PUBLISHING](PUBLISHING.md#source-authoring-assistance)'s; r
 | 115 `free_move` | An object standing free in text ([objects in text](#objects-in-text)) moved or resized: its story's id, its index among that story's figures, the grip dragged (0 its box; else the side held across in bits 0–1 and down in bits 2–3, 1 left or top and 2 right or bottom, Alt bit 4, Shift bit 5) and the pointer's displacement across and down in sixty-fourths of an inch (route `command`, `free-move`); one structural edit and Undo step. One not free, a written name, a vanishing size, resizing one its options do not size, or a grip but the bottom right one without Alt or Shift refuses. |
 | 116 `text_object_set`; 117 `text_objects` | One option of an object in text written, its value as spelled or none (route `command`, `text-object-set`; [objects in text](#objects-in-text)), a new `anchor` converting what the old one read and the new one does not, one structural edit and Undo step, a problem it would make refusing with that problem; the objects written in the current publication's stories as JSON (route `text-objects`), read only for a publication that paints one. |
 | 118 `text_object_move` | An object in text that does not stand free carried to a text position ([objects in text](#objects-in-text)): its index among its story's figures, the position as a collapsed visual target of the shown publication (ten ids, as a visual edit's), then its story's id (route `command`, `text-object-move`): the session maps the position to its source byte as Show in Source does, and moves the whole call there, its anchor kept; one structural edit and Undo step. A drop on or beside its own place, or a bare call against a name's letters, refuses. |
-| 119 `paragraph_kind` | Every paragraph a selection touches made a heading, or all of them one list, numbered list or quote ([EDITING](EDITING.md#paragraph-kinds)): a format's selection (visual flag, wrapper and state zero, Source UTF-16 range, ten target ids), then a word holding the kind in bits 0–7 (0 heading, 1 list, 2 numbered list, 3 quote) and a heading's level, 1 to 6, in bits 8–15, zero for the others (route `command`, `paragraph-kind`); one transaction and Undo step, refused as a whole. |
 | 77 `page_tree` | One checked action on subjects named by ID or `#N`: move, group, ungroup, rename, translate, delete, front, back (sibling-scoped), set (one `\group` option), materialize, copy, mask, page-copy, detach, page-delete. Renaming an id-less node is `derived`, a written group's name `name-invalid`; a transform, clip, mask or opacity off a group is `not-group`; moving a node an arrangement places is `coordinates`; a mask over a leaf writing `layer:` is `layered`; a copy needing what only its source says is `not-copyable`, a detach under a later decoration `decoration-order`; deleting a generated or blank page is `derived`, one of a spread's two `spread`, another file's `included`. |
 
 The frame inspector's Shape, Path side, Path align and Path effect write `shape:`, `along:` and the
@@ -406,7 +415,8 @@ Gestures use the current native capability; refusals are explicit, change nothin
 back to source editing. A source barrier orders earlier source input before a visual intention.
 Accepted continuations keep their proven owner and cannot retarget a replacement publication; a
 layout or admission failure never discards committed source. Enter submits a paragraph intention;
-Shift+Enter a line break, `\newline{}` at the caret or over the selection, an Undo step of its own
+Shift+Enter a line break, `\newline` at the caret or over the selection (`\newline()` where what
+follows would continue its name), an Undo step of its own
 whose caret stands at the next line's start, where Backspace takes it whole; in a caption it is
 the way to break a line, though a caption holding one refuses Backspace and Delete for now (Undo
 takes it back) (`tests/editor_line_break_browser.mjs`). Collapsed deletion sends the key with its adjacent native range, widened to
@@ -508,12 +518,32 @@ a click on the next line put the caret at the next line's start, where typing ap
 click at the line's end put it after the line's last character. Typed, the character lands at that
 position and the caret is drawn right after it (`tests/editor_caret_affinity_browser.mjs`).
 
+A document has its caret once its first page is ready (`apps/editor/src/core/load_caret.ts`, at
+the adoption that makes the page editable): typing needs no click. A document this tab had open
+before goes back to where its caret last rested, in view, when its text is still the text that
+place was taken in (the same length and SHA-256, the place kept as UTF-16 source offsets in the
+tab's `sessionStorage`); any other, or a place that no longer resolves, starts at its first text in
+page order, and a place on a page still pending is shown once that page is. The place is mapped by
+the worker (13 `reveal_source`) once typing rests or a caret the person placed stays half a second,
+and kept when the tab is hidden or left and before
+another document replaces it, never while typing. The keyboard comes to the page with that first
+page only: not after a press or Tab elsewhere while the document loaded, not from an open dialog or
+a form field, not while the editor's window is in the background (the page's sandboxed frame takes
+the focus only from the editor's focused window or a press of its own), and not on a touch-only
+device, where the caret shows and the on-screen keyboard stays down. A document with no editable text has no caret and the keyboard stays where it is.
+A reconnection keeps the person's caret. `tests/editor_load_caret_browser.mjs` proves it on both
+routes.
+
 The view follows the caret the person moves, as Word's does: a caret key (arrows, Home and End,
 Ctrl+Home and Ctrl+End, PageUp and PageDown, Shift extending), a carried one once it lands, an edit
 typed on the page (text, Enter, Backspace, Delete), Undo and Redo, Find and Show on Page scroll the
 page's own window the least that shows the caret, or a selection's moving end, with about two lines
 round it, across pages and at any zoom; PageDown and PageUp move it about a view's height by lines,
-the view going with it. Nothing else scrolls: after a wheel or scrollbar scroll the view stays where
+the view going with it. A move that reaches a page still pending (PUBLISHING "Pending pages"):
+Ctrl+Home, Ctrl+End or Ctrl+A whose story's edge may stand on one, or PageUp and PageDown whose
+view's worth of lines goes on to one, is handed to the editor, which completes every page and then
+makes it, so the caret is placed only on an exact page; a move the person makes meanwhile drops it.
+Nothing else scrolls: after a wheel or scrollbar scroll the view stays where
 it was put until the caret next moves, and an edit made in Source leaves the page's view be
 (`tests/editor_caret_view_browser.mjs`). `tests/native_caret.mjs` and
 `tests/editor_selection_delete_browser.mjs` (a selection by click, keys or drag deleted by
@@ -589,7 +619,7 @@ How writing commands ([LANGUAGE §8](LANGUAGE.md#8-writing-details)) behave unde
 - Table cells are their text's: typed into, deleted in and formatted (Strong, Emphasis, Strike,
   Underline, a named format) in place, upright or turned, wherever the table is written, as a list
   item's and a caption's text are. Enter in a cell, at the caret or over a selection, writes a line
-  break, `\newline{}`, as one typed there: a bare cell holds no blank line, and a cell's paragraphs
+  break, `\newline`, as one typed there: a bare cell holds no blank line, and a cell's paragraphs
   are written in Source as `\cell{…}`. The empty line a break at a cell's text end opens takes the
   caret (turned as the line before it), and Backspace there removes that break. Deleting a bare
   cell's last character writes it `\cell{}`, whose empty body keeps the caret, as emptying a written
@@ -711,7 +741,9 @@ insertions of one typing run, each where the last ended, are one step until a wo
 punctuation after a letter join it, the next letter opens one; a batch holding several is that many
 steps in one commit. The first key over a selection opens the run with the replacement, so one Undo
 restores the word typed over. Text typed at once after a deletion took formatting away is written in
-it again (EDITING "Inside fixed formatting"); the run goes on inside it, joining that step.
+it again (EDITING "Inside fixed formatting"); the run goes on inside it, joining that step. Undo and
+Redo are disabled with no step to take, and their keys then do nothing and say nothing, as Word's
+(`tests/editor_load_caret_browser.mjs`).
 
 A step closes at any other change (deletion, Enter, paste, formatting, a panel command), at Undo,
 Redo, save and export, and at a new run: the client names each typed command's run (`typing`, a
@@ -720,7 +752,7 @@ selection move, focus change, paste and composition, whose commit is a step of i
 renders and refusals leave the run. An insertion holding a line break is not typing. Letters are
 Word_Break ALetter, Hebrew_Letter, Katakana, Numeric, ExtendNumLet, joiners and marks, and Other
 scalars past Latin-1 outside the punctuation and symbol blocks (`litryn_unicode_word_typed`). On the
-page a character the source spells otherwise (`\x`, `\space{}`) cuts the step where its spelling
+page a character the source spells otherwise (`\x`, `\space`) cuts the step where its spelling
 stands; an insertion spelled otherwise, or not a single insertion at the run's end, opens one.
 
 Backspace or Delete held is one step: a typed deletion adjoining the newest step of typed deletions
@@ -1079,7 +1111,7 @@ else the exact range the worker maps the page's selection to (generated text has
 on the caret's empty line, else after its paragraph; a list, quote or heading takes the caret's
 paragraph: its own text, inside the bodies around it, so a story's first and last paragraphs
 (`\paginate(text){First.` … `Last.}`) convert as the others do, and an empty paragraph
-(`\blankline{}`) becomes one with text to type over. Document commands refuse while a composition or the page's input is unfinished.
+(`\blankline`) becomes one with text to type over. Document commands refuse while a composition or the page's input is unfinished.
 
 Insert Heading, Insert Contents (and the lists of tables and figures) and Insert Endnotes write
 their command on a line of its own.
@@ -1269,7 +1301,7 @@ configuration. Numbers name operations.
 | Styles dock (Window › Styles) | built by `apps/editor/src/ui/dock/dock.ts` and `styles_list.ts`: `dock.panel`, `dock.styles`, `styles.dock` with one `styles.row` per style keyed by its id (No style keyed `''`), `styles.menu` holding `style.apply-paragraph`, `style.apply-selection`, `style.apply-story`, `style.apply-element`, `styles.edit-style`, `styles.new`; `styles.action-error` | setting | A style for the caret's paragraph, the selection, the story, or (`style:`) the heading, list, item or figure at the caret; No style removes an own one. |
 | Edit Style (Type › Edit Style…) | built by `apps/editor/src/ui/dialogs/edit_style.ts`: `edit-style.dialog` (its `data-revision` the reading shown), `edit-style.style`, `edit-style.state`, `edit-style.section`, `edit-style.field`, `edit-style.origin`, `edit-style.reset` and `edit-style.error` (keyed by option), each field's link glyph `properties.link` and its menu as Properties for text's, the Font family list `typography.font-families`; the commands `style.edit`, `style.set`, `style.reset`, `value.set`, `value.fix`, `value.show-source` | setting | One option of Document or a declared style, read along the base chain; Reset removes the style's own. Font lists offer the document's families (Tinos when none), then the catalogue's (`policies.fonts`). |
 | New Style from Preset | built by `apps/editor/src/ui/dialogs/new_style.ts`: `new-style.dialog`, `new-style.name`, `new-style.preset`, `new-style.create`, `new-style.close`; the command `style.create` | action | A `\style` with those of Book body's, Narrow column's or Display heading's values that change what the document's style gives it (59). |
-| Properties for text (a page caret) | `properties.text`: the style bar's `style-bar.paragraph`, its `style-bar.overrides` (`+n`) and `style-bar.menu` (`style-bar.apply-story`, `style-bar.apply-selection`, `style-bar.update-style`, `style-bar.clear-overrides`, `style-bar.new-from-selection`, `style-bar.edit-style`, `style-bar.new-style`), each section `paragraph.section` (keyed by title) with its refusal line `paragraph.error` (keyed by field), `paragraph.alignment`, `paragraph.direction`, the Enabled switches `paragraph.hyphenation` and `paragraph.drop-cap`, the range parts and penalties `paragraph.value` and `paragraph.toggle` (keyed by field), each field's `properties.origin` mark and its `properties.reset`, the List section `paragraph.list` with `paragraph.list-field` (keyed by option) and `paragraph.list-error`, a shared value's or an expression's link mark `properties.link` (keyed by field) and its menu `properties.link-menu` with `properties.link-all` and `properties.link-fixed` when a commit asks, else `properties.link-replace` and `properties.link-source` | setting | A field of each paragraph selected, a text property on selected text its `\format` ([EDITING](EDITING.md#properties-over-a-selection)), or of its `\list` (95, 56) or style (33); a shared value or expression offers 79, 80 or Show in Source; ▾ gives the style to the story (31) or selection (32) or moves own fields. |
+| Properties for text (a page caret) | `properties.text`: the style bar's `style-bar.paragraph`, its `style-bar.overrides` (`+n`) and `style-bar.menu` (`style-bar.apply-story`, `style-bar.apply-selection`, `style-bar.update-style`, `style-bar.clear-overrides`, `style-bar.new-from-selection`, `style-bar.edit-style`, `style-bar.new-style`), each section `paragraph.section` (keyed by title) with its refusal line `paragraph.error` (keyed by field), `paragraph.alignment`, `paragraph.direction`, the Enabled switches `paragraph.hyphenation` and `paragraph.drop-cap`, the range parts and penalties `paragraph.value` and `paragraph.toggle` (keyed by field), each field's `properties.origin` mark and its `properties.reset`, the List section `paragraph.list` with `paragraph.list-field` (keyed by option) and `paragraph.list-error`, a shared value's or an expression's link mark `properties.link` (keyed by field) and its menu `properties.link-menu` with `properties.link-all` and `properties.link-fixed` when a commit asks, else `properties.link-replace` and `properties.link-source` | setting | A field of the caret's paragraph or its `\list` (95, 56) or style (33); a shared value or expression offers 79, 80 or Show in Source; ▾ gives the style to the story (31) or selection (32) or moves own fields. |
 | Bold, Italic, Underline, Strike | `format.strong`, `format.emphasis`, `format.underline`, `format.strike` | setting | `\strong`, `\emph`, `\underline`, `\strike` (Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+X). |
 | Type → Superscript, Subscript | `format.superscript`, `format.subscript` | setting | `^{…}` or `_{…}` (Ctrl+., Ctrl+,). |
 | Frame, image and graphic properties | `publishing-x`, `publishing-y`, `publishing-width`, `publishing-height`, `publishing-inset`, `publishing-gutter`, `publishing-columns`, `publishing-column-balance`, `publishing-frame`, `publishing-frame-apply`, `publishing-frame-fill`, `publishing-frame-stroke`, `publishing-frame-stroke-width`, `publishing-frame-column-rule`, `publishing-frame-corner`, `publishing-frame-corner-which`, `publishing-frame-styled`, `publishing-frame-shape`, `publishing-frame-path-side`, `publishing-frame-path-align`, `publishing-frame-path-effect`, `publishing-frame-vertical-align`, `publishing-frame-first-baseline`, `publishing-frame-first-baseline-length`, `publishing-frame-edge`, `publishing-frame-edge-paint`, `publishing-frame-edge-width`, `publishing-page`, `publishing-after`, `publishing-new-id`, `publishing-frame-create`, `publishing-image`, `publishing-image-*`, `publishing-graphic`, `publishing-graphic-*`, `frame-columns-apply`, `publishing-composer` | setting | The owning declaration's values; other fields and comments stay. |
@@ -1300,7 +1332,7 @@ configuration. Numbers name operations.
 | Reorder pages | `publishing-page-order`, `publishing-page-earlier`, `publishing-page-later`; `page-menu.earlier`, `page-menu.later` | action | 37. |
 | Object and Page menus | `menu.object` (`object-menu.front`, `.forward`, `.backward`, `.back`, `.group`, `.ungroup`, `.isolate`, then Show in Source), `menu.page` (`page-menu.add`, `.add-paginate`, `.delete`, `.earlier`, `.later`, `.copy-layout`, `.decorations`, `.settings`), `pages.menu` (`pages.menu-add`, `-delete`, `-earlier`, `-later`) | action | Registry commands Layers or Pages act on as their own buttons do. |
 | Fit frame to text, Extend to fit | `publishing-fit`, `publishing-extend` | action | 61. |
-| Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `heading.promote`, `heading.demote`, `outline-promote`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.page-break`, `insert.column-break`, `insert.frame-break`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. A break (Ctrl+Enter page, Ctrl+Shift+Enter column) writes `\break(kind)` between paragraphs: at a paragraph's start before it, at its end after it (with `\blankline{}` for the caret when nothing follows), inside it splitting it there; it refuses over a selection and inside formatting, a link or a note. |
+| Insert and Type structure | `insert.heading-1`, `insert.heading-2`, `insert.heading-3`, `heading.promote`, `heading.demote`, `outline-promote`, `insert.code`, `insert.list`, `insert.numbered-list`, `insert.quote`, `insert.link`, `insert.reference`, `insert.page-reference`, `insert.tab`, `insert.table`, `table.cell-rotation`, `table.merge-cells`, `insert.discretionary-hyphen`, `insert.page-break`, `insert.column-break`, `insert.frame-break`, `insert.footnote`, `insert.endnote`, `insert.endnotes`, `insert.math`, `insert.equation`, `insert.contents`, `insert.table-contents`, `insert.figure-contents` | action | Ordinary native commands, a cell's `rotation`, merged cells (113). References offer every target and every page, frame, story and paginate with an id, giving the target an id first when it has none. A break (Ctrl+Enter page, Ctrl+Shift+Enter column) writes `\break(kind)` between paragraphs: at a paragraph's start before it, at its end after it (with `\blankline` for the caret when nothing follows), inside it splitting it there; it refuses over a selection and inside formatting, a link or a note. |
 | Outline → List numbering, Marker, Marker gap | `list-numbering-form`, `list-numbering`, `list-numbering-format`, `list-numbering-format-label`, `list-numbering-apply`, `list-numbering-error`, `list-marker`, `list-marker-apply`, `list-marker-gap`, `list-marker-gap-apply` | setting | `numbering:` (a style or a format with `{n}`), `marker:` or `marker-gap:` on the `\list` at the caret. |
 | Source pane, Undo, Redo | `view.show-source`, `selection.show-in-source`, `selection.reveal-document`, `semantic-goto`, `edit.undo`, `edit.redo` | action | The one source and journal. |
 | Dependencies | `file.project-files`, `dependencies-dialog`, `dependencies-close`, `dependency-cancel`, `dependency-file`, `dependency-text` | action | A library in its own scope, never the document's journal. |

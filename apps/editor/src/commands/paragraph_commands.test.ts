@@ -62,27 +62,14 @@ test("Source's caret writes the paragraph its reading maps it to on the page", a
     assert.deepEqual((changes[0]!.change as { target: string[] }).target, ['m']);
 });
 
-test('a field over several paragraphs is one change; their style is chosen one at a time', async () => {
-    const { context, changes } = setup({ paragraphs: 2 });
-    const set = { field: 'hyphenate', value: '0', document: '1' };
-    assert.deepEqual(await run('paragraph.set', context, set), { kind: 'ok' });
-    assert.equal(changes.length, 1);
-    const style = await run('paragraph.set-style', context, { style: 'Body', document: '1' });
-    assert.match((style as { reason: string }).reason, /one paragraph/);
-    assert.equal(changes.length, 1);
-});
-
-test('no mapped caret, several paragraphs given a style or a bad value refuse with no change', async () => {
+test('no mapped caret, several paragraphs or a bad value refuse with no change', async () => {
     const reason = async (context: CommandContext, arg: object, id = 'paragraph.set') =>
         ((await run(id, context, arg)) as { reason: string }).reason;
     const hyphenate = { field: 'hyphenate', value: '0', document: '1' };
     const source = setup({ onPage: false });
     assert.match(await reason(source.context, hyphenate), /could not be read/);
     const several = setup({ paragraphs: 2 });
-    assert.match(
-        await reason(several.context, { style: 'Body', document: '1' }, 'paragraph.set-style'),
-        /one paragraph/,
-    );
+    assert.match(await reason(several.context, hyphenate), /one paragraph/);
     const values = setup();
     assert.match(
         await reason(values.context, { field: 'word-spacing.min', value: '120', document: '1' }),

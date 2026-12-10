@@ -28,6 +28,14 @@ litryn_result litryn_authored_string_span(const litryn_authored_result *authored
                                           litryn_authored_handle value, size_t start, size_t length,
                                           litryn_authored_origin *out);
 
+/* Whether a String's literal bytes hold a run no UTF-8 holds, and where the first is: its source
+ * bytes, the run maximal within its fragment, as text's stand-in for one is (LANGUAGE "Problems
+ * and their stand-ins", 3380). A value holding one is a value in error at those bytes. */
+litryn_result litryn_authored_string_malformed(const litryn_source *source, litryn_source_id id,
+                                               const litryn_authored_result *authored,
+                                               litryn_authored_handle value, bool *found,
+                                               litryn_authored_origin *out);
+
 /* A list option's value read as a list (LANGUAGE "Values"): a sequence's entries in order,
  * or one item written without brackets, which is the list of that one item; `[]` is empty. The
  * one place a list option admits its short form: each reader then admits each item as its own.

@@ -944,17 +944,17 @@ static void setting_value(lua_State *state, int index, const char *key, litryn_c
     }
     else if (type == LUA_TSTRING)
     {
-        /* Lua has no Symbol: a link's `to` with a colon is an address (every address has a
+        /* Lua has no Symbol: a link's `target` with a colon is an address (every address has a
          * scheme, and an id holds no colon), otherwise an id; a `numbering` with a brace is a
          * format, otherwise a style's name. */
         const char *bytes = lua_tostring(state, index);
-        const bool text = (!strcmp(key, "to") && strchr(bytes, ':')) ||
+        const bool text = (!strcmp(key, "target") && strchr(bytes, ':')) ||
                           (!strcmp(key, "numbering") && strchr(bytes, '{'));
         out->kind = text ? LITRYN_CONTENT_SETTING_STRING : LITRYN_CONTENT_SETTING_SYMBOL;
         out->text = (const unsigned char *)lua_tolstring(state, index, &out->text_length);
         const char *qualifier = e->request->style_qualifier;
         if (qualifier && !text && qualified &&
-            (!strcmp(key, "id") || !strcmp(key, "to") || !strcmp(key, "style") ||
+            (!strcmp(key, "id") || !strcmp(key, "target") || !strcmp(key, "style") ||
              library_value(e, key, out->text, out->text_length)))
         {
             out->text = qualified_name(state, out->text, &out->text_length);
@@ -3839,11 +3839,11 @@ static int visual_call(lua_State *state)
         visual_text(state, &s, "}");
         lua_pop(state, 1);
     }
-    else if (!count && kind != VISUAL_USE)
+    else if (!count)
     {
-        /* `{}` ends a command without options (LANGUAGE §2); a use's would be its `\\body`
-         * text, and a visual's spelling stands only among visuals, where nothing follows it. */
-        visual_text(state, &s, "{}");
+        /* `()` ends a command without options (LANGUAGE §12 "Tokens"), whatever a script puts
+         * after its spelling. */
+        visual_text(state, &s, "()");
     }
     visual_join(state, &s);
     size_t length = 0;

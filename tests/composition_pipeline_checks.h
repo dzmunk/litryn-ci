@@ -500,7 +500,7 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
         CHECK(litryn_source_length(f->source) < sizeof(original) &&
               litryn_source_copy(f->source, litryn_source_revision(f->source), 0,
                                  litryn_source_length(f->source), original) == LITRYN_OK);
-        const char *body = strstr(original, "\\story(s,through:[first,last]){A\\newline{}B");
+        const char *body = strstr(original, "\\story(s,through:[first,last]){A\\newline()B");
         CHECK(body && current_stops == 2);
         const size_t start = (size_t)(body - original) + strlen("\\story(s,through:[first,last]){");
         for (size_t i = 0; i < edit.count; ++i)
@@ -2207,11 +2207,7 @@ static bool cap_layout_with(const char *styles, const char *frame, const char *b
     litryn_composition_spec policy;
     CHECK(litryn_document_composition(document.result, &policy) == LITRYN_OK);
     test_allocator_state fonts_memory = {0};
-    /* Bookkeeping for a story of a few hundred words, not an allowance. */
-    static test_allocation tracked[8192];
-    memset(tracked, 0, sizeof(tracked));
-    test_allocator_state memory = {.tracking = tracked,
-                                   .tracking_capacity = sizeof(tracked) / sizeof(*tracked)};
+    test_allocator_state memory = {0};
     litryn_font_opentype *fonts;
     CHECK(open_fonts(&fonts_memory, &fonts, 0));
     CHECK(litryn_font_opentype_face_metrics(fonts, (litryn_typesetting_face){1}, &out->regular) ==
@@ -3443,7 +3439,7 @@ static bool first_line_styles(void)
     /* A first line ending at a \newline styles the text before it alone. */
     CHECK(styled_layout(lead, "\\frame(f,x:1in,y:1in,width:4in,height:5in,inset:0in,gutter:0in)",
                         "f",
-                        "\\block(opening){Short opening\\newline{}then the rest of a paragraph "
+                        "\\block(opening){Short opening\\newline()then the rest of a paragraph "
                         "long enough to run past the measure of the frame and onto more lines.}",
                         &set) &&
           set.refused == LITRYN_TYPESETTING_SHAPED);
@@ -3585,13 +3581,13 @@ static bool frame_composition_pipeline(void)
         "  \\frame(whole,x:1in,y:3in,width:3in,height:2in,inset:0in,gutter:0in,columns:1)\n"
         "  \\frame(rfirst,x:1in,y:5in,width:1in,height:1in/4,inset:0in,gutter:0in,columns:1)\n"
         "}\n"
-        "\\story(s,through:[first,last]){A\\newline{}B\\newline{}\\letter\\newline{}D\\newline{}"
+        "\\story(s,through:[first,last]){A\\newline()B\\newline()\\letter\\newline()D\\newline()"
         "E}\n"
         "\\story(whole-text,through:[whole]){\\block(composer:line){\\strong{Whole} "
         "\\emph{story.} \\letter \\echo{forwarded}}}\n"
         "\\story(reading,through:[rfirst,rlast]){One two three four five six seven eight nine "
         "ten.}\n"
-        "\\story(blank-text,through:[blank]){\\blankline{}}\n"
+        "\\story(blank-text,through:[blank]){\\blankline()}\n"
         "\n"
         "\n"
         "\n"

@@ -139,8 +139,7 @@ function facts(state: EditorState, reading: ParagraphReading): ParagraphFacts {
         indentAfter: after,
         links: linksOf(state, texts),
         computed,
-        // A field acts on every paragraph selected; the style bar's actions on one alone.
-        blocked: '',
+        blocked: s.paragraphs === 1 ? '' : say('paragraph.select-one'),
         invalid: !!s.outcome,
     };
 }

@@ -18,9 +18,9 @@ import { loadPart } from './state/code_parts';
 
 // Owns activePane, zoom, fitWidth, progressShow and progressHide.
 // Foreign access is restricted to these explicit application ports.
-// The UTF-8 bytes of text in base64, as Open takes a file's bytes.
-function base64(text: string) {
-    return base64Encode(encoder.encode(text));
+// The UTF-8 bytes of text, or exact bytes, in base64, as Open takes a file's bytes.
+function base64(text: string | Uint8Array) {
+    return base64Encode(typeof text === 'string' ? encoder.encode(text) : text);
 }
 
 /** The shell's legacy owner: the panes, zoom and the status line. */
@@ -91,7 +91,6 @@ export function createUi(
         | 'focusSource'
         | 'command'
         | 'replaceDocument'
-        | 'newDocumentCaret'
         | 'stageTiming'
     >,
 ): Ui {
@@ -479,7 +478,6 @@ export function createUi(
     // history, exact bytes. No starter identity reaches the session.
     async function openStarter(starter: Starter) {
         const previous = ports.current?.document;
-        ports.newDocumentCaret = true;
         await ports.replaceDocument('open', {
             bytes: base64(starter.source),
             name: starter.filename,

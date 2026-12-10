@@ -1,4 +1,6 @@
 /* Inline scopes under typing and deletion: wrappers, links, styled spans, marks and graphemes. */
+#include <ctype.h>
+
 #include "test_editor_session.h"
 
 /* Backspace and Delete beside a paragraph break Enter left in a formatting wrapper (the
@@ -168,7 +170,7 @@ static bool wrapper_break_deletion(void)
         {WP "Hej med\\underline{ dig. H}\n\n\\underline{v}ordan}\n", 14, false, false,
          WP "Hej med\\underline{ dig. Hv}ordan}\n"},
         {WP "Hej med\\underline{ dig. H}\n\n\\underline{v}ordan}\n", 13, true, true,
-         WP "Hej med\\underline{ dig.\\space{}}\n\n\\underline{v}ordan}\n"},
+         WP "Hej med\\underline{ dig.\\space}\n\n\\underline{v}ordan}\n"},
         {WP "Hej med\\color((r: 160, g: 40, b: 20)){ dig. H}\n\n\\color((r: 160, g: 40, b: "
             "20)){v}ordan}\n",
          14, true, true, WP "Hej med\\color((r: 160, g: 40, b: 20)){ dig. Hv}ordan}\n"},
@@ -639,7 +641,7 @@ static bool wrapper_edges_and_emptying(void)
 
     /* All of a wrapper's text selected (between the markers) and deleted where its paragraph
      * ends at a line end or in a \\block's body: the wrapper goes, a whole paragraph leaving
-     * `\\blankline{}` with the spaces at its edges, a space it would hide written `\\space{}`; a
+     * `\\blankline` with the spaces at its edges, a space it would hide written `\\space`; a
      * space it holds inside a paragraph stays in it; a line end before a forced break is kept
      * (EDITING "The general edit"). */
     static const struct
@@ -648,12 +650,12 @@ static bool wrapper_edges_and_emptying(void)
     } rows[] = {
         {"a\\strong{[bc]}\n\nd", "a\n\nd"},
         {"a\\strong{[bc]}\nd", "a\nd"},
-        {"\\block{ab\n\n\\strong{[cd]}\n\nef gh}", "\\block{ab\n\n\\blankline{}\n\nef gh}"},
-        {"\\block{ab\n\n\\strong{\\emph{[cd]}}\n\nef gh}", "\\block{ab\n\n\\blankline{}\n\nef gh}"},
-        {"\\block{ab \\strong{[cd]}\n\nef gh}", "\\block{ab\\space{}\n\nef gh}"},
-        {"\\block{ab\n\n\\strong{ [cd]}\n\nef gh}", "\\block{ab\n\n\\blankline{}\n\nef gh}"},
+        {"\\block{ab\n\n\\strong{[cd]}\n\nef gh}", "\\block{ab\n\n\\blankline\n\nef gh}"},
+        {"\\block{ab\n\n\\strong{\\emph{[cd]}}\n\nef gh}", "\\block{ab\n\n\\blankline\n\nef gh}"},
+        {"\\block{ab \\strong{[cd]}\n\nef gh}", "\\block{ab\\space\n\nef gh}"},
+        {"\\block{ab\n\n\\strong{ [cd]}\n\nef gh}", "\\block{ab\n\n\\blankline\n\nef gh}"},
         {"a\\strong{ [cd]}e", "a\\strong{ }e"},
-        {"a\\strong{[bc]}\n\\newline{}d", "a\n\\newline{}d"},
+        {"a\\strong{[bc]}\n\\newline()d", "a\n\\newline()d"},
     };
 
     for (int mode = 0; mode < 2; ++mode)
@@ -890,7 +892,7 @@ static bool grapheme_across_wrapper(void)
         {"x []a@\xcc\x81}c", 1, "x c"},
         {"x a@\xcc\x81[]b}c", -1, "x @b}c"},
         {"x a@\xcc\x81}[]c", -1, "x c"},
-        {"xy []a@\xcc\x81}", 1, "xy\\space{}"},
+        {"xy []a@\xcc\x81}", 1, "xy\\space"},
         {"a@\xcc\x81[]b} y", -1, "@b} y"},
         /* Backspace at the start of the paragraph after one ending in such a grapheme joins
          * them; the grapheme stays. */
@@ -1307,7 +1309,7 @@ static bool link_text_editing(void)
  * gives across root paragraphs, each wrapper keeping its remaining text, apart, nested ones too, a
  * paragraph between deleted whole; a wrapper left no text goes, typed text keeps the wrapper it is
  * typed in. Of two ordinary spaces brought together in a flow the later goes (the root spells
- * one `\\space{}`; EDITING "The general edit"). As the session's default and as the worker runs it,
+ * one `\\space()`; EDITING "The general edit"). As the session's default and as the worker runs it,
  * equal to cold, one Undo step, Redo exact. */
 static bool block_wrapper_range_deletion(void)
 {
@@ -1634,8 +1636,8 @@ static bool span_breaks(void)
         {3, 3, true, NULL, "it \n\n\1\2in her own hand\3\4.", 2, false},
         {18, 18, true, NULL, "it \1\2in her own hand\3\4\n\n.", 18, false},
         {18, 18, true, NULL, "it \1\2in her own hand\3\4\n\n.", 18, true},
-        {8, 13, true, NULL, "it \1\2in he\3\4\n\n\1\2\\space{}hand\3\4.", 8, false},
-        {1, 5, true, NULL, "i\n\n\1\2\\space{}her own hand\3\4.", 1, false},
+        {8, 13, true, NULL, "it \1\2in he\3\4\n\n\1\2\\space()hand\3\4.", 8, false},
+        {1, 5, true, NULL, "i\n\n\1\2\\space()her own hand\3\4.", 1, false},
         {1, 5, false, "", "i\1\2 her own hand\3\4.", 1, false},
         {1, 5, false, "Q", "iQ\1\2 her own hand\3\4.", 2, false},
         {12, 19, false, "", "it \1\2in her ow\3\4", 12, false},
@@ -2276,19 +2278,19 @@ static bool flow_typing_and_seams(void)
          FS "ab\xcc\x81"
             "d}\n",
          4},
-        /* A paragraph's whole wrapper: a `\blankline{}` there takes the caret. */
+        /* A paragraph's whole wrapper: a `\blankline` there takes the caret. */
         {FS "Ab\n\n\\strong{cd}\n\n\\strong{v}}\n", 0, 4, false, 5, true, "",
-         FS "Ab\n\n\\strong{cd}\n\n\\blankline{}}\n", 4},
+         FS "Ab\n\n\\strong{cd}\n\n\\blankline}\n", 4},
 
     /* That blank line, and one between paragraphs of a \\block: typed into, Enter after it,
      * Backspace and Delete removing it, as in root text. */
-#define FB(scope, tail) FS "Ab\n\n\\" scope "{cd\n\n\\blankline{}" tail "}}\n"
+#define FB(scope, tail) FS "Ab\n\n\\" scope "{cd\n\n\\blankline()" tail "}}\n"
         {FB("block", ""), 1, 4, false, 0, false, NULL, FS "Ab\n\n\\block{cd}}\n", 4},
         {FB("block", "\n\nef"), 4, 4, false, 0, false, "Z", FS "Ab\n\n\\block{cd\n\nZ\n\nef}}\n",
          5},
         {FB("block", "\n\nef"), 1, 4, false, 0, false, NULL, FS "Ab\n\n\\block{cd\n\nef}}\n", 4},
         {FB("block", "\n\nef"), 2, 4, false, 0, false, NULL, FS "Ab\n\n\\block{cd\n\nef}}\n", 4},
-        {FB("block", "\n\nef"), 3, 4, false, 0, false, NULL, FB("block", "\n\n\\blankline{}\n\nef"),
+        {FB("block", "\n\nef"), 3, 4, false, 0, false, NULL, FB("block", "\n\n\\blankline\n\nef"),
          4},
 #undef FB
     };
@@ -2357,7 +2359,7 @@ static bool flow_typing_and_seams(void)
                     fprintf(stderr, "flow typing and seams: row %zu caret %zu\n", row, caret);
                 CHECK(caret == rows[row].caret);
                 /* The blank line left in the \format is typed into where the caret was left. */
-                if (!rows[row].key && strstr(rows[row].expected, "\\blankline{}"))
+                if (!rows[row].key && strstr(rows[row].expected, "\\blankline()"))
                 {
                     litryn_live_edit_target blank;
                     CHECK(settled_caret(session, &blank));
@@ -2373,10 +2375,10 @@ static bool flow_typing_and_seams(void)
                     CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
                           receipt.status == LITRYN_OK && receipt.update.committed);
                     char typed[128];
-                    const char *blank_at = strstr(rows[row].expected, "\\blankline{}");
+                    const char *blank_at = strstr(rows[row].expected, "\\blankline()");
                     CHECK(snprintf(typed, sizeof(typed), "%.*sZ%s",
                                    (int)(blank_at - rows[row].expected), rows[row].expected,
-                                   blank_at + strlen("\\blankline{}")) < (int)sizeof(typed));
+                                   blank_at + strlen("\\blankline()")) < (int)sizeof(typed));
                     CHECK(bytes_are(session, typed));
                     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                           report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
@@ -2470,12 +2472,16 @@ static bool history_caret(litryn_editor_session *session, size_t sequence, bool 
     return caret_left(session, caret);
 }
 
-/* How many `\space{}` the bytes hold. */
+/* How many `\space` the bytes hold. */
+/* The word spaces written `\\space`, bare or ended by `()`, not a `\\space(kind)`. */
 static size_t spaces_written_in(const char *bytes)
 {
     size_t count = 0;
-    for (const char *at = strstr(bytes, "\\space{}"); at; at = strstr(at + 1, "\\space{}"))
-        ++count;
+    for (const char *at = strstr(bytes, "\\space"); at; at = strstr(at + 1, "\\space"))
+    {
+        const char next = at[6];
+        count += next == '(' ? at[7] == ')' : !isalnum((unsigned char)next) && next != '-';
+    }
     return count;
 }
 
@@ -2559,7 +2565,7 @@ static bool history_leaves_the_caret(void)
                     CHECK(committed);
                     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                           report.phase == LITRYN_LIVE_READY);
-                    /* A deletion that keeps the space beside it as `\space{}` (EDITING "Literal
+                    /* A deletion that keeps the space beside it as `\space` (EDITING "Literal
                      * spaces") restores and makes again that space too: the caret stands after
                      * it. */
                     const size_t kept = spaces_written(session) > spaces_written_in(documents[d]);
@@ -2861,11 +2867,9 @@ static bool keys_edit_at_every_stop(void)
  * `marked`, as the Source selection sends it (UTF-16 units). The resulting bytes in `out` and
  * whether it committed: a commit equals cold and is one Undo step, Redo exact; a refusal keeps
  * every byte. */
-/* `shape`, a command on the selection `[`…`]` marks in `marked` (`[]` a caret), made on the
- * source without the marks: its bytes after in `out`, *committed when it committed; Undo restores
- * the source and Redo the result exactly, and the result is what a cold build of it composes. */
-static bool command_marked(const char *marked, const litryn_editor_command *shape, char *out,
-                           size_t out_size, bool *committed)
+static bool format_marked(const char *marked, litryn_authored_wrapper_kind wrapper,
+                          litryn_authored_edit_wrapper_state state, char *out, size_t out_size,
+                          bool *committed)
 {
     char source[1024];
     const char *from_mark = strchr(marked, '[');
@@ -2893,22 +2897,13 @@ static bool command_marked(const char *marked, const litryn_editor_command *shap
     litryn_live_report report;
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
-    litryn_editor_command c = *shape;
-    c.sequence = 1;
-    c.revision = litryn_editor_session_state(session).revision;
-    if (shape->format_visual)
-    {
-        /* On the page: the shape's from and to are the selection's logical stops. */
-        litryn_live_edit_target focus;
-        CHECK(stop_target(session, shape->from, false, &c.target));
-        CHECK(shape->to == shape->from || stop_target(session, shape->to, true, &focus));
-        c.target.focus = shape->to == shape->from ? c.target.anchor : focus.anchor;
-    }
-    else
-    {
-        c.from = from;
-        c.to = to;
-    }
+    litryn_editor_command c = {.sequence = 1,
+                               .revision = litryn_editor_session_state(session).revision,
+                               .kind = LITRYN_EDITOR_SET_FORMAT,
+                               .wrapper = wrapper,
+                               .wrapper_state = state,
+                               .from = from,
+                               .to = to};
     litryn_editor_receipt receipt;
     CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
     *committed = receipt.status == LITRYN_OK && receipt.update.committed;
@@ -2931,15 +2926,6 @@ static bool command_marked(const char *marked, const litryn_editor_command *shap
     litryn_editor_session_destroy(session);
     CHECK(!memory.live_count);
     return true;
-}
-
-static bool format_marked(const char *marked, litryn_authored_wrapper_kind wrapper,
-                          litryn_authored_edit_wrapper_state state, char *out, size_t out_size,
-                          bool *committed)
-{
-    const litryn_editor_command c = {
-        .kind = LITRYN_EDITOR_SET_FORMAT, .wrapper = wrapper, .wrapper_state = state};
-    return command_marked(marked, &c, out, out_size, committed);
 }
 
 /* Select, then apply (EDITOR_APP "Select, then apply"): Strong and Emphasis on a selection across
@@ -3008,201 +2994,6 @@ static bool format_across_paragraphs(void)
     return true;
 }
 
-/* Paragraph kinds (EDITING "Paragraph kinds"): every paragraph a selection touches becomes a
- * heading, or all of them one list or one quote, each paragraph's bytes kept exact, formatting
- * included, in one Undo step; a heading changes its level; what would not parse refuses. */
-static bool paragraph_kinds(void)
-{
-    enum
-    {
-        H = LITRYN_LIVE_KIND_HEADING,
-        L = LITRYN_LIVE_KIND_LIST,
-        N = LITRYN_LIVE_KIND_NUMBERED,
-        Q = LITRYN_LIVE_KIND_QUOTE
-    };
-
-    static const struct
-    {
-        const char *marked;
-        unsigned kind, level;
-        const char *expected; /* NULL: nothing written. */
-    } cases[] = {
-        /* A caret makes its paragraph a heading; level 1 is not written. */
-        {"\\paginate(text){One.\n\nT[]wo.\n\nThree.}\n", H, 1,
-         "\\paginate(text){One.\n\n\\heading{Two.}\n\nThree.}\n"},
-        /* Three lines and Heading 2: three headings, their formatting kept. */
-        {"\\paginate(text){[One \\strong{bold}.\n\nTwo.\n\nThr]ee.}\n", H, 2,
-         "\\paginate(text){\\heading(level: 2){One \\strong{bold}.}\n\n"
-         "\\heading(level: 2){Two.}\n\n\\heading(level: 2){Three.}}\n"},
-        /* A heading among them changes only its level; one already that level is left. */
-        {"\\paginate(text){\\heading{[One}\n\nTwo.\n\n\\heading(level: 2){Thr]ee}}\n", H, 2,
-         "\\paginate(text){\\heading(level: 2){One}\n\n\\heading(level: 2){Two.}\n\n"
-         "\\heading(level: 2){Three}}\n"},
-        {"\\paginate(text){\\heading(level: 2){T[]wo}}\n", H, 1,
-         "\\paginate(text){\\heading{Two}}\n"},
-        {"\\paginate(text){\\heading(level: 2){T[]wo}}\n", H, 2, NULL},
-        /* A list: one item a paragraph, one to a line. */
-        {"\\paginate(text){Lead.\n\n[One \\emph{a}.\n\nTwo.\n\nThr]ee.}\n", L, 0,
-         "\\paginate(text){Lead.\n\n\\list{\n\\item{One \\emph{a}.}\n\\item{Two.}\n"
-         "\\item{Three.}\n}}\n"},
-        {"\\paginate(text){On[]e.}\n", N, 0,
-         "\\paginate(text){\\list(kind: numbered){\n\\item{One.}\n}}\n"},
-        /* Items already: nothing to do. */
-        {"\\paginate(text){\\list{\n\\item{[One.}\n\\item{Tw]o.}\n}}\n", L, 0, NULL},
-        /* A quote round all of them, the paragraphs between kept. */
-        {"\\paginate(text){Lead.\n\n[One.\n\nTw]o.\n\nEnd.}\n", Q, 0,
-         "\\paginate(text){Lead.\n\n\\quote{One.\n\nTwo.}\n\nEnd.}\n"},
-        /* A comment line between two paragraphs stays between their items. */
-        {"\\paginate(text){[One.\n-- note\n\nTw]o.}\n", L, 0,
-         "\\paginate(text){\\list{\n\\item{One.}\n-- note\n\n\\item{Two.}\n}}\n"},
-        /* A quote round a heading and the paragraph after it. */
-        {"\\paginate(text){\\heading{O[ne}\n\nTw]o.}\n", Q, 0,
-         "\\paginate(text){\\quote{\\heading{One}\n\nTwo.}}\n"},
-        /* A scope round both paragraphs: a heading inside formatting does not parse. */
-        {"\\paginate(text){\\emph{[One.\n\nTwo.]}}\n", H, 1, NULL},
-        /* A story's first and last paragraphs, their body's braces left round them. */
-        {"\\paginate(text){F[]irst one.\n\nMiddle.\n\nLast one.}\n", L, 0,
-         "\\paginate(text){\\list{\n\\item{First one.}\n}\n\nMiddle.\n\nLast one.}\n"},
-        {"\\paginate(text){First one.\n\nMiddle.\n\nLa[]st one.}\n", Q, 0,
-         "\\paginate(text){First one.\n\nMiddle.\n\n\\quote{Last one.}}\n"},
-        /* A paragraph over lines keeps them. */
-        {"\\paginate(text){A long\nti[]tle}\n", H, 2,
-         "\\paginate(text){\\heading(level: 2){A long\ntitle}}\n"},
-        /* Crlf source writes its own line ending. */
-        {"\\paginate(text){[One.\r\n\r\nTw]o.}\r\n", L, 0,
-         "\\paginate(text){\\list{\r\n\\item{One.}\r\n\\item{Two.}\r\n}}\r\n"},
-        /* A Source caret on a heading's header, or at either end of its text. */
-        {"\\paginate(text){\\h[]eading{Title}}\n", H, 2,
-         "\\paginate(text){\\heading(level: 2){Title}}\n"},
-        {"\\paginate(text){[]\\heading(level: 3){Title}}\n", H, 1,
-         "\\paginate(text){\\heading{Title}}\n"},
-        {"\\paginate(text){\\heading{[]Title}}\n", H, 2,
-         "\\paginate(text){\\heading(level: 2){Title}}\n"},
-        {"\\paginate(text){\\heading{Title[]}}\n", Q, 0,
-         "\\paginate(text){\\quote{\\heading{Title}}}\n"},
-        /* A heading's own label and options kept; a frame's text takes its heading inside. */
-        {"\\paginate(river){\n\\heading(weir, level: 1){Th[e w]eir}\n\nBelow the weir.\n}\n", H, 2,
-         "\\paginate(river){\n\\heading(weir, level: 2){The weir}\n\nBelow the weir.\n}\n"},
-        {"\\page(plate, size: a6){\\frame(pb, x: 10mm, y: 10mm, width: 40mm, height: "
-         "20mm){[Plate]}}"
-         "\n",
-         H, 2,
-         "\\page(plate, size: a6){\\frame(pb, x: 10mm, y: 10mm, width: 40mm, height: "
-         "20mm){\\heading(level: 2){Plate}}}\n"},
-        /* A paragraph in a block takes its heading inside the block, its item round it. */
-        {"\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){Co[]ver}}\n", H, 2,
-         "\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){\\heading(level: "
-         "2){Cover}}}\n"},
-        {"\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){\nCo[]ver\n}}\n", H, 1,
-         "\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){\n\\heading{Cover}\n}}\n"},
-        {"\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){Co[]ver}}\n", L, 0,
-         "\\style(lead, font-size: 11pt)\n\\paginate(text){\\list{\n\\item{\\block(lead){"
-         "Cover}}\n}}\n"},
-        /* Paragraphs of a block holding several: each its own heading, all of them one list. */
-        {"\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){[One.\n\nTw]o.}}\n", H, 2,
-         "\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){\\heading(level: "
-         "2){One.}\n\n\\heading(level: 2){Two.}}}\n"},
-        {"\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){[One.\n\nTw]o.}}\n", L, 0,
-         "\\style(lead, font-size: 11pt)\n\\paginate(text){\\block(lead){\\list{\n\\item{One.}"
-         "\n\\item{Two.}\n}}}\n"},
-        /* A list item or a caption takes no heading. */
-        {"\\paginate(text){\\list{\n\\item{O[]ne.}\n}}\n", H, 2, NULL},
-    };
-
-    bool every = true;
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
-    {
-        char out[1024];
-        bool committed = false;
-        const litryn_editor_command c = {.kind = LITRYN_EDITOR_PARAGRAPH_KIND,
-                                         .paragraph_kind =
-                                             (litryn_live_paragraph_kind)cases[i].kind,
-                                         .level = cases[i].level};
-        CHECK(command_marked(cases[i].marked, &c, out, sizeof(out), &committed));
-        const bool expected =
-            cases[i].expected ? committed && !strcmp(out, cases[i].expected) : !committed;
-        if (!expected)
-        {
-            fprintf(stderr, "paragraph kind %zu: %s\n got  %s\n want %s\n", i,
-                    committed ? "committed" : "refused", out,
-                    cases[i].expected ? cases[i].expected : "(nothing written)");
-        }
-        every &= expected;
-    }
-    CHECK(every);
-    printf("PASS headings, lists and quotes over every paragraph a selection touches, bytes kept, "
-           "one Undo step\n");
-    return true;
-}
-
-/* Properties over a selection (EDITING "Properties over a selection"): a text property set on
- * selected text is a `\format` round the selected text of each paragraph it touches; with a caret
- * it is the paragraph's own; a paragraph field set over several paragraphs is written on each of
- * them; each one Undo step. */
-static bool properties_over_selection(void)
-{
-    static const litryn_editor_command language = {
-        .kind = LITRYN_EDITOR_PARAGRAPH_FIELDS,
-        .furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
-        .frame_fields = 1,
-        .property = {.field = LITRYN_PRESENTATION_LANGUAGE,
-                     .text = (const unsigned char *)"fr",
-                     .length = 2}};
-    static const litryn_editor_command keep = {.kind = LITRYN_EDITOR_PARAGRAPH_FIELDS,
-                                               .furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
-                                               .frame_fields = 2,
-                                               .paragraph_field = LITRYN_PUBLISHING_KEEP_TOGETHER,
-                                               .paragraph_choice = 1,
-                                               .paragraph_length = {{0, 1, false}, {0, 1, false}}};
-
-    static const struct
-    {
-        const char *marked;
-        const litryn_editor_command *command;
-        size_t from, to;      /* The page's logical stops. */
-        const char *expected; /* NULL: refused. */
-    } cases[] = {
-        {"\\paginate(text){One [two] three.}\n", &language, 4, 7,
-         "\\paginate(text){One \\format(language: \"fr\"){two} three.}\n"},
-        {"\\paginate(text){One [two.\n\nThr]ee.}\n", &language, 4, 11,
-         "\\paginate(text){One \\format(language: \"fr\"){two.}\n\n"
-         "\\format(language: \"fr\"){Thr}ee.}\n"},
-        {"\\paginate(text){One []two.\n\nThree.}\n", &language, 4, 4,
-         "\\paginate(text){\\block(language:\"fr\"){One two.}\n\nThree.}\n"},
-        {"\\paginate(text){One [two.\n\nThr]ee.}\n", &keep, 4, 11,
-         "\\paginate(text){\\block(keep-together:true){One two.}\n\n"
-         "\\block(keep-together:true){Three.}}\n"},
-        {"\\paginate(text){\\heading{One [two}\n\nThr]ee.}\n", &keep, 4, 11,
-         "\\paginate(text){\\heading(keep-together:true){One two}\n\n"
-         "\\block(keep-together:true){Three.}}\n"},
-    };
-
-    bool every = true;
-    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
-    {
-        char out[1024];
-        bool committed = false;
-        litryn_editor_command c = *cases[i].command;
-        c.format_visual = true;
-        c.from = cases[i].from;
-        c.to = cases[i].to;
-        CHECK(command_marked(cases[i].marked, &c, out, sizeof(out), &committed));
-        const bool expected =
-            cases[i].expected ? committed && !strcmp(out, cases[i].expected) : !committed;
-        if (!expected)
-        {
-            fprintf(stderr, "properties %zu: %s\n got  %s\n want %s\n", i,
-                    committed ? "committed" : "refused", out,
-                    cases[i].expected ? cases[i].expected : "(nothing written)");
-        }
-        every &= expected;
-    }
-    CHECK(every);
-    printf("PASS a property over a selection: text properties round the selected text, paragraph "
-           "fields on every paragraph touched, one Undo step\n");
-    return true;
-}
-
 static bool session_cases(case_selection *selection)
 {
     bool passed = true;
@@ -3220,8 +3011,6 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(flow_typing_and_seams());
     SESSION_CASE(marks_in_format_scope());
     SESSION_CASE(format_across_paragraphs());
-    SESSION_CASE(paragraph_kinds());
-    SESSION_CASE(properties_over_selection());
     return passed;
 }
 

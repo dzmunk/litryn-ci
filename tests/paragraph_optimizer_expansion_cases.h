@@ -168,9 +168,9 @@ static bool expansion_matrix(void)
 {
     const char *texts[] = {"aaa bbb ccc ddd",
                            "a b c b d",
-                           "ab\\space{}cd ef gh",
+                           "ab\\space()cd ef gh",
                            "ab  cd ef gh",
-                           "aa bb\\newline{}cc dd",
+                           "aa bb\\newline()cc dd",
                            "ab cd ef gh",
                            "אב גד הו זח",
                            "ab אב cd ef",
@@ -224,7 +224,7 @@ static bool expansion_matrix(void)
  * write it: the exact search, the interactive search and the exhaustive oracle agree. */
 static bool expansion_one_sided(void)
 {
-    const char *texts[] = {"aaa bbb ccc ddd", "a b c b d", "ab cd ef gh", "ab\\space{}cd ef gh"};
+    const char *texts[] = {"aaa bbb ccc ddd", "a b c b d", "ab cd ef gh", "ab\\space()cd ef gh"};
     size_t cases = 0;
     for (size_t ti = 0; ti < 4; ++ti)
         for (unsigned side = 0; side < 2; ++side)
@@ -293,7 +293,7 @@ static bool expansion_chain(void)
     return true;
 }
 
-static bool expansion_work(size_t words, bool liang)
+static bool expansion_work(size_t words, bool liang, bool reference)
 {
 #ifndef LITRYN_TEST_LIANG
     if (liang)
@@ -348,11 +348,14 @@ static bool expansion_work(size_t words, bool liang)
         CHECK(r.work.candidates == words * 3);
     litryn_paragraph_optimizer_view v;
     CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
-    litryn_paragraph_optimizer_report reference;
-    litryn_paragraph_optimizer_view rv;
-    CHECK(optimize(&q, &reference, &rv));
-    CHECK(expansion_fingerprint(&rv) == expansion_fingerprint(&v));
-    litryn_paragraph_optimizer_destroy(reference.result);
+    if (reference)
+    {
+        litryn_paragraph_optimizer_report exact;
+        litryn_paragraph_optimizer_view rv;
+        CHECK(optimize(&q, &exact, &rv));
+        CHECK(expansion_fingerprint(&rv) == expansion_fingerprint(&v));
+        litryn_paragraph_optimizer_destroy(exact.result);
+    }
     printf("expansion work words=%zu liang=%u candidates=%zu full=%zu fragment_queries=%zu "
            "patch_queries=%zu intrinsic=%zu policy=%zu allocations=%zu value=%016llx\n",
            words, liang, r.work.candidates, r.work.materialized_edges,
@@ -771,7 +774,7 @@ static bool expansion_l1(void)
     setup s = {0};
     backend b = {.upem = 4};
     language lp = {0};
-    CHECK(prepare(&s, "ab\\space{}cd", 0, &b, LITRYN_TYPESETTING_RTL));
+    CHECK(prepare(&s, "ab\\space()cd", 0, &b, LITRYN_TYPESETTING_RTL));
     litryn_hyphenation_result *h;
     CHECK(hyphenate(&s, &lp, &h));
     spacing unused = {0};

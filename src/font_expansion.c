@@ -502,21 +502,6 @@ static litryn_result segment(builder *b)
     return s;
 }
 
-litryn_result litryn_font_expansion_build(litryn_allocator allocator,
-                                          const litryn_font_expansion_request *request,
-                                          litryn_font_expansion_report *out)
-{
-    if (!litryn_allocator_is_valid(allocator) || !request || !request->justification || !out)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_justification_view jv;
-    litryn_line_compose_view cv;
-    TRY(litryn_justification_get(request->justification, &jv));
-    TRY(litryn_line_compose_get(jv.composition, &cv));
-    return litryn_font_expansion_build_view(allocator, request, &cv, &jv, out);
-}
-
 static litryn_result
 build_masked(litryn_allocator allocator, const litryn_font_expansion_request *request,
              const litryn_line_compose_view *cv, const litryn_justification_view *jv,
@@ -651,13 +636,19 @@ litryn_result litryn_font_expansion_get(const litryn_font_expansion_result *r,
     return LITRYN_OK;
 }
 
-litryn_result litryn_font_expansion_build_view(litryn_allocator a,
-                                               const litryn_font_expansion_request *q,
-                                               const litryn_line_compose_view *c,
-                                               const litryn_justification_view *j,
-                                               litryn_font_expansion_report *out)
+litryn_result litryn_font_expansion_build(litryn_allocator allocator,
+                                          const litryn_font_expansion_request *request,
+                                          litryn_font_expansion_report *out)
 {
-    return build_masked(a, q, c, j, out, NULL, 0);
+    if (!litryn_allocator_is_valid(allocator) || !request || !request->justification || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_justification_view jv;
+    litryn_line_compose_view cv;
+    TRY(litryn_justification_get(request->justification, &jv));
+    TRY(litryn_line_compose_get(jv.composition, &cv));
+    return build_masked(allocator, request, &cv, &jv, out, NULL, 0);
 }
 
 litryn_result litryn_font_expansion_build_selected(litryn_allocator a,
