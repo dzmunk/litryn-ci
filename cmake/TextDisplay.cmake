@@ -69,10 +69,6 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_input.mjs")
             set_tests_properties(litryn.native_input PROPERTIES LABELS "editor;integration"
                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60)
-            add_test(NAME litryn.native_caret COMMAND "${LITRYN_NODE_EXECUTABLE}"
-                "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_caret.mjs")
-            set_tests_properties(litryn.native_caret PROPERTIES LABELS "editor;integration"
-                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60)
             add_test(NAME litryn.native_edit_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_edit_wasm.mjs"
                 "$<TARGET_FILE:litryn_native_edit_tests>" "${LITRYN_INSPECTION_ASSETS}" "$<TARGET_FILE:litryn_native_navigation_tests>")
@@ -316,7 +312,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
             target_compile_definitions(litryn_composition_output_tests PRIVATE _POSIX_C_SOURCE=200809L)
             target_include_directories(litryn_composition_output_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
             # sqrt: a call, not a folded constant, where nothing optimizes (Clang Debug).
-            target_link_libraries(litryn_composition_output_tests PRIVATE litryn::core m)
+            target_link_libraries(litryn_composition_output_tests PRIVATE litryn::core litryn_platform m)
             litryn_configure_target(litryn_composition_output_tests)
             # In shards, each its own process and folder: the three slowest cases one a shard, the
             # rest round-robin over the others (test_composition_output.c's case table).
@@ -334,7 +330,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
             add_executable(litryn_pdfx_output_tests tests/test_pdfx_output.c)
             target_compile_definitions(litryn_pdfx_output_tests PRIVATE _POSIX_C_SOURCE=200809L)
             target_include_directories(litryn_pdfx_output_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
-            target_link_libraries(litryn_pdfx_output_tests PRIVATE litryn::core)
+            target_link_libraries(litryn_pdfx_output_tests PRIVATE litryn::core litryn_platform)
             litryn_configure_target(litryn_pdfx_output_tests)
             add_test(NAME litryn.pdfx_output COMMAND litryn_pdfx_output_tests
                 "$<TARGET_FILE:litryn>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/pdfx-output")
@@ -343,6 +339,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
             # A table built in Lua is the same table written in source, PDF and facts alike.
             add_executable(litryn_generated_tables_tests tests/test_generated_tables.c)
             target_compile_definitions(litryn_generated_tables_tests PRIVATE _POSIX_C_SOURCE=200809L)
+            target_link_libraries(litryn_generated_tables_tests PRIVATE litryn_platform)
             litryn_configure_target(litryn_generated_tables_tests)
             add_test(NAME litryn.generated_tables COMMAND litryn_generated_tables_tests
                 "$<TARGET_FILE:litryn>" "${CMAKE_CURRENT_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}")

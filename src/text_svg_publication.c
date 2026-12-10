@@ -521,6 +521,9 @@ static litryn_result render_view(litryn_allocator a, const litryn_text_display_v
             s = w.pdf ? litryn_text_svg_emit_pdf(&w, &v, fonts, draw, entries, slots, bleed)
                       : litryn_text_svg_emit(&w, &v, fonts, draw, entries, slots);
             text_shades_release(&w);
+            litryn_deallocate(w.bytes.allocator, w.heads, w.head_capacity * sizeof(*w.heads),
+                              _Alignof(struct line_head));
+            w.temporary_bytes -= w.head_capacity * sizeof(*w.heads);
             litryn_text_svg_mask_regions_release(&w);
         }
     }

@@ -181,6 +181,10 @@ export const queryGiven = (
 export const queryOutline = (s: Session, document: string, revision: string) =>
     asking(s, () => s.deps.post('outline', { document, revision }));
 
+/** The objects written in text, read from the last publication of `revision`. */
+export const queryTextObjects = (s: Session, document: string, revision: string) =>
+    asking(s, () => s.deps.post('text-objects', { document, revision }));
+
 export async function querySourceAt(
     s: Session,
     target: string[],
