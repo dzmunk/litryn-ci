@@ -274,7 +274,7 @@ typedef struct litryn_authored_format_range_request
  * `\emph`, `\strike` holding a blank line), transparent flow in one root Paragraph: a join across a
  * blank line or a range over several of its paragraphs (deleted as written, never merging two
  * spaces, exposing an edge space or emptying an inline scope), all of one Text's text in a wrapper
- * holding a break, or whole paragraphs among others, which leave one persistent `\blankline`
+ * holding a break, or whole paragraphs among others, which leave one persistent `\blankline{}`
  * (refused in an inline scope, where it takes no caret). With the request's replacement, a range
  * across a blank line of such a flow is replaced by that typed text, encoded as typing writes it,
  * the caret after it. The Unicode seams are the caller's to prove. *out_applies is false, with
@@ -359,7 +359,7 @@ litryn_result litryn_authored_anchored_join_plan(litryn_allocator allocator,
 /* Collapsed Backspace at the start of such a flow's paragraph, or Delete at its end: a join with
  * the neighbouring paragraph across their blank line (litryn_authored_flow_delete_plan's policy),
  * wherever in the flow's scopes it stands (first or last in a wrapper's body, or in a wrapper
- * beside the caret's Text), or removal of an empty paragraph's `\blankline` there. *out_applies
+ * beside the caret's Text), or removal of an empty paragraph's `\blankline{}` there. *out_applies
  * is false for any other caret. */
 litryn_result litryn_authored_flow_join_plan(litryn_allocator allocator,
                                              const litryn_authored_text_edit_request *request,
@@ -370,7 +370,7 @@ litryn_result litryn_authored_flow_join_plan(litryn_allocator allocator,
                                              litryn_authored_edit_capability *out_capability,
                                              litryn_authored_edit_measurement *out_measurement);
 
-/* Collapsed Backspace or Delete on an empty paragraph's `\blankline` in a \block's body: the
+/* Collapsed Backspace or Delete on an empty paragraph's `\blankline{}` in a \block's body: the
  * marker and the blank line towards the neighbouring paragraph go. *out_applies is false when
  * the marker is not in such a flow or has no paragraph on that side. */
 litryn_result litryn_authored_flow_blank_plan(litryn_allocator allocator,
@@ -660,34 +660,10 @@ litryn_result litryn_edit_content_interior(const litryn_authored_text_edit_reque
                                            litryn_authored_edit_measurement *,
                                            litryn_authored_edit_capability *);
 
-/* Typed text as typing writes it into prose: a line feed `\newline`, a space run touching a
- * horizontal neighbour (`left`, `right`) or a second space `\space`, syntax-bearing punctuation
+/* Typed text as typing writes it into prose: a line feed `\newline{}`, a space run touching a
+ * horizontal neighbour (`left`, `right`) or a second space `\space{}`, syntax-bearing punctuation
  * escaped, a `|` too when `pipe` (a bare row's body). Sizes with destination NULL, adding the
  * width to *at; false on overflow. */
 bool litryn_authored_edit_encode_typed(unsigned char *destination, size_t *at, const void *text,
                                        size_t length, bool left, bool right, bool pipe);
-
-/* The empty option list that ends a command name where text would continue or attach to it
- * (LANGUAGE "Tokens"). Every atom the planners write ends with it there, and only there. */
-#define LITRYN_EDIT_NAME_END "()"
-
-/* Whether a command name written before `next` and `after` (source bytes, or -1 past the end)
- * needs LITRYN_EDIT_NAME_END to end it (LANGUAGE "Tokens"): a letter or digit would continue the
- * name, `(` attach options, `{` a body and `[` a literal group; a hyphen continues it once a letter
- * or digit stands after it, as typing may put one, and a dot with a letter after it makes a
- * qualified name. Before anything else (a space, a line end, a dot ending a sentence, other
- * punctuation, a closing brace or the end) the name ends by itself; a letter later written after
- * such a dot ends the name before the dot in the same edit (litryn_edit_command_join). The one
- * rule for every atom the editor writes (`\newline`, `\space`, `\tab`, `\blankline`,
- * `\page-number`, `\page-count`). */
-bool litryn_edit_name_needs_end(int next, int after);
-
-/* Drops the name end of each `\newline`, `\blankline`, `\space` and `\tab` written in `bytes`
- * (`*length` bytes, the source bytes `next` and `after` following them) where
- * litryn_edit_name_needs_end
- * says the name ends by itself. Only planner output and escaped literal text may be passed, so
- * every unescaped atom there is one a planner wrote. `*mark`, a position in `bytes`, moves with the
- * bytes after it. */
-void litryn_edit_end_atoms(unsigned char *bytes, size_t *length, int next, int after, size_t *mark);
-
 #endif

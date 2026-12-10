@@ -987,14 +987,13 @@ static bool admission_hints(void)
         doc_close(&unpainted);
     }
     {
-        /* Options end a call's name (LANGUAGE §12 "Tokens"): a drawn outline, a leaf, a path
-         * segment and a declaration need nothing more before the next command, and `()` ends a
-         * bare one. */
+        /* An empty {} after a call that takes no body means nothing (LANGUAGE §12): a drawn
+         * outline, a leaf, a path segment and a declaration end their names with it. */
         doc ended;
-        CHECK(ready_doc(&ended, "\\let(w:1in)\n" SHAPE_R BODY("\\o(x:0in,y:0in," COLOR ")" RECT
-                                                              "\\path(" COLOR
-                                                              "){\\move(x:0in,y:0in)\\to(x:w,y:0in)"
-                                                              "\\to(x:0in,y:w)\\close()}")));
+        CHECK(ready_doc(&ended, "\\let(w:1in){}\n" SHAPE_R BODY(
+                                    "\\o(x:0in,y:0in," COLOR "){}" RECT "{}"
+                                    "\\path(" COLOR "){\\move(x:0in,y:0in){}\\to(x:w,y:0in){}"
+                                    "\\to(x:0in,y:w)\\close{}}")));
         CHECK(ended.view.graphic_count == 3);
         doc_close(&ended);
     }

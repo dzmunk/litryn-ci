@@ -107,8 +107,8 @@ static bool empty_line_caret_alignment(void)
         litryn_native_edit_cell_kind kind;
     } shapes[] = {
         {"empty story", "", LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH},
-        {"blank paragraph", "One.\n\n\\blankline()\n\nTwo.", LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH},
-        {"empty hard line", "One.\\newline()\\newline()Two.", LITRYN_NATIVE_EDIT_HARDLINE}};
+        {"blank paragraph", "One.\n\n\\blankline{}\n\nTwo.", LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH},
+        {"empty hard line", "One.\\newline{}\\newline{}Two.", LITRYN_NATIVE_EDIT_HARDLINE}};
 
     static const struct
     {
@@ -622,7 +622,11 @@ static bool kerned_ragged_case(const char *sentence, const char *align, bool hyp
 
     session_native.reuse_plans = reuse;
     session_native.verify_pages = reuse;
-    test_allocator_state memory = {0};
+    /* Each prepared boundary is held for the search: more live allocations than the default
+     * bookkeeping holds. */
+    static test_allocation tracking[65536];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 65536};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *session;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2311 + reuse,

@@ -2721,8 +2721,8 @@ litryn_result litryn_publish_binding_removal(const litryn_source *source, litryn
 
 /* A declaration's option removed (`\\paginate(column-balance: true){…}`): as
  * litryn_publish_binding_removal, and where it is the list's one option, the list goes with it, as
- * its body or line end ends the name. Only a declaration's own list: a record's one field or an
- * inline call's options keep litryn_publish_binding_removal's refusal. */
+ * options are never written empty. Only a declaration's own list: a record's one field or an inline
+ * call's options keep litryn_publish_binding_removal's refusal. */
 litryn_result litryn_publish_option_removal(const litryn_source *source, litryn_u64 revision,
                                             litryn_authored_origin binding,
                                             litryn_authored_origin *out)

@@ -191,14 +191,14 @@ static bool heading_keeps_with_list(void)
 /* An empty paragraph written as `\blankline` takes a caret and typing like any empty paragraph
  * (EDITING "Empty paragraphs"), also inside a \block wrapping a story's text: its target is proved
  * in the block's body, and its edit is planned there too. "Fresh" is typed a key at a time at the
- * caret each edit leaves, into a bare `\blankline` and a `\blankline()`, each equal to cold. */
+ * caret each edit leaves, into a bare `\blankline` and a `\blankline{}`, each equal to cold. */
 static bool blankline_in_block_typing(void)
 {
 #define BLANK_DOC(body) \
     "\\style(basic,align:justify)\n\\document(style:basic)\n\n" \
     "\\page(page,width:8in,height:10in){\n  \\frame(frame,x:1in,y:1in,width:6in,height:8in)\n}\n" \
     "\\story(story,through:[frame]){\\block(composer:paragraph){" body "}}\n"
-    static const char *const sources[] = {BLANK_DOC("\\blankline"), BLANK_DOC("\\blankline()")};
+    static const char *const sources[] = {BLANK_DOC("\\blankline"), BLANK_DOC("\\blankline{}")};
     static const char typed[] = BLANK_DOC("Fresh");
 #undef BLANK_DOC
     for (size_t k = 0; k < 2; ++k)
@@ -258,7 +258,7 @@ static bool blankline_in_block_typing(void)
     return true;
 }
 
-/* A letter deleted from a paragraph followed by a \blankline paragraph, and Enter then Backspace
+/* A letter deleted from a paragraph followed by a \blankline{} paragraph, and Enter then Backspace
  * at its end, with plans reused and every reused stage verified: each prepare equals its cold
  * build, the empty paragraph's bytes having moved though no chunk maps them. */
 static bool deletion_before_blankline(void)
@@ -266,7 +266,7 @@ static bool deletion_before_blankline(void)
     static const char source[] =
         "\\style(b,leading:15pt,font-size:11pt)\n"
         "\\artwork(mark){\\rectangle(x:0in,y:0in,width:0.25in,height:0.25in)}\n"
-        "\\paginate(s,width:3in,height:3in,margin:0.25in){Ztai\n\n\\blankline()}\n";
+        "\\paginate(s,width:3in,height:3in,margin:0.25in){Ztai\n\n\\blankline{}}\n";
     test_allocator_state memory = {0};
     litryn_live_native_policy worker = worker_policy(true);
     litryn_live_policy policy = session_policy();
@@ -285,7 +285,7 @@ static bool deletion_before_blankline(void)
     CHECK(bytes_are(session,
                     "\\style(b,leading:15pt,font-size:11pt)\n"
                     "\\artwork(mark){\\rectangle(x:0in,y:0in,width:0.25in,height:0.25in)}\n"
-                    "\\paginate(s,width:3in,height:3in,margin:0.25in){Zti\n\n\\blankline()}\n"));
+                    "\\paginate(s,width:3in,height:3in,margin:0.25in){Zti\n\n\\blankline{}}\n"));
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
     CHECK(equals_cold(session, &report));
@@ -307,13 +307,13 @@ static bool deletion_before_blankline(void)
     CHECK(bytes_are(session,
                     "\\style(b,leading:15pt,font-size:11pt)\n"
                     "\\artwork(mark){\\rectangle(x:0in,y:0in,width:0.25in,height:0.25in)}\n"
-                    "\\paginate(s,width:3in,height:3in,margin:0.25in){Zti\n\n\\blankline()}\n"));
+                    "\\paginate(s,width:3in,height:3in,margin:0.25in){Zti\n\n\\blankline{}}\n"));
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
     CHECK(equals_cold(session, &report));
     litryn_editor_session_destroy(session);
     CHECK(!memory.live_count);
-    puts("PASS a letter deleted, and Enter then Backspace, before a \\blankline() paragraph, plans "
+    puts("PASS a letter deleted, and Enter then Backspace, before a \\blankline{} paragraph, plans "
          "reused and verified, each equal to cold");
     return true;
 }
@@ -1050,7 +1050,7 @@ static bool verbatim_indented_editing(void)
     litryn_editor_session_destroy(session);
     size_t changed[4] = {0}, joined[2] = {0}, edges[2] = {0};
     static const char joined_lead[] =
-        "\\paginate(s){Lead.ab\\newline\\space\\space()cd\\newline\\newline()ef\n\nLast.}\n";
+        "\\paginate(s){Lead.ab\\newline{}\\space{}\\space{}cd\\newline{}\\newline{}ef\n\nLast.}\n";
     for (size_t i = 0; i < stops; ++i)
     {
         for (int kind = 0; kind < 4; ++kind)
@@ -1215,18 +1215,18 @@ static bool lane_reading_order(void)
 #define LANE_BELOW "\n\nBelow the lanes.}\n"
     static const char across[] =
         LANE_HEAD "height:0.84in,columns:2,gutter:0.25in,inset:0in)}\n" LANE_STORY
-                  "\\block(split:2,split-gutter:0.1in){aa one\\newline()bb two\\newline()cc "
-                  "three\\newline()dd four\\newline()ee five\\newline()ff six\\newline()gg "
-                  "seven\\newline()hh eight\\newline()ii nine\\newline()jj ten}" LANE_BELOW;
+                  "\\block(split:2,split-gutter:0.1in){aa one\\newline{}bb two\\newline{}cc "
+                  "three\\newline{}dd four\\newline{}ee five\\newline{}ff six\\newline{}gg "
+                  "seven\\newline{}hh eight\\newline{}ii nine\\newline{}jj ten}" LANE_BELOW;
     static const char two[] = LANE_HEAD
         "height:2in,inset:0in)}\n" LANE_STORY
-        "\\block(split:2,split-gutter:0.25in){first lane\\newline()second lane}" LANE_BELOW;
+        "\\block(split:2,split-gutter:0.25in){first lane\\newline{}second lane}" LANE_BELOW;
     static const char three[] = LANE_HEAD
         "height:2in,inset:0in)}\n" LANE_STORY
-        "\\block(split:3,split-gutter:0.25in){one\\newline()two\\newline()three}" LANE_BELOW;
+        "\\block(split:3,split-gutter:0.25in){one\\newline{}two\\newline{}three}" LANE_BELOW;
     static const char uneven[] = LANE_HEAD
         "height:2in,inset:0in)}\n" LANE_STORY
-        "\\block(split:2,split-gutter:0.25in){one\\newline()two\\newline()three}" LANE_BELOW;
+        "\\block(split:2,split-gutter:0.25in){one\\newline{}two\\newline{}three}" LANE_BELOW;
     static const char wrapped[] =
         LANE_HEAD "height:2in,inset:0in)\\rectangle(x:2in,y:0.6in,width:0.8in,height:0.3in,"
                   "wrap:bounds,wrap-side:both)}\n"
@@ -1576,7 +1576,7 @@ static bool blocks_inside_paragraph_editing(void)
  * session's default from every stop to stops ever further on a deletion and a letter typed over
  * the range, each either commits bytes that compose cold, equal to cold with and without reuse,
  * or refuses with the bytes kept: deleting the text on the lines after a heading or a block leaves
- * no `\\space()` after it. One source a case (`row`, of BLOCK_ALONE_ROWS), so the publication
+ * no `\\space{}` after it. One source a case (`row`, of BLOCK_ALONE_ROWS), so the publication
  * session's shards share them. */
 #define BLOCK_ALONE_ROWS 7
 

@@ -1626,7 +1626,7 @@ static void format_edits_order(litryn_authored_plan_edit *edits, size_t count)
 /* Where a selection endpoint lands after the edits: an edit at the endpoint counts before it when
  * `start` (its insertion joins the selection's start, or a shield joins its end). Such an edit's
  * deleted bytes lie after the endpoint: removing a wrapper's closer after a selected `\space`
- * and writing its `()` there leaves the endpoint after the `()`. */
+ * and writing its `{}` there leaves the endpoint after the `{}`. */
 litryn_result litryn_edit_range_format_map_endpoint(const litryn_authored_plan_edit *edits,
                                                     size_t count, size_t position, bool start,
                                                     size_t *out)
@@ -2465,9 +2465,8 @@ static litryn_result format_range_plan(
     for (size_t i = 0; i < count; ++i)
     {
         bool terminate;
-        bool dot;
-        status = litryn_edit_command_join(r->source, r->syntax, edits, count, i, &terminate, &dot,
-                                          &work, &capability);
+        status = litryn_edit_command_join(r->source, r->syntax, edits, count, i, &terminate, &work,
+                                          &capability);
         if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
         {
             goto done;
@@ -2479,12 +2478,9 @@ static litryn_result format_range_plan(
                 capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
                 goto done;
             }
-            /* The name end, and the dot it goes before, which the edit then takes in. */
+            edits[i].insert = (const unsigned char *)"{}";
+            edits[i].insert_length = 2;
             end_shield |= edits[i].start == selection_end;
-            edits[i].insert = (const unsigned char *)LITRYN_EDIT_NAME_END ".";
-            edits[i].insert_length = sizeof(LITRYN_EDIT_NAME_END) - 1 + dot;
-            edits[i].start -= dot;
-            edits[i].delete_length += dot;
         }
     }
     bool start_comment_shield = false;
@@ -3310,7 +3306,7 @@ litryn_result litryn_authored_paragraph_header_range_plan(
                 header->edits[i].start, header->edits[i].delete_length, header->edits[i].insert,
                 header->edits[i].insert_length};
             /* An edit stays inside the parentheses, or removes the whole list when its last
-             * option goes: a scope's body ends its name. */
+             * option goes: options are omitted, never written empty. */
             const bool whole = edits[i].start == arguments.start &&
                                edits[i].delete_length == arguments.length &&
                                edits[i].insert_length == 0;

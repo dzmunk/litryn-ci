@@ -13,7 +13,7 @@
 #include <string.h>
 
 #define PROOF_SOURCE_ID UINT64_C(91)
-#define FAILURE_SWEEP_LIMIT 4096u /* Each failure sweep reaches its success well before. */
+#define TRACKED_ALLOCATION_CAPACITY 4096u
 
 typedef struct proof_fixture
 {
@@ -23,6 +23,92 @@ typedef struct proof_fixture
     litryn_authored_result *flat;
     litryn_allocator authored_allocator;
 } proof_fixture;
+
+typedef struct tracked_allocation
+{
+    void *memory;
+    size_t size;
+    size_t alignment;
+} tracked_allocation;
+
+typedef struct failing_allocator
+{
+    tracked_allocation live[TRACKED_ALLOCATION_CAPACITY];
+    size_t attempts;
+    size_t allocations;
+    size_t deallocations;
+    size_t live_count;
+    size_t live_bytes;
+    size_t peak_bytes;
+    size_t fail_on_attempt;
+    bool metadata_error;
+} failing_allocator;
+
+static void *fail_allocate(void *user, size_t size, size_t alignment)
+{
+    failing_allocator *state = user;
+    void *memory = NULL;
+    ++state->attempts;
+    if (state->attempts == state->fail_on_attempt)
+    {
+        return NULL;
+    }
+    for (size_t i = 0; i < TRACKED_ALLOCATION_CAPACITY; ++i)
+    {
+        if (state->live[i].memory == NULL)
+        {
+            if (litryn_allocate(litryn_allocator_system(), size, alignment, &memory) != LITRYN_OK)
+            {
+                return NULL;
+            }
+            state->live[i] = (tracked_allocation){memory, size, alignment};
+            ++state->allocations;
+            ++state->live_count;
+            state->live_bytes += size;
+            if (state->live_bytes > state->peak_bytes)
+            {
+                state->peak_bytes = state->live_bytes;
+            }
+            return memory;
+        }
+    }
+    state->metadata_error = true;
+    return NULL;
+}
+
+static void fail_deallocate(void *user, void *memory, size_t size, size_t alignment)
+{
+    failing_allocator *state = user;
+    if (memory == NULL)
+    {
+        return;
+    }
+    for (size_t i = 0; i < TRACKED_ALLOCATION_CAPACITY; ++i)
+    {
+        if (state->live[i].memory == memory)
+        {
+            if (state->live[i].size != size || state->live[i].alignment != alignment ||
+                state->live_bytes < state->live[i].size)
+            {
+                state->metadata_error = true;
+            }
+            state->live_bytes -= state->live[i].size;
+            litryn_deallocate(litryn_allocator_system(), memory, state->live[i].size,
+                              state->live[i].alignment);
+            state->live[i] = (tracked_allocation){0};
+            ++state->deallocations;
+            --state->live_count;
+            return;
+        }
+    }
+    state->metadata_error = true;
+}
+
+static litryn_allocator failing_allocator_make(failing_allocator *state)
+{
+    const litryn_allocator allocator = {state, fail_allocate, fail_deallocate};
+    return allocator;
+}
 
 static void fixture_destroy(proof_fixture *fixture)
 {
@@ -1061,9 +1147,9 @@ static bool allocation_failure_replacement_case(const void *old_bytes, size_t ol
     {
         CHECK(fixture_build(&donor, replacement, replacement_length));
     }
-    for (size_t fail_offset = 1; fail_offset < FAILURE_SWEEP_LIMIT; ++fail_offset)
+    for (size_t fail_offset = 1; fail_offset < TRACKED_ALLOCATION_CAPACITY; ++fail_offset)
     {
-        test_allocator_state state = {0};
+        failing_allocator state = {0};
         proof_fixture fixture;
         litryn_authored_result *old = NULL;
         litryn_authored_result *updated = NULL;
@@ -1077,7 +1163,7 @@ static bool allocation_failure_replacement_case(const void *old_bytes, size_t ol
             1,           replacement_length == 0 ? NULL : donor.flat};
         size_t baseline_attempts;
         CHECK(fixture_build_with_allocator(&fixture, old_bytes, old_length,
-                                           test_allocator_make(&state)));
+                                           failing_allocator_make(&state)));
         CHECK(litryn_authored_reuse_initialize(fixture.flat, &old, NULL) == LITRYN_OK);
         litryn_authored_result_destroy(fixture.flat);
         fixture.flat = NULL;
@@ -1182,9 +1268,9 @@ static bool placement_rebase_failure_atomicity(void)
     bool reached_success = false;
     CHECK(make_paragraphs(64, &bytes, &length));
     CHECK(fixture_build(&donor, inserted, sizeof(inserted) - 1));
-    for (size_t fail_offset = 1; fail_offset < FAILURE_SWEEP_LIMIT; ++fail_offset)
+    for (size_t fail_offset = 1; fail_offset < TRACKED_ALLOCATION_CAPACITY; ++fail_offset)
     {
-        test_allocator_state state = {0};
+        failing_allocator state = {0};
         proof_fixture fixture;
         litryn_authored_result *base = NULL;
         litryn_authored_result *tight = NULL;
@@ -1195,7 +1281,8 @@ static bool placement_rebase_failure_atomicity(void)
             1, 2, length, length + sizeof(inserted) - 1, &change, 1};
         litryn_authored_reuse_edit edit = {&transition, {PROOF_SOURCE_ID}, NULL, 0, 0, donor.flat};
         size_t baseline_attempts;
-        CHECK(fixture_build_with_allocator(&fixture, bytes, length, test_allocator_make(&state)));
+        CHECK(
+            fixture_build_with_allocator(&fixture, bytes, length, failing_allocator_make(&state)));
         CHECK(litryn_authored_reuse_initialize(fixture.flat, &base, NULL) == LITRYN_OK);
         CHECK(test_reuse_rekey(base, 1, &tight) == LITRYN_OK);
         litryn_authored_result_destroy(base);
@@ -1854,7 +1941,7 @@ static bool allocation_and_retain_failures(void)
     size_t allocation_failures = 0;
     for (size_t fail_offset = 1; fail_offset < 512; ++fail_offset)
     {
-        test_allocator_state state = {0};
+        failing_allocator state = {0};
         proof_fixture fixture;
         proof_fixture donor;
         litryn_authored_result *old = NULL;
@@ -1867,7 +1954,7 @@ static bool allocation_and_retain_failures(void)
             &change, 1};
         litryn_authored_reuse_edit edit = {&transition, {PROOF_SOURCE_ID}, NULL, 0, 1, NULL};
         CHECK(fixture_build_with_allocator(&fixture, old_text, sizeof(old_text) - 1,
-                                           test_allocator_make(&state)));
+                                           failing_allocator_make(&state)));
         CHECK(fixture_build(&donor, replacement, sizeof(replacement) - 1));
         CHECK(litryn_authored_reuse_initialize(fixture.flat, &old, NULL) == LITRYN_OK);
         litryn_authored_result_destroy(fixture.flat);
@@ -1960,13 +2047,13 @@ static bool allocation_and_retain_failures(void)
 static bool initialization_validation_failure_propagation(void)
 {
     static const char text[] = "Alpha.\n\nBeta.\n";
-    test_allocator_state state = {0};
+    failing_allocator state = {0};
     proof_fixture fixture;
     litryn_authored_result *published;
     litryn_result status;
 
     CHECK(fixture_build_with_allocator(&fixture, text, sizeof(text) - 1,
-                                       test_allocator_make(&state)));
+                                       failing_allocator_make(&state)));
     published = fixture.flat;
     state.fail_on_attempt = state.attempts + 1;
     status = litryn_authored_reuse_initialize(fixture.flat, &published, NULL);
@@ -1991,10 +2078,10 @@ static bool configured_import_failure_atomicity(void)
 {
     static const char text[] = "\\document\n\nBefore \\format(font-weight: 700){A.\n\nB.} after."
                                "\n\n\\widget(title: {T}){X}{Y}";
-    test_allocator_state state = {0};
+    failing_allocator state = {0};
     proof_fixture fixture;
     CHECK(fixture_build_with_allocator(&fixture, text, sizeof(text) - 1,
-                                       test_allocator_make(&state)));
+                                       failing_allocator_make(&state)));
     const size_t live_count = state.live_count;
     const size_t live_bytes = state.live_bytes;
     bool completed = false;

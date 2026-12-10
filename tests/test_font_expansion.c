@@ -299,8 +299,8 @@ static bool fragments(void)
                           "א ב ג דדדדדדד",
                           "a אב גד b longlonglong",
                           "ab cd",
-                          "ab\\space()cd",
-                          "a\\newline()b",
+                          "ab\\space{}cd",
+                          "a\\newline{}b",
                           "a\342\200\250b",
                           "",
                           "a"};
@@ -703,7 +703,7 @@ static bool retained_bidi_fragment(void)
 {
     setup s = {0};
     backend b = {.upem = 4};
-    CHECK(prepare(&s, "ab\\space()cd", 0, &b, LITRYN_TYPESETTING_RTL));
+    CHECK(prepare(&s, "ab\\space{}cd", 0, &b, LITRYN_TYPESETTING_RTL));
     litryn_line_compose_report c;
     litryn_line_compose_view cv;
     CHECK(planned(&s, &b, 3, 9, &c, &cv));
@@ -740,7 +740,7 @@ static bool spacing_independence(void)
         setup s = {0};
         backend b = {0};
         CHECK(
-            prepare(&s, explicit_space ? "ab\\space()cd" : "ab cd", 0, &b, LITRYN_TYPESETTING_LTR));
+            prepare(&s, explicit_space ? "ab\\space{}cd" : "ab cd", 0, &b, LITRYN_TYPESETTING_LTR));
         litryn_line_compose_report c;
         litryn_line_compose_view cv;
         CHECK(planned(&s, &b, 3, 35, &c, &cv));

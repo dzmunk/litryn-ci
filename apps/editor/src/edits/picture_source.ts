@@ -3,7 +3,7 @@
 // transaction on the native source queue, as the other source helpers do (vocabulary_source.ts).
 // Explicit extension: the tests load this module in Node directly.
 import { refusal } from '../messages/say.ts';
-import { atomSource, checkRange, label, lineBounds } from './vocabulary_source.ts';
+import { checkRange, label, lineBounds } from './vocabulary_source.ts';
 
 /** A story-owned figure on its own line, following the text around it. */
 export function figureChanges(
@@ -52,13 +52,15 @@ export function artworkNames(source: string) {
     return [...new Set(names)].filter((name) => label.test(name));
 }
 
-/** A declared artwork's use in its line at the caret, at its natural size (LANGUAGE §5), its name
- * ended as every atom the editor writes (atomSource). */
+/** A declared artwork's use in its line at the caret, at its natural size (LANGUAGE §5): `{}`
+ * ends its name when what follows would continue it or open its options or body, as the editor
+ * ends one that text is typed after. */
 export function inlineArtworkChanges(source: string, from: number, to: number, artwork: string) {
     checkRange(source, from, to);
     if (from !== to) throw refusal('edits.no-selection');
     if (!label.test(artwork)) throw refusal('text.no-artwork');
-    return [{ from, to, insert: atomSource(artwork, source, to) }];
+    const ended = /[A-Za-z0-9_.({[-]/.test(source.charAt(to)) ? '{}' : '';
+    return [{ from, to, insert: `\\${artwork}${ended}` }];
 }
 
 /** A drawn shape in its line at the caret (LANGUAGE §5), drawn as an artwork holding it alone

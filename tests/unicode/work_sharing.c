@@ -578,18 +578,18 @@ static bool correctness(void)
                                         "b",
                                         "🇦  🇧",
                                         "a X b",
-                                        "a  \\space()  b",
+                                        "a  \\space{}  b",
                                         "\\document\na  b ",
-                                        "a\\space()\\space()b",
-                                        "a\\space()\xcc\x81"
+                                        "a\\space{}\\space{}b",
+                                        "a\\space{}\xcc\x81"
                                         "b",
-                                        "a\\space()",
-                                        "\\space()",
-                                        "🇦\\space()🇧",
-                                        "a\\newline()b",
-                                        "a  \\newline()  b",
-                                        "a\\newline()\\newline()b",
-                                        "a\\space()\\newline()\\space()b",
+                                        "a\\space{}",
+                                        "\\space{}",
+                                        "🇦\\space{}🇧",
+                                        "a\\newline{}b",
+                                        "a  \\newline{}  b",
+                                        "a\\newline{}\\newline{}b",
+                                        "a\\space{}\\newline{}\\space{}b",
                                         "  abc  ",
                                         "abc ",
                                         "abc",
@@ -1015,13 +1015,13 @@ static void deletion_representatives(void)
         const char *source;
         size_t after, before, left_start, right_end;
     } cases[] = {
-        {"Hello \\strong{Litryn}— café λ 😀 *.  \\blankline()", 20, 21, 19, 24},
+        {"Hello \\strong{Litryn}— café λ 😀 *.  \\blankline{}", 20, 21, 19, 24},
         {"a\\strong{bc}d", 1, 9, 0, 10},
         {"a\\strong{bc}d", 11, 12, 10, 13},
         {"a\\strong{b}\\emph{c}d", 10, 17, 9, 18},
         {"x\\emph{\\strong{y}}z", 16, 18, 15, 19},
-        {"a\\strong{b\\newline()}d", 20, 21, 10, 22},
-        {"a\\strong{\\space()}b", 17, 18, 9, 19},
+        {"a\\strong{b\\newline{}}d", 20, 21, 10, 22},
+        {"a\\strong{\\space{}}b", 17, 18, 9, 19},
     };
 
     typedef litryn_result (*discover_fn)(
@@ -1062,7 +1062,7 @@ static bool shared_paths(void)
     deletion_representatives();
     /* Range deletion retains genuine source atoms, validates the whole suffix. */
     scan_input direct;
-    CHECK(input_build(&direct, "a\\space()\\newline()bc", 21, 0));
+    CHECK(input_build(&direct, "a\\space{}\\newline{}bc", 21, 0));
     range_check(&direct, 1, 19, LITRYN_EDITOR_DELETE_SELECTED, 3, 5, 3, true);
     range_check(&direct, 2, 19, LITRYN_EDITOR_DELETE_NOT_GRAPHEME_BOUNDARY, 3, 5, 0, false);
     fixture_destroy(&direct.f);
@@ -1073,7 +1073,7 @@ static bool shared_paths(void)
 
     const char *sources[] = {("a\\emph{\xcc\x81"
                               "b}c"),
-                             "🇦\\strong{🇧}🇨🇩z", "a\\strong{b\\space()\\newline()c}d",
+                             "🇦\\strong{🇧}🇨🇩z", "a\\strong{b\\space{}\\newline{}c}d",
                              "x\\emph{\\strong{y}}z"};
     const oracle_scalar combining[] = {{.value = 'a', .start = 0, .end = 1},
                                        {.value = 0x301, .start = 7, .end = 9},

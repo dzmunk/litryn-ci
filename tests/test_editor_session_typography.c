@@ -304,7 +304,10 @@ static bool tracking_writer_and_caret(void)
     size_t lines[2] = {0};
     for (unsigned k = 0; k < 3; ++k)
     {
-        test_allocator_state memory = {0};
+        /* A hyphenated tracked line composes exactly, holding more allocations at once. */
+        static test_allocation tracking[16384];
+        memset(tracking, 0, sizeof(tracking));
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
         litryn_live_native_policy native = session_native;
         native.reuse_plans = true;
         litryn_live_policy policy = session_policy();
@@ -454,7 +457,9 @@ static bool transforms_writer_and_caret(void)
         const unsigned k = run / 2;
         const bool reuse = !(run % 2);
         const unsigned text = k < 4 ? 0 : k < 5 ? 1 : k < 8 ? 2 : 3;
-        test_allocator_state memory = {0};
+        static test_allocation tracking[16384];
+        memset(tracking, 0, sizeof(tracking));
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
         litryn_live_native_policy native = session_native;
         native.reuse_plans = reuse;
         native.verify_pages = reuse;
@@ -626,7 +631,9 @@ static bool desired_writer_and_caret(void)
     litryn_i64 space = 0;
     for (unsigned k = 0; k < 4; ++k)
     {
-        test_allocator_state memory = {0};
+        static test_allocation tracking[16384];
+        memset(tracking, 0, sizeof(tracking));
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
         litryn_live_native_policy native = session_native;
         native.reuse_plans = true;
         litryn_live_policy policy = session_policy();
@@ -1185,7 +1192,9 @@ static bool capitals_writer_and_typing(void)
     {
         const bool reuse = !(run % 2);
         const char *const value = values[run / 2];
-        test_allocator_state memory = {0};
+        static test_allocation tracking[16384];
+        memset(tracking, 0, sizeof(tracking));
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
         litryn_live_native_policy native = session_native;
         native.reuse_plans = reuse;
         native.verify_pages = reuse;
@@ -1464,7 +1473,10 @@ static bool tracked_units_editing(void)
                        c == 2 ? "" : cases[c].text, c == 2 ? "" : cases[c].text) > 0);
         for (unsigned reuse = 0; reuse < 2; ++reuse)
         {
-            test_allocator_state memory = {0};
+            /* A hyphenated tracked line composes exactly, holding more allocations at once. */
+            static test_allocation held[16384];
+            memset(held, 0, sizeof(held));
+            test_allocator_state memory = {.tracking = held, .tracking_capacity = 16384};
             litryn_live_native_policy native = session_native;
             native.reuse_plans = reuse != 0;
             native.verify_pages = reuse != 0;
@@ -3392,7 +3404,9 @@ static bool long_font_family(void)
         read_fixture(LITRYN_TEST_ROOT "/tests/fonts/source-serif/SourceSerif4-Regular.otf", &font));
     for (unsigned run = 0; run < 2; ++run)
     {
-        test_allocator_state memory = {0};
+        static test_allocation tracking[16384];
+        memset(tracking, 0, sizeof(tracking));
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
         litryn_live_native_policy native = session_native;
         native.reuse_plans = run == 0;
         native.verify_pages = run == 0;

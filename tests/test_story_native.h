@@ -18,26 +18,26 @@ static bool story_native_authority(void)
         bool barrier;
     } rows[] = {
         {"Hello world.", 1, 0, false},
-        {"A\\newline()B", 1, 0, false},
-        {"A\\newline()\\newline()B", 1, 0, false},
-        {"א\\newline()ב", 1, 0, false},
+        {"A\\newline{}B", 1, 0, false},
+        {"A\\newline{}\\newline{}B", 1, 0, false},
+        {"א\\newline{}ב", 1, 0, false},
         {"\\command(x, takes: blocks){ return doc.forward(body) }\n"
          "\n"
-         "A\\x{X\\newline()Y}B",
+         "A\\x{X\\newline{}Y}B",
          2, 1, true},
         {"\\command(x, takes: inline){ return doc.content({doc.forward(body),doc.forward(body)}) "
          "}\n"
          "\n"
-         "A\\x{X\\newline()Y}B",
+         "A\\x{X\\newline{}Y}B",
          2, 0, true},
         {"\\command(x, takes: inline){ return doc.text('X\\nY') }\n"
          "\n"
          "A\\x{Ignored}B",
          2, 0, true},
-        {"\\blankline()", 1, 0, false},
-        {"\\blankline()\n\nA", 2, 0, false},
-        {"A\n\n\\blankline()", 2, 0, false},
-        {"\\blankline()\n\n\\blankline()", 2, 0, false},
+        {"\\blankline{}", 1, 0, false},
+        {"\\blankline{}\n\nA", 2, 0, false},
+        {"A\n\n\\blankline{}", 2, 0, false},
+        {"\\blankline{}\n\n\\blankline{}", 2, 0, false},
         {"A \\strong{B} C", 3, 0, false},
         {"\\command(x, takes: inline){ return body }\n"
          "\n"
@@ -130,7 +130,7 @@ static bool story_native_authority(void)
                 ((const litryn_forward_target *)frames[1].edits.targets.data)[i];
             if (target.kind != LITRYN_FORWARD_TARGET_BLANKLINE)
                 continue;
-            const bool sole = !strcmp(rows[row].body, "\\blankline()");
+            const bool sole = !strcmp(rows[row].body, "\\blankline{}");
             for (unsigned action = 2; action <= 3; ++action)
             {
                 test_allocator_state planned = {0};
@@ -203,7 +203,7 @@ static bool story_native_authority(void)
                 }
             }
             size_t count = 0, work = 0;
-            const bool consecutive = strstr(rows[row].body, "\\newline()\\newline") != NULL;
+            const bool consecutive = strstr(rows[row].body, "\\newline{}\\newline") != NULL;
             CHECK(bridges == (consecutive ? 2u : 1u) && anchor != SIZE_MAX && focus != SIZE_MAX &&
                   litryn_native_edit_range(frames[1].interaction.geometry, edit.identity, anchor,
                                            focus, (litryn_inspection_scratch){0}, NULL, 0, &count,
@@ -285,7 +285,8 @@ static bool story_capture_locality(void)
         litryn_document_report document;
         CHECK(story_document(&f, 0, &graph, &document));
         /* A thousand paragraphs keep a thousand lines' stop sources, a chunk each. */
-        test_allocator_state memory = {0};
+        static test_allocation tracking[8192];
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 8192};
         litryn_native_presentation frame = {0};
         litryn_native_report report;
         const litryn_live_native_policy policy = story_policy(fonts, graph.result, 0);
@@ -315,7 +316,7 @@ static bool story_native_packet(const char *packet_path, const char *answers_pat
                                 unsigned composition, const char *html_path)
 {
     const char *text = "\\style(basic,font-family:\"Tinos\")\n\\document(style:basic)"
-                       "\n\nHello \\strong{world}.\n\n\\blankline()\n\nLast.";
+                       "\n\nHello \\strong{world}.\n\n\\blankline{}\n\nLast.";
     char configured[2048];
     if (composition)
     {
@@ -327,7 +328,7 @@ static bool story_native_packet(const char *packet_path, const char *answers_pat
             "%sTypography begins with words and spaces. A paragraph can choose its lines together "
             "so that a short \\strong{word} on one line leaves more room for the next sentence. "
             "The native engine measures every glyph from the supplied font."
-            "\n\n\\blankline()\n\nLast.",
+            "\n\n\\blankline{}\n\nLast.",
             composition == 3 ? ",glyph-scaling:(min:99%,max:101%),letter-spacing:(min:-0.4%,"
                                "max:0.8%),protrusion:true,word-spacing:(min:100%,max:100%)"
                              : "",
@@ -341,7 +342,7 @@ static bool story_native_packet(const char *packet_path, const char *answers_pat
                "font-family:\"Tinos\",font-size:12pt,language:\"en-us\",align:"
                "justify,"
                "hyphenate:true)\n\\document(style: basic)\n\n"
-               "Some hyphenation \\strong{word}.\n\n\\blankline()\n\nLast.";
+               "Some hyphenation \\strong{word}.\n\n\\blankline{}\n\nLast.";
     }
     /* A 2.5in body inside 0.25in margins; the hyphenation fixture's measure is 1in. The
      * generated page is tall enough to hold the whole story. */
@@ -680,10 +681,10 @@ static bool story_native_deletion(void)
     } rows[] = {{"abc", 2, 1, "ab"},
                 {"abc", 0, 1, "bc"},
                 {"abc", 1, 1, "ac"},
-                {"abc", 0, 3, "\\blankline"},
+                {"abc", 0, 3, "\\blankline{}"},
                 {"FirstXYZ section.", 15, 1, "FirstXYZ sectio."},
                 {"FirstXYZ section.", 16, 1, "FirstXYZ section"},
-                {"FirstXYZ section.", 0, 17, "\\blankline"}};
+                {"FirstXYZ section.", 0, 17, "\\blankline{}"}};
 
     test_allocator_state fm = {0};
     litryn_font_opentype *fonts = NULL;
@@ -704,8 +705,9 @@ static bool story_native_deletion(void)
         const char *suffix = scenario % 3 ? "}" : "";
         /* Directly in a story, deleting all its text leaves it empty; other Content keeps
          * its paragraph's persistent marker. */
-        const char *left =
-            !(scenario % 3) && !strcmp(rows[row].expected, "\\blankline") ? "" : rows[row].expected;
+        const char *left = !(scenario % 3) && !strcmp(rows[row].expected, "\\blankline{}")
+                               ? ""
+                               : rows[row].expected;
         char text[512];
         char original[1024];
         char expected[1024];
@@ -974,7 +976,7 @@ static bool native_paragraph_reference(void)
                  /* A sibling overset past the frame keeps its bytes and style. */
                  {"\\block(accent){Hello world.\n\n" OVERSET_SIBLING "}", true,
                   "\\block(accent){\\block(body){Hello world.}\n\n" OVERSET_SIBLING "}"},
-                 {"\\block(accent){Hello world.\\blankline()}", false, NULL},
+                 {"\\block(accent){Hello world.\\blankline{}}", false, NULL},
                  {"\\block(accent){Hello world.\\empty}", false, NULL}};
 
     test_allocator_state fm = {0};
@@ -998,7 +1000,8 @@ static bool native_paragraph_reference(void)
                      "\\command(echo, takes: inline){ return doc.forward(body) }\n"
                      "\\command(empty){ return doc.content({}) }\n",
                      cases[row].body) > 0);
-        test_allocator_state memory = {0};
+        test_allocation tracking[2048] = {{0}};
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 2048};
         const litryn_live_native_policy native = {.fonts = fonts, .hyphenation = TEST_HYPHENATION};
         litryn_live_policy policy = litryn_live_default_policy();
         policy.native = &native;

@@ -672,7 +672,7 @@ static bool seams(unsigned variant, bool shared)
                          "\\command(f){ return doc.text('f') }\n"
                          "\\command(e){ return doc.text('e') }\n"
                          "\n"
-                         "\\f()i \\e\xcc\x81";
+                         "\\f{}i \\e\xcc\x81";
     if (shared)
         source = "\\style(basic, font-family: \"Tinos\")\n\\document(style: basic)\n"
                  "\n"
@@ -1912,7 +1912,7 @@ static bool blank_authority(void)
                  "\n"
                  "\\x{%s}",
                  returns[mode],
-                 mode == 3 ? "\\nested{\\blankline()}" : "\\blankline()\n\n\\blankline()");
+                 mode == 3 ? "\\nested{\\blankline{}}" : "\\blankline{}\n\n\\blankline{}");
         fixture f;
         CHECK(create(&f, source, mode % 3));
         litryn_document_report document;
@@ -1995,7 +1995,7 @@ static bool blank_paint_translation(void)
                  "\\x{A\n"
                  "\n"
                  "%s%sB}",
-                 markers ? "\\blankline()\n\n" : "", markers == 2 ? "\\blankline()\n\n" : "");
+                 markers ? "\\blankline{}\n\n" : "", markers == 2 ? "\\blankline{}\n\n" : "");
         fixture f;
         CHECK(create(&f, source, (unsigned)markers));
         litryn_document_report document;
@@ -2061,8 +2061,8 @@ static bool blank_history(void)
     static const char setup[] = "\\command(x, takes: blocks){ return doc.forward(body) }\n"
                                 "\n"
                                 "\\x{";
-    const char *bodies[] = {"A\n\n\\blankline()\n\nB", "\\blankline()",
-                            "\\blankline()\n\n\\blankline()"};
+    const char *bodies[] = {"A\n\n\\blankline{}\n\nB", "\\blankline{}",
+                            "\\blankline{}\n\n\\blankline{}"};
     test_allocator_state fm = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fm, &fonts, 0));
@@ -2439,7 +2439,7 @@ static bool native_edit_retry(litryn_live_edit_action action,
                  "\n"
                  "\\x{A\n"
                  "\n"
-                 "\\blankline()\n"
+                 "\\blankline{}\n"
                  "\n"
                  "B}";
         visible = "AB";
@@ -2449,9 +2449,9 @@ static bool native_edit_retry(litryn_live_edit_action action,
                        "\n"
                        "\\x{A\n"
                        "\n"
-                       "\\blankline()\n"
+                       "\\blankline{}\n"
                        "\n"
-                       "\\blankline\n"
+                       "\\blankline{}\n"
                        "\n"
                        "B}";
             relocated_target = 3;
@@ -2497,7 +2497,7 @@ static bool native_edit_retry(litryn_live_edit_action action,
             expected = "\\command(x, takes: inline){ return "
                        "doc.content({doc.text('P'),doc.forward(body)}) }\n"
                        "\n"
-                       "\\x{\\blankline}";
+                       "\\x{\\blankline{}}";
             visible = "P";
         }
         if (blank == 7)
@@ -2506,7 +2506,7 @@ static bool native_edit_retry(litryn_live_edit_action action,
             source = "\\command(x, takes: inline){ return "
                      "doc.content({doc.text('P'),doc.forward(body)}) }\n"
                      "\n"
-                     "\\x{\\blankline()}";
+                     "\\x{\\blankline{}}";
             visible = "P";
         }
         relocated_target = 0;
@@ -2526,12 +2526,12 @@ static bool native_edit_retry(litryn_live_edit_action action,
                                   "\n"
                                   "\\x{O\n"
                                   "\n"
-                                  "\\blankline}"
+                                  "\\blankline{}}"
                                 : "\\command(x, takes: blocks){ return doc.forward(body) }\n"
                                   "\n"
-                                  "\\x{\\blankline\n"
+                                  "\\x{\\blankline{}\n"
                                   "\n"
-                                  "\\blankline}";
+                                  "\\blankline{}}";
         visible = blank == 8 ? "Od" : blank == 9 ? "O" : "";
         relocated_target = 1;
     }
@@ -2541,7 +2541,7 @@ static bool native_edit_retry(litryn_live_edit_action action,
                  "\n"
                  "\\x{Abc\n"
                  "\n"
-                 "\\blankline()\n"
+                 "\\blankline{}\n"
                  "\n"
                  "deF}";
         expected = blank == 11   ? "\\command(x, takes: blocks){ return doc.forward(body) }\n"
@@ -2557,12 +2557,12 @@ static bool native_edit_retry(litryn_live_edit_action action,
                                    "F}"
                    : blank == 14 ? "\\command(x, takes: blocks){ return doc.forward(body) }\n"
                                    "\n"
-                                   "\\x{\\blankline}"
+                                   "\\x{\\blankline{}}"
                                  : "\\command(x, takes: blocks){ return doc.forward(body) }\n"
                                    "\n"
-                                   "\\x{\\blankline\n"
+                                   "\\x{\\blankline{}\n"
                                    "\n"
-                                   "\\blankline}";
+                                   "\\blankline{}}";
         visible = blank == 11 ? "AXF" : blank < 14 ? "AF" : "";
         relocated_target = blank == 13 || blank == 15 ? 1 : 0;
     }
@@ -3086,7 +3086,7 @@ int main(int argc, char **argv)
     {
         const litryn_page_box page = word_page_packet(2);
         return capture_word_frame_page(
-                   "alpha beta, é אבג\n\n\\blankline()\n\n\\blankline()\n\nbeta!",
+                   "alpha beta, é אבג\n\n\\blankline{}\n\n\\blankline{}\n\nbeta!",
                    "doc.forward(body)", 1, 0, 0, true, argv[2], argv[3], &page)
                    ? 0
                    : 1;
@@ -3100,7 +3100,7 @@ int main(int argc, char **argv)
                    : 1;
     }
     if (argc == 4 && !strcmp(argv[1], "--word-packet"))
-        return capture_word_frame("alpha beta, fi é אבג\n\n\\blankline()\n\nbeta!",
+        return capture_word_frame("alpha beta, fi é אבג\n\n\\blankline{}\n\nbeta!",
                                   "doc.forward(body)", 1, 0, 0, false, argv[2], argv[3])
                    ? 0
                    : 1;

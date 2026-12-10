@@ -75,7 +75,7 @@ try {
         }
         // A link's text is deleted as a wrapper's (EDITING "Inside fixed
         // formatting"): Backspace inside it deletes one letter; all of its text selected (in
-        // Source, revealed in the document) and deleted deletes the link with its target, the space before it kept as `\space`. Each is
+        // Source, revealed in the document) and deleted deletes the link with its target, the space before it kept as `\space{}`. Each is
         // one exact Undo step.
         {
             const caretUsable = () =>
@@ -88,7 +88,7 @@ try {
                 ['\\link(usage){how to run it}', '\\link(usage){how to run i}', 0],
                 [
                     'read \\link(usage){how to run it} or',
-                    'read \\space()or',
+                    'read \\space{}or',
                     'how to run it'.length,
                 ],
             ];
