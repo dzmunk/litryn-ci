@@ -177,6 +177,9 @@ export function installFrameBridge(v: VisualInput) {
             // A press places the caret: typing rests at once, as a move of the caret does.
             deps.rest.typed('move');
             interrupt(v, 'pointer');
+            // The person went to the page: it holds the keyboard from here, a field of the shell
+            // they left included (the page's press takes no focus of its own).
+            deps.publication.frame.focus({ preventScroll: true });
         },
         typed: (win, kind) => {
             if (shown(v, win)) deps.rest.typed(kind);

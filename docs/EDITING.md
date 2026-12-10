@@ -258,44 +258,6 @@ so that no scope around it wins: `\format(font-weight: 400){…}`, `\format(ital
 `ab \format(heavy){\format(font-weight: 400){cd} ef}`), as Word writes direct formatting over a
 style.
 
-### Paragraph kinds
-
-Heading 1 to 6, List, Numbered list and Quote act on every paragraph the selection touches, a
-caret's paragraph alone, on the page or in Source (`litryn_live_paragraph_kind_apply` in
-`live_session_format.c`, op 119 `paragraph_kind`); a Source caret on a construct's header reaches
-its body's first paragraph (`litryn_authored_header_body`). Each paragraph is proved as the
-selection's formats are, and its bytes stay exact, formatting, comments and line breaks included;
-all of the changes commit together, one transaction and one Undo step. A heading wraps each
-paragraph in its own `\heading{…}`, level 1 unwritten, `level: N` otherwise (`level:N` in compact
-source); a heading already changes only its `level:` and one already that level is left. A
-paragraph in a `\block` takes its heading inside the block, which passes it its properties; one
-among others in a `\block` or `\format` body is the bytes between its separators there. A list
-makes all of them one `\list{…}` (`\list(kind: numbered){…}`), each paragraph, or its own scope
-whole, one `\item{…}` on a line of its own; the spaces and line endings between two paragraphs
-become one line ending, and anything else there (a comment line) stays between their items. A
-quote writes one `\quote{…}` round all of them, what lies between kept. Line endings follow the
-source's, and a closer after a comment goes on a line of its own. Items already are a list's, so
-List over items writes nothing. A paragraph in a list item, a table cell or a caption keeps its
-kind (UNSUPPORTED_STRUCTURED_BOUNDARY), and a result that would not parse as cleanly as the source
-(a heading inside a `\emph` across paragraphs) refuses, nothing written. A caret on an empty line
-or in an empty paragraph takes the kind's skeleton to type over (`kindSkeleton` in
-`vocabulary_source.ts`).
-
-### Properties over a selection
-
-A field set in Properties for text acts on the selection it was set over
-(`litryn_live_paragraph_fields_apply`, op `paragraph-fields`). A text property (LANGUAGE §6's text
-class: font, size, colour, language, OpenType features, tracking) set on selected text, on the page
-or in Source, is a `\format(name: value){…}` round the selected text of each paragraph it touches
-(`litryn_authored_options_format_range_plan`), `name:value` in compact source, planned as Strong is
-over the same selection. A text property from a caret, and every paragraph field, composition field
-and box option, is written on each paragraph the selection touches, among its own scope's options or
-in a new `\block` round it, as for one paragraph. Every change is checked together: the result must
-parse as cleanly as the source and a bound value must be of the field's kind, else nothing is
-written; all of it is one transaction and one Undo step. Reset removes the field from each paragraph
-touched. The style bar's style, Clear Overrides, Update Style from Selection and New Style from
-Selection act on one paragraph, and refuse a selection of several.
-
 ### Ranges
 
 `LITRYN_LIVE_EDIT_REPLACE_RANGE` replaces a range with a literal payload; with none it is the

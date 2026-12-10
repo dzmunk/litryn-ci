@@ -49,7 +49,6 @@ const FIELDS = new Set([
 async function caretParagraph(
     context: CommandContext,
     document: string,
-    many: boolean,
 ): Promise<{ target: string[]; state: CompositionState } | string> {
     const blocked = await settled(context, document);
     if (blocked) return blocked;
@@ -60,7 +59,7 @@ async function caretParagraph(
     // Source's caret writes the page's target its reading mapped it to.
     const place = selection.visual ? selection.target : services.queries.paragraphPlace();
     if (!state || !place) return say('paragraph.unread');
-    if (state.paragraphs !== 1 && !many) return say('paragraph.select-one');
+    if (state.paragraphs !== 1) return say('paragraph.select-one');
     return { target: [...place], state };
 }
 
@@ -72,10 +71,9 @@ async function write(
     make: (target: string[]) => PublishingChange,
     check: (state: CompositionState) => string | null = () => null,
     reason?: string,
-    many = false,
 ): Promise<Outcome> {
     try {
-        const at = await caretParagraph(context, document, many);
+        const at = await caretParagraph(context, document);
         if (typeof at === 'string') return refused(at);
         const reason = check(at.state);
         if (reason) return refused(reason);
@@ -101,15 +99,12 @@ function ownField(context: CommandContext, arg: unknown, reset: boolean) {
     );
     const set = reset ? paragraphReset(spec) : paragraphSet(spec, value, values);
     if (typeof set === 'string') return refused(set);
-    // Every paragraph the selection touches; a text property on selected text is its \format.
-    return write(
-        context,
-        document,
-        (target) => ({ kind: 'paragraph-fields', target, action: 'set', ...set }),
-        undefined,
-        undefined,
-        true,
-    );
+    return write(context, document, (target) => ({
+        kind: 'paragraph-fields',
+        target,
+        action: 'set',
+        ...set,
+    }));
 }
 
 /** The list option a field names, `list.marker`, or null for any other field. */
@@ -217,8 +212,6 @@ function setParagraph(context: CommandContext, arg: unknown): Promise<Outcome> |
             value,
         }),
         (state) => rangeOrder(state, field, String(value)),
-        undefined,
-        true,
     );
 }
 
@@ -228,19 +221,12 @@ function resetParagraph(context: CommandContext, arg: unknown): Promise<Outcome>
     const list = listField(field);
     if (list) return listOption(context, arg, list, true);
     if (!FIELDS.has(field)) return ownField(context, arg, true);
-    return write(
-        context,
-        document,
-        (target) => ({
-            kind: 'paragraph-composition',
-            target,
-            field: field as CompositionField,
-            inherit: true,
-        }),
-        undefined,
-        undefined,
-        true,
-    );
+    return write(context, document, (target) => ({
+        kind: 'paragraph-composition',
+        target,
+        field: field as CompositionField,
+        inherit: true,
+    }));
 }
 
 function styleParagraph(context: CommandContext, arg: unknown): Promise<Outcome> | Outcome {

@@ -108,23 +108,10 @@ export async function editAt(
 ) {
     const { source } = context.services;
     const old = source.text();
+    const near = (at: number) => old.slice(Math.max(0, at - 16), at);
     source.show(place.from, place.to);
     source.edit(changes, caret, userEvent);
     if (!place.page) return source.focus();
-    await caretBack(context, place, old, caret);
-}
-
-/** The page's caret where an edit at `place` left it, the source having read `old` before it: at
- * `caret` when the edit names one, else after the text that stood before the caret (or before the
- * selection), else at the end of Source's selection. */
-export async function caretBack(
-    context: CommandContext,
-    place: Place,
-    old: string,
-    caret?: number,
-) {
-    const { source } = context.services;
-    const near = (at: number) => old.slice(Math.max(0, at - 16), at);
     const text = source.text(),
         mapped = source.selection();
     const start = Math.max(0, place.from - 16);

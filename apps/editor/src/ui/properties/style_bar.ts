@@ -14,10 +14,6 @@ import { committer, type Refusal } from './field_commit';
 import type { ParagraphFacts } from './paragraph_facts';
 import './style_bar.css';
 
-/** Why the style bar cannot act: its style and own fields belong to one paragraph at a time. */
-const single = (facts: ParagraphFacts | null) =>
-    facts?.blocked || (facts && facts.paragraphs !== 1 ? say('paragraph.select-one') : '');
-
 /** How many of the paragraph's fields it writes itself rather than takes from a style. */
 const overrides = (facts: ParagraphFacts | null) => facts?.own.length ?? 0;
 
@@ -26,27 +22,27 @@ const overrides = (facts: ParagraphFacts | null) => facts?.own.length ?? 0;
 function ownItems(facts: ParagraphFacts | null, run: (id: string) => void): MenuItem[] {
     const style = facts?.style ?? '';
     const own = overrides(facts);
-    const ownReason = single(facts) || say('properties.no-overrides');
+    const ownReason = facts?.blocked || say('properties.no-overrides');
     return [
         {
             label: 'Update Style from Selection',
             test: 'style-bar.update-style',
-            disabled: !style || !own || !!single(facts),
+            disabled: !style || !own,
             reason: style ? ownReason : say('properties.no-style'),
             onSelect: () => run('paragraph.update-style'),
         },
         {
             label: 'Clear Overrides',
             test: 'style-bar.clear-overrides',
-            disabled: !own || !!single(facts),
+            disabled: !own,
             reason: ownReason,
             onSelect: () => run('paragraph.clear-overrides'),
         },
         {
             label: 'New Style from Selection…',
             test: 'style-bar.new-from-selection',
-            disabled: !facts || !!single(facts),
-            reason: single(facts) || say('text.no-caret'),
+            disabled: !facts || !!facts.blocked,
+            reason: facts?.blocked || say('text.no-caret'),
             onSelect: () => run('paragraph.new-style-dialog'),
         },
     ];
@@ -117,7 +113,7 @@ function showStyles(field: StyleField, facts: ParagraphFacts | null) {
     }
     if (document.activeElement !== select) select.value = facts?.style ?? '';
     field.setMixed(!!facts && facts.style === null);
-    field.setDisabled(!facts || !!single(facts));
+    field.setDisabled(!facts || !!facts.blocked);
 }
 
 /** `+n`, hidden when the paragraph writes nothing itself. */

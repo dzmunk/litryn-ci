@@ -5,13 +5,16 @@
 // (bold by its style) and plain text; the selection stays, so the same key again removes what it
 // made; each change is one Undo step and Redo makes it again, and over a heading bold by its style
 // and a paragraph made strong Ctrl+B clears both, the heading's by `\format(font-weight: 400)`.
+// A caret the page sets by itself (EDITOR_APP "One keyboard owner": settling after the click that
+// made it, restored with a publication) leaves the keyboard in a field of the shell the person
+// went to, and takes it when no field holds it.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { withEditorBrowser } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -74,8 +77,12 @@ try {
             await ready();
         };
         // A format button's pressed state: "true", "false" or "mixed".
+        const BUTTONS = {
+            'format.strong': jsHook('format.strong'),
+            'format.emphasis': jsHook('format.emphasis'),
+        };
         const pressed = (test) =>
-            b.evaluate(`document.querySelector(${jsHook(test)})?.getAttribute('aria-pressed')`);
+            b.evaluate(`document.querySelector(${BUTTONS[test]})?.getAttribute('aria-pressed')`);
         const showsPressed = async (test, expected) => {
             try {
                 await b.wait(async () => (await pressed(test)) === expected);
@@ -201,8 +208,31 @@ try {
         stage = 'one Ctrl+Z undoes all three';
         await b.key('z', [ctrl]);
         await until(source);
+
+        stage = 'a caret the page restores leaves the keyboard in a shell field';
+        const g3 = await glyphs();
+        const quay = glyphOf(g3, text.indexOf('quay')).before;
+        await b.click(quay.x, quay.y);
+        await b.wait(async () => (await selection())?.collapsed === true);
+        const style = JSON.stringify(fieldControl('style-bar.paragraph'));
+        await b.wait(() => b.evaluate(`!document.querySelector(${style})?.disabled`));
+        // The page restores its caret as it does once a publication is adopted, the page told
+        // to take the keyboard: where a field of the shell holds it, the field keeps it.
+        const restore = `(()=>{const p=${frame}.contentWindow.litrynPreview;return p.adopted(p.publication,true,true)})()`;
+        const keyboard = () =>
+            b.evaluate(
+                `(()=>{const a=document.activeElement;return a===${frame}?'page':a===document.querySelector(${style})?'field':(a?.dataset?.test??a?.tagName??null)})()`,
+            );
+        await b.evaluate(`document.querySelector(${style}).focus()`);
+        assert.equal(await keyboard(), 'field');
+        assert.equal(await b.evaluate(restore), true, `${stage}: the caret restored`);
+        assert.equal(await keyboard(), 'field', `${stage}: the shell field keeps the keyboard`);
+        // With no field holding it, the restored caret takes it.
+        await b.evaluate('document.activeElement.blur()');
+        assert.equal(await b.evaluate(restore), true, `${stage}: the caret restored again`);
+        assert.equal(await keyboard(), 'page', `${stage}: the page takes the keyboard`);
         console.log(
-            `PASS Ctrl+I and Ctrl+B on a selection from a heading into a paragraph and across three paragraphs format the selected text of each, Bold shown mixed, the same key again removes it, one Undo step (${route}, ${browser})`,
+            `PASS Ctrl+I and Ctrl+B on a selection from a heading into a paragraph and across three paragraphs format the selected text of each, Bold shown mixed, the same key again removes it, one Undo step; a caret the page restores leaves the keyboard in a shell field (${route}, ${browser})`,
         );
     });
 } catch (error) {

@@ -22,7 +22,6 @@ const CREATES = [
     'page-tree',
     'paragraph-fields',
     'table-join',
-    'paragraph-kind',
     'use-place',
 ];
 
