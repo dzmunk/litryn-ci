@@ -120,10 +120,6 @@ litryn_result litryn_publish_value_declaration(collector *c, litryn_authored_han
         }
         if (e.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
         {
-            if (litryn_publish_empty_group(c, e.target))
-            {
-                continue; /* An empty {} after it means nothing (LANGUAGE §12). */
-            }
             return refuse(c, LITRYN_PUBLISHING_STRUCTURE, LITRYN_PUBLISHING_HINT_FORM);
         }
         litryn_publishing_value value = {.id = "", .whole = list};

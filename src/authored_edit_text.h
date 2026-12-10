@@ -25,6 +25,34 @@ bool litryn_edit_encode_literal(unsigned char *destination, size_t *at, const un
 litryn_result litryn_edit_pipe(const litryn_syntax_tree *syntax, size_t position, const void *text,
                                size_t length, bool *pipe, litryn_authored_edit_measurement *work);
 
+/* litryn_edit_end_atoms for bytes written at `position` of the source the revision and length
+ * name, before the source that follows them there. */
+litryn_result litryn_edit_end_atoms_at(const litryn_source *source, litryn_u64 revision,
+                                       size_t source_length, size_t position, unsigned char *bytes,
+                                       size_t *length, size_t *mark,
+                                       litryn_authored_edit_measurement *measurement);
+
+struct litryn_authored_plan_edit;
+
+/* litryn_edit_end_atoms for the bytes [from, *to) of `bytes`, the writable insert of edits[i]
+ * (`count` edits of the source the revision and length name, ascending and disjoint), before what
+ * the document holds after them once every edit applies: later edits' inserts, which must already
+ * be final, and the source between them. The insert's later bytes move down with its length;
+ * *to and *mark (a position in `bytes`, or NULL) move with them. */
+litryn_result litryn_edit_end_planned_atoms(const litryn_source *source, litryn_u64 revision,
+                                            size_t source_length,
+                                            struct litryn_authored_plan_edit *edits, size_t count,
+                                            size_t i, unsigned char *bytes, size_t from, size_t *to,
+                                            size_t *mark,
+                                            litryn_authored_edit_measurement *measurement);
+
+/* The same for edits[i] whose insert is one atom ending with LITRYN_EDIT_NAME_END, held in
+ * read-only bytes: its insert_length leaves the name end out where it is not needed. */
+litryn_result litryn_edit_end_planned_atom(const litryn_source *source, litryn_u64 revision,
+                                           size_t source_length,
+                                           struct litryn_authored_plan_edit *edits, size_t count,
+                                           size_t i, litryn_authored_edit_measurement *measurement);
+
 litryn_result litryn_edit_validate_generated_command_boundary(
     const litryn_source *source, const litryn_syntax_tree *syntax, size_t owner_entry,
     size_t edit_end, const unsigned char *insert, size_t insert_length,
@@ -84,7 +112,7 @@ litryn_result litryn_edit_join_inline_check(const litryn_source *source,
                                             size_t count, litryn_authored_edit_measurement *work,
                                             litryn_authored_edit_capability *capability);
 /* The literal-delimiter half of litryn_edit_join_inline_check alone: for a batch whose command
- * and comment seams the caller checked itself (a bare name it ended with `{}`). */
+ * and comment seams the caller checked itself (a bare name it ended with `()`). */
 litryn_result litryn_edit_join_delimiter_check(const litryn_source *source,
                                                const struct litryn_authored_plan_edit *edits,
                                                size_t count, litryn_authored_edit_measurement *work,

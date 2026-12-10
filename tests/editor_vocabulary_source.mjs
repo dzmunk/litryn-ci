@@ -7,6 +7,7 @@ import {
     listChanges,
     quoteChanges,
     tabChanges,
+    atomSource,
     tableChanges,
     cellRotationChanges,
     contentsChanges,
@@ -61,7 +62,7 @@ assert.equal(
     apply(story, headingChanges(story, 18, 18, 2)),
     '\\paginate(text){\\heading(level: 2){First one.}\n\nMiddle.\n\nLast one.}\n',
 );
-const empty = 'a\n\n\\blankline{}\n\nb';
+const empty = 'a\n\n\\blankline\n\nb';
 const marker = empty.indexOf('\\blankline');
 assert.equal(
     apply(empty, listChanges(empty, marker, marker, false)),
@@ -71,6 +72,12 @@ assert.equal(apply(empty, quoteChanges(empty, marker, marker)), 'a\n\n\\quote{Qu
 assert.equal(
     apply(empty, headingChanges(empty, marker, marker, 1)),
     'a\n\n\\heading{Heading}\n\nb',
+);
+// The editor writes an empty paragraph's marker bare when nothing follows it on its line.
+const bare = 'a\n\n\\blankline\n\nb';
+assert.equal(
+    apply(bare, quoteChanges(bare, bare.indexOf('\\blankline'), bare.indexOf('\\blankline'))),
+    'a\n\n\\quote{Quotation}\n\nb',
 );
 // A scope the paragraph closes itself stays inside it.
 assert.throws(() => listChanges('\\heading{Ti}\n', 11, 11, false));
@@ -118,7 +125,34 @@ assert.equal(
     'See page \\ref(steps, show: page).',
 );
 assert.throws(() => referenceChanges('See', 0, 3, 'x'));
-assert.equal(apply('Name.', tabChanges('Name.', 4, 4)), 'Name\\tab .');
+// An atom's name ends by itself before other punctuation, a space, a line end, a closing brace or
+// the end; `()` ends it only where what follows would continue it or attach to it, a hyphen or a
+// dot always, as typing after one could continue the name (LANGUAGE "Tokens").
+assert.equal(apply('Name.', tabChanges('Name.', 4, 4)), 'Name\\tab().');
+assert.equal(apply('Name;', tabChanges('Name;', 4, 4)), 'Name\\tab;');
+assert.equal(apply('Name price', tabChanges('Name price', 4, 4)), 'Name\\tab price');
+assert.equal(apply('Name', tabChanges('Name', 4, 4)), 'Name\\tab');
+assert.equal(apply('Name12', tabChanges('Name12', 4, 4)), 'Name\\tab()12');
+assert.equal(apply('NameQ', tabChanges('NameQ', 4, 4)), 'Name\\tab()Q');
+for (const [after, spelling] of [
+    ['x', '\\tab()'],
+    ['7', '\\tab()'],
+    ['(', '\\tab()'],
+    ['{', '\\tab()'],
+    ['[', '\\tab()'],
+    ['-x', '\\tab()'],
+    ['.5', '\\tab()'],
+    ['- x', '\\tab()'],
+    ['.', '\\tab()'],
+    ['-', '\\tab()'],
+    [' ', '\\tab'],
+    ['\n', '\\tab'],
+    ['}', '\\tab'],
+    ['\\x', '\\tab'],
+    [',', '\\tab'],
+    ['', '\\tab'],
+])
+    assert.equal(atomSource('tab', after, 0), spelling, JSON.stringify(after));
 assert.throws(() => tabChanges('Name', 0, 4));
 // A table on an empty line: a header row of the given columns, then its body rows.
 assert.equal(
@@ -204,17 +238,18 @@ assert.deepEqual(
 );
 assert.throws(() => artworkFigureChanges('', 0, 0, '', 'x'));
 assert.throws(() => artworkFigureChanges('', 0, 0, 'buoy', 'not an id'));
-// An artwork's use in its line at the caret, `{}` ending its name before a letter, a dot or an
-// opening bracket, nothing before a space.
+// An artwork's use in its line at the caret, `()` ending its name before a letter, a hyphen, a dot
+// or an opening bracket, nothing before a space.
 assert.equal(
     apply('A mark here.', inlineArtworkChanges('A mark here.', 7, 7, 'buoy')),
-    'A mark \\buoy{}here.',
+    'A mark \\buoy()here.',
 );
 assert.equal(
     apply('A mark here.', inlineArtworkChanges('A mark here.', 6, 6, 'buoy')),
     'A mark\\buoy here.',
 );
-assert.equal(apply('A mark.', inlineArtworkChanges('A mark.', 6, 6, 'buoy')), 'A mark\\buoy{}.');
+assert.equal(apply('A mark.', inlineArtworkChanges('A mark.', 6, 6, 'buoy')), 'A mark\\buoy().');
+assert.equal(apply('A mark!', inlineArtworkChanges('A mark!', 6, 6, 'buoy')), 'A mark\\buoy!');
 assert.throws(() => inlineArtworkChanges('A mark', 0, 2, 'buoy'));
 assert.throws(() => inlineArtworkChanges('A mark', 1, 1, ''));
 // A drawn shape in its line at the caret, painted so it shows; never over a selection.
@@ -401,7 +436,7 @@ console.log('PASS a reference to an Outline target writes its id on demand');
     );
     assert.equal(
         made(doc, doc.indexOf('}'), 'frame'),
-        '\\paginate(body){One two.\n\nThree.\n\n\\break(frame)\n\n|\\blankline{}}\n',
+        '\\paginate(body){One two.\n\nThree.\n\n\\break(frame)\n\n|\\blankline}\n',
     );
     const crlf = 'A b.\r\n\r\nC.';
     assert.equal(made(crlf, 1), 'A\r\n\r\n\\break(page)\r\n\r\n|b.\r\n\r\nC.');

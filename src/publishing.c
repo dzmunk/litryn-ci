@@ -980,14 +980,6 @@ litryn_result litryn_publish_declaration_body(collector *c, litryn_authored_hand
     return LITRYN_OK;
 }
 
-/* An empty {} after a call: no text, entry, flag or problem in it. */
-bool litryn_publish_empty_group(collector *c, litryn_authored_handle h)
-{
-    litryn_authored_node_info n;
-    return litryn_authored_result_node(c->authored, h, &n) == LITRYN_OK && !n.child_count &&
-           !n.entry_count && !n.flags && !n.issue_count;
-}
-
 /* Whether syntax names a problem of node `h` (`n` its node) itself. */
 static litryn_result syntax_names(collector *c, litryn_authored_handle h,
                                   const litryn_authored_node_info *n, bool *out)
@@ -1035,10 +1027,6 @@ litryn_result litryn_publish_fields(collector *c, litryn_authored_handle h,
             while (at < count && strcmp(names[at], "body"))
             {
                 ++at;
-            }
-            if (at == count && litryn_publish_empty_group(c, e.target))
-            {
-                continue; /* An empty {} after a call that takes no body means nothing. */
             }
             if (at < count)
             {

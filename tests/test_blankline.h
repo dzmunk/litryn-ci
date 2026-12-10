@@ -20,19 +20,19 @@ static bool blankline_plans(void)
         const char *before, *payload, *encoded, *after;
         size_t start, marker_length, blocks;
     } cases[] = {
-        {"\\blankline{}", "Hello", "Hello", "Hello", 0, 12, 1},
-        {"  \\blankline{}   ", "Hello", "Hello", "  Hello   ", 2, 12, 1},
-        {"First.\n\n\\blankline{}\n\nLast.", "New", "New", "First.\n\nNew\n\nLast.", 8, 12, 3},
-        {"First.\r\n\r\n\\blankline{}\r\n\r\nLast.", "New", "New", "First.\r\n\r\nNew\r\n\r\nLast.",
+        {"\\blankline()", "Hello", "Hello", "Hello", 0, 12, 1},
+        {"  \\blankline()   ", "Hello", "Hello", "  Hello   ", 2, 12, 1},
+        {"First.\n\n\\blankline()\n\nLast.", "New", "New", "First.\n\nNew\n\nLast.", 8, 12, 3},
+        {"First.\r\n\r\n\\blankline()\r\n\r\nLast.", "New", "New", "First.\r\n\r\nNew\r\n\r\nLast.",
          10, 12, 3},
-        {"First.\r\r\\blankline{}\r\rLast.", "New", "New", "First.\r\rNew\r\rLast.", 8, 12, 3},
-        {"\\blankline{}\\blankline{}", "New", "New\n\n", "New\n\n\\blankline{}", 0, 12, 2},
-        {"\\blankline{}\\blankline{}", "New", "\n\nNew", "\\blankline{}\n\nNew", 12, 12, 2},
-        {"\\blankline{}", " ", "\\space{}", "\\space{}", 0, 12, 1},
-        {"\\blankline{}", "  ", "\\space{}\\space{}", "\\space{}\\space{}", 0, 12, 1},
-        {"\\blankline{}", "\\space()", "\\\\space()", "\\\\space()", 0, 12, 1},
-        {"\\blankline{}\n\nTail", "New", "New", "New\n\nTail", 0, 12, 2},
-        {"Head\n\n\\blankline{}", "New", "New", "Head\n\nNew", 6, 12, 2},
+        {"First.\r\r\\blankline()\r\rLast.", "New", "New", "First.\r\rNew\r\rLast.", 8, 12, 3},
+        {"\\blankline()\\blankline()", "New", "New\n\n", "New\n\n\\blankline()", 0, 12, 2},
+        {"\\blankline()\\blankline()", "New", "\n\nNew", "\\blankline()\n\nNew", 12, 12, 2},
+        {"\\blankline()", " ", "\\space", "\\space", 0, 12, 1},
+        {"\\blankline()", "  ", "\\space\\space", "\\space\\space", 0, 12, 1},
+        {"\\blankline()", "\\space()", "\\\\space()", "\\\\space()", 0, 12, 1},
+        {"\\blankline()\n\nTail", "New", "New", "New\n\nTail", 0, 12, 2},
+        {"Head\n\n\\blankline()", "New", "New", "Head\n\nNew", 6, 12, 2},
         {"\\blankline", "New", "New", "New", 0, 10, 1},
     };
 
@@ -85,7 +85,7 @@ static bool blankline_plans(void)
         size_t start, length;
     } refusals[] = {
         {"\\blankline(\n-- [keep]\n )", 0, 24},
-        {"\\blankline{}\n\n{Content}", 0, 12},
+        {"\\blankline()\n\n{Content}", 0, 12},
     };
 
     for (size_t i = 0; i < COUNT(refusals); ++i)
@@ -99,9 +99,9 @@ static bool blankline_plans(void)
             &f, LITRYN_AUTHORED_EDIT_BLANKLINE, marker, refusals[i].start, 0,
             LITRYN_AUTHORED_EDIT_BEFORE_NEXT, LITRYN_AUTHORED_EDIT_BEFORE_NEXT, " ", 1);
         CHECK(expect_unsupported(&request,
-                                 /* Empty parentheses make the first marker a syntax problem, its
-                                  * Content recovery content. */
-                                 i == 0 ? LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY
+                                 /* Typing over the first marker would drop the comment in its
+                                  * empty options. */
+                                 i == 0 ? LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA
                                         : LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY));
         CHECK(litryn_source_revision(f.source) == 1 &&
               source_is(f.source, refusals[i].source, strlen(refusals[i].source)));
@@ -118,25 +118,25 @@ static bool blankline_syntax(void)
         size_t markers, texts, blocks;
         bool diagnosed;
     } cases[] = {
-        {"\\blankline{}", 1, 0, 1, false},
-        {"\\blankline{}\\blankline{}", 2, 0, 2, false},
-        {"\n\n\\blankline{}\n\n\n\\blankline{}\n", 2, 0, 2, false},
-        {"First.\\blankline{}Last.", 1, 2, 3, false},
+        {"\\blankline()", 1, 0, 1, false},
+        {"\\blankline()\\blankline()", 2, 0, 2, false},
+        {"\n\n\\blankline()\n\n\n\\blankline()\n", 2, 0, 2, false},
+        {"First.\\blankline()Last.", 1, 2, 3, false},
         {"\\blankline \t(\r\n )", 1, 1, 2, false},
-        {"\\blankline(\n-- [kept]\n)", 1, 0, 1, true}, /* Empty options. */
+        {"\\blankline(\n-- [kept]\n)", 1, 0, 1, false}, /* Empty options mean nothing. */
         {"\\blankline", 1, 0, 1, false},
         {"\\blankline(3)", 1, 0, 1, true},
         {"\\blankline(count: 3)", 1, 0, 1, true},
         {"\\blankline(]", 1, 0, 1, true},
         {"\\blankline{kept}", 1, 1, 1, true},
-        {"\\blankline{} {kept}", 1, 1, 2, false},
+        {"\\blankline() {kept}", 1, 1, 2, false},
         {"\\strong{\\blankline{kept}}", 1, 1, 1, true},
-        {"\\strong{\\blankline{}}", 1, 0, 1, false},
+        {"\\strong{\\blankline()}", 1, 0, 1, false},
         {"\\namespace.blankline", 0, 0, 1, false},
         {"\\blanklines", 0, 0, 1, false},
         {"\\Blankline", 0, 0, 1, false},
-        {"--[[ \\blankline{} ]]", 0, 0, 0, false},
-        {"\\lua{print('\\blankline{}')}", 0, 0, 1, false},
+        {"--[[ \\blankline() ]]", 0, 0, 0, false},
+        {"\\lua{print('\\blankline()')}", 0, 0, 1, false},
         {"\\foo(\"\\\\blankline()\")", 0, 0, 1, false},
     };
 
@@ -184,7 +184,7 @@ static bool blankline_syntax(void)
         }
         /* The blocks an editor reads: each root child's, one for a child the profile does not
          * take (a diagnosed marker). The caret stands only before a lone marker: the session's
-         * stop row for `\\blankline{}` (session_stop_rows.h). */
+         * stop row for `\\blankline()` (session_stop_rows.h). */
         size_t blocks;
         CHECK(test_profile_roots_equal(f.source, f.syntax, f.authored, f.syntax, f.authored,
                                        (litryn_source_id){SOURCE_ID}, &blocks));
@@ -215,7 +215,7 @@ static bool blankline_syntax(void)
 static bool blankline_failures(void)
 {
     fixture f;
-    CHECK(boundary_fixture(&f, "\\blankline{}", 12, 1));
+    CHECK(boundary_fixture(&f, "\\blankline()", 12, 1));
     litryn_authored_handle marker;
     CHECK(find_core_at(&f, LITRYN_AUTHORED_CORE_BLANKLINE, 0, 12, &marker));
     char payload[] = "Hello";
@@ -232,11 +232,11 @@ static bool blankline_failures(void)
     wrong.replacement_length = 0;
     /* Nothing to type at a marker: the structure planner refuses the empty selection. */
     CHECK(expect_unsupported(&wrong, LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION));
-    failing_allocator baseline = {0};
+    test_allocator_state baseline = {0};
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
     litryn_authored_edit_capability capability;
-    CHECK(test_text_plan_create(failing_allocator_make(&baseline), &request, &plan, &disposition,
+    CHECK(test_text_plan_create(test_allocator_make(&baseline), &request, &plan, &disposition,
                                 &capability, NULL) == LITRYN_OK &&
           disposition == LITRYN_AUTHORED_EDIT_PREPARED);
     const size_t attempts = baseline.attempts;
@@ -244,18 +244,18 @@ static bool blankline_failures(void)
     CHECK(allocator_balanced(&baseline));
     for (size_t i = 1; i <= attempts; ++i)
     {
-        failing_allocator state = {.fail_on_attempt = i};
+        test_allocator_state state = {.fail_on_attempt = i};
         plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
         disposition = LITRYN_AUTHORED_EDIT_NOOP;
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
-        CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
+        CHECK(test_text_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
                                     &capability, NULL) == LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
               disposition == LITRYN_AUTHORED_EDIT_NOOP &&
               capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY && allocator_balanced(&state) &&
               litryn_source_revision(f.source) == 2);
         state.fail_on_attempt = 0;
-        CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan, &disposition,
+        CHECK(test_text_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
                                     &capability, NULL) == LITRYN_OK);
         litryn_authored_text_edit_plan_destroy(plan);
         CHECK(allocator_balanced(&state));

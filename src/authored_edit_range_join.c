@@ -427,7 +427,7 @@ heading_start_join(litryn_allocator allocator, const litryn_authored_text_edit_r
         out_disposition, out_capability, out_measurement);
 }
 
-/* Whether an empty paragraph's marker (`\\blankline{}`, alone or in a Paragraph of its own) of
+/* Whether an empty paragraph's marker (`\\blankline`, alone or in a Paragraph of its own) of
  * `flow` starts at `at`: *end is its end, else 0. */
 static litryn_result flow_marker(const litryn_authored_text_edit_request *r,
                                  litryn_authored_handle flow, size_t at, size_t *end,

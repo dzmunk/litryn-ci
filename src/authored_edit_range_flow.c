@@ -339,7 +339,7 @@ static litryn_result flow_beside(const litryn_authored_text_edit_request *r, con
  * spaces inside a paragraph, two ordinary spaces collapsing, an ordinary space at a paragraph's
  * edge or `-` beside
  * `-`; a `join` refuses a space either side too (hidden at its paragraph's edge before). A `whole`
- * paragraph leaves `\blankline{}`. The caret stays at the deletion, beside what it touches: after
+ * paragraph leaves `\blankline`. The caret stays at the deletion, beside what it touches: after
  * the kept text before it, else before the text after it, past a scope's delimiters to that text.
  * Typed text is encoded as typing writes it (explicit spaces where an ordinary one would merge or
  * hide at an edge), the caret after it. A join keeping two inline scopes apart puts the caret at
@@ -449,7 +449,7 @@ static litryn_result flow_remove(litryn_allocator allocator,
             work.replacement_bytes_inspected = typed_length;
         }
     }
-    static const unsigned char blank[] = "\\blankline{}";
+    static const unsigned char blank[] = "\\blankline" LITRYN_EDIT_NAME_END;
     const bool blanked = whole && !typed_length;
     litryn_authored_plan_edit edit = {.start = from,
                                       .delete_length = to - from,
@@ -459,6 +459,18 @@ static litryn_result flow_remove(litryn_allocator allocator,
                                       .insert_length = typed_length ? used
                                                        : blanked    ? sizeof(blank) - 1
                                                                     : 0};
+    if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE && typed_length)
+    {
+        size_t typed_end = used;
+        status = litryn_edit_end_planned_atoms(r->source, r->expected_revision, r->expected_length,
+                                               &edit, 1, 0, encoded, 0, &typed_end, NULL, &work);
+        used = edit.insert_length;
+    }
+    else if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE && blanked)
+    {
+        status = litryn_edit_end_planned_atom(r->source, r->expected_revision, r->expected_length,
+                                              &edit, 1, 0, &work);
+    }
     if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
     {
         status = litryn_edit_join_inline_check(r->source, r->syntax, &edit, 1, &work, &capability);
@@ -813,6 +825,11 @@ flow_remove_nested(litryn_allocator allocator, const litryn_authored_text_edit_r
             work.replacement_bytes_inspected = typed_length;
             edits[0].insert = encoded;
             edits[0].insert_length = used;
+            size_t typed_end = used;
+            status =
+                litryn_edit_end_planned_atoms(r->source, r->expected_revision, r->expected_length,
+                                              edits, count, 0, encoded, 0, &typed_end, NULL, &work);
+            used = edits[0].insert_length;
         }
     }
     if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
@@ -1656,7 +1673,7 @@ static litryn_result blank_line_cut(const litryn_authored_text_edit_request *r, 
     return status;
 }
 
-/* Whether `node` is an empty paragraph's clean marker, `\\blankline{}`: *out_whole its bytes. */
+/* Whether `node` is an empty paragraph's clean marker, `\\blankline`: *out_whole its bytes. */
 static litryn_result flow_blank_marker(const litryn_authored_result *result,
                                        litryn_authored_handle node, bool *out,
                                        litryn_authored_origin *out_whole,
@@ -2026,8 +2043,8 @@ static litryn_result flow_join_across(litryn_allocator allocator,
 
 /* A join whose seam has an inline object on a side: [from, to), the separator and the whitespace
  * around it, goes; a bare name the joined text would continue (`\\page-number` then `Next`) ends
- * with an empty body `{}` (LANGUAGE §12 "Tokens"), as at the root (edge_join). The caret is at the
- * seam, after that body, with `affinity`. */
+ * with an empty option list `()` (LANGUAGE §12 "Tokens"), as at the root (edge_join). The caret is
+ * at the seam, after it, with `affinity`. */
 static litryn_result flow_seam_plan(litryn_allocator allocator,
                                     const litryn_authored_text_edit_request *r, size_t from,
                                     size_t to, litryn_authored_edit_affinity affinity,
@@ -2038,7 +2055,7 @@ static litryn_result flow_seam_plan(litryn_allocator allocator,
                                     litryn_authored_edit_capability *out_capability,
                                     litryn_authored_edit_measurement *out_measurement)
 {
-    static const unsigned char body[] = "{}";
+    static const unsigned char body[] = LITRYN_EDIT_NAME_END;
     litryn_authored_plan_edit edit = {.start = from, .delete_length = to - from};
     litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
     bool terminate = false;
@@ -2125,7 +2142,7 @@ static litryn_result seam_run(const litryn_authored_text_edit_request *r, size_t
 }
 
 /* Backspace at a block paragraph's start, or Delete at its end: the paragraph joins its
- * neighbour across their blank line, or the empty paragraph (`\blankline{}`) there goes. The
+ * neighbour across their blank line, or the empty paragraph (`\blankline`) there goes. The
  * caret's side is a Text at its visible edge or an inline object (`r->target`) at its edge
  * there; either side may be an inline object, whose construct's edge is the seam. */
 litryn_result litryn_authored_flow_join_plan(litryn_allocator allocator,

@@ -84,8 +84,8 @@ function linesOf(source: string, from: number, to: number) {
     return paragraphBounds(source, from);
 }
 
-/** Whether `text` is an empty paragraph as the page shows it: its `\\blankline{}` marker alone. */
-export const emptyParagraph = (text: string) => /^\s*\\blankline\{\}\s*$/.test(text);
+/** Whether `text` is an empty paragraph as the page shows it: its `\\blankline` marker alone. */
+export const emptyParagraph = (text: string) => /^\s*\\blankline(\(\))?\s*$/.test(text);
 
 export function checkRange(source: string, from: number, to: number) {
     if (from < 0 || to < from || to > source.length) throw Error('Invalid source selection.');
@@ -303,11 +303,27 @@ export function linkChanges(source: string, from: number, to: number, url: strin
     return [{ from, to, insert: `\\link("${quoted}"){${body}}` }];
 }
 
+/** The empty option list that ends a command name where the text after it would continue or
+ * attach to it (LANGUAGE "Tokens"); the native planners write the same (`LITRYN_EDIT_NAME_END`). */
+const NAME_END = '()';
+
+/**
+ * The atom `\\name` written before `source[at]`, ended by NAME_END only where what follows would
+ * continue its name (a letter or digit, or a hyphen or dot, which a letter typed after it would
+ * join) or attach to it (`(`, `{` or `[`). Before a space, a line end, other punctuation, a
+ * closing brace or the end the name ends by itself. The one rule for every atom the editor writes.
+ */
+export function atomSource(name: string, source: string, at: number) {
+    const next = source.charAt(at);
+    const needed = next !== '' && /[A-Za-z0-9({[\-.]/.test(next);
+    return `\\${name}${needed ? NAME_END : ''}`;
+}
+
 /** `\\tab` at the caret: a tab character aligned by its paragraph's stops (LANGUAGE §4). */
 export function tabChanges(source: string, from: number, to: number) {
     checkRange(source, from, to);
     if (from !== to) throw refusal('edits.no-selection');
-    return [{ from, to, insert: '\\tab ' }];
+    return [{ from, to, insert: atomSource('tab', source, to) }];
 }
 
 /** `\\-` at the caret: a discretionary hyphen, where the word may break (LANGUAGE §4). A hyphen
