@@ -1,7 +1,7 @@
 {
     "about": "The lines each C, JavaScript or TypeScript file already past its ceiling may reach until it is split (tools/validate.py file_size_check, docs/DEVELOPMENT.md \"File sizes\"). An entry only falls.",
     "files": {
-        "app/live_session.c": 10000,
+        "app/live_session.c": 8800,
         "app/native_presentation.c": 7900,
         "src/publishing.c": 40600,
         "src/text_layout.c": 7300

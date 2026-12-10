@@ -246,6 +246,9 @@ typedef struct litryn_live_free_place
 {
     size_t at;
     litryn_quantity_length x, y;
+    /* The story of the page's paginate and the paragraph of the line it found on that page
+     * (litryn_live_text_object.paragraph); SIZE_MAX on a page holding no line of that text. */
+    size_t story, paragraph;
 } litryn_live_free_place;
 
 /* The free place for a drawing whose top left is `point` (x, y; paper-local, of either sign) on
@@ -277,6 +280,13 @@ typedef struct litryn_live_text_object
      * it. Not a path, whose points do, or a call, which takes no option. */
     bool sized;
     size_t frame; /* The frame of the publication its line stands in. */
+    /* Its story, and the paragraph of the text it stands with: an object on lines of its own its
+     * own paragraph, a free one the paragraph of the line it stands at. */
+    size_t story, paragraph;
+    /* Where its box's top left is painted on its frame's page, paper-local on the drawing tools'
+     * grid (litryn_live_free_place); `placed` false in a turned table cell, where it has none. */
+    bool placed;
+    litryn_quantity_length top_left[2];
 } litryn_live_text_object;
 
 /* How many figures story `story` of the last good publication holds, of every kind: the range of
@@ -523,21 +533,20 @@ litryn_result litryn_live_edit(litryn_live_session *, litryn_live_edit_target,
                                litryn_authored_edit_measurement *);
 
 /* Why the last litryn_live_edit refused (EDITING "Planners and admission"), located at the
- * source bytes it would have changed (the caret's byte for a caret). Every refusal of an edit the
- * session's own target admits is named; cleared by every visual edit. */
+ * source bytes it would have changed (the caret's byte for a caret); cleared by every visual
+ * edit. An edit the specialised planners refuse is the general edit's (EDITING "The general
+ * edit"), so only these remain named; the general edit's check failing is unnamed, an internal
+ * error. */
 typedef enum litryn_live_edit_refusal
 {
     LITRYN_LIVE_EDIT_REFUSAL_NONE = 0,
-    LITRYN_LIVE_EDIT_REFUSAL_CELL_BOUNDARY, /* A range across a table cell's edge (LANGUAGE §8). */
-    /* A split or join across a block, field, note, call or structure written there. */
-    LITRYN_LIVE_EDIT_REFUSAL_STRUCTURE,
-    LITRYN_LIVE_EDIT_REFUSAL_SPACING,   /* Spacing or a comment written at the edge would change. */
-    LITRYN_LIVE_EDIT_REFUSAL_EMPTY,     /* It would leave a scope, block or side with no text. */
-    LITRYN_LIVE_EDIT_REFUSAL_SELECTION, /* The selection spans what no one edit rewrites. */
-    LITRYN_LIVE_EDIT_REFUSAL_PROFILE,   /* The element or style admits no such edit (a caption's
-                                           one paragraph, a style's mark). */
-    LITRYN_LIVE_EDIT_REFUSAL_SOURCE     /* Text written in a form only Source edits (malformed
-                                           bytes, an escape the edit would cut). */
+    /* A range from inside a table to text outside it, whose cells no one edit clears (part of a
+     * block in a cell). */
+    LITRYN_LIVE_EDIT_REFUSAL_CELL_BOUNDARY,
+    LITRYN_LIVE_EDIT_REFUSAL_PROFILE, /* The element or style admits no such edit (a caption's
+                                         one paragraph, a style's mark). */
+    LITRYN_LIVE_EDIT_REFUSAL_SOURCE   /* Bytes only Source edits (malformed UTF-8, a NUL, a
+                                         typed CR); an escape is one atom, never cut. */
 } litryn_live_edit_refusal;
 
 litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *, size_t *start,

@@ -100,7 +100,7 @@ static bool continuations_answer(const litryn_native_edit *v, size_t start, size
  * text and a selection holding it each remove its whole command in one Undo step (with one of the
  * spaces around it, so no two collapse), equal to a cold compile; typing at its stops goes into
  * the text beside it; text elsewhere in its paragraph is deleted as before; an object alone in its
- * paragraph is refused with the bytes kept; random edits commit equal to cold with their braces
+ * paragraph leaves `\blankline{}`; random edits commit equal to cold with their braces
  * kept, or refuse unchanged. */
 /* Inline maths broken across lines (math_parse.h) is one object for editing: no caret stop
  * inside it; Backspace after it and Delete before it, from its own stops and from the text's
@@ -1262,10 +1262,12 @@ static bool maths_editing(void)
               committed);
         MA_SETTLED(MA_HEAD "Lead " MA_MATHS " il.}\n");
         MA_UNDO();
-        /* Typing over a selection holding it is refused: maths is no text to replace. */
+        /* Typing over a selection holding it replaces it with the rest (EDITING "The general
+         * edit"). */
         CHECK(range_edit(session, 2, false, 10, false, "Z", false, sequence++, &committed) &&
-              !committed);
-        CHECK(bytes_are(session, source));
+              committed);
+        MA_SETTLED(MA_HEAD "LeZail.}\n");
+        MA_UNDO();
         /* A composition change over its paragraph: the maths is an atom of its flow (as Enter
          * reads it), the paragraph's scope written round all of it, equal to cold. */
         {

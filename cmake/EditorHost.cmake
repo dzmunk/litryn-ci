@@ -64,8 +64,8 @@ if(LITRYN_BUILD_EDITOR)
     target_include_directories(litryn_platform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/app")
     litryn_configure_target(litryn_platform)
     # A problem's note (app/scope_names.h) is said alike by `litryn compile` and the editor's worker.
-    add_library(litryn_live_session STATIC app/live_session.c app/preview_policy.c app/evaluated_html.c
-        app/scope_names.c)
+    add_library(litryn_live_session STATIC app/live_session.c app/live_session_format.c
+        app/preview_policy.c app/evaluated_html.c app/scope_names.c)
     target_include_directories(litryn_live_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(litryn_live_session PUBLIC litryn::luajit litryn_platform)
     litryn_configure_target(litryn_live_session)
@@ -104,7 +104,7 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     # The editor session's cases, one executable a subject (tests/test_editor_session_<subject>.c,
     # the checks they share in tests/test_editor_session.h).
     set(LITRYN_EDITOR_SESSION_SUBJECTS journal generated inputs typography paragraphs scopes tables
-        publication blocks structure inline objects frames maths)
+        publication blocks structure inline objects frames maths general)
     foreach(subject IN LISTS LITRYN_EDITOR_SESSION_SUBJECTS)
         set(target litryn_editor_session_${subject}_tests)
         add_executable(${target} tests/test_editor_session_${subject}.c tests/test_allocator.c)
@@ -118,7 +118,7 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     # in about 25 minutes), as subject:shards; each subject's check proves its shards take every
     # case exactly once.
     foreach(entry journal:3 generated:1 inputs:1 typography:1 publication:1 blocks:1 structure:1
-            inline:2 objects:1 frames:2 maths:2)
+            inline:2 objects:1 frames:2 maths:2 general:1)
         string(REPLACE ":" ";" entry "${entry}")
         list(GET entry 0 subject)
         list(GET entry 1 shards)
@@ -157,6 +157,19 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
                 LABELS "editor;runtime;integration" TIMEOUT 1500)
         endforeach()
     endif()
+    # Every boundary between two texts of every bundled example, deleted, typed over, replaced by
+    # Enter and joined by Backspace (EDITING "The general edit"): no missing edit, no internal
+    # error, no new problem, Undo exact.
+    add_executable(litryn_edit_sweep_tests tests/test_edit_sweep.c tests/test_allocator.c)
+    litryn_test_hyphenation_packs(litryn_edit_sweep_tests)
+    target_include_directories(litryn_edit_sweep_tests PRIVATE src app)
+    target_link_libraries(litryn_edit_sweep_tests PRIVATE litryn_editor_session)
+    target_compile_definitions(litryn_edit_sweep_tests PRIVATE LITRYN_TEST_ROOT="${CMAKE_CURRENT_SOURCE_DIR}")
+    litryn_configure_target(litryn_edit_sweep_tests)
+    file(GLOB litryn_sweep_examples "${CMAKE_CURRENT_SOURCE_DIR}/examples/*.litryn")
+    list(SORT litryn_sweep_examples)
+    add_test(NAME litryn.edit_sweep COMMAND litryn_edit_sweep_tests ${litryn_sweep_examples})
+    set_tests_properties(litryn.edit_sweep PROPERTIES LABELS "editor;runtime;integration" TIMEOUT 1500)
     add_test(NAME litryn.session_stops COMMAND litryn_session_text_edits_tests --stops)
     set_tests_properties(litryn.session_stops PROPERTIES LABELS "editor;runtime;integration")
     add_test(NAME litryn.session_text_edit_histories
