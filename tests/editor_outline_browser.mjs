@@ -56,11 +56,7 @@ try {
         const original = app.snapshot().projection;
 
         // The Outline, on the left panel's tab of that name, lists logical headings; a click
-        // reveals the owner's real source. Source has the keyboard (the page has it once the
-        // document loaded), so the entry is selected there.
-        const inSource = sourceTextPoint('\\contents');
-        await b.wait(() => b.evaluate(`(${inSource})(false)!==null`));
-        await b.clickAt(inSource);
+        // reveals the owner's real source.
         await click(hook('left.outline'));
         await b.wait(async () => !!(await outline('1.1 Installing')));
         const entry = await outline('1.1 Installing');
@@ -68,10 +64,8 @@ try {
         await b.wait(async () =>
             (await text(hook('structure.subject'))).includes('Heading level 2'),
         );
-        // Source's selection follows the entry wherever the keyboard is (the page has it once
-        // the document loaded).
         const selected = await b.evaluate(
-            `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view,m=v.state.selection.main;return v.state.doc.sliceString(m.from,m.to)})()`,
+            `(()=>{const s=getSelection();return s?s.toString():''})()`,
         );
         check(selected.includes('Installing'), `Reveal selected the owner: ${selected}`);
         check(app.snapshot().projection === original, 'Navigation changes no source');

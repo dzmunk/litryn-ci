@@ -11,6 +11,15 @@
             return s_; \
     } while (0)
 
+/* Where the last line found its regions (line_passing): the next line of the last display
+ * usually starts where they end. */
+typedef struct passing_hint
+{
+    bool valid;
+    size_t line, segment, end;
+    litryn_inspection_segment g;
+} passing_hint;
+
 typedef struct capture
 {
     litryn_allocator allocator;
@@ -45,6 +54,7 @@ typedef struct capture
     size_t run_first, run_end, run_lines, run_page;
     size_t run_line, run_cluster, run_component, run_target;
     litryn_i64 run_x, run_y;
+    passing_hint hint; /* line_passing's, for the next moved line. */
 } capture;
 
 /* A region's 32-bit index; at or past UINT32_MAX marks the capture for refusal
@@ -503,12 +513,32 @@ static litryn_result piece_regions(capture *b, const litryn_evaluated_snapshot *
         TRY(charge(b)); \
     }
 
+/* The end of line ml's regions starting at region `at` of g, by the chunk's line table when it
+ * keeps one (*run set, *ran true), else by reading their lines. */
+static size_t line_end(const litryn_inspection_segment *g, size_t at, size_t ml,
+                       litryn_inspection_line_run *run, bool *ran)
+{
+    *ran = at < g->region_count && litryn_inspection_segment_line(g, at) == ml &&
+           litryn_inspection_segment_line_run(g, at, run);
+    if (*ran)
+    {
+        return run->end;
+    }
+    size_t end = at;
+    while (end < g->region_count && litryn_inspection_segment_line(g, end) == ml)
+    {
+        ++end;
+    }
+    return end;
+}
+
 /* Whether moved line li's regions pass on from the last capture (pass_regions): when they do,
- * the segment holding them and their range there. o and in are the last display and inspection. */
+ * the segment holding them and their range there. o and in are the last display and inspection.
+ * Optional h: where the last call found its line's, updated. */
 static litryn_result line_passing(capture *b, const litryn_text_display_view *d,
                                   const litryn_text_display_view *o,
                                   const litryn_inspection_view *in,
-                                  const litryn_inspection_reuse *u, size_t li,
+                                  const litryn_inspection_reuse *u, size_t li, passing_hint *h,
                                   litryn_inspection_segment *out, size_t *out_from, size_t *out_at,
                                   size_t *out_end, bool *passes)
 {
@@ -525,10 +555,27 @@ static litryn_result line_passing(capture *b, const litryn_text_display_view *d,
     {
         return LITRYN_OK;
     }
-    /* The last capture's segments of line ml's page, then the one holding the line's regions. */
+    /* The last capture's segments of line ml's page, then the one holding the line's regions;
+     * first where the last line's ended. */
     size_t lo = 0;
     size_t hi = in->segment_count;
     litryn_inspection_segment g = {0};
+    size_t at = 0;
+    size_t end = 0;
+    bool found = false;
+    size_t k = 0;
+    litryn_inspection_line_run run = {0};
+    bool ran = false;
+    if (h && h->valid && h->line + 1 == ml && h->end < h->g.region_count &&
+        litryn_inspection_segment_line(&h->g, h->end) == ml && h->g.page == was->page)
+    {
+        g = h->g;
+        k = h->segment + 1;
+        at = h->end;
+        end = line_end(&g, at, ml, &run, &ran);
+        found = true;
+        lo = hi;
+    }
     while (lo < hi)
     {
         CHARGE(b);
@@ -543,11 +590,7 @@ static litryn_result line_passing(capture *b, const litryn_text_display_view *d,
             hi = mid;
         }
     }
-    size_t at = 0;
-    size_t end = 0;
-    bool found = false;
-    size_t k = lo;
-    for (; k < in->segment_count && !found; ++k)
+    for (k = found ? k : lo; k < in->segment_count && !found; ++k)
     {
         TRY(litryn_native_inspection_segment(u->inspection, k, &g));
         if (g.page != was->page)
@@ -560,7 +603,7 @@ static litryn_result line_passing(capture *b, const litryn_text_display_view *d,
         {
             CHARGE(b);
             const size_t mid = at + (end - at) / 2;
-            if (litryn_inspection_segment_region(&g, mid).line < ml)
+            if (litryn_inspection_segment_line(&g, mid) < ml)
             {
                 at = mid + 1;
             }
@@ -569,12 +612,12 @@ static litryn_result line_passing(capture *b, const litryn_text_display_view *d,
                 end = mid;
             }
         }
-        end = at;
-        while (end < g.region_count && litryn_inspection_segment_region(&g, end).line == ml)
-        {
-            ++end;
-        }
+        end = line_end(&g, at, ml, &run, &ran);
         found = end > at;
+    }
+    if (h)
+    {
+        *h = (passing_hint){.valid = found, .line = ml, .segment = k - 1, .end = end, .g = g};
     }
     if (!found)
     {
@@ -586,18 +629,28 @@ static litryn_result line_passing(capture *b, const litryn_text_display_view *d,
         litryn_inspection_segment next;
         TRY(litryn_native_inspection_segment(u->inspection, k, &next));
         if (next.page == was->page && next.region_count &&
-            litryn_inspection_segment_region(&next, 0).line == ml)
+            litryn_inspection_segment_line(&next, 0) == ml)
         {
             return LITRYN_OK;
         }
     }
-    for (size_t i = at; i < end; ++i)
+    const unsigned passable =
+        1u << (unsigned)LITRYN_INSPECTION_CELL | 1u << (unsigned)LITRYN_INSPECTION_OUTLINE;
+    if (ran && ((run.kinds & ~passable) || (run.targets && !(m->have & 2u)) ||
+                (run.contributors && !(m->have & 1u))))
+    {
+        return LITRYN_OK;
+    }
+    for (size_t i = at; !ran && i < end; ++i)
     {
         CHARGE(b);
-        const litryn_inspection_region r = litryn_inspection_segment_region(&g, i);
-        if ((r.kind != LITRYN_INSPECTION_CELL && r.kind != LITRYN_INSPECTION_OUTLINE) ||
-            (r.edit_state == LITRYN_INSPECTION_EDIT_TARGET && !(m->have & 2u)) ||
-            (r.contributor_count && !(m->have & 1u)))
+        const litryn_inspection_chunk_region *r = &g.regions[i];
+        const unsigned kind = r->kind & 7u;
+        if ((kind != (unsigned)LITRYN_INSPECTION_CELL &&
+             kind != (unsigned)LITRYN_INSPECTION_OUTLINE) ||
+            ((unsigned)r->kind >> 3 == (unsigned)LITRYN_INSPECTION_EDIT_TARGET &&
+             !(m->have & 2u)) ||
+            (r->contributor_count && !(m->have & 1u)))
         {
             return LITRYN_OK;
         }
@@ -631,7 +684,7 @@ static litryn_result pass_regions(capture *b, const litryn_text_display_view *d,
     size_t at = 0;
     size_t end = 0;
     bool passes = false;
-    TRY(line_passing(b, d, &o, &in, u, li, &g, &from, &at, &end, &passes));
+    TRY(line_passing(b, d, &o, &in, u, li, &b->hint, &g, &from, &at, &end, &passes));
     if (!passes)
     {
         return LITRYN_OK;
@@ -1319,6 +1372,7 @@ litryn_result litryn_inspection_passing_lines(const litryn_inspection_reuse *u, 
     litryn_inspection_work work;
     TRY(litryn_text_display_get(u->previous_display, &o));
     TRY(litryn_native_inspection_get(u->inspection, &in, &work));
+    passing_hint hint = {0};
     for (size_t li = 0; li < d.exact_lines; ++li)
     {
         litryn_inspection_segment g;
@@ -1327,7 +1381,7 @@ litryn_result litryn_inspection_passing_lines(const litryn_inspection_reuse *u, 
         size_t end;
         if (u->lines[li].from != SIZE_MAX)
         {
-            TRY(line_passing(NULL, &d, &o, &in, u, li, &g, &from, &at, &end, &passes[li]));
+            TRY(line_passing(NULL, &d, &o, &in, u, li, &hint, &g, &from, &at, &end, &passes[li]));
         }
     }
     return LITRYN_OK;

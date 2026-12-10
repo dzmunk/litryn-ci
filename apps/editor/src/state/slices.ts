@@ -79,9 +79,22 @@ export interface ObjectSubject {
     page: number;
     publication: string;
 }
+/** One object written in text (TextObject) by `story figure`, what it is (its command's name) and
+ * its page number, as read under the publication `publication`. */
+export interface InTextSubject {
+    kind: 'in-text';
+    key: string;
+    what: string;
+    page: number;
+    publication: string;
+}
 /** What the selection is: nothing, text (a caret or range in the source or on the page; `page`
- * when the page holds it), or an object. Owners, never byte offsets. */
-export type Subject = { kind: 'nothing' } | { kind: 'text'; page: boolean } | ObjectSubject;
+ * when the page holds it), an object, or an object in text. Owners, never byte offsets. */
+export type Subject =
+    | { kind: 'nothing' }
+    | { kind: 'text'; page: boolean }
+    | ObjectSubject
+    | InTextSubject;
 
 export interface SelectionState {
     formats: Formats;
@@ -135,6 +148,24 @@ export interface WorkspaceState {
     /** File › Keep All Languages Offline, which the browser app's service worker keeps; null
      * where every language's patterns are at hand (the native host reads them from the release). */
     keepLanguages: boolean | null;
+}
+
+/** An object written in a story's text (EDITOR_APP "Objects in text"): its story and index among
+ * the story's figures, the index of the page its line stands on, its command's name (`rectangle`,
+ * `group`, `image`, an artwork's or a command's), whether it stands free or in a line of text,
+ * whether its own options size what it draws, its whole command (UTF-16 offsets of the revision
+ * read), and the options Properties writes that it writes itself, each as written (null when not
+ * text) with where its value starts. */
+export interface TextObject {
+    story: string;
+    figure: number;
+    page: number;
+    command: string;
+    free: boolean;
+    inLine: boolean;
+    sized: boolean;
+    source: [number, number];
+    options: [name: string, value: string | null, start: number][];
 }
 
 /** What a query result was read under: a later revision or publication makes it stale. */
@@ -220,6 +251,8 @@ export interface ModelState {
     composition: CompositionReading | null;
     paragraph: ParagraphReading | null;
     style: StyleReading | null;
+    /** The objects written in text, read for a publication that paints one. */
+    textObjects: { key: ModelKey; objects: readonly TextObject[] } | null;
 }
 
 export interface EditorState {
@@ -255,7 +288,7 @@ export const initialState = (): EditorState => ({
         catalogue: [],
     },
     publication: { id: null, generation: null, revision: null, current: false },
-    model: { publishing: null, composition: null, paragraph: null, style: null },
+    model: { publishing: null, composition: null, paragraph: null, style: null, textObjects: null },
     selection: { formats: { state: 'none' }, subject: { kind: 'nothing' }, page: '' },
     feedback: { outcomes: {} },
     workspace: {

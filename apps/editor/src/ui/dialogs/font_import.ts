@@ -10,7 +10,8 @@ import { selectField } from '../kit/select_field';
 
 /** A font file as it describes itself, its licence's embedding permission, and its instances in
  * use: each [weight, width in thousandths] its declared faces' text is drawn at in the current
- * publication (font_file_facts and font_facts in editor_session.c), absent when not current. */
+ * publication (font_file_facts and font_facts in editor_session_library.c), absent when not
+ * current. */
 export type FontFacts = { embedding: string; family?: string; instances?: [number, number][] };
 const licence: Record<string, string> = {
     preview: ' · Licensed for preview and print: a project carrying it warns',

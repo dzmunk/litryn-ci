@@ -23,22 +23,12 @@ export type NativePreview = {
     /** Moves the caret by a caret key carried while an edit landed; false with no caret. */
     moveCaret?: (token: string, move: { key: string; shift: boolean; unit: boolean }) => boolean;
     inspectionSelection: (token: string) => string[] | null;
-    /** Moves the selection to native stops, in view; the keyboard comes too unless `take` is
-     * false. */
-    revealSelection: (
-        token: string,
-        target: string,
-        anchor: string,
-        focus: string,
-        take?: boolean,
-    ) => boolean;
+    revealSelection: (token: string, target: string, anchor: string, focus: string) => boolean;
     /** Find's matches as [anchor, focus] stops, painted under the selection; [] clears them. */
     findHighlights?: (token: string, ranges: readonly (readonly [string, string])[]) => number;
     identity: { revision: string; publication: string; resources: string; generation: string };
     focusInput: (token: string) => boolean;
-    /** The keyboard to the page's caret, or a caret placed at the first editable text when
-     * there is none; with `take` false the caret shows without the keyboard. */
-    focusOwner: (token: string, take?: boolean) => boolean;
+    focusOwner: (token: string) => boolean;
     commandSelection: (token: string) => string[] | null;
     publication: string;
     isActive: () => boolean;

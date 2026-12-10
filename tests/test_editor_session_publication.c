@@ -687,8 +687,8 @@ static bool publication_multiline(void)
         size_t start, end, caret, line;
     } cases[] = {{"a\nb", "a\\newline{}b", 1, 1, 4, 2},
                  {"\n", "\\newline{}", 1, 1, 2, 2},
-                 {"x\n", "x\\newline", 4, 4, 6, 2},
-                 {"\n\n", "\\newline\\newline", 0, 4, 2, 3}};
+                 {"x\n", "x\\newline{}", 4, 4, 6, 2},
+                 {"\n\n", "\\newline{}\\newline{}", 0, 4, 2, 3}};
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
     {
@@ -750,14 +750,10 @@ static bool publication_multiline(void)
         CHECK(litryn_editor_session_execute(session, &command, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK && receipt.update.committed &&
               litryn_editor_session_history(session).steps == 2);
-        /* A letter typed after a bare line break brings the `{}` that ends its name. */
         char typed[2048];
-        const size_t encoded_length = strlen(cases[i].encoded);
-        const bool bare =
-            encoded_length >= 8 && !strcmp(cases[i].encoded + encoded_length - 8, "\\newline");
-        const size_t insertion = at + cases[i].start + encoded_length;
-        CHECK(snprintf(typed, sizeof(typed), "%.*s%sZ%s", (int)insertion, expected,
-                       bare ? "{}" : "", expected + insertion) > 0 &&
+        const size_t insertion = at + cases[i].start + strlen(cases[i].encoded);
+        CHECK(snprintf(typed, sizeof(typed), "%.*sZ%s", (int)insertion, expected,
+                       expected + insertion) > 0 &&
               bytes_are(session, typed));
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.status == LITRYN_OK &&

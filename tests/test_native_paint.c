@@ -2451,7 +2451,7 @@ static bool native_edit_retry(litryn_live_edit_action action,
                        "\n"
                        "\\blankline{}\n"
                        "\n"
-                       "\\blankline\n"
+                       "\\blankline{}\n"
                        "\n"
                        "B}";
             relocated_target = 3;
@@ -2497,7 +2497,7 @@ static bool native_edit_retry(litryn_live_edit_action action,
             expected = "\\command(x, takes: inline){ return "
                        "doc.content({doc.text('P'),doc.forward(body)}) }\n"
                        "\n"
-                       "\\x{\\blankline}";
+                       "\\x{\\blankline{}}";
             visible = "P";
         }
         if (blank == 7)

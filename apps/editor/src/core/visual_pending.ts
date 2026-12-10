@@ -7,10 +7,9 @@ import type { CaretMove } from './visual_continuation';
 import { continueVisual } from './visual_continue';
 import { type VisualInput, interrupt, preview } from './visual_input_state';
 
-/** What the page hands over: committed text, a paste, a line break (Shift+Enter), an action (Enter
- * 1, Backspace 2, Delete 3), a caret key (an arrow, Home, End, PageUp or PageDown) or a cancel
- * (Escape). */
-export type PendingKind = 'text' | 'paste' | 'break' | 'action' | 'move' | 'cancel';
+/** What the page hands over: committed text, a paste, an action (Enter 1, Backspace 2, Delete
+ * 3), a caret key (an arrow, Home or End) or a cancel (Escape). */
+export type PendingKind = 'text' | 'paste' | 'action' | 'move' | 'cancel';
 
 /** The continuation that takes a key: the active one, else one begun at the current revision
  * (a key typed after the continuation ended, before the page brought by its last edit placed its
@@ -63,11 +62,6 @@ export function pendingInput(v: VisualInput, kind: PendingKind, value: unknown) 
         ) {
             interrupt(v, 'paste-refused');
             deps.message(say('input.paste-again'));
-            return;
-        }
-    } else if (kind === 'break') {
-        if (!continuation.appendBreak()) {
-            interrupt(v, 'limit');
             return;
         }
     } else if (kind === 'action') {
