@@ -4299,6 +4299,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         litryn_native_publication_flat_snapshot(p->complete, s->policy.native->flat_snapshot);
         litryn_native_publication_one_buffer(p->complete, s->policy.native->one_buffer);
         litryn_native_publication_glyph_runs(p->complete, s->policy.native->glyph_runs);
+        litryn_native_publication_keep_retained(p->complete, s->policy.native->keep_retained);
         r = litryn_native_publication_serialize(p->complete, s->policy.native->update_sections,
                                                 s->policy.html_bytes, &s->post, &produced.total,
                                                 s->policy.native->serialization);
@@ -4352,6 +4353,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         }
         p->info.pieces = p->pieces.data;
         p->info.piece_count = p->pieces.length;
+        p->info.owner = s;
         if (r == LITRYN_OK)
         {
             r = litryn_native_publication_unit_reuse(p->complete, &p->info.unit_reuse,
@@ -4862,6 +4864,86 @@ void litryn_live_release_paint(litryn_live_session *s)
     litryn_vector_destroy(&s->good.pieces);
     s->good.info.pieces = NULL;
     s->good.info.piece_count = s->good.info.sections_length = 0;
+#ifdef LITRYN_TEXT_OPTIMIZER
+    if (!s->policy.native || !s->policy.native->keep_retained)
+    {
+        litryn_native_publication_release_units(s->good.complete);
+    }
+#endif
+}
+
+static litryn_result piece_bytes(snapshot *p, size_t piece)
+{
+#ifdef LITRYN_TEXT_OPTIMIZER
+    size_t from = 0, end = 0;
+    const litryn_section_piece *pieces = NULL;
+    size_t count = 0, length = 0;
+    litryn_result r = p->complete
+                          ? litryn_native_publication_piece_bytes(p->complete, piece, &from, &end)
+                          : LITRYN_ERROR_INVALID_ARGUMENT;
+    r = r == LITRYN_OK ? litryn_native_publication_pieces(p->complete, &pieces, &count, &length)
+                       : r;
+    if (r == LITRYN_OK && count != p->pieces.length)
+    {
+        r = LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* The pieces whose bytes were made or let go follow, failed or not. */
+    litryn_live_piece *live = p->pieces.data;
+    for (size_t k = from; pieces && k < end && k < count && k < p->pieces.length; ++k)
+    {
+        live[k].bytes = pieces[k].bytes;
+    }
+    return r;
+#else
+    (void)p;
+    (void)piece;
+    return LITRYN_ERROR_INVALID_ARGUMENT;
+#endif
+}
+
+litryn_result litryn_live_piece_bytes(litryn_live_session *s, size_t piece)
+{
+    return s ? piece_bytes(&s->good, piece) : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+litryn_result litryn_live_snapshot_piece_bytes(const litryn_live_snapshot *snap, size_t piece)
+{
+    litryn_live_session *s = snap ? snap->owner : NULL;
+    snapshot *p = !s || !snap->pieces                        ? NULL
+                  : snap->pieces == s->good.info.pieces      ? &s->good
+                  : snap->pieces == s->candidate.info.pieces ? &s->candidate
+                                                             : NULL;
+    return p ? piece_bytes(p, piece) : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+litryn_result litryn_live_restore_units(litryn_live_session *s)
+{
+    if (!s)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+#ifdef LITRYN_TEXT_OPTIMIZER
+    if (!s->good.complete)
+    {
+        return LITRYN_OK;
+    }
+    const litryn_section_piece *pieces = NULL;
+    size_t count = 0, length = 0;
+    litryn_result r = litryn_native_publication_restore_units(s->good.complete);
+    r = r == LITRYN_OK
+            ? litryn_native_publication_pieces(s->good.complete, &pieces, &count, &length)
+            : r;
+    litryn_live_piece *live = s->good.pieces.data;
+    if (r != LITRYN_OK || count != s->good.pieces.length)
+    {
+        return r != LITRYN_OK ? r : LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t k = 0; k < count; ++k)
+    {
+        live[k].bytes = pieces[k].bytes;
+    }
+#endif
+    return LITRYN_OK;
 }
 
 litryn_result litryn_live_facts(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,

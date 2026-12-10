@@ -546,7 +546,7 @@ static litryn_result render_view(litryn_allocator a, const litryn_text_display_v
         litryn_vector_destroy(&w.bytes);
         return s;
     }
-    w.work.bytes = w.bytes.length;
+    w.work.bytes = w.taken + w.bytes.length;
     w.work.provider_work = limits.provider_work - w.draw_budget;
     *work = w.work;
     *out = w.bytes;
@@ -727,7 +727,7 @@ static bool line_records(const litryn_text_display_view *v, size_t l, size_t *cl
             return false;
         }
     }
-    else if ((clusters && !r->clusters) || (draws && !r->draws))
+    else if (!r->chunk || (clusters && !r->clusters) || (draws && !r->draws))
     {
         return false;
     }
@@ -782,7 +782,7 @@ static void piece_add(publication_paint *p, litryn_text_display_page_records *pa
     static const litryn_text_display_piece none;
     const litryn_text_display_piece *o = sp ? sp : &none;
     const litryn_text_display_piece q = {
-        .source = sp ? sp->source : NULL,
+        .source = sp ? litryn_text_display_piece_chunk(r, sp) : r->chunk,
         .clusters = !line->cluster_count ? NULL
                     : sp                 ? sp->clusters + (kc - sp->first_cluster)
                                          : r->clusters + kc,
@@ -1479,8 +1479,8 @@ static litryn_result publication_collect(publication_paint *p,
     {
         const litryn_glyph_geometry_page *g = &p->pages[i];
         p->records[i] = (litryn_text_display_page_records){
-            .clusters = !by_pieces && g->cluster_count ? p->clusters + g->first_cluster : NULL,
-            .draws = !by_pieces && g->glyph_count ? p->draws + g->first_glyph : NULL,
+            .wide_clusters = !by_pieces && g->cluster_count ? p->clusters + g->first_cluster : NULL,
+            .wide_draws = !by_pieces && g->glyph_count ? p->draws + g->first_glyph : NULL,
             .pieces = by_pieces ? p->records[i].pieces : NULL,
             .piece_count = by_pieces ? p->records[i].piece_count : 0,
             .uses = by_pieces ? p->records[i].uses : NULL,

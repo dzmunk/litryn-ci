@@ -65,6 +65,7 @@ void litryn_native_publication_destroy(litryn_native_publication *p)
     litryn_vector_destroy(&p->source);
     litryn_vector_destroy(&p->html);
     litryn_native_publication_pieces_release(&p->pieces, &p->piece_units, &p->held);
+    litryn_vector_destroy(&p->piece_layout);
     litryn_vector_destroy(&p->unit_reuse);
     litryn_vector_destroy(&p->request_reuse);
     litryn_vector_destroy(&p->owners);

@@ -152,6 +152,9 @@ typedef struct litryn_live_snapshot
      * output's length counting them. Without pieces, html is the whole. */
     const litryn_live_piece *pieces;
     size_t piece_count, sections_length;
+    /* The session holding the pieces: a retained piece may stand without bytes until it is read,
+     * and litryn_live_snapshot_piece_bytes gives it them, updating `pieces` in place. */
+    litryn_live_session *owner;
     const litryn_native_edit *interaction;
     const litryn_native_inspection *inspection; /* The scene's, or the one story's. */
     /* Sections of a complete publication: per directory entry, 1 + the ordinal of the previous
@@ -447,6 +450,15 @@ litryn_result litryn_live_snapshot_get(const litryn_live_session *session, bool 
  * preparation that produced it sends it, and the next preparation serializes again. Later
  * snapshots carry no paint. */
 void litryn_live_release_paint(litryn_live_session *session);
+/* The current publication's pieces whose retained bytes were released, given their bytes again
+ * (litryn_native_publication_restore_units): for a response that writes them literally. */
+litryn_result litryn_live_restore_units(litryn_live_session *session);
+/* Piece `piece` of the current output, given its bytes as a writer going through it in order
+ * reaches it (litryn_native_publication_piece_bytes); the snapshot's pieces follow. */
+litryn_result litryn_live_piece_bytes(litryn_live_session *session, size_t piece);
+/* As litryn_live_piece_bytes, for the snapshot's own pieces: the current publication's or the
+ * candidate's. */
+litryn_result litryn_live_snapshot_piece_bytes(const litryn_live_snapshot *snapshot, size_t piece);
 /* Read-only canonical facts from the CURRENT adopted complete publication.
  * No implicit evaluation, preparation or adoption. Selected-story and stale
  * paint refuse. Failure preserves *out. Destroy the detached vector before the
