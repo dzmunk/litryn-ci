@@ -1679,6 +1679,8 @@ static litryn_result realize(litryn_allocator allocator,
         b.report.outcome = b.flow.report.outcome == LITRYN_TEXT_ITEMIZE_INLINE_ONLY
                                ? LITRYN_CONTENT_REALIZE_INLINE_ONLY
                                : LITRYN_CONTENT_REALIZE_UNSUPPORTED_TEXT;
+        b.report.has_malformed = b.flow.report.has_malformed;
+        b.report.malformed = b.flow.report.malformed;
     }
     if (status == LITRYN_OK && b.report.outcome == LITRYN_CONTENT_REALIZED)
     {

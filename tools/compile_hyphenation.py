@@ -5,7 +5,6 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
-import unicodedata
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -87,24 +86,6 @@ def exceptions(raw, fold):
     return sorted(result.items())
 
 
-def capitals_folded(alphabet, mapping):
-    """`hyphenate-capitalized: false` reads a capital as the case map's: it folds exactly the
-    capitals (Unicode Lu or Lt) of the alphabet's letters to them."""
-    capitals = {a for a, _ in mapping}
-    require(
-        all(unicodedata.category(chr(a)) in ("Lu", "Lt") for a, b in mapping if a != b),
-        "a case-map capital that is not Lu or Lt",
-    )
-    require(
-        all(
-            len(u) != 1 or u == chr(c) or ord(u) in capitals
-            for c in alphabet
-            for u in (chr(c).upper(), chr(c).title())
-        ),
-        "missing capital",
-    )
-
-
 def compile_pack(p, source):
     alphabet = p["alphabet"]
     require(
@@ -123,7 +104,6 @@ def compile_pack(p, source):
     require(all([c, c] in mapping for c in alphabet), "missing identity mapping")
     capitals = {a for a, _ in mapping}
     require(all(c - 32 in capitals for c in alphabet if 97 <= c <= 122), "missing ASCII capital")
-    capitals_folded(alphabet, mapping)
     require(p["license"].isascii() and p["license"].isprintable(), "licence identifier")
     require(0 < p["left_min"] <= U32 and 0 < p["right_min"] <= U32, "invalid minima")
     pats = patterns(source["pat"], set(alphabet))

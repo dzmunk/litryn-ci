@@ -922,20 +922,6 @@ litryn_result litryn_typography_collect_figure_visual(builder *b, litryn_authore
         b->inputs_of = 0;
         TRY(read);
     }
-    if (litryn_authored_handle_is_valid(values[2]) &&
-        b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED)
-    {
-        /* Alternative text holding bytes no UTF-8 holds is a value in error (3380). */
-        bool malformed = false;
-        litryn_authored_origin run;
-        TRY(litryn_authored_string_malformed(b->request->source, b->request->source_id,
-                                             b->request->authored, values[2], &malformed, &run));
-        if (malformed)
-        {
-            return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, values[2],
-                          LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
-        }
-    }
     if (drawn && b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED)
     {
         /* In text its `x` and `y` nudge it, as any anchored object's; in a figure they are

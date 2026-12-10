@@ -44,7 +44,6 @@ const snapshot = {
     cursor: 1,
     steps: 1,
     projection: 'X',
-    atoms: [],
     source: 'WA==',
     name: 'test.litryn',
     preview: 'outdated',
@@ -181,9 +180,6 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
         '../apps/editor/host/source_delta.mjs'
     );
     const { Pieces } = await import('../apps/editor/host/source_pieces.mjs');
-    // Any ordered list exercises the transport: here each byte above 0xF0 is one, at its unit
-    // of the latin1 projection.
-    const atomsOf = (bytes) => [...bytes].flatMap((b, i) => (b > 0xf0 ? [i, i, 1] : []));
     const reply = (document, revision, bytes) => {
         // The worker's projection is its own; any string exercises the transport.
         const projection = Buffer.from(bytes).toString('latin1') + '😀'.slice(revision % 2);
@@ -193,11 +189,9 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
             revision: String(revision),
             source: Buffer.from(bytes).toString('base64'),
             projection,
-            atoms: atomsOf(bytes),
             [SOURCE_PIECES]: {
                 bytes: Pieces.bytes(Buffer.from(bytes)),
                 projection: Pieces.text(projection),
-                atoms: atomsOf(bytes),
             },
         };
     };
@@ -231,7 +225,6 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
             const got = await transport.post('command', {});
             assert.equal(got.source, state.source, 'reconstructed source bytes');
             assert.equal(got.projection, state.projection, 'reconstructed projection');
-            assert.deepEqual(got.atoms, state.atoms, 'reconstructed atoms');
         }
         assert.equal(requests, 60);
         // The first reply of each document is whole.
@@ -277,11 +270,9 @@ console.log('PASS recovery files by path: duplicates and bytes; no aggregate cei
                 return encodedSource(this[SOURCE_PIECES].bytes);
             },
             projection: bytes.whole().toString('latin1'),
-            atoms: [],
             [SOURCE_PIECES]: {
                 bytes,
                 projection: Pieces.text(bytes.whole().toString('latin1')),
-                atoms: [],
             },
             [SOURCE_CHANGE]: change,
         });

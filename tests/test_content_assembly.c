@@ -177,11 +177,9 @@ static bool preamble_admission(void)
             r.assembly = a;
             r.document = &q.document;
             litryn_content_realize_report result;
-            /* A partial byte order mark is bytes no UTF-8 holds: it realizes, one U+FFFD standing
-             * in for its run (LANGUAGE "Problems and their stand-ins"). */
             CHECK(litryn_content_realize(litryn_allocator_system(), &r, &result) == LITRYN_OK &&
-                  result.outcome == LITRYN_CONTENT_REALIZED && result.result != NULL);
-            litryn_content_realization_destroy(result.result);
+                  result.outcome == LITRYN_CONTENT_REALIZE_UNSUPPORTED_TEXT &&
+                  result.result == NULL);
             litryn_content_assembly_destroy(a);
             destroy(&f);
         }
@@ -203,7 +201,7 @@ static bool preamble_admission(void)
         destroy(&f);
     }
     CHECK(assembled("\xef\xbb\xbeX", "\xef\xbb\xbeX", NULL, 2));
-    puts("PASS native preamble admission: partial bytes realize as text, three-byte "
+    puts("PASS native preamble admission: partial/invalid bytes remain Text refusal, three-byte "
          "quota before inspection, non-BOM Unicode retained");
     return true;
 }

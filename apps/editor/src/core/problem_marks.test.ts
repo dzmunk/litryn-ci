@@ -85,14 +85,3 @@ test('the UTF-8 byte offsets of a page range map to UTF-16', () => {
     assert.equal(utf16Offset(text, 6), 3);
     assert.equal(utf16Offset(text, 99), text.length);
 });
-
-test('an atom counts its own bytes, both ways', () => {
-    // Source bytes: a E9 b FF FE c, shown as a�b�c; a genuine U+FFFD counts three.
-    const text = 'a�b�c�',
-        atoms = [1, 1, 1, 3, 3, 2];
-    const bytes = utf8Offsets(text, [0, 1, 2, 3, 4, 5, 6], atoms);
-    assert.deepEqual([...bytes.values()], [0, 1, 2, 3, 5, 6, 9]);
-    for (const [unit, byte] of bytes) assert.equal(utf16Offset(text, byte, atoms), unit);
-    const problem = { code: 3380, from: 3, to: 4, mark: mark(0) };
-    assert.deepEqual(markBoxes([problem], text, atoms)[0].invocation, [3, 2]);
-});

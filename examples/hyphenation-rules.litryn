@@ -2,9 +2,8 @@
 -- hyphenate the same text; the second's style keeps three letters before a hyphen and five after,
 -- leaves words under eight letters and capitalized words whole. The document's exceptions break
 -- "harbourmaster" only after "harbour" and keep "lighthouse" whole, wherever it is set. The
--- closing paragraph is justified with its last line centred (align: center-justify; end-justify
--- would set it at the end); the winter note justifies every line, its last too (align:
--- full-justify).
+-- closing paragraph is justified with its last line centred (align: center-justify); the winter
+-- note justifies every line, its last too (align: full-justify).
 \document(font-size: 10pt, align: justify, hyphenate-exceptions: (en-us: ["harbour-master", "lighthouse"]))
 \style(careful, hyphenate-before: 3, hyphenate-after: 5, hyphenate-min-word: 8,
  hyphenate-capitalized: false)

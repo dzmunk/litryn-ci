@@ -359,15 +359,6 @@ settings.
 **Acceptance:** with the option off PDF bytes are unchanged; with it on the resampler is
 deterministic on every host and checked against an independent reference.
 
-### Reading a run of kept bytes as Latin-1
-
-**Design:** a quick fix at problem 3380 that rewrites one run, or every run in the file, as the
-UTF-8 of the same bytes read as Latin-1 or Windows-1252, one source transaction undone by one Undo;
-bytes outside the run are untouched. **Owner:** the quick-fix planner and `apps/editor`.
-**Until then:** a run is kept exactly, shown as one U+FFFD and a box of its bytes, and is deleted
-whole ([EDITING](EDITING.md#bytes-are-authority)). **Acceptance:** the Kept bytes example mended by the
-fix, its other bytes compared exactly, and Undo restoring the file's bytes.
-
 ### Print check: RGB images in a CMYK document
 
 **Design:** where `\document(cmyk-profile:)` is set, a located warning per RGB image, naming its

@@ -33,7 +33,6 @@ export const ALIGNMENTS = [
     'End',
     'Justify, last line centred',
     'Justify all lines',
-    'Justify, last line at the end',
 ].map((label, i) => ({ value: String(i), label }));
 export const OFF_ON = (on: string) => [
     { value: '0', label: 'Off' },

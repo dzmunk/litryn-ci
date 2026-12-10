@@ -163,9 +163,7 @@ function reference(text: string, from: number) {
     if (!text.startsWith('\\ref(', from)) return null;
     const end = groupEnd(text, from + 4);
     if (end < 0) return null;
-    const target = /^\(\s*(?:target\s*:\s*)?([A-Za-z][A-Za-z0-9.-]*)/.exec(
-        text.slice(from + 4, end),
-    );
+    const target = /^\(\s*(?:to\s*:\s*)?([A-Za-z][A-Za-z0-9.-]*)/.exec(text.slice(from + 4, end));
     return { options: from + 4, end, target: target?.[1] ?? '' };
 }
 
