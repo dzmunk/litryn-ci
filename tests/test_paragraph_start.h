@@ -123,7 +123,7 @@ static bool paragraph_start_plans(void)
         {"Hello\n\n", "  ", "Hello\n\n\\space{}\\space{}", "\\space{}\\space{}", 7, 23, 2, false},
         {" \t\n\n", "é", " \t\n\né", "é", 4, 6, 1, false},
         {"", "\\blankline()", "\\\\blankline()", "\\\\blankline()", 0, 13, 1, false},
-        {"Hello\n\n", "", "Hello\n\n\\blankline\n\n", "\\blankline\n\n", 7, 19, 2, true},
+        {"Hello\n\n", "", "Hello\n\n\\blankline{}\n\n", "\\blankline{}\n\n", 7, 21, 2, true},
         {"\\blankline{}", "New", "\\blankline{}\n\nNew", "\n\nNew", 12, 17, 2, false},
         {"First.\n\nLast.", "New", "First.\n\nNew\n\nLast.", "New\n\n", 8, 11, 3, false},
     };

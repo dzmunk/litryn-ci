@@ -2977,18 +2977,60 @@ static litryn_result sign_items(semantic_writer *w, const litryn_evaluated_snaps
 
 /* A page's items: the item ending just before `low` (a hard line's break coverage reads it)
  * through the last starting before `high`. */
+/* Where a walk forward through a snapshot's items stands (item_range_from): its chunk and the
+ * last range's end. */
+typedef struct item_walk
+{
+    size_t at, last;
+} item_walk;
+
+static void item_range_from(const litryn_evaluated_snapshot *s, item_walk *w, size_t low,
+                            size_t high, size_t *first, size_t *end)
+{
+    size_t probes = 0;
+    /* A range following the last starts at or just before the last's end item. */
+    const size_t lo =
+        litryn_text_item_search(&s->records, &w->at, LITRYN_TEXT_ITEM_ENDS_PAST, low,
+                                w->last != SIZE_MAX && w->last ? w->last - 1 : w->last, &probes);
+    *first = lo ? lo - 1 : 0;
+    /* The first starting at or past `high`, never before *first. Reaching holds for a suffix of
+     * the items, so when *first falls short the answer is past it: a line holds a few items, so
+     * they are galloped over from *first, then the last step searched. */
+    const litryn_text_itemization_view *v = &s->records;
+    size_t below = *first; /* Every item before it falls short, or *end is *first anyway. */
+    size_t hi = *first;
+    for (size_t step = 1; hi < v->item_count; step *= 2)
+    {
+        const litryn_text_item t = litryn_text_item_at(v, &w->at, hi);
+        if (litryn_text_item_reaches(&t, LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST, high))
+        {
+            break;
+        }
+        below = hi + 1;
+        hi = step < v->item_count - hi ? hi + step : v->item_count;
+    }
+    while (below < hi)
+    {
+        const size_t mid = below + (hi - below) / 2;
+        const litryn_text_item t = litryn_text_item_at(v, &w->at, mid);
+        if (litryn_text_item_reaches(&t, LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST, high))
+        {
+            hi = mid;
+        }
+        else
+        {
+            below = mid + 1;
+        }
+    }
+    *end = hi;
+    w->last = hi;
+}
+
 static void item_range(const litryn_evaluated_snapshot *s, size_t low, size_t high, size_t *first,
                        size_t *end)
 {
-    size_t at = 0;
-    size_t probes = 0;
-    const size_t lo = litryn_text_item_search(&s->records, &at, LITRYN_TEXT_ITEM_ENDS_PAST, low,
-                                              SIZE_MAX, &probes);
-    *first = lo ? lo - 1 : 0;
-    /* The first starting at or past `high`, never before *first. */
-    const size_t hi = litryn_text_item_search(&s->records, &at, LITRYN_TEXT_ITEM_STARTS_AT_OR_PAST,
-                                              high, SIZE_MAX, &probes);
-    *end = hi > *first ? hi : *first;
+    item_walk w = {.at = 0, .last = SIZE_MAX};
+    item_range_from(s, &w, low, high, first, end);
 }
 
 enum
@@ -3243,12 +3285,11 @@ static bool same_signature(const litryn_text_display_view *d, size_t li,
 }
 
 /* The proof that line li reads line ml's items moved (from SIZE_MAX: it does not). */
-static litryn_line_move prove_line(const litryn_text_display_view *d,
-                                   const litryn_evaluated_snapshot *s,
-                                   const litryn_forward_targets *targets, size_t li,
-                                   const litryn_text_display_view *o,
-                                   const litryn_evaluated_snapshot *ps,
-                                   const litryn_forward_targets *previous_targets, size_t ml)
+static litryn_line_move
+prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s,
+           const litryn_forward_targets *targets, size_t li, const litryn_text_display_view *o,
+           const litryn_evaluated_snapshot *ps, const litryn_forward_targets *previous_targets,
+           size_t ml, item_walk *walks)
 {
     litryn_line_move m = {.from = SIZE_MAX};
     const litryn_glyph_geometry_line *line = &d->lines[li];
@@ -3264,8 +3305,10 @@ static litryn_line_move prove_line(const litryn_text_display_view *d,
         return m;
     }
     size_t lo = 0, hi = 0, plo = 0, phi = 0;
-    item_range(s, line->logical_start, line->logical_start + line->logical_length, &lo, &hi);
-    item_range(ps, was->logical_start, was->logical_start + was->logical_length, &plo, &phi);
+    item_range_from(s, &walks[0], line->logical_start, line->logical_start + line->logical_length,
+                    &lo, &hi);
+    item_range_from(ps, &walks[1], was->logical_start, was->logical_start + was->logical_length,
+                    &plo, &phi);
     deltas by = {0};
     if (!same_items(s, targets, lo, hi, line->logical_start, ps, previous_targets, plo, phi,
                     was->logical_start, &by))
@@ -3327,6 +3370,8 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
     const long long shift = (long long)d.line_count - (long long)o.line_count;
     long long proved = 0;
     bool have_proved = false;
+    /* Each snapshot's items, walked forward as lines are proved in order. */
+    item_walk walks[2] = {{.at = 0, .last = SIZE_MAX}, {.at = 0, .last = SIZE_MAX}};
     for (size_t li = 0; r == LITRYN_OK && li < d.line_count; ++li)
     {
         litryn_line_move m = {.from = SIZE_MAX};
@@ -3353,7 +3398,7 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
             {
                 continue;
             }
-            m = prove_line(&d, &s, targets, li, &o, &ps, previous_targets, ml);
+            m = prove_line(&d, &s, targets, li, &o, &ps, previous_targets, ml, walks);
         }
         if (m.from != SIZE_MAX)
         {
@@ -3406,6 +3451,8 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
     size_t at = 0;
     size_t count = 0;
     size_t from = first;
+    unsigned kinds = 0;
+    bool ran = false; /* Its count and kinds from the chunk's line table. */
     for (size_t k = first; k < end && !count; ++k)
     {
         from = k;
@@ -3425,7 +3472,12 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
             }
         }
         at = lo;
-        while (at + count < g.count && litryn_native_edit_segment_cell(&g, at + count).line == ml)
+        size_t stop = 0;
+        ran = at < g.count && litryn_native_edit_segment_cell(&g, at).line == ml &&
+              litryn_native_edit_segment_line_run(&g, at, &stop, &kinds);
+        count = ran ? stop - at : 0;
+        while (!ran && at + count < g.count &&
+               litryn_native_edit_segment_cell(&g, at + count).line == ml)
         {
             ++count;
         }
@@ -3441,8 +3493,10 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
     *visits += count;
     if (ranges && (m->have & 4u))
     {
-        bool usable = li < UINT32_MAX && line->page < UINT32_MAX;
-        for (size_t i = 0; i < count && usable; ++i)
+        const unsigned passable =
+            1u << LITRYN_NATIVE_EDIT_TEXT_CLUSTER | 1u << LITRYN_NATIVE_EDIT_SOURCE_BREAK;
+        bool usable = li < UINT32_MAX && line->page < UINT32_MAX && (!ran || !(kinds & ~passable));
+        for (size_t i = 0; !ran && i < count && usable; ++i)
         {
             const unsigned char kind = g.cells[at + i].kind;
             usable =
