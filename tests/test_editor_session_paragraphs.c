@@ -4086,6 +4086,162 @@ static bool zero_width_space_editing(void)
     return true;
 }
 
+/* The selection the last publication relocates (its "relocation" stop and "relocationFocus", the
+ * focus SIZE_MAX for a caret) and whether the view follows it. */
+static bool relocated(litryn_editor_session *session, size_t *stop, size_t *focus, bool *reveal)
+{
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    litryn_live_snapshot snap;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
+    litryn_vector whole;
+    CHECK(snapshot_whole(&snap, &whole));
+    const char *text = whole.data;
+    const char *at = NULL;
+    static const char marker[] = "\"relocation\":";
+    for (size_t i = 0; !at && i + sizeof(marker) - 1 <= whole.length; ++i)
+    {
+        at = memcmp(text + i, marker, sizeof(marker) - 1) ? NULL : text + i;
+    }
+    unsigned long long target = 0, anchor = 0, to = 0;
+    const bool found = at && sscanf(at, "\"relocation\":[%llu,%llu]", &target, &anchor) == 2;
+    const char *f = found ? strstr(at, "\"relocationFocus\":") : NULL;
+    const bool range = f && sscanf(f, "\"relocationFocus\":%llu", &to) == 1;
+    *reveal = found && strstr(at, "\"relocationReveal\":true") != NULL;
+    litryn_vector_destroy(&whole);
+    if (!found)
+    {
+        fprintf(stderr, "no relocated selection\n");
+    }
+    CHECK(found);
+    *stop = (size_t)anchor;
+    *focus = range ? (size_t)to : SIZE_MAX;
+    return true;
+}
+
+/* Undo and Redo of a command restore the selection current at its step (EDITING "Undo and Redo"):
+ * a list's numbering and a paragraph's option set at a caret, a paragraph style applied there, and
+ * Strong and a text style applied over a selection. Undo's caret or range is where it was at the
+ * edit, Redo's where the edit left it, and the view follows both; with no selection kept, Undo of
+ * the list option leaves no caret at all, as the step's restored header holds none. */
+static bool undo_restores_selection(void)
+{
+#define HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n" \
+    "\\style(accent,font-size:14pt)\n\\document(style: basic)\n" \
+    "\\paginate(t,width:3in,height:4in,margin:0.5in){Steps:\n\n"
+    static const char source[] = HEAD "\\list(kind:numbered){\\item{Read the gauge.}\n"
+                                      "\\item{Write the depth down.}}\n\nLast words here.}\n";
+#undef HEAD
+
+    /* "Steps:" 0-5; the items' markers take three logical bytes each: "Read the gauge." 9-23,
+     * "Write the depth down." 27-47; "Last words here." 48-63. */
+    enum
+    {
+        LIST,
+        FIELD,
+        PARAGRAPH_STYLE,
+        STRONG,
+        NAMED
+    };
+
+    static const struct
+    {
+        int kind;
+        size_t from, to; /* Logical stops, the from's before side and the to's after side. */
+    } rows[] = {{LIST, 37, 37},
+                {FIELD, 52, 52},
+                {PARAGRAPH_STYLE, 30, 30},
+                {STRONG, 53, 57},
+                {NAMED, 30, 34}};
+
+    test_allocator_state memory = {0};
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
+    {
+        case_line = (int)row;
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2240, &policy,
+                                                      source, sizeof(source) - 1, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        litryn_live_edit_target a, b;
+        CHECK(stop_target(session, rows[row].from, false, &a));
+        const bool range = rows[row].to != rows[row].from;
+        if (range)
+        {
+            CHECK(stop_target(session, rows[row].to, true, &b));
+            a.focus = b.anchor;
+        }
+        litryn_editor_command c = {.sequence = 1,
+                                   .revision = litryn_editor_session_state(session).revision,
+                                   .target = a,
+                                   .format_visual = true};
+        const int kind = rows[row].kind;
+        if (kind == LIST || kind == FIELD)
+        {
+            static const char paint[] = "(r: 200, g: 0, b: 0)";
+            c.kind = LITRYN_EDITOR_PARAGRAPH_FIELDS;
+            c.furniture_field = LITRYN_LIVE_PARAGRAPH_SET;
+            c.frame_fields = kind == LIST ? 4 : 1;
+            c.frame_columns = kind == LIST ? 2 : 0;
+            c.text = kind == LIST ? "roman" : NULL;
+            c.length = kind == LIST ? 5 : 0;
+            if (kind == FIELD)
+            {
+                c.property =
+                    (litryn_publishing_property_change){.field = LITRYN_PRESENTATION_COLOR,
+                                                        .text = (const unsigned char *)paint,
+                                                        .length = sizeof(paint) - 1};
+            }
+        }
+        else if (kind == PARAGRAPH_STYLE || kind == NAMED)
+        {
+            c.kind = kind == NAMED ? LITRYN_EDITOR_TEXT_STYLE : LITRYN_EDITOR_PARAGRAPH_STYLE;
+            c.style = kind == NAMED ? "accent" : "basic";
+        }
+        else
+        {
+            c.kind = LITRYN_EDITOR_SET_FORMAT;
+            c.wrapper = LITRYN_AUTHORED_WRAPPER_STRONG;
+            c.wrapper_state = LITRYN_AUTHORED_EDIT_WRAPPER_ON;
+        }
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+        if (receipt.status != LITRYN_OK || !receipt.update.committed)
+        {
+            fprintf(stderr, "undo restores selection: row %zu refused\n", row);
+        }
+        CHECK(receipt.status == LITRYN_OK && receipt.update.committed);
+        size_t edited_stop, edited_focus;
+        bool reveal;
+        CHECK(relocated(session, &edited_stop, &edited_focus, &reveal));
+        CHECK(undo_step(session, 2, false, &report) && bytes_are(session, source) &&
+              equals_cold(session, &report));
+        size_t stop, focus;
+        CHECK(relocated(session, &stop, &focus, &reveal));
+        if (stop != a.anchor || focus != (range ? a.focus : SIZE_MAX) || !reveal)
+        {
+            fprintf(stderr, "undo restores selection: row %zu at %zu-%zu, was %zu-%zu\n", row, stop,
+                    focus, a.anchor, range ? a.focus : SIZE_MAX);
+        }
+        CHECK(stop == a.anchor && focus == (range ? a.focus : SIZE_MAX) && reveal);
+        CHECK(undo_step(session, 3, true, &report) && equals_cold(session, &report));
+        CHECK(relocated(session, &stop, &focus, &reveal));
+        CHECK(stop == edited_stop && focus == edited_focus && reveal);
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS Undo and Redo of a list's numbering, a paragraph's option and style at a caret, "
+         "and Strong and a text style over a selection restore the selection at their step, the "
+         "view following it");
+    return true;
+}
+
 /* The publication session's cases (ctest's litryn.publication_session.<subject>.K), in order:
  * editing composed with the native publication stack, each against a cold open. */
 static bool publication_cases(case_selection *selection)
@@ -4116,6 +4272,7 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(crossing_paragraph_editing());
     SESSION_CASE(first_line_spans_and_cells());
     SESSION_CASE(zero_width_space_editing());
+    SESSION_CASE(undo_restores_selection());
     return passed;
 }
 
@@ -4126,6 +4283,12 @@ int main(int argc, char **argv)
     test_allocator_state fonts = {0};
     if (!session_fonts(&fonts))
         return 1;
+    if (argc == 2 && !strcmp(argv[1], "--undo-selection"))
+    {
+        const bool passed = undo_restores_selection();
+        litryn_font_opentype_destroy(session_native.fonts);
+        return passed ? 0 : 1;
+    }
     if (argc == 2 && !strcmp(argv[1], "--paragraph-fields"))
     {
         const bool passed = paragraph_fields_editing();

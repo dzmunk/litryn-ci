@@ -89,6 +89,16 @@ litryn_result litryn_source_history_replay(const litryn_source_history *, bool r
 litryn_result litryn_source_history_replay_range(const litryn_source_history *, bool redo,
                                                  size_t *start, size_t *length);
 void litryn_source_history_replay_accept(litryn_source_history *, bool redo);
+/* The selection the newest step left, [start, start + length) in the bytes after it, with a tag
+ * the caller gives it: kept when that step made the history's content other than `before` (the
+ * content before the caller's edit, so a step it did not add takes none) and no redo tail follows.
+ * Undo restores it mapped back through the step (a place inside text the step wrote takes that
+ * text's start, an end its end), Redo as it is. Allocation-free. */
+void litryn_source_history_select(litryn_source_history *, litryn_u64 before, size_t start,
+                                  size_t length, unsigned tag);
+/* The selection replay would restore, in the bytes after it: false when the step holds none. */
+bool litryn_source_history_replay_selection(const litryn_source_history *, bool redo, size_t *start,
+                                            size_t *length, unsigned *tag);
 /* The attachment of the step replay would apply, or NULL (none, or no such step). */
 const void *litryn_source_history_replay_attachment(const litryn_source_history *, bool redo);
 

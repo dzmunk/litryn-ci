@@ -3605,7 +3605,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
         }
     }
     parts.relocated = matches == 1 || (!matches && nearest != SIZE_MAX);
-    parts.relocation_reveal = post && post->kind == LITRYN_AUTHORED_EDIT_POST_RESTORED;
+    parts.relocation_reveal =
+        post && (post->kind == LITRYN_AUTHORED_EDIT_POST_RESTORED || post->selected);
     const litryn_evaluated_identity identity = {scene.identity.frame,
                                                 scene.identity.evaluation,
                                                 scene.identity.revision,

@@ -279,7 +279,7 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
             matches[0] = s == LITRYN_OK && parts.relocation_rank;
         }
         parts.relocated = s == LITRYN_OK && matches[0] == 1 && (sides == 1 || matches[1] == 1);
-        parts.relocation_reveal = restored;
+        parts.relocation_reveal = restored || post->selected;
         if (parts.relocated)
         {
             parts.relocation_stop = stops[0];

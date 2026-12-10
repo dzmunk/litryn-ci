@@ -680,6 +680,14 @@ edge (the seam, and the block's closing or header), ends at the later one. Resto
 or a declaration, moves no caret: the page keeps its selection, so Properties and Settings stay on
 what they show, and only the source pane selects the restored range.
 
+A command given at a selection in text (a format, a text or paragraph style, a paragraph's or its
+list's option in Properties, a language) keeps that selection instead, as Word does: its step holds
+the selection the command left (`litryn_source_history_select`), and Undo restores it mapped back
+through the step (a place inside text the step wrote takes that text's start, an end its end), Redo
+as the command left it. Both views take it and the view follows it, so Properties stays on the text
+it showed. Typing and keys keep no selection: their caret is the restored end above. Object steps
+reveal their object instead.
+
 Undo and Redo keep the keyboard where the person was. Pressed on the page while it holds a caret
 (its keys, or the Edit menu while the page last held the caret), the page keeps the keyboard with
 its caret at the restored end; the source pane's selection moves without taking focus. Pressed in

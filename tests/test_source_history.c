@@ -485,10 +485,67 @@ static bool deleted_steps(void)
     return true;
 }
 
+/* The selection a step left: Undo maps it back through the step (inside text the step wrote, a
+ * start to that text's start and an end to its end; past it, by the difference), Redo restores
+ * it as it is; a stale content, a redo tail or a step holding none keeps or gives none. */
+static bool selections(void)
+{
+    static const char original[] = "one two three";
+    test_allocator_state state = {0};
+    litryn_source *s = NULL;
+    litryn_source_history *h = NULL;
+    CHECK(litryn_source_create(test_allocator_make(&state), original, sizeof(original) - 1, &s) ==
+          LITRYN_OK);
+    CHECK(litryn_source_history_create(test_allocator_make(&state), 8, 32768, &h) == LITRYN_OK);
+    size_t start = 0, length = 0;
+    unsigned tag = 0;
+    CHECK(!litryn_source_history_replay_selection(h, false, &start, &length, &tag));
+    /* "two" wrapped: "one \strong{two} three", its text selected inside the wrapper. */
+    const litryn_u64 first = litryn_source_history_get(h).content;
+    const litryn_source_edit wrap[] = {{4, 0, "\\strong{", 8}, {7, 0, "}", 1}};
+    CHECK(apply(h, s, wrap, 2));
+    const litryn_u64 wrapped = litryn_source_history_get(h).content;
+    litryn_source_history_select(h, wrapped, 0, 1, 1);
+    CHECK(!litryn_source_history_replay_selection(h, false, &start, &length, &tag));
+    litryn_source_history_select(h, first, 12, 3, 5);
+    CHECK(litryn_source_history_replay_selection(h, false, &start, &length, &tag) && start == 4 &&
+          length == 3 && tag == 5);
+    CHECK(litryn_source_history_replay_selection(h, true, &start, &length, &tag) == false);
+    /* All of the wrapper selected: its own bytes go, the text stays selected. */
+    litryn_source_history_select(h, first, 4, 12, 6);
+    CHECK(litryn_source_history_replay_selection(h, false, &start, &length, &tag) && start == 4 &&
+          length == 3 && tag == 6);
+    /* A caret after the step's text moves back by what it wrote. */
+    litryn_source_history_select(h, first, 18, 0, 7);
+    CHECK(litryn_source_history_replay_selection(h, false, &start, &length, &tag) && start == 9 &&
+          !length && tag == 7);
+    CHECK(replay(h, s, false) && matches(s, original, sizeof(original) - 1));
+    CHECK(litryn_source_history_replay_selection(h, true, &start, &length, &tag) && start == 18 &&
+          !length && tag == 7);
+    /* With a redo tail no step takes a selection. */
+    litryn_source_history_select(h, wrapped, 1, 0, 9);
+    CHECK(litryn_source_history_replay_selection(h, true, &start, &length, &tag) && tag == 7);
+    CHECK(replay(h, s, true));
+    /* A deletion's caret: Undo selects the text it brings back. */
+    const litryn_source_edit cut = {0, 4, NULL, 0};
+    CHECK(apply(h, s, &cut, 1));
+    litryn_source_history_select(h, wrapped, 0, 0, 2);
+    CHECK(litryn_source_history_replay_selection(h, false, &start, &length, &tag) && start == 0 &&
+          length == 4 && tag == 2);
+    /* A step holding none. */
+    const litryn_source_edit more = {0, 0, "x", 1};
+    CHECK(apply(h, s, &more, 1));
+    CHECK(!litryn_source_history_replay_selection(h, false, &start, &length, &tag));
+    litryn_source_history_destroy(h);
+    litryn_source_destroy(s);
+    CHECK(!state.live_count && !state.metadata_error);
+    return true;
+}
+
 int main(void)
 {
     return batches() && failure_and_pruning() && attachments() && typed_steps() &&
-                   deleted_steps() && byte_state_oracle()
+                   deleted_steps() && byte_state_oracle() && selections()
                ? 0
                : 1;
 }

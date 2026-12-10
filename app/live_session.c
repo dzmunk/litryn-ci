@@ -2157,6 +2157,21 @@ void litryn_live_restored_caret(litryn_live_session *s, litryn_u64 revision, siz
                                               .space_after = space[1]};
 }
 
+litryn_authored_edit_post_selection litryn_live_post(const litryn_live_session *s)
+{
+    return s->post;
+}
+
+void litryn_live_restored_selection(litryn_live_session *s, litryn_u64 revision,
+                                    litryn_authored_edit_post_selection selection)
+{
+    selection.source_id = (litryn_source_id){11103};
+    selection.revision = revision;
+    selection.space_before = selection.space_after = 0;
+    selection.selected = true;
+    s->post = selection;
+}
+
 litryn_result litryn_live_apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
                                 const litryn_source_edit *edits, size_t count,
                                 litryn_live_update *out)

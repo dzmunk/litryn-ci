@@ -22,6 +22,11 @@ struct litryn_source_history_entry
      * newest one, whose text it continues. */
     litryn_source_history_entry *next;
     bool join;
+    /* The selection the step left, in the bytes after it, and the caller's tag for it
+     * (litryn_source_history_select). */
+    bool selected;
+    size_t selection_start, selection_length;
+    unsigned selection_tag;
 };
 
 struct litryn_source_history
@@ -777,4 +782,64 @@ void litryn_source_history_replay_accept(litryn_source_history *h, bool redo)
     {
         h->info.content = h->entries[--h->info.cursor]->before;
     }
+}
+
+void litryn_source_history_select(litryn_source_history *h, litryn_u64 before, size_t start,
+                                  size_t length, unsigned tag)
+{
+    if (!h || !h->info.cursor || h->info.cursor != h->info.steps || h->info.content == before)
+    {
+        return;
+    }
+    litryn_source_history_entry *e = h->entries[h->info.cursor - 1];
+    e->selected = true;
+    e->selection_start = start;
+    e->selection_length = length;
+    e->selection_tag = tag;
+}
+
+/* `at`, a place in the bytes after the step, in the bytes before it: past each text the step wrote
+ * before it by the difference, and inside one at that text's start (`start`) or end. */
+static size_t place_before(const litryn_source_history_entry *e, size_t at, bool start)
+{
+    size_t moved = at;
+    for (size_t i = 0; i < e->inverse_count; ++i)
+    {
+        const litryn_source_edit *x = &e->inverse[i];
+        if (at >= x->start + x->delete_length && !(start && !x->delete_length && at == x->start))
+        {
+            moved = moved - x->delete_length + x->insert_length;
+        }
+        else if (at > x->start)
+        {
+            moved = moved - (at - x->start) + (start ? 0 : x->insert_length);
+        }
+    }
+    return moved;
+}
+
+bool litryn_source_history_replay_selection(const litryn_source_history *h, bool redo,
+                                            size_t *start, size_t *length, unsigned *tag)
+{
+    if (!h || !start || !length || !tag ||
+        (redo ? h->info.cursor == h->info.steps : !h->info.cursor))
+    {
+        return false;
+    }
+    const litryn_source_history_entry *e = h->entries[redo ? h->info.cursor : h->info.cursor - 1];
+    if (!e->selected)
+    {
+        return false;
+    }
+    *tag = e->selection_tag;
+    if (redo)
+    {
+        *start = e->selection_start;
+        *length = e->selection_length;
+        return true;
+    }
+    *start = place_before(e, e->selection_start, true);
+    const size_t end = place_before(e, e->selection_start + e->selection_length, false);
+    *length = end > *start ? end - *start : 0;
+    return true;
 }

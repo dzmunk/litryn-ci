@@ -60,6 +60,9 @@ typedef struct litryn_authored_edit_post_selection
     /* RESTORED: [start, start + length) is the restored text, with these whitespace bytes
      * before and after it (EDITING "Undo and Redo"). */
     size_t space_before, space_after;
+    /* Undo's or Redo's selection as it was at its step (EDITING "Undo and Redo"): placed as its
+     * kind says, and the view follows it as it does a restored caret. */
+    bool selected;
 } litryn_authored_edit_post_selection;
 
 #endif

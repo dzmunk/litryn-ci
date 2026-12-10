@@ -1833,6 +1833,8 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     named.style = c->style ? c->style : "";
     named.input = c->input ? c->input : "";
     c = &named;
+    /* The history's content before this command: a step it adds changes it. */
+    const litryn_u64 history_before = litryn_source_history_get(s->history).content;
     litryn_vector key = {0};
     litryn_result r = litryn_editor_session_signature(s, c, &key);
     if (r != LITRYN_OK)
@@ -2126,6 +2128,20 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
             receipt.status = litryn_source_history_replay_range(
                 s->history, c->kind == LITRYN_EDITOR_REDO, &restore_start, &restore_length);
         }
+        /* The selection at the step's edit, which Undo and Redo restore (EDITING "Undo and
+         * Redo"): a text command's, never typing's, whose caret is the restored text's end, nor an
+         * object's, which the view reveals. */
+        size_t selection_start = 0, selection_length = 0;
+        unsigned tag = 0;
+        const bool selected =
+            receipt.status == LITRYN_OK && !object_step(command) &&
+            litryn_source_history_replay_selection(s->history, c->kind == LITRYN_EDITOR_REDO,
+                                                   &selection_start, &selection_length, &tag);
+        if (selected)
+        {
+            restore_start = selection_start;
+            restore_length = selection_length;
+        }
         if (receipt.status == LITRYN_OK)
         {
             /* The exact inverse of an accepted edit: it restores bytes that were there, so a
@@ -2144,13 +2160,43 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
             {
                 receipt.has_selection = true;
             }
-            if (receipt.update.committed)
+            if (receipt.update.committed && selected)
+            {
+                litryn_live_restored_selection(
+                    s->live, receipt.update.revision,
+                    (litryn_authored_edit_post_selection){
+                        .start = selection_start,
+                        .length = selection_length,
+                        .kind = (litryn_authored_edit_post_kind)(tag & 3u),
+                        .start_affinity = (litryn_authored_edit_affinity)((tag >> 2) & 1u),
+                        .end_affinity = (litryn_authored_edit_affinity)((tag >> 3) & 1u),
+                        .roles = {(litryn_authored_selection_role)((tag >> 4) & 3u),
+                                  (litryn_authored_selection_role)((tag >> 6) & 3u)}});
+            }
+            else if (receipt.update.committed)
             {
                 /* The page's caret too, at the restored text's end, as the Source pane's selection
                  * covers it: both views show the same place (EDITING "Undo and Redo"). */
                 litryn_live_restored_caret(s->live, receipt.update.revision, restore_start,
                                            restore_start + restore_length);
             }
+        }
+    }
+    if (receipt.update.committed && c->kind != LITRYN_EDITOR_UNDO &&
+        c->kind != LITRYN_EDITOR_REDO && c->kind != LITRYN_EDITOR_SOURCE_EDIT &&
+        c->kind != LITRYN_EDITOR_VISUAL_EDIT)
+    {
+        /* A command's step keeps the selection it left, which Undo maps back through it and Redo
+         * restores (EDITING "Undo and Redo"); typing's and keys' steps keep none. */
+        const litryn_authored_edit_post_selection post = litryn_live_post(s->live);
+        if (post.source_id.value && post.revision == receipt.update.revision &&
+            post.kind != LITRYN_AUTHORED_EDIT_POST_RESTORED)
+        {
+            litryn_source_history_select(s->history, history_before, post.start, post.length,
+                                         (unsigned)post.kind | (unsigned)post.start_affinity << 2 |
+                                             (unsigned)post.end_affinity << 3 |
+                                             (unsigned)post.roles[0] << 4 |
+                                             (unsigned)post.roles[1] << 6);
         }
     }
     if (receipt.update.committed)
