@@ -1887,7 +1887,8 @@ static const edit_case edit_cases[] = {
      "\\strong{a\\*}\\emph{\\strong{b}", 28, CLASS_SAME},
     {203, EDIT_FORMAT, 0, 8, AT_RANGE, "\000\001", 2, true, 0, 8, "\\strong{a}\\emph{\\strong{b}",
      26, CLASS_SAME},
-    {204, EDIT_FORMAT, 0, 16, AT_RANGE, "\000\001", 2, false, 16, 0, "", 0, CLASS_SAME},
+    {204, EDIT_FORMAT, 0, 16, AT_RANGE, "\000\001", 2, true, 0, 16,
+     "\\strong{a}\n\n-- [keep] \n\n\\strong{b}", 34, CLASS_SAME},
     {205, EDIT_FORMAT, 0, 12, AT_RANGE, "\000\001", 2, true, 0, 12,
      "\\strong{a}\n\n\\format{\\strong{o}", 30, CLASS_SAME},
     {206, EDIT_FORMAT, 0, 18, AT_RANGE, "\000\001", 2, true, 0, 18,
@@ -2992,31 +2993,28 @@ static const edit_case edit_cases[] = {
     {808, EDIT_REPLACE, 65, 191, AT_RANGE, "X", 1, true, 65, 126, "X", 1, CLASS_SAME},
     {809, EDIT_REPLACE, 65, 191, AT_RANGE, "X", 1, true, 65, 126, "X", 1, CLASS_SAME},
     {810, EDIT_FORMAT, 0, 926, AT_RANGE, "\000\001", 2, true, 0, 926,
-     "\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{"
-     "b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{a}"
-     "\\strong{b}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{"
-     "\\strong{c}}\\strong{d}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}"
-     "\n\n\\blankline{}\n\n\\strong{a}\\strong{b}\\emph{\\strong{c}}\\strong{d}",
-     1790, CLASS_SAME},
+     "\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\"
+     "strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}"
+     "\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\s"
+     "trong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{"
+     "ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}"
+     "}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\str"
+     "ong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}"
+     "\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emp"
+     "h{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\stron"
+     "g{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}"
+     "\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\bl"
+     "ankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\stro"
+     "ng{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n"
+     "\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\"
+     "strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}"
+     "\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\s"
+     "trong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{"
+     "ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}"
+     "}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\blankline{}\n\n\\str"
+     "ong{ab}\\emph{\\strong{c}}\\strong{d}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}"
+     "\n\n\\blankline{}\n\n\\strong{ab}\\emph{\\strong{c}}\\strong{d}",
+     1502, CLASS_SAME},
     {811, EDIT_FORMAT, 8, 1213, AT_RANGE, "\000\000", 2, true, 0, 1214,
      "a\\emph{b}cd\n\n\\blankline{}\n\na\\emph{b}cd\n\na\\emph{b}cd\n\n\\blankline{}\n\na\\emph{b}"
      "cd\n\na\\emph{b}cd\n\n\\blankline{}\n\na\\emph{b}cd\n\na\\emph{b}cd\n\n\\blankline{}"

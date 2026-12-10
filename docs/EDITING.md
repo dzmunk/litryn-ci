@@ -214,12 +214,20 @@ scope-boundary operation (`authored_edit_format.c`, `litryn_authored_content_for
 wraps each contiguous selected portion lacking the mark (selected `Hello Litryn` with Litryn strong
 becomes `\emph{Hello }\strong{\emph{Litryn}}`); OFF closes retained prefix paths, deletes selected
 matching delimiters and reopens suffix paths, each shared scope once. Other marks and unselected
-content stay; coincident boundaries leave no empty wrapper; redundant markup is never normalized. A
-satisfied command is a zero-edit plan. Both endpoints map through the finalized edits, keeping
-highlight and direction. Ranges may cross Text owners and Paragraphs of one body; markers between
-stay and hold no mark; a range ending at a marker's cell refuses. The session certifies grapheme
-endpoints over whole projections (`litryn_editor_range_certify`). Selected HardBreaks, configured or
-header-trivia scopes, comments, malformed and opaque content refuse.
+content stay; coincident boundaries leave no empty wrapper. A new wrapper meeting a scope of its
+kind with no byte between them merges with it (`Fo` selected before `\emph{ur}` becomes
+`\emph{Four}`); other redundant markup is never normalized. A satisfied command is a zero-edit plan.
+Both endpoints map through the finalized edits, keeping highlight and direction. Ranges may cross
+Text owners; markers between stay and hold no mark; a range ending at a marker's cell refuses. A
+selection across paragraphs is planned per paragraph (`format_split` in `live_session.c`): each
+paragraph's selected text takes its own scope, inside a heading's, item's or cell's braces, and the
+parts commit together, one transaction and one Undo step. The state is on or off where every part's
+is, otherwise mixed, so Strong over a heading (bold by its style) and plain text makes all of it
+strong, writing nothing in the heading, and Strong again clears all of it, the heading's by the
+property written over it (below); a paragraph with no selected text (a comment line, a blank line)
+has no part; a part that refuses refuses the whole. The session certifies grapheme endpoints over
+whole projections (`litryn_editor_range_certify`). Selected HardBreaks, configured or header-trivia
+scopes, comments within a paragraph, malformed and opaque content refuse.
 
 Text inside a `\format` or `\block` takes the wrapper inside its body
 (`ab \format(font-size: 11pt){\strong{cd} ef}`); a scope wholly beside the selection is a

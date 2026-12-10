@@ -2060,6 +2060,42 @@ static litryn_result format_range_plan(
             }
             scopes[context.parent].selected |= scopes[i].selected;
         }
+        /* A new wrapper meeting a scope of its kind, with no byte between them (`Fo` before
+         * `\\emph{ur}`), merges with it: instead of the wrapper's own `}` or opening, the scope's
+         * opening or `}` goes, so the source keeps one scope (EDITOR_APP "Select, then apply").
+         * Only the kind's own wrapper merges, the override's `\\strong{` included; a cleared
+         * mark's `\\format(font-weight: 400){` or a named format never does. */
+        litryn_authored_wrapper_facts own;
+        const bool merges = state == LITRYN_AUTHORED_EDIT_WRAPPER_ON &&
+                            litryn_authored_wrapper_description(kind, &own) &&
+                            own.opening_length == spelling.opening_length &&
+                            !memcmp(own.opening, spelling.opening, own.opening_length);
+        for (size_t i = 1; merges && i < nc; ++i)
+        {
+            const litryn_edit_format_scope *scope = &scopes[i];
+            if (!litryn_edit_format_marks(scope, kind) || scope->container)
+            {
+                continue;
+            }
+            for (size_t e = before; e < count; ++e)
+            {
+                litryn_authored_plan_edit *edit = &edits[e];
+                if (edit->delete_length)
+                {
+                    continue;
+                }
+                if (edit->insert_length == 1 && edit->start == scope->start)
+                {
+                    *edit = (litryn_authored_plan_edit){
+                        .start = scope->start, .delete_length = scope->open_end - scope->start};
+                }
+                else if (edit->insert == spelling.opening && edit->start == scope->end)
+                {
+                    *edit = (litryn_authored_plan_edit){.start = scope->close,
+                                                        .delete_length = scope->end - scope->close};
+                }
+            }
+        }
         if (state == LITRYN_AUTHORED_EDIT_WRAPPER_OFF)
         {
             /* A span inside the wrapper taken away is closed and reopened with its own header,

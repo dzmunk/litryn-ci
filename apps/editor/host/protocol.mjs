@@ -716,6 +716,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
                 ? {
                       from: Number(fields[FIELD.selection_from]),
                       to: Number(fields[FIELD.selection_to]),
+                      ...(fields[FIELD.history_object] === 1n ? { object: true } : {}),
                   }
                 : null,
     };
