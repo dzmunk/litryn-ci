@@ -13,7 +13,10 @@ export async function installHyphenationTrace(browser) {
                       }
                     : null;
             const rect = (e) => (e ? e.getBoundingClientRect().toJSON() : null);
-            trace.observe = (selector = '[data-test="typography.hyphenation"] select', point) => {
+            trace.observe = (
+                selector = '[data-test="typography.hyphenation"] .kit-dropdown__trigger',
+                point,
+            ) => {
                 const matches = [...document.querySelectorAll(selector)],
                     e = matches[0];
                 const r = e?.getBoundingClientRect();

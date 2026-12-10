@@ -2,7 +2,7 @@
 // Open, Save and the name field share (core/files.ts).
 import type { Intent } from '../editor_ports';
 import type { Snapshot } from '../protocol';
-import { problemNames } from './problem_names';
+import { problemText } from './problem_names';
 import { type MessageKind, refusal, say, shown } from '../messages/say';
 import { base64Bytes } from '../edits/base64';
 
@@ -68,12 +68,12 @@ export function download(data: Uint8Array, name: string) {
 }
 
 /** Why Open was refused, naming the file that was. */
-function openRefusal(next: Snapshot) {
+async function openRefusal(next: Snapshot) {
     const file = next.refusedFile;
     if (file && next.refusalProblem)
         return say('files.open-refused-because', {
             file,
-            problem: problemNames[next.refusalProblem] ?? `problem ${next.refusalProblem}`,
+            problem: await problemText(next.refusalProblem),
         });
     if (file) return say('files.open-refused-file', { file });
     return say('files.open-refused');
@@ -133,7 +133,7 @@ export async function replaceDocument(
         });
         if (next.status) {
             session.adopt(next);
-            deps.message(openRefusal(next));
+            deps.message(await openRefusal(next));
             return next;
         }
         deps.retire();

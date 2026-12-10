@@ -2754,3 +2754,39 @@ window.litrynPreviewInstallation = Object.freeze({
         }
     },
 });
+// A page's text lines for its thumbnail in the editor's Pages list: one entry per run of glyphs on
+// one baseline, [start, end, baseline, height] in page inches, height its tallest glyph's ink (a
+// heading's is taller than its text's). A run ends at a gap wider than that (a column's gutter, a
+// table's cell). Read from the paint the page already holds, O(the page). Presentation only:
+// never edit authority.
+window.litrynPageLines = (publication, page) => {
+    const paint = litrynCurrentPaint;
+    if (
+        !window.litrynPreview?.isActive() ||
+        window.litrynPreview.publication !== publication ||
+        paint?.publication !== publication ||
+        !paint.pages[page]
+    )
+        return null;
+    const baselines = new Map();
+    for (const layer of paint.pages[page].layers)
+        for (const g of layer.paints) {
+            if (!g.ink) continue;
+            const y = Math.round(g.matrix[5] * 100) / 100;
+            const glyphs = baselines.get(y) ?? [];
+            baselines.set(y, glyphs);
+            glyphs.push([g.ink[0], g.ink[2], g.ink[3] - g.ink[1]]);
+        }
+    const lines = [];
+    for (const [y, glyphs] of baselines) {
+        glyphs.sort((a, b) => a[0] - b[0]);
+        let run = null;
+        for (const [start, end, tall] of glyphs) {
+            if (run && start - run[1] <= Math.max(run[3], tall)) {
+                run[1] = Math.max(run[1], end);
+                run[3] = Math.max(run[3], tall);
+            } else lines.push((run = [start, end, y, tall]));
+        }
+    }
+    return lines.sort((a, b) => a[2] - b[2] || a[0] - b[0]);
+};

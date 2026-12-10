@@ -79,7 +79,10 @@ export function setup(answer: (ran: Ran) => Outcome = () => ({ kind: 'ok' })) {
     };
     return { ui, ran, caret, read, writers };
 }
-export const hooked = <T extends HTMLElement>(root: HTMLElement, hook: string, tag = 'select') =>
-    root.querySelector<T>(`[data-test="${hook}"] ${tag}`)!;
+export const hooked = <T extends HTMLElement>(
+    root: HTMLElement,
+    hook: string,
+    tag = '.kit-dropdown__trigger',
+) => root.querySelector<T>(`[data-test="${hook}"] ${tag}`)!;
 export const origin = (root: HTMLElement, field: string) =>
     root.querySelector<HTMLElement>(`[data-test="properties.origin"][data-test-key="${field}"]`)!;

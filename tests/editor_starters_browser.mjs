@@ -8,7 +8,7 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { withEditorBrowser, openSourcePane, queriesQuiet } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import { hook, jsHook, jsHookKey } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome', cli] = process.argv.slice(2);
@@ -162,7 +162,9 @@ try {
         );
         await b.click(framePoint.x, framePoint.y);
         await b.wait(() =>
-            b.evaluate(`document.querySelector(${jsHook('frame.choice')}).value==="brief-frame"`),
+            b.evaluate(
+                `!!document.querySelector(${jsHookKey('properties.object', 'brief-frame', ':not([hidden])')})`,
+            ),
         );
         await click(hook('story.fit-frame'));
         await b

@@ -9,7 +9,6 @@ import { dialog } from '../kit/dialog';
 import { textField } from '../kit/field';
 import { list } from '../kit/list';
 import { selectField } from '../kit/select_field';
-import { keepOptions } from '../kit/steady';
 
 const SHOWN: Record<string, string> = {
     label: 'Its label (Figure 2)',
@@ -81,10 +80,7 @@ function offer(p: Picker) {
     insert.disabled = !row;
     shows.setDisabled(!row);
     if (!row) return;
-    keepOptions(
-        shows.control,
-        row.shows.map((s) => [s, SHOWN[s] ?? s] as const),
-    );
+    shows.setChoices(row.shows.map((s) => ({ value: s, label: SHOWN[s] ?? s })));
     shows.control.value = row.shows.includes(p.wanted) ? p.wanted : row.shows[0]!;
 }
 

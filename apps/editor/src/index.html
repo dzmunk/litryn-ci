@@ -20,8 +20,8 @@
     />
     <style>
         :root {
-            background: #e1e2e5;
-            color: #5c5f67;
+            background: #e9eaec;
+            color: #687080;
         }
         @media (prefers-color-scheme: dark) {
             :root {
@@ -81,66 +81,58 @@
                     aria-label="Select objects"
                     title="Select objects"
                     aria-pressed="false"
-                >
-                    ↖
-                </button>
+                    data-icon="select"
+                ></button>
                 <button
                     data-test="tool.text"
                     id="publishing-text-tool"
                     aria-label="Edit text"
                     title="Edit text"
                     aria-pressed="true"
-                >
-                    T
-                </button>
+                    data-icon="text"
+                ></button>
                 <button
                     data-test="tool.frame"
                     id="tool-frame"
                     aria-label="Draw text frame"
                     title="Draw text frame"
-                >
-                    T▢
-                </button>
-                <button
-                    data-test="tool.image"
-                    id="tool-image"
-                    aria-label="Place PNG image"
-                    title="Place PNG image"
-                >
-                    ▧
-                </button>
-                <button
-                    data-test="tool.crop"
-                    id="tool-crop"
-                    aria-label="Crop"
-                    title="Crop the selected image"
-                >
-                    ⌗
-                </button>
+                    data-icon="frame"
+                ></button>
                 <button
                     data-test="tool.rectangle"
                     id="tool-rectangle"
                     aria-label="Draw rectangle"
                     title="Draw rectangle"
-                >
-                    ▢
-                </button>
+                    data-icon="rect"
+                ></button>
                 <button
                     data-test="tool.ellipse"
                     id="tool-ellipse"
                     aria-label="Draw ellipse"
                     title="Draw ellipse"
-                >
-                    ◯
-                </button>
+                    data-icon="ellipse"
+                ></button>
                 <button
                     data-test="tool.line"
                     id="tool-line"
                     aria-label="Draw line"
                     title="Draw line"
-                >
-                    ╱
-                </button>
+                    data-icon="line"
+                ></button>
+                <button
+                    data-test="tool.image"
+                    id="tool-image"
+                    aria-label="Place PNG image"
+                    title="Place PNG image"
+                    data-icon="image"
+                ></button>
+                <button
+                    data-test="tool.crop"
+                    id="tool-crop"
+                    aria-label="Crop"
+                    title="Crop the selected image"
+                    data-icon="crop"
+                ></button>
                 <input
                     data-test="image.place-file"
                     id="place-image-file"
@@ -157,7 +149,7 @@
                             class="kit-button kit-button--quiet kit-button--icon-only"
                             data-test="pages.add"
                             id="pages-add"
-                            data-icon="file-plus"
+                            data-icon="plus"
                             aria-label="Add Page"
                             title="Add Page"
                         ></button>
@@ -165,7 +157,7 @@
                             class="kit-button kit-button--quiet kit-button--icon-only"
                             data-test="pages.add-paginate"
                             data-run="page-menu.add-paginate"
-                            data-icon="files"
+                            data-icon="pages"
                             aria-label="Add Paginate"
                             title="Add Paginate"
                         ></button>
@@ -173,7 +165,7 @@
                             class="kit-button kit-button--quiet kit-button--icon-only"
                             data-test="pages.settings"
                             data-run="page-menu.settings"
-                            data-icon="sliders-horizontal"
+                            data-icon="page"
                             aria-label="Page Settings"
                             title="Page Settings"
                         ></button>
@@ -189,24 +181,11 @@
                             class="kit-button kit-button--quiet kit-button--icon-only"
                             data-test="pages.delete"
                             data-run="page-menu.delete"
-                            data-icon="trash-2"
+                            data-icon="trash"
                             aria-label="Delete Page"
                             title="Delete Page"
                         ></button>
                     </div>
-                    <form data-test="pages.parent-form" id="pages-master-form">
-                        <label
-                            >Master page
-                            <select data-test="pages.parent" id="pages-master"></select></label
-                        ><button
-                            data-test="pages.parent-apply"
-                            type="submit"
-                            id="pages-master-apply"
-                            title="Copies the master's frames, objects and own decorations into the selected page once; nothing stays linked"
-                        >
-                            Apply to this page
-                        </button>
-                    </form>
                 </div>
                 <section
                     data-test="layers.panel"
@@ -271,7 +250,7 @@
                             class="kit-button kit-button--quiet kit-button--icon-only"
                             data-test="arrange.forward"
                             id="layers-forward"
-                            data-icon="arrow-up"
+                            data-icon="forward"
                             aria-label="Bring Forward"
                             title="Bring forward: one step among its siblings"
                         ></button>
@@ -279,7 +258,7 @@
                             class="kit-button kit-button--quiet kit-button--icon-only"
                             data-test="arrange.backward"
                             id="layers-backward"
-                            data-icon="arrow-down"
+                            data-icon="backward"
                             aria-label="Send Backward"
                             title="Send backward: one step among its siblings"
                         ></button>
@@ -287,7 +266,7 @@
                             class="kit-button kit-button--quiet kit-button--icon-only kit-button--toggle"
                             data-test="object.isolate"
                             id="layers-isolate"
-                            data-icon="focus"
+                            data-icon="isolate"
                             aria-label="Isolate"
                             title="Isolate: show only the selection on this page, in this workspace"
                             aria-pressed="false"
@@ -296,7 +275,7 @@
                             class="kit-button kit-button--quiet kit-button--icon-only"
                             data-test="object.delete-selection"
                             id="layers-delete"
-                            data-icon="trash-2"
+                            data-icon="trash"
                             aria-label="Delete"
                             title="Delete the selected objects; story text stays"
                         ></button>
@@ -665,7 +644,7 @@
                             data-test="outline.promote"
                             id="outline-promote"
                             data-run="heading.promote"
-                            data-icon="list-indent-decrease"
+                            data-icon="chevLeft"
                             aria-label="Promote Heading"
                             title="Promote Heading: one level up"
                             disabled
@@ -674,7 +653,7 @@
                             class="kit-button kit-button--quiet kit-button--icon-only"
                             data-test="outline.demote"
                             data-run="heading.demote"
-                            data-icon="list-indent-increase"
+                            data-icon="chevRight"
                             aria-label="Demote Heading"
                             title="Demote Heading: one level down"
                             disabled
@@ -683,7 +662,7 @@
                             class="kit-button kit-button--quiet kit-button--icon-only"
                             data-test="insert.contents"
                             data-run="insert.contents"
-                            data-icon="list-tree"
+                            data-icon="outlineTree"
                             aria-label="Insert Contents"
                             title="Insert Contents: generated, read-only, from the headings, at the source caret"
                         ></button>
@@ -691,7 +670,7 @@
                             class="kit-button kit-button--quiet kit-button--icon-only"
                             data-test="outline.cross-reference"
                             data-run="insert.reference"
-                            data-icon="at-sign"
+                            data-icon="reference"
                             aria-label="Cross-reference"
                             title="Cross-reference: a reference to a heading, figure or table"
                         ></button>
@@ -756,12 +735,6 @@
                 <div id="source-pane-slot"></div>
                 <div id="source-splitter"></div>
                 <section data-test="preview.pane" id="document-pane" aria-label="Document pages">
-                    <div class="pane-label">
-                        Document
-                        <span data-test="preview.state" id="preview-state"
-                            >Waiting for the pages</span
-                        >
-                    </div>
                     <div
                         class="kit-notice"
                         data-tone="warning"
@@ -817,6 +790,15 @@
                         id="publishing-query-error"
                         role="alert"
                     ></p>
+                    <p data-test="paginate.summary" id="publishing-flow" role="status"></p>
+                    <p
+                        data-test="properties.action-error"
+                        id="publishing-action-error"
+                        role="alert"
+                        aria-atomic="true"
+                    ></p>
+
+                    <div id="properties-slot"></div>
                     <section
                         data-test="structure.panel"
                         id="semantic-inspector"
@@ -927,1064 +909,6 @@
                         <div data-test="structure.why-result" id="semantic-why-result"></div>
                         <p data-test="structure.error" id="semantic-error" role="alert"></p>
                     </section>
-
-                    <form
-                        data-test="composer.form"
-                        data-context="page text frame"
-                        id="publishing-composer-form"
-                        aria-describedby="publishing-action-error"
-                    >
-                        <label for="publishing-composer" id="publishing-composer-label"
-                            >Story composer</label
-                        >
-                        <select data-test="composer.choice" id="publishing-composer" disabled>
-                            <option value="paragraph">Paragraph-wide</option>
-                            <option value="line">Line-oriented</option>
-                        </select>
-                    </form>
-
-                    <p data-test="paginate.summary" id="publishing-flow" role="status"></p>
-                    <p
-                        data-test="properties.action-error"
-                        id="publishing-action-error"
-                        role="alert"
-                        aria-atomic="true"
-                    ></p>
-
-                    <div id="properties-slot"></div>
-                    <section data-context="page">
-                        <form
-                            data-test="page-order.form"
-                            id="publishing-page-form"
-                            aria-describedby="publishing-action-error"
-                        >
-                            <fieldset
-                                data-test="page-order.controls"
-                                id="publishing-page-controls"
-                                disabled
-                            >
-                                <legend>Page order</legend>
-                                <label for="publishing-page-order">Page</label
-                                ><select
-                                    data-test="page-order.choice"
-                                    id="publishing-page-order"
-                                ></select>
-                                <button
-                                    data-test="page-order.earlier"
-                                    type="submit"
-                                    id="publishing-page-earlier"
-                                    value="earlier"
-                                >
-                                    Move earlier
-                                </button>
-                                <button
-                                    data-test="page-order.later"
-                                    type="submit"
-                                    id="publishing-page-later"
-                                    value="later"
-                                >
-                                    Move later
-                                </button>
-                                <p>
-                                    Moves the exact page or paginate declaration; a paginate moves
-                                    with all its generated pages. Frame references and story threads
-                                    keep their stable IDs. Undo restores the previous order.
-                                </p>
-                            </fieldset>
-                        </form>
-                        <form
-                            data-test="decoration.form"
-                            id="publishing-decorations-form"
-                            novalidate
-                            aria-describedby="publishing-action-error"
-                        >
-                            <fieldset
-                                data-test="decoration.controls"
-                                id="publishing-decorations-controls"
-                                disabled
-                            >
-                                <legend>Decorations</legend>
-                                <label
-                                    >Page or paginate<select
-                                        data-test="decoration.owner"
-                                        id="publishing-decorations-owner"
-                                    ></select
-                                ></label>
-                                <p
-                                    data-test="decoration.current"
-                                    id="publishing-decorations-current"
-                                ></p>
-                                <label
-                                    >Artwork<select
-                                        data-test="decoration.artwork"
-                                        id="publishing-decorations-artwork"
-                                    ></select
-                                ></label>
-                                <button
-                                    data-test="decoration.add"
-                                    type="submit"
-                                    id="publishing-decorations-add"
-                                >
-                                    Add decoration
-                                </button>
-                                <button
-                                    data-test="decoration.remove-last"
-                                    type="submit"
-                                    id="publishing-decorations-remove"
-                                >
-                                    Remove last decoration
-                                </button>
-                                <button
-                                    data-test="decoration.detach"
-                                    type="submit"
-                                    id="publishing-decorations-detach"
-                                    title="Copy this artwork into the page where it painted, then remove it from the list: the copy no longer follows the artwork"
-                                >
-                                    Detach a copy
-                                </button>
-                                <p>
-                                    Decorations are whole artworks painted on every page before its
-                                    content, in this order. Edit an artwork's source to change every
-                                    page that uses it; decorations by page (first:, rest:) are
-                                    edited in Source.
-                                </p>
-                                <label
-                                    >Text frame<select
-                                        data-test="decoration.frame"
-                                        id="publishing-decorations-frame"
-                                    ></select
-                                ></label>
-                                <label
-                                    >Heading level<select
-                                        data-test="decoration.level"
-                                        id="publishing-decorations-level"
-                                    >
-                                        <option value="1">1</option>
-                                        <option value="2">2</option>
-                                        <option value="3">3</option>
-                                        <option value="4">4</option>
-                                        <option value="5">5</option>
-                                        <option value="6">6</option>
-                                        <option value="0">Any</option>
-                                    </select></label
-                                >
-                                <label
-                                    >Which heading<select
-                                        data-test="decoration.which"
-                                        id="publishing-decorations-which"
-                                    >
-                                        <option value="">Last on an earlier page</option>
-                                        <option value="first">First on the page</option>
-                                        <option value="last">Last on the page</option>
-                                    </select></label
-                                >
-                                <label
-                                    >Shows<select
-                                        data-test="decoration.show"
-                                        id="publishing-decorations-show"
-                                    >
-                                        <option value="title">Title</option>
-                                        <option value="label-title">Label and title</option>
-                                        <option value="label">Label</option>
-                                        <option value="number">Number</option>
-                                    </select></label
-                                >
-                                <button
-                                    data-test="decoration.insert-running-head"
-                                    type="submit"
-                                    id="publishing-decorations-head"
-                                >
-                                    Insert running head
-                                </button>
-                                <button
-                                    data-test="decoration.insert-page-count"
-                                    type="submit"
-                                    id="publishing-decorations-count"
-                                >
-                                    Insert page count
-                                </button>
-                                <p>
-                                    A running head shows the heading current on each page the
-                                    artwork decorates, and the page count the last page's number;
-                                    both are written at the end of the frame's text and read-only on
-                                    the page.
-                                </p>
-                            </fieldset>
-                        </form>
-                        <button data-test="pages.add-page" id="page-add">Add page</button>
-                    </section>
-
-                    <section data-context="frame">
-                        <form
-                            data-test="frame.form"
-                            id="publishing-frame-form"
-                            novalidate
-                            aria-describedby="publishing-action-error"
-                        >
-                            <fieldset
-                                data-test="frame.controls"
-                                id="publishing-frame-controls"
-                                disabled
-                            >
-                                <legend>Text frames in this story</legend>
-                                <label for="publishing-frame">Frame</label
-                                ><select data-test="frame.choice" id="publishing-frame"></select>
-
-                                <div class="publishing-lengths">
-                                    <label
-                                        >X (in)<input
-                                            data-test="frame.x"
-                                            id="publishing-x"
-                                            maxlength="45"
-                                            inputmode="decimal"
-                                            value="0"
-                                    /></label>
-                                    <label
-                                        >Y (in)<input
-                                            data-test="frame.y"
-                                            id="publishing-y"
-                                            maxlength="45"
-                                            inputmode="decimal"
-                                            value="0"
-                                    /></label>
-                                    <label
-                                        >Width (in)<input
-                                            data-test="frame.width"
-                                            id="publishing-width"
-                                            maxlength="45"
-                                            inputmode="decimal"
-                                            value="0"
-                                    /></label>
-                                    <label
-                                        >Height (in)<input
-                                            data-test="frame.height"
-                                            id="publishing-height"
-                                            maxlength="45"
-                                            inputmode="decimal"
-                                            value="0"
-                                    /></label>
-                                    <label
-                                        >Inset (in)<input
-                                            data-test="frame.inset"
-                                            id="publishing-inset"
-                                            maxlength="45"
-                                            inputmode="decimal"
-                                            value="0"
-                                    /></label>
-                                    <label
-                                        >Gutter (in)<input
-                                            data-test="frame.gutter"
-                                            id="publishing-gutter"
-                                            maxlength="45"
-                                            inputmode="decimal"
-                                            value="0"
-                                    /></label>
-                                </div>
-                                <label
-                                    >Columns<input
-                                        data-test="frame.columns"
-                                        id="publishing-columns"
-                                        type="number"
-                                        min="1"
-                                        value="1"
-                                /></label>
-                                <label
-                                    title="When this frame holds its text's end, its columns are filled to an even height"
-                                    ><input
-                                        data-test="frame.column-balance"
-                                        id="publishing-column-balance"
-                                        type="checkbox"
-                                    />
-                                    Balance columns</label
-                                >
-                                <div
-                                    data-test="frame.box"
-                                    id="publishing-frame-box"
-                                    class="publishing-lengths"
-                                    role="group"
-                                    aria-label="Frame paint: each change is one edit of the chosen frame"
-                                >
-                                    <label
-                                        >Shape<select
-                                            data-test="frame.shape"
-                                            id="publishing-frame-shape"
-                                        >
-                                            <option value="rectangle">Rectangle</option>
-                                            <option value="ellipse">Ellipse</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        title="Which side of its path a frame on a path sets its line"
-                                        >Path side<select
-                                            data-test="frame.path-side"
-                                            id="publishing-frame-path-side"
-                                        >
-                                            <option value="top">Top</option>
-                                            <option value="bottom">Bottom</option>
-                                        </select></label
-                                    ><label
-                                        title="Which line of a frame on a path stands on the path: its baseline, its ascender line, its descender line or midway"
-                                        >Path align<select
-                                            data-test="frame.path-align"
-                                            id="publishing-frame-path-align"
-                                        >
-                                            <option value="baseline">Baseline</option>
-                                            <option value="center">Center</option>
-                                            <option value="ascender">Ascender</option>
-                                            <option value="descender">Descender</option>
-                                        </select></label
-                                    ><label
-                                        title="How each letter of a frame on a path stands: turned to the path (rainbow), its verticals vertical (skew), its horizontals horizontal (ribbon), upright (stair) or turned toward the centre of the path's bounds (gravity)"
-                                        >Path effect<select
-                                            data-test="frame.path-effect"
-                                            id="publishing-frame-path-effect"
-                                        >
-                                            <option value="rainbow">Rainbow</option>
-                                            <option value="skew">Skew</option>
-                                            <option value="ribbon">Ribbon</option>
-                                            <option value="stair">Stair</option>
-                                            <option value="gravity">Gravity</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        title="Where the frame's composed text stands in its box: at the top, centred, at the bottom, or spread down to its foot"
-                                        >Vertical align<select
-                                            data-test="frame.vertical-align"
-                                            id="publishing-frame-vertical-align"
-                                        >
-                                            <option value="top">Top</option>
-                                            <option value="center">Center</option>
-                                            <option value="bottom">Bottom</option>
-                                            <option value="justify">Justify</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        title="How far below the frame's top inset each column's first baseline stands: its line's own height above the baseline (Ascent), the cap height or x-height of its face, its leading, or a fixed length"
-                                        >First baseline<select
-                                            data-test="frame.first-baseline"
-                                            id="publishing-frame-first-baseline"
-                                        >
-                                            <option value="ascent">Ascent</option>
-                                            <option value="cap-height">Cap height</option>
-                                            <option value="x-height">x-height</option>
-                                            <option value="leading">Leading</option>
-                                            <option value="length">Fixed</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >First baseline (pt)<input
-                                            data-test="frame.first-baseline-length"
-                                            id="publishing-frame-first-baseline-length"
-                                            inputmode="decimal"
-                                            maxlength="9"
-                                            value="12"
-                                    /></label>
-                                    <label
-                                        >Fill<select
-                                            data-test="frame.fill"
-                                            id="publishing-frame-fill"
-                                        >
-                                            <option value="none">None</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Stroke<select
-                                            data-test="frame.stroke"
-                                            id="publishing-frame-stroke"
-                                        >
-                                            <option value="none">None</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Column rule<select
-                                            data-test="frame.column-rule"
-                                            id="publishing-frame-column-rule"
-                                        >
-                                            <option value="">Choose…</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Stroke width (pt)<input
-                                            data-test="frame.stroke-width"
-                                            id="publishing-frame-stroke-width"
-                                            inputmode="decimal"
-                                            maxlength="9"
-                                            value="1"
-                                    /></label>
-                                    <label
-                                        >Corners<select
-                                            data-test="frame.corner-which"
-                                            id="publishing-frame-corner-which"
-                                            title="All four corners, or one of them"
-                                        >
-                                            <option value="all">All</option>
-                                            <option value="top-left">Top left</option>
-                                            <option value="top-right">Top right</option>
-                                            <option value="bottom-right">Bottom right</option>
-                                            <option value="bottom-left">Bottom left</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Corner (pt)<input
-                                            data-test="frame.corner"
-                                            id="publishing-frame-corner"
-                                            inputmode="decimal"
-                                            maxlength="9"
-                                            value="0"
-                                    /></label>
-                                    <p
-                                        data-test="frame.styled"
-                                        id="publishing-frame-styled"
-                                        role="status"
-                                    ></p>
-                                    <label
-                                        >Edge<select
-                                            data-test="frame.edge"
-                                            id="publishing-frame-edge"
-                                        >
-                                            <option value="top">Top</option>
-                                            <option value="right">Right</option>
-                                            <option value="bottom">Bottom</option>
-                                            <option value="left">Left</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Edge stroke<select
-                                            data-test="frame.edge-paint"
-                                            id="publishing-frame-edge-paint"
-                                        >
-                                            <option value="none">None</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Edge width (pt)<input
-                                            data-test="frame.edge-width"
-                                            id="publishing-frame-edge-width"
-                                            inputmode="decimal"
-                                            maxlength="9"
-                                            value="1"
-                                    /></label>
-                                </div>
-                                <button
-                                    data-test="frame.apply"
-                                    id="publishing-frame-apply"
-                                    type="submit"
-                                    value="geometry"
-                                >
-                                    Apply geometry
-                                </button>
-                                <button
-                                    data-test="frame.delete"
-                                    id="publishing-frame-delete"
-                                    type="submit"
-                                    value="delete"
-                                >
-                                    Delete frame, keep story
-                                </button>
-                                <div
-                                    class="publishing-fit"
-                                    role="group"
-                                    aria-label="Thread capacity"
-                                >
-                                    <button
-                                        data-test="story.fit-frame"
-                                        id="publishing-fit"
-                                        type="button"
-                                        title="Measure once and write a fixed height on this thread's last frame"
-                                    >
-                                        Fit frame to text
-                                    </button>
-                                    <button
-                                        data-test="story.extend"
-                                        id="publishing-extend"
-                                        type="button"
-                                        title="Measure once and add pages and linked frames copying this thread's last frame"
-                                    >
-                                        Extend to fit
-                                    </button>
-                                    <p
-                                        data-test="story.fit-status"
-                                        id="publishing-fit-status"
-                                        role="status"
-                                    ></p>
-                                </div>
-                                <details class="object-advanced">
-                                    <summary>Advanced object records</summary>
-                                    <label
-                                        >New frame ID<input
-                                            data-test="frame.new-id"
-                                            id="publishing-new-id"
-                                            maxlength="63"
-                                            autocomplete="off"
-                                    /></label>
-                                    <label
-                                        >Page<select
-                                            data-test="frame.page"
-                                            id="publishing-page"
-                                        ></select
-                                    ></label>
-                                    <label
-                                        >Insert after<select
-                                            data-test="frame.after"
-                                            id="publishing-after"
-                                        ></select
-                                    ></label>
-
-                                    <button
-                                        data-test="frame.create"
-                                        id="publishing-frame-create"
-                                        type="submit"
-                                        value="create"
-                                    >
-                                        Create from these properties
-                                    </button>
-
-                                    <hr />
-                                    <label
-                                        >Complete thread order (comma-separated IDs)<input
-                                            data-test="frame.order"
-                                            id="publishing-order"
-                                            maxlength="32768"
-                                            autocomplete="off"
-                                    /></label>
-                                    <button
-                                        data-test="frame.thread"
-                                        id="publishing-frame-thread"
-                                        type="submit"
-                                        value="thread"
-                                    >
-                                        Apply thread order
-                                    </button>
-                                </details>
-                            </fieldset>
-                        </form>
-                        <button data-test="frame.columns-apply" id="frame-columns-apply">
-                            Apply columns</button
-                        ><button data-test="thread.draw-next" id="thread-draw">
-                            Draw next frame →
-                        </button>
-                        <ol
-                            data-test="thread.list"
-                            id="thread-list"
-                            aria-label="Frame reading order"
-                        ></ol>
-                    </section>
-                    <section data-context="image">
-                        <p data-test="image.placement" id="image-placement"></p>
-                        <form
-                            data-test="image.form"
-                            id="publishing-image-form"
-                            novalidate
-                            aria-describedby="publishing-action-error"
-                        >
-                            <fieldset
-                                data-test="image.controls"
-                                id="publishing-image-controls"
-                                disabled
-                            >
-                                <legend>Images</legend>
-                                <label
-                                    >Image<select
-                                        data-test="image.choice"
-                                        id="publishing-image"
-                                    ></select
-                                ></label>
-                                <label
-                                    >Page<select
-                                        data-test="image.page"
-                                        id="publishing-image-page"
-                                    ></select
-                                ></label>
-                                <label
-                                    >PNG, JPEG, TIFF, PDF or SVG file (WebP, GIF, BMP or AVIF become
-                                    a PNG)<input
-                                        data-test="image.file"
-                                        id="publishing-image-file"
-                                        type="file"
-                                        accept="image/png,image/jpeg,image/tiff,application/pdf,image/svg+xml,image/webp,image/gif,image/bmp,image/avif,.png,.jpg,.jpeg,.tif,.tiff,.pdf,.svg,.webp,.gif,.bmp,.avif"
-                                /></label>
-
-                                <label class="object-internal"
-                                    >Exact file identity (SHA-256)<input
-                                        data-test="image.digest"
-                                        id="publishing-image-digest"
-                                        readonly
-                                /></label>
-                                <div class="publishing-lengths">
-                                    <label
-                                        >X (inches)<input
-                                            data-test="image.x"
-                                            id="publishing-image-x"
-                                            maxlength="45"
-                                            value="1"
-                                    /></label>
-                                    <label
-                                        >Y (inches)<input
-                                            data-test="image.y"
-                                            id="publishing-image-y"
-                                            maxlength="45"
-                                            value="1"
-                                    /></label>
-                                    <label
-                                        >Width (inches)<input
-                                            data-test="image.width"
-                                            id="publishing-image-width"
-                                            maxlength="45"
-                                            value="2"
-                                    /></label>
-                                    <label
-                                        >Height (inches)<input
-                                            data-test="image.height"
-                                            id="publishing-image-height"
-                                            maxlength="45"
-                                    /></label>
-                                </div>
-                                <p class="publishing-note">
-                                    Width or height scales the image and the other follows its
-                                    proportions. Leave both empty for its natural size.
-                                </p>
-                                <div class="publishing-lengths">
-                                    <label
-                                        >Fit<select data-test="image.fit" id="publishing-image-fit">
-                                            <option value="none">None: placed as written</option>
-                                            <option value="contain">Contain</option>
-                                            <option value="cover">Cover</option>
-                                            <option value="stretch">Stretch</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Content align<select
-                                            data-test="image.content-align"
-                                            id="publishing-image-content-align"
-                                        >
-                                            <option value="top-left">Top left</option>
-                                            <option value="top">Top</option>
-                                            <option value="top-right">Top right</option>
-                                            <option value="left">Left</option>
-                                            <option value="center" selected>Centre</option>
-                                            <option value="right">Right</option>
-                                            <option value="bottom-left">Bottom left</option>
-                                            <option value="bottom">Bottom</option>
-                                            <option value="bottom-right">Bottom right</option>
-                                        </select></label
-                                    >
-                                </div>
-                                <p
-                                    data-test="image.group-state"
-                                    id="publishing-image-group-state"
-                                    class="publishing-note"
-                                ></p>
-                                <button
-                                    data-test="image.fit-apply"
-                                    id="publishing-image-fit-apply"
-                                    type="button"
-                                    title="Fit the image into the box of the group holding it, or into the box it fills now"
-                                >
-                                    Apply fit
-                                </button>
-                                <button
-                                    data-test="image.fit-once"
-                                    id="publishing-image-fit-once"
-                                    type="button"
-                                    title="Write the group's fit as the image's own x, y and width, and stop fitting"
-                                >
-                                    Fit once
-                                </button>
-                                <button
-                                    data-test="image.apply"
-                                    id="publishing-image-apply"
-                                    type="submit"
-                                >
-                                    Apply image properties
-                                </button>
-                                <button
-                                    data-test="image.delete"
-                                    id="publishing-image-delete"
-                                    type="submit"
-                                >
-                                    Delete image frame
-                                </button>
-                                <button
-                                    data-test="image.create"
-                                    class="object-internal"
-                                    id="publishing-image-create"
-                                    type="submit"
-                                >
-                                    Create from these properties
-                                </button>
-                            </fieldset>
-                        </form>
-                    </section>
-                    <section data-context="graphic">
-                        <form
-                            data-test="graphic.form"
-                            id="publishing-graphic-form"
-                            novalidate
-                            aria-describedby="publishing-action-error"
-                        >
-                            <fieldset
-                                data-test="graphic.controls"
-                                id="publishing-graphic-controls"
-                                disabled
-                            >
-                                <legend>Graphics</legend>
-                                <label
-                                    >Graphic<select
-                                        data-test="graphic.choice"
-                                        id="publishing-graphic"
-                                    ></select
-                                ></label>
-                                <label
-                                    >Shape<select
-                                        data-test="graphic.shape"
-                                        id="publishing-graphic-shape"
-                                    >
-                                        <option value="rectangle">Rectangle</option>
-                                        <option value="ellipse">Ellipse</option>
-                                        <option value="line">Line</option>
-                                    </select></label
-                                >
-                                <label
-                                    >Page<select
-                                        data-test="graphic.page"
-                                        id="publishing-graphic-page"
-                                    ></select
-                                ></label>
-
-                                <div class="publishing-lengths">
-                                    <label
-                                        >X<input
-                                            data-test="graphic.x"
-                                            id="publishing-graphic-x"
-                                            maxlength="45"
-                                            value="1"
-                                    /></label>
-                                    <label
-                                        >Y<input
-                                            data-test="graphic.y"
-                                            id="publishing-graphic-y"
-                                            maxlength="45"
-                                            value="1"
-                                    /></label>
-                                    <label
-                                        >Width / line ΔX<input
-                                            data-test="graphic.width"
-                                            id="publishing-graphic-width"
-                                            maxlength="45"
-                                            value="2"
-                                    /></label>
-                                    <label
-                                        >Height / line ΔY<input
-                                            data-test="graphic.height"
-                                            id="publishing-graphic-height"
-                                            maxlength="45"
-                                            value="2"
-                                    /></label>
-                                    <label
-                                        >Line stroke width<input
-                                            data-test="graphic.stroke"
-                                            id="publishing-graphic-stroke"
-                                            maxlength="45"
-                                            value="1/72"
-                                    /></label>
-                                    <label
-                                        >Red<input
-                                            data-test="graphic.r"
-                                            id="publishing-graphic-r"
-                                            type="number"
-                                            min="0"
-                                            max="255"
-                                            value="0"
-                                    /></label>
-                                    <label
-                                        >Green<input
-                                            data-test="graphic.g"
-                                            id="publishing-graphic-g"
-                                            type="number"
-                                            min="0"
-                                            max="255"
-                                            value="0"
-                                    /></label>
-                                    <label
-                                        >Blue<input
-                                            data-test="graphic.b"
-                                            id="publishing-graphic-b"
-                                            type="number"
-                                            min="0"
-                                            max="255"
-                                            value="0"
-                                    /></label>
-                                </div>
-                                <div
-                                    data-test="graphic.swatches"
-                                    id="publishing-graphic-swatches"
-                                    role="group"
-                                    aria-label="Swatches: the document's named colours"
-                                ></div>
-                                <div
-                                    data-test="graphic.print"
-                                    id="publishing-graphic-print"
-                                    class="publishing-lengths"
-                                    role="group"
-                                    aria-label="Print colour: the shape's fill, or a line's stroke, as CMYK, and what overprints; each change is one edit"
-                                >
-                                    <label
-                                        >C %<input
-                                            data-test="graphic.c"
-                                            id="publishing-graphic-c"
-                                            inputmode="decimal"
-                                            maxlength="6"
-                                            value="0"
-                                    /></label>
-                                    <label
-                                        >M %<input
-                                            data-test="graphic.m"
-                                            id="publishing-graphic-m"
-                                            inputmode="decimal"
-                                            maxlength="6"
-                                            value="0"
-                                    /></label>
-                                    <label
-                                        >Y %<input
-                                            data-test="graphic.y-ink"
-                                            id="publishing-graphic-y-ink"
-                                            inputmode="decimal"
-                                            maxlength="6"
-                                            value="0"
-                                    /></label>
-                                    <label
-                                        >K %<input
-                                            data-test="graphic.k"
-                                            id="publishing-graphic-k"
-                                            inputmode="decimal"
-                                            maxlength="6"
-                                            value="100"
-                                    /></label>
-                                    <button
-                                        data-test="graphic.cmyk"
-                                        id="publishing-graphic-cmyk"
-                                        type="button"
-                                    >
-                                        Use CMYK
-                                    </button>
-                                    <label
-                                        >Overprint<select
-                                            data-test="graphic.overprint"
-                                            id="publishing-graphic-overprint"
-                                        >
-                                            <option value="none">None</option>
-                                            <option value="fill">Fill</option>
-                                            <option value="stroke">Stroke</option>
-                                            <option value="both">Both</option>
-                                        </select></label
-                                    ><label
-                                        >Wrap
-                                        <select
-                                            data-test="graphic.wrap"
-                                            id="publishing-graphic-wrap"
-                                        >
-                                            <option value="none">None</option>
-                                            <option value="outline">Around its outline</option>
-                                            <option value="bounds">Around its box</option>
-                                            <option value="jump">Jump over it</option>
-                                            <option value="jump-column">Jump to next column</option>
-                                        </select></label
-                                    ><label
-                                        >Wrap gap (pt)
-                                        <input
-                                            data-test="graphic.wrap-gap"
-                                            id="publishing-graphic-wrap-gap"
-                                            autocomplete="off"
-                                            inputmode="decimal"
-                                            placeholder="0" /></label
-                                    ><label
-                                        >Wrap side
-                                        <select
-                                            data-test="graphic.wrap-side"
-                                            id="publishing-graphic-wrap-side"
-                                        >
-                                            <option value="largest">Largest side</option>
-                                            <option value="both">Both sides</option>
-                                            <option value="left">Left</option>
-                                            <option value="right">Right</option>
-                                            <option value="inside">Inside</option>
-                                            <option value="outside">Outside</option>
-                                        </select></label
-                                    >
-                                </div>
-                                <label
-                                    >Corners<select
-                                        data-test="graphic.corner-which"
-                                        id="publishing-graphic-corner-which"
-                                        title="All four corners, or one of them"
-                                    >
-                                        <option value="all">All</option>
-                                        <option value="top-left">Top left</option>
-                                        <option value="top-right">Top right</option>
-                                        <option value="bottom-right">Bottom right</option>
-                                        <option value="bottom-left">Bottom left</option>
-                                    </select></label
-                                >
-                                <label
-                                    >Corner (pt)<input
-                                        data-test="graphic.corner"
-                                        id="publishing-graphic-corner"
-                                        inputmode="decimal"
-                                        maxlength="9"
-                                        value="0"
-                                        title="A rectangle's corner radius; 0 is square"
-                                /></label>
-                                <div
-                                    data-test="graphic.edges"
-                                    id="publishing-graphic-edges"
-                                    class="publishing-lengths"
-                                    role="group"
-                                    aria-label="Stroke by edge: each change is one edit of the chosen rectangle's stroke"
-                                >
-                                    <label
-                                        >Edge<select
-                                            data-test="graphic.edge"
-                                            id="publishing-graphic-edge"
-                                        >
-                                            <option value="top">Top</option>
-                                            <option value="right">Right</option>
-                                            <option value="bottom">Bottom</option>
-                                            <option value="left">Left</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Edge stroke<select
-                                            data-test="graphic.edge-paint"
-                                            id="publishing-graphic-edge-paint"
-                                        >
-                                            <option value="none">None</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Edge width (pt)<input
-                                            data-test="graphic.edge-width"
-                                            id="publishing-graphic-edge-width"
-                                            inputmode="decimal"
-                                            maxlength="9"
-                                            value="1"
-                                    /></label>
-                                </div>
-                                <div
-                                    data-test="graphic.line"
-                                    id="publishing-graphic-line"
-                                    class="publishing-lengths"
-                                    role="group"
-                                    aria-label="Stroke: each change is one edit of the chosen shape's stroke"
-                                >
-                                    <label
-                                        >Stroke<select
-                                            data-test="graphic.stroke-paint"
-                                            id="publishing-graphic-stroke-paint"
-                                            title="A rectangle's or ellipse's whole stroke: a colour or gradient by name; None removes it"
-                                        >
-                                            <option value="none">None</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Stroke width (pt)<input
-                                            data-test="graphic.line-width"
-                                            id="publishing-graphic-line-width"
-                                            inputmode="decimal"
-                                            maxlength="9"
-                                            value="1"
-                                    /></label>
-                                    <label
-                                        >Dash<select
-                                            data-test="graphic.line-dash"
-                                            id="publishing-graphic-line-dash"
-                                        >
-                                            <option value="solid">Solid</option>
-                                            <option value="dashed">Dashed</option>
-                                            <option value="dotted">Dotted</option>
-                                            <option value="custom" disabled>Custom</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Cap<select
-                                            data-test="graphic.line-cap"
-                                            id="publishing-graphic-line-cap"
-                                        >
-                                            <option value="butt">Butt</option>
-                                            <option value="round">Round</option>
-                                            <option value="square">Square</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Join<select
-                                            data-test="graphic.line-join"
-                                            id="publishing-graphic-line-join"
-                                        >
-                                            <option value="miter">Miter</option>
-                                            <option value="round">Round</option>
-                                            <option value="bevel">Bevel</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Position<select
-                                            data-test="graphic.line-position"
-                                            id="publishing-graphic-line-position"
-                                        >
-                                            <option value="center">Center</option>
-                                            <option value="inside">Inside</option>
-                                            <option value="outside">Outside</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >Start<select
-                                            data-test="graphic.line-start"
-                                            id="publishing-graphic-line-start"
-                                        >
-                                            <option value="none">None</option>
-                                            <option value="arrow">Arrow</option>
-                                            <option value="triangle">Triangle</option>
-                                            <option value="circle">Circle</option>
-                                            <option value="bar">Bar</option>
-                                        </select></label
-                                    >
-                                    <label
-                                        >End<select
-                                            data-test="graphic.line-end"
-                                            id="publishing-graphic-line-end"
-                                        >
-                                            <option value="none">None</option>
-                                            <option value="arrow">Arrow</option>
-                                            <option value="triangle">Triangle</option>
-                                            <option value="circle">Circle</option>
-                                            <option value="bar">Bar</option>
-                                        </select></label
-                                    >
-                                </div>
-
-                                <button
-                                    data-test="graphic.apply"
-                                    id="publishing-graphic-apply"
-                                    type="submit"
-                                >
-                                    Apply graphic properties
-                                </button>
-                                <button
-                                    data-test="graphic.delete"
-                                    id="publishing-graphic-delete"
-                                    type="submit"
-                                >
-                                    Delete graphic
-                                </button>
-                                <button
-                                    data-test="graphic.create"
-                                    class="object-internal"
-                                    id="publishing-graphic-create"
-                                    type="submit"
-                                >
-                                    Create from these properties
-                                </button>
-                            </fieldset>
-                        </form>
-                    </section>
                     <section
                         data-test="shared-value.panel"
                         id="relationships"
@@ -2053,7 +977,7 @@
                             Apply mask
                         </button>
                     </section>
-                    <details data-test="properties.advanced" id="publication-advanced">
+                    <details data-test="properties.advanced" id="publication-advanced" hidden>
                         <summary>Advanced publication</summary>
                         <div
                             data-test="story.capacity"
@@ -2084,6 +1008,19 @@
                             >
                                 Show story
                             </button>
+                        </form>
+                        <form
+                            data-test="composer.form"
+                            id="publishing-composer-form"
+                            aria-describedby="publishing-action-error"
+                        >
+                            <label for="publishing-composer" id="publishing-composer-label"
+                                >Story composer</label
+                            >
+                            <select data-test="composer.choice" id="publishing-composer" disabled>
+                                <option value="paragraph">Paragraph-wide</option>
+                                <option value="line">Line-oriented</option>
+                            </select>
                         </form>
                         <button
                             data-test="view.all-pages"
@@ -2281,7 +1218,12 @@
                 A blank story on its first A4 page, ready to type. Text continues onto new pages
                 automatically; add pages and frames when you need them.
             </p>
-            <button data-test="new.create" data-run="file.new-document" autofocus>
+            <button
+                class="kit-button kit-button--primary"
+                data-test="new.create"
+                data-run="file.new-document"
+                autofocus
+            >
                 Create document
             </button>
             <h3>Start from a starter file</h3>
@@ -2290,7 +1232,9 @@
                 document. It keeps no link to the starter.
             </p>
             <div data-test="new.starters" id="starter-list"></div>
-            <button data-test="new.cancel" data-close-dialog="new-publication">Cancel</button>
+            <button class="kit-button" data-test="new.cancel" data-close-dialog="new-publication">
+                Cancel
+            </button>
         </dialog>
         <dialog data-test="about.dialog" id="about">
             <h2>Litryn Editor</h2>

@@ -123,10 +123,25 @@ const appOptions = {
     // The interface faces tokens.css names are served beside style.css, copied below.
     external: ['*.woff2'],
     format: 'esm',
-    target: ['chrome120', 'firefox120'],
+    target: ['chrome123', 'firefox120'],
     sourcemap: 'external',
     legalComments: 'linked',
     plugins: [
+        // `./x.css?text` is the stylesheet's text, which a development page (the kit's gallery)
+        // adopts itself, so the shell's style.css does not carry it.
+        {
+            name: 'stylesheet-text',
+            setup(builder) {
+                builder.onResolve({ filter: /\.css\?text$/ }, (args) => ({
+                    path: path.join(args.resolveDir, args.path.slice(0, -'?text'.length)),
+                    namespace: 'stylesheet-text',
+                }));
+                builder.onLoad({ filter: /.*/, namespace: 'stylesheet-text' }, async (args) => ({
+                    contents: await fs.readFile(args.path, 'utf8'),
+                    loader: 'text',
+                }));
+            },
+        },
         {
             name: 'audited-codemirror-context-opt-in',
             setup(builder) {
@@ -331,7 +346,7 @@ if (browser) {
             bundle: true,
             outfile: path.join(out, name + '.js'),
             format: 'esm',
-            target: ['chrome120', 'firefox120'],
+            target: ['chrome123', 'firefox120'],
             external: ['./litryn_editor_worker.mjs', './app.js'],
             define: { LITRYN_ENGINE_SHA256: JSON.stringify(workerSha256) },
             legalComments: 'linked',
@@ -503,7 +518,7 @@ if (browser) {
         },
         bundle: true,
         format: 'esm',
-        target: ['chrome120', 'firefox120'],
+        target: ['chrome123', 'firefox120'],
         nodePaths: [path.join(root, 'apps/editor/node_modules')],
         outdir: out,
         legalComments: 'linked',

@@ -4,14 +4,17 @@
 // this tab only. None of it enters the document's source journal or its Undo.
 import { $ } from './dom';
 import type { EditorPorts } from './editor_ports';
-import { problemNames } from './core/problem_names';
-import { convertibleType, offerCopy, repointChanges } from './image_repair';
+import { loadProblemTexts, problemName } from './core/problem_names';
+import { convertibleType, offerCopy, repointChanges } from './image_copies';
 import { refusal, say, shown } from './messages/say';
 import { base64Encode } from './edits/base64';
 import { createFontImport, type FontFacts, fontFactsText } from './ui/dialogs/font_import';
 import { browserStorage } from './state/preferences';
 import { loadLicences } from './state/embedding_licences';
 import { withdrawLicence } from './ui/dialogs/embedding_licence';
+
+/** A problem's text by its code. */
+const named = (code: number) => problemName({ code });
 
 // An image file's facts, read by the engine (library-state): image_facts, editor_session_library.c.
 type ImageFacts = {
@@ -262,6 +265,8 @@ export function createDependencies(
         if (!refused && ports.current?.document !== current.document) book = null;
     }
     async function refresh() {
+        // The files it lists may name the problems they were refused with.
+        await loadProblemTexts().catch(() => undefined);
         const state = JSON.parse(await ports.queryLibraries()) as {
             trustRequired: boolean;
             ownLibrary?: boolean; // This session's file is a library its document uses.
@@ -486,8 +491,7 @@ export function createDependencies(
                 p.textContent = text;
                 row.append(p);
             };
-            if (facts.problem)
-                problem(`Refused: ${problemNames[facts.problem] ?? `problem ${facts.problem}`}`);
+            if (facts.problem) problem(`Refused: ${named(facts.problem)}`);
             if (facts.low)
                 problem(
                     `Low resolution: ${facts.placedPpi} pixels per inch as placed, under 150; it may print soft. Place it smaller, or replace it with a file with more pixels.`,
@@ -515,7 +519,7 @@ export function createDependencies(
                     title: output === 'image/jpeg' ? 'Repair image' : 'Convert to PNG',
                     explanation:
                         (output === 'image/jpeg'
-                            ? `${asset.path} is refused: ${problemNames[facts.problem!] ?? `problem ${facts.problem}`}. Your browser shows what it can decode; what is missing is filled white. Save copy makes a new high-quality JPEG under images/ and points this document's \\image at it in one Undo step; ${asset.path} stays in the project.`
+                            ? `${asset.path} is refused: ${named(facts.problem!)}. Your browser shows what it can decode; what is missing is filled white. Save copy makes a new high-quality JPEG under images/ and points this document's \\image at it in one Undo step; ${asset.path} stays in the project.`
                             : `Save copy makes a lossless PNG of this picture under images/ and points this document's \\image at it in one Undo step; ${asset.path} stays in the project. The copy does not follow later edits of the original.`) +
                         (cmyk ? ' This file is CMYK: the copy is RGB.' : ''),
                     bytes: original,

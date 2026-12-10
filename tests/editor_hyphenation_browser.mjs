@@ -7,7 +7,7 @@ import {
     downloadCheck,
     check,
     clickExample,
-    commitChoice,
+    chooseValue,
     compositionReady,
     openComposition,
     openSourcePane,
@@ -322,9 +322,9 @@ try {
         const beforeAuto = app.snapshot();
         await compositionReady(b, fieldControl('typography.hyphenation'));
         await b.evaluate(
-            `(()=>{document.querySelector(${hyphenation}).value="0";window.hyphenationGesture.add("value-selected",{observation:window.hyphenationGesture.observe()});})()`,
+            `window.hyphenationGesture.add("value-selected",{observation:window.hyphenationGesture.observe()})`,
         );
-        await commitChoice(b, fieldControl('typography.hyphenation'));
+        await chooseValue(b, fieldControl('typography.hyphenation'), '0');
         try {
             await b.wait(
                 () =>
@@ -351,22 +351,23 @@ try {
                 e.identity.kind === 'composition' &&
                 e.identity.field === 'hyphenate',
         );
+        // The dropdown reports the choice its menu made with its own change event; the keys that
+        // made it are the person's.
         check(
-            changes.length === 1 && changes[0].trusted && changes[0].observation.value === '0',
-            'One trusted Auto Off choice carries the selected value',
+            changes.length === 1 && changes[0].observation.value === '0',
+            'One Auto Off choice carries the selected value',
         );
-        for (const type of ['keydown', 'change'])
-            check(
-                gesture.events.some(
-                    (e) =>
-                        e.event === 'input' &&
-                        e.type === type &&
-                        e.target?.field === 'typography.hyphenation' &&
-                        e.trusted &&
-                        e.observation.targetHit,
-                ),
-                'Real ' + type + ' reaches the current Hyphenation field',
-            );
+        check(
+            gesture.events.some(
+                (e) =>
+                    e.event === 'input' &&
+                    e.type === 'keydown' &&
+                    e.target?.field === 'typography.hyphenation' &&
+                    e.trusted &&
+                    e.observation.targetHit,
+            ),
+            'Real keys reach the current Hyphenation field',
+        );
         check(
             requests.length === 1 &&
                 requests[0].identity.value === 0 &&

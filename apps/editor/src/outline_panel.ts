@@ -40,7 +40,7 @@ type OutlineReference = {
     target: [number, number];
 };
 type Outline = { available: boolean; entries: OutlineEntry[]; references: OutlineReference[] };
-type Ports = Pick<
+export type OutlinePorts = Pick<
     EditorPorts,
     | 'current'
     | 'upToDate'
@@ -62,7 +62,7 @@ type Ports = Pick<
     | 'events'
 >;
 const within = (range: [number, number], at: number) => range[0] <= at && at <= range[1];
-export function createOutlinePanel(ports: Ports) {
+export function createOutlinePanel(ports: OutlinePorts) {
     // A page, frame, story or paginate a reference or link names (LANGUAGE §12).
     const elementOf = (label: string) => elementTarget(ports.current?.publishing, label);
     // A list's own numbering (LANGUAGE §8), written in the list round the caret, on the page or
@@ -215,23 +215,7 @@ export function createOutlinePanel(ports: Ports) {
               : say('outline.empty');
     }
     /** A figure clicked on the page, by the story and index its paint names. */
-    let figureFrame: Document | null = null,
-        clicked = '';
-    function followFigures(frame: Document | null) {
-        if (frame === figureFrame || !frame) return;
-        figureFrame = frame;
-        frame.addEventListener('click', (event) => {
-            /* Painted objects take no pointer events, so the place decides. */
-            const painted = [...frame.querySelectorAll('[data-figure]')].find((figure) => {
-                const box = figure.getBoundingClientRect();
-                const { clientX: x, clientY: y } = event as MouseEvent;
-                return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom;
-            });
-            // One clicked before the outline of the revision shown is read is shown once it is.
-            clicked = painted?.getAttribute('data-figure') ?? '';
-            if (key === currentKey()) showClicked();
-        });
-    }
+    let clicked = '';
     function showClicked() {
         const [id, index] = clicked.split(' ');
         clicked = '';
@@ -522,13 +506,15 @@ export function createOutlinePanel(ports: Ports) {
             });
     }
     return {
+        /** A figure clicked on the page (`story index`, outline_mount.ts), or none: shown in
+         * Source, once the outline of the revision shown is read if it is not yet. */
+        figureClicked(figure: string) {
+            clicked = figure;
+            if (key === currentKey()) showClicked();
+        },
         /** Reads the index once per source revision and publication; never during pending
          * input. */
         sync() {
-            followFigures(
-                globalThis.document?.querySelector?.<HTMLIFrameElement>('#native-frame')
-                    ?.contentDocument ?? null,
-            );
             if (
                 !ports.current ||
                 !ports.upToDate() ||

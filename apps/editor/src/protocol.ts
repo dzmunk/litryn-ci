@@ -470,7 +470,7 @@ export type PublishingChange =
     | { kind: 'page-create'; pageId: string };
 /** A part of a drawn shape's stroke the inspector writes (LANGUAGE §5). */
 // A shape's stroke part, its overprint, or its paint as CMYK, `80 10 0 20` (LANGUAGE §5).
-type StrokePart =
+export type StrokePart =
     | 'width'
     | 'dash'
     | 'cap'
@@ -936,7 +936,7 @@ export type BoxField =
     | 'first-baseline'
     // A frame's `column-rule:` as a colour's name, or none.
     | 'column-rule';
-export type GroupFit = 'contain' | 'cover' | 'stretch';
+type GroupFit = 'contain' | 'cover' | 'stretch';
 /** A group's blend mode (LANGUAGE §5), normal aside: the modes PDF and CSS share. */
 // The names a refused visual edit gives (the host's EDIT_REFUSALS, past its null).
 const EDIT_REFUSALS: ReadonlySet<string> = new Set(['cell-boundary', 'profile', 'source']);
@@ -959,7 +959,7 @@ const BLEND_MODES = [
     'luminosity',
 ] as const;
 type BlendMode = (typeof BLEND_MODES)[number];
-export type ContentAlign =
+type ContentAlign =
     | 'top-left'
     | 'top'
     | 'top-right'
