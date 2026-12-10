@@ -79,8 +79,8 @@ static bool values(void)
         {.kind = LITRYN_PRESENTATION_SIZE,
          .as.size = {.kind = LITRYN_QUANTITY_LENGTH, .as.length = {{1, 12, false}, {1, 2, false}}}},
         {.kind = LITRYN_PRESENTATION_LANGUAGE, .as.text = {(const unsigned char *)"EN-gb", 5}},
-        {.kind = LITRYN_PRESENTATION_STRONG, .as.choice = 400},
-        {.kind = LITRYN_PRESENTATION_EMPHASIS, .as.choice = LITRYN_CONTENT_ITALIC}};
+        {.kind = LITRYN_PRESENTATION_STRONG, .as.boolean = false},
+        {.kind = LITRYN_PRESENTATION_EMPHASIS, .as.boolean = true}};
     litryn_content_handle style;
     CHECK(litryn_content_presentation(b, LITRYN_CONTENT_STYLE, h, props, 5, &o, &style) ==
               LITRYN_OK &&
@@ -100,9 +100,9 @@ static bool values(void)
         if (i == 2)
             CHECK(memcmp(p.as.text.data, "en-gb", 5) == 0);
         if (i == 3)
-            CHECK(p.as.choice == 400);
+            CHECK(!p.as.boolean);
         if (i == 4)
-            CHECK(p.as.choice == LITRYN_CONTENT_ITALIC);
+            CHECK(p.as.boolean);
     }
     CHECK(litryn_content_child(v, litryn_content_root(v), 0, &h) == LITRYN_OK &&
           content_text_is(v, h, literal, sizeof(literal) - 1));

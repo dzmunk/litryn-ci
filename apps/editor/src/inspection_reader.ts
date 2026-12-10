@@ -1,4 +1,4 @@
-// One reader module per session (OUTPUT, changed-page loads): each publication loads
+// One reader module per session (NATIVE_INSPECTION, incremental reader): each publication loads
 // a generation into it and binds its queries to that generation, so a retired one answers
 // nothing. The module code is compiled once. A module that trapped is discarded; the next
 // publication gets a fresh one.
@@ -10,10 +10,7 @@ type Factory = (options: {
 }) => Promise<any>;
 let program: Promise<{ create: Factory; module: WebAssembly.Module }> | null = null;
 let shared: Promise<any> | null = null;
-/** Fetches and compiles the reader's module once. The app starts this while it composes, so the
- * compile overlaps the session's start and the first publication rather than following the page
- * frame's load (docs/EDITOR_PERFORMANCE.md, Load). */
-export function prepareInspectionReader() {
+async function instantiate() {
     program ??= Promise.all([
         import(new URL('inspection.mjs', location.href).href),
         fetch(new URL('inspection.wasm', location.href)).then((response) => {
@@ -26,10 +23,7 @@ export function prepareInspectionReader() {
             program = null;
             throw error;
         });
-    return program;
-}
-async function instantiate() {
-    const { create, module } = await prepareInspectionReader();
+    const { create, module } = await program;
     return create({
         instantiateWasm: (imports, ready) => {
             ready(new WebAssembly.Instance(module, imports));

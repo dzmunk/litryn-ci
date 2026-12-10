@@ -62,6 +62,7 @@ static bool quality_matrix(void)
             {
                 spacing p = {.stretch = capacity_index * 5, .shrink = capacity_index * 3};
                 litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, measure);
+                q.selection = LITRYN_PARAGRAPH_SELECTION_FIT_FIRST;
                 q.scoring = (litryn_paragraph_scoring){.line_penalty = 10};
                 litryn_paragraph_optimizer_report exact;
                 litryn_paragraph_optimizer_view ev;
@@ -102,7 +103,8 @@ static bool quality_matrix(void)
 
 static bool quality_arithmetic(void)
 {
-    litryn_paragraph_optimizer_request q = {.max_inline_advance = 100};
+    litryn_paragraph_optimizer_request q = {.max_inline_advance = 100,
+                                            .selection = LITRYN_PARAGRAPH_SELECTION_FIT_FIRST};
     litryn_optimizer_builder b = {.request = &q};
     litryn_optimizer_candidate c = {0};
     litryn_justification_line facts = {
@@ -140,6 +142,9 @@ static bool quality_arithmetic(void)
     facts.natural_advance = INT64_MIN;
     CHECK(litryn_optimizer_score_line(&b, &c, &facts, &physical, &expansion, &tracking, &s, 0) ==
           LITRYN_ERROR_LIMIT);
+    q.selection = LITRYN_PARAGRAPH_SELECTION_SCORE_ONLY;
+    CHECK(litryn_optimizer_score_line(&b, &c, &facts, &physical, &expansion, &tracking, &s, 0) ==
+          LITRYN_ERROR_LIMIT);
     facts.effective_natural_advance = INT64_MAX;
     CHECK(litryn_optimizer_score_line(&b, &c, &facts, &physical, &expansion, &tracking, &s, 0) ==
           LITRYN_ERROR_LIMIT);
@@ -163,6 +168,7 @@ static bool start_fitting(void)
         litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 35);
         q.start_aligned = true;
         q.spacing_policy = NULL;
+        q.selection = LITRYN_PARAGRAPH_SELECTION_FIT_FIRST;
         q.fitting = guarded_fitting;
         const litryn_paragraph_interactive_options options = {.fitting_intrinsic =
                                                                   guarded_intrinsic};
@@ -190,67 +196,5 @@ static bool start_fitting(void)
         litryn_hyphenation_destroy(h);
         cleanup(&s);
     }
-    return true;
-}
-
-/* Protruded justified paragraphs, which width retirement does not cover, keep each start open only
- * while the window of lines holds it (PARAGRAPH_OPTIMIZATION "Window of lines"): the reference, the
- * interactive search and the complete traversal select the same lines, warm or cold, starts are
- * closed, and doubling the text no more than doubles the edges, give or take a window. */
-static bool fitting_window(void)
-{
-    static const char *const words[] = {"(ab", "c.", "def", "gh", "ijk.", "l", "mno", "pq."};
-    size_t edges[2] = {0}, candidates[2] = {0};
-    for (unsigned doubled = 0; doubled < 2; ++doubled)
-    {
-        char text[4096];
-        size_t at = 0;
-        for (size_t w = 0; w < (doubled ? 400u : 200u); ++w)
-        {
-            at += (size_t)snprintf(text + at, sizeof(text) - at, "%s%s", w ? " " : "",
-                                   words[(w * 5 + w / 3) % (sizeof(words) / sizeof(*words))]);
-        }
-        setup s = {0};
-        backend b = {.concat = true};
-        spacing p = {.stretch = 4, .shrink = 2};
-        language l = {0};
-        CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_LTR));
-        litryn_hyphenation_result *h;
-        CHECK(hyphenate(&s, &l, &h));
-        litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 60);
-        q.fitting = guarded_fitting;
-        litryn_paragraph_interactive_options options = {.spacing_intrinsic = intrinsic,
-                                                        .spacing_intrinsic_user = &p,
-                                                        .fitting_intrinsic = guarded_intrinsic};
-        litryn_paragraph_interactive_options traversal = options;
-        traversal.complete_traversal = true;
-        litryn_paragraph_optimizer_report r, fast, complete;
-        litryn_paragraph_optimizer_view v, fv, cv;
-        CHECK(optimize(&q, &r, &v));
-        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, &options,
-                                                           &fast) == LITRYN_OK &&
-              fast.result && litryn_paragraph_optimizer_get(fast.result, &fv) == LITRYN_OK);
-        CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q,
-                                                           &traversal, &complete) == LITRYN_OK &&
-              complete.result && litryn_paragraph_optimizer_get(complete.result, &cv) == LITRYN_OK);
-        CHECK(value_fingerprint(&fv) == value_fingerprint(&v) &&
-              value_fingerprint(&cv) == value_fingerprint(&v) && fv.line_count == v.line_count);
-        CHECK(fast.interactive.line_window_closed_starts &&
-              complete.interactive.line_window_closed_starts);
-        CHECK(quality_reuse(&q, &options, &v)); /* Warm equals cold. */
-        edges[doubled] = fast.work.edges;
-        candidates[doubled] = fast.work.candidates;
-        litryn_paragraph_optimizer_destroy(complete.result);
-        litryn_paragraph_optimizer_destroy(fast.result);
-        litryn_paragraph_optimizer_destroy(r.result);
-        litryn_hyphenation_destroy(h);
-        cleanup(&s);
-    }
-    /* Each start's lines stay within the window: the edges grow with the candidates. */
-    CHECK(edges[0] && candidates[1] >= 2 * candidates[0] - 2 &&
-          edges[1] * candidates[0] <= edges[0] * candidates[1] * 11 / 10);
-    printf("PASS protruded paragraphs keep each start within the window of lines (%zu then %zu "
-           "edges over %zu then %zu candidates)\n",
-           edges[0], edges[1], candidates[0], candidates[1]);
     return true;
 }

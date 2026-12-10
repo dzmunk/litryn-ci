@@ -2,136 +2,8 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
-import {
-    browserDiagnostics,
-    chromeLogEntry,
-    redactBrowserText,
-} from './editor_browser_diagnostics.mjs';
-import { throttledCommand, withFirefoxIme } from './ime_platform_driver.mjs';
-import { fieldControl, hook, hookKey, jsHook } from './editor_hooks.mjs';
-import { browserEnvironment, temporaryDirectory } from './temporary_directory.mjs';
-
-// Clicks by count at (x, y) with modifiers held (Control, Shift, Alt, Meta): a double click
-// (count 2), a triple click, a Ctrl+click, a Shift+click; with `to`, the last press drags there
-// before it is released (a double click's drag). Real input in both browsers: WebDriver BiDi
-// pointer actions in Firefox, whose presses in one sequence count as one multiple click, and
-// Chrome's mouse events with their click count.
-const MODIFIER_KEYS = { Alt: '\uE00A', Control: '\uE009', Meta: '\uE03D', Shift: '\uE008' };
-async function clicksBidi(call, context, x, y, { count = 1, modifiers = [], to = null } = {}) {
-    const keys = (type) =>
-        modifiers.length &&
-        call('input.performActions', {
-            context,
-            actions: [
-                {
-                    type: 'key',
-                    id: 'keyboard',
-                    actions: modifiers.map((m) => ({ type, value: MODIFIER_KEYS[m] })),
-                },
-            ],
-        });
-    await keys('keyDown');
-    const at = (p, duration = 0) => ({
-        type: 'pointerMove',
-        x: Math.round(p.x),
-        y: Math.round(p.y),
-        duration,
-    });
-    const presses = [];
-    for (let n = 0; n < count; ++n)
-        presses.push(
-            { type: 'pointerDown', button: 0 },
-            ...(n + 1 === count && to ? [at(to, 150)] : []),
-            { type: 'pointerUp', button: 0 },
-        );
-    try {
-        await call('input.performActions', {
-            context,
-            actions: [
-                {
-                    type: 'pointer',
-                    id: 'mouse',
-                    parameters: { pointerType: 'mouse' },
-                    actions: [at({ x, y }), ...presses],
-                },
-            ],
-        });
-    } finally {
-        await keys('keyUp');
-    }
-}
-// A wheel turn at (x, y) with modifiers held: Ctrl+wheel is how Chrome, Edge and Firefox deliver
-// a touchpad pinch (deltaY < 0 spreads the fingers). WebDriver BiDi's wheel source beside a key
-// source in Firefox, a mouse wheel event in Chrome.
-async function wheelBidi(call, context, x, y, deltaY, modifiers = []) {
-    const keys = modifiers.map((m) => MODIFIER_KEYS[m]);
-    await call('input.performActions', {
-        context,
-        actions: [
-            {
-                type: 'key',
-                id: 'keyboard',
-                actions: [
-                    ...keys.map((value) => ({ type: 'keyDown', value })),
-                    { type: 'pause', duration: 0 },
-                    ...keys.map((value) => ({ type: 'keyUp', value })),
-                ],
-            },
-            {
-                type: 'wheel',
-                id: 'wheel',
-                actions: [
-                    ...keys.map(() => ({ type: 'pause', duration: 0 })),
-                    {
-                        type: 'scroll',
-                        x: Math.round(x),
-                        y: Math.round(y),
-                        deltaX: 0,
-                        deltaY: Math.round(deltaY),
-                        duration: 0,
-                    },
-                    ...keys.map(() => ({ type: 'pause', duration: 0 })),
-                ],
-            },
-        ],
-    });
-}
-const wheelChrome = (call, x, y, deltaY, modifiers = []) =>
-    call('Input.dispatchMouseEvent', {
-        type: 'mouseWheel',
-        x,
-        y,
-        deltaX: 0,
-        deltaY,
-        modifiers: modifiers.reduce(
-            (n, m) => n + ({ Control: 2, Meta: 4, Shift: 8, Alt: 1 }[m] || 0),
-            0,
-        ),
-    });
-async function clicksChrome(call, x, y, { count = 1, modifiers = [], to = null } = {}) {
-    const mask = modifiers.reduce(
-        (n, m) => n + ({ Control: 2, Meta: 4, Shift: 8, Alt: 1 }[m] || 0),
-        0,
-    );
-    await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, buttons: 0 });
-    for (let n = 1; n <= count; ++n) {
-        const common = { button: 'left', clickCount: n, modifiers: mask };
-        await call('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, ...common });
-        const end = n === count && to ? to : { x, y };
-        if (end !== null && (end.x !== x || end.y !== y)) {
-            for (let k = 1; k <= 4; ++k)
-                await call('Input.dispatchMouseEvent', {
-                    type: 'mouseMoved',
-                    x: x + ((end.x - x) * k) / 4,
-                    y: y + ((end.y - y) * k) / 4,
-                    button: 'left',
-                    buttons: 1,
-                    modifiers: mask,
-                });
-        }
-        await call('Input.dispatchMouseEvent', { type: 'mouseReleased', ...end, ...common });
-    }
-}
+import { browserDiagnostics, redactBrowserText } from './editor_browser_diagnostics.mjs';
+import { withFirefoxIme } from './ime_platform_driver.mjs';
 
 export const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 export const check = (condition, message) => {
@@ -168,39 +40,21 @@ export async function dragChrome(call, a, b) {
         clickCount: 1,
     });
 }
-// Controls inside closed menus, disclosure sections or tabs are opened through real clicks on
-// what opens them, outermost first, as a person would; this grants no authority. A closed
-// container is a `details` that is not open (opened by its summary), a hidden menu (`role=menu`,
-// opened by the popup button whose ARIA controls reference names it: a menu bar's menu, a menu
-// button's list), a hidden tab panel (opened by its tab) or a hidden disclosure body (opened by
-// the collapsed button whose ARIA controls reference names it: a Properties section's head).
-const CLOSED_OPENER = `(e)=>{const disclosure=(n)=>n.hidden&&n.id&&[...document.querySelectorAll('[aria-expanded=false][aria-controls]')].find((t)=>t.getAttribute('aria-controls')===n.id);let closed=null;for(let n=e?.parentElement;n;n=n.parentElement){if(n.matches('details')&&!n.open)closed=n;else if(n.matches('[role=menu]')&&(n.hidden||!n.getClientRects().length))closed=n;else if(n.matches('[role=tabpanel]')&&n.hidden)closed=n;else if(disclosure(n))closed=n;}if(!closed)return null;if(closed.matches('details'))return closed.querySelector(':scope>summary');const opener=closed.matches('[role=tabpanel]')?'[role=tab]':closed.matches('[role=menu]')?'[aria-haspopup]':'[aria-expanded=false]';return [...document.querySelectorAll(opener)].find((t)=>t.getAttribute('aria-controls')===closed.id);}`;
-// The events an opener's click delivers, recorded from before it until it opens what it opens:
-// what a reveal that never opens reports.
-const REVEAL_RECORD = `(()=>{const d=(e)=>e instanceof Element?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.dataset.test?'['+e.dataset.test+']':''):String(e);const log=[];const at=performance.now();const note=(e)=>log.push(Math.round(performance.now()-at)+' '+e.type+' '+d(e.target)+(e.detail!=null&&e.type==='click'?' detail '+e.detail:''));const types=['pointerdown','pointerup','mousedown','mouseup','click','focusin','keydown'];for(const t of types)window.addEventListener(t,note,true);const watch=new MutationObserver((ms)=>{for(const m of ms)log.push(Math.round(performance.now()-at)+' '+m.attributeName+' '+d(m.target)+' '+m.target.getAttribute(m.attributeName))});watch.observe(document.body,{subtree:true,attributes:true,attributeFilter:['hidden','aria-expanded']});window.__litrynReveal={log,stop(){for(const t of types)window.removeEventListener(t,note,true);watch.disconnect();return{log,active:d(document.activeElement),hasFocus:document.hasFocus()}}};})()`;
+// Controls inside closed menus or disclosure sections are opened through real
+// summary clicks, outermost first, as a person would; this grants no authority.
 const revealer = (evaluate, click, wait) => async (selector) => {
     for (let depth = 0; depth < 8; depth++) {
         const p = await evaluate(
-            `(()=>{const o=(${CLOSED_OPENER})(document.querySelector(${JSON.stringify(selector)}));if(!o)return null;o.scrollIntoView({block:'nearest'});const r=o.getBoundingClientRect();return{x:r.x+Math.min(20,r.width/2),y:r.y+r.height/2};})()`,
+            `(()=>{const e=document.querySelector(${JSON.stringify(selector)});let closed=null;for(let n=e?.parentElement?.closest('details');n;n=n.parentElement?.closest('details'))if(!n.open)closed=n;if(!closed)return null;const s=closed.querySelector(':scope>summary');s.scrollIntoView({block:'nearest'});const r=s.getBoundingClientRect();return{x:r.x+Math.min(20,r.width/2),y:r.y+r.height/2};})()`,
         );
         if (!p) return;
-        await evaluate(REVEAL_RECORD);
         await click(p.x, p.y);
-        try {
-            await wait(
-                async () =>
-                    !(await evaluate(
-                        `(()=>{const o=(${CLOSED_OPENER})(document.querySelector(${JSON.stringify(selector)}));return !!o&&o.contains(document.elementFromPoint(${p.x},${p.y}));})()`,
-                    )),
-            );
-        } catch (error) {
-            const record = await evaluate('window.__litrynReveal.stop()').catch(() => null);
-            throw Error(
-                `Clicking what opens ${selector} at ${p.x},${p.y} never opened it: ${JSON.stringify(record)}`,
-                { cause: error },
-            );
-        }
-        await evaluate('window.__litrynReveal.stop()');
+        await wait(
+            async () =>
+                !(await evaluate(
+                    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});for(let n=e?.parentElement?.closest('details');n;n=n.parentElement?.closest('details'))if(!n.open)return document.elementFromPoint(${p.x},${p.y})?.closest('summary')?.parentElement===n;return false;})()`,
+                )),
+        );
     }
     throw Error('Could not reveal ' + selector);
 };
@@ -233,13 +87,7 @@ const stableClicker = (evaluate, click, wait) => {
             throw Error('A click inset has only x and y');
         await at(
             `(first)=>{const e=document.querySelector(${JSON.stringify(selector)}),o=${JSON.stringify(inset)};if(!e)return null;if(first)e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();if(!o)return{x:r.x+r.width/2,y:r.y+r.height/2,within:e};let l=Math.max(0,r.left),t=Math.max(0,r.top),R=Math.min(innerWidth,r.right),B=Math.min(innerHeight,r.bottom);for(let n=e;n&&n!==document.body;n=n.parentElement){const s=getComputedStyle(n);if(n!==e&&(s.overflowX!=='visible'||s.overflowY!=='visible')){const c=n.getBoundingClientRect();l=Math.max(l,c.left);t=Math.max(t,c.top);R=Math.min(R,c.right);B=Math.min(B,c.bottom)}if(s.position==='fixed')break}const w=R-l,h=B-t;return w>0&&h>0?{x:l+(o.x==null?w/2:Math.min(o.x,w/2)),y:t+(o.y==null?h/2:Math.min(o.y,h/2)),within:e}:null}`,
-        ).catch(async (error) => {
-            // What stood at the element's middle instead, and where it was.
-            const seen = await evaluate(
-                `(()=>{const d=(e)=>e?e.tagName.toLowerCase()+(e.id?'#'+e.id:'')+(e.dataset?.test?'['+e.dataset.test+']':'')+(e.className&&typeof e.className==='string'?'.'+e.className.split(' ').join('.'):''):null,e=document.querySelector(${JSON.stringify(selector)});if(!e)return'missing';const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;return JSON.stringify({rect:[r.x,r.y,r.width,r.height].map(Math.round),view:[innerWidth,innerHeight],hit:d(document.elementFromPoint(x,y)),disabled:!!e.disabled,hidden:!!e.closest('[hidden]'),active:d(document.activeElement)})})()`,
-            ).catch(() => 'unread');
-            throw Error(`${selector} never stood still to be clicked: ${seen}`, { cause: error });
-        });
+        );
     };
 };
 // A Source position by text, for `clickAt`: in the first Source line holding `text`, scrolled to
@@ -259,41 +107,17 @@ export async function commitChoice(browser, selector) {
     await browser.key(direction);
 }
 
-// `options.cpuQuota` holds the browser's processes to that share of one CPU (see
-// ime_platform_driver.mjs, throttledCommand).
-// A key held down `count` presses long, one every `interval` ms, as a keyboard's autorepeat
-// sends it (each press after the first a repeat), then let go: WebDriver BiDi's actions.
-const repeatBidi = (call, context, value, count, interval) => {
-    const code = { Backspace: '\uE003', Delete: '\uE017' }[value] ?? value;
-    const presses = [];
-    for (let i = 0; i < count; i++) {
-        if (i) presses.push({ type: 'pause', duration: interval });
-        presses.push({ type: 'keyDown', value: code });
-    }
-    return call('input.performActions', {
-        context,
-        actions: [
-            { type: 'key', id: 'keyboard', actions: [...presses, { type: 'keyUp', value: code }] },
-        ],
-    });
-};
-
-export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
+export async function withEditorBrowser(executable, run) {
     if (/firefox/.test(executable) && process.env.LITRYN_EDITOR_HEADLESS !== '1')
         return withFirefoxIme(
             async (browser) => {
                 const { call, context, errors } = browser;
-                // `deadline` (ms) lengthens one evaluation's wait, for observations of a large page.
-                const evaluate = async (expression, deadline) => {
-                    const r = await call(
-                        'script.evaluate',
-                        {
-                            expression: `(async()=>JSON.stringify(await (${expression})))()`,
-                            target: { context },
-                            awaitPromise: true,
-                        },
-                        deadline,
-                    );
+                const evaluate = async (expression) => {
+                    const r = await call('script.evaluate', {
+                        expression: `(async()=>JSON.stringify(await (${expression})))()`,
+                        target: { context },
+                        awaitPromise: true,
+                    });
                     if (r.type === 'exception') throw Error(JSON.stringify(r));
                     return r.result.type === 'undefined' ? undefined : JSON.parse(r.result.value);
                 };
@@ -314,7 +138,6 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                         End: '\uE010',
                         Home: '\uE011',
                         F6: '\uE036',
-                        F10: '\uE03A',
                         Tab: '\uE004',
                     };
                     await call('input.performActions', {
@@ -415,15 +238,10 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     call,
                     evaluate,
                     key,
-                    repeat: (value, count, interval) =>
-                        repeatBidi(call, context, value, count, interval),
                     type: browser.type,
                     files,
                     downloadDir: browser.downloadDir,
                     click: (x, y) => browser.click({ x, y }),
-                    clicks: (x, y, options) => clicksBidi(call, context, x, y, options),
-                    wheel: (x, y, deltaY, modifiers) =>
-                        wheelBidi(call, context, x, y, deltaY, modifiers),
                     reveal: revealer(evaluate, (x, y) => browser.click({ x, y }), wait),
                     clickElement: stableClicker(evaluate, (x, y) => browser.click({ x, y }), wait),
                     clickAt: stablePointClicker(evaluate, (x, y) => browser.click({ x, y }), wait),
@@ -481,36 +299,33 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     viewport: browser.viewport,
                 });
             },
-            { desktopIme: false, cpuQuota },
+            { desktopIme: false },
         );
     const firefox = /firefox/.test(executable),
-        profile = temporaryDirectory('litryn-editor-browser-');
+        profile = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-editor-browser-'));
     const child = spawn(
-        ...throttledCommand(
-            executable,
-            cpuQuota,
-            firefox
-                ? [
-                      '--headless',
-                      '--no-remote',
-                      '--profile',
-                      profile,
-                      '--remote-debugging-port',
-                      '0',
-                      'about:blank',
-                  ]
-                : [
-                      '--headless=new',
-                      '--disable-gpu',
-                      '--disable-background-networking',
-                      '--disable-component-update',
-                      '--no-first-run',
-                      '--remote-debugging-port=0',
-                      `--user-data-dir=${profile}`,
-                      'about:blank',
-                  ],
-        ),
-        { env: browserEnvironment(), stdio: ['ignore', 'ignore', 'pipe'] },
+        executable,
+        firefox
+            ? [
+                  '--headless',
+                  '--no-remote',
+                  '--profile',
+                  profile,
+                  '--remote-debugging-port',
+                  '0',
+                  'about:blank',
+              ]
+            : [
+                  '--headless=new',
+                  '--disable-gpu',
+                  '--disable-background-networking',
+                  '--disable-component-update',
+                  '--no-first-run',
+                  '--remote-debugging-port=0',
+                  `--user-data-dir=${profile}`,
+                  'about:blank',
+              ],
+        { stdio: ['ignore', 'ignore', 'pipe'] },
     );
     let socket, failure;
     const diagnostics = browserDiagnostics(child, profile);
@@ -552,18 +367,12 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
         let serial = 0,
             acceptBeforeUnload = false,
             dialogCompletion = null;
-        // Every error the page reports, in Firefox's log entry form (chromeLogEntry); Chrome's
-        // attached frames and workers by session.
         const pending = new Map(),
-            errors = [],
-            targets = new Map(),
-            // A protocol event's listeners, by method (`on`): a measurement's trace chunks.
-            listeners = new Map();
+            errors = [];
         socket.addEventListener('message', (event) => {
             const m = JSON.parse(event.data),
                 p = pending.get(m.id);
             diagnostics.event(m);
-            if (m.method) listeners.get(m.method)?.(m.params);
             if (
                 acceptBeforeUnload &&
                 m.method === 'Page.javascriptDialogOpening' &&
@@ -585,18 +394,13 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                 pending.delete(m.id);
                 if (m.error) p.reject(Error(redactBrowserText(JSON.stringify(m))));
                 else p.resolve(m.result);
-            } else if (firefox) {
-                if (m.method === 'log.entryAdded' && m.params.level === 'error') errors.push(m);
-            } else {
-                if (m.method === 'Target.attachedToTarget') watch(m.params, m.sessionId);
-                else if (m.method === 'Target.detachedFromTarget')
-                    targets.delete(m.params.sessionId);
-                const entry = chromeLogEntry(m, m.sessionId ? targets.get(m.sessionId) : 'page');
-                if (entry) errors.push(entry);
-            }
+            } else if (
+                m.method === 'Runtime.exceptionThrown' ||
+                (m.method === 'log.entryAdded' && m.params.level === 'error')
+            )
+                errors.push(m);
         });
-        // `sessionId` addresses a Chrome target attached to the page (a frame or a worker).
-        const call = (method, params = {}, deadline = 30000, sessionId) =>
+        const call = (method, params = {}) =>
             new Promise((resolve, reject) => {
                 const id = ++serial,
                     timer = setTimeout(() => {
@@ -605,60 +409,11 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                         diagnostics.note('timeout', { id, method });
                         void diagnostics.report(error, socket);
                         reject(error);
-                    }, deadline);
+                    }, 30000);
                 pending.set(id, { resolve, reject, timer });
                 diagnostics.note('send', { id, method });
-                socket.send(
-                    JSON.stringify({ id, method, params, ...(sessionId && { sessionId }) }),
-                );
+                socket.send(JSON.stringify({ id, method, params }));
             });
-        // Chrome reports a worker's and an out-of-process frame's console and exceptions only on
-        // their own sessions, which Firefox's one subscription covers: each starts paused, is
-        // watched as the page is (its own frames and workers too), then runs, so nothing it logs
-        // first is missed. Any other target (a service worker), whose errors Firefox does not
-        // record, runs and is let go: attached, each restart would wait for this driver again.
-        const autoAttach = (sessionId) =>
-            call(
-                'Target.setAutoAttach',
-                { autoAttach: true, waitForDebuggerOnStart: true, flatten: true },
-                30000,
-                sessionId,
-            );
-        function watch({ sessionId, targetInfo }, parent) {
-            const type = targetInfo.type,
-                watched = type === 'worker' || type === 'iframe';
-            if (watched) targets.set(sessionId, type);
-            const run = () => call('Runtime.runIfWaitingForDebugger', {}, 30000, sessionId);
-            void (async () => {
-                try {
-                    if (watched)
-                        await Promise.all([
-                            call('Runtime.enable', {}, 30000, sessionId),
-                            call('Log.enable', {}, 30000, sessionId),
-                            type === 'iframe' && autoAttach(sessionId),
-                        ]);
-                } finally {
-                    await run();
-                    if (!watched)
-                        await call('Target.detachFromTarget', { sessionId }, 30000, parent);
-                }
-            })().catch((error) => {
-                // A target that closed while it was attached (-32001, no such session) has nothing
-                // more to report; any other failure leaves it unwatched, which fails the journey.
-                diagnostics.note('target-watch', { type, error: redactBrowserText(error.message) });
-                if (watched && !error.message.includes('-32001'))
-                    errors.push({
-                        type: 'event',
-                        method: 'log.entryAdded',
-                        params: {
-                            type: 'driver',
-                            level: 'error',
-                            text: `Unwatched ${type}: ${redactBrowserText(error.message)}`,
-                            source: { target: type },
-                        },
-                    });
-            });
-        }
         let version;
         if (firefox) {
             const session = await call('session.new', { capabilities: {} });
@@ -667,12 +422,10 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
             await call('session.subscribe', { events: ['log.entryAdded'] });
         } else {
             await call('Runtime.enable');
-            await call('Log.enable');
-            await autoAttach();
             await call('Page.enable');
             version = (await call('Browser.getVersion')).product;
         }
-        const evaluate = async (expression, deadline) => {
+        const evaluate = async (expression) => {
             const result = await call(
                 firefox ? 'script.evaluate' : 'Runtime.evaluate',
                 firefox
@@ -682,7 +435,6 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                           awaitPromise: true,
                       }
                     : { expression, returnByValue: true, awaitPromise: true },
-                deadline,
             );
             if (result.exceptionDetails || result.type === 'exception')
                 throw Error(JSON.stringify(result));
@@ -715,7 +467,6 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     End: '\uE010',
                     Home: '\uE011',
                     F6: '\uE036',
-                    F10: '\uE03A',
                     Tab: '\uE004',
                 };
                 await actions([
@@ -732,19 +483,8 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     (n, m) => n + ({ Control: 2, Meta: 4, Shift: 8, Alt: 1 }[m] || 0),
                     0,
                 );
-                // The physical key as a keyboard reports it: a chord bound by its code (Ctrl+Alt+1)
-                // matches on it.
-                const code =
-                    value.length > 1
-                        ? value
-                        : /^[0-9]$/.test(value)
-                          ? `Digit${value}`
-                          : /^[a-z]$/i.test(value)
-                            ? `Key${value.toUpperCase()}`
-                            : '';
                 const params = {
                     key: value,
-                    code,
                     modifiers: mask,
                     windowsVirtualKeyCode:
                         value.length === 1
@@ -761,38 +501,11 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                                   ArrowRight: 39,
                                   ArrowDown: 40,
                                   F6: 117,
-                                  F10: 121,
-                                  Tab: 9,
                               }[value] || 0,
                 };
                 await call('Input.dispatchKeyEvent', { type: 'keyDown', ...params });
                 await call('Input.dispatchKeyEvent', { type: 'keyUp', ...params });
             }
-        };
-        // Holds a key down `count` presses long, one every `interval` ms, as the keyboard's
-        // autorepeat does (the presses after the first are repeats), then lets it go.
-        const repeat = async (value, count, interval) => {
-            if (firefox) return repeatBidi(call, context, value, count, interval);
-            const named = { Backspace: ['\uE003', 8], Delete: ['\uE017', 46] }[value];
-            const params = {
-                key: value,
-                code: named ? value : `Key${value.toUpperCase()}`,
-                windowsVirtualKeyCode: named ? named[1] : value.toUpperCase().charCodeAt(0),
-            };
-            let next = performance.now();
-            for (let i = 0; i < count; i++) {
-                await call('Input.dispatchKeyEvent', {
-                    type: 'rawKeyDown',
-                    autoRepeat: i > 0,
-                    ...params,
-                });
-                // A letter's text as the keyboard's input delivers it (EditContext's textupdate).
-                if (!named) await call('Input.insertText', { text: value });
-                next += interval;
-                const wait = next - performance.now();
-                if (wait > 0) await new Promise((resolve) => setTimeout(resolve, wait));
-            }
-            await call('Input.dispatchKeyEvent', { type: 'keyUp', ...params });
         };
         const type = async (text) => {
             if (firefox) {
@@ -830,10 +543,6 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     ],
                 });
             else {
-                // The pointer moves there first, as Firefox's action and a person's hand do: a
-                // press must not start from where an element that has since gone (a closed menu's
-                // item) last left Chrome's pointer.
-                await call('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, buttons: 0 });
                 await call('Input.dispatchMouseEvent', {
                     type: 'mousePressed',
                     x,
@@ -949,21 +658,6 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
             } finally {
                 acceptBeforeUnload = false;
             }
-            // The interface faces load after the page (font-display: swap): measure geometry
-            // only once they have, so a swap cannot move a control after it was found.
-            for (let i = 0; i < 200; i++) {
-                try {
-                    if (
-                        await evaluate(
-                            "document.readyState==='complete'&&(!document.fonts||document.fonts.status==='loaded')",
-                        )
-                    )
-                        break;
-                } catch {
-                    // A redirect during load (the browser-owned route) lands here; try again.
-                }
-                await pause(25);
-            }
         };
         const downloadDir = path.join(profile, 'downloads');
         await fs.mkdir(downloadDir);
@@ -1010,23 +704,10 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
         };
         return await run({
             call,
-            on: (method, listener) => {
-                if (listener) listeners.set(method, listener);
-                else listeners.delete(method);
-            },
             evaluate,
             key,
             type,
-            repeat,
             click,
-            clicks: (x, y, options) =>
-                firefox
-                    ? clicksBidi(call, context, x, y, options)
-                    : clicksChrome(call, x, y, options),
-            wheel: (x, y, deltaY, modifiers) =>
-                firefox
-                    ? wheelBidi(call, context, x, y, deltaY, modifiers)
-                    : wheelChrome(call, x, y, deltaY, modifiers),
             reveal: revealer(evaluate, click, wait),
             clickElement: stableClicker(evaluate, click, wait),
             clickAt: stablePointClicker(evaluate, click, wait),
@@ -1091,93 +772,52 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
     }
 }
 
-/** A check for the download ending in `suffix` that `before` (the folder's names before it began)
- * did not hold: its path once it is whole, else null. A browser writes a download under other
- * names first (Firefox a `.part` beside it, renamed into place), so a name read once may be gone
- * at the next look: the download is whole when no partial file stands beside it and the same
- * name holds `bytes` bytes at two looks running. */
-export function downloadCheck(dir, before, suffix, bytes) {
-    let last = '';
-    return async () => {
-        const names = await fs.readdir(dir);
-        const name = names.find((n) => n.endsWith(suffix) && !before.has(n));
-        const size =
-            name && !names.some((n) => n.endsWith('.part') || n.endsWith('.crdownload'))
-                ? (await fs.stat(path.join(dir, name)).catch(() => null))?.size
-                : undefined;
-        const seen = size === bytes ? name : '';
-        const whole = !!seen && seen === last;
-        last = seen;
-        return whole ? path.join(dir, name) : null;
-    };
-}
-
-/** A check for a whole PDF download whose name ends in `suffix`: its path and bytes once one ends
- * in `%%EOF` with no partial file beside it, else null. A name the browser renames meanwhile
- * (Firefox writes under a temporary one) is not yet the download. */
-export function pdfCheck(dir, suffix = '.pdf') {
-    return async () => {
-        const names = await fs.readdir(dir);
-        if (names.some((n) => n.endsWith('.part') || n.endsWith('.crdownload'))) return null;
-        for (const name of names.filter((n) => n.endsWith(suffix))) {
-            const at = path.join(dir, name);
-            const bytes = await fs
-                .readFile(at)
-                .catch((error) => (error.code === 'ENOENT' ? null : Promise.reject(error)));
-            if (bytes?.subarray(-32).toString().trimEnd().endsWith('%%EOF')) return { at, bytes };
-        }
-        return null;
-    };
-}
-
-// The page of the session's current publication: the session's state current, the page shown
-// and active with that state's revision and publication, the pane idle. A page that is merely
-// active may be the one an edit is replacing, with no caret: a key pressed there is not the
-// page's. Journeys wait for their page through this (tests/journeys.mjs check).
-export async function awaitPublication(browser) {
-    await browser.wait(() =>
-        browser
-            .evaluate(
-                `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&!!p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
-            )
-            .catch(() => false),
-    );
-}
-
-// The first page shown and idle, before a document is opened: the start page, whose state a
-// browser-owned route answers only once its engine is up.
-export async function awaitShownPage(browser) {
-    await browser.wait(() =>
-        browser.evaluate(
-            `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return !!p?.isActive()&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
-        ),
-    );
-}
-
-// New and Open start on the canvas. Journeys that use the source pane open it through the
-// menu bar's source pane toggle, as a person does; in a narrow window the open pane fills the
-// centre. Closing it shows the page alone.
-async function setSourcePane(browser, open) {
-    await browser.wait(() =>
-        browser.evaluate(
-            `!!document.querySelector(${jsHook('view.source-pane')})&&!!document.querySelector(".cm-content")`,
-        ),
-    );
-    const pressed = () =>
-        browser.evaluate(
-            `document.querySelector(${jsHook('view.source-pane')}).getAttribute("aria-pressed")==="true"`,
+// Every accepted edit composes the one final layout. Wait for that publication to
+// be installed and idle; never issue a user intention to obtain it.
+export async function awaitPublication(browser, app, exhausted = 0) {
+    if (exhausted) {
+        await browser.wait(
+            () =>
+                app.snapshot().preview === 'outdated' &&
+                app.snapshot().usage.exhausted === exhausted,
         );
-    if ((await pressed()) !== open) await browser.clickElement(hook('view.source-pane'));
-    await browser.wait(
-        async () =>
-            (await pressed()) === open &&
-            (await browser.evaluate(
-                `document.querySelector(${jsHook('workspace.main')}).dataset.sourcePane===${JSON.stringify(open ? 'open' : 'closed')}`,
-            )),
+        await browser.wait(() =>
+            browser.evaluate(
+                'document.querySelector("#document-pane").getAttribute("aria-busy")==="false"',
+            ),
+        );
+        return;
+    }
+    await browser.wait(() => app.snapshot().preview === 'current');
+    await browser.wait(() =>
+        browser.evaluate(
+            `(()=>{const p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)}&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false';})()`,
+        ),
     );
 }
-export const openSourcePane = (browser) => setSourcePane(browser, true);
-export const closeSourcePane = (browser) => setSourcePane(browser, false);
+
+// New and Open start on the canvas. Journeys that use the source pane choose Split
+// through the real view control, as a person does.
+export async function chooseSplit(browser) {
+    await browser.wait(() =>
+        browser.evaluate(
+            '!!document.querySelector("[data-mode=split]")&&!!document.querySelector(".cm-content")',
+        ),
+    );
+    // Narrow layouts hide Split and present Source in its place.
+    await browser.clickElement(
+        (await browser.evaluate(
+            `document.querySelector('[data-mode=split]').getBoundingClientRect().width>0`,
+        ))
+            ? '[data-mode=split]'
+            : '[data-mode=source]',
+    );
+    await browser.wait(() =>
+        browser.evaluate(
+            '["split","source"].includes(document.querySelector("#workspace").dataset.mode)',
+        ),
+    );
+}
 
 // The browser-owned route redirects once to its tokenized page during load, so an evaluation
 // can land during that navigation. Only this readiness probe tolerates it.
@@ -1193,219 +833,19 @@ export async function awaitEditorLoaded(browser) {
 
 // A publication's outline, graph, format and location queries follow its adoption, one after
 // another. While one runs, object handles are inert and query-gated controls are disabled, so
-// a gesture landing then does nothing. Wait for a short window with no request in flight and
-// no page left pending (PUBLISHING "Pending pages"), whose completion, once the session is quiet,
-// is a new publication and reads its queries again.
+// a gesture landing then does nothing. Wait for a short window with no request in flight.
 export const queriesQuiet = (browser) =>
     browser.wait(() =>
         browser.evaluate(
-            `(async()=>{if(!window.litrynTestFetches){const c=window.litrynTestFetches={active:0},o=window.fetch;window.fetch=async(...a)=>{c.active++;try{return await o(...a);}finally{c.active--;}};}const pending=()=>!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.pendingPages?.();for(let i=0;i<8;i++){if(window.litrynTestFetches.active||pending())return false;await new Promise(r=>setTimeout(r,25));}return true;})()`,
+            `(async()=>{if(!window.litrynTestFetches){const c=window.litrynTestFetches={active:0},o=window.fetch;window.fetch=async(...a)=>{c.active++;try{return await o(...a);}finally{c.active--;}};}for(let i=0;i<8;i++){if(window.litrynTestFetches.active)return false;await new Promise(r=>setTimeout(r,25));}return true;})()`,
         ),
-    );
-
-// The Examples dialog opens once its list, which loads on first use, is in it.
-export const examplesShown = (browser) =>
-    browser.wait(() =>
-        browser.evaluate(`document.querySelector(${jsHook('examples.dialog')})?.open===true`),
     );
 
 // Gallery order is presentation, not fixture identity. Deliver a real gesture to
 // the one visible named example; never call its handler or bypass Open/trust.
 export async function clickExample(browser, name) {
-    await examplesShown(browser);
     const point = await browser.evaluate(
-        `(()=>{const matches=[...document.querySelectorAll(${jsHook('examples.list', ' button')})].filter(e=>e.textContent===${JSON.stringify(name)});if(matches.length!==1)throw Error('Expected one named example');const e=matches[0];if(e.matches(':disabled'))throw Error('Example disabled');e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(r.width<=0||r.height<=0||!e.contains(document.elementFromPoint(x,y)))throw Error('Example not available for input');return{x,y};})()`,
+        `(()=>{const matches=[...document.querySelectorAll('#example-list button')].filter(e=>e.textContent===${JSON.stringify(name)});if(matches.length!==1)throw Error('Expected one named example');const e=matches[0];if(e.matches(':disabled'))throw Error('Example disabled');e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect(),x=r.x+r.width/2,y=r.y+r.height/2;if(r.width<=0||r.height<=0||!e.contains(document.elementFromPoint(x,y)))throw Error('Example not available for input');return{x,y};})()`,
     );
     await browser.click(point.x, point.y);
-}
-
-// Properties › Composition: File › Document Settings selects nothing, so Properties shows the
-// document's sections.
-export async function openComposition(browser) {
-    await browser.clickElement(hook('menu.file'));
-    await browser.clickElement(hook('file.document-settings'));
-    await browser.wait(() =>
-        browser.evaluate(
-            `(()=>{const e=document.querySelector(${jsHook('composition.form')});return !!e&&e.getBoundingClientRect().height>0})()`,
-        ),
-    );
-}
-/** Properties › Composition shows, with `control` enabled at the current revision. A caret the
- * person places in text makes text the subject, so File › Document Settings shows the section
- * again whenever it is hidden. */
-export async function compositionReady(browser, control) {
-    const shown = `(()=>{const e=document.querySelector(${jsHook('composition.form')});return !!e&&e.getBoundingClientRect().height>0})()`;
-    for (let tries = 0; tries < 3; tries++) {
-        if (!(await browser.evaluate(shown))) await openComposition(browser);
-        await browser.wait(() =>
-            browser.evaluate(
-                `!${shown}||(()=>{const e=document.querySelector(${JSON.stringify(control)});return !!e&&!e.disabled})()`,
-            ),
-        );
-        if (await browser.evaluate(shown)) return;
-    }
-    throw Error('Properties › Composition does not stay shown');
-}
-/** The section shows the settings read at `document:revision`. */
-export const compositionAt = (browser, at) =>
-    browser.wait(() =>
-        browser.evaluate(
-            `document.querySelector(${jsHook('composition.form')})?.dataset.revision===${JSON.stringify(at)}`,
-        ),
-    );
-/** Types a value into a composition field (its control's selector, `fieldControl`) once it can
- * be edited, and commits it with Enter. */
-export async function enterField(browser, control, value) {
-    const selector = JSON.stringify(control);
-    await compositionReady(browser, control);
-    await browser.reveal(control);
-    await browser.evaluate(
-        `(()=>{const e=document.querySelector(${selector});e.focus();e.value=${JSON.stringify(value)}})()`,
-    );
-    await browser.key('Enter');
-}
-/** Commits what a composition field holds, as Enter in it does. */
-export async function commitField(browser, control) {
-    await compositionReady(browser, control);
-    await browser.reveal(control);
-    await browser.evaluate(`document.querySelector(${JSON.stringify(control)}).focus()`);
-    await browser.key('Enter');
-}
-/** What the editor said about a setting that did not land: the section's refusal lines, the
- * status notice and the subject Properties shows, for a failure's report. */
-export const settingFeedback = (browser) =>
-    browser.evaluate(
-        `(()=>{const t=(h)=>document.querySelector('[data-test="'+h+'"]')?.textContent??null;return {field:t('typography.setting-error'),action:t('typography.action-error'),reading:t('typography.error'),notice:t('status.notice'),title:t('properties.title'),shown:document.querySelector('[data-test="composition.form"]')?.getBoundingClientRect().height,active:document.activeElement?.outerHTML.slice(0,120)}})()`,
-    );
-/** Right-click › Show in Source on the Composition section, from the keyboard (Shift+F10). */
-export async function showCompositionSource(browser) {
-    await compositionReady(browser, hook('composition.starting-sets'));
-    const head = hook('composition.form') + ' .kit-section__head';
-    await browser.reveal(head);
-    await browser.evaluate(`document.querySelector(${JSON.stringify(head)}).focus()`);
-    await browser.key('F10', ['Shift']);
-    await browser.clickElement(hook('composition.show-source'));
-}
-
-/** The Styles dock's row of `style` ('' is No style), shown through Window › Styles when the
- * Properties column is hidden and listed once the document's styles are read. */
-export async function styleRow(browser, style) {
-    const row = hookKey('styles.row', style);
-    const shown = `(()=>{const e=document.querySelector(${JSON.stringify(row)});return !!e&&!e.closest('[hidden]')})()`;
-    if (
-        await browser.evaluate(
-            `!!document.querySelector(${jsHook('styles.dock')})?.closest('[hidden]')`,
-        )
-    ) {
-        await browser.clickElement(hook('menu.window'));
-        await browser.clickElement(hook('menu.styles'));
-    }
-    await browser.wait(() => browser.evaluate(shown));
-    return row;
-}
-/** Gives `style` ('' is No style) from the Styles dock's row menu (Shift+F10 on the chosen
- * row): `where` is paragraph, selection, story or element. */
-export async function applyStyle(browser, style, where) {
-    await browser.clickElement(await styleRow(browser, style));
-    await browser.key('F10', ['Shift']);
-    const items = {
-        paragraph: hook('style.apply-paragraph'),
-        selection: hook('style.apply-selection'),
-        story: hook('style.apply-story'),
-        element: hook('style.apply-element'),
-    };
-    await browser.clickElement(items[where]);
-}
-/** The labels of the Styles dock's rows, No style first. */
-export const dockStyleLabels = (browser) =>
-    browser.evaluate(
-        `[...document.querySelectorAll(${jsHook('styles.row', ' .kit-list__label')})].map((e)=>e.textContent)`,
-    );
-
-/** The control of the Edit Style dialog's field for option `name`. */
-export const styleField = (name) => `${hookKey('edit-style.field', name)} :is(input, select)`;
-/** Type › Edit Style… showing `style`, its options read at the current revision. */
-export async function openEditStyle(browser, style) {
-    const open = `document.querySelector(${jsHook('edit-style.dialog')})?.open===true`;
-    // Each change the dialog shows from here (its reading, whether open, the style chosen and
-    // how many there are to choose), timed: what a failure reports.
-    await browser.evaluate(
-        `(()=>{window.__litrynStyleObserver?.disconnect();const log=[],t0=performance.now(),d=()=>document.querySelector(${jsHook('edit-style.dialog')}),c=()=>document.querySelector(${JSON.stringify(fieldControl('edit-style.style'))}),note=(why)=>log.push([Math.round(performance.now()-t0),why,d()?.dataset.revision,d()?.open,c()?.value,c()?.options.length,document.activeElement===c()]);window.__litrynStyleLog=note;window.__litrynStyleLog.entries=log;const o=new MutationObserver(()=>note('dom'));o.observe(document.body,{subtree:true,childList:true,attributes:true,attributeFilter:['data-revision','open']});window.__litrynStyleObserver=o;note('start')})()`,
-    );
-    if (!(await browser.evaluate(open))) {
-        await browser.clickElement(hook('menu.type'));
-        await browser.clickElement(hook('menu.style-edit'));
-        await browser.wait(() => browser.evaluate(open));
-    }
-    const chooser = JSON.stringify(fieldControl('edit-style.style'));
-    await browser.wait(() =>
-        browser.evaluate(
-            `[...(document.querySelector(${chooser})?.options??[])].some(o=>o.value===${JSON.stringify(style)})`,
-        ),
-    );
-    await browser.evaluate(
-        `(()=>{const e=document.querySelector(${chooser});window.__litrynStyleLog?.('choose');if(e.value===${JSON.stringify(style)})return;e.value=${JSON.stringify(style)};e.dispatchEvent(new Event('change',{bubbles:true}));window.__litrynStyleLog?.('chosen')})()`,
-    );
-    await styleReady(browser, style);
-    await browser.evaluate('window.__litrynStyleObserver?.disconnect()');
-}
-/** Edit Style shows `style`, read at the store's revision (its key is empty until then). */
-export async function styleReady(browser, style) {
-    try {
-        await browser.wait(() =>
-            browser.evaluate(
-                `(()=>{const d=document.querySelector(${jsHook('edit-style.dialog')});return !!d&&d.open&&d.dataset.revision.endsWith(':'+${JSON.stringify(style)})})()`,
-            ),
-        );
-    } catch (error) {
-        // What the dialog shows instead: the reading it holds and its note.
-        const shown = await browser.evaluate(
-            `JSON.stringify({revision:document.querySelector(${jsHook('edit-style.dialog')})?.dataset.revision,note:document.querySelector(${jsHook('edit-style.state')})?.textContent,chosen:document.querySelector(${JSON.stringify(fieldControl('edit-style.style'))})?.value,seen:window.__litrynStyleLog?.entries})`,
-        );
-        throw Error(`${error.message}: Edit Style for ${style} shows ${shown}`);
-    }
-}
-/** Sets option `name` of the style Edit Style shows: a choice is chosen, any other value typed
- * and committed with Enter. */
-export async function setStyleField(browser, name, value) {
-    const control = JSON.stringify(styleField(name));
-    await browser.wait(() => browser.evaluate(`!document.querySelector(${control}).disabled`));
-    await browser.reveal(styleField(name));
-    const select = await browser.evaluate(`document.querySelector(${control}).tagName==='SELECT'`);
-    if (select) {
-        await browser.evaluate(
-            `(()=>{const e=document.querySelector(${control});e.value=${JSON.stringify(value)};e.dispatchEvent(new Event('change',{bubbles:true}));})()`,
-        );
-        return;
-    }
-    await browser.evaluate(
-        `(()=>{const e=document.querySelector(${control});e.focus();e.value=${JSON.stringify(value)}})()`,
-    );
-    await browser.key('Enter');
-}
-/** Edit Style › option `name`'s mark › Reset. */
-export async function resetStyleField(browser, name) {
-    await browser.wait(() =>
-        browser.evaluate(`!document.querySelector(${JSON.stringify(styleField(name))}).disabled`),
-    );
-    await browser.reveal(hookKey('edit-style.origin', name));
-    await browser.clickElement(hookKey('edit-style.origin', name));
-    await browser.clickElement(hook('edit-style.reset'));
-}
-/** Where option `name`'s value comes from, as its mark says it. */
-export const styleOrigin = (browser, name) =>
-    browser.evaluate(
-        `document.querySelector(${JSON.stringify(hookKey('edit-style.origin', name))})?.dataset.tooltip??''`,
-    );
-/** Edit Style's refusal line, when it is shown. */
-export const styleRefusal = (browser) =>
-    browser.evaluate(
-        `[...document.querySelectorAll(${jsHook('edit-style.error')})].map(e=>e.hidden?'':e.textContent).join('')`,
-    );
-/** Closes Edit Style. */
-export async function closeEditStyle(browser) {
-    await browser.clickElement(hook('edit-style.close'));
-    await browser.wait(() =>
-        browser.evaluate(`document.querySelector(${jsHook('edit-style.dialog')})?.open!==true`),
-    );
 }

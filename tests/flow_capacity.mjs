@@ -1,76 +1,63 @@
-// Frozen inputs. Each composes, and its painted bytes equal the complete reference search.
-// Report, single and automatic are reconstructions; the unequal-frame example is the recovered
-// original source. A hostile derivation composes the same on every run.
+// Frozen inputs under the unchanged per-stage allowances. Each composes, and its
+// painted bytes equal the complete reference search run without allowance. Report,
+// single and automatic are reconstructions; the unequal-frame example is the recovered
+// original source. Hostile derivations must keep exhausting the same deterministic kind.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { fixtures } from './editor_prose_fixtures.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
+// The publication's whole allowance, in proportion to what it composes (text_layout.c).
+const allowed = (bytes) => [
+    16384 + bytes * 2,
+    65536 + bytes * 4,
+    262144 + bytes * 32,
+    4096 + Math.floor(bytes / 4),
+];
 const evaluate = (file) =>
     JSON.parse(
-        execFileSync(process.argv[2], ['--evaluate-flow-capacity', file], {
+        execFileSync(process.argv[2], ['--evaluate-flow-budget', file], {
             encoding: 'utf8',
             maxBuffer: 1048576,
         }),
     );
-// At the sanitizer size (LITRYN_TEST_SIZE=reduced, docs/VALIDATION.md "Sanitizer sizes") only the
-// evaluations named here run, the long article three times over in place of four (still past the
-// diagnostics' line allowance): together they reach every line and branch of src/, app/ and cli/
-// the whole corpus does. Every generator still draws each of its stories, so those that run are those
-// of the full size.
-const reduced = process.env.LITRYN_TEST_SIZE === 'reduced';
-const sanitizerRuns = new Set([
-    'uniform-report',
-    'automatic-paragraph',
-    'long-unequal',
-    'accented NFD 5 2.4in',
-    ...[0, 1].map((k) => `wrap-generated-${k}`),
-    'wrap-both-4',
-    ...[0, 1, 2, 3].map((k) => `wrap-shows-${k}`),
-    ...[3, 6, 7].map((k) => `wrap-placed-${k}`),
-    ...[0, 1, 2, 5, 7].map((k) => `wrap-noted-${k}`),
-    ...[2, 4, 5, 7].map((k) => `wrap-edged-${k}`),
-    ...[2, 3, 5].map((k) => `shaped-generated-${k}`),
-    ...[1, 3].map((k) => `path-generated-${k}`),
-    ...[3, 4, 7, 9, 11, 12, 13, 15].map((k) => `objects-generated-${k}`),
-    'formatting-leaves',
-]);
-const runs = (name) => !reduced || sanitizerRuns.has(name);
 const cases = [
     {
         name: 'uniform-report',
         file: 'tests/fixtures/flow/uniform-report.litryn',
-        sha256: 'c3a1e18245642e26d3100f8d8e6b723c3b9320b187a9c5824d8648ed3464383b',
+        sha256: 'd194ad23dbaec35b5699cbbdef1c57d8218695249acd664cceed5d125ee4db62',
+        used: [4386, 11524, 86602, 529],
         pages: 14,
         lines: 516,
     },
     {
         name: 'long-paragraph',
         file: 'tests/fixtures/flow/long-paragraph.litryn',
-        sha256: 'df836e85b2c0db400fd1f5254c4e9753e08d87d7b563f01a85b84a218dfe0e79',
+        sha256: '629485d9b188537514639771e194fdcae43f51feb3b117f5ee807add3a0d3693',
+        used: [510, 1423, 11449, 54],
         pages: 2,
         lines: 53,
     },
     {
         name: 'automatic-paragraph',
         file: 'tests/fixtures/flow/automatic-paragraph.litryn',
-        sha256: '7c29166176e6293fd735b4743d06a9c1866053b5c5d8d60a2d1695581e2a3e16',
+        sha256: '4920c7eb25d120f95c741a43504fa2f98c2431535305d8ab3a9842aca8cb5f16',
+        used: [870, 2276, 36655, 652],
         pages: 2,
         lines: 51,
     },
     {
         name: 'unequal-frames',
         file: 'examples/publishing-stories.litryn',
-        sha256: 'd6225ede52575aae27936df35f6f9aac687493a72d97194b81619b58dc8a4de6',
+        sha256: '2c3a482a6adf3f2a92ff8f8149c7fa0b7cff3ccbb7264bf7b3c0840d8f0b65fc',
+        used: [120, 289, 3173, 23],
         pages: 2,
         lines: 13,
+        unsized: true,
     },
 ];
-for (const { name, file, sha256, pages, lines } of cases) {
-    if (!runs(name)) continue;
+for (const { name, file, sha256, used, pages, lines, unsized } of cases) {
     const source = await fs.readFile(file),
         hash = createHash('sha256').update(source).digest('hex');
     assert.equal(hash, sha256, name);
@@ -78,73 +65,54 @@ for (const { name, file, sha256, pages, lines } of cases) {
     assert.equal(result.bytes, source.length);
     assert.equal(result.sizing.status, 0, name);
     assert.equal(result.sizing.outcome, 0, name);
+    assert.equal(result.sizing.exhausted, 0, name);
     assert(result.final.attempted, name);
     assert.equal(result.final.status, 0, name);
+    assert.equal(result.final.exhausted, 0, name);
+    assert.deepEqual(result.final.used, used, name);
+    if (!unsized) assert.deepEqual(result.sizing.used, used, name);
+    for (const stage of [result.sizing, result.final])
+        stage.used.forEach((n, i) => assert(n <= allowed(0)[i], name));
     assert.equal(result.pages, pages, name);
     assert.equal(result.lines, lines, name);
     // The reference inspects more than the bounded route and selects the same lines.
     assert(result.reference.equal, name);
-    assert(result.reference.edges > result.final.edges, name);
+    assert(result.reference.used[2] > used[2], name);
     console.log(JSON.stringify({ name, sourceSha256: hash, ...result }));
 }
-// A hostile input: the formatting-leaf prose fixture, which composes the same on every run.
-const directory = temporaryDirectory('litryn-flow-capacity-');
+// A hostile derivation of the retained inputs. Advanced score-only demerits rank no
+// overflow first, so no line stops being extended. Same kind and exact count on every run.
+const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-flow-capacity-'));
 try {
-    const stories = await fs.readFile('examples/publishing-stories.litryn', 'utf8'),
+    const automatic = await fs.readFile('tests/fixtures/flow/automatic-paragraph.litryn', 'utf8'),
+        stories = await fs.readFile('examples/publishing-stories.litryn', 'utf8'),
         article =
-            /\\story\(article, through: \[[^\]]*\]\)\{\\block\(composer: paragraph\)\{([^}\\]*)/.exec(
+            /\\story\(article,through:\[[^\]]*\]\)\{\\block\(composer:paragraph\)\{([^}\\]*)/.exec(
                 stories,
             )[1];
     const hostile = [
-        [
-            'formatting-leaves',
-            fixtures().find((row) => row.name === 'formatting-leaves').source,
-            'sizing',
-        ],
+        ['score-only', automatic.replace('objective:fit-first', 'objective:score-only'), 'sizing'],
     ];
-    // The same article four times over, through frames of unequal measure, composes and equals
-    // the complete search.
-    if (runs('long-unequal')) {
+    // The same article four times over, through frames of unequal measure, composes within a
+    // small part of its allowance and equals the complete search.
+    {
         const file = path.join(directory, 'long-unequal.litryn');
-        const copies = reduced ? 3 : 4;
-        await fs.writeFile(file, stories.replace(article, Array(copies).fill(article).join(' ')));
+        await fs.writeFile(file, stories.replace(article, Array(4).fill(article).join(' ')));
         const result = evaluate(file);
         assert.equal(result.final.status, 0);
+        assert.equal(result.final.exhausted, 0);
         assert(result.reference.equal);
+        assert(result.final.used[2] < 20000, String(result.final.used[2]));
         console.log(JSON.stringify({ name: 'long-unequal', ...result }));
     }
-    // A hyphenated justified paragraph of accented words in narrow frames: each composes, equal
-    // to the complete search, precomposed and with combining marks.
-    {
-        const words =
-            "Extraordinarily unmanagéable circumstancés notwithstanding, the harbourmastér's " +
-            'administrative responsibilitiés';
-        for (const text of [words, words.normalize('NFD')])
-            for (const copies of [5])
-                for (const width of ['1.4in', '1.9in', '2.4in']) {
-                    const name = `accented ${text === words ? 'NFC' : 'NFD'} ${copies} ${width}`;
-                    if (!runs(name)) continue;
-                    const file = path.join(directory, 'accented.litryn');
-                    await fs.writeFile(
-                        file,
-                        '\\style(body, align: justify, hyphenate: true)\n' +
-                            `\\paginate(s, width: ${width}, height: 6in, margin: 0.1in){` +
-                            `\\block(body){${Array(copies).fill(text).join(' ')}}}\n`,
-                    );
-                    const result = evaluate(file);
-                    assert.equal(result.final.status, 0, name);
-                    assert(result.reference.equal, name);
-                    console.log(JSON.stringify({ name, ...result }));
-                }
-    }
-    // Beside a wrap and in shaped frames: generated stories, each equal to the
+    // Beside a wrap (W1b) and in shaped frames (S1): generated stories, each equal to the
     // complete search. Larger stories, whose complete search is too slow to run here, are
     // wrap_capacity.mjs's.
     {
         // Generated stories beside a wrap, equal to the complete search: its top stepped down
         // the page across where paragraphs end, paragraphs of every length, a larger run in a
         // line, hyphenation, two columns, boxed paragraphs, frames of unequal widths and
-        // justification. A fixed generator, so every run composes the same stories.
+        // score-only selection. A fixed generator, so every run composes the same stories.
         let seed = 7;
         const next = (n) => {
             seed = (seed * 1103515245 + 12345) % 2147483648;
@@ -165,7 +133,7 @@ try {
             const lines = [
                 '\\style(b,font-family:"Tinos",font-size:10pt,leading:13pt' +
                     (next(5) < 2 ? ',hyphenate:true' : '') +
-                    (next(5) === 0 ? ',align:justify' : '') +
+                    (next(5) === 0 ? ',objective:score-only,align:justify' : '') +
                     ')',
                 '\\document(style:b)',
                 '\\style(boxy,fill:(r:240,g:230,b:210),inset:2mm)',
@@ -195,17 +163,16 @@ try {
                 `\\story(s,through:[${Array.from({ length: pages }, (_, p) => `f${p}`)}]){` +
                     `${paragraphs.join('\n\n')}}`,
             );
-            if (!runs(`wrap-generated-${k}`)) continue;
             const file = path.join(directory, `wrap-generated-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
             assert.equal(result.final.status, 0, `generated ${k}`);
             assert(result.reference.equal, `generated ${k}`);
         }
-        // Text on both sides: generated stories beside a wrap-side: both
+        // Text on both sides (STATUS "Text wrap"): generated stories beside a wrap-side: both
         // object standing inside the column, lines running from its left stretch into its right
         // one; justified, two columns, a larger run in a line; each equal to the complete
-        // search.
+        // search. (Hyphenated, a story like these can exhaust its edge allowance: STATUS.)
         let both = 11; /* Its own generator: the shaped stories below keep theirs. */
         const pick = (n) => {
             both = (both * 1103515245 + 12345) % 2147483648;
@@ -246,14 +213,13 @@ try {
                 `\\story(s,through:[${Array.from({ length: pages }, (_, p) => `f${p}`)}]){` +
                     `${paragraphs.join('\n\n')}}`,
             );
-            if (!runs(`wrap-both-${k}`)) continue;
             const file = path.join(directory, `wrap-both-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
             assert.equal(result.final.status, 0, `both sides ${k}`);
             assert(result.reference.equal, `both sides ${k}`);
         }
-        // Wraps from what shows: a bar under a clipping group, a
+        // Wraps from what shows (STATUS "Text wrap", W2b to W2d): a bar under a clipping group, a
         // group's own wrap around two shapes, an artwork's use whose input gives its width, and a
         // wrap beside a frame standing in a moved group; each equal to the complete search.
         let shows = 5; /* Its own generator: the stories above and below keep theirs. */
@@ -299,14 +265,13 @@ try {
                 Array.from({ length: 10 + next(26) }, () => words[next(words.length)]).join(' '),
             );
             lines.push(`\\story(s,through:[f0,f1]){${paragraphs.join('.\n\n')}.}`);
-            if (!runs(`wrap-shows-${k}`)) continue;
             const file = path.join(directory, `wrap-shows-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
             assert.equal(result.final.status, 0, `shows ${k}`);
             assert(result.reference.equal, `shows ${k}`);
         }
-        // Wraps inside artworks and on decorations: generated paginates
+        // Wraps inside artworks and on decorations (STATUS "Text wrap", W2e): generated paginates
         // whose pages a decoration wraps (every page, its later pages, or its first), a use whose
         // artwork's own rectangle wraps, and a nested use's wrap; each on generated pages, equal
         // to the complete search.
@@ -354,14 +319,13 @@ try {
                 }
                 lines.push(`\\story(s,through:[f0,f1]){${paragraphs.join('.\n\n')}.}`);
             }
-            if (!runs(`wrap-placed-${k}`)) continue;
             const file = path.join(directory, `wrap-placed-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
             assert.equal(result.final.status, 0, `placed ${k}`);
             assert(result.reference.equal, `placed ${k}`);
         }
-        // Footnotes beside a wrap: generated stories whose marks stand
+        // Footnotes beside a wrap (STATUS "Text wrap", W5): generated stories whose marks stand
         // at words stepped through their paragraphs, notes of one to several lines in a style of
         // their own, beside a wrap on either page, in one or two columns, text on both sides of
         // it, a decorated paginate; each equal to the complete search.
@@ -421,17 +385,15 @@ try {
                 }
                 lines.push(`\\story(s,through:[f0,f1]){${text}}`);
             }
-            if (!runs(`wrap-noted-${k}`)) continue;
             const file = path.join(directory, `wrap-noted-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
             assert.equal(result.final.status, 0, `noted ${k}`);
             assert(result.reference.equal, `noted ${k}`);
         }
-        // Objects at a column's top or bottom beside a wrap: generated
-        // stories whose objects move lines; a move a wrap meets is a problem (3160), its text
-        // set as if no wrap reached it, and every story composed without a problem is equal to
-        // the complete search (at least 4 of 8).
+        // Objects at a column's top or bottom beside a wrap (STATUS "Text wrap", W5b): generated
+        // stories whose objects move lines; a move a wrap meets is refused (3160), and
+        // every story composed is equal to the complete search (at least 4 of 8 compose).
         let edged = 29; /* Its own generator: the stories above and below keep theirs. */
         const edge = (n) => {
             edged = (edged * 1103515245 + 12345) % 2147483648;
@@ -467,7 +429,6 @@ try {
                 `\\group(anchor:${next(2) ? 'top' : 'bottom'},width:0.8in,height:0.4in){\\tag}`,
             );
             lines.push(`\\story(s,through:[f0,f1]){${paragraphs.join('\n\n')}}`);
-            if (!runs(`wrap-edged-${k}`)) continue;
             const file = path.join(directory, `wrap-edged-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
@@ -477,9 +438,9 @@ try {
             }
         }
         assert(composed >= 4, `edged: ${composed} of 8 composed`);
-        // Shaped frames: generated stories through rectangles and shapes (an ellipse, a triangle, a notched outline whose
+        // Shaped frames (STATUS "Shaped frames"): generated stories through rectangles and shapes (an ellipse, a triangle, a notched outline whose
         // band holds two pieces, a rounded rectangle, a curved lens; columns, insets, a wrap
-        // beside them), each equal to the complete search.
+        // beside them), each within its allowance and equal to the complete search.
         {
             const outlines =
                 '\\let(tri: \\path{\\to(x: 1.3in, y: 2.6in) \\to(x: -1.3in, y: 2.6in) \\close}, ' +
@@ -501,7 +462,7 @@ try {
                         outlines,
                         '\\style(b,font-family:"Tinos",font-size:10pt,leading:13pt' +
                             (next(5) < 2 ? ',hyphenate:true' : '') +
-                            (next(5) === 0 ? ',align:justify' : '') +
+                            (next(5) === 0 ? ',objective:score-only,align:justify' : '') +
                             ')',
                         '\\document(style:b)',
                     ];
@@ -528,7 +489,6 @@ try {
                     `\\story(s,through:[${Array.from({ length: pages }, (_, p) => `f${p}`)}]){` +
                         `${paragraphs.join('.\n\n')}.}`,
                 );
-                if (!runs(`shaped-generated-${k}`)) continue;
                 const shaped = path.join(directory, `shaped-generated-${k}.litryn`);
                 await fs.writeFile(shaped, lines.join('\n') + '\n');
                 const generated = evaluate(shaped);
@@ -536,7 +496,7 @@ try {
                 assert(generated.reference.equal, `shaped generated ${k}`);
             }
         }
-        // Text on a path: generated stories threading through path
+        // Text on a path (STATUS "Text on a path"): generated stories threading through path
         // frames (an arc, a zigzag, a closed ellipse, a path from its origin, either side, a
         // reach) and rectangles, a line each on a path, each equal to the complete search.
         {
@@ -573,7 +533,6 @@ try {
                     Array.from({ length: 6 + next(18) }, () => words[next(words.length)]).join(' '),
                 );
                 lines.push(`\\story(s,through:[${through}]){${paragraphs.join('.\n\n')}.}`);
-                if (!runs(`path-generated-${k}`)) continue;
                 const along = path.join(directory, `path-generated-${k}.litryn`);
                 await fs.writeFile(along, lines.join('\n') + '\n');
                 const generated = evaluate(along);
@@ -582,11 +541,11 @@ try {
             }
         }
     }
-    // Inline objects (LANGUAGE §5, §12): generated stories holding inline groups of several
+    // Inline objects (LANGUAGE_12 §5, §12): generated stories holding inline groups of several
     // sizes, some taller than the text, and inline maths that breaks across lines, ragged and
     // justified, with glyph scaling and letter spacing ranges, optical alignment, hyphenation or
     // composed line by line, in one or two columns, beside a wrap (one side or both) or none;
-    // each equal to the complete search. The index certifies a line
+    // each within its allowance and equal to the complete search. The index certifies a line
     // holding one: its width the object's advance, its height the object's box.
     {
         let held = 23; /* Its own generator: the stories above keep theirs. */
@@ -653,23 +612,24 @@ try {
                 return w.join(' ') + '.';
             });
             lines.push(`\\story(s,through:[f0,f1]){${paragraphs.join('\n\n')}}`);
-            if (!runs(`objects-generated-${k}`)) continue;
             const file = path.join(directory, `objects-generated-${k}.litryn`);
             await fs.writeFile(file, lines.join('\n') + '\n');
             const result = evaluate(file);
             assert.equal(result.final.status, 0, `objects ${k}: ${JSON.stringify(result)}`);
             assert(result.reference.equal, `objects ${k}`);
+            for (const stage of [result.sizing, result.final])
+                stage.used.forEach((n, i) => assert(n <= allowed(result.bytes)[i], `objects ${k}`));
         }
     }
     for (const [name, text, stage] of hostile) {
-        if (!runs(name)) continue;
         const file = path.join(directory, `${name}.litryn`);
         await fs.writeFile(file, text);
         const first = evaluate(file),
             second = evaluate(file);
         assert.deepEqual(first, second, name);
-        assert.equal(first[stage].status, 0, name);
-        assert.equal(first.final.status, 0, name);
+        assert.equal(first[stage].exhausted, 3, name);
+        assert.equal(first[stage].status, 4, name);
+        assert.equal(first[stage].used[2], allowed(Buffer.byteLength(text))[2], name);
         console.log(JSON.stringify({ name, hostile: true, ...first }));
     }
 } finally {

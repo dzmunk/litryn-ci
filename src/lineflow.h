@@ -93,8 +93,7 @@ typedef struct litryn_lineflow_view
     size_t visual_cluster_count;
 } litryn_lineflow_view;
 
-/* Oracle: the whole greedy flow that composition's safe lines are compared with. No
- * fonts/shaping callback or source access.
+/* Private horizontal greedy flow. No fonts/shaping callback or source access.
  * Result borrows immutable linebreak -> typesetting -> itemization -> typography
  * -> authored through destruction. Caller allocator context lives that long.
  * Source/CST need not survive. Operational failure leaves the entire *out unchanged;
@@ -106,7 +105,7 @@ litryn_result litryn_lineflow_build(litryn_allocator allocator,
 void litryn_lineflow_destroy(litryn_lineflow_result *result);
 litryn_result litryn_lineflow_get(const litryn_lineflow_result *result, litryn_lineflow_view *out);
 
-/* Desired spacing (LANGUAGE §6) of a run, which the flow's widths lack and composition adds: its
+/* Desired spacing (LANGUAGE_12 §6) of a run, which the flow's widths lack and composition adds: its
  * paragraph's desired word spacing less 100%, in whole percents of each word space's natural
  * advance (zero for none), and its desired letter spacing between two eligible clusters, in layout
  * units, already rounded from the face's own space (zero for none, and for a run that takes no

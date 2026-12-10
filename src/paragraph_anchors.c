@@ -8,13 +8,13 @@ typedef litryn_optimizer_builder builder;
             return status_; \
     } while (0)
 
-/* Objects at their column's top or bottom (LANGUAGE §5; litryn_paragraph_flow.anchors). There
+/* Objects at their column's top or bottom (LANGUAGE_12 §5; litryn_paragraph_flow.anchors). There
  * are no floats: an object's paragraphs are composed and placed where they are written, keeping
  * with the line after them, their anchor, so a region's fit is the sum it would be with the
  * object held in the region's top or bottom reserve, and an object that does not fit leaves its
  * region short and goes on with its anchor. After the paragraph loop each region's blocks (maximal
  * runs of lines of one edge) move to its top or foot, and its other lines past them. Beside a text
- * wrap a line was composed at the stretch where the search set it, so a line
+ * wrap (STATUS "Text wrap") a line was composed at the stretch where the search set it, so a line
  * that moves must meet no wrap there nor where it moves to: otherwise the move is refused
  * (LITRYN_PARAGRAPH_OPTIMIZER_ANCHOR_WRAP) at the object moving it, the first top block after it
  * or the last bottom block before it, or its own. */

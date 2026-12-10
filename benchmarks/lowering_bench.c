@@ -212,6 +212,7 @@ static bool run_case(const char *name, const char *unit, size_t repetitions, siz
            "nodes=%zu fragments=%zu origins=%zu logical_payload=%zu "
            "published_bytes=%zu peak_temporary_excess_bytes=%zu peak_live_bytes=%zu "
            "alloc_calls_total=%zu alloc_calls_avg=%.1f "
+           "publication_records=%zu publication_bytes=%zu "
            "validation_records=%zu validation_relations=%zu blocks=%zu checksum=%" PRIu64 "\n",
            name, length, iterations, lowering_ms / (double)iterations,
            query_ms / (double)iterations, destruction_ms / (double)iterations,
@@ -223,7 +224,8 @@ static bool run_case(const char *name, const char *unit, size_t repetitions, siz
            authored_measurement.text_fragments + authored_measurement.string_fragments,
            authored_measurement.origins, measurement.minimum_payload_bytes, published_bytes,
            temporary_peak_bytes, counter.peak_bytes, counter.calls,
-           (double)counter.calls / (double)iterations, measurement.validation_records_visited,
+           (double)counter.calls / (double)iterations, measurement.publication_records_copied,
+           measurement.publication_bytes_copied, measurement.validation_records_visited,
            measurement.validation_relations_visited, measurement.published_blocks, checksum);
     success = true;
 done:

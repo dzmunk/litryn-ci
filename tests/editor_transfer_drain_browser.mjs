@@ -8,14 +8,11 @@ import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
     withEditorBrowser,
     check,
-    openSourcePane,
+    chooseSplit,
     pause,
     awaitEditorLoaded,
-    examplesShown,
 } from './editor_browser_driver.mjs';
 import { archive } from './editor_archive_fixture.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
-import { installExchangeHold } from './editor_exchange_hold.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 check(['native', 'wasm'].includes(route), 'Route is native or wasm');
 const app =
@@ -27,25 +24,21 @@ const app =
               inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
-                  (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
+                  (f) => `tests/fonts/tinos/Tinos-${f}.ttf`,
               ),
           });
-// Test-only transport delay: a slow transfer's request reaches the host at once (while its
-// publication is the host's) and its reply reaches the page late. It honors the production
-// deadline signal exactly as a real slow fetch would, and never fabricates a response. A typed
-// command's exchange ends before the update it carries (editor_exchange_hold.mjs), so every update
-// is asked of `update.bin`.
-const delayTransport = `(()=>{(${installExchangeHold.toString()})();window.__exchangeUpdate=()=>'drop';const original=window.fetch;const t=window.__transfer={mode:'pass',holds:[],held:0,inflight:0,maxInflight:0,delayed:0};window.fetch=async(...args)=>{if(!String(args[0]).endsWith('/update.bin'))return original(...args);t.inflight++;t.maxInflight=Math.max(t.maxInflight,t.inflight);try{const mode=t.mode;t.mode='pass';if(mode==='error'){t.delayed++;throw TypeError('injected transport failure');}const response=await original(...args);await response.clone().arrayBuffer();if(mode!=='pass'){t.delayed++;const signal=args[1]?.signal;t.held++;try{await new Promise((resolve,reject)=>{t.holds.push(resolve);if(signal?.aborted)reject(signal.reason);signal?.addEventListener('abort',()=>reject(signal.reason),{once:true});});}finally{t.held--;}}return response;}finally{t.inflight--;}};})()`;
+// Test-only transport delay. It honors the production deadline signal exactly as a
+// real slow fetch would, and never fabricates a response.
+const delayTransport = `(()=>{const original=window.fetch;const t=window.__transfer={mode:'pass',holds:[],held:0,inflight:0,maxInflight:0,delayed:0};window.fetch=async(...args)=>{if(!String(args[0]).endsWith('/update.bin'))return original(...args);t.inflight++;t.maxInflight=Math.max(t.maxInflight,t.inflight);try{if(t.mode!=='pass'){const mode=t.mode;t.mode='pass';t.delayed++;if(mode==='error')throw TypeError('injected transport failure');const signal=args[1]?.signal;t.held++;try{await new Promise((resolve,reject)=>{t.holds.push(resolve);if(signal?.aborted)reject(signal.reason);signal?.addEventListener('abort',()=>reject(signal.reason),{once:true});});}finally{t.held--;}}const response=await original(...args);await response.clone().arrayBuffer();return response;}finally{t.inflight--;}};})()`;
 try {
     await withEditorBrowser(browser, async (b) => {
         const state = () =>
             b.evaluate(
                 '(async()=>{const r=await fetch("state");if(!r.ok)throw Error(await r.text());return r.json()})()',
             );
-        // Not a wait for the current page: what the page shows, observed.
         const view = () =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),p=f?.contentWindow?.litrynPreview,caret=f?.contentDocument?.querySelector('[data-native-edit=caret]');return {active:p?.isActive()===true,identity:p?.identity,selection:!!p?.selectionState().nativeSelection,caret:!!caret&&caret.getBoundingClientRect().height>0,notice:document.querySelector(${jsHook('status.notice')}).textContent,staging:f?.contentWindow?.litrynPreviewInstallation?.observe().staging,installations:(window.litrynInstallationObservations||[]).map(i=>({revision:i.revision,outcome:i.outcome,entered:i.entered,transferred:i.transferred,committed:i.committed,finished:i.finished,drained:i.drained})),transfer:{held:window.__transfer?.held,delayed:window.__transfer?.delayed,maxInflight:window.__transfer?.maxInflight}};})()`,
+                `(()=>{const f=document.querySelector('#native-frame'),p=f?.contentWindow?.litrynPreview,caret=f?.contentDocument?.querySelector('[data-native-edit=caret]');return {active:p?.isActive()===true,identity:p?.identity,selection:!!p?.selectionState().nativeSelection,caret:!!caret&&caret.getBoundingClientRect().height>0,notice:document.querySelector('#notice').textContent,staging:f?.contentWindow?.litrynPreviewInstallation?.observe().staging,installations:(window.litrynInstallationObservations||[]).map(i=>({revision:i.revision,outcome:i.outcome,entered:i.entered,transferred:i.transferred,committed:i.committed,finished:i.finished,drained:i.drained})),transfer:{held:window.__transfer?.held,delayed:window.__transfer?.delayed,maxInflight:window.__transfer?.maxInflight}};})()`,
             );
         const ready = async () => {
             let s;
@@ -58,7 +51,7 @@ try {
                     v.identity.revision === s.revision &&
                     v.identity.publication === s.artifact?.publication &&
                     (await b.evaluate(
-                        `document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'`,
+                        `document.querySelector('#document-pane').getAttribute('aria-busy')==='false'`,
                     ))
                 );
             });
@@ -86,7 +79,7 @@ try {
                 `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.dispatch({selection:{anchor:${offset}}});v.focus();})()`,
             );
             const s = await state();
-            await click(hook('selection.reveal-document'));
+            await click('[data-command=reveal-document]');
             await b.wait(async () => {
                 const v = await view();
                 return v.active && v.selection && v.caret && v.identity.revision === s.revision;
@@ -100,13 +93,12 @@ try {
         await b.viewport(1440, 1000);
         await b.navigate(app.url);
         await awaitEditorLoaded(b);
-        await openSourcePane(b);
+        await chooseSplit(b);
         await ready();
         await b.evaluate('window.confirm=()=>true');
-        await click(hook('file.examples'));
-        await examplesShown(b);
+        await click('[data-command=examples]');
         const selector = await b.evaluate(
-            `(()=>{const rows=[...document.querySelectorAll(${jsHook('examples.list', ' article')})],i=rows.findIndex(r=>r.querySelector('button')?.textContent==='Archive prose');if(i<0)throw Error('Missing Archive prose example');return ${jsHook('examples.list', ' article:nth-child(')}+(i+1)+') button';})()`,
+            `(()=>{const rows=[...document.querySelectorAll('#example-list article')],i=rows.findIndex(r=>r.querySelector('button')?.textContent==='Archive prose');if(i<0)throw Error('Missing Archive prose example');return '#example-list article:nth-child('+(i+1)+') button';})()`,
         );
         await click(selector);
         await b.wait(async () => {
@@ -121,7 +113,7 @@ try {
 
         const staleTyping = async (expected, message) => {
             const frame = await b.evaluate(
-                `(()=>{const r=document.querySelector(${jsHook('preview.frame')}).getBoundingClientRect(),left=Math.max(0,r.left),right=Math.min(innerWidth,r.right),top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);return{x:(left+right)/2,y:top+(bottom-top)/3};})()`,
+                `(()=>{const r=document.querySelector('#native-frame').getBoundingClientRect(),left=Math.max(0,r.left),right=Math.min(innerWidth,r.right),top=Math.max(0,r.top),bottom=Math.min(innerHeight,r.bottom);return{x:(left+right)/2,y:top+(bottom-top)/3};})()`,
             );
             await b.click(frame.x, frame.y);
             await b.type('B');
@@ -138,14 +130,14 @@ try {
         await b.type('A');
         await projection(insert(archive.source, first, 'A'));
         await b.wait(async () => (await view()).transfer.held === 1);
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await projection(archive.source);
         const undone = await ready();
         let v = await view();
         check(v.transfer.held === 1, 'The obsolete transfer is still held');
         check(
             await b.evaluate(
-                `JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent).queue.draining===true`,
+                `JSON.parse(document.querySelector('#diagnostics').textContent).queue.draining===true`,
             ),
             'Diagnostics report the detached drain',
         );
@@ -158,7 +150,7 @@ try {
             'The obsolete publication never commits and is still draining',
         );
         check(
-            !/could not be shown/.test(v.notice),
+            !/could not load/i.test(v.notice),
             'An obsolete transfer is not a failure: ' + v.notice,
         );
         check(undone.projection === archive.source, 'Undo source exact');
@@ -167,7 +159,7 @@ try {
         await projection(insert(archive.source, second, 'C'));
         let s = await ready();
         check(s.cursor === undone.cursor + 1, 'Fresh visual input is one history step');
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await projection(archive.source);
         s = await ready();
         check(s.cursor === undone.cursor, 'Undo restores exact history position');
@@ -184,7 +176,7 @@ try {
         check((await state()).projection === archive.source, 'Drain changes no source');
         check(
             await b.evaluate(
-                `JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent).queue.draining===false`,
+                `JSON.parse(document.querySelector('#diagnostics').textContent).queue.draining===false`,
             ),
             'Diagnostics clear after the drain',
         );
@@ -201,12 +193,12 @@ try {
         await projection(withF);
         await b.wait(async () => (await view()).transfer.held === 1);
         await b.evaluate("window.__transfer.mode='hold'");
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await projection(archive.source);
         await b.wait(async () => (await view()).transfer.held === 2);
         check(!(await view()).active, 'No reader is current while both transfers are held');
         await staleTyping(archive.source, 'Typing on a stale page commits nothing');
-        await click(hook('edit.redo'));
+        await click('[data-command=redo]');
         await projection(withF);
         await b.wait(async () => (await view()).installations.length === 3);
         await pause(500);
@@ -233,8 +225,8 @@ try {
         await b.wait(async () => (await view()).installations[0].drained !== undefined);
         v = await view();
         check(v.transfer.maxInflight === 2, 'At most two transfers: ' + v.transfer.maxInflight);
-        check(v.staging === 0 && !/could not be shown/.test(v.notice), 'Bounded drain is quiet');
-        await click(hook('edit.undo'));
+        check(v.staging === 0 && !/could not load/i.test(v.notice), 'Bounded drain is quiet');
+        await click('[data-command=undo]');
         await projection(archive.source);
         await ready();
 
@@ -246,7 +238,7 @@ try {
         await b.type('D');
         await projection(insert(archive.source, first, 'D'));
         await b.wait(async () => (await view()).transfer.held === 1);
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await projection(archive.source);
         await ready();
         v = await view();
@@ -259,7 +251,7 @@ try {
         v = await view();
         const drained = v.installations[0].drained - v.installations[0].entered;
         check(drained >= 14000 && drained < 20000, 'Bounded drain deadline: ' + drained);
-        check(!/could not be shown/.test(v.notice), 'Obsolete deadline is not a failure');
+        check(!/could not load/i.test(v.notice), 'Obsolete deadline is not a failure');
         check(v.staging === 0 && v.transfer.held === 0, 'Nothing retained after the deadline');
 
         // 4. A genuine transport failure of the current publication stays visible;
@@ -271,9 +263,7 @@ try {
         await b.type('E');
         await projection(insert(archive.source, first, 'E'));
         try {
-            await b.wait(async () =>
-                /could not be shown: choose Retry/.test((await view()).notice),
-            );
+            await b.wait(async () => /injected transport failure/.test((await view()).notice));
         } catch (error) {
             console.error(
                 JSON.stringify({ stage: 'current-transfer-failure', view: await view() }),
@@ -288,7 +278,7 @@ try {
         check(!v.active, 'Failed transfer installs nothing');
         const failed = await state();
         check(failed.cursor === before.cursor + 1, 'Source commitment survives derived failure');
-        await click(hook('preview.retry'));
+        await click('[data-command=render]');
         const retried = await ready();
         check(
             retried.revision === failed.revision &&
@@ -296,7 +286,7 @@ try {
                 retried.highWater === failed.highWater,
             'Retry neither recommits nor adds history',
         );
-        await click(hook('edit.undo'));
+        await click('[data-command=undo]');
         await projection(archive.source);
         s = await ready();
         check(s.cursor === before.cursor, 'Exact history after transport failure');

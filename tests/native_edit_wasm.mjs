@@ -5,9 +5,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { readerModule } from './inspection_reader.mjs';
-import { inspectionAbi } from '../tools/inspection_abi.mjs';
-import { temporaryDirectory } from './temporary_directory.mjs';
-const dir = temporaryDirectory('litryn-edit-parity-');
+const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-edit-parity-'));
 try {
     const file = path.join(dir, 'packet.bin'),
         r = spawnSync(process.argv[2], ['--packet', file], { encoding: 'utf8' });
@@ -22,7 +20,7 @@ try {
     e.HEAPU8.set(bytes, p);
     assert.equal(e._litryn_inspection_load(p, bytes.length), 0);
     e._free(p);
-    assert.equal(e._litryn_inspection_abi_version(), inspectionAbi());
+    assert.equal(e._litryn_inspection_abi_version(), 14);
     // Independently authored reversed reading/paint order, imported from the real
     // native encoder. Current geometry survives growth and another reader's retirement.
     const frameFile = path.join(dir, 'frames.bin');
@@ -31,7 +29,7 @@ try {
     });
     assert.equal(frameNative.status, 0, frameNative.stderr);
     const frameBytes = await fs.readFile(frameFile);
-    assert.equal(frameBytes[3], 16);
+    assert.equal(frameBytes[3], 15);
     assert.equal(frameBytes.readBigUInt64LE(128), 1n);
     assert.equal(frameBytes.length, 136 + 128 + 224 + 416 + 384);
     // Home and End against a reference read from the stops alone: the least logical position of
@@ -158,7 +156,7 @@ try {
             .trim()
             .split('\n')
             .map((r) => r.split(' ').map(BigInt));
-    assert.equal(wordBytes[3], 16);
+    assert.equal(wordBytes[3], 15);
     const wordEngines = [await create(), await create()];
     const wordParity = (engine) => {
         for (const [
@@ -370,7 +368,7 @@ try {
         engine.HEAPU8.set(navBytes, p);
         assert.equal(engine._litryn_inspection_load(p, navBytes.length), 0);
         engine._free(p);
-        assert.equal(engine._litryn_inspection_abi_version(), inspectionAbi());
+        assert.equal(engine._litryn_inspection_abi_version(), 14);
     }
     const parity = (engine, expectedRows = rows) => {
         for (const [
@@ -451,10 +449,10 @@ try {
             .trim()
             .split('\n')
             .map((row) => row.split(' ').map(BigInt));
-    assert.equal(crossBytes[3], 16);
+    assert.equal(crossBytes[3], 15);
     const crossEngines = [await create(), await create()];
     for (const engine of crossEngines) {
-        assert.equal(engine._litryn_inspection_abi_version(), inspectionAbi());
+        assert.equal(engine._litryn_inspection_abi_version(), 14);
         const pointer = engine._malloc(crossBytes.length);
         engine.HEAPU8.set(crossBytes, pointer);
         assert.equal(engine._litryn_inspection_load(pointer, crossBytes.length), 0);
@@ -616,9 +614,9 @@ try {
     assert.equal(gapNative.status, 0, gapNative.stderr);
     const gapBytes = await fs.readFile(gapFile),
         gaps = [await create(), await create()];
-    assert.equal(gapBytes[3], 16);
+    assert.equal(gapBytes[3], 15);
     for (const engine of gaps) {
-        assert.equal(engine._litryn_inspection_abi_version(), inspectionAbi());
+        assert.equal(engine._litryn_inspection_abi_version(), 14);
         const p = engine._malloc(gapBytes.length);
         engine.HEAPU8.set(gapBytes, p);
         assert.equal(engine._litryn_inspection_load(p, gapBytes.length), 0);
@@ -742,7 +740,7 @@ try {
         }
     };
     for (const engine of rangeEngines) {
-        assert.equal(engine._litryn_inspection_abi_version(), inspectionAbi());
+        assert.equal(engine._litryn_inspection_abi_version(), 14);
         const p = engine._malloc(rangeBytes.length);
         engine.HEAPU8.set(rangeBytes, p);
         assert.equal(engine._litryn_inspection_load(p, rangeBytes.length), 0);

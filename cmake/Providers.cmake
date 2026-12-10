@@ -43,12 +43,8 @@ if(LITRYN_BUILD_HARFBUZZ_ADAPTER)
     else()
         find_package(PkgConfig REQUIRED)
         pkg_check_modules(LITRYN_HARFBUZZ REQUIRED IMPORTED_TARGET "harfbuzz=14.5.0")
-        pkg_check_modules(LITRYN_HARFBUZZ_SUBSET REQUIRED IMPORTED_TARGET "harfbuzz-subset=14.5.0")
         add_library(litryn_harfbuzz_dependency INTERFACE)
         target_link_libraries(litryn_harfbuzz_dependency INTERFACE PkgConfig::LITRYN_HARFBUZZ)
-        add_library(litryn_harfbuzz_subset_dependency INTERFACE)
-        target_link_libraries(litryn_harfbuzz_subset_dependency INTERFACE PkgConfig::LITRYN_HARFBUZZ_SUBSET
-                              PkgConfig::LITRYN_HARFBUZZ)
     endif()
 endif()
 

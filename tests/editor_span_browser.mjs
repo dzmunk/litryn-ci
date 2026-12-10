@@ -1,11 +1,11 @@
-// Spanning paragraphs (`span`, LANGUAGE §4) in the running editor, through visible UI and real
+// Spanning paragraphs (`span`, LANGUAGE_12 §4) in the running editor, through visible UI and real
 // input only. The Spanning paragraphs example opens from the gallery with its title and its quote
 // across all three columns, the text above the quote balanced in three columns over it and the text
 // below going on under it, and its note across the first two columns. A click at the start of the
 // quote's second line places the caret there, and one over the third column right of that line's
 // end places it at the line's end: a typed letter lands in that line's source, and Backspace takes
-// it away. Type › Edit Style sets the quote's Span to 2, writing `span: 2`, one Undo step, and the
-// quote stands across two columns; Reset in its mark's menu removes it and the quote stands in a column.
+// it away. Styles → Edit style sets the quote's Span to 2, writing `span: 2`, one Undo step, and the
+// quote stands across two columns; Use inherited value removes it and the quote stands in a column.
 // Every step checks the exact source bytes; read-only geometry from the installed packet reads each
 // paragraph's lines and how far across the columns they reach.
 // argv: worker, browser, route (native or wasm).
@@ -14,17 +14,8 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import {
-    clickExample,
-    closeEditStyle,
-    openEditStyle,
-    resetStyleField,
-    setStyleField,
-    styleOrigin,
-    withEditorBrowser,
-} from './editor_browser_driver.mjs';
+import { clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -36,7 +27,7 @@ const app =
               inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
               family: 'Tinos',
               fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
+                  path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
               ),
           });
 const example = await fs.readFile('examples/span.litryn', 'utf8');
@@ -52,13 +43,13 @@ try {
         const source = async () => Buffer.from((await state()).source, 'base64').toString();
         const preview = (expression) =>
             b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview${expression}`,
+                `document.querySelector('#native-frame').contentWindow.litrynPreview${expression}`,
             );
         // Current pages for the current revision and a drained queue.
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview,d=JSON.parse(document.querySelector('#diagnostics').textContent);return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false'&&d.revision===s.revision&&d.queue.pendingCommands===0&&['busy','querying','wantedRender','scheduled','installing','preparing'].every(k=>d.queue[k]===false)})()`,
                 ),
             );
         const until = async (expected) => {
@@ -82,12 +73,52 @@ try {
             );
             await b.clickElement(selector);
         };
+        // A select changed with the keyboard, as a person does.
+        const choose = async (selector, value) => {
+            await b.reveal(selector);
+            await b.wait(() =>
+                b.evaluate(
+                    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.matches(':disabled')&&[...e.options].some(o=>o.value===${JSON.stringify(value)})})()`,
+                ),
+            );
+            const index = await b.evaluate(
+                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].findIndex(o=>o.value===${JSON.stringify(value)})})()`,
+            );
+            await b.key('Home');
+            for (let i = 0; i < index; i++) await b.key('ArrowDown');
+            await b.key('Tab');
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
+                ),
+            );
+        };
+        const fill = async (selector, value) => {
+            await click(selector);
+            await b.key('a', ['Control']);
+            await b.type(value);
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
+                ),
+            );
+        };
+        const said = (selector) =>
+            b.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent??''`);
+        const current = (expected) =>
+            b.wait(async () => (await said('#publishing-declaration-current')) === expected);
+        // Styles → Edit style — all references, with a style and a property chosen.
+        const editStyle = async (style, field) => {
+            await click('#styles-open');
+            await choose('#publishing-declaration', style);
+            await choose('#publishing-declaration-field', field);
+        };
         // Read-only oracle over the installed publication's native packet: per paragraph (edit
         // target), its cells' lines, logical offsets (story-wide) and edges, in page units (a cell's
         // top and bottom are its line's). Geometry chooses where to click; it grants nothing.
         const layout = () =>
             b.evaluate(
-                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},packet=w.litrynFlatPacket(d.native),v=new DataView(packet.buffer,packet.byteOffset,packet.byteLength),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,cells=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;const r=f.getBoundingClientRect(),point=(page,x,y)=>{const s=w.document.querySelectorAll('svg.page')[page],p=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+p.x,y:r.y+p.y};},c=[];for(let i=0;i<n(120);i++){const p=cells+i*96;if(n(p+80)&2)continue;const page=n(p+8),left=q(p+48),right=q(p+64),top=q(p+56),bottom=q(p+72);c.push({target:n(p),page,line:n(p+16),start:n(p+32),left,right,top,bottom,at:point(page,left+(right-left)*0.1,(top+bottom)/2)});}return c;})()`,
+                `(async()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow,d=await ${snapshotExpression('w')},packet=w.litrynFlatPacket(d.native),v=new DataView(packet.buffer,packet.byteOffset,packet.byteLength),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,cells=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;const r=f.getBoundingClientRect(),point=(page,x,y)=>{const s=w.document.querySelectorAll('svg.page')[page],p=new w.DOMPoint(x,y).matrixTransform(s.getScreenCTM());return{x:r.x+p.x,y:r.y+p.y};},c=[];for(let i=0;i<n(120);i++){const p=cells+i*96;if(n(p+80)&2)continue;const page=n(p+8),left=q(p+48),right=q(p+64),top=q(p+56),bottom=q(p+72);c.push({target:n(p),page,line:n(p+16),start:n(p+32),left,right,top,bottom,at:point(page,left+(right-left)*0.1,(top+bottom)/2)});}return c;})()`,
             );
         // Each paragraph's lines: per line its leftmost cell (where it starts), its rightmost
         // cell's right edge and its top and bottom.
@@ -158,23 +189,21 @@ try {
         await b.wait(async () => {
             try {
                 return await b.evaluate(
-                    `document.readyState==='complete'&&!!document.querySelector(${jsHook('file.new')})&&!!document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview`,
+                    `document.readyState==='complete'&&!!document.querySelector('[data-command=new]')&&!!document.querySelector('#native-frame')?.contentWindow?.litrynPreview`,
                 );
             } catch {
                 return false;
             }
         });
         await b.evaluate('window.confirm=()=>true');
-        await b.wait(() =>
-            b.evaluate(`!!document.querySelector(${jsHook('problems.diagnostics')})?.textContent`),
-        );
+        await b.wait(() => b.evaluate(`!!document.querySelector('#diagnostics')?.textContent`));
         await ready();
         try {
             await journey();
         } catch (error) {
             const shown = await b
                 .evaluate(
-                    `({action:document.querySelector(${jsHook('properties.action-error')})?.textContent,notice:document.querySelector(${jsHook('status.notice')})?.textContent,style:document.querySelector(${jsHook('edit-style.state')})?.textContent,refusal:[...document.querySelectorAll(${jsHook('edit-style.error')})].map(e=>e.textContent).join('')})`,
+                    `({action:document.querySelector('#publishing-action-error')?.textContent,notice:document.querySelector('#notice')?.textContent,current:document.querySelector('#publishing-declaration-current')?.textContent})`,
                 )
                 .catch((e) => String(e));
             throw Error(
@@ -184,11 +213,9 @@ try {
         }
         async function journey() {
             stage = 'the Spanning paragraphs example opens in bands';
-            await click(hook('menu.file'));
-            await click(hook('file.examples'));
-            await b.wait(() =>
-                b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`),
-            );
+            await click('details.app-menu:first-of-type summary');
+            await click('[data-command=examples]');
+            await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
             await clickExample(b, 'Spanning paragraphs');
             await until(example);
             await shape((p) => {
@@ -212,7 +239,7 @@ try {
             stage = "typing in the quote's second line, and right of it over the third column";
             await typeAt(
                 (shown) => shown[3][1].first.at,
-                example.replace('the ledgers go back.}', 'the ledgers Xgo back.}'),
+                example.replace('the ledgers go back.}', 'the Xledgers go back.}'),
             );
             await typeAt(
                 (shown) => {
@@ -285,11 +312,11 @@ try {
                 // A column's end and the next column's top, each way.
                 assert.equal(
                     await landing((p) => bands(p).one[0].at(-1).first.at, ['ArrowDown']),
-                    after('the ice plant', 8),
+                    after('the ice plant'),
                 );
                 assert.equal(
                     await landing((p) => bands(p).one[1][0].first.at, ['ArrowUp']),
-                    after('quay the ice plant', 12),
+                    after('quay the ice plant', 4),
                 );
                 // The last column's end goes on to the quote spanning below; from the quote's
                 // last line into the next band's first column; and from there up into the quote.
@@ -299,29 +326,29 @@ try {
                 );
                 assert.equal(
                     await landing((p) => at(bands(p).two[2][0], p[3].at(-1)), ['ArrowDown']),
-                    after('At high water the inner', 12),
+                    after('inner basin', 5),
                 );
                 assert.equal(
                     await landing((p) => bands(p).two[0][0].first.at, ['ArrowUp']),
-                    after('ledgers go back', 8),
+                    after('ledgers go back'),
                 );
             }
             console.log(`PASS ${stage}`);
 
-            stage = "Edit Style sets the quote's Span to 2";
+            stage = "Styles sets the quote's Span to 2";
             const step = (await state()).cursor;
-            await openEditStyle(b, 'quote');
-            assert.equal(await styleOrigin(b, 'span'), 'Written on this style');
+            await editStyle('quote', 'span');
+            await current('Declared span: its columns are written in Source (span:).');
+            await fill('#publishing-declaration-text', '2');
             const two = example.replace(quote, quote.replace('span: all', 'span: 2'));
-            await setStyleField(b, 'span', '2');
+            await click('#publishing-declaration-apply');
             await until(two);
             assert.equal((await state()).cursor, step + 1, 'one history step');
             await shape((p) => across(p[3], columns(p), 1));
             console.log(`PASS ${stage}`);
 
-            stage = 'Reset removes the span';
-            await openEditStyle(b, 'quote');
-            await resetStyleField(b, 'span');
+            stage = 'Use inherited value removes the span';
+            await click('#publishing-declaration-inherit');
             const plain = two.replace('span: 2, ', '');
             await until(plain);
             assert.equal((await state()).cursor, step + 2, 'one history step');
@@ -329,9 +356,9 @@ try {
             await shape((p) =>
                 p[3].every((l) => l.right - l.first.left < columns(p)[1] - columns(p)[0]),
             );
-            await closeEditStyle(b);
+            await click('#styles-close');
             for (const before of [two, example]) {
-                await click(hook('edit.undo'));
+                await click('[data-command=undo]');
                 await until(before);
             }
             assert.equal((await state()).cursor, step);
@@ -339,7 +366,7 @@ try {
             assert.deepEqual(b.errors, []);
             console.log(
                 'PASS spanning paragraphs: the example opens in bands; typing lands in a span line ' +
-                    'and right of it; Span and Reset write the style, one Undo step each',
+                    'and right of it; Span and Use inherited value write the style, one Undo step each',
             );
         }
     });

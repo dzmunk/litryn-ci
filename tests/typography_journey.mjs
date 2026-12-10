@@ -27,42 +27,12 @@ export async function typographyJourney(engine, source) {
         if (s.result.committed)
             changes.push({ command, before: Array.from(before), after: Array.from(s.source) });
     };
-    await mutate({
-        kind: 'style-create',
-        style: 'BookBody',
-        // The editor's Book body shortcut, as ordinary values.
-        settings: {
-            'font-size': { numerator: '11', denominator: '72' },
-            language: 'en-us',
-            'font-weight': 400,
-            italic: false,
-            leading: { numerator: '7', denominator: '36' },
-            'space-before': { numerator: '0', denominator: '1' },
-            'space-after': { numerator: '1', denominator: '12' },
-            'break-before': 'none',
-            'keep-with-next': 0,
-            orphans: 2,
-            widows: 2,
-        },
-        composition: [
-            ['align', 1],
-            ['hyphenate', 1],
-            ['word-spacing.min', '75%'],
-            ['word-spacing.max', '150%'],
-            ['glyph-scaling.min', '99%'],
-            ['glyph-scaling.max', '101%'],
-            ['letter-spacing.min', '0%'],
-            ['letter-spacing.max', '0%'],
-            ['protrusion', 1],
-            ['scoring.line-penalty', 10],
-            ['scoring.auto-hyphen-penalty', 100],
-        ],
-    });
+    await mutate({ kind: 'style-preset', style: 'BookBody', preset: 0 });
     check(!s.trusted, 'Creating a preset cannot grant trust');
     const declared = await engine.typography(token(s), { style: 'BookBody' });
     check(
-        declared.settings?.justify === true &&
-            declared.settings.scoring[1] === 100 &&
+        declared.settings?.objective === 2 &&
+            declared.settings.scoring[1] === 50 &&
             JSON.stringify([
                 declared.settings.wordSpacing,
                 declared.settings.glyphScaling,
@@ -93,7 +63,7 @@ export async function typographyJourney(engine, source) {
     target = await select();
     const inherited = await engine.typography(token(s), { target });
     check(
-        inherited.settings?.hyphenation && inherited.settings.scopes[1] === 3,
+        inherited.settings?.hyphenation && inherited.settings.scopes[2] === 3,
         'Paragraph style supplies effective hyphenation',
     );
     await mutate({
@@ -107,7 +77,7 @@ export async function typographyJourney(engine, source) {
     target = await select();
     const local = await engine.typography(token(s), { target });
     check(
-        local.settings?.hyphenation === false && local.settings.scopes[1] === 4,
+        local.settings?.hyphenation === false && local.settings.scopes[2] === 4,
         'Local Off reaches paragraph',
     );
     await mutate({
@@ -121,11 +91,10 @@ export async function typographyJourney(engine, source) {
     target = await select();
     const restored = await engine.typography(token(s), { target });
     check(
-        restored.settings?.hyphenation && restored.settings.scopes[1] === 3,
+        restored.settings?.hyphenation && restored.settings.scopes[2] === 3,
         'Reset restores inheritance',
     );
-    // A signed range part, local to the paragraph: it writes only itself, and max stays inherited,
-    // the engine's: the preset left out the 0% its document already has.
+    // A signed range part, local to the paragraph: it writes only itself, and max stays inherited.
     await mutate({
         kind: 'paragraph-composition',
         target,
@@ -139,8 +108,8 @@ export async function typographyJourney(engine, source) {
     check(
         spaced.settings?.letterSpacing.min === '-0.4%' &&
             spaced.settings.letterSpacing.max === '0%' &&
-            spaced.settings.scopes[11] === 4 &&
-            spaced.settings.scopes[13] === 0,
+            spaced.settings.scopes[12] === 4 &&
+            spaced.settings.scopes[14] === 3,
         'Local letter spacing minimum reaches paragraph',
     );
     // A local desired value, between the style's min and max: every line of the paragraph is
@@ -158,8 +127,8 @@ export async function typographyJourney(engine, source) {
     check(
         desired.settings?.wordSpacing.desired === '90%' &&
             desired.settings.wordSpacing.min === '75%' &&
-            desired.settings.scopes[4] === 4 &&
-            desired.settings.scopes[3] === 3,
+            desired.settings.scopes[5] === 4 &&
+            desired.settings.scopes[4] === 3,
         'Local desired word spacing reaches paragraph',
     );
     const final = s.source;
@@ -186,7 +155,7 @@ export async function typographyJourney(engine, source) {
     };
 }
 export const typographySource = storySource(
-    String.raw`\style(basic,font-family:"Tinos",font-size:12pt,language:"en-us",align:justify,hyphenate:false)
+    String.raw`\style(basic,font-family:"Tinos",font-size:12pt,language:"en-us",align:justify)
 \document(style:basic)
 `,
     `First paragraph has enough ordinary words to demonstrate a declared style and its explicit local override. The same native owner chooses every line.

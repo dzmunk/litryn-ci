@@ -1,6 +1,5 @@
 #ifndef LITRYN_TEXT_FLOW_H
 #define LITRYN_TEXT_FLOW_H
-#include "held_text.h"
 #include "litryn/vector.h"
 #include "text_itemize.h"
 
@@ -25,7 +24,6 @@ struct litryn_text_itemization
     litryn_vector suppliers;  /* litryn_text_supplier, each chunk's from its place's first. */
     litryn_vector objects;    /* litryn_text_object; a paragraph holding one is never kept. */
     litryn_vector math_bytes; /* Maths objects' notations, by offset. */
-    litryn_held_names names;  /* Its objects' artwork names (litryn_text_paragraph). */
 };
 
 typedef struct litryn_text_flow_builder
@@ -36,8 +34,7 @@ typedef struct litryn_text_flow_builder
     size_t paragraph, pending, group;
     litryn_authored_handle flow_owner;
     size_t flow_context, paragraph_scope;
-    /* The current scope's paragraph block, held (litryn_text_paragraph.paragraph_defaults). */
-    const litryn_publishing_paragraph *paragraph_defaults;
+    litryn_publishing_paragraph paragraph_defaults;
     litryn_composition_spec paragraph_composition;
     bool leading, after_break, after_tab, after_fixed;
     bool fixed_space; /* The next contribution is a `\\space(kind)`. */
@@ -49,12 +46,8 @@ typedef struct litryn_text_flow_builder
     bool generated_cr;
     /* A boundary other than a scope change came since the last paragraph began: a blank line, a
      * paragraph separator or a heading. Text after a block with none between continues the
-     * paragraph the block stands in (LANGUAGE §12). */
+     * paragraph the block stands in (LANGUAGE_12 §12). */
     bool separated;
-    /* A `\\break`'s transition for the next paragraph of the text (litryn_text_flow_break), zero
-     * for none. */
-    unsigned char pending_break;
-    unsigned char taken_break; /* The open paragraph's, taken from pending_break; zero for none. */
     litryn_flow_owner identity;
     litryn_flow_budget *budget;
     /* The open paragraph's fragments as they came, what was charged before it began, and whether
@@ -79,12 +72,11 @@ litryn_result litryn_text_flow_fragment(litryn_text_flow_builder *b,
 litryn_result litryn_text_flow_generated(litryn_text_flow_builder *b,
                                          const litryn_typography_fragment *fragment,
                                          const unsigned char *bytes, size_t length);
-/* doc.space, doc.tab and doc.newline: the explicit space of the `\\space(kind)` named by `kind`,
- * else `scalar`: a forced break (U+000A), a tab (U+0009) or `\\space` alone (U+0020), contributed
- * as the source atom is. */
+/* doc.space and doc.newline: the forced break (`newline`), or the explicit space, of the
+ * `\\space(kind)` named by `kind` (null for `\\space` alone), contributed as the source atom is. */
 litryn_result litryn_text_flow_generated_space(litryn_text_flow_builder *b,
                                                const litryn_typography_fragment *fragment,
-                                               litryn_u32 scalar, const unsigned char *kind,
+                                               bool newline, const unsigned char *kind,
                                                size_t kind_length);
 /* Generated text whose bytes from `title` on are a title (length or more: none), whose maths is
  * marked (LITRYN_SEMANTIC_MATH_OPEN ... CLOSE, semantic_flow.h): each notation one maths object,
@@ -94,10 +86,6 @@ litryn_result litryn_text_flow_generated_title(litryn_text_flow_builder *b,
                                                const unsigned char *bytes, size_t length,
                                                size_t title);
 litryn_result litryn_text_flow_boundary(litryn_text_flow_builder *b, litryn_text_boundary boundary);
-/* `\\break(kind)` (LANGUAGE "\\break"): the paragraph before it ends, and the next one of the
- * text takes `transition` (litryn_publishing_paragraph.break_before: 1 column, 2 frame, 3 page,
- * 4 left, 5 right) as its own `break-before`, whatever its style says. */
-litryn_result litryn_text_flow_break(litryn_text_flow_builder *b, unsigned char transition);
 /* The one caret line of a story with no Content; origin is the zero-length interior. */
 litryn_result litryn_text_flow_empty_story(litryn_text_flow_builder *, litryn_flow_owner,
                                            litryn_authored_handle story, size_t context,
@@ -115,35 +103,29 @@ litryn_result litryn_text_flow_marker(litryn_text_flow_builder *,
                                       const litryn_typography_fragment *,
                                       const unsigned char *bytes, size_t length);
 /* A block object: one placed line of the object's height, with no text or caret. An image
- * picture's group fit, content-align and clip go with it to paint; `sized` when its own options
- * size it (litryn_text_paragraph.object_sized); `place` is its `align` in its column (0
- * start, 1 center, 2 end); `wrap` its text wrap, NULL for none. */
+ * picture's group fit, content-align and clip go with it to paint; `place` is its `align` in its
+ * column (0 start, 1 center, 2 end). */
 litryn_result litryn_text_flow_object(litryn_text_flow_builder *, litryn_flow_owner,
                                       litryn_authored_handle, size_t context,
                                       litryn_authored_origin, litryn_quantity_length width,
                                       litryn_quantity_length height, const char *resource,
-                                      const unsigned char *digest, bool artwork, bool sized,
-                                      unsigned fit, unsigned align, bool clip, unsigned place,
-                                      const litryn_quantity_length *nudge,
-                                      const litryn_publishing_wrap *wrap);
-/* Whether a paragraph is open and holds text: an object written after it stands in its line.
- * Builds what the open paragraph deferred, as an inline object does next. */
-litryn_result litryn_text_flow_holds_text(litryn_text_flow_builder *, bool *out);
-/* An inline object (LANGUAGE §5) in the open paragraph's text: one OBJECT item mapped to the
+                                      bool artwork, unsigned fit, unsigned align, bool clip,
+                                      unsigned place);
+/* An inline object (LANGUAGE_12 §5) in the open paragraph's text: one OBJECT item mapped to the
  * construct's whole origin, of the object's size and picture (litryn_text_object). */
 litryn_result litryn_text_flow_inline_object(litryn_text_flow_builder *,
                                              const litryn_typography_fragment *,
                                              litryn_authored_origin, const litryn_text_object *,
                                              const unsigned char *math, size_t math_length);
-/* An \\equation's one paragraph (LANGUAGE §12): a generated tab to the stop its maths stands at
- * (none for one at the start), its maths as one display-style object mapped to the construct's
- * whole origin, and, numbered, a generated tab to the end stop and its number. */
+/* An \\equation's one paragraph (LANGUAGE_12 §12): a generated tab to the centre stop, its maths as
+ * one display-style object mapped to the construct's whole origin, and, numbered, a generated tab
+ * to the end stop and its number. */
 litryn_result litryn_text_flow_equation(litryn_text_flow_builder *,
                                         const litryn_typography_fragment *generated,
                                         const litryn_typography_fragment *maths,
                                         litryn_authored_origin, const unsigned char *notation,
                                         size_t length, const unsigned char *number,
-                                        size_t number_length, bool at_start);
+                                        size_t number_length);
 /* One whole generated paragraph, a title from `title` on (litryn_text_flow_generated_title);
  * never an editing target. */
 litryn_result litryn_text_flow_generated_paragraph(litryn_text_flow_builder *,
@@ -158,16 +140,4 @@ litryn_result litryn_text_flow_generated_tabbed(litryn_text_flow_builder *,
                                                 const unsigned char *before, size_t n, size_t title,
                                                 const unsigned char *after, size_t m);
 litryn_result litryn_text_flow_finish(litryn_text_flow_builder *b);
-/* One paragraph made from its fragments alone, as a flow makes a paragraph that begins with them
- * after a boundary and holds them alone (litryn_text_chunk.keepable): an itemization of that one
- * paragraph and its chunk, made with `chunks`, its records relative to the chunk as every chunk's
- * are, for a caller to take into another itemization. NULL when they make no paragraph of their
- * own or are refused. The fragments' contexts are the typography's; `source` is the document's. */
-litryn_result litryn_text_flow_paragraph(litryn_allocator allocator,
-                                         const litryn_typography_result *typography,
-                                         const litryn_source *source,
-                                         const litryn_typography_fragment *fragments, size_t count,
-                                         litryn_text_locate_fn locate, void *locate_user,
-                                         litryn_allocator chunks, litryn_flow_budget *budget,
-                                         litryn_text_itemization **out);
 #endif

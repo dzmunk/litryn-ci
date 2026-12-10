@@ -1,9 +1,0 @@
-Hyphenation patterns for Mongolian, Cyrillic script (mn-cyrl), version v1.2 2008/03/23.
-Copyright (C) 2007-2015 by Dorjgotov Batmunkh
-Authors: Dorjgotov Batmunkh.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-mn-cyrl.tex is the original source, and upstream/hyph-mn-cyrl.pat.txt its plain patterns, copied unchanged.
-Litryn's packs/mn-cyrl.hyph is generated from hyph-mn-cyrl.pat.txt by tools/compile_hyphenation.py.
-
-Licence: MIT, chosen among those the file offers (MIT, LPPL-1.3c); see LICENSE.
