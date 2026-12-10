@@ -808,8 +808,10 @@ try {
             stage = 'Merge Table Cells merges the cells a page selection runs across';
             {
                 const row = '\\row{06:12 | 2.4 m | High water at the outer wall}';
+                // The first page from its top left: the view followed earlier carets, across a
+                // page wider than the pane as well as down it.
                 await b.evaluate(
-                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.document.querySelector('svg.page').scrollIntoView({block:'start'})`,
+                    `document.querySelector(${jsHook('preview.frame')}).contentWindow.document.querySelector('svg.page').scrollIntoView({block:'start',inline:'start'})`,
                 );
                 await new Promise((resolve) => setTimeout(resolve, 300));
                 const cells = await rows();

@@ -96,8 +96,10 @@ format are remembered in this browser.
 | Ctrl+K | Link… |
 | Ctrl+Alt+1, 2, 3 | Heading 1, 2, 3 |
 | Ctrl+Alt+F; Ctrl+Alt+D | Footnote; Endnote |
+| Shift+Enter | Line break (`\newline`) |
 | Ctrl+Enter; Ctrl+Shift+Enter | Page Break; Column Break |
 | Ctrl+Backspace, Ctrl+Delete | Delete to the word's edge |
+| Ctrl+Home, Ctrl+End; PageUp, PageDown | The caret to the story's start or end; a view up or down, the view going with it |
 | Ctrl+` | Show or hide Source |
 | F6 | Move the keyboard between Source and the page |
 | Ctrl+=, Ctrl+-, Ctrl+0 | Zoom in, zoom out, fit the page |

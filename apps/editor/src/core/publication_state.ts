@@ -6,6 +6,7 @@ import type { CarriedUpdate } from '../exchange';
 import type { SectionBytes, SectionUnits } from '../publication';
 import { type StageTiming, reuseStatistics } from './stage_timing';
 import type { MessageKind } from '../messages/say';
+import { revealShell } from './shell_reveal';
 
 /** What the service reads from the session and asks of the views. */
 export interface PublicationDeps {
@@ -79,6 +80,7 @@ export interface Publication {
 export function markEditable() {
     if (!performance.getEntriesByName('litryn-editable').length)
         performance.mark('litryn-editable');
+    revealShell();
 }
 
 export function discardFrame(target: HTMLIFrameElement) {
