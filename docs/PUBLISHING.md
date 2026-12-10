@@ -1330,14 +1330,22 @@ the paragraph-local edit again.
   patch from that display's composition keeps its lines (`litryn_line_compose_patch`; for a
   completion, the patch of the stopped build its lines equal, `litryn_line_compose_origin_patch_get`); with a matching semantic signature its
   inspection regions, cells and stop sources are taken too, and word edges are classified again only
-  in segments holding a new cell.
+  in segments holding a new cell. The semantic signature's items are signed a piece per line, each
+  piece relative to itself and followed by its origin and first numbers relative to the page's, so
+  page equality keeps its meaning; a line the display took from the last display whose piece reads
+  the same items moved (`same_items`) takes that piece's bytes unread, its first numbers moved
+  (`taken_pieces`, `pageReuse`'s seventh count), and under verify every piece is signed and a taken one must be equal.
 - **Lines.** Each line has a position-free signature. On a page that matches nothing, a line equal to
   a last line, or built with exactly the records taking one would give, takes that line's display
   records moved. Where the composition's patch from the last display's composition keeps both lines
   in one region, the line is carried: its page references the range of the last display's chunk
   holding its records, moved by one difference per number and position, and they are not built
-  (`pageReuse`'s last count), unless a pass reads them (rules) or its page is better built flat. Its
+  (`pageReuse`'s sixth count), unless a pass reads them (rules) or its page is better built flat. Its
   styles keep their numbering by one difference, merged with the line before at its first only.
+  Its page's bases take its least numbers from those the last display kept for the line it was,
+  moved by the same differences, so a carried line's records are not read for them; the display
+  keeps each packed line's least numbers in turn. Nothing reads a carried line's slots of the
+  capture's flat records before they are built, so they are not cleared.
   Under verify its records are built as well and a piece or base differing from theirs refuses. Its
   cells and regions are taken, moved by one difference per kind, when the line is
   proved to read the same chunks at the same places with equal cluster count and logical length, its
@@ -1347,7 +1355,11 @@ the paragraph-local edit again.
   by record; the indexes count the records they still read (`checked_regions`, `checked_cells`). Gap placements, empty paragraphs and
   other cell kinds are built. Glyph outlines are bounded only for what the inspection capture builds: none for
   a page whose regions are taken, none for a moved line whose regions pass on
-  (`litryn_inspection_passing_lines`, the same proof the capture makes).
+  (`litryn_inspection_passing_lines`, the same proof the capture makes). Each chunk of regions or
+  cells keeps a table of its lines (where each starts, its extent and the kinds it holds), so a moved
+  line is found, admitted and its range's extent joined line by line without reading its records,
+  and the inspection packet measures a line held whole by a table the same way; the tables cost
+  each chunk about one extent per line. Under verify the capture from nothing compares equal.
 - **Page records** live in immutable reference-counted chunks read through a page directory of bases,
   numbers relative to their page and run in 32-bit fields (a width refused past, never truncated);
   consumers walk pages by cursor and hold no pointer into another generation. A matched page
@@ -1580,14 +1592,27 @@ every page after them is taken whole, as when a typed character's paragraph runs
 every page is exact: the capture builds the changed pages alone, as a whole one would, and leaves
 none for a completion to build again. A kept story
 result serves a request only when it is whole or stopped no earlier. A stopped result keeps the
-story's last whole one beside it, and a capture asked for more pages than the stopped one holds
-(a completion, or a stop raised for another text) takes its pages and lines from that whole one,
-since the stopped one has no records past its stop. Serialization keeps the units alike: the first
+story's last whole one beside it, and every capture after it (the next edit's, a completion, a stop
+raised for another text) takes its pages and lines from that whole one, since the stopped one has no
+records past its stop. Its composition keeps a patch from the whole one's composed across the
+stopped ones' builds between (`litryn_line_compose_reach_get`), which proves what it takes as its own
+patch would: a burst of keys after one that left pages pending captures each like the first.
+Serialization keeps the units alike: the first
 publication to leave pages pending after a whole one holds that one's pages, packet units, stories
 and lines (`litryn_publication_retention.whole`) before writing over its own, until a publication is
 whole again, and a publication whose stories' records were mostly taken from those captures proves
 its pages and lines the same from them, so a completion writes only what is new and the wire still
-refers only to units the last sections held (each found by the unit itself). A pending page's paint
+refers only to units the last sections held (each found by the unit itself). A stopped capture
+that read the story's last whole capture (or none) keeps its layout past the stop
+(`litryn_text_layout_continuation`: its composition, placement, glyph geometry and the state its
+display read), held by the story's stopped result with the result it read and counted in the story
+store's retained bytes; a capture of the same story key, reads and plan store wanting more pages
+continues it, reading the graph and realization made again from the same source and the
+presentation the stopped capture read, and only its display is captured (`pageReuse`'s eighth
+count): after a burst of keys, the last one's. A layout that has since changed the plan
+store's shaping or kept lines leaves it unread; a capture that does not continue it, one that leaves
+the story whole, a change of page key and a publication that neither makes nor takes it (a newer
+revision, a cancelled completion) drop it. A pending page's paint
 stays the last publication's. Output (PDF, a standalone
 page, facts) is of whole stories and refuses a stopped one.
 
@@ -1639,7 +1664,8 @@ again whole). A page with no last paint to keep is never pending: a capture whos
 the pages the session last painted with the same font resources
 (`litryn_publication_retention_painted`), as on a document's first publication or an edit that adds
 a page, is made whole at once, the second cause. The snapshot's `pendingPages` states the pages
-left pending, the compositions made again for a raised stop, and the two causes' counts.
+left pending, the compositions made again for a raised stop, the two causes' counts, and the
+pending pages' lines whose geometry was taken from an earlier capture rather than built.
 
 Oracles: under verify, a stopped capture equals a whole cold one on every exact page (display
 records, with the cold one's exact-line orders ranked the same way, `litryn_text_display_prefix_equal`;

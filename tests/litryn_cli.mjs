@@ -420,7 +420,12 @@ const exists = (at) =>
         await fs.readFile(path.join(directory, path.dirname(deep), 'images/river.png')),
         await fs.readFile(path.join(starters, 'images/river.png')),
     );
-    const past = `started/${Array.from({ length: 20 }, () => 'p'.repeat(250)).join('/')}/x.litryn`;
+    // Windows takes a whole path longer than a command line can carry: there, a name past the
+    // 255 characters its file systems take.
+    const past =
+        process.platform === 'win32'
+            ? `started/${'p'.repeat(300)}/x.litryn`
+            : `started/${Array.from({ length: 20 }, () => 'p'.repeat(250)).join('/')}/x.litryn`;
     result = run(['new', past]);
     assert.equal(result.status, 1, result.stderr);
     assert.match(result.stderr, /cannot write/);
@@ -441,7 +446,10 @@ const exists = (at) =>
         out += chunk;
         for (const wait of waiting.splice(0)) wait();
     });
-    watcher.stderr.on('data', (chunk) => (err += chunk));
+    watcher.stderr.on('data', (chunk) => {
+        err += chunk;
+        for (const wait of waiting.splice(0)) wait();
+    });
     const lines = () => out.split('\n').filter(Boolean);
     const line = async (count) => {
         const deadline = Date.now() + 30000;
@@ -454,6 +462,17 @@ const exists = (at) =>
         }
         return lines()[count - 1];
     };
+    // Its problems, on their own pipe, may arrive after the line that follows them.
+    const said = async (pattern) => {
+        const deadline = Date.now() + 30000;
+        while (!pattern.test(err)) {
+            assert(Date.now() < deadline, `${pattern} within 30 s: ${err}`);
+            await new Promise((resolve) => {
+                waiting.push(resolve);
+                setTimeout(resolve, 500);
+            });
+        }
+    };
     try {
         assert.match(
             await line(1),
@@ -462,7 +481,7 @@ const exists = (at) =>
         // The included file changes: a problem, said above the line, nothing written.
         await write('watched/part.litryn', '\\paginate(part){Part \\strng{one}.}\n');
         assert.match(await line(2), /: not written, exit 3, 2 pages; watching 2 files$/);
-        assert.match(err, /part\.litryn:1:22: .*did you mean `\\strong`\?/);
+        await said(/part\.litryn:1:22: .*did you mean `\\strong`\?/);
         // The input changes, by renaming a new file over it as editors save.
         await write('watched/next.litryn', '\\paginate(main){Main again.}\n');
         await fs.rename(

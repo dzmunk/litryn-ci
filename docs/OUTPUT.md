@@ -431,7 +431,10 @@ The matrix `matrix(sx a, sx b, -sy c, -sy d, x, y)` is computed by the reader; t
 too, so the same glyphs refuse in both forms. A glyph's paint key covers its turn, shear, stroke and
 gradient, a page's its frame boxes when a gradient is present. A moved line is the same text under
 another header, written as it was when the display proves it moved (verify formats it again), and
-parsed once. The editor paints a run on one canvas
+parsed once. Its header and extent, relative to its first glyph, are kept with its text, so the
+writer reads a moved line's first glyph alone: its header is that glyph's place less the kept
+offsets, and its extent bounds every glyph's place for the writer's refusal (verify reads every
+glyph and requires the same). Run bases, page keys and the shade list are read per line. The editor paints a run on one canvas
 ([TEXT_COMPOSITION](TEXT_COMPOSITION.md#owned-presentation-reuse)); `tests/native_paint_reuse.mjs`
 and `tests/native_svg_oracle.mjs` decode exactly this grammar.
 

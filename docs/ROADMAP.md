@@ -271,7 +271,7 @@ stays deterministic; Fit and planners write exact values or refuse.
 documented workspace preference writing the same plans. Cleanup removes only objects provably
 written by a helper and still unedited, and otherwise refuses. Rendering, Open, export, recovery,
 Undo and Redo never invoke it. **Initial use:** keep a finite article's frame fitted while typing.
-**Owner:** `app/frame_fit.c`, `app/editor_session.c`. **Acceptance:** every write is one Undo step
+**Owner:** `app/frame_fit.c`, `app/editor_session_objects.c`. **Acceptance:** every write is one Undo step
 with exact unrelated bytes; standalone output is identical with the preference on or off; stale
 measurement refuses.
 
@@ -310,7 +310,8 @@ pages install lazily, only under a separately designed authority rule. What
   without a growing buffer; the worker's queried indexes built per page; change-only installation.
 
 **Owner:**
-`app/publication_compile.c`, `app/native_publication.c`, `app/native_snapshot.js`. **Acceptance:**
+`app/publication_compile.c`, `app/native_publication.c`, `app/native_publication_output.c`,
+`app/native_snapshot.js`. **Acceptance:**
 the [visual-first targets](EDITOR_PERFORMANCE.md#visual-first-endpoint-definitions) on the frozen
 fixtures, with cold equality kept.
 

@@ -17,8 +17,10 @@ import {
     installationEnded,
     frameTiming,
     markEditable,
+    placeNewDocumentCaret,
     type Publication,
 } from './publication_state';
+import { revealShell } from './shell_reveal';
 
 type Staged = NonNullable<
     Awaited<ReturnType<NonNullable<Window['litrynPreviewInstallation']>['stage']>>
@@ -205,7 +207,7 @@ function commit(
             focused && !(deps.continuation.active && deps.continuation.pending),
             true,
         );
-        p.deps.loadCaret.place(win);
+        placeNewDocumentCaret(p, win);
     } finally {
         state.adoptingFrame = false;
     }
@@ -245,6 +247,7 @@ function failed(p: Publication, { controller, association, observation }: Attemp
     };
     fault(error);
     p.deps.message(say('editor.pages-unloaded'));
+    revealShell();
 }
 
 // Superseding retires authority at once but never aborts the finite transfer: aborting a

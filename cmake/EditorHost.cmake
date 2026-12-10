@@ -51,13 +51,27 @@ if(LITRYN_BUILD_TESTS)
 endif()
 
 if(LITRYN_BUILD_EDITOR)
+    # The programs' one view of the operating system (app/platform.h): what both sides share, and
+    # this system's side.
+    if(WIN32)
+        add_library(litryn_platform STATIC app/platform.c app/platform_windows.c)
+        target_link_libraries(litryn_platform PUBLIC litryn::core shell32)
+    else()
+        add_library(litryn_platform STATIC app/platform.c app/platform_posix.c)
+        target_link_libraries(litryn_platform PUBLIC litryn::core)
+        target_compile_definitions(litryn_platform PRIVATE _POSIX_C_SOURCE=200809L)
+    endif()
+    target_include_directories(litryn_platform PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/app")
+    litryn_configure_target(litryn_platform)
     # A problem's note (app/scope_names.h) is said alike by `litryn compile` and the editor's worker.
     add_library(litryn_live_session STATIC app/live_session.c app/preview_policy.c app/evaluated_html.c
         app/scope_names.c)
     target_include_directories(litryn_live_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
-    target_link_libraries(litryn_live_session PUBLIC litryn::luajit)
+    target_link_libraries(litryn_live_session PUBLIC litryn::luajit litryn_platform)
     litryn_configure_target(litryn_live_session)
-    add_library(litryn_editor_session STATIC app/editor_session.c app/frame_fit.c)
+    add_library(litryn_editor_session STATIC app/editor_session.c app/editor_session_publishing.c
+        app/editor_session_objects.c app/editor_session_styles.c app/editor_session_queries.c
+        app/editor_session_library.c app/frame_fit.c)
     target_include_directories(litryn_editor_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(litryn_editor_session PUBLIC litryn_live_session)
     litryn_configure_target(litryn_editor_session)
@@ -165,6 +179,14 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     litryn_configure_target(litryn_publication_locality_tests)
     add_test(NAME litryn.publication_locality COMMAND litryn_publication_locality_tests)
     set_tests_properties(litryn.publication_locality PROPERTIES LABELS "editor;runtime;integration")
+    # A burst of keys over 400 pages, then its completion, against a whole session and cold ones:
+    # about 5 GB and 90 s; one such test at a time.
+    if(CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT EMSCRIPTEN)
+        add_test(NAME litryn.publication_burst_capacity
+            COMMAND litryn_publication_locality_tests --burst-capacity)
+        set_tests_properties(litryn.publication_burst_capacity PROPERTIES
+            LABELS "editor;runtime;integration;capacity" RESOURCE_LOCK litryn_capacity_memory)
+    endif()
     add_executable(litryn_live_session_tests tests/test_live_session.c tests/test_allocator.c)
     litryn_test_hyphenation_packs(litryn_live_session_tests)
     target_include_directories(litryn_live_session_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/app")

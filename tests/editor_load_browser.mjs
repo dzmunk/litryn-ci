@@ -69,8 +69,53 @@ const MEASURE = `(()=>{
         const kind = entry.entryType === 'navigation' ? ['html'] : ${KINDS}.find(([, pattern]) => pattern.test(name));
         if (kind) files.push([kind[0], entry.entryType === 'navigation' ? 'index.html' : name, entry.encodedBodySize]);
     }
-    return { files, paintMs: Math.round(paint ? paint.startTime : NaN), editableMs: Math.round(editable) };
+    const revealed = performance.getEntriesByName('litryn-revealed')[0].startTime;
+    return { files, paintMs: Math.round(paint ? paint.startTime : NaN), editableMs: Math.round(editable), revealedMs: Math.round(revealed), start: window.litrynStart };
 })()`;
+// The first frames (src/core/shell_reveal.ts), watched from before the page parses: each frame
+// until the shell shows, whether the start mark showed, which element of the shell was visible
+// before then (none may be), and the page's ground in the first frame with a body.
+const WATCH_START = `() => {
+    const seen = (window.litrynStart = { frames: 0, mark: false, shell: null, ground: null, dark: null });
+    const look = () => {
+        const root = document.documentElement;
+        if (root && !root.hasAttribute('data-starting')) return;
+        if (document.body) {
+            seen.frames++;
+            seen.ground ??= getComputedStyle(root).backgroundColor;
+            seen.dark ??= matchMedia('(prefers-color-scheme: dark)').matches;
+            for (const element of document.body.children) {
+                const style = getComputedStyle(element), box = element.getBoundingClientRect();
+                if (style.display === 'none' || box.width * box.height === 0) continue;
+                if (element.id === 'start') seen.mark ||= element.textContent.includes('Starting Litryn');
+                else if (style.opacity !== '0' && style.visibility !== 'hidden')
+                    seen.shell ??= element.id || element.tagName;
+            }
+        }
+        requestAnimationFrame(look);
+    };
+    requestAnimationFrame(look);
+}`;
+// The page's inline first frame paints the tokens' ground and mark colours (apps/editor/src/index.html).
+const tokens = fs.readFileSync('apps/editor/src/ui/styles/tokens.css', 'utf8');
+const token = (block, name) =>
+    new RegExp(`${name}: (#[0-9a-f]{6});`).exec(tokens.slice(tokens.indexOf(block)))[1];
+const page = fs.readFileSync('apps/editor/src/index.html', 'utf8');
+const inline = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
+const dark = inline.indexOf('prefers-color-scheme: dark');
+for (const [block, from] of [
+    [':root {', 0],
+    [":root[data-theme='dark']", dark],
+])
+    for (const [name, property] of [
+        ['--c-bar', 'background'],
+        ['--c-fg-3', 'color'],
+    ])
+        assert(
+            inline.slice(from).includes(`${property}: ${token(block, name)};`),
+            `The first frame's ${property} is ${name} of ${block}`,
+        );
+const rgb = (hex) => `rgb(${[1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16)).join(', ')})`;
 // The bytes of the files a visit loaded before it was editable. The native host serves each file
 // as it is, so the browser's encoded size is its size. The browser-engine app is served
 // compressed, but a response its service worker gives reports the body it decoded: there each
@@ -113,12 +158,23 @@ async function visit(b) {
     await b.navigate(link?.url ?? app.url);
     await b.wait(async () => {
         try {
-            return await b.evaluate(`performance.getEntriesByName('litryn-editable').length > 0`);
+            return await b.evaluate(
+                `['litryn-revealed','litryn-editable'].every((m)=>performance.getEntriesByName(m).length > 0)`,
+            );
         } catch {
             return false; // the browser route redirects once to its own page while loading
         }
     });
-    const { files, ...measure } = await b.evaluate(MEASURE);
+    const { files, start, ...measure } = await b.evaluate(MEASURE);
+    // One calm first frame: the start mark on the theme's ground, and no part of the shell before
+    // it shows whole.
+    assert(start.frames > 0 && start.mark, `The start mark shows first (${JSON.stringify(start)})`);
+    assert.equal(start.shell, null, 'No part of the shell shows before it is complete');
+    assert.equal(
+        start.ground,
+        rgb(token(start.dark ? ":root[data-theme='dark']" : ':root {', '--c-bar')),
+        "The first frame's ground is the theme's",
+    );
     measure.bytes = fileBytes(files);
     // How many files of each kind: split code that fragments costs requests as well as bytes.
     measure.requests = {};
@@ -132,6 +188,12 @@ try {
     await withEditorBrowser(
         browser,
         async (b) => {
+            if (b.firefox)
+                await b.call('script.addPreloadScript', { functionDeclaration: WATCH_START });
+            else
+                await b.call('Page.addScriptToEvaluateOnNewDocument', {
+                    source: `(${WATCH_START})()`,
+                });
             const first = await visit(b);
             assert.equal(await b.evaluate(NO_SUBMIT), true, 'no form submits the page');
             // A repeat visit comes later: on the browser-engine route the first has let the

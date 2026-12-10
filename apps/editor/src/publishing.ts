@@ -9,7 +9,7 @@ import { objectByKey, objectChange, type CanvasObject } from './edits/object_cha
 import { createCanvasOverlay, type CanvasContext, type CanvasTool } from './ui/canvas/overlay';
 import { $ } from './dom';
 import { whenShown } from './ui/kit/dom';
-import { colorOf, paintOf } from './paint_values';
+import { colorOf, paintOf } from './edits/paint_values';
 import {
     carryDrafts,
     clearDrafts,
@@ -59,6 +59,7 @@ import { MOST_COLUMNS, producerName } from './edits/pages';
 import { refusal, say, shown } from './messages/say';
 import { keepOptions, writeDisabled } from './ui/kit/steady';
 import { base64Encode } from './edits/base64';
+import { loadPart } from './state/code_parts';
 
 const frameFields: FrameField[] = ['x', 'y', 'width', 'height', 'inset', 'gutter'];
 // Parse UI quantities exactly. Native schema/planning still owns geometry.
@@ -201,8 +202,9 @@ export function createPublishing(
     const early = ports.events.on('object-action', (verb) => {
         void loadLayers().then(() => ports.events.emit('object-action', verb));
     });
+    const layersPart = () => loadPart(() => import('./layers_panel'));
     const loadLayers = () =>
-        (loadingLayers ??= import('./layers_panel').then(({ createLayersPanel }) => {
+        (loadingLayers ??= layersPart().then(({ createLayersPanel }) => {
             early();
             layers = createLayersPanel({
                 graph: () => graph,
@@ -1541,9 +1543,9 @@ export function createPublishing(
             workspace();
         },
         edit: (frame, context) => void editFrame(frame, `${context.document}:${context.revision}`),
-        create: (page, bounds, context) => {
-            void createObject(page, bounds, context);
-        },
+        create: (page, bounds, context) => void createObject(page, bounds, context),
+        readInText: (painted) => void ports.commands.run('object.read-in-text', painted),
+        selectInText: (key) => void ports.commands.run('object.select-in-text', key),
         action: (action, object) => {
             selectedObject = objectKey(object);
             if (action === 'thread') beginThread(object);

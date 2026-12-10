@@ -18,7 +18,7 @@ try {
    <\/script>`;
         for (const kind of ['commit', 'escape', 'empty']) {
             await browser.navigate('data:text/html;charset=utf-8,' + encodeURIComponent(html));
-            browser.focus();
+            await browser.focus();
             await browser.click({ x: 200, y: 170 });
             await browser.keys('anthy', 'n', 'i', 'h', 'o', 'n', 'space');
             const preedit = await browser.evaluate(

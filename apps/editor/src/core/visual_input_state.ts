@@ -22,8 +22,6 @@ export interface VisualInputDeps {
     onPage(): boolean;
     /** The page takes the keyboard: the person acted there. */
     takePage(): void;
-    /** The person placed the page's caret or selection (an adoption's relocation is not). */
-    moved(): void;
     /** Runs the command a key chord names; whether one ran. */
     shortcut(event: KeyboardEvent): boolean;
     /** Undo, or Redo, as the page asks. */

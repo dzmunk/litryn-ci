@@ -2334,6 +2334,64 @@ static litryn_result region_reuse_height(void *user, const litryn_line_compose_v
     return LITRYN_OK;
 }
 
+/* Lines of many heights, as inline objects of many sizes give, in a flow with no region: each line
+ * has the request's measure wherever it falls, so an overfull line retires its start as in a
+ * uniform paragraph. The lines equal the complete traversal's, which composes several times the
+ * edges. */
+static litryn_result unplaced_height(void *user, const litryn_line_compose_view *v, size_t line,
+                                     litryn_paragraph_vertical *out)
+{
+    (void)user;
+    if (line >= v->line_count)
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    *out = (litryn_paragraph_vertical){(litryn_layout_unit)(8 + v->lines[line].logical_start % 3),
+                                       2, 0};
+    return LITRYN_OK;
+}
+
+static bool unplaced_lines_of_many_heights(void)
+{
+    char text[4096];
+    size_t n = 0;
+    for (unsigned i = 0; i < 40; ++i)
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "%s ",
+                              i % 3 ? "shadow" : (i % 2 ? "photograph" : "card"));
+    text[n - 1] = 0;
+    setup s = {0};
+    backend b = {0};
+    language l = {0};
+    spacing p = {0};
+    CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_AUTO));
+    litryn_hyphenation_result *h;
+    CHECK(hyphenate(&s, &l, &h));
+    litryn_paragraph_block_space space = {0};
+    litryn_paragraph_flow flow = {
+        .spacing = &space, .spacing_count = 1, .vertical = unplaced_height};
+    litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 400);
+    q.flow = &flow;
+    litryn_paragraph_optimizer_report searched, complete;
+    litryn_paragraph_optimizer_view x, z;
+    CHECK(litryn_paragraph_optimizer_build_interactive(litryn_allocator_system(), &q, NULL,
+                                                       &searched) == LITRYN_OK &&
+          searched.result);
+    CHECK(litryn_paragraph_optimizer_build_interactive(
+              litryn_allocator_system(), &q,
+              &(litryn_paragraph_interactive_options){.complete_traversal = true},
+              &complete) == LITRYN_OK &&
+          complete.result);
+    CHECK(litryn_paragraph_optimizer_get(searched.result, &x) == LITRYN_OK &&
+          litryn_paragraph_optimizer_get(complete.result, &z) == LITRYN_OK &&
+          value_fingerprint(&x) == value_fingerprint(&z) && x.line_count >= 8);
+    /* Every start open to the paragraph's end composes as many edges as the complete search. */
+    CHECK(searched.work.edges * 3 < complete.work.edges);
+    litryn_paragraph_optimizer_destroy(searched.result);
+    litryn_paragraph_optimizer_destroy(complete.result);
+    litryn_hyphenation_destroy(h);
+    cleanup(&s);
+    puts("PASS lines of many heights in a flow with no region retire their overfull starts");
+    return true;
+}
+
 static bool region_reuse(void)
 {
     setup s = {0};
@@ -2680,8 +2738,9 @@ static bool uniform_region_flow(void)
                        reference.work.materialized_edges);
             }
             else
+                /* The reference retires overfull lines' starts too. */
                 CHECK((variant == 1 || fast.work.materialized_edges <= 2 * v.line_count) &&
-                      fast.work.materialized_edges * 4 < reference.work.materialized_edges);
+                      fast.work.materialized_edges * 3 < reference.work.materialized_edges);
             litryn_paragraph_optimizer_destroy(fast.result);
             litryn_paragraph_optimizer_destroy(reference.result);
             litryn_hyphenation_destroy(h);
@@ -5905,7 +5964,7 @@ static bool region_search(void)
     }
     puts("PASS finite-region exhaustive objective and complete-plan placement oracle");
     return region_boundaries() && mixed_height_paths() && uniform_region_flow() &&
-           region_state_admission() && region_reuse();
+           region_state_admission() && region_reuse() && unplaced_lines_of_many_heights();
 }
 
 static bool line_oriented_search(void)

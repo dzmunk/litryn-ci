@@ -2,6 +2,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import {
     browserDiagnostics,
     chromeLogEntry,
@@ -459,16 +460,22 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                     firefox: true,
                     activate: async () => {
                         await call('browsingContext.activate', { context });
-                        browser.focus(await evaluate('document.title'));
+                        await browser.focus(await evaluate('document.title'));
                     },
                     navigate: async (url) => {
-                        await browser.navigate(url);
-                        // The app updates its title to the filename while startup completes.
-                        // Match the current title in this isolated display, not a transient probe
-                        // title. Retry only window discovery; never change the keyboard engine.
+                        // The window takes the keyboard through the helper's real click. On a
+                        // browser's first, blank page it is given before the navigation and kept
+                        // through it: a click on the page starting would be a person's gesture
+                        // there, which dismisses a refusal its start shows. Later, the page's own
+                        // title names the window once it has loaded. Retry only window discovery
+                        // while the title settles; never change the keyboard engine.
+                        const blank = (await evaluate('location.href')) === 'about:blank';
+                        if (!blank) await browser.navigate(url);
+                        const title = blank ? `Litryn blank ${randomUUID()}` : null;
+                        if (title) await evaluate(`document.title=${JSON.stringify(title)}`);
                         for (let attempt = 0; ; attempt++) {
                             try {
-                                browser.focus(await evaluate('document.title'));
+                                await browser.focus(title ?? (await evaluate('document.title')));
                                 break;
                             } catch (error) {
                                 if (
@@ -479,6 +486,7 @@ export async function withEditorBrowser(executable, run, { cpuQuota } = {}) {
                                 await pause(25);
                             }
                         }
+                        if (blank) await browser.navigate(url);
                     },
                     viewport: browser.viewport,
                 });

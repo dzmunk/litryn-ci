@@ -638,23 +638,4 @@ litryn_result litryn_edit_content_interior(const litryn_authored_text_edit_reque
                                            litryn_authored_content_scope, size_t *, size_t *,
                                            litryn_authored_edit_measurement *,
                                            litryn_authored_edit_capability *);
-
-/* The empty input that ends a command name where text would continue or attach to it (LANGUAGE
- * "Tokens"). Every atom the planners write ends with it there, and only there. */
-#define LITRYN_EDIT_NAME_END "{}"
-
-/* Whether a command name written before `next`, then `after` (source bytes, or -1 past the end),
- * needs LITRYN_EDIT_NAME_END to end it (LANGUAGE "Tokens"): a letter or digit would continue the
- * name, `(` attach options, `{` a body and `[` a literal group, and a hyphen or dot continues it
- * when a letter or digit follows. Before anything else (a space, a line end, punctuation, a
- * closing brace or the end) the name ends by itself. The one rule for every atom the editor
- * writes (`\newline`, `\space`, `\tab`, `\blankline`, `\page-number`, `\page-count`). */
-bool litryn_edit_name_needs_end(int next, int after);
-
-/* Drops the name end of each `\newline` and `\blankline` written in `bytes` (`*length` bytes,
- * source `next` and `after` following them) where litryn_edit_name_needs_end says the name ends
- * by itself. Only planner output and escaped literal text may be passed, so every unescaped atom
- * there is one a planner wrote. `*mark`, a position in `bytes`, moves with the bytes after it. */
-void litryn_edit_end_atoms(unsigned char *bytes, size_t *length, int next, int after, size_t *mark);
-
 #endif

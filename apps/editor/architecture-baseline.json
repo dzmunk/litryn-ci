@@ -10,11 +10,11 @@
         "form_draft.ts": {"dom":1},
         "image_repair.ts": {"function":76},
         "layers_panel.ts": {"lines":1617,"function":1581,"dom":74},
-        "outline_panel.ts": {"lines":574,"function":511,"dom":34},
+        "outline_panel.ts": {"lines":575,"function":511,"dom":34},
         "publication.ts": {"function":69},
-        "publishing.ts": {"lines":3591,"function":3436,"dom":161},
+        "publishing.ts": {"lines":3593,"function":3437,"dom":161},
         "style.css": {"pixels":69},
         "testing/text_properties_fixture.ts": {"writers":4},
-        "ui.ts": {"lines":686,"function":632,"dom":35}
+        "ui.ts": {"lines":690,"function":635,"dom":35}
     }
 }

@@ -1,0 +1,499 @@
+/* The typography builder's private state and the calls its files make into each other. */
+#ifndef LITRYN_TYPOGRAPHY_INTERNAL_H
+#define LITRYN_TYPOGRAPHY_INTERNAL_H
+
+#include "typography_build.h"
+
+typedef litryn_typography_builder builder;
+typedef litryn_typography_shape shape;
+
+/* Every semantic refusal stops the same operation-local build. No partial table
+ * is exposed, and ordinary query/allocator errors keep their litryn_result. */
+#define TRY(expression) \
+    do \
+    { \
+        const litryn_result status_ = (expression); \
+        if (status_ != LITRYN_OK || b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED) \
+        { \
+            return status_; \
+        } \
+    } while (0)
+
+/* Room for one of a closed set of option words (`numbered`, `title`, `first`): a Symbol longer
+ * is none of them. */
+#define WORD_BYTES 32u
+
+/* The paragraph box (LANGUAGE §6), read as a frame's paint is (fill, stroke, corner) and its
+ * inset and box-width. A value that is wrong is located at it; a refusal leaves the box unread. */
+enum
+{
+    BOX_LINE = LITRYN_LINE_PAINT | LITRYN_LINE_WIDTH | LITRYN_LINE_DASH | LITRYN_LINE_CAP |
+        LITRYN_LINE_JOIN | LITRYN_LINE_ALIGN
+};
+
+typedef struct native_option native_option;
+
+/* A generated table's, row's or cell's option (LANGUAGE §9): its node's settings at `key`, a
+ * record's parts and a list's entries at dotted keys below it (`stroke.top.width`). Its values have
+ * the source's meaning and admission; a refusal names no source, only the call that built it. */
+struct native_option
+{
+    const litryn_content_value *value;
+    litryn_content_handle node;
+};
+
+/* The box a block scope's found properties make (shape->box, shape->box_set), into `out`; with
+ * `own`, each property bit `own->set` holds is a generated element's own option instead, named
+ * by `own->keys` (LANGUAGE §9). */
+typedef struct native_box
+{
+    const native_option *option;
+    unsigned set;
+    const char *keys[LITRYN_PUBLISHING_BOX_PROPERTIES];
+} native_box;
+
+/* An element's styles (LANGUAGE §6): its own `style:` (step 2, `own`, may be null) first, then
+ * its `for:` styles (step 3), most specific first: a property a
+ * more specific style sets hides a less specific one's. At equal specificity the document's
+ * styles hide a library's and a later library's an earlier one's; within one origin, a style
+ * built on another matching style refines it, and two otherwise unrelated styles setting one
+ * property on this element refuse here. Text goes to the candidates, paragraph fields to
+ * `paragraph` (may be NULL); `style_id` gets the most specific style, whose chain supplies the
+ * paragraph's composition, and `text_set` the text properties the styles set. */
+/* The registry classes a text element takes among its own options (LANGUAGE §6 step 1). */
+#define OWN_TEXT (1u << LITRYN_PROPERTY_TEXT)
+#define OWN_ALL \
+    (OWN_TEXT | (1u << LITRYN_PROPERTY_PARAGRAPH) | (1u << LITRYN_PROPERTY_COMPOSITION) | \
+     (1u << LITRYN_PROPERTY_BOX))
+
+/* The kind a numbered element's `for:` styles select (LANGUAGE §8), as collect_for reads it:
+ * `\\heading(level:)`, `\\figure(kind:)`, `\\list(kind: numbered, level:)`, … */
+typedef struct counted_kind
+{
+    const char *command;
+    unsigned level;
+    const char *variant;
+} counted_kind;
+
+/* What `\\ref(show:)` asks of its target (LANGUAGE §8). */
+typedef enum reference_show
+{
+    SHOW_LABEL,  /* The formatted label, "Figure 2.1"; the default. */
+    SHOW_NUMBER, /* Only its number, "2.1". */
+    SHOW_TITLE,
+    SHOW_LABEL_TITLE, /* The label, a space and the title, "1.3 The ford". */
+    SHOW_PAGE         /* The label of the page its target was set on (LANGUAGE §12). */
+} reference_show;
+
+/* A numbered element's `mark-style:` (a note's mark in the text) or `label-style:` (its label,
+ * `label`; LANGUAGE §8): written on it, else the nearest in its `style:` chain, else the most
+ * specific `for:` style of its kind setting one; "" when none does. */
+/* Which counter property counter_style_of reads (LANGUAGE §8): a note's `mark-style:`, a
+ * label's `label-style:`, or a caption's `label-separator:`. */
+enum
+{
+    COUNTER_MARK_STYLE,
+    COUNTER_LABEL_STYLE,
+    COUNTER_SEPARATOR
+};
+
+enum
+{
+    ANCHOR_ABOVE = 0,
+    ANCHOR_INLINE,
+    ANCHOR_TOP,
+    ANCHOR_BOTTOM,
+    ANCHOR_OUTSIDE,
+    ANCHOR_INSIDE,
+    ANCHOR_FREE
+};
+
+litryn_result litryn_typography_evaluate_named(builder *b, litryn_authored_handle value,
+                                               litryn_quantity_evaluation *out);
+
+litryn_result litryn_typography_whole(builder *b, litryn_authored_handle node,
+                                      litryn_authored_origin *out);
+
+litryn_result litryn_typography_copy_origin(builder *b, litryn_authored_origin origin, void *out);
+
+litryn_result litryn_typography_name(builder *b, litryn_authored_handle node, char *bytes,
+                                     size_t capacity, bool *fits);
+
+litryn_result litryn_typography_held_one(builder *b, litryn_authored_handle node, const char **out,
+                                         bool *fits);
+
+litryn_result litryn_typography_declared_name(builder *b, litryn_authored_handle node,
+                                              const char **out, bool *fits);
+
+litryn_result litryn_typography_library_qualified(builder *b, litryn_authored_origin at,
+                                                  const char **out);
+
+litryn_result litryn_typography_append_candidate(builder *b, litryn_typography_property property,
+                                                 litryn_typography_contribution kind,
+                                                 litryn_authored_handle supplier,
+                                                 litryn_authored_handle value);
+
+void litryn_typography_first_stop(const litryn_stop_table *stops, const litryn_gradient *g,
+                                  litryn_u32 *rgb, litryn_ink *ink);
+
+litryn_result litryn_typography_copy_stops(builder *b, const litryn_stop_table *from,
+                                           const litryn_gradient *g, litryn_vector *out);
+
+litryn_result litryn_typography_hold_stops(builder *b, litryn_vector *stops, litryn_gradient *g,
+                                           litryn_result status);
+
+litryn_typography_property litryn_typography_typography_property(litryn_presentation_property id);
+
+litryn_result litryn_typography_collect_property(builder *b, litryn_authored_entry entry,
+                                                 litryn_authored_entry_kind role,
+                                                 litryn_typography_contribution kind);
+
+bool litryn_typography_box_refused(const builder *b);
+
+litryn_result litryn_typography_box_paint(builder *b, litryn_authored_handle h, bool *painted,
+                                          unsigned rgb[3], litryn_ink *ink,
+                                          litryn_gradient *gradient);
+
+litryn_result litryn_typography_box_length(builder *b, litryn_authored_handle h, bool positive,
+                                           litryn_quantity_length *out);
+
+litryn_result litryn_typography_named_box_record(builder *b, litryn_authored_handle h,
+                                                 litryn_authored_handle *out);
+
+litryn_result litryn_typography_box_parts(builder *b, litryn_authored_handle h,
+                                          const char *const parts[4],
+                                          litryn_quantity_length out[4]);
+
+litryn_result litryn_typography_box_line(builder *b, litryn_authored_handle h,
+                                         litryn_publishing_graphic *g,
+                                         litryn_publishing_parts *parts);
+
+const litryn_publishing_value *litryn_typography_graph_value(const litryn_publishing_view *view,
+                                                             const char *litryn_typography_name,
+                                                             size_t length);
+
+litryn_result litryn_typography_box_read_with(builder *b, const shape *s, const native_box *own,
+                                              litryn_paragraph_box *out);
+
+litryn_result litryn_typography_box_read(builder *b, const shape *s, litryn_paragraph_box *out);
+
+void litryn_typography_note_rule(const litryn_publishing_note_area *area,
+                                 litryn_paragraph_box *box);
+
+bool litryn_typography_native_find(const native_option *o, const char *key,
+                                   litryn_content_setting *out);
+
+litryn_result litryn_typography_native_below(builder *b, const native_option *o, const char *key,
+                                             size_t *below, bool *litryn_typography_whole);
+
+litryn_result litryn_typography_native_refuse(builder *b, litryn_typography_outcome outcome);
+
+bool litryn_typography_native_word(const litryn_content_setting *s, const char *word);
+
+litryn_result litryn_typography_native_choice(builder *b, const litryn_content_setting *s,
+                                              const char *const *words, unsigned char *out);
+
+litryn_result litryn_typography_native_length(builder *b, const litryn_content_setting *s,
+                                              bool positive, litryn_quantity_length *out);
+
+litryn_result litryn_typography_native_integer(builder *b, const litryn_content_setting *s,
+                                               unsigned limit, unsigned *out);
+
+litryn_result litryn_typography_native_line(builder *b, const native_option *o, const char *key,
+                                            litryn_publishing_graphic *g,
+                                            litryn_publishing_parts *parts);
+
+litryn_result litryn_typography_native_parts(builder *b, const native_option *o, const char *key,
+                                             const char *const parts[4],
+                                             litryn_quantity_length out[4]);
+
+void litryn_typography_chain_box_take(builder *b, unsigned k);
+
+litryn_result litryn_typography_collect_named_id(builder *b, const char *id,
+                                                 litryn_authored_handle subject,
+                                                 litryn_publishing_paragraph *paragraph);
+
+void litryn_typography_paragraph_field(litryn_publishing_paragraph *into,
+                                       const litryn_publishing_paragraph *from, unsigned field);
+
+litryn_result litryn_typography_style_reference(builder *b, litryn_authored_handle value,
+                                                const char **id);
+
+bool litryn_typography_own_property(shape *out, litryn_authored_handle node, const char *key);
+
+litryn_result litryn_typography_scope_composition(builder *b, const char *style,
+                                                  litryn_authored_handle local,
+                                                  litryn_composition_resolution *out);
+
+litryn_result litryn_typography_matching_styles(builder *b, const char *command, unsigned level,
+                                                const char *kind, size_t first, size_t *small,
+                                                size_t room, size_t **matched, size_t *count,
+                                                bool *read);
+
+litryn_result litryn_typography_collect_for_id(builder *b, const char *command, unsigned level,
+                                               const char *kind, litryn_authored_handle node,
+                                               litryn_authored_handle own, const char *own_id,
+                                               litryn_publishing_paragraph *paragraph,
+                                               const char **style_id, bool *text_set);
+
+litryn_result litryn_typography_collect_for(builder *b, const char *command, unsigned level,
+                                            const char *kind, litryn_authored_handle node,
+                                            litryn_authored_handle own,
+                                            litryn_publishing_paragraph *paragraph,
+                                            const char **style_id, bool *text_set);
+
+litryn_result litryn_typography_indent_after_value(builder *b, litryn_authored_handle node);
+
+litryn_result litryn_typography_indent_after_of(builder *b, litryn_authored_handle node,
+                                                const char *command, unsigned level,
+                                                const char *kind, litryn_authored_handle own,
+                                                const char *own_id, shape *out);
+
+litryn_result litryn_typography_heading_styles(builder *b, litryn_authored_handle node, shape *out);
+
+litryn_result litryn_typography_collect_named(builder *b, litryn_authored_handle binding,
+                                              litryn_publishing_paragraph *paragraph,
+                                              litryn_composition_spec *composition,
+                                              const char **style_id);
+
+litryn_result litryn_typography_collect_named_value(builder *b, litryn_authored_handle value_node,
+                                                    litryn_publishing_paragraph *paragraph,
+                                                    litryn_composition_spec *composition,
+                                                    const char **style_id);
+
+litryn_result litryn_typography_collect_defaults(builder *b);
+
+litryn_result litryn_typography_heading_defaults(builder *b, unsigned level, size_t parent,
+                                                 litryn_authored_handle supplier, const bool *set);
+
+litryn_result litryn_typography_generated_bytes(builder *b, shape *out, const void *bytes,
+                                                size_t length, const char *after);
+
+litryn_result litryn_typography_generated_text(builder *b, shape *out, const char *first,
+                                               const char *after);
+
+litryn_result litryn_typography_marker_hold(builder *b, shape *out, const char *bytes,
+                                            size_t length, bool label);
+
+litryn_result litryn_typography_counter_value(builder *b, litryn_authored_handle value, bool start);
+
+litryn_result litryn_typography_collect_heading(builder *b, litryn_authored_handle node,
+                                                shape *out);
+
+litryn_result litryn_typography_artwork_input(builder *b, size_t artwork, const char *key,
+                                              bool *out);
+
+litryn_result litryn_typography_native_options(builder *b, litryn_authored_handle node, shape *out,
+                                               const char *const *keys,
+                                               litryn_authored_handle *values, bool body);
+
+litryn_result litryn_typography_value_kind(builder *b, litryn_authored_handle value,
+                                           litryn_authored_kind expected);
+
+litryn_result litryn_typography_value_symbol(builder *b, litryn_authored_handle value,
+                                             const char **id);
+
+litryn_result litryn_typography_collect_color(builder *b, litryn_authored_handle node, shape *out);
+
+litryn_result litryn_typography_collect_nobreak(builder *b, litryn_authored_handle node,
+                                                shape *out);
+
+litryn_result litryn_typography_collect_break(builder *b, litryn_authored_handle node, shape *out);
+
+litryn_result litryn_typography_collect_quote(builder *b, litryn_authored_handle node, shape *out);
+
+litryn_result litryn_typography_value_word(builder *b, litryn_authored_handle value,
+                                           char word[WORD_BYTES]);
+
+litryn_result litryn_typography_reference_text(builder *b, const char *label, reference_show show,
+                                               shape *out);
+
+litryn_result litryn_typography_page_read_at(builder *b, litryn_authored_origin origin,
+                                             const char *label, shape *out);
+
+litryn_result litryn_typography_reference_shape(builder *b, litryn_authored_handle node,
+                                                shape *out);
+
+litryn_result litryn_typography_collect_contents(builder *b, litryn_authored_handle node,
+                                                 shape *out);
+
+litryn_result litryn_typography_contents_paragraph(builder *b, litryn_authored_handle node,
+                                                   const char *own_id, shape *out);
+
+litryn_result litryn_typography_counter_style_of(builder *b, litryn_authored_handle node,
+                                                 litryn_authored_handle own, const char *named,
+                                                 counted_kind kind, unsigned which,
+                                                 const char **id);
+
+litryn_result litryn_typography_label_style(builder *b, litryn_authored_handle node,
+                                            litryn_authored_handle own,
+                                            litryn_authored_handle written, counted_kind kind,
+                                            shape *out);
+
+counted_kind litryn_typography_note_kind(bool footnote);
+
+litryn_result litryn_typography_collect_note(builder *b, litryn_authored_handle node, shape *out);
+
+litryn_result litryn_typography_collect_endnotes(builder *b, litryn_authored_handle node,
+                                                 shape *out);
+
+litryn_result litryn_typography_collect_shared_text(builder *b, litryn_authored_handle node,
+                                                    const litryn_authored_construct_info *construct,
+                                                    shape *out, bool *shown);
+
+litryn_result litryn_typography_collect_page_number(builder *b, litryn_authored_handle node,
+                                                    bool count, shape *out);
+
+litryn_result litryn_typography_generated_page_count(builder *b, shape *out);
+
+litryn_result litryn_typography_generated_page_number(builder *b, shape *out);
+
+litryn_result litryn_typography_collect_link(builder *b, litryn_authored_handle node, shape *out);
+
+litryn_result litryn_typography_only_children(builder *b, litryn_authored_handle body,
+                                              litryn_authored_core_form core);
+
+litryn_result litryn_typography_written_binding(builder *b, litryn_authored_handle node,
+                                                const char *key, litryn_authored_handle *out);
+
+litryn_result litryn_typography_written_value(builder *b, litryn_authored_handle node,
+                                              const char *key, litryn_authored_handle *out);
+
+litryn_result litryn_typography_collect_list(builder *b, litryn_authored_handle node, shape *out);
+
+litryn_result litryn_typography_collect_item(builder *b, litryn_authored_handle node, shape *out);
+
+litryn_result litryn_typography_nudge_length(builder *b, litryn_authored_handle value,
+                                             litryn_quantity_length *out);
+
+litryn_result litryn_typography_artwork_use(builder *b, litryn_authored_handle node, bool *out);
+
+litryn_result litryn_typography_drawn_shape(builder *b, litryn_authored_handle node, bool *out);
+
+litryn_result litryn_typography_anchored_wrap(builder *b, const litryn_authored_handle values[3],
+                                              bool in_line, bool figure, shape *out);
+
+litryn_result litryn_typography_collect_figure_visual(builder *b, litryn_authored_handle visual,
+                                                      shape *out, bool anchored);
+
+litryn_result litryn_typography_listed_value(builder *b, litryn_authored_handle value);
+
+litryn_result litryn_typography_span_value(builder *b, litryn_authored_handle value, unsigned *out);
+
+litryn_result litryn_typography_collect_figure(builder *b, litryn_authored_handle node, shape *out);
+
+litryn_result litryn_typography_caption_label(builder *b, const litryn_semantic_index *index,
+                                              const litryn_semantic_entry *entry, shape *out);
+
+litryn_result litryn_typography_caption_separator(builder *b, litryn_authored_handle node,
+                                                  litryn_authored_handle written, const char *named,
+                                                  char separator[LITRYN_COUNTER_SEPARATOR_MAX + 1]);
+
+litryn_result litryn_typography_collect_caption(builder *b, litryn_authored_handle node,
+                                                shape *out);
+
+litryn_result litryn_typography_table_integer(builder *b, litryn_authored_handle value,
+                                              unsigned limit, unsigned *out);
+
+litryn_result litryn_typography_table_word(builder *b, litryn_authored_handle value,
+                                           const char *const *words, unsigned char *out);
+
+litryn_result litryn_typography_anchor_word(builder *b, litryn_authored_handle value,
+                                            unsigned admits, unsigned char *anchor);
+
+litryn_result litryn_typography_edge_site(builder *b, litryn_authored_handle value,
+                                          unsigned char anchor, shape *out);
+
+litryn_result litryn_typography_object_span(builder *b, litryn_authored_handle value, shape *out);
+
+litryn_result litryn_typography_table_blank(builder *b, litryn_authored_handle node, bool *blank);
+
+litryn_result litryn_typography_collect_table(builder *b, litryn_authored_handle node, shape *out);
+
+litryn_result litryn_typography_bare_cell(builder *b, litryn_authored_handle node, shape *out);
+
+litryn_result litryn_typography_collect_row(builder *b, litryn_authored_handle node, shape *out);
+
+litryn_result litryn_typography_collect_cell(builder *b, litryn_authored_handle node, shape *out);
+
+litryn_result litryn_typography_native_table(builder *b, const litryn_content_value *value,
+                                             litryn_content_handle node, litryn_content_node info,
+                                             shape *out);
+
+litryn_result litryn_typography_native_row(builder *b, const litryn_content_value *value,
+                                           litryn_content_handle node, shape *out);
+
+litryn_result litryn_typography_native_cell(builder *b, const litryn_content_value *value,
+                                            litryn_content_handle node, shape *out);
+
+litryn_result litryn_typography_collect_literal_command(builder *b, litryn_authored_handle node,
+                                                        shape *out, bool listing);
+
+litryn_result litryn_typography_literal_scope(builder *b, litryn_authored_handle node, bool listing,
+                                              shape *out);
+
+litryn_result litryn_typography_collect_equation(builder *b, litryn_authored_handle node,
+                                                 shape *out);
+
+litryn_result litryn_typography_equation_paragraph(builder *b, litryn_authored_handle node,
+                                                   const char *own_id, shape *out);
+
+litryn_result litryn_typography_anchored_object(builder *b, litryn_authored_handle node,
+                                                bool placed_use, shape *out);
+
+litryn_result litryn_typography_setting_name(builder *b, const litryn_content_value *value,
+                                             litryn_content_handle node, const char *key,
+                                             const char **out);
+
+litryn_result litryn_typography_generated_nudge(builder *b, const litryn_content_value *value,
+                                                litryn_content_handle node, shape *out);
+
+litryn_result litryn_typography_generated_figure(builder *b, const litryn_content_value *value,
+                                                 litryn_content_handle node,
+                                                 litryn_content_node info, shape *out);
+
+litryn_result litryn_typography_generated_object(builder *b, const litryn_content_value *value,
+                                                 litryn_content_handle node, shape *out);
+
+litryn_result litryn_typography_native_bare_cell(builder *b, litryn_content_node info,
+                                                 size_t parent, shape *out);
+
+static inline const litryn_semantic_index *index_of(const builder *b)
+{
+    return b->request->semantics ? b->request->semantics
+                                 : litryn_publishing_semantics(b->request->publishing);
+}
+
+static inline litryn_result refuse(builder *b, litryn_typography_outcome outcome,
+                                   litryn_authored_handle node, litryn_typography_property property)
+{
+    b->resolution.outcome = outcome;
+    b->resolution.subject = node;
+    b->resolution.property = property;
+    return LITRYN_OK;
+}
+
+static inline litryn_result structure_error(builder *b, litryn_authored_handle node)
+{
+    return refuse(b, LITRYN_TYPOGRAPHY_INVALID_AUTHORED_STRUCTURE, node,
+                  LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+}
+
+static inline bool own_issue(litryn_authored_node_info info)
+{
+    /* A body or paragraph whose closer is missing closes at its recovery point and is read as
+     * written; the missing closer is its problem, listed with the syntax's (LANGUAGE "Problems and
+     * their stand-ins"). */
+    if ((info.kind == LITRYN_AUTHORED_CONTENT || info.kind == LITRYN_AUTHORED_PARAGRAPH) &&
+        (info.flags & LITRYN_AUTHORED_NODE_INCOMPLETE) != 0)
+    {
+        return false;
+    }
+    const litryn_u32 inherited = LITRYN_AUTHORED_NODE_DESCENDANT_ISSUES |
+                                 ((info.flags & LITRYN_AUTHORED_NODE_DESCENDANT_ISSUES) != 0
+                                      ? LITRYN_AUTHORED_NODE_INCOMPLETE
+                                      : 0u);
+    return info.issue_count != 0 || (info.flags & ~inherited) != 0;
+}
+
+#endif

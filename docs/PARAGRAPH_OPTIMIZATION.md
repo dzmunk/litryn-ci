@@ -1753,6 +1753,16 @@ reaches it, the retirements at it are withdrawn and their groups stay active
 Every pass, the last included, is bounded where width retirement applies, and by the window of
 lines where it does not (next section), so a paragraph's work grows with its length.
 
+In a flow, an overfull line retires its start's state (`flow_retirement_applies`): no path with
+no overflow goes through it, and none through a longer line from it, which is no narrower. Lines
+of one height fall where the overfull one fell, beside a wrap too, so its overflow decides. A
+paragraph whose lines have other heights (inline objects of other sizes) may set a longer line
+elsewhere, so its state retires only where the line overflows the widest measure any region gives
+it (`flow_widest`; a flow with no region gives every line the text's measure), except in a shaped
+frame, whose room follows a line's height. Without that bound every start would stay open to the
+paragraph's end and each pair of its breaks be composed; `tests/flow_capacity.mjs` holds it
+(`objects-unplaced`, `objects-unequal`), and the optimizer suite in a flow with no region.
+
 ## Window of lines
 
 Width retirement keeps each start's lines within one measure. Where it does not apply, a search

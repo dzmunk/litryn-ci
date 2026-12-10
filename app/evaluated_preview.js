@@ -717,26 +717,6 @@ const litrynBuildPreview = async (
             dy = by(c.top, c.bottom, height, 2 * line);
         if (dx || dy) window.scrollBy(dx, dy);
     };
-    // The keyboard comes to the caret: the editor gives this page's frame the focus, then its
-    // input takes it. A sandboxed frame focuses its own input only while it holds the focus (or
-    // on a press of its own): with the editor's window in the background the input takes the
-    // keyboard when the window comes forward with this frame focused.
-    let keyboardWanted = false;
-    const focusSink = () => {
-        keyboardWanted = false;
-        inputSink?.focus({ preventScroll: true });
-        inputTransport?.position();
-    };
-    const takeKeyboard = () => {
-        // The editor may leave the keyboard in a field or list of its own the person has gone to
-        // since: their keys go where they put them.
-        if (editorHost?.selection(window) === false) return;
-        if (editorHost && !document.hasFocus()) keyboardWanted = true;
-        else focusSink();
-    };
-    window.addEventListener('focus', () => {
-        if (keyboardWanted && nativeSelection && !editController) focusSink();
-    });
     const setRange = (a, f, vertical = false, activate = true) => {
         const x = geometry.stop(f).x;
         const next = geometry.editRange(a, f);
@@ -752,7 +732,9 @@ const litrynBuildPreview = async (
         touchSelection?.update();
         if (!vertical) preferredX = x;
         if (activate) {
-            takeKeyboard();
+            editorHost?.selection(window);
+            inputSink?.focus({ preventScroll: true });
+            inputTransport?.position();
             pane.dataset.inputFocused = String(
                 document.hasFocus() && document.activeElement === inputSink,
             );
@@ -1671,22 +1653,21 @@ const litrynBuildPreview = async (
             inputTransport?.position();
             return true;
         },
-        // A loaded document's caret: its first editable position, which belongs to a real
-        // story on a real page, in view. A convention of the editor, with no source effect;
-        // with no placed region there is no position and no caret is invented. With `take`
-        // false the caret shows and the keyboard stays where it is.
-        focusOwner: (token, take = true) => {
+        // A new document's initial caret: its first editable position, which belongs to
+        // a real story on a real page. A convention of the editor, with no source effect;
+        // with no placed region there is no position and no caret is invented.
+        focusOwner: (token) => {
             if (token !== pageToken || !active || (editorHost && !associated()) || editController)
                 return false;
             if (nativeSelection) {
-                if (take) takeKeyboard();
+                inputSink?.focus({ preventScroll: true });
+                inputTransport?.position();
                 return true;
             }
-            // The caret starts where reading starts: the first page with text.
+            // A new document's caret starts where reading starts: its first page with text.
             const first = geometry.firstInPageOrder();
             if (first === null) return false;
-            setRange(first, first, false, take);
-            revealCaret();
+            setRange(first, first, false, true);
             return true;
         },
         commandSelection: (token) => {
@@ -1809,7 +1790,7 @@ const litrynBuildPreview = async (
                 return -1;
             }
         },
-        revealSelection: (token, target, anchor, focus, take = true) => {
+        revealSelection: (token, target, anchor, focus) => {
             if (
                 token !== pageToken ||
                 !active ||
@@ -1828,10 +1809,10 @@ const litrynBuildPreview = async (
                     geometry.stop(anchor).target !== target
                 )
                     return false;
-                setRange(anchor, focus, false, take);
+                setRange(anchor, focus);
                 inputTransport?.moved();
                 revealCaret();
-                if (take) inputSink?.focus({ preventScroll: true });
+                inputSink?.focus({ preventScroll: true });
                 return true;
             } catch {
                 return false;

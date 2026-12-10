@@ -14,6 +14,7 @@ import { placeOf, showNotice } from './ui/shell/notice';
 import { type MessageKind, fault, say } from './messages/say';
 import { base64Encode } from './edits/base64';
 import { statusSchedule } from './status_schedule';
+import { loadPart } from './state/code_parts';
 
 // Owns activePane, zoom, fitWidth, progressShow and progressHide.
 // Foreign access is restricted to these explicit application ports.
@@ -59,6 +60,7 @@ export function createUi(
         | 'events'
         | 'commands'
         | 'mirror'
+        | 'mirrorCommit'
         | 'showView'
         | 'menus'
         | 'hosts'
@@ -89,6 +91,7 @@ export function createUi(
         | 'focusSource'
         | 'command'
         | 'replaceDocument'
+        | 'newDocumentCaret'
         | 'stageTiming'
     >,
 ): Ui {
@@ -157,7 +160,7 @@ export function createUi(
         const element = $(id);
         if (element.textContent !== value) element.textContent = value;
     }
-    const status = statusSchedule(statusNow, ports);
+    const status = statusSchedule(statusNow, ports, () => ports.mirrorCommit());
     const declared = declaredCommands(ports, () => status());
     const problemPorts = {
         get view() {
@@ -476,6 +479,7 @@ export function createUi(
     // history, exact bytes. No starter identity reaches the session.
     async function openStarter(starter: Starter) {
         const previous = ports.current?.document;
+        ports.newDocumentCaret = true;
         await ports.replaceDocument('open', {
             bytes: base64(starter.source),
             name: starter.filename,
@@ -510,7 +514,7 @@ export function createUi(
     // The example and starter lists load with their catalogues when their dialog first opens.
     let lists: Promise<void> | null = null;
     const loadLists = () =>
-        (lists ??= import('./ui/dialogs/example_list').then((module) => {
+        (lists ??= loadPart(() => import('./ui/dialogs/example_list')).then((module) => {
             $('example-list').append(
                 module.createExampleList({ open: (example) => void openExample(example) }).root,
             );
