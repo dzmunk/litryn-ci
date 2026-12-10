@@ -540,7 +540,6 @@
         "object.delete": {"fate": "kept", "place": "Action bar Delete (Del) — the one Delete (C7)", "backing": "E"},
         "object.delete-selection": {"fate": "merged", "into": "object.delete", "place": "Delete acts on the whole selection (C7)", "backing": "E"},
         "object.duplicate": {"fate": "kept", "place": "Action bar Duplicate (Ctrl+D)", "backing": "E"},
-        "object.float": {"fate": "kept", "place": "Action bar Float, for an object written in text; Object › Float", "backing": "E"},
         "object.group": {"fate": "kept", "place": "Action bar Group / Ungroup (Ctrl+Alt+G / Ctrl+Alt+Shift+G)", "backing": "E"},
         "object.isolate": {"fate": "kept", "place": "Object › Isolate; row context menu (workspace only)", "backing": "E"},
         "object.mask": {"fate": "kept", "place": "Action bar Mask ▾ (artwork list); Properties › Layer and mask", "backing": "E"},
