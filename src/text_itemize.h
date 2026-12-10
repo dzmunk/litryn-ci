@@ -2,6 +2,7 @@
 #define LITRYN_TEXT_ITEMIZE_H
 
 #include "typography.h"
+#include <limits.h>
 
 typedef enum litryn_text_item_kind
 {
@@ -106,6 +107,9 @@ typedef struct litryn_text_paragraph
      * (litryn_typography_paragraph_intern), or litryn_typography_no_paragraph; never NULL. A
      * writer interns a changed copy and releases the record it had. */
     const litryn_publishing_paragraph *paragraph_defaults;
+    /* Its break before is a `\\break`'s (litryn_text_flow_break) where its own `break-before:`
+     * starts no page: a page it opens takes no `first:` decorations (LANGUAGE §7). */
+    bool written_break;
     litryn_composition_spec paragraph_composition; /* Explicit block-style contribution. */
     unsigned heading_level;               /* Zero for prose; native semantic block levels 1–6. */
     litryn_authored_origin marker_origin; /* PERSISTENT_EMPTY only; never a Text mapping. */
@@ -278,6 +282,73 @@ typedef struct litryn_text_mapping_record
     litryn_text_item_kind role;
 } litryn_text_mapping_record;
 
+/* The same records as a chunk holds them when every number fits 32 bits (a mapping's origin start
+ * as a signed offset from its supplier's base): half the bytes. A chunk holding a number that does
+ * not fit holds the records above instead. */
+typedef struct litryn_text_item_packed
+{
+    litryn_u32 logical_start, logical_length, first_mapping, mapping_count;
+    unsigned char kind, suppression;
+} litryn_text_item_packed;
+
+typedef struct litryn_text_mapping_packed
+{
+    litryn_u32 supplier, generated_start, generated_length, fragment_index, source_entry,
+        origin_occurrence;
+    int32_t origin_start;
+    litryn_u32 origin_length, logical_start, logical_length;
+    unsigned char origin_role, role;
+} litryn_text_mapping_packed;
+
+/* r packed into *out, or false when a number does not fit (*out then partly written). */
+static inline bool litryn_text_item_pack(const litryn_text_item_record *r,
+                                         litryn_text_item_packed *out)
+{
+    if (r->logical_start > UINT32_MAX || r->logical_length > UINT32_MAX ||
+        r->first_mapping > UINT32_MAX || r->mapping_count > UINT32_MAX ||
+        (unsigned)r->kind > UCHAR_MAX || (unsigned)r->suppression > UCHAR_MAX)
+    {
+        return false;
+    }
+    *out = (litryn_text_item_packed){.logical_start = (litryn_u32)r->logical_start,
+                                     .logical_length = (litryn_u32)r->logical_length,
+                                     .first_mapping = (litryn_u32)r->first_mapping,
+                                     .mapping_count = (litryn_u32)r->mapping_count,
+                                     .kind = (unsigned char)r->kind,
+                                     .suppression = (unsigned char)r->suppression};
+    return true;
+}
+
+static inline bool litryn_text_mapping_pack(const litryn_text_mapping_record *r,
+                                            litryn_text_mapping_packed *out)
+{
+    /* The origin start is modular: one at most 2^31 below the base wraps to near SIZE_MAX. */
+    const size_t o = r->origin_start;
+    const bool below = o > (size_t)INT32_MAX;
+    if (r->supplier > UINT32_MAX || r->generated_start > UINT32_MAX ||
+        r->generated_length > UINT32_MAX || r->fragment_index > UINT32_MAX ||
+        (below && SIZE_MAX - o > (size_t)INT32_MAX) || r->origin_length > UINT32_MAX ||
+        r->logical_start > UINT32_MAX || r->logical_length > UINT32_MAX ||
+        (unsigned)r->origin_role > UCHAR_MAX || (unsigned)r->role > UCHAR_MAX)
+    {
+        return false;
+    }
+    *out = (litryn_text_mapping_packed){
+        .supplier = (litryn_u32)r->supplier,
+        .generated_start = (litryn_u32)r->generated_start,
+        .generated_length = (litryn_u32)r->generated_length,
+        .fragment_index = (litryn_u32)r->fragment_index,
+        .source_entry = r->source_entry,
+        .origin_occurrence = r->origin_occurrence,
+        .origin_start = below ? (int32_t)(-(int64_t)(SIZE_MAX - o) - 1) : (int32_t)o,
+        .origin_length = (litryn_u32)r->origin_length,
+        .logical_start = (litryn_u32)r->logical_start,
+        .logical_length = (litryn_u32)r->logical_length,
+        .origin_role = (unsigned char)r->origin_role,
+        .role = (unsigned char)r->role};
+    return true;
+}
+
 /* A fragment a kept chunk was built from, as nothing that changes between evaluations names it:
  * its supplier by ordinal (SIZE_MAX: it made no record), its origin from the supplier's base. */
 typedef struct litryn_text_fragment_record
@@ -325,8 +396,12 @@ struct litryn_text_chunk
     litryn_allocator allocator;
     size_t references, bytes_held;
     size_t item_count, mapping_count, byte_count, supplier_count, fragment_count;
-    const litryn_text_item_record *items;
-    const litryn_text_mapping_record *mappings;
+    /* Its records, packed or else wide (the other pair NULL): read through
+     * litryn_text_chunk_item and litryn_text_chunk_mapping. */
+    const litryn_text_item_packed *packed_items;
+    const litryn_text_mapping_packed *packed_mappings;
+    const litryn_text_item_record *wide_items;
+    const litryn_text_mapping_record *wide_mappings;
     const unsigned char *bytes;
     bool keepable;
     const litryn_text_fragment_record *fragments;
@@ -337,6 +412,50 @@ struct litryn_text_chunk
     const litryn_text_chunk_reach *reaches;
     bool unmapped_item; /* Some item has no mapping. */
 };
+
+/* A chunk's item i and mapping i, as their records, and mapping i's supplier. */
+static inline litryn_text_item_record litryn_text_chunk_item(const litryn_text_chunk *c, size_t i)
+{
+    if (c->wide_items)
+    {
+        return c->wide_items[i];
+    }
+    const litryn_text_item_packed *p = &c->packed_items[i];
+    return (litryn_text_item_record){.kind = (litryn_text_item_kind)p->kind,
+                                     .suppression = (litryn_text_suppression)p->suppression,
+                                     .logical_start = p->logical_start,
+                                     .logical_length = p->logical_length,
+                                     .first_mapping = p->first_mapping,
+                                     .mapping_count = p->mapping_count};
+}
+
+static inline litryn_text_mapping_record litryn_text_chunk_mapping(const litryn_text_chunk *c,
+                                                                   size_t i)
+{
+    if (c->wide_mappings)
+    {
+        return c->wide_mappings[i];
+    }
+    const litryn_text_mapping_packed *p = &c->packed_mappings[i];
+    return (litryn_text_mapping_record){
+        .supplier = p->supplier,
+        .generated_start = p->generated_start,
+        .generated_length = p->generated_length,
+        .fragment_index = p->fragment_index,
+        .source_entry = p->source_entry,
+        .origin_occurrence = p->origin_occurrence,
+        .origin_role = (litryn_authored_origin_role)p->origin_role,
+        .origin_start = (size_t)(int64_t)p->origin_start, /* Modular, as a wide one is. */
+        .origin_length = p->origin_length,
+        .logical_start = p->logical_start,
+        .logical_length = p->logical_length,
+        .role = (litryn_text_item_kind)p->role};
+}
+
+static inline size_t litryn_text_chunk_supplier(const litryn_text_chunk *c, size_t i)
+{
+    return c->wide_mappings ? c->wide_mappings[i].supplier : c->packed_mappings[i].supplier;
+}
 
 /* Where a chunk stands in its itemization: the first of each kind of record it holds. */
 typedef struct litryn_text_chunk_place
@@ -470,7 +589,8 @@ static inline litryn_text_mapping litryn_text_mapping_at(const litryn_text_itemi
                                                          size_t *at, size_t i)
 {
     const litryn_text_chunk_place *c = &v->chunks[litryn_text_chunk_of_mapping(v, at, i)];
-    const litryn_text_mapping_record *r = &c->chunk->mappings[i - c->mapping];
+    const litryn_text_mapping_record record = litryn_text_chunk_mapping(c->chunk, i - c->mapping);
+    const litryn_text_mapping_record *r = &record;
     const litryn_text_supplier *s = &v->suppliers[c->supplier + r->supplier];
     return (litryn_text_mapping){
         .owner = s->owner,
@@ -494,17 +614,20 @@ static inline litryn_text_item litryn_text_item_at(const litryn_text_itemization
                                                    size_t *at, size_t i)
 {
     const litryn_text_chunk_place *c = &v->chunks[litryn_text_chunk_of_item(v, at, i)];
-    const litryn_text_item_record *r = &c->chunk->items[i - c->item];
-    const litryn_text_mapping_record *first =
-        r->mapping_count ? &c->chunk->mappings[r->first_mapping] : NULL;
-    return (litryn_text_item){.kind = r->kind,
-                              .suppression = r->suppression,
-                              .logical_start = c->logical + r->logical_start,
-                              .logical_length = r->logical_length,
-                              .context =
-                                  first ? v->suppliers[c->supplier + first->supplier].context : 0,
-                              .first_mapping = c->mapping + r->first_mapping,
-                              .mapping_count = r->mapping_count};
+    const litryn_text_item_record record = litryn_text_chunk_item(c->chunk, i - c->item);
+    const litryn_text_item_record *r = &record;
+    return (litryn_text_item){
+        .kind = r->kind,
+        .suppression = r->suppression,
+        .logical_start = c->logical + r->logical_start,
+        .logical_length = r->logical_length,
+        .context =
+            r->mapping_count
+                ? v->suppliers[c->supplier + litryn_text_chunk_supplier(c->chunk, r->first_mapping)]
+                      .context
+                : 0,
+        .first_mapping = c->mapping + r->first_mapping,
+        .mapping_count = r->mapping_count};
 }
 
 /* What an item search finds: the first item whose end is past x, whose end reaches x, or whose

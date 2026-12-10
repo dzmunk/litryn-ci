@@ -109,6 +109,7 @@ export const menuBar: readonly MenuLayout[] = [
             '-',
             'object-menu.isolate',
             '-',
+            'object.float-in-text',
             'selection.show-in-source',
         ],
     },

@@ -54,8 +54,8 @@ Inline math \(a^2 + b^2 = c^2\), and H_{2}O, m^{2} or 1^{st} in ordinary text.
 - A declared name is used by writing it as a command, `\edition`, `\tag(x: 5mm){Methods}`; in
   option values it stays bare, `fill: rust` ([Names](#names)).
 - Values: lengths (`15mm`, `11pt`), percentages, angles (`8deg`), numbers, strings, booleans,
-  symbols (`cover`), records `(top: 2mm, bottom: 4mm)`, lists `[a, b]` and calls
-  (`\ellipse(width: 20mm, height: 10mm)`). Units: `mm`, `cm`, `in`, `pt` (1/72 in), `pc` (pica,
+  symbols (`cover`), records `(top: 2mm, bottom: 4mm)`, lists `[a, b]` (one item may stand
+  alone, `through: column`) and calls (`\ellipse(width: 20mm, height: 10mm)`). Units: `mm`, `cm`, `in`, `pt` (1/72 in), `pc` (pica,
   12 pt), `em`, and `fr` in table column widths. Arithmetic on quantities is exact; a binary `+`
   or `-` needs spaces (`a - 5mm`), a leading minus is a sign (`-5mm`). The value grammar is §12
   "Values".
@@ -114,6 +114,14 @@ bare word is read by the option it stands in ([Names](#names)). [PUBLISHING](PUB
 exact arithmetic and unit meanings. A number can also be read through a
 [shared value](PUBLISHING.md#shared-values), `\let(margin: 0.75in)`, wherever the value matrix
 says so.
+
+**Lists.** Where an option takes a list, one item may be written alone: `through: column` is
+`through: [column]`, `decorations: folio` is `decorations: [folio]`, as `font-family: "Tinos"` is a
+list of one family. `[]` is the empty list, and two or more items need brackets. A group's
+`matrix` and a gradient's stops always take brackets, since one value is never enough there; the
+[value matrix](VALUE_MATRIX.md#one-item-lists) records each option. The rule is an option's: a
+`\let` value is the list or the single value written. The editor writes one item alone wherever
+it writes a list of one, and leaves a list it does not change as it is written.
 
 ### \let
 
@@ -250,7 +258,8 @@ the frame itself: `\frame(x: …, y: …){…}`.
    references continue across producers in reading order.
 6. **Settings inherit downward:** [`\document`](#document) → `\paginate` / `\page` → inserted
    pages; pages in a spread inherit from the document or the paginate that holds the spread.
-   Nearest wins per option; records such as `margin` and `decorations` merge by key.
+   Nearest wins per option; records such as `margin` and `decorations` merge by key, and a
+   `decorations` list sets every key.
    `binding` and `first-page` are `\document`'s alone.
 7. **Sides and blank pages.** Without a binding pages have no sides (side breaks and side
    decorations need one), and spreads still place pages side by side. A blank page inserted by
@@ -638,7 +647,7 @@ Each is at the image naming the file, unless the table says otherwise.
 | rectangle | `wrap-gap` | Insets, none below zero: the space kept around its wrap; with wrap | `0pt` | — | its object style: its `style:` chain, then `for:` styles |
 | rectangle | `wrap-side` | largest, left, right or both (inside or outside with a binding): the side the text takes, both for text on both sides, each line running on from the left into the right; largest when omitted; with wrap | `largest` | — | its object style: its `style:` chain, then `for:` styles |
 | rectangle | `overprint` | none, fill, stroke or both: which paints print over what is under them; none when omitted; on an ellipse, a path, a boolean and a declared outline too, and on a line none or stroke | `none` | — | its object style: its `style:` chain, then `for:` styles |
-| rectangle | `stroke` | a line: a paint (a colour, a tint, a gradient spanning the box the line paints, or none), a `\let` line's name, or a record of `paint`, `width`, `dash` (positive lengths, any number of them, on and off; `[]` is solid), `cap`, `join` and `position`, merging by part with the default line (1pt, solid, butt, miter, center); none when omitted; on an ellipse and a boolean too; a path and a drawn outline also take `start` and `end`, and a line every part but `position` (black when omitted); on a rectangle and a frame, also a record of its edges, `top`, `right`, `bottom` and `left`, each at most once and never beside a line's part, each a line, in place or named with `\let`, running along rounded corners' arcs | `none` | — | its object style: its `style:` chain, then `for:` styles |
+| rectangle | `stroke` | a line: a paint (a colour, a tint, a gradient spanning the box the line paints, or none), a `\let` line's name, or a record of `paint`, `width`, `dash` (a positive length or a list of them, on and off; `[]` is solid), `cap`, `join` and `position`, merging by part with the default line (1pt, solid, butt, miter, center); none when omitted; on an ellipse and a boolean too; a path and a drawn outline also take `start` and `end`, and a line every part but `position` (black when omitted); on a rectangle and a frame, also a record of its edges, `top`, `right`, `bottom` and `left`, each at most once and never beside a line's part, each a line, in place or named with `\let`, running along rounded corners' arcs | `none` | — | its object style: its `style:` chain, then `for:` styles |
 | rectangle | `stroke.top` | a box's line: a paint (a gradient spanning what the line stroking the whole box would), a `\let` line's name, or a record of `paint`, `width`, `dash`, `cap`, `join` and `position`, merging by part with the default line; not stroked when omitted; `right`, `bottom` and `left` the same; on a frame too | `none` | — | no |
 | rectangle | `stroke.cap` | butt, round or square; butt when omitted; on every drawn shape | `butt` | — | no |
 | rectangle | `stroke.join` | miter (limit 4), round or bevel; miter when omitted; on every drawn shape | `miter` | — | no |
@@ -1334,9 +1343,10 @@ the next page is of the other side; a side needs a binding, which gives pages si
 ([\document](#document)). A break the current position already satisfies does nothing. A blank page
 a side break inserts belongs to its paginate and counts in numbering, but carries no decorations,
 holds no column rule and warns of nothing ([PUBLISHING](PUBLISHING.md#spreads-sides-and-numbering)).
-A page that a `page`, `left` or `right` break opens takes its paginate's `first:` decorations. A
-break ends a `keep-with-next` chain: the paragraph before it keeps nothing with it and stays where
-it ends. A break before a list item takes the item's marker with it.
+`first` is where a paginate or a `break-before` starts a page: a page that a
+[`\break`](#space-newline-tab-nobreak-blankline-break) of kind `page`, `left` or `right` opens, as
+Ctrl+Enter writes, takes `left`, `right` or `rest` decorations like any page. A break ends a
+`keep-with-next` chain: the paragraph before it keeps nothing with it and stays where it ends. A break before a list item takes the item's marker with it.
 
 `space-before` is dropped at the top of a column, frame or page, except after an explicit page
 start (`break-before: page`, `left` or `right`, and the top of a paginate's first page), so chapter
@@ -1662,7 +1672,7 @@ and source ownership.
 | `paper` | a colour: the paper's, which the editor's preview paints under each page and the paint `paper` stands for; output never paints it | unset: white, never painted | — | no |
 | `baseline-grid` | a positive absolute Length: the grid's increment, its lines from each frame's columns' top | no grid | — | no |
 | `baseline-grid-start` | a nonnegative absolute Length: the first grid line's distance below the columns' top | `0pt` | — | no |
-| `hyphenate-exceptions` | a record of languages, each a list of Strings: words with a hyphen wherever each may break and nowhere else, single hyphens between letters, each listed once (3260) | `()` | — | no |
+| `hyphenate-exceptions` | a record of languages, each a String or a list of them: words with a hyphen wherever each may break and nowhere else, single hyphens between letters, each listed once (3260) | `()` | — | no |
 | `footnote-rule` | none, a colour (the rule's paint) or a record of `paint` (a colour), `width` (a positive absolute Length), `length` (a positive absolute Length, or `column`, the notes' measure) and `gap` (a nonnegative absolute Length), merging by part with the defaults: the rule over each column's footnote area, `gap` above its first note | `(paint: black, width: 0.5pt, length: 30mm, gap: 4pt)` | — | no |
 | `footnote-space` | a nonnegative absolute Length: the space between a column's text and its footnote area | `8pt` | — | no |
 | `binding` | none, left or right: the edge pages are bound at, which gives pages sides; none when omitted | `none` | — | no |
@@ -1753,7 +1763,7 @@ from structure and `alt`, in reading order. `cmyk-profile:` is embedded in the P
 ([§4](#4-the-two-models-and-how-they-meet)).
 
 ```litryn
-\paginate(chapter-one, size: a5, columns: 2, decorations: [folio], text-style: body){
+\paginate(chapter-one, size: a5, columns: 2, decorations: folio, text-style: body){
 \heading(level: 1){The Lower Reach}
 The river widens below the weir.
 }
@@ -1764,14 +1774,16 @@ The river widens below the weir.
 **Paper.** `size:` names a paper, or `width:` and `height:` give it; `columns` is 1 to 16. `bleed`
 and the document's `slug` are insets beyond the trim, the slug page content area beyond the bleed.
 
-**Decorations** are whole artworks painted on pages, InDesign's parent-page items. `decorations:
-[folio]` paints on every page; by page, `(first: […], left: […], right: […], rest: […])`, the most
-specific key set winning for each page: `first`, then `left` or `right`, then `rest`, then the plain
-list. `first` is the paginate's first page and every page a `break-before` page break opens; `left`
-and `right` need a binding; `rest` is every other page. A designed `\page` takes `left`, `right` and
-`rest`. A nearer record merges with the inherited one by key, and `[]` clears a key. An entry may be
-a use with inputs, `[\header(tone: rust){Results}]`, and varies by page only through a field
-(`\page-number`, `\ref(\heading(level: 1), show: title)`).
+**Decorations** are whole artworks painted on pages, InDesign's parent-page items. A list sets
+every page: `decorations: folio` paints on each, and `decorations: []` on none. A record sets the
+pages its keys name, `(first: […], left: […], right: […], rest: […])`, the most specific key set
+winning for each page: `first`, then `left` or `right`, then `rest`. `first` is where a paginate or a
+`break-before` starts a page, never a page a `\break` alone opens; `left` and `right` need a binding;
+`rest` is every other page. A designed `\page` takes `left`, `right` and `rest`. Over the inherited
+value a nearer list replaces every key and a nearer record only the keys it names, so `(rest: [])`
+clears the other pages and keeps the first. An entry may be a use with inputs,
+`[\header(tone: rust){Results}]`, and varies by page only through a field (`\page-number`,
+`\ref(\heading(level: 1), show: title)`).
 
 **Page numbering.** `numbering:` is a counter style, `none`, or a format with text only before the
 number (`"A-{n}"`, `"{n:i}"`, `"{{A}}-{n}"` for `{A}-1`), exactly a PDF page label (§8
@@ -1835,9 +1847,9 @@ in their order (§5).
 
 A page takes its page settings as a paginate does, from the document, or from its paginate when
 written in its text ([§4](#4-the-two-models-and-how-they-meet) rule 3). Its decorations
-take `left`, `right` and `rest`; an inherited `first:` does not apply to it. An empty `\page` is one
-blank page. Inside a `free` spread it takes `x` and `y`. In a story, a frame's text or an artwork,
-`\page` is not a command of the text.
+take `left`, `right` and `rest`; an inherited `first:` does not apply to it, and one written on it
+is problem 3050. An empty `\page` is one blank page. Inside a `free` spread it takes `x` and `y`.
+In a story, a frame's text or an artwork, `\page` is not a command of the text.
 
 ### \spread
 
@@ -2062,7 +2074,7 @@ included file is edited in its own session within its book
   layer at its source position, as is a paginate's text unless `\paginate(layer:)` says otherwise. A
   decoration's children are top-level children of the page, painted before its own content, each in
   its layer: an artwork painting on a layer holds a top-level `\group(layer: furniture){…}`.
-  `\document(non-printing: [notes])` names layers whose content lays out normally, wraps included,
+  `\document(non-printing: notes)` names layers whose content lays out normally, wraps included,
   but is not painted in output, not tagged and cannot be a reference target
   ([PUBLISHING](PUBLISHING.md#layers)).
 - **Export settings and the release are not language** (P10): PDF standard, compression, image
@@ -3452,7 +3464,7 @@ decoration.
 \artwork(folio){
   \frame(x: 18mm, y: 200mm, width: 40mm, height: 6mm){Page \page-number of \page-count}
 }
-\paginate(decorations: [folio]){The text.}
+\paginate(decorations: folio){The text.}
 ```
 
 #### Exact behaviour
@@ -3662,7 +3674,7 @@ formats, `\verb` and `\verbatim`.
 - Numbers are digits with an optional fraction (`2.5`), with no exponent; a leading `-` is a sign. Quantities have their unit attached: lengths (`15mm`; `mm`, `cm`, `in`, `pt`, `pc`, `em`), percentages (`50%`), angles (`8deg`), and `fr` shares in table column widths. A number written without its unit where a length belongs (`height: 2`) is problem 3331, and a unit no value has (`2i`) 3332, each at the value, which stands in as any value in error does: the option is left out.
 - Quantities are exact rationals, as in the engine's quantity contract; rounding happens once, at layout.
 - Operators: `*` and `/` bind before `+` and `-`; a binary `+` or `-` needs spaces around it; parentheses group. A length plus or minus a length is a length; a length times or divided by a number is a length; a length divided by a length is a number; a percentage times a length is a length; numbers combine as usual. Anything else is a type error.
-- A parenthesised value with a `name:` at its top level is a record; otherwise it is grouping, `(a + b) * 2`. `()` is the empty record. Lists `[a, b]` allow a trailing comma. Symbols (`cover`), `true`, `false` and `none` are bare words, and a call `\name(…)` is a value where an option takes one. A call whose result is a quantity is also an operand of arithmetic, `\gutter(2) + 1mm`, and its arguments may name shared values or call further, as deep as the source nests them.
+- A parenthesised value with a `name:` at its top level is a record; otherwise it is grouping, `(a + b) * 2`. `()` is the empty record. Lists `[a, b]` allow a trailing comma; where an option takes a list, one item may stand alone ([Lists](#values)). Symbols (`cover`), `true`, `false` and `none` are bare words, and a call `\name(…)` is a value where an option takes one. A call whose result is a quantity is also an operand of arithmetic, `\gutter(2) + 1mm`, and its arguments may name shared values or call further, as deep as the source nests them.
 - A literal group `[[…]]` is recognised only as a body (directly after a command name or its options) or as an option value; in prose `[[` is ordinary text. In a value `[[` always opens a literal group, so a list whose first element is a list is written with a space: `[ [1, 2], [3] ]`.
 - In Lua, lengths and percentages are exact quantity objects. A plain Lua number combined with a quantity is first converted to the nearest decimal with nine fractional digits, a tie going to the even last digit, so `(180 - 10) / 3 * mm` gives the same length everywhere.
 

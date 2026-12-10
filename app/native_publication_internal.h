@@ -37,6 +37,12 @@ struct litryn_native_publication
      * litryn_section_unit * each holds a reference on; in a complete output, the buffers
      * (litryn_vector) they stand in: the svg, the packet and the writer's filled ones. */
     litryn_vector pieces, piece_units, held;
+    /* The output's packet layout while it lives (litryn_native_publication_restore_units). */
+    litryn_vector piece_layout;
+    /* The pieces litryn_native_publication_piece_bytes last gave bytes, which its next call lets
+     * go. */
+    size_t window_from, window_end;
+    bool keep_retained;
     litryn_document_semantics *semantics;
     litryn_native_scene *scene;
     /* What a retained story needs to become current, but its graph: none outlives its prepare. */
@@ -206,7 +212,7 @@ litryn_result litryn_native_publication_story_key(const litryn_native_publicatio
 litryn_result litryn_native_publication_anchor_layout(void *user,
                                                       const litryn_text_display *display,
                                                       const unsigned char *breaks,
-                                                      size_t break_count);
+                                                      const bool *firsts, size_t break_count);
 /* Whether the story's placed lines leave its flows' counts exact. */
 bool litryn_native_publication_counts_held(void *user, const litryn_text_layout_report *layout);
 

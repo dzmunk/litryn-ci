@@ -7,6 +7,7 @@ import { say } from '../../messages/say';
 import { installCrop } from './crop_tool';
 import { installDrawTool } from './draw_tool';
 import { installFreeHandles } from './free_handles';
+import { installInTextHandles } from './in_text_handles';
 import { baselineGridLayers, frameGuides, inchRulers } from './guides';
 import type { CanvasContext, CanvasPorts, Gestures, Installation } from './installation';
 import { installHandles } from './object_handles';
@@ -14,7 +15,16 @@ import { svgFactory } from './svg';
 
 export type { CanvasContext, CanvasPorts, CanvasTool } from './installation';
 
-const IDENTITY = ['key', 'root', 'graph', 'tool', 'cropTarget', 'guidesOnly', 'gridLines'] as const;
+const IDENTITY = [
+    'key',
+    'root',
+    'graph',
+    'tool',
+    'cropTarget',
+    'guidesOnly',
+    'gridLines',
+    'inText',
+] as const;
 const same = (a: CanvasContext | null | undefined, b: CanvasContext) =>
     !!a && IDENTITY.every((field) => a[field] === b[field]);
 // The tool a press is made with: a press waits only for an installation of the same tool.
@@ -57,7 +67,12 @@ class CanvasOverlay {
             this.take(installed!);
             return;
         }
+        // The handle the person has focused keeps the focus through any installation again (a
+        // reading of the objects in text installs once more after a publication's).
+        const focused = installed?.root.activeElement as HTMLOrSVGElement | null | undefined;
+        const held = focused?.dataset?.publishingObject;
         this.clear();
+        if (held && !this.gestures.focusFrame) this.gestures.focusFrame = held;
         this.forget(context);
         this.install(context);
     }
@@ -147,8 +162,10 @@ class CanvasOverlay {
             kept: () => this.kept(context),
             add: (layer) => this.layers.push(layer),
         };
+        const select = !context.guidesOnly && (!context.tool || context.tool === 'select');
         this.ports.readInText?.(
             context.root.querySelectorAll('svg.page g[data-object]').length > 0,
+            select && !context.inText && !!context.root.querySelector('svg.page g[data-free]'),
         );
         if (context.gridLines)
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
@@ -168,6 +185,7 @@ class CanvasOverlay {
             return;
         }
         installFreeHandles(inst);
+        installInTextHandles(inst);
         inchRulers(inst);
         const host = context.root.defaultView?.frameElement;
         const focus = this.gestures.focusFrame;

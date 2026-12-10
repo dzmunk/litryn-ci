@@ -2223,20 +2223,23 @@ static litryn_result sign_records(const builder *b, const litryn_text_paragraph 
 {
     const litryn_text_chunk *c = place->chunk;
     const size_t shift = input->logical_start - place->logical;
-    const litryn_text_item_record *records = c->items + (input->first_item - place->item);
     PUT(put_u64(out, input->logical_length));
     PUT(put(out, b->input.utf8 + input->logical_start, input->logical_length));
     PUT(put_u64(out, input->item_count));
     for (size_t i = 0; i < input->item_count; ++i)
     {
-        const litryn_text_item_record *item = &records[i];
+        const litryn_text_item_record record =
+            litryn_text_chunk_item(c, input->first_item - place->item + i);
+        const litryn_text_item_record *item = &record;
         const litryn_u64 head[] = {(litryn_u64)item->kind, item->logical_start - shift,
                                    item->logical_length, (litryn_u64)item->suppression,
                                    item->mapping_count};
         PUT(put_u64s(out, head, sizeof(head) / sizeof(head[0])));
         for (size_t j = 0; j < item->mapping_count; ++j)
         {
-            const litryn_text_mapping_record *m = &c->mappings[item->first_mapping + j];
+            const litryn_text_mapping_record mapping =
+                litryn_text_chunk_mapping(c, item->first_mapping + j);
+            const litryn_text_mapping_record *m = &mapping;
             const litryn_u64 fields[] = {m->logical_start - shift, m->logical_length,
                                          (litryn_u64)m->role, m->supplier};
             PUT(put_u64s(out, fields, sizeof(fields) / sizeof(fields[0])));

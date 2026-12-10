@@ -5,23 +5,34 @@
 #include "litryn/vector.h"
 
 /* Bytes of a publication kept for later ones: a page's paint or key, a packet unit, a story's
- * snapshot chunk. Immutable once made and reference counted; its bytes follow it. Its allocator
- * outlives every holder (a story store's, or the publication's caller's). */
+ * snapshot chunk. Immutable once made and reference counted. Its allocator outlives every holder
+ * (a story store's, or the publication's caller's). A unit whose bytes its publication can make
+ * again from records it holds may let them go between uses (litryn_section_unit_release): then
+ * `bytes` is NULL, and its length and identity stay, until they are given back exactly. */
 typedef struct litryn_section_unit
 {
     litryn_allocator allocator;
     size_t references, length;
+    unsigned char *bytes;
 } litryn_section_unit;
 
 static inline const unsigned char *litryn_section_unit_bytes(const litryn_section_unit *u)
 {
-    return (const unsigned char *)(u + 1);
+    return u->bytes;
 }
 
 /* A unit holding a copy of length bytes, with one reference. */
 litryn_result litryn_section_unit_create(litryn_allocator, const unsigned char *bytes,
                                          size_t length, litryn_section_unit **);
+/* A unit of `length` bytes not yet held: released from the start (litryn_section_unit_restore). */
+litryn_result litryn_section_unit_create_released(litryn_allocator, size_t length,
+                                                  litryn_section_unit **);
 void litryn_section_unit_hold(litryn_section_unit *);
+/* Lets a unit's bytes go; its length stays. */
+void litryn_section_unit_release(litryn_section_unit *);
+/* Gives a released unit its bytes again: `length` bytes equal to its length, copied. */
+litryn_result litryn_section_unit_restore(litryn_section_unit *, const unsigned char *bytes,
+                                          size_t length);
 /* Drops a reference; the last frees the unit. NULL is ignored. */
 void litryn_section_unit_drop(litryn_section_unit *);
 

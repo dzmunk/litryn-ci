@@ -11,8 +11,8 @@
   \rectangle(x: 0in, y: 0.7in, width: 1.6in, height: 0.35in, fill: (r: 30, g: 80, b: 200))
 }
 
-\story(heading, text-style: headline, through: [head]){Blend modes}
-\story(notes, text-style: note, through: [note]){Each cell places the river and a blue band, then a
+\story(heading, text-style: headline, through: head){Blend modes}
+\story(notes, text-style: note, through: note){Each cell places the river and a blue band, then a
 group holding an orange disc with its own blend. Normal paints the disc over them; multiply
 darkens, screen lightens, difference inverts where the disc is light. The disc in the last cell
 sits in a clipped group, which blends within that clip in the PDF as in the preview.}
