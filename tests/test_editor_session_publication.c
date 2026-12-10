@@ -774,6 +774,11 @@ static bool publication_multiline(void)
     }
     const char *boundaries[] = {"\\format(font-size:12pt){A }B", "\\strong{A }B",
                                 "\\format(font-size:12pt){A } B", "A \\format(font-size:12pt){ B}"};
+    /* A line break typed at a scope's edge is `\newline{}`; a space it would leave ending a line
+     * is written `\space{}`. */
+    const char *broken[] = {"\\format(font-size:12pt){A }\\newline{}B", "\\strong{A }\\newline{}B",
+                            "\\format(font-size:12pt){A }\\space{}\\newline{}B",
+                            "A\\newline{} \\format(font-size:12pt){ B}"};
     for (size_t i = 0; i < sizeof(boundaries) / sizeof(*boundaries); ++i)
     {
         const size_t at = (size_t)(strstr(publication_document, "Beta") - publication_document);
@@ -803,9 +808,16 @@ static bool publication_multiline(void)
                                           .target = caret,
                                           .text = "\n",
                                           .length = 1};
+        char typed[2048];
+        CHECK(snprintf(typed, sizeof(typed), "%.*s%s%s", (int)at, publication_document, broken[i],
+                       publication_document + at + 4) > 0);
         CHECK(litryn_editor_session_execute(session, &command, &receipt) == LITRYN_OK &&
-              !receipt.update.committed && bytes_are(session, source) &&
-              litryn_editor_session_history(session).steps == 0);
+              receipt.status == LITRYN_OK && receipt.update.committed &&
+              bytes_are(session, typed) && litryn_editor_session_history(session).steps == 1);
+        command = (litryn_editor_command){.sequence = 3, .revision = 2, .kind = LITRYN_EDITOR_UNDO};
+        CHECK(litryn_editor_session_execute(session, &command, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && bytes_are(session, source) &&
+              litryn_editor_session_history(session).cursor == 0);
         litryn_editor_session_destroy(session);
     }
     return true;
