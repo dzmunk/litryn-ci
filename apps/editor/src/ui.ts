@@ -1,10 +1,10 @@
 import { $, encoder } from './dom';
 import { writeField } from './form_draft';
 import type { EditorPorts } from './editor_ports';
-import { problemName } from './core/problem_names';
+import { problemName, problemTextsReady } from './core/problem_names';
 import type { KeyContext } from './commands/keymap';
 import type { ZoomChoice } from './commands/registry';
-import { fitPageScale, zoomBounded } from './ui/canvas/page_scale';
+import { fitOnOpen, fitPageScale, zoomBounded } from './ui/canvas/page_scale';
 import { createPinch, keepPoint } from './ui/canvas/pinch';
 import { problemRow } from './ui/shell/problem_row';
 import { declaredCommands } from './ui/shell/declared_commands';
@@ -15,6 +15,8 @@ import { type MessageKind, fault, say } from './messages/say';
 import { base64Encode } from './edits/base64';
 import { statusSchedule } from './status_schedule';
 import { loadPart } from './state/code_parts';
+import { zoomSpreads } from './ui/canvas/spread_zoom';
+import { RETURN_KEYBOARD } from './ui/kit/menu';
 
 // Owns activePane, zoom, fitWidth, progressShow and progressHide.
 // Foreign access is restricted to these explicit application ports.
@@ -101,6 +103,7 @@ export function createUi(
     let activePane = 'source';
     let zoom = 1;
     let fitWidth = false;
+    const opening = fitOnOpen(ports.store);
     let progressShow = 0;
     let progressHide = 0;
     // Disable immediately for admission/accessibility, but paint availability only
@@ -269,7 +272,8 @@ export function createUi(
                 : ports.current.problems?.length
                   ? '' // Its rows follow: never "no problems" beside them.
                   : say('editor.no-problems'));
-        if (!ports.pending.length && !ports.sourceComposition)
+        const ready = problemTextsReady(ports.current.problems, status);
+        if (!ports.pending.length && !ports.sourceComposition && ready)
             for (const p of ports.current.problems || [])
                 $('problem-list').append(...problemRow(p, problemName(p), problemPorts));
         const lineSelect = $<HTMLSelectElement>('diagnostic-line');
@@ -365,6 +369,8 @@ export function createUi(
         // Focusing the frame creates no caret or editing permission.
         ports.frame.focus({ preventScroll: true });
     }
+    // A mouse choice in a shell menu gives the keyboard back to the pane being edited, as Word.
+    document.addEventListener(RETURN_KEYBOARD, () => focusEditor());
     // In a narrow window an open source pane fills the centre: the page shows when it closes.
     const narrow = () => matchMedia('(max-width:900px)').matches;
     let sourceOpen = $('workspace').dataset.sourcePane === 'open';
@@ -399,6 +405,7 @@ export function createUi(
         // SVG width is native-produced viewport geometry; never measure text or reflow
         // the document to fit the pane. Each newly published page starts unscaled.
         const width = Math.max(0, ...pages.map((page) => Number(page.getAttribute('width')) || 0));
+        if (!fitWidth && width) zoom = opening.fitted(target) ?? zoom;
         if (fitWidth && width && ports.frame.clientWidth)
             zoom = zoomBounded((ports.frame.clientWidth - 48) / width);
         // Scale the SVG viewport itself: Firefox's getScreenCTM does not include an
@@ -407,6 +414,7 @@ export function createUi(
             page.style.width = `${Number(page.getAttribute('width')) * zoom}px`;
             page.style.height = `${Number(page.getAttribute('height')) * zoom}px`;
         });
+        zoomSpreads(doc, zoom);
         // Canvas glyph layers draw again at the shown scale.
         target.contentWindow?.litrynGlyphRescale?.(zoom);
         ports.showView({ zoom, fitWidth });
@@ -585,6 +593,7 @@ export function createUi(
     function setZoom(value: ZoomChoice) {
         if (sourceOpen && narrow()) showPage();
         fitWidth = value === 'fit';
+        opening.chosen();
         if (typeof value === 'number') zoom = zoomBounded(value);
         if (value === 'page') zoom = zoomBounded(fitPageScale(ports.frame) ?? zoom);
         applyZoom(ports.frame, true);

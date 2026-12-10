@@ -53,6 +53,7 @@ export function setup(answer: (ran: Ran) => Outcome = () => ({ kind: 'ok' })) {
         list: (readonly [string, string])[] | null = null,
         counted: CountedReading | null = null,
         given: ParagraphReading['given'] = {},
+        effective: ParagraphReading['effective'] = {},
     ) => {
         writers.session.set({ document: '1', revision: '4' });
         writers.publication.set({ id: 'p', generation: '1', revision: '4', current: true });
@@ -72,6 +73,7 @@ export function setup(answer: (ran: Ran) => Outcome = () => ({ kind: 'ok' })) {
                 scopes: [{ own: true, cell: false, after: true, style: 'Body', fields: own }],
                 list,
                 counted,
+                effective,
                 given,
                 refused: '',
             },
@@ -79,7 +81,10 @@ export function setup(answer: (ran: Ran) => Outcome = () => ({ kind: 'ok' })) {
     };
     return { ui, ran, caret, read, writers };
 }
-export const hooked = <T extends HTMLElement>(root: HTMLElement, hook: string, tag = 'select') =>
-    root.querySelector<T>(`[data-test="${hook}"] ${tag}`)!;
+export const hooked = <T extends HTMLElement>(
+    root: HTMLElement,
+    hook: string,
+    tag = '.kit-dropdown__trigger',
+) => root.querySelector<T>(`[data-test="${hook}"] ${tag}`)!;
 export const origin = (root: HTMLElement, field: string) =>
     root.querySelector<HTMLElement>(`[data-test="properties.origin"][data-test-key="${field}"]`)!;
