@@ -821,7 +821,7 @@ static litryn_result blank_beside_block(litryn_allocator allocator, const break_
                                         litryn_authored_edit_capability *out_capability,
                                         litryn_authored_edit_measurement *out_measurement)
 {
-    static const unsigned char marker[] = "\\blankline" LITRYN_EDIT_NAME_END;
+    static const unsigned char marker[] = "\\blankline{}";
     const unsigned char *ending;
     size_t ending_length;
     litryn_edit_single_line_ending_bytes(request->line_ending, &ending, &ending_length);
@@ -859,12 +859,6 @@ static litryn_result blank_beside_block(litryn_allocator allocator, const break_
         memcpy(bytes + n, ending, ending_length);
     }
     const size_t at = request->caret.start;
-    status = litryn_edit_end_atoms_at(request->source, request->expected_revision,
-                                      request->expected_length, at, bytes, &n, NULL, &measurement);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
     status = litryn_authored_plan_single(
         allocator,
         (litryn_authored_plan_basis){.source = request->source,
@@ -1830,7 +1824,7 @@ static litryn_result visible_join_plan(litryn_allocator allocator, const join_re
                 capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
                 goto done;
             }
-            static const unsigned char body[] = LITRYN_EDIT_NAME_END;
+            static const unsigned char body[] = "{}";
             edits[i].insert = body;
             edits[i].insert_length = sizeof(body) - 1;
             terminated = true;
@@ -3238,7 +3232,7 @@ static litryn_result structure_plan(
                 /* An empty paragraph on the inner side of the block's brace: the marker, then a
                  * blank line before the text at its start, or a blank line, then the marker,
                  * after the text at its end. */
-                static const unsigned char marker[] = "\\blankline" LITRYN_EDIT_NAME_END;
+                static const unsigned char marker[] = "\\blankline{}";
                 const unsigned char *ending;
                 size_t ending_length;
                 litryn_edit_single_line_ending_bytes(r->line_ending, &ending, &ending_length);
@@ -3257,13 +3251,6 @@ static litryn_result structure_plan(
                     memcpy(bytes + n, ending, ending_length);
                     memcpy(bytes + n + ending_length, ending, ending_length);
                     n += 2 * ending_length;
-                }
-                status =
-                    litryn_edit_end_atoms_at(r->source, r->expected_revision, r->expected_length,
-                                             inner, bytes, &n, NULL, &work);
-                if (status != LITRYN_OK)
-                {
-                    goto finalize;
                 }
                 status = litryn_authored_plan_single(
                     allocator,

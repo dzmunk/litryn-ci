@@ -2206,7 +2206,7 @@ static bool flow_typing_and_seams(void)
          5},
         {FB("block", "\n\nef"), 1, 4, false, 0, false, NULL, FS "Ab\n\n\\block{cd\n\nef}}\n", 4},
         {FB("block", "\n\nef"), 2, 4, false, 0, false, NULL, FS "Ab\n\n\\block{cd\n\nef}}\n", 4},
-        {FB("block", "\n\nef"), 3, 4, false, 0, false, NULL, FB("block", "\n\n\\blankline\n\nef"),
+        {FB("block", "\n\nef"), 3, 4, false, 0, false, NULL, FB("block", "\n\n\\blankline{}\n\nef"),
          4},
 #undef FB
     };

@@ -1163,7 +1163,7 @@ static bool row_line_cell_edits(void)
 /* Enter, a typed line break and Format in a cell's edges and neighbours (LANGUAGE "Tables"), each
  * committed edit equal to cold and each refusal keeping the bytes: Enter at a bare cell's text end
  * and start, at a written cell's end, over a selection across a Strong in one cell and in an empty
- * \\cell{} writes `\\newline`, and so do Enter and a typed line break in a turned cell; Enter
+ * \\cell{} writes `\\newline{}`, and so do Enter and a typed line break in a turned cell; Enter
  * over a selection across a written cell's two paragraphs refuses. A named format is written in a
  * bare and a written cell, an item, a caption and a turned cell; a paragraph style is a cell's, an
  * item's or a caption's own `style:` option (a bare cell's written as the \\cell holding its
@@ -1205,15 +1205,15 @@ static bool cell_edges_and_formats(void)
         bool to_after;
         const char *expected; /* Bytes the edit writes, in the source; NULL: refused. */
     } rows[] = {
-        {0, ENTER, 5, true, 5, true, "{ab cd\\newline | ef}"},
+        {0, ENTER, 5, true, 5, true, "{ab cd\\newline{} | ef}"},
         {0, ENTER, 5, false, 5, false, "{ab cd | \\newline{}ef}"},
         {0, ENTER, 0, false, 0, false, "{\\newline{}ab cd | ef}"},
-        {0, ENTER, 9, true, 9, true, "\\cell{gh\\newline}"},
+        {0, ENTER, 9, true, 9, true, "\\cell{gh\\newline{}}"},
         {0, ENTER, 9, false, 11, true, "| \\newline{}\\strong{k}l}"},
         {0, ENTER, 13, false, 15, true, NULL},
-        {1, ENTER, 2, false, 2, false, "\\cell{\\newline}"},
-        {2, ENTER, 2, false, 2, false, "{ab\\newline\\space{}cd}"},
-        {2, LINE_BREAK, 2, false, 2, false, "{ab\\newline\\space{}cd}"},
+        {1, ENTER, 2, false, 2, false, "\\cell{\\newline{}}"},
+        {2, ENTER, 2, false, 2, false, "{ab\\newline{}\\space{}cd}"},
+        {2, LINE_BREAK, 2, false, 2, false, "{ab\\newline{}\\space{}cd}"},
         {2, NAMED, 0, false, 2, true, "{\\format(accent){ab} cd}"},
         {0, NAMED, 0, false, 2, true, "{\\format(accent){ab} cd | ef}"},
         {0, NAMED, 7, false, 8, true, "\\cell{\\format(accent){g}h}"},

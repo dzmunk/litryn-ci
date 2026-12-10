@@ -20,8 +20,8 @@ export interface PublicationDeps {
     };
     /** Typing on the page that waits for its caret (VisualContinuation). */
     readonly continuation: { readonly active: boolean; readonly pending: number };
-    /** Each document takes its caret with its first publication (core/load_caret.ts). */
-    readonly loadCaret: { place(win: Window): void };
+    /** A document New made takes its caret on its first publication, once. */
+    readonly newDocumentCaret: { wanted(): boolean; placed(): void };
     readonly stageTiming: StageTiming;
     fitWidth(): boolean;
     applyZoom(target?: HTMLIFrameElement, keepCaret?: boolean): void;
@@ -105,6 +105,12 @@ export function installationEnded(p: Publication) {
 }
 
 /** Gives a document New made its caret, once its first publication is shown. */
+export function placeNewDocumentCaret({ deps }: Publication, win: Window) {
+    if (!deps.newDocumentCaret.wanted() || !win.litrynPreview?.isActive()) return;
+    win.litrynPreview.focusOwner(win.litrynPreview.publication);
+    deps.newDocumentCaret.placed();
+}
+
 /** Whether the keyboard is on the page, where an adopted publication keeps it. */
 export function documentFocused({ state, deps }: Publication) {
     return document.activeElement === state.frame || deps.continuation.active;
