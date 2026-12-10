@@ -251,7 +251,10 @@ static bool sections_paint_allocation_failures(void)
                  k < 71 ? "\n\n" : "}\n");
         strcat(doc, paragraph);
     }
-    test_allocator_state memory = {0};
+    static test_allocation tracking[1 << 16];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking,
+                                   .tracking_capacity = sizeof(tracking) / sizeof(tracking[0])};
     litryn_live_native_policy worker = session_native;
     worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
     worker.publication_reuse = LITRYN_PUBLICATION_REUSE_ON;
@@ -398,7 +401,10 @@ static bool released_units_restored(void)
                  k < 89 ? "\n\n" : "}\n");
         strcat(doc, paragraph);
     }
-    test_allocator_state memory = {0};
+    static test_allocation tracking[1 << 16];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking,
+                                   .tracking_capacity = sizeof(tracking) / sizeof(tracking[0])};
     litryn_live_native_policy native[3];
     litryn_live_policy policy[3];
     litryn_editor_session *session[3] = {NULL, NULL, NULL};
@@ -538,7 +544,10 @@ static bool inspection_parts_typing(void)
     }
     litryn_native_capture_limits parts = litryn_native_capture_default_limits();
     parts.inspection.part_regions = 40;
-    test_allocator_state memory = {0};
+    /* The retention and each story's snapshot chunk units are owners beside the session's. */
+    static test_allocation tracking[4096];
+    memset(tracking, 0, sizeof(tracking));
+    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 4096};
     /* As the worker runs it, its reused pages verified. */
     litryn_live_native_policy worker = session_native;
     worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
@@ -823,9 +832,9 @@ static bool publication_extraction(void)
     {
         const char *body, *plain;
         size_t line, logical;
-    } cases[] = {{"B\xc3\xa9\\newline()ta\n\nEnd", "B\xc3\xa9\nta\nEnd", 3, 9},
-                 {"B\xc3\xa9\n\n\\blankline()\n\nEnd", "B\xc3\xa9\n\nEnd", 3, 6},
-                 {"\\strong{B\xc3\xa9}\\newline()ta\n\nEnd", "B\xc3\xa9\nta\nEnd", 3, 9}};
+    } cases[] = {{"B\xc3\xa9\\newline{}ta\n\nEnd", "B\xc3\xa9\nta\nEnd", 3, 9},
+                 {"B\xc3\xa9\n\n\\blankline{}\n\nEnd", "B\xc3\xa9\n\nEnd", 3, 6},
+                 {"\\strong{B\xc3\xa9}\\newline{}ta\n\nEnd", "B\xc3\xa9\nta\nEnd", 3, 9}};
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
     {
@@ -833,7 +842,8 @@ static bool publication_extraction(void)
         char source[2048];
         CHECK(snprintf(source, sizeof(source), "%.*s%s%s", (int)prefix, publication_document,
                        cases[i].body, publication_document + prefix + 4) > 0);
-        test_allocator_state memory = {0};
+        test_allocation tracking[2048] = {0};
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 2048};
         litryn_live_native_policy native = session_native;
         litryn_live_policy policy = session_policy();
         policy.native = &native;
@@ -883,10 +893,10 @@ static bool publication_multiline(void)
     {
         const char *payload, *encoded;
         size_t start, end, caret, line;
-    } cases[] = {{"a\nb", "a\\newline()b", 1, 1, 4, 2},
-                 {"\n", "\\newline()", 1, 1, 2, 2},
-                 {"x\n", "x\\newline", 4, 4, 6, 2},
-                 {"\n\n", "\\newline\\newline", 0, 4, 2, 3}};
+    } cases[] = {{"a\nb", "a\\newline{}b", 1, 1, 4, 2},
+                 {"\n", "\\newline{}", 1, 1, 2, 2},
+                 {"x\n", "x\\newline{}", 4, 4, 6, 2},
+                 {"\n\n", "\\newline{}\\newline{}", 0, 4, 2, 3}};
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
     {
@@ -948,14 +958,10 @@ static bool publication_multiline(void)
         CHECK(litryn_editor_session_execute(session, &command, &receipt) == LITRYN_OK &&
               receipt.status == LITRYN_OK && receipt.update.committed &&
               litryn_editor_session_history(session).steps == 2);
-        /* A letter typed after a bare line break brings the `()` that ends its name. */
         char typed[2048];
-        const size_t encoded_length = strlen(cases[i].encoded);
-        const bool bare =
-            encoded_length >= 8 && !strcmp(cases[i].encoded + encoded_length - 8, "\\newline");
-        const size_t insertion = at + cases[i].start + encoded_length;
-        CHECK(snprintf(typed, sizeof(typed), "%.*s%sZ%s", (int)insertion, expected,
-                       bare ? "()" : "", expected + insertion) > 0 &&
+        const size_t insertion = at + cases[i].start + strlen(cases[i].encoded);
+        CHECK(snprintf(typed, sizeof(typed), "%.*sZ%s", (int)insertion, expected,
+                       expected + insertion) > 0 &&
               bytes_are(session, typed));
         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
               report.status == LITRYN_OK &&
@@ -976,11 +982,11 @@ static bool publication_multiline(void)
     }
     const char *boundaries[] = {"\\format(font-size:12pt){A }B", "\\strong{A }B",
                                 "\\format(font-size:12pt){A } B", "A \\format(font-size:12pt){ B}"};
-    /* A line break typed at a scope's edge is `\newline`; a space it would leave ending a line
-     * is written `\space`. */
-    const char *broken[] = {"\\format(font-size:12pt){A }\\newline()B", "\\strong{A }\\newline()B",
-                            "\\format(font-size:12pt){A }\\space\\newline()B",
-                            "A\\newline \\format(font-size:12pt){ B}"};
+    /* A line break typed at a scope's edge is `\newline{}`; a space it would leave ending a line
+     * is written `\space{}`. */
+    const char *broken[] = {"\\format(font-size:12pt){A }\\newline{}B", "\\strong{A }\\newline{}B",
+                            "\\format(font-size:12pt){A }\\space{}\\newline{}B",
+                            "A\\newline{} \\format(font-size:12pt){ B}"};
     for (size_t i = 0; i < sizeof(boundaries) / sizeof(*boundaries); ++i)
     {
         const size_t at = (size_t)(strstr(publication_document, "Beta") - publication_document);
@@ -1151,7 +1157,8 @@ static bool publication_blocked_proof(void)
         int n = snprintf(source, sizeof(source), "%.*s%s%s", (int)(at - publication_document),
                          publication_document, replacements[variant], at + strlen(replacements[0]));
         CHECK(n > 0 && (size_t)n < sizeof(source));
-        test_allocator_state memory = {0};
+        test_allocation tracking[2048] = {0};
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 2048};
         litryn_live_native_policy native = session_native;
         litryn_live_policy policy = session_policy();
         policy.native = &native;
@@ -1232,7 +1239,8 @@ static bool publication_journal(void)
     memcpy(changed, source, at);
     changed[at] = 'X';
     memcpy(changed + at + 1, source + at, sizeof(publication_document) - at);
-    test_allocator_state memory = {0};
+    test_allocation tracking[2048] = {0};
+    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 2048};
     litryn_live_native_policy native = session_native;
     native.reuse_plans = true;
     litryn_live_policy policy = session_policy();
@@ -1458,7 +1466,8 @@ static bool named_selection_journal(bool paragraph)
     size_t sites = 0;
     for (size_t failure = 0; failure <= sites; ++failure)
     {
-        test_allocator_state memory = {0};
+        test_allocation tracking[2048] = {0};
+        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 2048};
         litryn_live_native_policy native = session_native;
         litryn_live_policy policy = session_policy();
         policy.native = &native;

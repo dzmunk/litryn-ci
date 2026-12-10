@@ -318,7 +318,7 @@ static bool transformed(void)
     cleanup(&s);
     /* Unsafe same-text reconstruction is consumed through the same final cluster API. */
     b = (backend){.unsafe_spaces = true, .concat = true, .patch_advance = 12};
-    CHECK(prepare(&s, "a\\space()b c", 0, &b, LITRYN_TYPESETTING_LTR));
+    CHECK(prepare(&s, "a\\space{}b c", 0, &b, LITRYN_TYPESETTING_LTR));
     CHECK(compose(&s, &b, 15, &c, &cv));
     CHECK(c.work.reconstructions > 0);
     CHECK(justify(c.result, &p, &r, &v));
@@ -353,7 +353,7 @@ static bool suppression(void)
     litryn_line_compose_destroy(c.result);
     cleanup(&s);
     b = (backend){0};
-    CHECK(prepare(&s, "a\\space()longword", 0, &b, LITRYN_TYPESETTING_LTR));
+    CHECK(prepare(&s, "a\\space{}longword", 0, &b, LITRYN_TYPESETTING_LTR));
     CHECK(compose(&s, &b, 25, &c, &cv));
     spacing p = {.stretch = 5, .shrink = 5};
     CHECK(justify(c.result, &p, &r, &v));
@@ -371,10 +371,10 @@ static bool controls(void)
 {
     const char *texts[] = {"",
                            "\\strong{ }",
-                           "\\newline()",
+                           "\\newline{}",
                            "a\n\nb",
                            "a b c",
-                           "a b\\newline()c d",
+                           "a b\\newline{}c d",
                            ("a b\xe2\x80\xa8"
                             "c d"),
                            "אב גד הו longlong",
@@ -397,7 +397,7 @@ static bool controls(void)
             CHECK(justify(c.result, &p, &r, &v));
             if (strcmp(texts[i], "\\strong{ }") == 0)
                 CHECK(v.line_count == 0);
-            if (strcmp(texts[i], "\\newline()") == 0)
+            if (strcmp(texts[i], "\\newline{}") == 0)
                 CHECK(v.line_count == 2 && v.lines[0].final_advance == 0 &&
                       v.lines[1].final_advance == 0);
             for (size_t o = 0; o < v.opportunity_count; ++o)
@@ -435,7 +435,7 @@ static bool controls(void)
     cleanup(&s);
     /* Empty backend output still has an explicit one-space zero-glyph cluster. */
     b = (backend){.empty = true};
-    CHECK(prepare(&s, "\\space()", 0, &b, LITRYN_TYPESETTING_LTR));
+    CHECK(prepare(&s, "\\space{}", 0, &b, LITRYN_TYPESETTING_LTR));
     CHECK(compose(&s, &b, 10, &c, &cv));
     CHECK(justify(c.result, NULL, &r, &v));
     CHECK(v.opportunity_count == 1 && v.opportunities[0].design_advance == 0);
@@ -745,7 +745,7 @@ static bool locality(void)
             memcpy(text + used, "other\n\n", 7);
             used += 7;
         }
-        const char *target = "a b c longlong\\newline()אב גד הו longlong";
+        const char *target = "a b c longlong\\newline{}אב גד הו longlong";
         memcpy(text + used, target, strlen(target));
         used += strlen(target);
         for (size_t i = 0; i < unrelated[n]; ++i)

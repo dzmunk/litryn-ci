@@ -700,7 +700,10 @@ int main(int argc, char **argv)
     const litryn_native_edit_descriptors d = {id, 2, 2, 3, 5, cells, 5, boxes_d, false, NULL, NULL};
     const litryn_native_edit_limits limits = {10,    20,    20,    100000, 10000, 20,
                                               10000, 10000, 10000, 10000,  false, false};
-    test_allocator_state allocations = {0};
+    /* One cell chunk per page (up to 1024 pages below): more live allocations than the default
+     * bookkeeping. */
+    static test_allocation tracking[4096];
+    test_allocator_state allocations = {.tracking = tracking, .tracking_capacity = 4096};
     litryn_native_edit *v = NULL;
     CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &d, limits, &v) ==
           LITRYN_OK);

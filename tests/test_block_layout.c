@@ -163,7 +163,7 @@ static bool failures(void)
 {
     setup s = {0};
     backend b = {0};
-    CHECK(prepare(&s, "a\\newline()b\n\nc", 0, &b, LITRYN_TYPESETTING_LTR));
+    CHECK(prepare(&s, "a\\newline{}b\n\nc", 0, &b, LITRYN_TYPESETTING_LTR));
     litryn_line_compose_report cr;
     litryn_line_compose_view cv;
     CHECK(compose(&s, &b, 100, &cr, &cv));
@@ -313,8 +313,8 @@ static bool topology_and_horizontal(void)
 {
     const char *texts[] = {"",
                            "\\strong{}",
-                           "\\newline()\n\n\\newline()\n\n\\newline()",
-                           "\\newline()\\newline()\n\nz",
+                           "\\newline{}\n\n\\newline{}\n\n\\newline{}",
+                           "\\newline{}\\newline{}\n\nz",
                            "ab­",
                            "a b c"};
     const size_t paragraphs[] = {0, 0, 3, 2, 1, 1};
@@ -393,7 +393,7 @@ static bool mixed_heights(void)
 {
     setup s = {0};
     backend b = {.alternate_faces = true};
-    CHECK(prepare(&s, "a \\format(font-family: \"Other\", font-size: 2em){b}\\newline()c\n\nd", 0,
+    CHECK(prepare(&s, "a \\format(font-family: \"Other\", font-size: 2em){b}\\newline{}c\n\nd", 0,
                   &b, LITRYN_TYPESETTING_LTR));
     litryn_line_compose_report cr;
     litryn_line_compose_view cv;

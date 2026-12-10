@@ -405,10 +405,10 @@ static bool safe_oracle(void)
                            "a\n\nb c",
                            "\\strong{ }",
                            "",
-                           "a\\newline()b",
-                           "\\newline()",
-                           "a\\newline()",
-                           "\\newline()\\newline()",
+                           "a\\newline{}b",
+                           "\\newline{}",
+                           "a\\newline{}",
+                           "\\newline{}\\newline{}",
                            "a\u2028b",
                            "a\u2028",
                            "a\v",
@@ -769,7 +769,7 @@ static bool failure_lifetime(void)
 {
     setup s;
     backend b = {.concat = true, .unsafe_spaces = true};
-    CHECK(prepare(&s, "aa bb­cc dd\\newline()אב גד", 2, &b, LITRYN_TYPESETTING_AUTO));
+    CHECK(prepare(&s, "aa bb­cc dd\\newline{}אב גד", 2, &b, LITRYN_TYPESETTING_AUTO));
     litryn_source_destroy(s.f.source);
     s.f.source = NULL;
     litryn_syntax_tree_destroy(s.f.syntax);
@@ -1010,7 +1010,7 @@ static bool locality(void)
             memcpy(text + used, "other\n\n", 7);
             used += 7;
         }
-        const char *target = "aa bb­cc dd\\newline()אב גד";
+        const char *target = "aa bb­cc dd\\newline{}אב גד";
         memcpy(text + used, target, strlen(target));
         used += strlen(target);
         for (size_t i = 0; i < unrelated[n]; ++i)

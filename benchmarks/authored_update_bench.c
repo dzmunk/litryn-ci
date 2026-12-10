@@ -389,7 +389,7 @@ static bool run(size_t paragraphs, size_t position, size_t edit_count,
 static bool run_fallback(void)
 {
     const char initial[] = "Alpha.\n\nBeta.\n\nLast.\n";
-    const char replacement[] = "\\document() Body \n";
+    const char replacement[] = "\\document{} Body \n";
     counting_allocator counter = {0};
     const litryn_allocator allocator = make_allocator(&counter);
     litryn_source *source = NULL;

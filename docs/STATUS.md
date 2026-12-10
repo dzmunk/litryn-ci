@@ -68,7 +68,7 @@ The engine implements the frozen language of [LANGUAGE](LANGUAGE.md) and [FRONTE
 | --- | --- | --- | --- |
 | Names | works | [FRONTEND](FRONTEND.md) "Commands and attachment" | ASCII letters, digits, inner hyphens; `_` is no name character (`\my_note` is `\my` and text `_note`) |
 | Comments | works | [FRONTEND](FRONTEND.md) "Comments and Lua" | Line comments only; `--[[` in code is a line comment; mid-line `--` in text is prose. The comment-prefix guard may over-refuse edits beside a literal payload line starting `--` |
-| One body; `()` ends a command | works | [LANGUAGE](LANGUAGE.md) §12 | `()` is accepted after any command and ends its name before text; `{}` is always a body, so after a bodiless command it is `CONTENT_COUNT` (16) and on a content command the formats-nothing warning; the editor writes `()` only where the next character needs it |
+| One body; `{}` ends a command | works | [LANGUAGE](LANGUAGE.md) §12 | `\name()` is `EMPTY_OPTIONS`; a nonempty group after a bodiless command is `CONTENT_COUNT` (16); `{}` after a value call is part of the call |
 | Bare braces in text | works | [FRONTEND](FRONTEND.md) "Prose and Content" | Bare `{…}` is `BARE_GROUP` (22); a braced option value is `CONTENT_VALUE` (21); literal braces are `\{` `\}`. Code contexts leave a group to its reader (root Content 3006) |
 | Values and arithmetic | works | [FRONTEND](FRONTEND.md) "Values" | Plain decimals only; escapes `\"` `\\` `\n` `\t` `\u{…}`; binary `+`/`-` without spaces is `OPERATOR_SPACING` (23); length ± percentage is a type error; `bp`/`texpt` unknown; where an option takes a list one item may stand alone ([VALUE_MATRIX](VALUE_MATRIX.md#one-item-lists)), and the editor writes a list of one so |
 | Angles | works | [PUBLISHING](PUBLISHING.md#exact-values) | `deg` makes an Angle; rotations and gradient `angle` take only an Angle, every other field refuses one where written; Lua passes rotation as degrees |
@@ -112,7 +112,7 @@ The engine implements the frozen language of [LANGUAGE](LANGUAGE.md) and [FRONTE
 | Tables | works | [LANGUAGE](LANGUAGE.md) "Tables" | any number of columns, and cells spanning any number of columns and rows, written or built in Lua; `anchor` other than `above` refused; a quarter-turned cell with a footnote mark, spanning table or edge object, and a list in a turned cell, refused by decision, each set upright (3155) |
 | Warning channel | works | [LANGUAGE](LANGUAGE.md) §12 | Warnings 4001–4004, 4006, 4015, 4040–4042, 4047 never block output; none |
 | Accepted deviations | works | [ROADMAP](ROADMAP.md) "Accepted deviations" | `\blankline` and `scoring` kept. Internal words *graphic* and *instance* (wire, SDK, records) not yet renamed; neither is a source spelling |
-| Source writing by the editor | works | [EDITOR_APP](EDITOR_APP.md) | Escapes only `\` `{` `}`; a `--` at a line start is written `\--`; `\space` where a space would collapse; Readable or Compact generated source. Completion offers declared commands only |
+| Source writing by the editor | works | [EDITOR_APP](EDITOR_APP.md) | Escapes only `\` `{` `}`; a `--` at a line start is written `\--`; `\space{}` where a space would collapse; Readable or Compact generated source. Completion offers declared commands only |
 
 ## Pages, frames, placement and images
 

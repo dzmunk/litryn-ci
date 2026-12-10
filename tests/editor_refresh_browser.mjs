@@ -85,7 +85,7 @@ try {
         await b.key('Enter');
         try {
             await b.wait(
-                () => app.snapshot().projection === inStory('Hello world.\n\n\\blankline'),
+                () => app.snapshot().projection === inStory('Hello world.\n\n\\blankline{}'),
             );
         } catch (error) {
             console.log(

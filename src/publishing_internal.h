@@ -661,6 +661,8 @@ litryn_result litryn_publish_declaration_origins(collector *c, litryn_authored_h
 litryn_result litryn_publish_declaration_body(collector *c, litryn_authored_handle h,
                                               litryn_authored_handle *body);
 
+bool litryn_publish_empty_group(collector *c, litryn_authored_handle h);
+
 litryn_result litryn_publish_fields(collector *c, litryn_authored_handle h,
                                     const char *const *names, size_t count, size_t required,
                                     litryn_authored_handle *values);

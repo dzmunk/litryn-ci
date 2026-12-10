@@ -431,11 +431,11 @@ static bool matrix(void)
 {
     const char *texts[] = {"a long",
                            "ab long",
-                           "ab\\space()cd long",
+                           "ab\\space{}cd long",
                            "a b c long",
                            "אבג. long",
                            "אבג abc. long",
-                           "ab\\newline()cd",
+                           "ab\\newline{}cd",
                            "ab\u2028cd",
                            "",
                            "ab­",
@@ -897,7 +897,7 @@ static bool provenance(void)
 
 static bool visual_witnesses(void)
 {
-    const char *text[] = {"ab\\space()cd long", "אבג abc. long"};
+    const char *text[] = {"ab\\space{}cd long", "אבג abc. long"};
     for (unsigned mode = 0; mode < 2; ++mode)
     {
         setup s = {0};
@@ -936,7 +936,7 @@ static bool visual_witnesses(void)
     {
         setup s = {0};
         backend b = {0};
-        CHECK(prepare(&s, "a\\space()b long", 0, &b, LITRYN_TYPESETTING_LTR));
+        CHECK(prepare(&s, "a\\space{}b long", 0, &b, LITRYN_TYPESETTING_LTR));
         litryn_line_compose_report c;
         litryn_line_compose_view cv;
         CHECK(planned(&s, &b, 4, 40, &c, &cv));

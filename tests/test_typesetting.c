@@ -274,7 +274,7 @@ static bool execute(setup *s, backend *b, litryn_typesetting_direction direction
 static bool basics(void)
 {
     const char *texts[] = {
-        "abc", "", "\\newline()", "abc\n\né λ 😀", "é 👩‍💻 🇩🇰", "\\strong{ }"};
+        "abc", "", "\\newline{}", "abc\n\né λ 😀", "é 👩‍💻 🇩🇰", "\\strong{ }"};
     const size_t scalars[] = {3, 0, 1, 8, 9, 0};
     for (unsigned mode = 0; mode < 3; ++mode)
         for (size_t i = 0; i < 6; ++i)
@@ -351,9 +351,9 @@ static bool bidi_scripts(void)
                            "العربية abc אב",
                            "123",
                            "a\u202Ab\u202Cc",
-                           "אב\\newline()abc",
-                           "abc\\newline()אב",
-                           "a\\newline()\\newline()b"};
+                           "אב\\newline{}abc",
+                           "abc\\newline{}אב",
+                           "a\\newline{}\\newline{}b"};
     for (size_t i = 0; i < 7; ++i)
         for (unsigned direction = 0; direction < 3; ++direction)
         {
@@ -581,7 +581,7 @@ static bool refusals(void)
 static bool failures_lifetime(void)
 {
     setup s;
-    CHECK(prepare(&s, "fi\\format{é} אב\\newline()👩‍💻\n\nnext", 2));
+    CHECK(prepare(&s, "fi\\format{é} אב\\newline{}👩‍💻\n\nnext", 2));
     CHECK(litryn_source_compact(s.f.source, litryn_source_revision(s.f.source)) == LITRYN_OK);
     litryn_source_destroy(s.f.source);
     s.f.source = NULL;
@@ -643,8 +643,8 @@ static bool locality(void)
             memcpy(text + used, "other\n\n", 7);
             used += 7;
         }
-        memcpy(text + used, "fi\\format{é}\\newline()אב", strlen("fi\\format{é}\\newline()אב"));
-        used += strlen("fi\\format{é}\\newline()אב");
+        memcpy(text + used, "fi\\format{é}\\newline{}אב", strlen("fi\\format{é}\\newline{}אב"));
+        used += strlen("fi\\format{é}\\newline{}אב");
         for (size_t i = 0; i < unrelated[n]; ++i)
         {
             memcpy(text + used, "\n\nother", 7);

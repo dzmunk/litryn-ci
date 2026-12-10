@@ -327,13 +327,6 @@ static bool name_continues(const litryn_parser_cursor *cursor)
     return litryn_parser_name_continues(byte, byte == '-' ? litryn_parser_peek(cursor, 1) : -1);
 }
 
-/* Whether a dot at the cursor qualifies the name before it: one a letter follows (`\\house.note`);
- * any other dot, a sentence's included, ends the name (`\\tab.`). */
-static bool qualifies(const litryn_parser_cursor *cursor)
-{
-    return litryn_parser_peek(cursor, 0) == '.' && name_start(litryn_parser_peek(cursor, 1));
-}
-
 static bool keyword(litryn_parser_cursor cursor, const char *word)
 {
     if (!litryn_parser_matches(cursor, word))
@@ -378,7 +371,7 @@ static bool exact_unqualified_command(litryn_parser_cursor cursor, const char *n
         return false;
     }
     litryn_parser_advance(&cursor, length);
-    if (name_continues(&cursor) || qualifies(&cursor))
+    if (name_continues(&cursor) || litryn_parser_peek(&cursor, 0) == '.')
     {
         return false;
     }
@@ -390,9 +383,8 @@ static bool exact_unqualified_command(litryn_parser_cursor cursor, const char *n
 }
 
 /* The built-in command's flow at the cursor, or contextual: its name read once (the longest run
- * of name bytes after the backslash, as exact_unqualified_command ends a name, not before a dot a
- * letter follows) and compared with each catalog name, rather than the cursor matched name by name.
- */
+ * of name bytes after the backslash, as exact_unqualified_command ends a name, not before a dot)
+ * and compared with each catalog name, rather than the cursor matched name by name. */
 static command_flow command_flow_at(litryn_parser_cursor cursor)
 {
     char name[16];
@@ -411,7 +403,7 @@ static command_flow command_flow_at(litryn_parser_cursor cursor)
         name[length++] = (char)litryn_parser_peek(&cursor, 0);
         litryn_parser_advance(&cursor, 1);
     }
-    if (length == 0 || qualifies(&cursor))
+    if (length == 0 || litryn_parser_peek(&cursor, 0) == '.')
     {
         return COMMAND_FLOW_CONTEXTUAL;
     }
@@ -456,15 +448,31 @@ static bool inline_body_at(litryn_parser_cursor cursor)
     return false;
 }
 
-/* Built-in text commands that take no body (LANGUAGE §12 "Bodies"): a group after one, `{}`
- * included, is a diagnosed body it does not take. Their names are reserved, so no declaration can
- * give one a body. Page-tree calls and declarations, whose names a declaration may reuse, judge a
- * body where they are read (`fields`). */
+/* Built-in text commands that take no body (LANGUAGE §12 "Bodies"): an empty {} after one
+ * means nothing and only ends its name; any other group after it is a diagnosed second body. Their
+ * names are reserved, so no declaration can give one a body. Page-tree calls and declarations,
+ * whose names a declaration may reuse, drop an empty {} where they are read (`fields`). */
 static bool bodiless_at(litryn_parser_cursor cursor)
 {
     static const char *const names[] = {"space", "tab",      "newline",     "blankline",
                                         "break", "document", "page-number", "page-count",
                                         "ref",   "contents", "endnotes"};
+    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
+    {
+        if (exact_unqualified_command(cursor, names[i], NULL))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Calls written as values whose body is what they describe (LANGUAGE §12 "Bodies": a group's
+ * visual children, a path's segments, a boolean's shapes): an empty {} after one is its empty
+ * body, which its reader judges, never dropped as after any other value call. */
+static bool value_body_at(litryn_parser_cursor cursor)
+{
+    static const char *const names[] = {"group", "path", "union", "intersect", "subtract"};
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i)
     {
         if (exact_unqualified_command(cursor, names[i], NULL))
@@ -829,12 +837,14 @@ static size_t parse_arguments(parser *p)
         return id;
     }
     id = begin(p, LITRYN_SYNTAX_ARGUMENTS, p->cursor.position);
+    const size_t start = p->cursor.position;
     const bool outer_code = p->cursor.code;
     const bool outer_row = p->cursor.row;
     p->cursor.code = true;
     p->cursor.row = false;
     leaf(p, id, LITRYN_SYNTAX_TOKEN, 1);
     open_frame(p, ')');
+    bool written = false; /* Any value, binding or separator inside the parentheses. */
     while (p->result == LITRYN_OK)
     {
         size_t before;
@@ -849,6 +859,7 @@ static size_t parse_arguments(parser *p)
             unexpected(p, id, 1);
             continue;
         }
+        written = true;
         if (peek(p) == ',')
         {
             if (!need_separator)
@@ -887,6 +898,12 @@ static size_t parse_arguments(parser *p)
         {
             recover_unit(p, id);
         }
+    }
+    if (!written && p->result == LITRYN_OK && peek(p) == ')')
+    {
+        /* Optional parentheses are omitted (LANGUAGE): `\page-number`, or `\page-number{}`
+         * before a letter. */
+        diagnose(p, id, LITRYN_SYNTAX_DIAG_EMPTY_OPTIONS, start, p->cursor.position + 1 - start);
     }
     close_frame(p, id);
     p->cursor.code = outer_code;
@@ -1552,7 +1569,7 @@ static size_t parse_brace_literal(parser *p)
 
 static size_t content_arguments(parser *p, size_t owner, content_flow flow, size_t count,
                                 size_t limit, bool lua, bool code, bool brace_literal, bool row,
-                                bool inline_text)
+                                bool inline_text, bool empty_ends)
 {
     while (p->result == LITRYN_OK)
     {
@@ -1561,6 +1578,14 @@ static size_t content_arguments(parser *p, size_t owner, content_flow flow, size
             !(lua && count == 0) && litryn_parser_peek(&look, 0) == '[' && literal_ahead(p, look);
         if (litryn_parser_peek(&look, 0) != '{' && !literal)
         {
+            break;
+        }
+        if ((limit == 0 || (empty_ends && count == 0)) && !literal &&
+            litryn_parser_peek(&look, 1) == '}')
+        {
+            /* An empty {} after a command without a body, or after a call written as a value,
+             * means nothing and only ends its name (LANGUAGE §12 "Tokens"). */
+            leaf(p, owner, LITRYN_SYNTAX_TOKEN, 2);
             break;
         }
         if (limit != 0 && count >= limit)
@@ -1589,8 +1614,8 @@ static size_t content_arguments(parser *p, size_t owner, content_flow flow, size
 static size_t parse_construct(parser *p)
 {
     litryn_parser_cursor name_end;
-    /* A call written as an option value (`for: \\emph`). */
-    const bool value_call = p->value_call;
+    /* A call written as an option value: an empty {} after it is no body (LANGUAGE §12). */
+    const bool value_call = p->value_call && !value_body_at(p->cursor);
     p->value_call = false;
     const litryn_syntax_kind core = explicit_core_kind_at(p->cursor, &name_end);
     /* As a value with no body (`for: \\emph`), emphasis is named like any command. */
@@ -1664,17 +1689,31 @@ static size_t parse_construct(parser *p)
     }
     /* At most one body (LANGUAGE §12); a later group is the surrounding text's. */
     const size_t limit = bodiless ? 0 : 1;
-    content_count = content_arguments(p, id, body_flow, 0, limit, lua_body, code_body,
-                                      brace_literal_body, row_body, inline_body);
+    content_count =
+        content_arguments(p, id, body_flow, 0, limit, lua_body, code_body, brace_literal_body,
+                          row_body, inline_body, value_call && !lua_body);
     if ((lua || style) && content_count == 0)
     {
         missing(p, id, LITRYN_SYNTAX_EXPECT_BYTE, '{');
     }
     if ((space || tab || hard_break || blankline) && p->result == LITRYN_OK)
     {
-        /* An atom with any problem of its own (a body it does not take included) lowers as
+        /* Empty options already carry their own located diagnostic; the atom still lowers as
          * invalid content, never as a live space, break or marker. */
-        bool invalid = p->tree->diagnostics.length != diagnostic_start;
+        bool invalid = false;
+        for (size_t d = diagnostic_start; d < p->tree->diagnostics.length; ++d)
+        {
+            const litryn_syntax_diagnostic *issue =
+                litryn_syntax_table_at(&p->tree->diagnostics, d);
+            if (issue->code == LITRYN_SYNTAX_DIAG_EMPTY_OPTIONS)
+            {
+                node(p, id)->info.flags |= LITRYN_SYNTAX_FLAG_ERROR;
+            }
+            else
+            {
+                invalid = true;
+            }
+        }
         size_t unknown = LITRYN_SYNTAX_NONE; /* A kind that is not one, if alone at fault. */
         if (space_arguments != LITRYN_SYNTAX_NONE)
         {
@@ -3495,32 +3534,20 @@ static litryn_result change_bounds(const litryn_text_transition *transition,
 static litryn_result map_old_owner_start(const incremental_change_bounds *bounds, size_t count,
                                          size_t position, size_t *out)
 {
-    /* The changes are ordered and disjoint: the last one starting before `position` is found by
-     * halving, so each island maps its start in logarithmic time. */
-    size_t before = 0;
-    for (size_t span = count; span > 0;)
-    {
-        const size_t half = span / 2;
-        if (bounds[before + half].old_start < position)
-        {
-            before += half + 1;
-            span -= half + 1;
-        }
-        else
-        {
-            span = half;
-        }
-    }
     size_t old_cursor = 0;
     size_t new_cursor = 0;
-    if (before > 0)
+    for (size_t i = 0; i < count; ++i)
     {
-        if (position < bounds[before - 1].old_end)
+        if (bounds[i].old_start >= position)
+        {
+            break;
+        }
+        if (position < bounds[i].old_end)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        old_cursor = bounds[before - 1].old_end;
-        new_cursor = bounds[before - 1].new_end;
+        old_cursor = bounds[i].old_end;
+        new_cursor = bounds[i].new_end;
     }
     if (position < old_cursor || position - old_cursor > SIZE_MAX - new_cursor)
     {
@@ -3657,26 +3684,6 @@ static litryn_result adjust_forest_tail(litryn_syntax_tree *forest,
     }
     litryn_blocks_destroy(&adjusted);
     return result;
-}
-
-/* Whether an island parsed from `first` that could converge at old entry `candidate`, having
- * consumed the changes before `included`, goes on instead: the next change's island would start
- * before `candidate` and the island holding both starts at `first` too. Reparsing it from `first`
- * would repeat this parse up to here, so it continues, and one island over many adjacent
- * paragraphs costs a parse of them once. */
-static bool island_continues(const litryn_syntax_tree *tree, size_t owner,
-                             const incremental_change_bounds *bounds, size_t count,
-                             size_t first_change, size_t included, size_t first, size_t candidate)
-{
-    if (included >= count)
-    {
-        return false;
-    }
-    const size_t next =
-        content_island_start(tree, owner, bounds[included].old_start, bounds[included].old_end);
-    return next != LITRYN_SYNTAX_NONE && next < candidate &&
-           content_island_start(tree, owner, bounds[first_change].old_start,
-                                bounds[included].old_end) == first;
 }
 
 /* Parse one Content-child island against the final source. minimum_last prevents
@@ -3837,13 +3844,8 @@ static litryn_result parse_content_island(const litryn_syntax_tree *tree,
                     checkpoint_equal(*next, checkpoint(&p, checkpoint_value.root, content_start,
                                                        (content_flow)checkpoint_value.flow)))
                 {
-                    if (!island_continues(tree, owner, bounds, transition->count, first_change,
-                                          included, first, candidate))
-                    {
-                        converged = true;
-                        break;
-                    }
-                    continue;
+                    converged = true;
+                    break;
                 }
             }
             if (checkpoint_value.root && candidate == tree->records.count &&
@@ -3855,9 +3857,7 @@ static litryn_result parse_content_island(const litryn_syntax_tree *tree,
             if (!checkpoint_value.root && peek(&p) == '}' && candidate < tree->records.count &&
                 litryn_syntax_parent_entry(tree, candidate) == owner &&
                 litryn_syntax_record_at(tree, candidate)->as.node.kind == LITRYN_SYNTAX_TOKEN &&
-                entry_start(tree, candidate) == old_end &&
-                !island_continues(tree, owner, bounds, transition->count, first_change, included,
-                                  first, candidate))
+                entry_start(tree, candidate) == old_end)
             {
                 converged = true;
                 break;
@@ -4262,7 +4262,6 @@ static litryn_result update_syntax_multi(litryn_syntax_tree *tree, const litryn_
                                     _Alignof(incremental_island));
     }
     size_t change = 0;
-    size_t reparsed = 0;
     while (result == LITRYN_OK && change < transition->count)
     {
         incremental_island island = {0};
@@ -4293,7 +4292,6 @@ static litryn_result update_syntax_multi(litryn_syntax_tree *tree, const litryn_
             {
                 break;
             }
-            reparsed += island.new_end - island.new_start;
             incremental_island_destroy(&island);
             minimum_last = next_change;
         }
@@ -4315,10 +4313,6 @@ static litryn_result update_syntax_multi(litryn_syntax_tree *tree, const litryn_
                             : publish_content_islands(tree, tokens, transition, owner,
                                                       (incremental_island *)islands_vector.data,
                                                       islands_vector.length, evidence, unsupported);
-    }
-    if (result == LITRYN_OK)
-    {
-        tree->stats.reparsed_bytes = reparsed;
     }
     for (size_t i = 0; i < islands_vector.length; ++i)
     {

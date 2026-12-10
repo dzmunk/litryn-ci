@@ -1068,7 +1068,7 @@ const litrynBuildPreview = async (
                     !event.metaKey &&
                     active
                 ) {
-                    // Enter a new paragraph; Shift+Enter a line break, written `\newline` (the
+                    // Enter a new paragraph; Shift+Enter a line break, written `\newline{}` (the
                     // braces end the name before whatever follows), each an Undo step of its own.
                     const lineBreak = event.shiftKey;
                     if (handOver()) {
