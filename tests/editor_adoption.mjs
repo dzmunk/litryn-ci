@@ -120,7 +120,7 @@ const publication = createPublicationState({
         composing: () => facts.sourceComposition,
     },
     continuation: facts.continuation,
-    newDocumentCaret: { wanted: () => false, placed() {} },
+    loadCaret: { place() {} },
     stageTiming: facts.stageTiming,
     fitWidth: () => facts.fitWidth,
     applyZoom: (...args) => facts.applyZoom(...args),

@@ -354,7 +354,7 @@ The editor is a canvas-first page editor over one authoritative source and journ
 | Selection by unit | works | [EDITOR_APP](EDITOR_APP.md#selection-by-unit) | UAX29 words and sentences with no locale tailoring; the Source pane keeps CodeMirror's word and line clicks |
 | Touch selection | works | [EDITOR_APP](EDITOR_APP.md) "Touch selection" | proven under emulation only, not on a real phone; the phone's own selection bar is not offered over the page's painted text |
 | Pinch zoom | works | [EDITOR_APP](EDITOR_APP.md#pinch-zoom) | Firefox on Linux with `apz.gtk.touchpad_pinch` may zoom before the page sees the gesture; a real touchpad there unmeasured |
-| Caret | works | [EDITOR_APP](EDITOR_APP.md#the-caret) | none |
+| Caret | works | [EDITOR_APP](EDITOR_APP.md#the-caret) | a loaded document's caret: at its first text, or where it rested when this tab had it open before; an undone object change does not select its object |
 | Editing beside structure | works | [EDITING](EDITING.md#the-general-edit) | The general edit takes what planners refuse (headings, blocks, items, wrappers, links, cells, notes, literal text, a cell to text outside its table). Refused: a typed CR; by design, Enter in a caption above its picture (a figure holds no paragraph between them; Shift+Enter breaks the line) |
 | Drawing tools | works | [EDITOR_GUIDE](EDITOR_GUIDE.md) "Shapes" | on a paginate's page Rectangle, Ellipse and Line write the shape free before the line under the drag; Frame and Image there refuse |
 | Objects in text in Select, Layers and Properties | works | [EDITOR_APP](EDITOR_APP.md) "Objects in text" | a path or a visual call only moves; on the page only a free one is chosen, one in its line from Layers |
