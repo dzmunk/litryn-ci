@@ -303,7 +303,9 @@ optimization leaves every bundled example's PDF byte-identical:
 
 `tests/editor_load_browser.mjs` loads the built app, a first visit in a fresh profile and a repeat
 visit in the same tab, and fails when a number exceeds `apps/editor/load-budget.json` (`--write`
-lowers the budgets to the measured numbers with headroom, never raising one). Bytes are the app's
+lowers the budgets to the measured numbers with headroom, never raising one). The gate runs it
+on both routes in both browsers: the native route in the acceptance lane, the browser-engine route
+in the browser-engine lane (`tests/journeys.json`). Bytes are the app's
 own assets fetched before the first publication is shown, the same on both routes and browsers:
 the page 117,497, scripts 816,172 (`app.js` and the chunks it imports), stylesheet 46,967 and the
 two preloaded faces 93,556, 1,074,192 in all. Times in ms from the navigation, one run per lane on

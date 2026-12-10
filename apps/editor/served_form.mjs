@@ -136,6 +136,21 @@ const earlierCopy = (name) => {
     return !!stem && (/\.[0-9a-f]{16}(\.[^.]+)?$/.test(stem) || contentNamed(stem));
 };
 
+// The service worker's code (browser/service.mjs bundled), which reads its release's names,
+// LITRYN_RELEASE and LITRYN_ASSETS, as the served form writes them before it.
+async function serviceWorkerCode(root) {
+    const { build } = await import('esbuild');
+    const result = await build({
+        entryPoints: [path.join(root, 'apps/editor/browser/service.mjs')],
+        bundle: true,
+        write: false,
+        format: 'esm',
+        target: ['chrome120', 'firefox120'],
+        legalComments: 'none',
+    });
+    return Buffer.from(result.outputFiles[0].contents);
+}
+
 // After the manifest: the hashed copies, the service worker holding their map, and the
 // compressed copies of every served file. `earlier` names directories holding an earlier build's
 // compressed copies (another release, a cache), which this build takes where they are of the same
@@ -146,7 +161,15 @@ export async function writeServedForm(out, root, manifest, { earlier = [] } = {}
     for (const name of await fs.readdir(out))
         if (earlierCopy(name)) await fs.rename(path.join(out, name), path.join(kept, name));
         else if (servedOutput(name)) await fs.rm(path.join(out, name));
-    const manifestBytes = await fs.readFile(path.join(out, 'manifest.json'));
+    // The manifest names the service worker's code by its SHA-256, so a release whose worker
+    // alone changes has another manifest: a starting page compares manifests, not workers
+    // (browser/start.mjs).
+    const worker = await serviceWorkerCode(root);
+    const manifestPath = path.join(out, 'manifest.json');
+    const named = JSON.parse(await fs.readFile(manifestPath, 'utf8'));
+    named.serviceWorkerSha256 = sha256(worker);
+    await fs.writeFile(manifestPath, JSON.stringify(named, null, 2) + '\n');
+    const manifestBytes = await fs.readFile(manifestPath);
     const files = { ...manifest.files, 'manifest.json': sha256(manifestBytes) };
     const assets = {};
     for (const [name, sha] of Object.entries(files)) {
@@ -156,19 +179,18 @@ export async function writeServedForm(out, root, manifest, { earlier = [] } = {}
         if (assets[name] !== name)
             await fs.copyFile(path.join(out, name), path.join(out, assets[name]));
     }
-    const { build } = await import('esbuild');
-    await build({
-        entryPoints: [path.join(root, 'apps/editor/browser/service.mjs')],
-        bundle: true,
-        outfile: path.join(out, 'browser-service.js'),
-        format: 'esm',
-        target: ['chrome120', 'firefox120'],
-        define: {
-            LITRYN_RELEASE: JSON.stringify(files['manifest.json']),
-            LITRYN_ASSETS: JSON.stringify(assets),
-        },
-        legalComments: 'none',
-    });
+    // The worker is its code after its release's two names: the release (the manifest's SHA-256)
+    // and the map of file names to hashed names.
+    await fs.writeFile(
+        path.join(out, 'browser-service.js'),
+        Buffer.concat([
+            Buffer.from(
+                `const LITRYN_RELEASE = ${JSON.stringify(files['manifest.json'])};\n` +
+                    `const LITRYN_ASSETS = ${JSON.stringify(assets)};\n`,
+            ),
+            worker,
+        ]),
+    );
     // The release's list of its hashed files, compressed copies included: a host keeps each file
     // while a kept release names it (tools/release_files.mjs).
     const listed = [];

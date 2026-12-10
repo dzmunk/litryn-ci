@@ -821,8 +821,13 @@ holds all. The Language lists offer every language of the release by name and ta
 tags](TEXT_COMPOSITION.md#language-tags)), marked `hyphenation` or `no hyphenation`,
 `lines break between words` and `held offline`. A new release installs as a new worker that fetches
 all its files first and takes over when no page of the old one is open. A page starting from a held
-release first asks the host for a newer one (`registration.update()`; offline or unreachable, the
-held release starts). When there is one and the page is the only one open, it says *Updating
+release first asks the host for a newer one: it fetches the host's `manifest.json` past its worker
+and compares it with the held release's, which names every file of the release and, by its SHA-256,
+the worker's own code (`serviceWorkerSha256`), so a release that changes only the worker changes the
+manifest too. Only when the two differ does it ask the registration (`registration.update()`), whose
+check a browser holds back a second or more; offline or unreachable, the held release starts. A
+page the worker does not control (a reload that bypassed it) asks the registration at once. When
+there is a newer release and the page is the only one open, it says *Updating
 Litryn…* while the new worker fetches its files, and starts again from the new release, never from
 the held one: one reload after a deploy is enough, whether or not the host kept the old release.
 With other pages open (a window another opened counts; frames do not) it starts the held release,
