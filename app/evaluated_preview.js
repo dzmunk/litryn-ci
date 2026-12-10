@@ -221,6 +221,10 @@ const litrynBuildPreview = async (
               blurred: (win) => {
                   if (associated()) rawEditorHost.blurred?.(win);
               },
+              // A caret key whose move reaches a page still pending, made once every page is.
+              complete: (win, move) => {
+                  if (associated()) rawEditorHost.complete?.(win, move);
+              },
               submit: (win, target, action, text, typed) =>
                   associated()
                       ? rawEditorHost.submit(win, target, action, text, typed)
@@ -716,6 +720,33 @@ const litrynBuildPreview = async (
             dy = by(c.top, c.bottom, height, 2 * line);
         if (dx || dy) window.scrollBy(dx, dy);
     };
+    // The keyboard comes to the caret: the editor gives this page's frame the focus, then its
+    // input takes it. A sandboxed frame focuses its own input only while it holds the focus or
+    // on a press (here or in the editor round it): a caret placed with neither, the editor's
+    // window in the background, takes the keyboard when the window comes forward with this
+    // frame focused.
+    let keyboardWanted = false;
+    const focusSink = () => {
+        keyboardWanted = false;
+        inputSink?.focus({ preventScroll: true });
+        inputTransport?.position();
+        return true;
+    };
+    // Whether the input took the keyboard.
+    const takeKeyboard = () => {
+        keyboardWanted = false;
+        // The editor leaves the keyboard in a field or list of its own the person has gone to
+        // since, press or not: their keys go where they put them.
+        if (editorHost?.selection(window) === false) return false;
+        const pressed = navigator.userActivation?.isActive ?? true;
+        if (!editorHost || document.hasFocus() || pressed) return focusSink();
+        keyboardWanted = true;
+        return false;
+    };
+    window.addEventListener('focus', () => {
+        if (keyboardWanted && nativeSelection && !editController) focusSink();
+    });
+    // Whether the keyboard came with the selection.
     const setRange = (a, f, vertical = false, activate = true) => {
         const x = geometry.stop(f).x;
         const next = geometry.editRange(a, f);
@@ -730,15 +761,12 @@ const litrynBuildPreview = async (
         };
         touchSelection?.update();
         if (!vertical) preferredX = x;
-        if (activate) {
-            // The page takes the keyboard unless the editor leaves it in a field the person has
-            // gone to since (a selection settling after the click that made it).
-            if (editorHost?.selection(window) !== false) inputSink?.focus({ preventScroll: true });
-            inputTransport?.position();
-            pane.dataset.inputFocused = String(
-                document.hasFocus() && document.activeElement === inputSink,
-            );
-        }
+        if (!activate) return false;
+        const took = takeKeyboard();
+        pane.dataset.inputFocused = String(
+            document.hasFocus() && document.activeElement === inputSink,
+        );
+        return took;
     };
     const submit = async (
         value,
@@ -1240,20 +1268,41 @@ const litrynBuildPreview = async (
                 : null;
         if (!story) return null;
         let start = null,
-            end = null;
-        for (let i = 0; i < story.targetCount && start === null; ++i)
-            start = geometry.targetEdge(story.firstTarget + i, false);
-        for (let i = story.targetCount - 1; i >= 0 && end === null; --i)
-            end = geometry.targetEdge(story.firstTarget + i, true);
-        return { start, end };
+            end = null,
+            first = 0,
+            last = story.targetCount - 1;
+        for (; first < story.targetCount && start === null; ++first)
+            start = geometry.targetEdge(story.firstTarget + first, false);
+        for (; last >= 0 && end === null; --last)
+            end = geometry.targetEdge(story.firstTarget + last, true);
+        // With pages pending, an edge on one of them, or targets passed over holding no stops
+        // (their text may stand on one), is known only once every page is exact.
+        const waits = (stop, passed) =>
+            !!litrynPreviewLifetime.pendingPages &&
+            (passed || stop === null || geometry.pagePending(geometry.stop(stop).page));
+        return {
+            start,
+            end,
+            startWaits: waits(start, first > 1),
+            endWaits: waits(end, last < story.targetCount - 2),
+        };
     };
-    const selectStory = () => {
+    // A caret key whose move reaches a page still pending goes to the editor, which completes
+    // every page and then makes it here (EDITOR_APP "The caret"): the caret is placed only on an
+    // exact page, never by a pending page's geometry. A move made once they are never waits again.
+    const awaitPages = (move) => {
+        if (!editorHost || move.completed) return false;
+        editorHost.complete(window, { key: move.key, shift: !!move.shift, unit: !!move.unit });
+        return true;
+    };
+    const selectStory = (move = { key: 'a', shift: false, unit: true }) => {
         if (!nativeSelection || editController) {
             refuseKey();
             return;
         }
         try {
             const edges = storyEdges(nativeSelection.focus);
+            if (edges && (edges.startWaits || edges.endWaits) && awaitPages(move)) return;
             if (edges && navigable(edges.start) && navigable(edges.end))
                 setRange(edges.start, edges.end);
         } catch (error) {
@@ -1262,7 +1311,9 @@ const litrynBuildPreview = async (
     };
     // PageDown (down) and PageUp: the caret a view's height on, below or above, at the column it
     // keeps, and the view with it, as Word moves (by lines, so across pages and frames).
-    const pageMove = (shift, down) => {
+    const pageMove = (move) => {
+        const { shift } = move,
+            down = move.key === 'PageDown';
         const focus = nativeSelection.focus;
         const height = document.documentElement.clientHeight;
         const from = geometry.stopPoint(focus);
@@ -1271,7 +1322,10 @@ const litrynBuildPreview = async (
         // A line at a time: at most a view's worth (a view holds fewer lines than this).
         for (let i = 0; i < 4096; ++i) {
             const stop = geometry.move(next, down ? 3 : 2, preferredX);
-            if (stop === null || geometry.pagePending(geometry.stop(stop).page)) break;
+            if (stop === null) break;
+            // The view's worth of lines goes on to a page still pending: the move waits for it.
+            if (geometry.pagePending(geometry.stop(stop).page) && awaitPages(move)) return;
+            if (geometry.pagePending(geometry.stop(stop).page)) break;
             next = stop;
             const at = geometry.stopPoint(next);
             if (Math.abs(at.y - from.y) > height) break;
@@ -1301,15 +1355,26 @@ const litrynBuildPreview = async (
         // The view follows the caret a key moved (EDITOR_APP "The caret").
         revealCaret();
     };
-    const moveFocus = ({ key, shift, unit }) => {
+    const moveFocus = (move) => {
+        const { key, shift, unit } = move;
         try {
             const focus = nativeSelection.focus;
             if (key === 'PageUp' || key === 'PageDown') {
-                pageMove(shift, key === 'PageDown');
+                pageMove(move);
+                return;
+            }
+            if (key === 'a' && unit) {
+                selectStory(move);
                 return;
             }
             if ((key === 'Home' || key === 'End') && unit) {
                 const edges = storyEdges(focus);
+                if (
+                    edges &&
+                    (key === 'End' ? edges.endWaits : edges.startWaits) &&
+                    awaitPages(move)
+                )
+                    return;
                 const next = edges && (key === 'End' ? edges.end : edges.start);
                 if (navigable(next)) setRange(shift ? nativeSelection.anchor : next, next);
                 return;
@@ -1689,21 +1754,22 @@ const litrynBuildPreview = async (
                 return none();
             }
         },
-        // A new document's initial caret: its first editable position, which belongs to
-        // a real story on a real page. A convention of the editor, with no source effect;
-        // with no placed region there is no position and no caret is invented.
-        focusOwner: (token) => {
+        // A loaded document's caret: its first editable position, which belongs to a real
+        // story on a real page, in view. A convention of the editor, with no source effect;
+        // with no placed region there is no position and no caret is invented. With `take`
+        // false the caret shows and the keyboard stays where it is.
+        focusOwner: (token, take = true) => {
             if (token !== pageToken || !active || (editorHost && !associated()) || editController)
                 return false;
             if (nativeSelection) {
-                inputSink?.focus({ preventScroll: true });
-                inputTransport?.position();
+                if (take) takeKeyboard();
                 return true;
             }
-            // A new document's caret starts where reading starts: its first page with text.
+            // The caret starts where reading starts: the first page with text.
             const first = geometry.firstInPageOrder();
             if (first === null) return false;
-            setRange(first, first, false, true);
+            setRange(first, first, false, take);
+            revealCaret();
             return true;
         },
         commandSelection: (token) => {
@@ -1742,11 +1808,17 @@ const litrynBuildPreview = async (
                 inputTransport?.observe().hasIntent ||
                 !(
                     CARET_ARROWS.includes(move?.key) ||
-                    ['Home', 'End', 'PageUp', 'PageDown'].includes(move?.key)
+                    ['Home', 'End', 'PageUp', 'PageDown'].includes(move?.key) ||
+                    (move?.key === 'a' && move.unit)
                 )
             )
                 return false;
-            moveCaret({ key: move.key, shift: !!move.shift, unit: !!move.unit });
+            moveCaret({
+                key: move.key,
+                shift: !!move.shift,
+                unit: !!move.unit,
+                completed: !!move.completed,
+            });
             return true;
         },
         deletionSelection: (token, forward, count = 1) => {
@@ -1826,7 +1898,7 @@ const litrynBuildPreview = async (
                 return -1;
             }
         },
-        revealSelection: (token, target, anchor, focus) => {
+        revealSelection: (token, target, anchor, focus, take = true) => {
             if (
                 token !== pageToken ||
                 !active ||
@@ -1845,10 +1917,10 @@ const litrynBuildPreview = async (
                     geometry.stop(anchor).target !== target
                 )
                     return false;
-                setRange(anchor, focus);
+                const took = setRange(anchor, focus, false, take);
                 inputTransport?.moved();
                 revealCaret();
-                inputSink?.focus({ preventScroll: true });
+                if (took) inputSink?.focus({ preventScroll: true });
                 return true;
             } catch {
                 return false;
@@ -2087,25 +2159,35 @@ window.litrynPreviewReady.catch((error) => {
         inspector.textContent = 'Native preview unavailable: ' + String(error).slice(0, 512);
 });
 
-// Where the page looks (EDITOR_APP "Protocol"): the last page in the viewport plus one, 0
-// before a page is shown. The editor states it with each request, so the worker composes those
-// pages exactly first. Measured once a frame after a scroll, a resize, a change of scale or an
-// installation, never while a request is made.
-let litrynViewportEndValue = 0,
+// Where the page looks (EDITOR_APP "Protocol"): the viewport's first page and its last plus
+// one, [0, 0] before a page is shown. The editor states them with each request, so the worker
+// composes those pages exactly. Measured once a frame after a scroll, a resize, a change of
+// scale or an installation, never while a request is made.
+let litrynViewportValue = [0, 0],
     litrynViewportMeasuring = 0;
 const litrynViewportMeasure = () => {
     litrynViewportMeasuring = 0;
     const pages = document.querySelectorAll('svg.page'),
         bottom = window.innerHeight;
-    // Pages stand in order down the document: the first whose top is below the viewport.
-    let low = 0,
-        high = pages.length;
-    while (low < high) {
-        const middle = (low + high) >> 1;
-        if (pages[middle].getBoundingClientRect().top < bottom) low = middle + 1;
-        else high = middle;
-    }
-    litrynViewportEndValue = low;
+    // Pages stand in order down the document: the first whose `edge` passes `beyond`.
+    const first = (edge, beyond) => {
+        let low = 0,
+            high = pages.length;
+        while (low < high) {
+            const middle = (low + high) >> 1;
+            if (beyond(pages[middle].getBoundingClientRect()[edge])) high = middle;
+            else low = middle + 1;
+        }
+        return low;
+    };
+    const end = first('top', (top) => top >= bottom);
+    litrynViewportValue = [
+        Math.min(
+            first('bottom', (b) => b > 0),
+            end,
+        ),
+        end,
+    ];
 };
 const litrynViewportChanged = () => {
     if (!litrynViewportMeasuring)
@@ -2115,7 +2197,7 @@ window.addEventListener('scroll', litrynViewportChanged, { capture: true, passiv
 window.addEventListener('resize', litrynViewportChanged);
 window.addEventListener('litryn-view', litrynViewportChanged);
 window.addEventListener('load', litrynViewportChanged);
-window.litrynViewportEnd = () => litrynViewportEndValue;
+window.litrynViewport = () => litrynViewportValue;
 
 // One immutable current paint key and at most one candidate. The app still owns
 // URL/revision adoption and source queues; this shell owns only presentation.

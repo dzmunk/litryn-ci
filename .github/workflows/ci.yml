@@ -816,8 +816,12 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ninja-build ccache "$CC" > /dev/null
+          # A runner's package mirror sometimes misses an index; try it three times.
+          for try in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build ccache "$CC" > /dev/null && break
+            [ "$try" = 3 ] && exit 1
+            sleep 20
+          done
           echo "LOGS=$RUNNER_TEMP/logs" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
           mkdir -p "$RUNNER_TEMP/logs"
@@ -881,8 +885,12 @@ jobs:
         with:
           persist-credentials: false
       - run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ninja-build ccache gcc g++ clang llvm poppler-utils > /dev/null
+          # A runner's package mirror sometimes misses an index; try it three times.
+          for try in 1 2 3; do
+            sudo apt-get update -qq && sudo apt-get install -y -qq ninja-build ccache gcc g++ clang llvm poppler-utils > /dev/null && break
+            [ "$try" = 3 ] && exit 1
+            sleep 20
+          done
           echo "LOGS=$RUNNER_TEMP/logs" >> "$GITHUB_ENV"
           echo "B=$RUNNER_TEMP/b" >> "$GITHUB_ENV"
           echo "CCACHE_DIR=$RUNNER_TEMP/ccache" >> "$GITHUB_ENV"
@@ -1059,7 +1067,12 @@ jobs:
           curl -sSfL -o "$RUNNER_TEMP/llvm-mingw.zip" \
             "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/$LLVM_MINGW.zip"
           echo "$LLVM_MINGW_SHA256  $RUNNER_TEMP/llvm-mingw.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/llvm-mingw.zip" -d "$RUNNER_TEMP"
+          # Some runner images lack unzip; 7-Zip is on every one.
+          if command -v unzip > /dev/null; then
+            unzip -q "$RUNNER_TEMP/llvm-mingw.zip" -d "$RUNNER_TEMP"
+          else
+            7z x -y -bd -o"$RUNNER_TEMP" "$RUNNER_TEMP/llvm-mingw.zip" > /dev/null
+          fi
           # Poppler's pdftotext and pdftoppm, which the output tests read PDFs with, from the
           # runner's MSYS2 (Git for Windows' own pdftotext is xpdf's, without -bbox).
           /c/msys64/usr/bin/pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-poppler > /dev/null

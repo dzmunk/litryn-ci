@@ -121,17 +121,20 @@ typedef struct litryn_live_native_policy
      * inspection stop at the last line of the last exact page. Zero: every page. A presentation
      * that serializes itself captures every page. */
     size_t exact_pages;
+    /* With exact_pages: the exact pages are a set (litryn_text_display_request.exact_set), the
+     * window [exact_from, exact_pages), for a story whose publication holds no other. */
+    bool exact_set;
+    size_t exact_from;
+    size_t exact_prefix; /* See litryn_text_display_request.exact_prefix. */
     /* Optional, with exact_pages, borrowed for the call: byte offsets of the session's Source whose
      * pages are exact too (litryn_text_display_request.exact_sources), so the capture may stop
      * later than exact_pages. */
     const size_t *exact_sources;
     size_t exact_source_count;
+    size_t exact_spans; /* See litryn_text_display_request.exact_spans. */
     /* With exact_sources: a later story's stop reads this one's
      * (litryn_text_display_request.sources_read_later). */
     bool sources_read_later;
-    /* With exact_pages: the pages the session holds a last paint of
-     * (litryn_text_display_request.painted_pages). */
-    size_t painted_pages;
     /* Optional: the layout continuation of a capture of this story with the same inputs, stopped
      * before the pages this one wants (litryn_native_presentation.continuation), borrowed for
      * the call. When the layout request may continue it, the capture continues it instead of
@@ -190,9 +193,6 @@ typedef enum litryn_native_stop_refusal
     LITRYN_NATIVE_STOP_TAKEN = 0,
     /* A table's footer rows repeated on an exact page stand on a pending one. */
     LITRYN_NATIVE_STOP_REPEATED_ROWS,
-    /* A pending page would have no last paint to keep: the session shows none of it yet, or the
-     * text runs to more pages than it last did (litryn_text_display_request.painted_pages). */
-    LITRYN_NATIVE_STOP_UNPAINTED,
     LITRYN_NATIVE_STOP_CAUSES
 } litryn_native_stop_refusal;
 

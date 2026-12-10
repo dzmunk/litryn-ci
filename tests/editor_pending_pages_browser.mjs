@@ -1,0 +1,266 @@
+// Opening a long document makes exact only the pages in view; every later page is pending and,
+// with no earlier paint to show, blank: an empty page of its paper's size (PUBLISHING "Pending
+// pages"). A move that reaches a blank page waits until every page is exact, then lands as it
+// does in the document made whole:
+// - Ctrl+End, which puts the caret at the story's end on the last page;
+// - Shift+Ctrl+Home after it, which keeps the selection's other end there;
+// - Page Down, pressed from the first page until it goes past the exact pages;
+// - a click on a blank page, which waits on that page.
+// Each publication's capture is checked against a whole cold one in the worker
+// (LITRYN_PUBLICATION_REUSE=verify), and every page shown is compared with the native artifact.
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import { decodeRun } from './native_svg_oracle.mjs';
+import { launchEditor } from '../tools/editor.mjs';
+import {
+    withEditorBrowser,
+    check,
+    openSourcePane,
+    awaitShownPage,
+} from './editor_browser_driver.mjs';
+import { documentSource, paragraph } from './editor_prose_fixtures.mjs';
+import { paragraphStart } from './story_fixture.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
+
+const [worker, browser = 'google-chrome'] = process.argv.slice(2);
+process.env.LITRYN_PUBLICATION_REUSE = 'verify';
+const source = documentSource(
+    Array.from({ length: 160 }, (_, i) => `Paragraph ${i}. ${paragraph}`).join('\n\n'),
+);
+const storyStart = paragraphStart(source, 0);
+let storyEnd = source.lastIndexOf('\n}');
+while (source[storyEnd - 1] === '\n') storyEnd--;
+const dir = temporaryDirectory('litryn-pending-');
+const file = path.join(dir, 'long.litryn');
+await fs.writeFile(file, source);
+
+// The native artifact's draws per page and the outlines they use (OUTPUT "Glyph runs").
+function artifactPaint(html) {
+    const article = html.slice(html.indexOf('<article id="document"'), html.indexOf('</article>'));
+    const pages = article
+        .split('<section data-page=')
+        .slice(1)
+        .map((section) => {
+            const draws = [];
+            for (const run of section.matchAll(/<g data-lines="[^"]*" data-glyphs="[^"]*"\/>/g))
+                for (const fields of decodeRun(run[0]))
+                    draws.push([
+                        'g' + ((BigInt(fields[1]) << 32n) + BigInt(fields[2])).toString(),
+                        ...fields,
+                    ]);
+            return draws;
+        });
+    const outlines = Object.fromEntries(
+        [...article.matchAll(/<path id="([^"]*)" d="([^"]*)"\/>/g)].map((m) => [m[1], m[2]]),
+    );
+    return { pages, outlines };
+}
+const frame = jsHook('preview.frame');
+const installedPaint = `(()=>{const w=document.querySelector(${frame}).contentWindow,i=w.litrynPreviewInstallation,p=w.litrynPreview.publication,pages=[...w.document.querySelectorAll('svg.page')].map((s,pi)=>{const out=[];for(let k=0;;k++){const a=i.diagnostic(p,pi,k);if(!a)break;out.push([a.outline,...a.fields]);}return out;});const names=[...new Set(pages.flat().map(d=>d[0]))];return{pages,outlines:Object.fromEntries(names.map(n=>[n,i.outline(p,n)]))};})()`;
+
+const app = await launchEditor({
+    worker,
+    editorAssets: process.env.LITRYN_EDITOR_ASSETS,
+    inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
+    family: 'Tinos',
+    fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
+        (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
+    ),
+});
+const modifier = process.platform === 'darwin' ? 'Meta' : 'Control';
+try {
+    await withEditorBrowser(browser, async (b) => {
+        await b.viewport(1440, 1000);
+        await b.navigate(app.url);
+        await awaitShownPage(b);
+        await openSourcePane(b);
+        await b.evaluate('window.confirm=()=>true');
+        // The page shows the current revision and publication, every page exact unless `whole`
+        // is false.
+        const ready = (whole = true) =>
+            b.wait(() =>
+                b.evaluate(
+                    `(()=>{const p=document.querySelector(${frame})?.contentWindow?.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)}&&(${!whole}||!p.pendingPages())&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false';})()`,
+                ),
+            );
+        // The page's sections: how many, which are pending, which are blank (no glyph run).
+        const sections = () =>
+            b.evaluate(
+                `(()=>{const w=document.querySelector(${frame}).contentWindow,s=[...w.document.querySelectorAll('#document > section[data-page]')];return {pending:!!w.litrynPreview.pendingPages(),pages:s.length,marked:s.flatMap((x,i)=>x.hasAttribute('data-pending')?[i]:[]),blank:s.flatMap((x,i)=>{const g=x.querySelector('svg.page');return g&&g.getAttribute('width')&&!g.querySelector('[data-glyphs]')?[i]:[]}),focusPage:w.litrynPreview.selectionState().focusPage};})()`,
+            );
+        const selection = () =>
+            b.evaluate(
+                `(()=>{const m=document.querySelector('.cm-content').cmTile.root.view.state.selection.main;return [m.anchor,m.head];})()`,
+            );
+        // A point on page `page`, scrolled into view.
+        const pageAt = (page, fx, fy) =>
+            b.evaluate(
+                `(()=>{const f=document.querySelector(${frame}),s=f.contentDocument.querySelectorAll('svg.page')[${page}];s.scrollIntoView({block:'start'});const r=f.getBoundingClientRect(),q=s.getBoundingClientRect();return {x:r.left+q.left+q.width*${fx},y:r.top+q.top+q.height*${fy}};})()`,
+            );
+        // Each caret the page places, with whether a page was pending as it did.
+        const recordPlacing = () =>
+            b.evaluate(
+                `(()=>{const h=window.litrynEditorFrame,s=h.selection;window.__placed=[];window.__selection=s;h.selection=(w)=>{window.__placed.push(!!w.litrynPreview?.pendingPages());return s(w);};})()`,
+            );
+        const placed = () =>
+            b.evaluate(
+                '(()=>{const p=window.__placed;window.litrynEditorFrame.selection=window.__selection;delete window.__placed;delete window.__selection;return p;})()',
+            );
+        // The page equals the native artifact of its publication, every page drawn.
+        const paintMatches = async () => {
+            const url = new URL(app.snapshot().artifact.url, app.url).href;
+            const expected = artifactPaint(await (await fetch(url)).text());
+            const actual = await b.evaluate(installedPaint);
+            assert.deepEqual(actual.pages, expected.pages);
+            const used = new Set(expected.pages.flat().map((d) => d[0]));
+            assert.deepEqual(
+                actual.outlines,
+                Object.fromEntries([...used].map((n) => [n, expected.outlines[n]])),
+            );
+        };
+        // Opens the document with the completion of its pages held: its pages past those in
+        // view stay pending and blank.
+        const openHeld = async () => {
+            const before = app.snapshot();
+            await b.evaluate('window.litrynCompletionHeld=true');
+            await b.files(hook('file.open-input'), [file]);
+            await b.wait(
+                () =>
+                    app.snapshot().projection === source &&
+                    (app.snapshot().document !== before.document ||
+                        app.snapshot().revision !== before.revision),
+            );
+            if (!app.snapshot().authorized) await b.clickElement(hook('scripts.trust'));
+            await b.wait(() => app.snapshot().authorized);
+            await ready(false);
+            const opened = await sections();
+            check(
+                opened.pending &&
+                    opened.pages >= 6 &&
+                    opened.blank.length > 0 &&
+                    opened.blank.at(-1) === opened.pages - 1 &&
+                    opened.blank.every((p) => opened.marked.includes(p)) &&
+                    !opened.marked.includes(0),
+                'Open makes the pages in view exact and leaves the last ones pending and blank: ' +
+                    JSON.stringify(opened),
+            );
+            return opened;
+        };
+
+        // Ctrl+End, then Shift+Ctrl+Home.
+        let opened = await openHeld();
+        {
+            const start = await pageAt(0, 0.3, 0.15);
+            await b.click(start.x, start.y);
+            await b.wait(async () => (await sections()).focusPage === 0);
+            await recordPlacing();
+            await b.key('End', [modifier]);
+            await b.wait(async () => (await sections()).focusPage === opened.pages - 1);
+            const log = await placed();
+            check(
+                log.length > 0 && !log.includes(true),
+                'Ctrl+End places its caret only once no page is pending: ' + JSON.stringify(log),
+            );
+            await ready();
+            await b.wait(async () => (await selection())[1] === storyEnd);
+            check(
+                JSON.stringify(await selection()) === JSON.stringify([storyEnd, storyEnd]),
+                'Ctrl+End puts the caret at the story end',
+            );
+            await paintMatches();
+            await b.key('Home', [modifier, 'Shift']);
+            await b.wait(async () => (await sections()).focusPage === 0);
+            await b.wait(async () => (await selection())[1] === storyStart);
+            check(
+                JSON.stringify(await selection()) === JSON.stringify([storyEnd, storyStart]),
+                'Shift+Ctrl+Home keeps the end Ctrl+End reached: ' +
+                    JSON.stringify(await selection()),
+            );
+        }
+
+        // Page Down from the first page until it goes past the pages made exact, then the same
+        // presses in the document made whole.
+        opened = await openHeld();
+        let presses = 0;
+        let landed;
+        {
+            const start = await pageAt(0, 0.3, 0.15);
+            await b.click(start.x, start.y);
+            await b.wait(async () => (await sections()).focusPage === 0);
+            const exact = opened.marked[0];
+            await recordPlacing();
+            for (let page = 0; page < exact && presses < 12; presses++) {
+                const was = await selection();
+                await b.key('PageDown');
+                await b.wait(async () => JSON.stringify(await selection()) !== JSON.stringify(was));
+                page = (await sections()).focusPage;
+            }
+            const log = await placed();
+            check(
+                presses > 0 && !log.includes(true),
+                'Page Down onto a pending page places its caret only once no page is pending: ' +
+                    JSON.stringify(log),
+            );
+            await ready();
+            landed = await selection();
+            await paintMatches();
+        }
+        {
+            const start = await pageAt(0, 0.3, 0.15);
+            await b.click(start.x, start.y);
+            await b.wait(async () => (await sections()).focusPage === 0);
+            for (let i = 0; i < presses; i++) {
+                const was = await selection();
+                await b.key('PageDown');
+                await b.wait(async () => JSON.stringify(await selection()) !== JSON.stringify(was));
+            }
+            check(
+                JSON.stringify(await selection()) === JSON.stringify(landed),
+                `Page Down ×${presses} lands where it does with every page exact: ` +
+                    JSON.stringify([landed, await selection()]),
+            );
+        }
+
+        // A click on a blank page waits there, then lands where it does on the page drawn.
+        opened = await openHeld();
+        {
+            const last = opened.pages - 1;
+            const at = await pageAt(last, 0.5, 0.1);
+            const before = await selection();
+            await b.click(at.x, at.y);
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${frame}).contentDocument.documentElement.hasAttribute('data-press-waiting')`,
+                ),
+            );
+            check(
+                JSON.stringify(await selection()) === JSON.stringify(before),
+                'A press on a blank page places no caret',
+            );
+            await b.evaluate('delete window.litrynCompletionHeld');
+            await ready();
+            await b.wait(async () => (await sections()).focusPage === last);
+            const clicked = await selection();
+            await paintMatches();
+            const again = await pageAt(last, 0.5, 0.1);
+            const away = await pageAt(0, 0.3, 0.15);
+            await b.click(away.x, away.y);
+            await b.wait(async () => (await sections()).focusPage === 0);
+            await pageAt(last, 0.5, 0.1);
+            await b.click(again.x, again.y);
+            await b.wait(async () => (await sections()).focusPage === last);
+            check(
+                JSON.stringify(await selection()) === JSON.stringify(clicked),
+                'A click that waited on a blank page lands where it does on the page drawn: ' +
+                    JSON.stringify([clicked, await selection()]),
+            );
+        }
+        console.log(
+            'PASS pending and blank pages after Open: Ctrl+End, Shift+Ctrl+Home, Page Down and a click',
+        );
+    });
+} finally {
+    await app.close();
+}

@@ -412,7 +412,7 @@ static litryn_result render_view(litryn_allocator a, const litryn_text_display_v
     }
     /* A pending page's paint keeps the retained outlines defined (pending_outlines). */
     const size_t kept_outlines =
-        paging && paging->retained_definitions && v.exact_pages < v.page_count
+        paging && paging->retained_definitions && (v.exact_pages < v.page_count || v.pending)
             ? paging->retained_glyphs_length / (2 * sizeof(litryn_u64))
             : 0;
     if (kept_outlines > SIZE_MAX - used)
@@ -580,7 +580,8 @@ typedef struct publication_paint
 {
     litryn_allocator allocator;
     litryn_text_display_view *parts;
-    size_t exact_pages; /* The parts' fewest (litryn_text_display_view). */
+    size_t exact_pages;  /* The parts' fewest (litryn_text_display_view). */
+    const bool *pending; /* The one part's pending pages before exact_pages, or NULL. */
     litryn_glyph_geometry_page *pages;
     litryn_page_box *boxes;
     litryn_text_display_cluster *clusters;
@@ -727,7 +728,7 @@ static bool line_records(const litryn_text_display_view *v, size_t l, size_t *cl
             return false;
         }
     }
-    else if ((clusters && !r->clusters) || (draws && !r->draws))
+    else if (!r->chunk || (clusters && !r->clusters) || (draws && !r->draws))
     {
         return false;
     }
@@ -782,7 +783,7 @@ static void piece_add(publication_paint *p, litryn_text_display_page_records *pa
     static const litryn_text_display_piece none;
     const litryn_text_display_piece *o = sp ? sp : &none;
     const litryn_text_display_piece q = {
-        .source = sp ? sp->source : NULL,
+        .source = sp ? litryn_text_display_piece_chunk(r, sp) : r->chunk,
         .clusters = !line->cluster_count ? NULL
                     : sp                 ? sp->clusters + (kc - sp->first_cluster)
                                          : r->clusters + kc,
@@ -1023,6 +1024,7 @@ static litryn_result publication_borrow(publication_paint *p, litryn_text_svg_li
                                       .exact_lines = v->exact_lines,
                                       .exact_clusters = v->exact_clusters,
                                       .exact_draws = v->exact_draws,
+                                      .pending = v->pending,
                                       .framed = true};
     return LITRYN_OK;
 }
@@ -1094,6 +1096,12 @@ static litryn_result publication_collect(publication_paint *p,
         TRY(paint_count(v->exact_clusters, &records, &p->cluster_count));
         TRY(paint_count(v->exact_draws, &records, &p->draw_count));
         p->exact_pages = i && p->exact_pages < v->exact_pages ? p->exact_pages : v->exact_pages;
+        /* Pending pages between exact ones are one story's alone (a publication of one). */
+        if (v->pending && count != 1)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        p->pending = v->pending;
         style_base[i] = p->style_count;
         TRY(paint_count(v->draw_style_count, &records, &p->style_count));
         TRY(paint_count(v->gradient_count, &records, &p->gradient_count));
@@ -1176,11 +1184,14 @@ static litryn_result publication_collect(publication_paint *p,
         size_t kc = 0;
         size_t kd = 0;
         const litryn_text_display_piece *sp = NULL;
-        by_pieces = order[i].display < count &&
-                    order[i].line < p->parts[order[i].display].exact_lines &&
-                    line_records(&p->parts[order[i].display], order[i].line, &kc, &kd, &sp);
+        const bool hole =
+            order[i].display < count && order[i].line < p->parts[order[i].display].exact_lines &&
+            !litryn_text_display_line_exact(&p->parts[order[i].display], order[i].line);
+        by_pieces =
+            order[i].display < count && order[i].line < p->parts[order[i].display].exact_lines &&
+            (hole || line_records(&p->parts[order[i].display], order[i].line, &kc, &kd, &sp));
         const litryn_glyph_geometry_line *line =
-            by_pieces ? &p->parts[order[i].display].lines[order[i].line] : NULL;
+            by_pieces && !hole ? &p->parts[order[i].display].lines[order[i].line] : NULL;
         with_records += line && (line->cluster_count || line->glyph_count);
     }
     p->cluster_room = by_pieces ? 0 : p->cluster_count;
@@ -1324,12 +1335,17 @@ static litryn_result publication_collect(publication_paint *p,
         }
         litryn_glyph_geometry_page *page = &p->pages[at];
         ++page->line_count;
-        const bool omit = keep_text && ref.omitted;
+        /* A line of a pending page between exact ones holds no records, as an omitted one. */
+        const bool hole = !litryn_text_display_line_exact(v, ref.line);
+        const bool omit = (keep_text && ref.omitted) || hole;
         const size_t clusters = omit ? 0 : line->cluster_count;
         const size_t glyphs = omit ? 0 : line->glyph_count;
         if (omit)
         {
-            p->lines[i].cluster_count = p->lines[i].glyph_count = 0;
+            if (keep_text)
+            {
+                p->lines[i].cluster_count = p->lines[i].glyph_count = 0;
+            }
             omitted[0] += line->cluster_count;
             omitted[1] += line->glyph_count;
         }
@@ -1355,7 +1371,7 @@ static litryn_result publication_collect(publication_paint *p,
         }
         ++source.next;
         const litryn_text_display_page_records *from = &v->page_records[line->page];
-        if (by_pieces)
+        if (by_pieces && !hole)
         {
             piece_add(p, &p->records[at], v, ref.line, i, cluster, glyph, style_base[ref.display],
                       page_cluster, page_glyph, dx, dy);
@@ -1479,8 +1495,8 @@ static litryn_result publication_collect(publication_paint *p,
     {
         const litryn_glyph_geometry_page *g = &p->pages[i];
         p->records[i] = (litryn_text_display_page_records){
-            .clusters = !by_pieces && g->cluster_count ? p->clusters + g->first_cluster : NULL,
-            .draws = !by_pieces && g->glyph_count ? p->draws + g->first_glyph : NULL,
+            .wide_clusters = !by_pieces && g->cluster_count ? p->clusters + g->first_cluster : NULL,
+            .wide_draws = !by_pieces && g->glyph_count ? p->draws + g->first_glyph : NULL,
             .pieces = by_pieces ? p->records[i].pieces : NULL,
             .piece_count = by_pieces ? p->records[i].piece_count : 0,
             .uses = by_pieces ? p->records[i].uses : NULL,
@@ -1523,6 +1539,7 @@ static litryn_result publication_collect(publication_paint *p,
                                       .exact_lines = line_count,
                                       .exact_clusters = cluster,
                                       .exact_draws = glyph,
+                                      .pending = blank ? NULL : p->pending,
                                       .framed = true};
     return LITRYN_OK;
 }

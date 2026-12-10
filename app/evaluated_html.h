@@ -91,8 +91,11 @@ typedef struct litryn_native_html_parts
     /* Without page_spans, the pages the body holds (a selected story's), each exact: the page
      * table's count. */
     size_t pages;
-    /* The last pages that are pending (PUBLISHING "Pending pages"); 0: every page is exact. */
-    size_t pending_pages;
+    /* The pages that are pending (PUBLISHING "Pending pages"); 0: every page is exact. Of them,
+     * blank_pages have no last paint and are drawn blank. With pending pages, page_states gives
+     * each page's (litryn_text_svg_paging.states): bit 0 pending, bit 1 blank. */
+    size_t pending_pages, blank_pages;
+    const unsigned char *page_states;
     /* Optional, sections with page_spans: per page, the paint svg leaves out, its span empty
      * (litryn_text_svg_paging.refer), or NULL. It stands at its span, as a piece when pieces
      * are given and copied otherwise. */
@@ -138,10 +141,10 @@ typedef struct litryn_native_html_parts
      * built no minimum graph. */
     size_t paragraph_edits[21];
     /* Pages left pending (PUBLISHING "Pending pages"): compositions made again because a story
-     * stopped short of another's stop, then stories made whole instead of stopping, by cause
-     * (litryn_native_stop_refusal from 1: repeated footer rows, a page with no last paint), then
-     * the pending pages' lines geometry took from an earlier capture rather than building
-     * (litryn_text_display_view.pending_taken_lines): the snapshot's pendingPages, after
+     * stopped short of another's stop, stories made whole instead of stopping because of repeated
+     * footer rows (LITRYN_NATIVE_STOP_REPEATED_ROWS), pending pages with no last paint (blank,
+     * blank_pages), then the pending pages' lines geometry left unbuilt
+     * (litryn_text_display_view.unbuilt_lines): the snapshot's pendingPages, after
      * pending_pages. */
     size_t stops[4];
     litryn_u64 optimizer_cpu[4]; /* collect, key, searched paragraphs, ordinary replay */

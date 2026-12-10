@@ -30,7 +30,7 @@ def outputs():
     c = json.loads(CONTRACT.read_text())
     assert c["wordBytes"] == 8 and c["prefixBytes"] == 4 and c["byteOrder"] == "big-endian"
     assert len(c["response"]) == len(set(c["response"])) == 252
-    assert len(c["request"]) == 9 and "version" not in c
+    assert len(c["request"]) == 10 and "version" not in c
     assert re.fullmatch(r"[0-9a-f]{16}", c["payloadLayouts"])
     version = wire_version(c)
     assert len(c["compositionFields"]) == len(set(c["compositionFields"])) == 21

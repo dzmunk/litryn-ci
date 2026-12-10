@@ -1373,6 +1373,10 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
     litryn_layout_unit best_down = 0, best_across = 0;
     for (size_t l = 0; l < d.exact_lines; ++l)
     {
+        if (!litryn_text_display_line_exact(&d, l))
+        {
+            continue;
+        }
         const litryn_glyph_geometry_line *line = &d.lines[l];
         const size_t frame = d.line_frames[l];
         size_t written = 0;
@@ -3670,6 +3674,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
      * (PUBLISHING "Pending pages"). */
     size_t sources[3];
     size_t source_count = 0;
+    size_t spans = 0;
     if (s->local.stated && s->local.edited && s->local.revision == request.revision)
     {
         sources[source_count++] = s->local.end;
@@ -3677,6 +3682,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     if (s->post.revision == request.revision &&
         s->post.source_id.value == request.document.source_id.value)
     {
+        spans = 1; /* The selection, a Find hit's included. */
         sources[source_count++] = s->post.start;
         sources[source_count++] = s->post.start + s->post.length;
     }
@@ -3698,11 +3704,12 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .effects = s->effects,
         .pages = (litryn_publication_reuse)s->policy.native->publication_reuse,
         .exact_pages = s->policy.native->exact_pages,
+        .exact_set = s->policy.native->exact_set,
+        .exact_from = s->policy.native->exact_from,
+        .exact_prefix = s->policy.native->exact_prefix,
         .exact_sources = source_count ? sources : NULL,
         .exact_source_count = source_count,
-        .painted_pages = litryn_publication_retention_painted(
-            s->retention,
-            litryn_font_resources_namespace(litryn_font_opentype_resources(s->fonts))),
+        .exact_spans = spans,
         .paragraph_edits_full = s->policy.native->paragraph_edits_full,
         .authored_lineage = s->authored_lineage,
         .local = s->local.stated && s->local.revision == request.revision

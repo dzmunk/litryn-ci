@@ -1308,9 +1308,15 @@ the paragraph-local edit again.
   in 44), or holds them wide when one of its numbers does not fit. A paragraph whose Text locators, entry state and settings equal a held
   chunk's takes it under the same authored lineage; one with a generated mapping, marker or heading is
   never kept. The evaluated view and the snapshot hold the same chunks, unit i being chunk i.
-- **Shaping** is one retained result per story, patched in place: the longest equal runs of
-  paragraphs at the front and back are kept as pieces of the chunks that shaped them, and only those
-  between are shaped. A paragraph is equal when its signature (its chunk's bytes and records, its place,
+- **Shaping** is one retained result per story, patched in place: Open shapes the story into one
+  reference-counted chunk, the longest equal runs of paragraphs at the front and back of a change
+  stay pieces of the chunks that shaped them, and only those between are shaped, into a new chunk.
+  A record is read through its piece, which past a few pieces an index by record number finds
+  without a search. Records are never copied into another chunk, so whatever holds a chunk holds
+  only the records shaped with it, the paragraphs a change replaced among them. A
+  built composition keeps no copy of the clusters and glyphs it took from shaping: a run whose
+  records equal what its shaping records make of them (checked when it is built) reads them there,
+  holding their chunk, and only the other runs keep their own. A paragraph is equal when its signature (its chunk's bytes and records, its place,
   its contexts by value and its plan inputs) is. Stores end when fonts change. Line-break and
   hyphenation analyses of kept paragraphs follow the patch, each recording the shaping generation it
   was made from, so one left by a failed layout is never kept from.
@@ -1367,7 +1373,13 @@ the paragraph-local edit again.
   each chunk about one extent per line. Under verify the capture from nothing compares equal.
 - **Page records** live in immutable reference-counted chunks read through a page directory of bases,
   numbers relative to their page and run in 32-bit fields (a width refused past, never truncated);
-  consumers walk pages by cursor and hold no pointer into another generation. A matched page
+  consumers walk pages by cursor and hold no pointer into another generation. A chunk packs its
+  records: a cluster in 52 bytes and a draw in 40, starts and origins in 40 bits (128 inches either
+  side of the paper's origin), widths and advances in 32 (half an inch), lines, ordinals and counts in
+  16, faces and horizontal scales numbered in the chunk's own lists, and a cluster's spacing terms,
+  zero for most, kept beside it only when one is not. A record any of whose values would not fit is
+  kept whole, so packing is exact for every record (the view counts those, none for ordinary text);
+  under verify every page read back through its directory equals the records its capture built. A matched page
   references the last capture's chunk; staging takes references before commitment and a failed build
   releases exactly those. Indexes are assembled from page chunks checked by summary, page box, line
   boxes and seams; a segment may stand for a range of a chunk, and a display page may be up to eight
@@ -1504,8 +1516,9 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
 - **Page table** (`app/evaluated_html.c`): a big-endian u64 page count and base generation,
   then per page a big-endian u64 state word and the 32-byte digest of the page's mark unit (zero: no
   marks). Bit 0 is *exact* (set) or *pending* (clear); bit 1 says the page's generated read-only
-  fields (a folio's page count) are pending while its story text is exact; any other bit, or bit 1
-  alone, refuses. The host checks the count against the length; the worker's reply refers to an
+  fields (a folio's page count) are pending while its story text is exact; bit 2 alone says the
+  page is pending with no last paint, drawn blank ([Pending pages](#pending-pages)); any other bit,
+  bit 1 alone or bit 2 beside another refuses. The host checks the count against the length; the worker's reply refers to an
   unchanged table as to a plain unit. A page is pending when the publication left it so
   ([Pending pages](#pending-pages)).
 - **Pending pages on the page.** The installer reads the states (`section_head.ts`) over a body
@@ -1593,9 +1606,12 @@ A publication may be made exact up to a page (`litryn_native_publication_request
 from the session's `litryn_live_native_policy.exact_pages`; 0 makes every page exact) and leave
 every later page *pending*. Composition and placement stay whole: the page count and every keep,
 widow, break and anchored placement are the whole story's. Only what is read off the lines stops at
-the last line of the last exact page: display records, outlines, gaps, inspection regions, editing
-cells, page semantics and paint. A pending page holds no records and blank page and line
-signatures, so no later capture takes anything from it; its packet head has no lines; its paint is
+the last line of the last exact page: glyph geometry (its pages decided first, so that a page taken
+whole counts, then built through the stop alone: `litryn_text_display_stop`,
+`litryn_glyph_geometry_view.built_pages`), display records,
+outlines, gaps, inspection regions, editing cells, page semantics and paint. A pending page holds no records, so no later capture takes records
+from it, but keeps its page and line signatures, which a later capture takes for a page unchanged
+there rather than signing it again; its packet head has no lines; its paint is
 the paint, frames and key it was last painted with, referred to, with the outlines that paint used
 kept defined first; the page table marks it pending. A pending page
 never paints less than it last did: the publication keeps the pictures the last one defined (each
@@ -1625,23 +1641,24 @@ that read the story's last whole capture (or none) keeps its layout past the sto
 display read), held by the story's stopped result with the result it read and counted in the story
 store's retained bytes; a capture of the same story key, reads and plan store wanting more pages
 continues it, reading the graph and realization made again from the same source and the
-presentation the stopped capture read, and only its display is captured (`pageReuse`'s eighth
+presentation the stopped capture read; its glyph geometry builds the pending pages the new stop
+makes exact (`litryn_glyph_geometry_complete`), and only its display is captured (`pageReuse`'s eighth
 count): after a burst of keys, the last one's. A layout that has since changed the plan
 store's shaping or kept lines leaves it unread; a capture that does not continue it, one that leaves
 the story whole, a change of page key and a publication that neither makes nor takes it (a newer
 revision, a cancelled completion) drop it. A pending page's paint
-stays the last publication's. Output (PDF, a standalone
+stays the last publication's, or is blank. Output (PDF, a standalone
 page, facts) is of whole stories and refuses a stopped one.
 
 Pending pages are completed by operation 101 `complete`: a sections publication of the current
-revision exact through the pages it states (at least the viewport's, the edit's and the caret's), or
-through every page when it states 0, each one a new publication identity. Once the session has been
+revision exact on the first pages it states (`exact_prefix`) besides the viewport's, the edit's and
+the caret's, or on every page when it states 0, each one a new publication identity. Once the session has been
 quiet for 250 ms (no input, request, render or query waiting, no press, drag or crop under way on
 the canvas, which a new publication would end, and no field of the publishing controls in use, whose
 fieldset work in flight disables, taking its focus), the page asks for the next batch (while pages
 are pending and the session is not yet quiet, it looks again 250 ms later, since not every end of
 activity starts the wait again),
-which doubles the exact pages, the last one whole (`core/session_queue.ts`). A batch runs between
+which doubles the exact pages before the first pending one, the last batch whole (`core/session_queue.ts`). A batch runs between
 requests, so input waits at most for the one in flight; a batch answered while a gesture begun after
 it was asked is under way is installed when the gesture ends, so the gesture keeps its publication;
 and a completion the page no longer shows is never installed. A publication of the revision shown keeps the caret where it stands when each of
@@ -1657,9 +1674,22 @@ it. Show on Page waits for the publication its place was found in to reach the p
 and going to a place on the page wait only for the revision; when the place is on a page still
 pending, they complete every page and ask again. Saving reads no page and does not wait.
 
-The exact pages run to the furthest of the last page in the viewport (the request's viewport word,
-which the worker gives every sections publication as `exact_pages`), the page of the edit's end and
-the pages of the caret's ends. The last two are byte offsets of the session's Source
+The exact pages are a set, and a key makes no other page exact. For a publication of one story
+(`exact_set`, which every sections publication the worker asks for has) they are:
+
+- the viewport's pages, [first, last] (the request's viewport words, which the worker gives as
+  `exact_from` and `exact_pages`), and a completion's first pages;
+- the page of the edit's end and of each caret end, each with the page after it, onto which a line
+  of it may move;
+- every page between a selection's ends, so a multi-page selection or a Find hit (a selection) is
+  exact whole (`exact_spans`);
+- every page taken whole from an exact page of the last capture, at no cost.
+
+The pages between them stay pending (`litryn_text_display_view.pending`, the pending pages before
+the last exact one; `litryn_glyph_geometry_view.pending` holds their geometry unbuilt), so a key far
+from the viewport makes exact the viewport and the edit's two pages, not every page between. A
+publication of several stories and a capture not asked for a set keep the exact pages a prefix: every page through the furthest of those. The edit's and
+the caret's offsets are byte offsets of the session's Source
 (`litryn_native_publication_request.exact_sources`): a story's display finds the furthest line
 holding each one's logical position through its mappings of that Source (an offset in markup takes
 the text before it; one outside the story's own origins adds none) and stops no earlier than that
@@ -1672,30 +1702,36 @@ A line past the stop may be read before an exact one: a note set at an exact pag
 after its paragraph, which runs on to a pending page. The exact lines then keep their reading order
 by rank: each exact line's order (`litryn_line_box.order`) is its rank among the exact lines'
 orders, so they run over the exact lines alone, as every reader of a stopped display requires, and
-the stop stands.
+the stop stands. A line of a pending page between exact ones takes an order after every exact
+line's.
 
-A capture asked to stop is made whole instead where an exact page would read past the stop, each
-case counted by cause (`litryn_native_report.stops_refused`, summed over the publication's stories):
-a table's footer rows repeated on an exact page that stand on a pending one (the capture is made
-again whole). A page with no last paint to keep is never pending: a capture whose text runs past
-the pages the session last painted with the same font resources
-(`litryn_publication_retention_painted`), as on a document's first publication or an edit that adds
-a page, is made whole at once, the second cause. The snapshot's `pendingPages` states the pages
-left pending, the compositions made again for a raised stop, the two causes' counts, and the
-pending pages' lines whose geometry was taken from an earlier capture rather than built.
+A capture asked to stop is made whole instead where an exact page would read past the stop,
+counted (`litryn_native_report.stops_refused`, summed over the publication's stories): a table's
+footer rows repeated on an exact page that stand on a pending one (the capture is made again
+whole). A pending page with no last paint to keep, as on a document's first publication, past the
+pages an edit adds, or after the font resources changed, is *blank*: its section and an empty page
+of its paper's size (`litryn_text_svg_paging.states`, page state bit 2), and the session keeps no
+paint for it, so it stays blank until it is exact. The snapshot's
+`pendingPages` states the pages left pending, the compositions made again for a raised stop, the
+stops made whole, the blank pages, and the pending pages' lines glyph geometry left unbuilt.
 
 Oracles: under verify, a stopped capture equals a whole cold one on every exact page (display
 records, with the cold one's exact-line orders ranked the same way, `litryn_text_display_prefix_equal`;
 page semantics, regions, cells), and the cold serialization copies each pending page's last paint where the warm one
-refers to it. `pending_pages_keep_their_paint` (`test_publication_locality`) checks exact pages
+refers to it. `stopped_equals_whole` (`test_glyph_geometry`) builds glyph geometry stopped at every
+page and completed in two steps, each step's every allocation failure leaving it as it was: it numbers
+every cluster as the whole build does, builds its pages as it does, and completed it is the whole
+build. `pending_pages_keep_their_paint` (`test_publication_locality`) checks exact pages
 against an always-whole session, pending pages against their last paint, and the publication made
 whole again against a cold open; `pending_pages_keep_their_pictures` checks that every picture a
 pending page's paint places is defined after the only other use is deleted;
 `exact_pages_follow_the_edit` holds the stop to the edit's page past the viewport and to a second
-text's edit, `taken_pages_stay_exact` leaves no page pending after a character typed in place, keeps
+text's edit, `exact_pages_are_a_set` makes exact only the window and an edit's two pages far past
+it, for a first key and a second, and completes the set equal to a cold open, `taken_pages_stay_exact` leaves no page pending after a character typed in place, keeps
 pages pending past a typed character while they are, and completes them from the last whole capture
-equal to a cold open, and `stops_refused_by_cause` counts each cause and holds the stop of a note read after
-its paragraph.
+equal to a cold open, and `stops_refused_by_cause` counts a stop made whole, holds the stop of a note
+read after its paragraph, and leaves the pages after a first publication's stop blank, the stop
+standing when an edit adds pages.
 
 ## Images and project bytes
 

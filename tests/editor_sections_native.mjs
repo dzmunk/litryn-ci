@@ -182,7 +182,7 @@ for (const row of rows) {
         );
         assert.equal(edited.status, 0);
         const revision = Number(edited.revision);
-        w.viewport = 1;
+        w.viewport = [0, 1];
         const stopped = await w.request(19, 1, 0, revision);
         const first = exact(stopped).indexOf(0);
         assert(first >= 1 && first < pages - 1, `exact through ${first} of ${pages}`);
@@ -210,6 +210,75 @@ for (const row of rows) {
         console.log(
             JSON.stringify({ case: 'completion', pages, stopped: first, completedWhole: true }),
         );
+    } finally {
+        w.close();
+    }
+}
+// Keys while pages are pending (PUBLISHING "Pending pages"): with the viewport on the first page, an
+// edit there leaves later pages pending; two keys at the last page then each publish only what
+// changed, referring to the units the last publication sent (a pending page's empty packet head
+// among them) rather than sending the sections whole; and after a completion a key is served.
+{
+    const row = rows.find((r) => r.name === 'varied-prose-100');
+    const w = new EditorWorker(executable, [
+        'Tinos',
+        ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map(
+            (f) => `dependencies/fonts/tinos/Tinos-${f}.ttf`,
+        ),
+    ]);
+    let written = 0;
+    w.child.stdout.on('data', (chunk) => (written += chunk.length));
+    const pending = (reply) => {
+        const table = sections(reply.sections).pageTable;
+        return Array.from(
+            { length: (table.length - 16) / 40 },
+            (_, i) => !(table.readUInt32BE(16 + 40 * i + 4) & 1),
+        ).filter(Boolean).length;
+    };
+    try {
+        assert.equal((await w.request(1, 1, 0, 0, Buffer.from(row.source))).status, 0);
+        assert.equal((await w.request(8, 1, 1, 1)).status, 0);
+        assert.equal((await w.request(19, 1, 0, 1)).renderStatus, 0);
+        let revision = 1,
+            sequence = 2,
+            source = row.source;
+        const type = async (at, text) => {
+            const typed = await w.request(
+                2,
+                1,
+                sequence++,
+                revision,
+                encodeChanges([{ from: at, to: at, text }]),
+                1,
+            );
+            assert.equal(typed.status, 0);
+            revision = Number(typed.revision);
+            source = source.slice(0, at) + text + source.slice(at);
+            written = 0;
+            const reply = await w.request(19, 1, 0, revision);
+            assert.equal(reply.renderStatus, 0);
+            return { reply, bytes: written };
+        };
+        w.viewport = [0, 1];
+        const at = source.indexOf('Composition begins');
+        const first = await type(
+            at,
+            'Words added here make the paragraph longer by more than two whole lines of its ' +
+                'page, so that every later line moves down and each later page changes with it. ',
+        );
+        assert(pending(first.reply) > 0, 'later pages pending');
+        const keys = [];
+        for (let k = 0; k < 2; ++k) {
+            const { reply, bytes } = await type(source.lastIndexOf('.'), 'Z');
+            assert(pending(reply) > 0, 'pages stay pending');
+            assert(bytes < reply.sections.length / 2, `${bytes} of ${reply.sections.length} sent`);
+            keys.push([bytes, reply.sections.length]);
+        }
+        const stop = Buffer.alloc(8);
+        assert.equal((await w.request(101, 1, 0, revision, stop)).renderStatus, 0);
+        const after = await type(source.lastIndexOf('.'), 'Z');
+        assert(after.bytes < after.reply.sections.length / 2);
+        console.log(JSON.stringify({ case: 'keys while pending', keys }));
     } finally {
         w.close();
     }

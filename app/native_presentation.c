@@ -1339,7 +1339,8 @@ static litryn_result collect_figures(litryn_allocator a, litryn_native_presentat
          * (a pending page is not painted). */
         const litryn_glyph_geometry_line *line = &display.lines[i];
         for (size_t at = litryn_text_object_from(&items, line->logical_start);
-             s == LITRYN_OK && i < display.exact_lines && at < items.object_count &&
+             s == LITRYN_OK && litryn_text_display_line_exact(&display, i) &&
+             at < items.object_count &&
              items.objects[at].logical_start < line->logical_start + line->logical_length;
              ++at)
         {
@@ -2244,11 +2245,12 @@ static litryn_result exact_repeats(litryn_native_presentation *p)
     TRY(litryn_text_display_get(litryn_render_frame_display(p->frame), &d));
     litryn_native_table_repeat *r = p->table_repeats.data;
     size_t kept = 0;
-    for (size_t k = 0; d.exact_lines < d.line_count && k < p->table_repeats.length; ++k)
+    const bool stopped = d.exact_lines < d.line_count || d.pending;
+    for (size_t k = 0; stopped && k < p->table_repeats.length; ++k)
     {
-        if (r[k].anchor < d.exact_lines)
+        if (litryn_text_display_line_exact(&d, r[k].anchor))
         {
-            if (r[k].line >= d.exact_lines)
+            if (!litryn_text_display_line_exact(&d, r[k].line))
             {
                 p->stop_refused = LITRYN_NATIVE_STOP_REPEATED_ROWS;
                 return LITRYN_OK;
@@ -2256,7 +2258,7 @@ static litryn_result exact_repeats(litryn_native_presentation *p)
             r[kept++] = r[k];
         }
     }
-    p->table_repeats.length = d.exact_lines < d.line_count ? kept : p->table_repeats.length;
+    p->table_repeats.length = stopped ? kept : p->table_repeats.length;
     return LITRYN_OK;
 }
 
@@ -4134,11 +4136,17 @@ void litryn_native_presentation_destroy(litryn_native_presentation *p)
     *p = (litryn_native_presentation){0};
 }
 
-/* Whether two inspections hold equal regions and contributors on their pages before `pages`
- * (SIZE_MAX: on every page), x holding none on a later page: regions run in page order, so those
- * are each one's first ones. */
+/* Whether x's page p is one it holds records for: every page with no display (a whole capture). */
+static bool held_page(const litryn_text_display_view *d, size_t p)
+{
+    return !d || litryn_text_display_page_exact(d, p);
+}
+
+/* Whether two inspections hold equal regions and contributors on the pages x's display `d` makes
+ * exact (NULL: every page, and as many of each), x holding none on another page: regions run in
+ * page order, so y's on those pages, in order, are x's. */
 static bool captures_equal(const litryn_native_inspection *x, const litryn_native_inspection *y,
-                           size_t pages)
+                           const litryn_text_display_view *d)
 {
     litryn_inspection_view a;
     litryn_inspection_view b;
@@ -4147,70 +4155,70 @@ static bool captures_equal(const litryn_native_inspection *x, const litryn_nativ
         litryn_native_inspection_get(y, &b, &w) != LITRYN_OK ||
         a.component_count != b.component_count || a.pages != b.pages || a.lines > b.lines ||
         a.clusters > b.clusters || a.edit_target_count != b.edit_target_count ||
-        (pages == SIZE_MAX && (a.lines != b.lines || a.clusters != b.clusters)) ||
+        (!d && (a.lines != b.lines || a.clusters != b.clusters)) ||
         a.region_count > b.region_count || a.contributor_count > b.contributor_count ||
-        (pages == SIZE_MAX &&
-         (a.region_count != b.region_count || a.contributor_count != b.contributor_count)))
+        (!d && (a.region_count != b.region_count || a.contributor_count != b.contributor_count)))
     {
         return false;
     }
     /* Each side read through its own segments: a shared chunk is compared like any other. */
-    for (size_t i = 0; i < b.region_count; ++i)
+    size_t i = 0;
+    for (size_t k = 0; k < b.region_count; ++k)
     {
         litryn_inspection_region rx;
         litryn_inspection_region qx;
-        if (litryn_native_inspection_region(y, i, &qx) != LITRYN_OK)
+        if (litryn_native_inspection_region(y, k, &qx) != LITRYN_OK)
         {
             return false;
         }
-        if (i == a.region_count)
+        if (!held_page(d, qx.page))
         {
-            if (qx.page < pages)
-            {
-                return false;
-            }
-            break;
+            continue;
         }
-        if (litryn_native_inspection_region(x, i, &rx) != LITRYN_OK)
+        if (i == a.region_count || litryn_native_inspection_region(x, i++, &rx) != LITRYN_OK)
         {
             return false;
         }
         const litryn_inspection_region *r = &rx;
         const litryn_inspection_region *q = &qx;
-        if (r->page >= pages || r->left != q->left || r->top != q->top || r->right != q->right ||
+        if (r->left != q->left || r->top != q->top || r->right != q->right ||
             r->bottom != q->bottom || r->page != q->page || r->line != q->line ||
-            r->cluster != q->cluster || r->first_contributor != q->first_contributor ||
-            r->contributor_count != q->contributor_count || r->kind != q->kind ||
-            r->ordinary != q->ordinary || r->layout_generated != q->layout_generated ||
-            r->direct_source != q->direct_source || r->edit_state != q->edit_state ||
-            r->edit_target != q->edit_target)
+            r->cluster != q->cluster || r->contributor_count != q->contributor_count ||
+            r->kind != q->kind || r->ordinary != q->ordinary ||
+            r->layout_generated != q->layout_generated || r->direct_source != q->direct_source ||
+            r->edit_state != q->edit_state || r->edit_target != q->edit_target ||
+            (!d && r->first_contributor != q->first_contributor))
         {
             return false;
         }
-    }
-    for (size_t i = 0; i < a.contributor_count; ++i)
-    {
-        size_t cx;
-        size_t cy;
-        if (litryn_native_inspection_contributor(x, i, &cx) != LITRYN_OK ||
-            litryn_native_inspection_contributor(y, i, &cy) != LITRYN_OK || cx != cy)
+        for (size_t c = 0; c < r->contributor_count; ++c)
         {
-            return false;
+            size_t cx;
+            size_t cy;
+            if (litryn_native_inspection_contributor(x, r->first_contributor + c, &cx) !=
+                    LITRYN_OK ||
+                litryn_native_inspection_contributor(y, q->first_contributor + c, &cy) !=
+                    LITRYN_OK ||
+                cx != cy)
+            {
+                return false;
+            }
         }
     }
-    return true;
+    return i == a.region_count;
 }
 
-/* Whether two edit captures hold equal cells and stop sources on their pages before `pages`
- * (SIZE_MAX: on every page), x holding none on a later page: cells run in page order. */
+/* Whether two edit captures hold equal cells and stop sources on the pages x's display `d` makes
+ * exact (NULL: every page, and as many of each), x holding none on another page: cells run in page
+ * order, each with its two stops. */
 static bool edits_equal(const litryn_native_edit_capture *x, const litryn_native_edit_capture *y,
-                        size_t pages)
+                        const litryn_text_display_view *view)
 {
     litryn_native_edit_view a;
     litryn_native_edit_view b;
     if (litryn_native_edit_get(x->geometry, &a) != LITRYN_OK ||
         litryn_native_edit_get(y->geometry, &b) != LITRYN_OK || a.count > b.count ||
-        (pages == SIZE_MAX && a.count != b.count) || x->stop_count != 2 * a.count ||
+        (!view && a.count != b.count) || x->stop_count != 2 * a.count ||
         y->stop_count != 2 * b.count)
     {
         return false;
@@ -4218,43 +4226,54 @@ static bool edits_equal(const litryn_native_edit_capture *x, const litryn_native
     /* Each side read through its own segments: a shared chunk is compared like any other. */
     litryn_native_edit_reader xr = {.index = x->geometry};
     litryn_native_edit_reader yr = {.index = y->geometry};
-    for (size_t i = 0; i < b.count; ++i)
+    litryn_native_edit_source_reader xs = {.capture = x};
+    litryn_native_edit_source_reader ys = {.capture = y};
+    size_t i = 0;
+    for (size_t k = 0; k < b.count; ++k)
     {
         litryn_native_edit_cell cx;
         litryn_native_edit_cell cy;
-        if (litryn_native_edit_read(&yr, i, &cy) != LITRYN_OK)
+        if (litryn_native_edit_read(&yr, k, &cy) != LITRYN_OK)
         {
             return false;
         }
-        if (i == a.count)
+        if (!held_page(view, cy.page))
         {
-            if (cy.page < pages)
-            {
-                return false;
-            }
-            break;
+            continue;
         }
-        if (litryn_native_edit_read(&xr, i, &cx) != LITRYN_OK)
+        if (i == a.count || litryn_native_edit_read(&xr, i, &cx) != LITRYN_OK)
         {
             return false;
         }
         const litryn_native_edit_cell *c = &cx;
         const litryn_native_edit_cell *d = &cy;
-        if (c->page >= pages || c->target != d->target || c->page != d->page ||
-            c->line != d->line || c->cluster != d->cluster || c->start != d->start ||
-            c->length != d->length || c->left != d->left || c->top != d->top ||
-            c->right != d->right || c->bottom != d->bottom || c->rtl != d->rtl ||
-            c->suppressed != d->suppressed || c->kind != d->kind ||
-            c->singleton_right != d->singleton_right || c->continued != d->continued ||
-            c->opening != d->opening || c->joined_before != d->joined_before ||
-            c->joined_after != d->joined_after || c->navigation_group != d->navigation_group ||
+        if (c->target != d->target || c->page != d->page || c->line != d->line ||
+            c->cluster != d->cluster || c->start != d->start || c->length != d->length ||
+            c->left != d->left || c->top != d->top || c->right != d->right ||
+            c->bottom != d->bottom || c->rtl != d->rtl || c->suppressed != d->suppressed ||
+            c->kind != d->kind || c->singleton_right != d->singleton_right ||
+            c->continued != d->continued || c->opening != d->opening ||
+            c->joined_before != d->joined_before || c->joined_after != d->joined_after ||
+            c->navigation_group != d->navigation_group ||
             c->logical_before_word != d->logical_before_word ||
             c->logical_after_word != d->logical_after_word)
         {
             return false;
         }
+        for (size_t e = 0; e < 2; ++e)
+        {
+            litryn_native_edit_source p;
+            litryn_native_edit_source q;
+            if (litryn_native_edit_source_read(&xs, 2 * i + e, &p) != LITRYN_OK ||
+                litryn_native_edit_source_read(&ys, 2 * k + e, &q) != LITRYN_OK ||
+                p.position != q.position || p.affinity != q.affinity)
+            {
+                return false;
+            }
+        }
+        ++i;
     }
-    return litryn_native_edit_sources_equal(x, y, x->stop_count);
+    return i == a.count;
 }
 
 typedef struct native_clock
@@ -5115,12 +5134,13 @@ static litryn_result prefix_check(litryn_allocator a, const litryn_document_resu
 {
     litryn_text_display_view shown;
     TRY(litryn_text_display_get(litryn_render_frame_display(p->frame), &shown));
-    if (shown.exact_pages == shown.page_count)
+    if (shown.exact_pages == shown.page_count && !shown.pending)
     {
         return LITRYN_OK;
     }
     litryn_live_native_policy cold = *policy;
     cold.exact_pages = 0;
+    cold.exact_set = false;
     cold.previous = NULL;
     cold.reuse = NULL;
     cold.verify_pages = false;
@@ -5157,17 +5177,18 @@ static litryn_result prefix_check(litryn_allocator a, const litryn_document_resu
     }
     for (size_t i = 0; s == LITRYN_OK && equal && i < x.exact_pages; ++i)
     {
-        equal = litryn_page_semantics_equal(&part->page_semantics, i, &whole->page_semantics, i);
+        equal = !litryn_text_display_page_exact(&x, i) ||
+                litryn_page_semantics_equal(&part->page_semantics, i, &whole->page_semantics, i);
     }
     if (s == LITRYN_OK && equal && (part->inspection || whole->inspection))
     {
         equal = part->inspection && whole->inspection &&
-                captures_equal(part->inspection, whole->inspection, x.exact_pages);
+                captures_equal(part->inspection, whole->inspection, &x);
     }
     if (s == LITRYN_OK && equal && (part->interaction.geometry || whole->interaction.geometry))
     {
         equal = part->interaction.geometry && whole->interaction.geometry &&
-                edits_equal(&part->interaction, &whole->interaction, x.exact_pages);
+                edits_equal(&part->interaction, &whole->interaction, &x);
     }
     litryn_native_presentation_destroy(&other);
     return s == LITRYN_OK && !equal ? LITRYN_ERROR_INVALID_ARGUMENT : s;
@@ -6458,10 +6479,13 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
         request.local_was = edit.was_count;
 #endif
         request.exact_pages = serialize ? 0 : policy->exact_pages;
+        request.exact_set = policy->exact_set;
+        request.exact_from = policy->exact_from;
+        request.exact_prefix = policy->exact_prefix;
         request.exact_sources = policy->exact_sources;
         request.exact_source_count = policy->exact_source_count;
+        request.exact_spans = policy->exact_spans;
         request.sources_read_later = policy->sources_read_later;
-        request.painted_pages = policy->painted_pages;
         /* What layout stands in follows what this presentation stood in for tables' cells. */
         if (s == LITRYN_OK && !stood.element_size)
         {
@@ -6511,7 +6535,10 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
              * display, which the cold one has none of. */
             litryn_text_display_view warm;
             s = litryn_text_display_get(layout.display, &warm);
-            cold.exact_pages = warm.exact_pages < warm.page_count ? warm.exact_pages : 0;
+            cold.exact_pages =
+                warm.exact_pages < warm.page_count || warm.pending ? warm.exact_pages : 0;
+            cold.exact_set = warm.pending != NULL;
+            cold.exact_pending = warm.pending;
             cold.observe_phase = NULL;
             cold.placements = NULL;
             /* And sets the same paragraphs without lanes or a span. */
@@ -6708,11 +6735,6 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
     if (local && litryn_text_display_get(layout.display, &laid) == LITRYN_OK && laid.taken_pages)
     {
         p.taken |= 1u << LITRYN_PARAGRAPH_STAGE_DISPLAY;
-    }
-    if (s == LITRYN_OK && capture && litryn_text_display_get(layout.display, &laid) == LITRYN_OK &&
-        laid.unpainted)
-    {
-        ++report->stops_refused[LITRYN_NATIVE_STOP_UNPAINTED];
     }
     if (s == LITRYN_OK && capture)
     {
@@ -7075,8 +7097,8 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             s = litryn_native_edit_capture_create(a, (litryn_allocator){0}, p.frame, cold, &p.edits,
                                                   &gaps, authored, NULL, limits.edit, &cold_edit);
         }
-        if (s == LITRYN_OK && !(captures_equal(p.inspection, cold, SIZE_MAX) &&
-                                edits_equal(&p.interaction, &cold_edit, SIZE_MAX)))
+        if (s == LITRYN_OK && !(captures_equal(p.inspection, cold, NULL) &&
+                                edits_equal(&p.interaction, &cold_edit, NULL)))
         {
             s = LITRYN_ERROR_INVALID_ARGUMENT;
         }

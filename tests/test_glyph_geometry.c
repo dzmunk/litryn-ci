@@ -18,6 +18,186 @@ static litryn_result flow_spacing(void *user, const litryn_block_layout_spacing_
     return LITRYN_OK;
 }
 
+/* Where a stopped build stops: pages [0, stop) built but [hole, hole_end), every later one
+ * pending. */
+typedef struct stop_rule
+{
+    size_t stop, hole, hole_end;
+} stop_rule;
+
+static litryn_result stop_at(void *user, const litryn_glyph_geometry_view *g, size_t *pages,
+                             bool *pending)
+{
+    const stop_rule *rule = user;
+    *pages = rule->stop;
+    for (size_t p = rule->hole; p < rule->hole_end && p < g->page_count; ++p)
+    {
+        pending[p] = true;
+    }
+    return LITRYN_OK;
+}
+
+static uint64_t mix(uint64_t h, uint64_t v)
+{
+    return (h ^ v) * UINT64_C(1099511628211);
+}
+
+/* A view's fingerprint over what it holds: its pages' numbering, which are built, and the records
+ * of its built lines. */
+static uint64_t built_fingerprint(const litryn_glyph_geometry_view *v)
+{
+    uint64_t h = UINT64_C(14695981039346656037);
+    h = mix(mix(mix(h, v->built_pages), v->cluster_count), v->glyph_count);
+    for (size_t p = 0; p < v->page_count; ++p)
+    {
+        const litryn_glyph_geometry_page *page = &v->pages[p];
+        h = mix(mix(mix(mix(mix(h, litryn_glyph_geometry_built(v, p)), page->first_cluster),
+                        page->cluster_count),
+                    page->first_glyph),
+                page->glyph_count);
+        for (size_t li = page->first_line;
+             litryn_glyph_geometry_built(v, p) && li < page->first_line + page->line_count; ++li)
+        {
+            const litryn_glyph_geometry_line *l = &v->lines[li];
+            h = mix(mix(h, l->first_glyph), l->glyph_count);
+            for (size_t k = 0; k < l->cluster_count; ++k)
+            {
+                const litryn_glyph_geometry_cluster *c =
+                    &v->clusters[litryn_glyph_geometry_cluster_index(v, li, l->first_cluster + k)];
+                h = mix(mix(mix(h, c->source_cluster), (uint64_t)c->inline_start), c->first_glyph);
+            }
+            for (size_t k = 0; k < l->glyph_count; ++k)
+            {
+                const litryn_glyph_geometry_glyph *g =
+                    &v->glyphs[litryn_glyph_geometry_glyph_index(v, li, l->first_glyph + k)];
+                h = mix(mix(mix(h, g->source_glyph), (uint64_t)g->inline_origin),
+                        (uint64_t)g->block_origin);
+            }
+        }
+    }
+    return h;
+}
+
+/* A stopped build's built lines hold the whole build's records, its glyphs numbered after the
+ * built pages' before them alone. */
+static bool built_as_whole(const litryn_glyph_geometry_view *v,
+                           const litryn_glyph_geometry_view *whole)
+{
+    size_t glyphs = 0;
+    for (size_t p = 0; p < v->page_count; ++p)
+    {
+        const bool built = litryn_glyph_geometry_built(v, p);
+        CHECK(v->pages[p].first_cluster == whole->pages[p].first_cluster &&
+              v->pages[p].cluster_count == whole->pages[p].cluster_count &&
+              v->pages[p].first_glyph == glyphs &&
+              v->pages[p].glyph_count == (built ? whole->pages[p].glyph_count : 0));
+        glyphs += v->pages[p].glyph_count;
+        for (size_t li = v->pages[p].first_line;
+             built && li < v->pages[p].first_line + v->pages[p].line_count; ++li)
+        {
+            const litryn_glyph_geometry_line *l = &v->lines[li];
+            const litryn_glyph_geometry_line *w = &whole->lines[li];
+            CHECK(l->cluster_count == w->cluster_count && l->glyph_count == w->glyph_count);
+            for (size_t k = 0; k < l->cluster_count; ++k)
+            {
+                const litryn_glyph_geometry_cluster *a =
+                    &v->clusters[litryn_glyph_geometry_cluster_index(v, li, l->first_cluster + k)];
+                const litryn_glyph_geometry_cluster *b =
+                    &whole->clusters[litryn_glyph_geometry_cluster_index(whole, li,
+                                                                         w->first_cluster + k)];
+                CHECK(a->source_cluster == b->source_cluster &&
+                      a->inline_start == b->inline_start && a->inline_end == b->inline_end &&
+                      a->first_glyph - l->first_glyph == b->first_glyph - w->first_glyph);
+            }
+            for (size_t k = 0; k < l->glyph_count; ++k)
+            {
+                const litryn_glyph_geometry_glyph *a =
+                    &v->glyphs[litryn_glyph_geometry_glyph_index(v, li, l->first_glyph + k)];
+                const litryn_glyph_geometry_glyph *b =
+                    &whole
+                         ->glyphs[litryn_glyph_geometry_glyph_index(whole, li, w->first_glyph + k)];
+                CHECK(a->source_glyph == b->source_glyph && a->glyph == b->glyph &&
+                      a->inline_origin == b->inline_origin && a->block_origin == b->block_origin);
+            }
+        }
+    }
+    CHECK(v->glyph_count == glyphs && v->cluster_count == whole->cluster_count);
+    return true;
+}
+
+/* Pending pages (litryn_glyph_geometry_view.built_pages, pending): a build stopped at any page,
+ * with or without a pending page before the stop, numbers every cluster as the whole build does
+ * and builds its pages' records as it does; completed in two steps, the first keeping that page
+ * pending, it is the whole build; a step's allocation failure leaves it as it was. */
+static bool stopped_equals_whole(const litryn_glyph_geometry_request *whole_q,
+                                 const litryn_glyph_geometry_view *whole)
+{
+    const litryn_glyph_geometry_work none = {0};
+    const uint64_t expected = geometry_fingerprint(whole, &none);
+    for (size_t stop = 0; stop <= whole->page_count; ++stop)
+    {
+        for (size_t holed = 0; holed < 2; ++holed)
+        {
+            if (holed && stop < 2)
+            {
+                continue;
+            }
+            stop_rule rule = {
+                .stop = stop, .hole = holed ? stop / 3 : 0, .hole_end = holed ? stop / 3 + 1 : 0};
+            litryn_glyph_geometry_request q = *whole_q;
+            q.stop = stop_at;
+            q.stop_user = &rule;
+            test_allocator_state a = {0};
+            litryn_glyph_geometry_report r;
+            CHECK(litryn_glyph_geometry_build(test_allocator_make(&a), &q, &r) == LITRYN_OK);
+            litryn_glyph_geometry_view v;
+            CHECK(litryn_glyph_geometry_get(r.result, &v) == LITRYN_OK);
+            CHECK(v.built_pages == stop && !v.pending == !holed &&
+                  v.page_count == whole->page_count && v.line_count == whole->line_count);
+            for (size_t p = 0; p < v.page_count; ++p)
+            {
+                CHECK(litryn_glyph_geometry_built(&v, p) ==
+                      (p < stop && (p < rule.hole || p >= rule.hole_end)));
+            }
+            CHECK(built_as_whole(&v, whole));
+            bool kept[64] = {0};
+            CHECK(v.page_count <= 64);
+            for (size_t p = rule.hole; p < rule.hole_end; ++p)
+            {
+                kept[p] = true;
+            }
+            const size_t steps[2] = {stop + (v.page_count - stop) / 2, SIZE_MAX};
+            for (size_t step = 0; step < 2; ++step)
+            {
+                for (size_t fail = 1;; ++fail)
+                {
+                    CHECK(litryn_glyph_geometry_get(r.result, &v) == LITRYN_OK);
+                    const uint64_t before = built_fingerprint(&v);
+                    a.fail_on_attempt = a.attempts + fail;
+                    const litryn_result done = litryn_glyph_geometry_complete(
+                        &q, r.result, steps[step], step ? NULL : kept);
+                    a.fail_on_attempt = 0;
+                    CHECK(litryn_glyph_geometry_get(r.result, &v) == LITRYN_OK);
+                    if (done == LITRYN_OK)
+                    {
+                        break;
+                    }
+                    CHECK(done == LITRYN_ERROR_OUT_OF_MEMORY && built_fingerprint(&v) == before);
+                }
+                CHECK(built_as_whole(&v, whole));
+                CHECK(v.built_pages == (steps[step] < v.page_count ? steps[step] : v.page_count));
+                CHECK(!v.pending == (step || !holed));
+            }
+            /* Records held in another order where a page was built later than ones after it. */
+            CHECK(holed ? built_fingerprint(&v) == built_fingerprint(whole)
+                        : geometry_fingerprint(&v, &none) == expected);
+            litryn_glyph_geometry_destroy(r.result);
+            CHECK(!a.live_count && !a.metadata_error);
+        }
+    }
+    return true;
+}
+
 static bool inspect_geometry(chain *c, const litryn_line_compose_view *cv)
 {
     litryn_block_layout_report br;
@@ -51,13 +231,16 @@ static bool inspect_geometry(chain *c, const litryn_line_compose_view *cv)
         litryn_glyph_geometry_view v;
         CHECK(litryn_glyph_geometry_get(r.result, &v) == LITRYN_OK);
         CHECK(geometry_oracle(&v, cv, &c->jv, &c->ev, &c->tv));
+        CHECK(stopped_equals_whole(&q, &v));
         for (size_t k = 0; k < v.cluster_count; ++k)
         {
             if (v.clusters[k].fixed_tracking)
             {
                 ++fixed_seen;
                 fixed_rtl_seen +=
-                    (cv->runs[cv->clusters[v.clusters[k].source_cluster].run].level & 1u) != 0;
+                    (cv->runs[litryn_line_compose_cluster_at(cv, v.clusters[k].source_cluster).run]
+                         .level &
+                     1u) != 0;
             }
         }
 #ifdef LITRYN_TEST_TEXT_DISPLAY
@@ -171,14 +354,32 @@ static bool malformed(chain *c, const litryn_line_compose_view *cv)
     litryn_pagination_request pq = {.layout = br.result, .page_block_extent = 35};
     CHECK(litryn_pagination_build(litryn_allocator_system(), &pq, &pr) == LITRYN_OK);
     litryn_glyph_geometry_request q = {.pagination = pr.result};
-    litryn_line_compose_cluster *cl = (litryn_line_compose_cluster *)cv->clusters;
-    litryn_line_compose_cluster saved_cluster = cl[0];
-    cl[0].first_glyph = (litryn_u32)cv->glyph_count;
-    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
-    cl[0] = saved_cluster;
-    cl[0].run = (litryn_u32)cv->run_count;
-    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
-    cl[0] = saved_cluster;
+    litryn_line_compose_run *run =
+        (litryn_line_compose_run *)litryn_line_compose_run_at(cv, 0).record;
+    if (run->shape_clusters)
+    {
+        /* Its clusters are read from shaping: the first's first glyph moves with its run's shift,
+         * and a cluster's run is the run holding it, never one past the last. */
+        const litryn_u32 saved_shift = run->glyph_shift;
+        run->glyph_shift +=
+            (litryn_u32)(cv->glyph_count - litryn_line_compose_cluster_at(cv, 0).first_glyph);
+        CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+        run->glyph_shift = saved_shift;
+    }
+    else
+    {
+        litryn_line_compose_cluster *cl =
+            cv->cluster_array
+                ? (litryn_line_compose_cluster *)cv->cluster_array
+                : (litryn_line_compose_cluster *)cv->pieces[0].clusters + run->own_cluster;
+        litryn_line_compose_cluster saved_cluster = cl[0];
+        cl[0].first_glyph = (litryn_u32)cv->glyph_count;
+        CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+        cl[0] = saved_cluster;
+        cl[0].run = (litryn_u32)cv->run_count;
+        CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+        cl[0] = saved_cluster;
+    }
     litryn_line_compose_visual_cluster *visual =
         (litryn_line_compose_visual_cluster *)cv->visual_clusters;
     litryn_u32 saved_visual = visual[0].cluster;
@@ -301,12 +502,13 @@ static bool signed_fixtures(void)
         else
             CHECK(compose(&s, &b, mode == 8 ? 9 : 100, &cr, &cv));
         /* Test shaper y/offset variation does not change the lower x measures. */
-        litryn_typesetting_glyph *glyphs = (litryn_typesetting_glyph *)cv.glyphs;
         for (size_t g = 0; g < cv.glyph_count; ++g)
         {
-            glyphs[g].x_offset = g % 2 ? -3 : 7;
-            glyphs[g].y_offset = g % 2 ? 5 : -9;
-            glyphs[g].y_advance = g % 3 ? 2 : -3;
+            litryn_typesetting_glyph *glyph =
+                (litryn_typesetting_glyph *)litryn_line_compose_glyphs(&cv, g);
+            glyph->x_offset = g % 2 ? -3 : 7;
+            glyph->y_offset = g % 2 ? 5 : -9;
+            glyph->y_advance = g % 3 ? 2 : -3;
         }
         chain c = {0};
         CHECK(derive(cr.result, true, &c));
@@ -683,14 +885,14 @@ static bool coordinate_overflow(void)
     litryn_pagination_request pq = {.layout = br.result, .page_block_extent = INT64_MAX};
     CHECK(litryn_pagination_build(litryn_allocator_system(), &pq, &pr) == LITRYN_OK);
     litryn_glyph_geometry_request q = {.pagination = pr.result};
-    litryn_typesetting_glyph *g = (litryn_typesetting_glyph *)cv.glyphs;
-    litryn_typesetting_glyph saved = g[1];
-    g[1].x_offset = INT32_MAX;
+    litryn_typesetting_glyph *g1 = (litryn_typesetting_glyph *)litryn_line_compose_glyphs(&cv, 1);
+    litryn_typesetting_glyph saved = *g1;
+    g1->x_offset = INT32_MAX;
     CHECK(refused(&q, LITRYN_ERROR_LIMIT));
-    g[1] = saved;
-    g[1].y_offset = INT32_MIN;
+    *g1 = saved;
+    g1->y_offset = INT32_MIN;
     CHECK(refused(&q, LITRYN_ERROR_LIMIT));
-    g[1] = saved;
+    *g1 = saved;
     litryn_pagination_destroy(pr.result);
     litryn_block_layout_destroy(br.result);
     release(&c);
@@ -948,6 +1150,7 @@ static bool frame_paint(void)
     CHECK(litryn_glyph_geometry_get(report.result, &v) == LITRYN_OK);
     CHECK(v.flow == flow && !v.pagination && v.layout == br.result && v.page_count == 3 &&
           v.line_count == 6 && v.cluster_count == 6 && v.glyph_count == 6);
+    CHECK(stopped_equals_whole(&q, &v));
     static const size_t source_lines[] = {4, 5, 2, 3, 0, 1};
     static const int64_t left[] = {210, 210, 110, 110, 10, 10};
     static const int64_t top[] = {220, 240, 120, 140, 20, 40};

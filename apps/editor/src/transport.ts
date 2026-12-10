@@ -327,9 +327,9 @@ export function createTransport(
         readonly stageTiming: StageTiming;
         readonly lost: (cause: unknown) => Error;
         readonly stale: () => Error;
-        /** The last page in the viewport plus one, 0 when not known (EDITOR_APP "Protocol"):
-         * every request states it. */
-        readonly viewport?: () => number;
+        /** The viewport's first page and its last plus one, 0 when not known (EDITOR_APP
+         * "Protocol"): every request states them. */
+        readonly viewport?: () => readonly [number, number];
     },
     runtime?: TransportRuntime,
 ): Transport {
@@ -344,7 +344,7 @@ export function createTransport(
         lost: deps.lost,
         stale: deps.stale,
     };
-    const viewport = () => deps.viewport?.() ?? 0;
+    const viewport = () => deps.viewport?.() ?? [0, 0];
     const line: Line = {
         wire,
         now: runtime?.now ?? (() => performance.now()),

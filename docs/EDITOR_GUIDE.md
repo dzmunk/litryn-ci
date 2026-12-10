@@ -133,8 +133,10 @@ The editor's address with `#kit` shows every control in each state.
 
 Open: **File → New…**, **Create document**.
 
-1. Click in the page and type `Hej med dig! Hvordan går det.` Open Source (Ctrl+`): the text
+1. Type `Hej med dig! Hvordan går det.` with no click: a document that opens has its caret at
+   its first text, as Word's has, and the keyboard with it. Open Source (Ctrl+`): the text
    stands inside `\paginate(text){…}`, a space typed last written `\space{}` until a word follows.
+   A document this tab had open before opens where its caret last rested, reloaded too.
 2. Click to the right of the text or below it: the caret goes to the nearest place in the text.
    Hold Backspace until the paragraph is empty: the caret stays in it, and one **Edit → Undo**
    brings every character back, the caret after them on the page, which keeps the keyboard.
@@ -152,8 +154,13 @@ Open: **File → New…**, **Create document**.
 6. Choose **View → Compact Declarations** and draw another frame: Source writes it on one line,
    where **Readable Declarations** (the default) indents its options. Source you did not change is
    never reformatted.
+7. Open `examples/editor-prose-100.litryn`: the pages in view show at once and the later ones
+   blank until the session has been quiet a moment, when they fill in. Reopen it and at once type
+   in Source near the file's end: the page holding the edit shows at once, and the blank pages
+   between it and those in view fill in only when the session is quiet.
 
 Rules: [Input](EDITOR_APP.md#input), [Typing and Undo](EDITOR_APP.md#typing-and-undo),
+[Pending pages](PUBLISHING.md#pending-pages),
 [Undo and Redo](EDITING.md#undo-and-redo), [literal spaces](EDITING.md#literal-spaces).
 
 ### Empty, unplaced and unowned sources
