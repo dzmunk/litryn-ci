@@ -27,9 +27,6 @@ typedef struct node
 
 #define EMPTY UINT32_MAX
 
-/* Regions per leaf of the region tree: a query tests a leaf's regions one by one. */
-#define LEAF_REGIONS 16u
-
 typedef struct association
 {
     size_t component, region;
@@ -615,9 +612,18 @@ static litryn_inspection_region region_at(const litryn_native_inspection *v, siz
     return litryn_inspection_segment_region(g, i - g->first_region);
 }
 
-/* Region k's box as a node of the tree. */
-static node region_node(const litryn_native_inspection *v, size_t k)
+/* Node i of the implicit tree: internal nodes are stored, and leaf leaves + k is region k's box. */
+static node node_at(const litryn_native_inspection *v, size_t i)
 {
+    if (i < v->leaves)
+    {
+        return v->nodes[i];
+    }
+    const size_t k = i - v->leaves;
+    if (k >= v->data.region_count)
+    {
+        return (node){.region = EMPTY};
+    }
     const litryn_inspection_region r = region_at(v, k);
     return (node){.left = r.left,
                   .top = r.top,
@@ -626,25 +632,6 @@ static node region_node(const litryn_native_inspection *v, size_t k)
                   .first_page = r.page,
                   .last_page = r.page,
                   .region = (litryn_u32)k};
-}
-
-/* The union of nodes a and b (EMPTY region: none). */
-static node join(node a, node b)
-{
-    if (a.region == EMPTY)
-    {
-        return b;
-    }
-    if (b.region != EMPTY)
-    {
-        a.left = b.left < a.left ? b.left : a.left;
-        a.top = b.top < a.top ? b.top : a.top;
-        a.right = b.right > a.right ? b.right : a.right;
-        a.bottom = b.bottom > a.bottom ? b.bottom : a.bottom;
-        a.first_page = b.first_page < a.first_page ? b.first_page : a.first_page;
-        a.last_page = b.last_page > a.last_page ? b.last_page : a.last_page;
-    }
-    return a;
 }
 
 static bool identity(litryn_inspection_identity a, litryn_inspection_identity b)
@@ -730,7 +717,7 @@ void litryn_native_inspection_destroy(litryn_native_inspection *v)
     FREE(v->segments, v->segment_capacity, litryn_inspection_segment);
     FREE(v->outermost, v->data.component_count, size_t);
     FREE(v->coverage, v->limits.without_hits ? 0 : v->data.contributor_count, association);
-    FREE(v->nodes, v->limits.without_hits ? 0 : 2 * v->leaves, node);
+    FREE(v->nodes, v->limits.without_hits ? 0 : v->leaves, node);
     FREE(v->pages, v->data.pages, node);
     FREE(v->data.page_boxes, v->data.pages, litryn_page_box);
     FREE(v->line_pages, v->data.lines, size_t);
@@ -876,27 +863,42 @@ static bool proved(const litryn_native_inspection *v, const litryn_inspection_de
     return true;
 }
 
-/* The region tree over the inspection's regions, its nodes allocated (2 * leaves): leaf
- * leaves + b holds the union of regions [b * LEAF_REGIONS, (b + 1) * LEAF_REGIONS), which a query
- * tests one by one. */
+/* The region tree over the inspection's regions, its internal nodes allocated. */
 static void build_tree(litryn_native_inspection *v)
 {
     /* Balanced immutable bounding tree over producer order. A pathological
      * overlap can visit every leaf, but page bounds and the query cap still apply. */
-    for (size_t b = 0; b < v->leaves; ++b)
-    {
-        node n = {.region = EMPTY};
-        for (size_t k = b * LEAF_REGIONS; k < v->data.region_count && k < (b + 1) * LEAF_REGIONS;
-             ++k)
-        {
-            n = join(n, region_node(v, k));
-        }
-        v->nodes[v->leaves + b] = n;
-    }
     for (size_t i = v->leaves; i > 1;)
     {
         --i;
-        v->nodes[i] = join(v->nodes[i * 2], v->nodes[i * 2 + 1]);
+        node a = node_at(v, i * 2);
+        node b = node_at(v, i * 2 + 1);
+        node n = a;
+        if (a.region == EMPTY)
+        {
+            n = b;
+        }
+        else if (b.region != EMPTY)
+        {
+            if (b.left < n.left)
+            {
+                n.left = b.left;
+            }
+            if (b.top < n.top)
+            {
+                n.top = b.top;
+            }
+            if (b.right > n.right)
+            {
+                n.right = b.right;
+            }
+            if (b.bottom > n.bottom)
+            {
+                n.bottom = b.bottom;
+            }
+            n.last_page = b.last_page;
+        }
+        v->nodes[i] = n;
     }
 }
 
@@ -912,7 +914,7 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
     COPY(v->outermost, NULL, d->component_count, size_t);
     /* Coverage serves selection, which the host without hits makes elsewhere too. */
     COPY(v->coverage, NULL, v->limits.without_hits ? 0 : d->contributor_count, association);
-    COPY(v->nodes, NULL, v->limits.without_hits ? 0 : 2 * v->leaves, node);
+    COPY(v->nodes, NULL, v->limits.without_hits ? 0 : v->leaves, node);
     COPY(v->pages, NULL, d->pages, node);
     COPY(v->line_pages, NULL, d->lines, size_t);
     COPY(v->cluster_lines, NULL, d->clusters, size_t);
@@ -1160,7 +1162,7 @@ static litryn_result construct(litryn_native_inspection *v, litryn_inspection_de
         build_tree(v);
     }
     v->work.visits = d->component_count + d->region_count + d->contributor_count +
-                     (v->limits.without_hits ? 0 : 2 * v->leaves);
+                     (v->limits.without_hits ? 0 : v->leaves);
     /* Each line's page and each cluster's line serve the checks above only. */
     litryn_deallocate(v->allocator, v->line_pages, d->lines * sizeof(size_t), _Alignof(size_t));
     litryn_deallocate(v->allocator, v->cluster_lines, d->clusters * sizeof(size_t),
@@ -1233,9 +1235,9 @@ static litryn_result create_with(litryn_allocator a, const litryn_inspection_des
         return LITRYN_ERROR_LIMIT;
     }
     storage += segment_records * sizeof(litryn_inspection_segment);
-    while (leaves < (d->region_count + LEAF_REGIONS - 1) / LEAF_REGIONS)
+    while (leaves < d->region_count)
     {
-        if (leaves > SIZE_MAX / 4)
+        if (leaves > SIZE_MAX / 2)
         {
             return LITRYN_ERROR_LIMIT;
         }
@@ -1245,8 +1247,8 @@ static litryn_result create_with(litryn_allocator a, const litryn_inspection_des
     {
         return LITRYN_ERROR_LIMIT;
     }
-    /* A node for every LEAF_REGIONS regions and as many above them (build_tree). */
-    COUNT(limits.without_hits ? 0 : 2 * leaves, node);
+    /* Internal nodes only: a leaf is its region (node_at). */
+    COUNT(limits.without_hits ? 0 : leaves, node);
 #undef COUNT
     litryn_native_inspection *v = NULL;
     TRY(litryn_allocate(a, sizeof(*v), _Alignof(litryn_native_inspection), (void **)&v));
@@ -1353,8 +1355,8 @@ litryn_result litryn_native_inspection_prepare(litryn_native_inspection *v)
     {
         return LITRYN_ERROR_OUT_OF_MEMORY;
     }
-    if (v->leaves > SIZE_MAX / 2 / sizeof(*nodes) ||
-        litryn_allocate(v->allocator, 2 * v->leaves * sizeof(*nodes), _Alignof(node),
+    if (v->leaves > SIZE_MAX / sizeof(*nodes) ||
+        litryn_allocate(v->allocator, v->leaves * sizeof(*nodes), _Alignof(node),
                         (void **)&nodes) != LITRYN_OK)
     {
         litryn_deallocate(v->allocator, coverage, contributors * sizeof(*coverage),
@@ -1382,7 +1384,7 @@ litryn_result litryn_native_inspection_prepare(litryn_native_inspection *v)
     {
         litryn_deallocate(v->allocator, coverage, contributors * sizeof(*coverage),
                           _Alignof(association));
-        litryn_deallocate(v->allocator, nodes, 2 * v->leaves * sizeof(*nodes), _Alignof(node));
+        litryn_deallocate(v->allocator, nodes, v->leaves * sizeof(*nodes), _Alignof(node));
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     sort(coverage, at);
@@ -1390,9 +1392,9 @@ litryn_result litryn_native_inspection_prepare(litryn_native_inspection *v)
     v->nodes = nodes;
     v->limits.without_hits = false;
     build_tree(v);
-    v->work.visits += 2 * v->leaves;
-    v->work.records += contributors + 2 * v->leaves;
-    v->work.storage_bytes += contributors * sizeof(*coverage) + 2 * v->leaves * sizeof(*nodes);
+    v->work.visits += v->leaves;
+    v->work.records += contributors + v->leaves;
+    v->work.storage_bytes += contributors * sizeof(*coverage) + v->leaves * sizeof(*nodes);
     return LITRYN_OK;
 }
 
@@ -1578,7 +1580,7 @@ litryn_result litryn_native_inspection_frame_hit(const litryn_native_inspection 
     {
         TRY(visit(&visits, v->limits.query_visits));
         size_t i = stack[--depth];
-        const node n = v->nodes[i];
+        const node n = node_at(v, i);
         if (n.region == EMPTY || page < n.first_page || page > n.last_page || x < n.left ||
             x >= n.right || y < n.top || y >= n.bottom)
         {
@@ -1590,44 +1592,37 @@ litryn_result litryn_native_inspection_frame_hit(const litryn_native_inspection 
             stack[depth++] = i * 2;
             continue;
         }
-        for (size_t k = (i - v->leaves) * LEAF_REGIONS;
-             k < v->data.region_count && k < (i - v->leaves + 1) * LEAF_REGIONS; ++k)
+        const litryn_inspection_segment *g = segment_of(v, n.region);
+        const litryn_inspection_region r =
+            litryn_inspection_segment_region(g, n.region - g->first_region);
+        if (frame != SIZE_MAX && v->data.framed && v->data.line_boxes[r.line].frame != frame)
+        {
+            continue;
+        }
+        matched = true;
+        if (first == SIZE_MAX)
+        {
+            first = n.region;
+        }
+        if (!regions)
+        {
+            edit_state = r.edit_state;
+            edit_target = r.edit_target;
+        }
+        else if (edit_state != r.edit_state || edit_target != r.edit_target)
+        {
+            edit_state = LITRYN_INSPECTION_EDIT_MIXED;
+            edit_target = 0;
+        }
+        ++regions;
+        generated |= r.layout_generated;
+        ordinary |= r.ordinary;
+        for (size_t j = 0; j < r.contributor_count; ++j)
         {
             TRY(visit(&visits, v->limits.query_visits));
-            const litryn_inspection_segment *g = segment_of(v, k);
-            const litryn_inspection_region r =
-                litryn_inspection_segment_region(g, k - g->first_region);
-            if ((size_t)r.page != page || x < r.left || x >= r.right || y < r.top ||
-                y >= r.bottom ||
-                (frame != SIZE_MAX && v->data.framed && v->data.line_boxes[r.line].frame != frame))
-            {
-                continue;
-            }
-            matched = true;
-            if (first == SIZE_MAX)
-            {
-                first = k;
-            }
-            if (!regions)
-            {
-                edit_state = r.edit_state;
-                edit_target = r.edit_target;
-            }
-            else if (edit_state != r.edit_state || edit_target != r.edit_target)
-            {
-                edit_state = LITRYN_INSPECTION_EDIT_MIXED;
-                edit_target = 0;
-            }
-            ++regions;
-            generated |= r.layout_generated;
-            ordinary |= r.ordinary;
-            for (size_t j = 0; j < r.contributor_count; ++j)
-            {
-                TRY(visit(&visits, v->limits.query_visits));
-                const size_t at = r.first_contributor - g->first_contributor + j;
-                size_t c = v->outermost[g->component + g->contributors[at]];
-                TRY(insert(scratch.values, cap, &count, c, &visits, v->limits.query_visits));
-            }
+            const size_t at = r.first_contributor - g->first_contributor + j;
+            size_t c = v->outermost[g->component + g->contributors[at]];
+            TRY(insert(scratch.values, cap, &count, c, &visits, v->limits.query_visits));
         }
     }
     if (count > capacity)

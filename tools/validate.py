@@ -716,8 +716,6 @@ DISPLAY_CONSUMERS = {
     "native_gap.h",
     "text_display.c",
     "text_display.h",
-    "text_display_internal.h",
-    "text_display_signature.c",
     "text_layout.c",
     "text_layout.h",
     "render_frame.c",
@@ -2510,9 +2508,7 @@ def module_check() -> None:
         },
         # turn_map.h: a rule on a line bent onto a path is told from a turned cell's by its glyphs'
         # one map, read by the arithmetic that placed them.
-        "text_display_internal.h": {"text_display.h"},
-        "text_display.c": {"text_display_internal.h", "turn_map.h"},
-        "text_display_signature.c": {"text_display_internal.h"},
+        "text_display.c": {"text_display.h", "turn_map.h"},
         "text_layout.h": {"text_display.h", "document_config.h", "composition_diagnostics.h"},
         "text_layout.c": {
             "text_layout.h",

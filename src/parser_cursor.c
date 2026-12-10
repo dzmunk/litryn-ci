@@ -79,12 +79,6 @@ int litryn_parser_peek(const litryn_parser_cursor *cursor, size_t ahead)
     {
         return -1;
     }
-    /* Most lookahead is within the current span: read it there, the cursor (a tree path) not
-     * copied. */
-    if (litryn_source_cursor_span(&cursor->source, &bytes, &available) && ahead < available)
-    {
-        return bytes[ahead];
-    }
     source = cursor->source;
     litryn_source_cursor_advance(&source, ahead);
     if (!litryn_source_cursor_span(&source, &bytes, &available) || available == 0)

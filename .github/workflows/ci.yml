@@ -1059,7 +1059,12 @@ jobs:
           curl -sSfL -o "$RUNNER_TEMP/llvm-mingw.zip" \
             "https://github.com/mstorsjo/llvm-mingw/releases/download/20261202/$LLVM_MINGW.zip"
           echo "$LLVM_MINGW_SHA256  $RUNNER_TEMP/llvm-mingw.zip" | sha256sum -c -
-          unzip -q "$RUNNER_TEMP/llvm-mingw.zip" -d "$RUNNER_TEMP"
+          # Some runner images lack unzip; 7-Zip is on every one.
+          if command -v unzip > /dev/null; then
+            unzip -q "$RUNNER_TEMP/llvm-mingw.zip" -d "$RUNNER_TEMP"
+          else
+            7z x -y -bd -o"$RUNNER_TEMP" "$RUNNER_TEMP/llvm-mingw.zip" > /dev/null
+          fi
           # Poppler's pdftotext and pdftoppm, which the output tests read PDFs with, from the
           # runner's MSYS2 (Git for Windows' own pdftotext is xpdf's, without -bbox).
           /c/msys64/usr/bin/pacman -Sy --noconfirm --needed mingw-w64-ucrt-x86_64-poppler > /dev/null

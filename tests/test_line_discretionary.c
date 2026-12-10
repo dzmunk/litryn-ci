@@ -2,7 +2,6 @@
 #include "line_discretionary.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
-#include "shaping_records.h"
 #include "test.h"
 #include "text_itemize.h"
 #include "utf8.h"
@@ -528,8 +527,7 @@ static bool policies(void)
         unsigned char original[6];
         memcpy(original, s.iv.utf8, 6);
         litryn_typesetting_glyph old[16];
-        const size_t old_bytes = shaping_copy(&s.tv, LITRYN_TYPESETTING_GLYPHS, old, sizeof old);
-        CHECK(old_bytes != SIZE_MAX);
+        memcpy(old, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof(*old));
         litryn_line_discretionary_report r;
         litryn_line_discretionary_view v;
         CHECK(execute(&s, &b, &r, &v));
@@ -562,7 +560,7 @@ static bool policies(void)
             CHECK(v.mappings[2].origin == LITRYN_LINE_DISCRETIONARY_INSERTION &&
                   v.mappings[2].logical_start == 4 && v.mappings[2].logical_length == 0);
         CHECK(memcmp(original, s.iv.utf8, 6) == 0 &&
-              shaping_same(&s.tv, LITRYN_TYPESETTING_GLYPHS, old, old_bytes));
+              memcmp(old, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof(*old)) == 0);
         CHECK(b.policies == 1 && b.calls[0].bot && b.calls[0].eot && b.calls[b.shapes - 1].bot &&
               b.calls[b.shapes - 1].eot);
         printf("policy=%u fingerprint=%08x display=", k, (unsigned)fingerprint(&v));

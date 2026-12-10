@@ -3,7 +3,6 @@
 #include "lineflow_internal.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
-#include "shaping_records.h"
 #include "test.h"
 #include "text_itemize.h"
 #include "utf8.h"
@@ -573,19 +572,20 @@ static bool bidi(void)
         litryn_typesetting_glyph glyphs[100];
         litryn_typesetting_cluster clusters[100];
         CHECK(s.tv.glyph_count < 100 && s.tv.cluster_count < 100);
-        const size_t glyph_bytes =
-            shaping_copy(&s.tv, LITRYN_TYPESETTING_GLYPHS, glyphs, sizeof glyphs);
-        const size_t cluster_bytes =
-            shaping_copy(&s.tv, LITRYN_TYPESETTING_CLUSTERS, clusters, sizeof clusters);
-        CHECK(glyph_bytes != SIZE_MAX && cluster_bytes != SIZE_MAX);
+        if (s.tv.glyph_count)
+            memcpy(glyphs, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof(*glyphs));
+        if (s.tv.cluster_count)
+            memcpy(clusters, s.tv.pieces->clusters, s.tv.cluster_count * sizeof(*clusters));
         size_t fonts = b.fonts;
         size_t shapes = b.shapes;
         litryn_lineflow_report r;
         litryn_lineflow_view v;
         CHECK(execute(&s, t == 4 ? 70 : 1000, &r, &v));
         CHECK(fonts == b.fonts && shapes == b.shapes && visual_oracle(&s, &v));
-        CHECK(shaping_same(&s.tv, LITRYN_TYPESETTING_GLYPHS, glyphs, glyph_bytes));
-        CHECK(shaping_same(&s.tv, LITRYN_TYPESETTING_CLUSTERS, clusters, cluster_bytes));
+        CHECK(!s.tv.glyph_count ||
+              memcmp(glyphs, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof(*glyphs)) == 0);
+        CHECK(!s.tv.cluster_count ||
+              memcmp(clusters, s.tv.pieces->clusters, s.tv.cluster_count * sizeof(*clusters)) == 0);
         if (t < 2)
         {
             CHECK(v.line_count == 1 && v.bidi_run_count == 2 && v.visual_cluster_count == 5 &&

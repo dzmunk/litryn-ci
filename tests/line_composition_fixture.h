@@ -3,7 +3,6 @@
 #include "authored_reuse.h"
 #include "integer_ratio.h"
 #include "justification.h"
-#include "litryn/allocator.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
 #include "test.h"
@@ -154,12 +153,7 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
             return LITRYN_OK;
         }
     }
-    /* On the heap: a shaper's sink may hold as many again on the stack (test_tracking), and two
-     * such arrays leave a 1 MiB stack, Windows', too little for the rest. */
-    litryn_typesetting_shaper_glyph *g = NULL;
-    if (litryn_allocate(litryn_allocator_system(), 8192 * sizeof(*g),
-                        _Alignof(litryn_typesetting_shaper_glyph), (void **)&g) != LITRYN_OK)
-        return LITRYN_ERROR_OUT_OF_MEMORY;
+    litryn_typesetting_shaper_glyph g[8192];
     size_t n = 0;
     size_t start = 0;
     litryn_utf8_decoder decoder = {.valid = true};
@@ -167,11 +161,7 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
         if (litryn_utf8_decode_byte(&decoder, q->utf8[q->logical_start + i]))
         {
             if (n >= 8190)
-            {
-                litryn_deallocate(litryn_allocator_system(), g, 8192 * sizeof(*g),
-                                  _Alignof(litryn_typesetting_shaper_glyph));
                 return LITRYN_ERROR_LIMIT;
-            }
             litryn_u32 cp = litryn_utf8_decoded_scalar(&decoder);
             int64_t advance = b->zero || cp == 0xad || cp == 0x200b ? 0 : 10;
             if (b->patch)
@@ -221,11 +211,8 @@ static litryn_result shape(void *user, const litryn_typesetting_shape_request *q
             g[n - 1 - i] = t;
         }
     *accepted = true;
-    const litryn_result r = emit(sink, g, n, b->upem ? b->upem : 1,
-                                 b->concat ? LITRYN_TYPESETTING_CONCAT_SAFETY_VALID : 0);
-    litryn_deallocate(litryn_allocator_system(), g, 8192 * sizeof(*g),
-                      _Alignof(litryn_typesetting_shaper_glyph));
-    return r;
+    return emit(sink, g, n, b->upem ? b->upem : 1,
+                b->concat ? LITRYN_TYPESETTING_CONCAT_SAFETY_VALID : 0);
 }
 
 typedef struct setup
