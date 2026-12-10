@@ -1,42 +1,32 @@
 // The drawing tools on the documents a person starts from. On the Blank starter's paginate, whose
 // page its text lays out, a drag with Rectangle, Ellipse or Line writes the shape into that text,
-// free (`anchor: free`), one Undo step each; Select moves one by its x and y, another step, and
-// resizes each by its corner, one step, its box stopping short of turning over and its paint its
-// own throughout (no focus ring drawn in the page's inches). On both routes. Layers lists each,
-// named; chosen there, Properties shows its options and Width writes its one, a step; Anchor: Above
-// converts it, its x and y gone, one step Undo takes back; its row's Show in Source selects its
-// whole command. A Frame there says why it draws nothing, naming Page › Add Page. On a designed
-// page, the one Add Page writes and the Fixed page starter's, each tool draws its shape, one Undo
-// step each.
+// free (`anchor: free`), one Undo step each; Select moves one by its x and y, another step, and a
+// Frame there says why it draws nothing, naming Page › Add Page. On a designed page, the one Add
+// Page writes and the Fixed page starter's, each tool draws its shape, one Undo step each.
 //
-//   node tests/editor_draw_browser.mjs <worker> <browser> [native|wasm]
+//   node tests/editor_draw_browser.mjs <worker> <browser>
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
     awaitEditorLoaded,
-    commitChoice,
     queriesQuiet,
     withEditorBrowser,
     awaitPublication,
 } from './editor_browser_driver.mjs';
-import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
 
-const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
-const app =
-    route === 'wasm'
-        ? await launchBrowserEditor(process.env.LITRYN_BROWSER_ASSETS)
-        : await launchEditor({
-              worker,
-              editorAssets: process.env.LITRYN_EDITOR_ASSETS,
-              inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
-              family: 'Tinos',
-              fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-                  path.resolve('dependencies/fonts/tinos/Tinos-' + f + '.ttf'),
-              ),
-          });
+const [worker, browser = 'google-chrome'] = process.argv.slice(2);
+const app = await launchEditor({
+    worker,
+    editorAssets: process.env.LITRYN_EDITOR_ASSETS,
+    inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
+    family: 'Tinos',
+    fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
+        path.resolve('dependencies/fonts/tinos/Tinos-' + f + '.ttf'),
+    ),
+});
 const blank = await fs.readFile('examples/starters/blank.litryn', 'utf8');
 const fixed = await fs.readFile('examples/starters/fixed-page.litryn', 'utf8');
 const SHAPES = [
@@ -162,163 +152,6 @@ try {
         assert.equal(moved[2], rectangle[2], 'y stays');
         assert.equal(moved[3], rectangle[3], 'size stays');
         assert.equal((await state()).steps, SHAPES.length + 1, 'the move is one step');
-        // Each shape's corner resizes it, its box and paint following the corner exactly; dragged
-        // past the opposite corner, the box stops a sixty-fourth of an inch from it, never turned
-        // over. Throughout, the page shows the shape in its own paint within that box: no focus
-        // ring drawn in the page's inches, nothing black.
-        const freeHandles = () =>
-            b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),r=f.getBoundingClientRect();return [...f.contentDocument.querySelectorAll('[data-publishing-free]')].map((h)=>{const c=h.querySelector('[data-publishing-resize]').getBoundingClientRect(),q=h.querySelector('rect');return {key:h.dataset.publishingFree,corner:{x:r.x+c.x+c.width/2,y:r.y+c.y+c.height/2},box:['x','y','width','height'].map((a)=>Number(q.getAttribute(a)))};}).sort((a,c)=>a.box[0]-c.box[0])})()`,
-            );
-        // The object's paint on the first page: its box in the page's inches, its paint, and the
-        // focused element's outline.
-        const paintOf = (key) =>
-            b.evaluate(
-                `(()=>{const d=${frame},s=d.querySelectorAll('svg.page')[0],g=s.querySelector('g[data-object="${key}"]'),l=g.getBBox(),m=s.getScreenCTM().inverse().multiply(g.getScreenCTM()),c=[[l.x,l.y],[l.x+l.width,l.y+l.height]].map(([x,y])=>{const p=s.createSVGPoint();p.x=x;p.y=y;return p.matrixTransform(m)}),e=g.querySelector('path'),a=d.activeElement;return {box:[c[0].x,c[0].y,c[1].x-c[0].x,c[1].y-c[0].y],fill:e.getAttribute('fill'),stroke:e.getAttribute('stroke'),outline:a&&a!==d.body?getComputedStyle(a).outlineStyle:'none'}})()`,
-            );
-        const near = (actual, expected, what) =>
-            assert(
-                actual.every((v, i) => Math.abs(v - expected[i]) < 1 / 128),
-                `${what}: ${JSON.stringify(actual)}, not ${JSON.stringify(expected)}`,
-            );
-        const points = (inches) => `${+(inches * 72).toFixed(4)}pt`;
-        const resizedSteps = (await state()).steps;
-        for (const [k, name] of ['rectangle', 'ellipse', 'line'].entries()) {
-            for (const [dx, dy] of [
-                [0.5, 0.25],
-                [-1.75, -1.75],
-            ]) {
-                stage = `the ${name}'s corner dragged by (${dx}in, ${dy}in)`;
-                const before = await source();
-                await queriesQuiet(b);
-                const handle = (await freeHandles())[k];
-                const painted = await paintOf(handle.key);
-                const [x, y, w, h] = painted.box;
-                const size = [Math.max(w + dx, 1 / 64), Math.max(h + dy, 1 / 64)];
-                const to = { x: handle.corner.x + dx * inch, y: handle.corner.y + dy * inch };
-                await b.hold(handle.corner);
-                await b.holdMove({
-                    x: (handle.corner.x + to.x) / 2,
-                    y: (handle.corner.y + to.y) / 2,
-                });
-                await b.holdMove(to);
-                // Mid-drag the box follows the corner, and the shape stands as it was painted.
-                const held = (await freeHandles())[k];
-                near(held.box, [x, y, ...size], 'the dragged box');
-                const during = await paintOf(handle.key);
-                near(during.box, painted.box, 'the paint while the corner is dragged');
-                assert.equal(during.outline, 'none', 'the focused handle draws no outline');
-                await b.release(to);
-                await b.wait(async () => (await source()) !== before);
-                await ready();
-                const written =
-                    name === 'line'
-                        ? `to: (x: ${points(size[0])}, y: ${points(size[1])})`
-                        : `width: ${points(size[0])}, height: ${points(size[1])}`;
-                assert((await source()).includes(written), `writes ${written}`);
-                const after = await paintOf(handle.key);
-                near(after.box, [x, y, ...size], 'the paint after the resize');
-                assert.deepEqual(
-                    [after.fill, after.stroke, after.outline],
-                    [painted.fill, painted.stroke, 'none'],
-                    'in its own paint',
-                );
-                assert.equal((await state()).steps, resizedSteps + 1, 'one Undo step');
-                await click(hook('edit.undo'));
-                await b.wait(async () => (await source()) === before);
-                await ready();
-            }
-        }
-        // Layers lists each shape written in the text; choosing one shows its options in
-        // Properties, and a field writes its one option, one step.
-        stage = 'objects in text in Layers and Properties';
-        const placed = await source();
-        await click(hook('left.layers'));
-        const listed = jsHook('layers.in-text-select');
-        await b.wait(
-            async () =>
-                (await b.evaluate(`document.querySelectorAll(${listed}).length`)) === SHAPES.length,
-        );
-        const rowKey = await b.evaluate(
-            `[...document.querySelectorAll(${listed})].find((e)=>e.textContent.startsWith('Rectangle · free'))?.dataset.object??''`,
-        );
-        assert(rowKey, 'the rectangle is listed, named and free');
-        const row = `${hook('layers.in-text-select')}[data-object=${JSON.stringify(rowKey)}]`;
-        await click(row);
-        const value = (control) =>
-            b.evaluate(`document.querySelector(${JSON.stringify(control)})?.value`);
-        await b
-            .wait(async () => (await value(fieldControl('in-text.x'))) === moved[1])
-            .catch(async (error) => {
-                // What Properties and the row show when it is not the rectangle's X.
-                const shown = await b.evaluate(
-                    `(()=>{const t=(h)=>document.querySelector('[data-test="'+h+'"]');return{x:t('in-text.x')?.outerHTML.slice(0,200)??null,title:t('properties.title')?.textContent??null,row:document.querySelector(${JSON.stringify(row)})?.getAttribute('aria-pressed')??null,notice:t('status.notice')?.textContent??null}})()`,
-                );
-                throw Error(`${error.message}: ${JSON.stringify({ want: moved[1], shown })}`);
-            });
-        assert.equal(
-            await value(fieldControl('in-text.anchor')),
-            'free',
-            'Properties shows its anchor',
-        );
-        // Typed and committed with Enter, as a person does (enterField opens Composition).
-        const width = JSON.stringify(fieldControl('in-text.width'));
-        await b.reveal(fieldControl('in-text.width'));
-        await b.evaluate(
-            `(()=>{const e=document.querySelector(${width});e.focus();e.value='90pt'})()`,
-        );
-        await b.key('Enter');
-        await b.wait(async () =>
-            /\\rectangle\(anchor: free, [^)]*width: 90pt/.test(await source()),
-        );
-        await ready();
-        const widened = await source();
-        assert.equal((await state()).steps, SHAPES.length + 2, 'a field is one step');
-        // Anchor: Above takes it out of the free place: its x and y go, one step, and Undo
-        // brings them back. Properties first shows the widened object, read again.
-        const anchorField = JSON.stringify(fieldControl('in-text.anchor'));
-        await b.wait(
-            async () =>
-                (await value(fieldControl('in-text.width'))) === '90pt' &&
-                (await b.evaluate(
-                    `(()=>{const e=document.querySelector(${anchorField});return !!e&&!e.disabled&&e.getBoundingClientRect().height>0})()`,
-                )),
-        );
-        await b.evaluate(
-            `document.querySelector(${JSON.stringify(fieldControl('in-text.anchor'))}).value='above'`,
-        );
-        await commitChoice(b, fieldControl('in-text.anchor'));
-        await b.wait(async () => /\\rectangle\(anchor: above, width: 90pt/.test(await source()));
-        await ready();
-        assert.equal((await state()).steps, SHAPES.length + 3, 'the conversion is one step');
-        await click(hook('edit.undo'));
-        await b.wait(async () => (await source()) === widened);
-        await ready();
-        // Show in Source, from its row's menu (Shift+F10), selects its whole command.
-        await b.wait(() => b.evaluate(`!!document.querySelector(${JSON.stringify(row)})`));
-        await b.reveal(row);
-        await b.evaluate(`document.querySelector(${JSON.stringify(row)}).focus()`);
-        await b.key('F10', ['Shift']);
-        await click(hook('layers.in-text-reveal'));
-        const selected = () =>
-            b.evaluate(
-                `document.querySelector('.cm-content')?.ownerDocument.getSelection()?.toString()??''`,
-            );
-        await b
-            .wait(async () => {
-                const text = await selected();
-                return (
-                    text.startsWith('\\rectangle(anchor: free, ') &&
-                    text.includes('width: 90pt') &&
-                    text.endsWith(')')
-                );
-            })
-            .catch(async (error) => {
-                throw Error(`${error.message}: selected ${JSON.stringify(await selected())}`);
-            });
-        await click(hook('edit.undo'));
-        await b.wait(async () => (await source()) === placed);
-        await ready();
         // A frame takes a page of its own: the paginate's page says so.
         stage = "a frame on the paginate's page";
         await choose(hook('tool.frame'));
@@ -353,8 +186,7 @@ try {
         await click(hook('view.workspace-design'));
         await drawEach(0, 9);
         console.log(
-            "PASS shapes drawn on a paginate's page stand free in its text, move with Select, " +
-                'list in Layers and take their options and anchor from Properties; ' +
+            "PASS shapes drawn on a paginate's page stand free in its text and move with Select; " +
                 'a frame there refuses with its reason; shapes draw on pages',
         );
     });

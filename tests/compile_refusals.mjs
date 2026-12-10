@@ -1874,8 +1874,7 @@ try {
         assert.equal(refused.status, 3, refused.stderr);
         assert.match(
             refused.stderr,
-            // The input's directory as the system writes it, then the include's path as given.
-            /book[\\/]chapters\/two\.litryn:2:11: .*another element already has this id/,
+            /book\/chapters\/two\.litryn:2:11: .*another element already has this id/,
         );
         assert.equal(JSON.parse(refused.stdout).diagnostics[0].file, 'chapters/two.litryn');
         await fs.writeFile(path.join(book, 'chapters', 'two.litryn'), '\\document(size: a5)\n');

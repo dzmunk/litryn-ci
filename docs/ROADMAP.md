@@ -271,7 +271,7 @@ stays deterministic; Fit and planners write exact values or refuse.
 documented workspace preference writing the same plans. Cleanup removes only objects provably
 written by a helper and still unedited, and otherwise refuses. Rendering, Open, export, recovery,
 Undo and Redo never invoke it. **Initial use:** keep a finite article's frame fitted while typing.
-**Owner:** `app/frame_fit.c`, `app/editor_session_objects.c`. **Acceptance:** every write is one Undo step
+**Owner:** `app/frame_fit.c`, `app/editor_session.c`. **Acceptance:** every write is one Undo step
 with exact unrelated bytes; standalone output is identical with the preference on or off; stale
 measurement refuses.
 

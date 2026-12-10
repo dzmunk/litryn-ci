@@ -1,7 +1,16 @@
-/** A caret key (an arrow, Home or End): by word or paragraph with `unit`, extending the
- * selection with `shift`. */
+/** A caret key (an arrow, Home, End, PageUp or PageDown): an arrow by word or paragraph with
+ * `unit`, Home and End to the story's edge with it; extending the selection with `shift`. */
 export type CaretMove = { key: string; shift: boolean; unit: boolean };
-const CARET_KEYS = ['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', 'Home', 'End'];
+const CARET_KEYS = [
+    'ArrowLeft',
+    'ArrowRight',
+    'ArrowUp',
+    'ArrowDown',
+    'Home',
+    'End',
+    'PageUp',
+    'PageDown',
+];
 
 // Bounded committed intentions only. Neither stops nor source positions survive
 // a publication here; the host must reacquire the next exact relocated caret.
@@ -38,6 +47,10 @@ export class VisualContinuation {
     appendPaste(text: string) {
         return this.appendText(text, true);
     }
+    // Shift+Enter: a line break, a command of its own as a paste is.
+    appendBreak() {
+        return this.appendText('\n', true);
+    }
     private appendText(text: string, separate: boolean) {
         if (
             !this.active ||
@@ -57,7 +70,7 @@ export class VisualContinuation {
         if (
             !this.active ||
             !CARET_KEYS.includes(move?.key) ||
-            ((move.key === 'Home' || move.key === 'End') && move.unit) ||
+            (move.key.startsWith('Page') && move.unit) ||
             this.values.length === this.maxEvents
         )
             return false;

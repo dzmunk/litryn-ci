@@ -7,6 +7,7 @@ import {
     listChanges,
     quoteChanges,
     tabChanges,
+    atomSource,
     tableChanges,
     cellRotationChanges,
     contentsChanges,
@@ -72,6 +73,12 @@ assert.equal(
     apply(empty, headingChanges(empty, marker, marker, 1)),
     'a\n\n\\heading{Heading}\n\nb',
 );
+// The editor writes an empty paragraph's marker bare when nothing follows it on its line.
+const bare = 'a\n\n\\blankline\n\nb';
+assert.equal(
+    apply(bare, quoteChanges(bare, bare.indexOf('\\blankline'), bare.indexOf('\\blankline'))),
+    'a\n\n\\quote{Quotation}\n\nb',
+);
 // A scope the paragraph closes itself stays inside it.
 assert.throws(() => listChanges('\\heading{Ti}\n', 11, 11, false));
 
@@ -118,7 +125,32 @@ assert.equal(
     'See page \\ref(steps, show: page).',
 );
 assert.throws(() => referenceChanges('See', 0, 3, 'x'));
-assert.equal(apply('Name.', tabChanges('Name.', 4, 4)), 'Name\\tab .');
+// An atom's name ends by itself before punctuation, a space, a line end, a closing brace or the
+// end; `{}` ends it only where what follows would continue it or attach to it (LANGUAGE "Tokens").
+assert.equal(apply('Name.', tabChanges('Name.', 4, 4)), 'Name\\tab.');
+assert.equal(apply('Name price', tabChanges('Name price', 4, 4)), 'Name\\tab price');
+assert.equal(apply('Name', tabChanges('Name', 4, 4)), 'Name\\tab');
+assert.equal(apply('Name12', tabChanges('Name12', 4, 4)), 'Name\\tab{}12');
+assert.equal(apply('NameQ', tabChanges('NameQ', 4, 4)), 'Name\\tab{}Q');
+for (const [after, spelling] of [
+    ['x', '\\tab{}'],
+    ['7', '\\tab{}'],
+    ['(', '\\tab{}'],
+    ['{', '\\tab{}'],
+    ['[', '\\tab{}'],
+    ['-x', '\\tab{}'],
+    ['.5', '\\tab{}'],
+    ['- x', '\\tab'],
+    ['.', '\\tab'],
+    ['-', '\\tab'],
+    [' ', '\\tab'],
+    ['\n', '\\tab'],
+    ['}', '\\tab'],
+    ['\\x', '\\tab'],
+    [',', '\\tab'],
+    ['', '\\tab'],
+])
+    assert.equal(atomSource('tab', after, 0), spelling, JSON.stringify(after));
 assert.throws(() => tabChanges('Name', 0, 4));
 // A table on an empty line: a header row of the given columns, then its body rows.
 assert.equal(
@@ -401,7 +433,7 @@ console.log('PASS a reference to an Outline target writes its id on demand');
     );
     assert.equal(
         made(doc, doc.indexOf('}'), 'frame'),
-        '\\paginate(body){One two.\n\nThree.\n\n\\break(frame)\n\n|\\blankline{}}\n',
+        '\\paginate(body){One two.\n\nThree.\n\n\\break(frame)\n\n|\\blankline}\n',
     );
     const crlf = 'A b.\r\n\r\nC.';
     assert.equal(made(crlf, 1), 'A\r\n\r\n\\break(page)\r\n\r\n|b.\r\n\r\nC.');

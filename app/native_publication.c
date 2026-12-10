@@ -170,10 +170,9 @@ struct litryn_publication_retention
 
 typedef struct paint_line
 {
-    size_t page, offset, length;    /* Its records in the page's paint. */
-    size_t key_offset, key_length;  /* Its part of the page's key. */
-    size_t cut;                     /* Its place among its page's paint_cuts; SIZE_MAX: none. */
-    litryn_text_svg_line_head head; /* Its draws as written (draws 0: unknown). */
+    size_t page, offset, length;   /* Its records in the page's paint. */
+    size_t key_offset, key_length; /* Its part of the page's key. */
+    size_t cut;                    /* Its place among its page's paint_cuts; SIZE_MAX: none. */
 } paint_line;
 
 typedef struct retained_story
@@ -6650,7 +6649,7 @@ static litryn_result paint_copies(const litryn_native_publication *p,
         {
             copies[l] = (litryn_text_svg_line_text){litryn_section_unit_bytes(u) + pl->offset,
                                                     litryn_section_unit_bytes(k) + pl->key_offset,
-                                                    pl->length, pl->key_length, pl->head};
+                                                    pl->length, pl->key_length};
         }
     }
     if (r == LITRYN_OK && out_from)
@@ -6727,9 +6726,8 @@ static size_t pending_from(const litryn_native_publication *p)
 static void paint_lines_next(const litryn_publication_retention *retention,
                              const litryn_inspection_view *inspection, const size_t *spans,
                              const size_t *key_ends, const size_t *line_texts,
-                             const size_t *line_keys, const litryn_text_svg_line_head *line_heads,
-                             const size_t *line_cuts, const bool *referred, size_t pending,
-                             litryn_vector *out)
+                             const size_t *line_keys, const size_t *line_cuts, const bool *referred,
+                             size_t pending, litryn_vector *out)
 {
     *out = (litryn_vector){0};
     if (!line_texts || !line_keys || !inspection->framed ||
@@ -6755,7 +6753,7 @@ static void paint_lines_next(const litryn_publication_retention *retention,
                 ++old_first;
             }
         }
-        paint_line pl = {page, 0, SIZE_MAX, 0, 0, SIZE_MAX, {0}};
+        paint_line pl = {page, 0, SIZE_MAX, 0, 0, SIZE_MAX};
         const size_t key_start = page ? key_ends[page - 1] : 0;
         if (line_texts[2 * l] != SIZE_MAX && line_texts[2 * l] >= spans[2 * page] &&
             line_keys[2 * l] != SIZE_MAX && line_keys[2 * l] >= key_start)
@@ -6765,7 +6763,6 @@ static void paint_lines_next(const litryn_publication_retention *retention,
             pl.key_offset = line_keys[2 * l] - key_start;
             pl.key_length = line_keys[2 * l + 1] - line_keys[2 * l];
             pl.cut = line_cuts ? line_cuts[l] : SIZE_MAX;
-            pl.head = line_heads ? line_heads[l] : (litryn_text_svg_line_head){0};
         }
         else if (referred && referred[page] && page < pending &&
                  old_first + (l - first) < old_count && old[old_first + (l - first)].page == page)
@@ -7467,7 +7464,6 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     litryn_text_svg_line_text *copies = NULL;
     size_t *line_texts = NULL;
     size_t *line_keys = NULL;
-    litryn_text_svg_line_head *line_heads = NULL;
     /* Where each line last stood, when that is the last publication: its paint units are those
      * the wire refers to. */
     size_t *paint_from = NULL;
@@ -7489,15 +7485,6 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
             r = litryn_allocate(p->allocator, 2 * inspection.lines * sizeof(size_t),
                                 _Alignof(size_t), (void **)&line_keys);
         }
-        if (r == LITRYN_OK)
-        {
-            r = litryn_allocate(p->allocator, inspection.lines * sizeof(*line_heads),
-                                _Alignof(litryn_text_svg_line_head), (void **)&line_heads);
-        }
-        for (size_t l = 0; r == LITRYN_OK && l < inspection.lines; ++l)
-        {
-            line_heads[l] = (litryn_text_svg_line_head){0};
-        }
         for (size_t l = 0; r == LITRYN_OK && l < 2 * inspection.lines; ++l)
         {
             line_texts[l] = line_keys[l] = SIZE_MAX;
@@ -7507,7 +7494,6 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     paging.verify_copies = p->reuse == LITRYN_PUBLICATION_REUSE_VERIFY;
     paging.line_texts = line_texts;
     paging.line_keys = line_keys;
-    paging.line_heads = line_heads;
     if (r == LITRYN_OK)
     {
         litryn_serialization_begin(profile, 2);
@@ -8198,8 +8184,8 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     if (r == LITRYN_OK && retention)
     {
         paint_lines_next(records, &inspection, paint_spans ? paint_spans : spans.data,
-                         key_ends.data, line_texts, line_keys, line_heads,
-                         cut ? cuts.line_cuts.data : NULL, paging.refer ? reused_pages : NULL,
+                         key_ends.data, line_texts, line_keys, cut ? cuts.line_cuts.data : NULL,
+                         paging.refer ? reused_pages : NULL,
                          inspection.pages - paging.pending_pages, &next_paint_lines);
     }
     if (r == LITRYN_OK && retention)
@@ -8255,11 +8241,6 @@ litryn_result litryn_native_publication_serialize(litryn_native_publication *p, 
     {
         litryn_deallocate(p->allocator, line_keys, 2 * inspection.lines * sizeof(size_t),
                           _Alignof(size_t));
-    }
-    if (line_heads)
-    {
-        litryn_deallocate(p->allocator, line_heads, inspection.lines * sizeof(*line_heads),
-                          _Alignof(litryn_text_svg_line_head));
     }
     if (r != LITRYN_OK && retention)
     {
