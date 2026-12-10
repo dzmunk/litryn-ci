@@ -80,7 +80,10 @@ typedef enum edit_class
                             barrier, the maintainer's ruling of 4 Dec); a paragraph with a
                             comment line inside it, paragraphs joined across one, a
                             selection holding a comment line whole with its text, which
-                            deletes it (the brief of 5 Dec) */
+                            deletes it (the brief of 5 Dec); and what the general edit takes
+                            (EDITING "The general edit"): a range over an empty wrapper or a
+                            forced break, Enter over all of a paragraph's text, a deletion
+                            leaving a line between forced breaks, comments kept at the edge */
     CLASS_SEAM_SPACES,   /* Enter leaves the spaces beside it where they are written, and a
                             join keeps the spaces written at the seam, the left paragraph's
                             when both have some (EDITING "Enter", "Joins"), so Enter and a
@@ -95,10 +98,6 @@ typedef enum edit_class
                               no logical extent: its ends are one logical position, no native
                               range (EDITING "Range deletion"); Backspace or Delete joins the
                               paragraphs */
-    CLASS_BREAK_SEAM,      /* a forced break at a wrapper's edge deleted from outside it: a
-                              cross-scope range holding a HardBreak (EDITING "Range
-                              deletion"); or a deletion leaving a retained physical line end
-                              against break whitespace (EDITING "Forced breaks") */
     CLASS_INSIDE_GRAPHEME, /* the caret stood inside a grapheme: between a space (an explicit
                               one too) and the combining mark shaped apart from it, as the
                               former route had it, or between the texts of a grapheme across
@@ -113,9 +112,9 @@ typedef enum edit_class
 } edit_class;
 
 static const char *const class_names[CLASS_COUNT] = {
-    "same",           "line ending",     "story emptied", "no vacancy",      "gap target",
-    "no stop",        "visible no-op",   "admits",        "seam spaces",     "marker side",
-    "blank endpoint", "separators only", "break seam",    "inside grapheme", "across texts"};
+    "same",           "line ending",     "story emptied",   "no vacancy",  "gap target",
+    "no stop",        "visible no-op",   "admits",          "seam spaces", "marker side",
+    "blank endpoint", "separators only", "inside grapheme", "across texts"};
 
 typedef struct edit_case
 {
@@ -579,6 +578,12 @@ static bool run_case(size_t index, const edit_case *c, bool corrupt)
                 !c->insert_length && c->kind != EDIT_ERASE && source->bytes &&
                 source->bytes[c->start] == ' ' && source->bytes[c->start + 1] == '\\')
                 extent[2] = 1;
+            /* Backspace taking the forced break before the caret, the line's first stop: the
+             * break's one logical byte goes, the caret moving back by it. */
+            if (c->kind == EDIT_BACKSPACE && c->committed && !c->insert_length && source->bytes &&
+                c->removed == 10 && !memcmp(source->bytes + c->start, "\\newline{}", 10) &&
+                a.logical == b.logical && extent[0] == b.logical && extent[0])
+                --extent[0];
             /* The unit is read within one target: from the caret's stop, or (before an object,
              * whose start stop is its own) from the other representative of its position. */
             litryn_native_edit_hit same;

@@ -2,8 +2,8 @@
 // from the gallery with each row's cells side by side: read-only geometry from the installed
 // packet shows that a row's cells share their first line's top and stand left to right, and that
 // the next row starts below them. Typing in a cell writes into that cell's text, a `|` typed there
-// is written `\|`, Backspace and Delete delete in the cell, Backspace at its start is refused with
-// a message naming the cell's edge and the `|` selected in Source, and Undo restores each step;
+// is written `\|`, Backspace and Delete delete in the cell, Backspace at its start does nothing,
+// and Undo restores each step;
 // Bold over a word of a cell writes \strong{…} inside it, Enter there writes \newline{}, and a
 // cell's whole text deleted writes it \cell{}, whose caret takes the next letter. Insert → Table… on an empty Source line writes
 // a table of the given columns and rows, whose cells are then typed into in the page. The Outline
@@ -237,20 +237,17 @@ try {
         await until(deleted);
         await rows();
 
-        stage = "Backspace at a cell's start is refused, named and located in Source";
+        // As in Word, a key at a cell's edge does nothing: no byte changes and nothing refuses.
+        stage = "Backspace at a cell's start does nothing";
         await b.key('Backspace');
         await ready();
         assert.equal(await source(), deleted);
-        await b.wait(() =>
-            b.evaluate(
-                `/table cell's edge/.test(document.querySelector(${jsHook('status.notice')})?.textContent ?? '')`,
+        assert.equal(
+            await b.evaluate(
+                `/table cell/.test(document.querySelector(${jsHook('status.notice')})?.textContent ?? '')`,
             ),
+            false,
         );
-        // Source selects the bytes between "2.4 m" and "igh": the cells' `|`.
-        const between = await b.evaluate(
-            `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view,s=v.state.selection.main;return v.state.sliceDoc(s.from,s.to)})()`,
-        );
-        assert.match(between, /^ ?\| ?$/);
 
         // The X and the | typed after it are one typing run's one step (EDITOR_APP "Typing and
         // Undo": punctuation after a letter joins the word's step), and the Backspaces and the
