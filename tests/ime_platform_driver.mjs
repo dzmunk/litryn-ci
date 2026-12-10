@@ -87,26 +87,6 @@ export async function withFirefoxIme(run, { desktopIme = true, cpuQuota } = {}) 
         if (r.status !== 0) throw Error(r.stderr || 'OS IME driver failed');
         return r.stdout.trim();
     };
-    // The same, without holding this process: an editor host the test runs here (tools/editor.mjs)
-    // goes on serving the page while the helper finds its window.
-    const pythonLater = (args, env) =>
-        new Promise((resolve, reject) => {
-            const child = spawn('python3', [helper, ...args], {
-                env,
-                stdio: ['ignore', 'pipe', 'pipe'],
-                timeout: 15000,
-            });
-            let stdout = '',
-                stderr = '';
-            child.stdout.setEncoding('utf8').on('data', (part) => (stdout += part));
-            child.stderr.setEncoding('utf8').on('data', (part) => (stderr += part));
-            child.once('error', reject);
-            child.once('close', (status) =>
-                status === 0
-                    ? resolve(stdout.trim())
-                    : reject(Error(stderr || 'OS IME driver failed')),
-            );
-        });
     const info = JSON.parse(python(['info'])),
         profile = temporaryDirectory('litryn-firefox-ime-');
     const title = `Litryn IME ${path.basename(profile)}`;
@@ -332,7 +312,7 @@ export async function withFirefoxIme(run, { desktopIme = true, cpuQuota } = {}) 
             click,
             type,
             keys,
-            focus: (windowTitle = title) => pythonLater(['focus', windowTitle, info.engine], env),
+            focus: (windowTitle = title) => python(['focus', windowTitle, info.engine], env),
             originalEngine: info.engine,
             engine: (value) => python(['engine', value], env),
             viewport: async (width, height) => {

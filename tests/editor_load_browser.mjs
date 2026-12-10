@@ -27,9 +27,6 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { withEditorBrowser } from './editor_browser_driver.mjs';
 import { throttledLink } from './throttled_link.mjs';
-import { PerformanceObserver, performance as probePerf } from 'node:perf_hooks';
-new PerformanceObserver((list) => { for (const e of list.getEntries()) if (e.duration > 20) console.error('PROBE gc', Math.round(e.startTime), Math.round(e.duration), e.detail?.kind); }).observe({ entryTypes: ['gc'] });
-{ let last = probePerf.now(); setInterval(() => { const now = probePerf.now(); if (now - last > 60) console.error('PROBE lag', Math.round(last), Math.round(now - last)); last = now; }, 10).unref(); }
 
 const args = process.argv.slice(2).filter((arg) => !arg.startsWith('--'));
 const write = process.argv.includes('--write');
@@ -73,8 +70,7 @@ const MEASURE = `(()=>{
         if (kind) files.push([kind[0], entry.entryType === 'navigation' ? 'index.html' : name, entry.encodedBodySize]);
     }
     const revealed = performance.getEntriesByName('litryn-revealed')[0].startTime;
-    const timeline = [...performance.getEntriesByType('navigation'), ...performance.getEntriesByType('resource'), ...performance.getEntriesByType('paint')].map(e=>[e.name.split('/').pop().slice(0,40), Math.round(e.startTime), Math.round(e.responseEnd ?? 0), e.transferSize, e.initiatorType]).concat(performance.getEntriesByType('mark').map(m=>['MARK '+m.name, Math.round(m.startTime)]));
-    return { timeline, files, paintMs: Math.round(paint ? paint.startTime : NaN), editableMs: Math.round(editable), revealedMs: Math.round(revealed), start: window.litrynStart };
+    return { files, paintMs: Math.round(paint ? paint.startTime : NaN), editableMs: Math.round(editable), revealedMs: Math.round(revealed), start: window.litrynStart };
 })()`;
 // The first frames (src/core/shell_reveal.ts), watched from before the page parses: each frame
 // until the shell shows, whether the start mark showed, which element of the shell was visible
@@ -167,8 +163,7 @@ async function visit(b) {
             return false; // the browser route redirects once to its own page while loading
         }
     });
-    const { files, start, timeline, ...measure } = await b.evaluate(MEASURE);
-    console.log('TIMELINE', JSON.stringify(timeline.sort((x,y)=>x[1]-y[1])), JSON.stringify(start));
+    const { files, start, ...measure } = await b.evaluate(MEASURE);
     // One calm first frame: the start mark on the theme's ground, and no part of the shell before
     // it shows whole.
     assert(start.frames > 0 && start.mark, `The start mark shows first (${JSON.stringify(start)})`);

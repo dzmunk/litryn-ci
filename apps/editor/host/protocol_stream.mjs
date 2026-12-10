@@ -71,10 +71,7 @@ export class ProtocolWorker {
             this.viewport,
         ].forEach((v, i) => frame.writeBigUInt64BE(BigInt(v), 4 + i * 8));
         payload.copy(frame, 4 + REQUEST_HEADER);
-        const probeSent = performance.now(), probeOp = op, probeView = this.viewport;
         return new Promise((resolve, reject) => {
-            const done = resolve;
-            resolve = (v) => { console.error('PROBE op', probeOp, 'viewport', probeView, 'at', Math.round(probeSent), 'took', Math.round(performance.now() - probeSent)); done(v); };
             this.pending = {
                 resolve,
                 reject,

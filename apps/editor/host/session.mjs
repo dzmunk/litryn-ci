@@ -1170,12 +1170,10 @@ export async function createEditorHost({
     let serving = 0,
         last = Promise.resolve();
     function serve(run, gone) {
-        const probeAsked = performance.now(), probeLabel = serve.label ?? 'exchange'; serve.label = null;
         const start = async () => {
             try {
                 if (gone?.aborted) throw Object.assign(Error('The page is gone'), { status: 410 });
-                const probeStart = performance.now();
-                try { return await run(dispatch); } finally { console.error('PROBE serve', probeLabel, 'asked', Math.round(probeAsked), 'waited', Math.round(probeStart - probeAsked), 'ran', Math.round(performance.now() - probeStart)); }
+                return await run(dispatch);
             } finally {
                 serving--;
             }
@@ -1187,7 +1185,7 @@ export async function createEditorHost({
         );
         return turn;
     }
-    const post = (route, body, gone) => ((serve.label = route), serve((served) => served(route, body), gone));
+    const post = (route, body, gone) => serve((served) => served(route, body), gone);
     async function dispatch(route, body) {
         if (route === 'lease') {
             if (typeof body.writer !== 'string' || !/^[-a-zA-Z0-9]{20,80}$/.test(body.writer))
