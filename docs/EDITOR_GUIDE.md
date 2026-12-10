@@ -213,6 +213,11 @@ Open **Formatting**.
 7. Select `emphasis` on the page and press Delete: `\emph{…}` goes with it. Type `stress` at
    once: the caret kept its style, so Source writes `\emph{stress}`, one Undo step. Undo twice.
    Delete it again, press → then ←, and type: a moved caret drops the style and the word is plain.
+8. Drag from `Spacing is written too` into the last paragraph and choose **Insert → List**: the
+   two paragraphs become one `\list{…}`, each an `\item{…}` on its own line, their formatting
+   and spaces byte for byte; one Undo step takes it back. **Insert → Quote** writes one
+   `\quote{…}` round both, the blank line between kept. A paragraph in a list item or a table
+   cell keeps its kind, and the status line says so.
 
 Rules: [formatting](LANGUAGE.md#emph-strong-strike-underline-color-format),
 [spaces](LANGUAGE.md#space-newline-tab-nobreak-blankline-break),
@@ -223,8 +228,11 @@ Rules: [formatting](LANGUAGE.md#emph-strong-strike-underline-color-format),
 Open **Headings**.
 
 1. Click in a plain paragraph and choose **Insert → Heading 2** (Ctrl+Alt+2): the paragraph
-   becomes a level-2 heading, one Undo step. With the caret in a heading, another level changes
-   it; in Source the same works on an empty line or one whole plain line selected.
+   becomes a level-2 heading, one Undo step, its `\emph{…}` kept. With the caret in a heading,
+   another level changes it. Undo, then drag from `A native heading` into `Source editing` and
+   press Ctrl+Alt+3: all three paragraphs are level-3 headings, the heading among them changing
+   only its level, one Undo step. In Source the same works from a caret, a selection or a
+   heading's header line, and on an empty line it writes a heading to type over.
 2. Choose **Type → Edit Style…** and pick **for \heading(level: 2)**. Type `20pt` in
    **Character › Size** and press Enter: every level-2 heading grows, and the others do not.
 3. Click in **Recoverable writing**, right-click **aside** in the Styles dock and choose **Apply to
@@ -627,7 +635,11 @@ Open **Paragraph typography**: Headline, Body and Caption are styles of one stor
    **Style Actions → Clear Overrides** removes the paragraph's own fields instead.
 4. Under **Paragraph rules and box** enter `black` for **Rule below**: a rule runs under the
    paragraph. Undo.
-5. The last two paragraphs are styled by trusted Lua: the forwarded one types like any paragraph,
+5. Drag from the middle of one Body paragraph into the next and enter `14pt` for **Size**: Source
+   writes `\format(font-size: 14pt){…}` round the selected text of each, one Undo step. Undo. With
+   the same selection enter `6pt` for **Space after**: each paragraph touched writes it on its own
+   scope, one Undo step; the style bar's actions wait for one paragraph.
+6. The last two paragraphs are styled by trusted Lua: the forwarded one types like any paragraph,
    and the generated one takes no caret.
 
 Rules: [Styles](LANGUAGE.md#6-styles), [GUI controls](EDITOR_APP.md#gui-controls).

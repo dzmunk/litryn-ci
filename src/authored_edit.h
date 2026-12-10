@@ -508,6 +508,15 @@ litryn_result litryn_authored_named_style_range_plan(
     size_t length, litryn_authored_text_edit_plan **, litryn_authored_edit_disposition *,
     litryn_authored_edit_capability *, litryn_authored_edit_measurement *);
 
+/* A `\\format` of the caller's options, written as source spells them (`font-size: 14pt`),
+ * round proved Text intervals as a named style's is. The planner checks only that they are one
+ * line of balanced parentheses without braces; the calling owner proves them a text property's
+ * and that the result parses. */
+litryn_result litryn_authored_options_format_range_plan(
+    litryn_allocator, const litryn_authored_format_range *, const unsigned char *options,
+    size_t length, litryn_authored_text_edit_plan **, litryn_authored_edit_disposition *,
+    litryn_authored_edit_capability *, litryn_authored_edit_measurement *);
+
 /* Existing scope discovery is not authority. This acquisition proves that the
  * exact clean Style and its single inline paragraph flow lie within the supplied outer
  * Content. A null Style acquires a new-scope range. The resulting range retains
@@ -547,9 +556,21 @@ typedef struct litryn_authored_paragraph_header
     size_t count;
     const unsigned char *opening;
     size_t opening_length;
+    bool within; /* The opening written round the paragraph inside its own scope, not round it. */
 } litryn_authored_paragraph_header;
 
 litryn_authored_handle litryn_authored_paragraph_scope(const litryn_authored_format_range *);
+/* The bytes the one paragraph of `range` stands in, as a scope written round it and its
+ * neighbours would hold them: its own scope whole when it has one, else its paragraph up to the
+ * spaces and line endings that end its last line (*out_comment when a comment ends it, so a
+ * closer written there goes on a line of its own). Read only; grants no edit authority. */
+litryn_result litryn_authored_paragraph_extent(const litryn_authored_format_range *,
+                                               size_t *out_start, size_t *out_end,
+                                               bool *out_comment);
+/* The first byte of the body of the construct whose header (its name or options, before its
+ * body) holds the byte `at`: where a caret on a header line in Source reaches that construct's
+ * text. SIZE_MAX when no header holds it. Read only. */
+size_t litryn_authored_header_body(const litryn_syntax_tree *, size_t at);
 litryn_result litryn_authored_paragraph_header_range_plan(litryn_allocator,
                                                           const litryn_authored_format_range *,
                                                           const litryn_authored_paragraph_header *,

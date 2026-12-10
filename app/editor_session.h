@@ -118,7 +118,11 @@ typedef enum litryn_editor_command_kind
     /* An object written in a story's text carried to a text position: from its index among its
      * story's figures; target the position, a collapsed visual target of the current publication;
      * text the story's id. One source edit. */
-    LITRYN_EDITOR_TEXT_OBJECT_MOVE
+    LITRYN_EDITOR_TEXT_OBJECT_MOVE,
+    /* Every paragraph a selection touches made a heading of `level` (1 to 6), or all of them one
+     * list or one quote (`paragraph_kind`, litryn_live_paragraph_kind_apply); a selection as
+     * SET_FORMAT's. One source edit. */
+    LITRYN_EDITOR_PARAGRAPH_KIND
 } litryn_editor_command_kind;
 
 typedef struct litryn_editor_command
@@ -144,6 +148,8 @@ typedef struct litryn_editor_command
     size_t to;
     litryn_authored_wrapper_kind wrapper;
     litryn_authored_edit_wrapper_state wrapper_state;
+    litryn_live_paragraph_kind paragraph_kind; /* PARAGRAPH_KIND, with a heading's `level`. */
+    unsigned level;
     litryn_u64 snapshot;
     bool saved;
     litryn_composition_field composition_field;

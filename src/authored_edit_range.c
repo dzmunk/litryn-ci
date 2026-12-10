@@ -2672,6 +2672,45 @@ litryn_result litryn_authored_named_style_range_plan(
     return status;
 }
 
+litryn_result litryn_authored_options_format_range_plan(
+    litryn_allocator allocator, const litryn_authored_format_range *range,
+    const unsigned char *options, size_t length, litryn_authored_text_edit_plan **out_plan,
+    litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement)
+{
+    /* One line of options: the header ends at its `)` and its body starts at `{`. */
+    size_t depth = 0;
+    bool valid = options && length;
+    for (size_t i = 0; valid && i < length; ++i)
+    {
+        const unsigned char byte = options[i];
+        valid =
+            byte != '{' && byte != '}' && byte != '\r' && byte != '\n' && !(byte == ')' && !depth);
+        depth += byte == '(' ? 1 : 0;
+        depth -= byte == ')' ? 1 : 0;
+    }
+    if (!valid || depth)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_spelling opening;
+    litryn_spelling_init(&opening, allocator);
+    litryn_result status = litryn_spelling_add(&opening, "\\format(");
+    status = status == LITRYN_OK ? litryn_spelling_append(&opening, options, length) : status;
+    status = status == LITRYN_OK ? litryn_spelling_add(&opening, "){") : status;
+    if (status == LITRYN_OK)
+    {
+        const litryn_authored_wrapper_facts spelling = {
+            .opening = (const unsigned char *)opening.bytes, .opening_length = opening.length};
+        status = format_range_plan(allocator, range, LITRYN_AUTHORED_WRAPPER_STRONG,
+                                   LITRYN_AUTHORED_EDIT_WRAPPER_ON, &spelling, NULL, out_plan,
+                                   out_disposition, out_capability, out_measurement);
+    }
+    litryn_spelling_destroy(&opening);
+    return status;
+}
+
 /* Whether Content `body` holds a paragraph separator among its children. */
 static litryn_result body_separated(const litryn_authored_result *result,
                                     litryn_authored_handle body, bool *out,
@@ -3216,6 +3255,124 @@ litryn_authored_handle litryn_authored_paragraph_scope(const litryn_authored_for
     return range && range->paragraph_scope ? range->scope_owner : litryn_authored_handle_null();
 }
 
+/* The bytes of a range's one paragraph: among others in a \\block or \\format body, the extent
+ * between its separators there (body_paragraph_extent). */
+static litryn_result paragraph_bytes(const litryn_authored_format_range *range,
+                                     litryn_authored_origin *whole,
+                                     litryn_authored_edit_capability *capability,
+                                     litryn_authored_edit_measurement *work)
+{
+    const format_paragraph *p = &range->paragraphs[0];
+    *whole = p->current.paragraph;
+    *capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    bool inner = false;
+    size_t start = 0, end = 0;
+    const litryn_result status = body_paragraph_extent(
+        &range->request.first, p->owner, p->start, p->end, &inner, &start, &end, capability, work);
+    if (status == LITRYN_OK && inner)
+    {
+        whole->start = start;
+        whole->length = end - start;
+    }
+    return status;
+}
+
+litryn_result litryn_authored_paragraph_extent(const litryn_authored_format_range *range,
+                                               size_t *out_start, size_t *out_end,
+                                               bool *out_comment)
+{
+    if (!range || range->count != 1 || range->owner_count != 1 || !out_start || !out_end ||
+        !out_comment)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_authored_paragraph_text_request *r = &range->request.first;
+    if (range->paragraph_scope)
+    {
+        litryn_authored_origin own;
+        const litryn_result status = litryn_edit_node_whole(r->result, range->scope_owner, &own);
+        if (status != LITRYN_OK || own.source_entry)
+        {
+            return status != LITRYN_OK ? status : LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        *out_start = own.start;
+        *out_end = own.start + own.length;
+        *out_comment = false;
+        return LITRYN_OK;
+    }
+    litryn_authored_origin whole;
+    litryn_authored_edit_measurement work = {0};
+    litryn_authored_edit_capability capability;
+    size_t end = 0;
+    bool comment = false;
+    litryn_result status = paragraph_bytes(range, &whole, &capability, &work);
+    status = status == LITRYN_OK && capability != LITRYN_AUTHORED_EDIT_CAPABLE
+                 ? LITRYN_ERROR_INVALID_ARGUMENT
+                 : status;
+    status = status == LITRYN_OK ? paragraph_closer(r, whole.start, whole.start + whole.length,
+                                                    &end, &comment, &work)
+                                 : status;
+    if (status == LITRYN_OK)
+    {
+        *out_start = whole.start;
+        *out_end = end;
+        *out_comment = comment;
+    }
+    return status;
+}
+
+size_t litryn_authored_header_body(const litryn_syntax_tree *syntax, size_t at)
+{
+    litryn_authored_edit_measurement work = {0};
+    size_t child;
+    if (!syntax || litryn_edit_leaf_at(syntax, at, &child, &work) != LITRYN_OK)
+    {
+        return SIZE_MAX;
+    }
+    for (size_t entry = litryn_syntax_parent_entry(syntax, child); entry != LITRYN_SYNTAX_NONE;
+         child = entry, entry = litryn_syntax_parent_entry(syntax, entry))
+    {
+        const litryn_syntax_record *record = litryn_syntax_record_at(syntax, entry);
+        if (record->as.node.kind != LITRYN_SYNTAX_CONSTRUCT)
+        {
+            continue;
+        }
+        const litryn_syntax_record *part = litryn_syntax_record_at(syntax, child);
+        if (part->as.node.kind == LITRYN_SYNTAX_CONTENT)
+        {
+            return SIZE_MAX; /* In a body: its text is reached directly. */
+        }
+        /* Its first body after the part holding `at`, the records in order of their starts. */
+        const size_t depth = record->as.node.depth;
+        for (size_t next = child + 1; next < syntax->records.count; ++next)
+        {
+            const litryn_syntax_record *later = litryn_syntax_record_at(syntax, next);
+            if (later->type != LITRYN_SYNTAX_RECORD_NODE)
+            {
+                continue;
+            }
+            if (later->as.node.depth <= depth)
+            {
+                return SIZE_MAX;
+            }
+            if (later->as.node.depth == depth + 1 && later->as.node.kind == LITRYN_SYNTAX_CONTENT)
+            {
+                /* Past its opening brace, its first child. */
+                const litryn_syntax_record *brace = next + 1 < syntax->records.count
+                                                        ? litryn_syntax_record_at(syntax, next + 1)
+                                                        : NULL;
+                const bool opener = brace && brace->type == LITRYN_SYNTAX_RECORD_NODE &&
+                                    brace->as.node.depth == depth + 2 &&
+                                    brace->as.node.kind == LITRYN_SYNTAX_TOKEN;
+                return litryn_edit_record_start(syntax, next) +
+                       (opener ? brace->as.node.length : 0);
+            }
+        }
+        return SIZE_MAX;
+    }
+    return SIZE_MAX;
+}
+
 litryn_result litryn_authored_paragraph_header_range_plan(
     litryn_allocator allocator, const litryn_authored_format_range *range,
     const litryn_authored_paragraph_header *header, litryn_authored_text_edit_plan **out_plan,
@@ -3225,8 +3382,10 @@ litryn_result litryn_authored_paragraph_header_range_plan(
 {
     if (!litryn_allocator_is_valid(allocator) || !range || !header || header->count > 2 ||
         (header->opening_length && !header->opening) ||
-        (range->paragraph_scope ? header->opening_length != 0 : header->count != 0) || !out_plan ||
-        !out_disposition || !out_capability)
+        (range->paragraph_scope && !header->within ? header->opening_length != 0
+                                                   : header->count != 0) ||
+        (header->within && !header->opening_length) || !out_plan || !out_disposition ||
+        !out_capability)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -3262,7 +3421,7 @@ litryn_result litryn_authored_paragraph_header_range_plan(
     size_t post = r->selection.start;
     size_t first = post;
     size_t end = post + r->selection.length;
-    if (range->paragraph_scope)
+    if (range->paragraph_scope && !header->within)
     {
         litryn_authored_node_info scope;
         status = litryn_authored_result_node(r->result, range->scope_owner, &scope);
@@ -3338,7 +3497,59 @@ litryn_result litryn_authored_paragraph_header_range_plan(
     else if (header->opening_length)
     {
         const size_t opening = header->opening_length;
-        const litryn_authored_origin whole = p->current.paragraph;
+        litryn_authored_origin whole = p->current.paragraph;
+        litryn_authored_edit_capability extent = LITRYN_AUTHORED_EDIT_CAPABLE;
+        if (!header->within)
+        {
+            status = paragraph_bytes(range, &whole, &extent, &work);
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            if (extent != LITRYN_AUTHORED_EDIT_CAPABLE)
+            {
+                return litryn_edit_unsupported(extent, work, out_plan, out_disposition,
+                                               out_capability, out_measurement);
+            }
+        }
+        else
+        {
+            /* Its own scope's paragraph is that scope's body: the opening goes inside its braces.
+             */
+            unsigned char braces[2] = {0};
+            status = whole.length >= 2 ? litryn_source_copy(r->source, r->expected_revision,
+                                                            whole.start, 1, &braces[0])
+                                       : LITRYN_ERROR_INVALID_ARGUMENT;
+            status = status == LITRYN_OK
+                         ? litryn_source_copy(r->source, r->expected_revision,
+                                              whole.start + whole.length - 1, 1, &braces[1])
+                         : status;
+            work.context_bytes_inspected += 2;
+            if (status != LITRYN_OK || braces[0] != '{' || braces[1] != '}')
+            {
+                return status != LITRYN_OK ? status : LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            ++whole.start;
+            whole.length -= 2;
+            /* `\\block(x){` on a line of its own: the heading starts at its text. */
+            for (unsigned char byte = ' ';
+                 status == LITRYN_OK && whole.length &&
+                 (byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r');)
+            {
+                status = litryn_source_copy(r->source, r->expected_revision, whole.start, 1, &byte);
+                ++work.context_bytes_inspected;
+                if (status == LITRYN_OK &&
+                    (byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r'))
+                {
+                    ++whole.start;
+                    --whole.length;
+                }
+            }
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+        }
         first = whole.start;
         bool comment;
         status =

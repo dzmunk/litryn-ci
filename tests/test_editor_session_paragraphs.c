@@ -898,16 +898,16 @@ static bool own_fields(litryn_editor_session *session, size_t *sequence, size_t 
     return own_fields_refused(session, sequence, at, c, committed, &problem);
 }
 
-/* As own_fields, with the problem a refusal names. */
-static bool own_fields_refused(litryn_editor_session *session, size_t *sequence, size_t at,
-                               litryn_editor_command c, bool *committed, unsigned *problem)
+/* The paragraph's fields from the character at `at` selected, or from a caret before it. */
+static bool fields_at(litryn_editor_session *session, size_t *sequence, size_t at, bool caret,
+                      litryn_editor_command c, bool *committed, unsigned *problem)
 {
     litryn_live_report report;
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY);
     litryn_live_edit_target a, b;
     CHECK(stop_target(session, at, false, &a) && stop_target(session, at + 1, true, &b));
-    a.focus = b.anchor;
+    a.focus = caret ? a.anchor : b.anchor;
     c.sequence = (*sequence)++;
     c.revision = litryn_editor_session_state(session).revision;
     c.kind = LITRYN_EDITOR_PARAGRAPH_FIELDS;
@@ -920,6 +920,13 @@ static bool own_fields_refused(litryn_editor_session *session, size_t *sequence,
     *committed = r == LITRYN_OK && receipt.status == LITRYN_OK && receipt.update.committed;
     *problem = r == LITRYN_OK ? receipt.refusal_problem : 0;
     return true;
+}
+
+/* As own_fields, with the problem a refusal names. */
+static bool own_fields_refused(litryn_editor_session *session, size_t *sequence, size_t at,
+                               litryn_editor_command c, bool *committed, unsigned *problem)
+{
+    return fields_at(session, sequence, at, false, c, committed, problem);
 }
 
 static bool undo_once(litryn_editor_session *session, size_t *sequence)
@@ -1213,7 +1220,9 @@ static bool long_fields_editing(const litryn_live_policy *policy, test_allocator
                                .property = {.field = LITRYN_PRESENTATION_COLOR,
                                             .text = (const unsigned char *)paint,
                                             .length = sizeof(paint) - 1}};
-    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
+    /* A text property from a caret is the paragraph's; on selected text it would be a \format. */
+    unsigned problem = 0;
+    CHECK(fields_at(session, &sequence, 0, true, c, &committed, &problem) && committed);
     snprintf(expected, sizeof(expected), "%s\\block(color:%s){First.}\n\nSecond.}\n", head, paint);
     CHECK(bytes_are(session, expected));
     CHECK(proof_of(session, &page));
