@@ -1,0 +1,17 @@
+-- Line endings: a heading balances its lines, and no automatic hyphen ends a column here.
+-- balance-lines sets a ragged paragraph at the fewest lines, as even as they can be; a heading's
+-- built-in look sets it, so this title breaks into three even lines rather than leave one word
+-- on its last. hyphenate-across: false keeps an automatic hyphen from ending a column, frame or
+-- page (spread: only from a page turn), so the first column ends on a whole word.
+\document(font-size: 8pt, align: justify, hyphenate: true, hyphenate-across: false)
+\style(for: \heading, align: start, hyphenate: false)
+
+\paginate(notes, width: 148mm, height: 94mm, margin: 15mm, columns: 2, gutter: 6mm){
+\heading{Tides, Moorings and Fuel for Visiting Yachts}
+
+The tide tables for the year are pinned beside the harbour office door, and every skipper is expected to consult them before sailing. The flood reaches the outer bar nearly an hour before it reaches the inner quay, so a vessel leaving on the ebb must allow for the difference.
+
+Moorings along the northern breakwater are allocated seasonally; a boat remaining on the inner wall pays the winter rate from October, regardless of whether it stays throughout the month. Visiting yachts should report to the harbourmaster immediately upon arrival, giving their intended duration and draught.
+
+Fuel is available from the pontoon during working hours. Outside them, telephone the office, and someone will come down from the boatyard to open the pump.
+}
