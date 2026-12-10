@@ -1653,42 +1653,6 @@ const litrynBuildPreview = async (
             inputTransport?.position();
             return true;
         },
-        // Where a dragged object in text would go (EDITOR_APP "Objects in text"): the text
-        // position under client point (x, y) as a collapsed edit target of this publication, and
-        // the drop caret drawn there; the selection stays as it is. Null, the drop caret gone,
-        // where no editable text stands there or with no point.
-        dropAt: (token, x, y) => {
-            if (token !== pageToken || !active || (editorHost && !associated())) return null;
-            const none = () => {
-                geometry.drop(null);
-                return null;
-            };
-            if (x === null || !data.native.edits) return none();
-            const target = document
-                .elementsFromPoint(x, y)
-                .find((element) => element.closest?.('svg.page'));
-            if (!target) return none();
-            try {
-                const caret = geometry.point({ clientX: x, clientY: y, target })?.caret;
-                if (!caret || refusedStop(caret.id)) return none();
-                geometry.drop(caret.id);
-                const parts = new URL(artifactUrl).pathname.split('/');
-                return [
-                    parts[3],
-                    parts[4],
-                    data.revision,
-                    data.evaluation,
-                    data.publication,
-                    data.evaluation,
-                    data.native.resources,
-                    caret.target,
-                    caret.id,
-                    caret.id,
-                ].map(String);
-            } catch {
-                return none();
-            }
-        },
         // A new document's initial caret: its first editable position, which belongs to
         // a real story on a real page. A convention of the editor, with no source effect;
         // with no placed region there is no position and no caret is invented.
