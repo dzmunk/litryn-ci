@@ -57,7 +57,9 @@ static bool inspect_geometry(chain *c, const litryn_line_compose_view *cv)
             {
                 ++fixed_seen;
                 fixed_rtl_seen +=
-                    (cv->runs[cv->clusters[v.clusters[k].source_cluster].run].level & 1u) != 0;
+                    (cv->runs[litryn_line_compose_cluster_at(cv, v.clusters[k].source_cluster).run]
+                         .level &
+                     1u) != 0;
             }
         }
 #ifdef LITRYN_TEST_TEXT_DISPLAY
@@ -171,14 +173,32 @@ static bool malformed(chain *c, const litryn_line_compose_view *cv)
     litryn_pagination_request pq = {.layout = br.result, .page_block_extent = 35};
     CHECK(litryn_pagination_build(litryn_allocator_system(), &pq, &pr) == LITRYN_OK);
     litryn_glyph_geometry_request q = {.pagination = pr.result};
-    litryn_line_compose_cluster *cl = (litryn_line_compose_cluster *)cv->clusters;
-    litryn_line_compose_cluster saved_cluster = cl[0];
-    cl[0].first_glyph = (litryn_u32)cv->glyph_count;
-    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
-    cl[0] = saved_cluster;
-    cl[0].run = (litryn_u32)cv->run_count;
-    CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
-    cl[0] = saved_cluster;
+    litryn_line_compose_run *run =
+        (litryn_line_compose_run *)litryn_line_compose_run_at(cv, 0).record;
+    if (run->shape_clusters)
+    {
+        /* Its clusters are read from shaping: the first's first glyph moves with its run's shift,
+         * and a cluster's run is the run holding it, never one past the last. */
+        const litryn_u32 saved_shift = run->glyph_shift;
+        run->glyph_shift +=
+            (litryn_u32)(cv->glyph_count - litryn_line_compose_cluster_at(cv, 0).first_glyph);
+        CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+        run->glyph_shift = saved_shift;
+    }
+    else
+    {
+        litryn_line_compose_cluster *cl =
+            cv->cluster_array
+                ? (litryn_line_compose_cluster *)cv->cluster_array
+                : (litryn_line_compose_cluster *)cv->pieces[0].clusters + run->own_cluster;
+        litryn_line_compose_cluster saved_cluster = cl[0];
+        cl[0].first_glyph = (litryn_u32)cv->glyph_count;
+        CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+        cl[0] = saved_cluster;
+        cl[0].run = (litryn_u32)cv->run_count;
+        CHECK(refused(&q, LITRYN_ERROR_INVALID_ARGUMENT));
+        cl[0] = saved_cluster;
+    }
     litryn_line_compose_visual_cluster *visual =
         (litryn_line_compose_visual_cluster *)cv->visual_clusters;
     litryn_u32 saved_visual = visual[0].cluster;
@@ -301,12 +321,13 @@ static bool signed_fixtures(void)
         else
             CHECK(compose(&s, &b, mode == 8 ? 9 : 100, &cr, &cv));
         /* Test shaper y/offset variation does not change the lower x measures. */
-        litryn_typesetting_glyph *glyphs = (litryn_typesetting_glyph *)cv.glyphs;
         for (size_t g = 0; g < cv.glyph_count; ++g)
         {
-            glyphs[g].x_offset = g % 2 ? -3 : 7;
-            glyphs[g].y_offset = g % 2 ? 5 : -9;
-            glyphs[g].y_advance = g % 3 ? 2 : -3;
+            litryn_typesetting_glyph *glyph =
+                (litryn_typesetting_glyph *)litryn_line_compose_glyphs(&cv, g);
+            glyph->x_offset = g % 2 ? -3 : 7;
+            glyph->y_offset = g % 2 ? 5 : -9;
+            glyph->y_advance = g % 3 ? 2 : -3;
         }
         chain c = {0};
         CHECK(derive(cr.result, true, &c));
@@ -683,14 +704,14 @@ static bool coordinate_overflow(void)
     litryn_pagination_request pq = {.layout = br.result, .page_block_extent = INT64_MAX};
     CHECK(litryn_pagination_build(litryn_allocator_system(), &pq, &pr) == LITRYN_OK);
     litryn_glyph_geometry_request q = {.pagination = pr.result};
-    litryn_typesetting_glyph *g = (litryn_typesetting_glyph *)cv.glyphs;
-    litryn_typesetting_glyph saved = g[1];
-    g[1].x_offset = INT32_MAX;
+    litryn_typesetting_glyph *g1 = (litryn_typesetting_glyph *)litryn_line_compose_glyphs(&cv, 1);
+    litryn_typesetting_glyph saved = *g1;
+    g1->x_offset = INT32_MAX;
     CHECK(refused(&q, LITRYN_ERROR_LIMIT));
-    g[1] = saved;
-    g[1].y_offset = INT32_MIN;
+    *g1 = saved;
+    g1->y_offset = INT32_MIN;
     CHECK(refused(&q, LITRYN_ERROR_LIMIT));
-    g[1] = saved;
+    *g1 = saved;
     litryn_pagination_destroy(pr.result);
     litryn_block_layout_destroy(br.result);
     release(&c);

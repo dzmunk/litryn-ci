@@ -408,7 +408,8 @@ static bool queries(const char *packet_path)
     litryn_inspection_view owned;
     litryn_inspection_work work;
     CHECK(litryn_native_inspection_get(v, &owned, &work) == LITRYN_OK);
-    /* 6 topology + 10 component + 7 region + 12 contributor/index + 8 internal tree records. */
+    /* 6 topology + 10 component + 7 region + 12 contributor/index + 2 tree records (one leaf of up
+     * to 16 regions). */
     for (size_t axis = 0; axis < 3; ++axis)
     {
         for (size_t delta = 0; delta < 3; ++delta)
@@ -416,7 +417,7 @@ static bool queries(const char *packet_path)
             litryn_inspection_limits cap = limits;
             if (axis == 0)
             {
-                cap.records = 44 + delta;
+                cap.records = 38 + delta;
             }
             if (axis == 1)
                 cap.storage_bytes = work.storage_bytes - 1 + delta;
@@ -567,8 +568,10 @@ static bool locality(void)
         litryn_inspection_hit hit;
         CHECK(litryn_native_inspection_hit(v, d.identity, 0, 0, 0, (litryn_inspection_scratch){0},
                                            NULL, 0, &hit) == LITRYN_OK);
+        /* A path down the tree (two children a level, eight levels over 4096 regions) and the 16
+         * regions of the one leaf it reaches. */
         CHECK(hit.outcome == LITRYN_INSPECTION_ORDINARY && hit.region_count == 1 &&
-              hit.first_region == 0 && hit.visits <= 25);
+              hit.first_region == 0 && hit.visits <= 33);
         litryn_inspection_work work;
         litryn_inspection_view copy;
         CHECK(litryn_native_inspection_get(v, &copy, &work) == LITRYN_OK);
