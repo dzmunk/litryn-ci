@@ -308,6 +308,14 @@ try {
                 await taken(key, ['Control']);
                 await b.wait(async () => (await zoomValue()) === value);
             };
+            // A document opens at Fit Page: Ctrl+= and Ctrl+- step from its scale to 100%.
+            const scales = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8];
+            for (let step = 0; step < scales.length && (await zoomValue()) !== '1'; step++) {
+                const now = await zoomValue();
+                const key = now !== 'fit' && Number(now) > 1 ? '-' : '=';
+                await taken(key, ['Control']);
+                await b.wait(async () => (await zoomValue()) !== now);
+            }
             await zoomed('=', '1.25');
             check(!(narrow && (await paneOpen())), 'A zoom shows the page');
             await zoomed('-', '1');
@@ -316,9 +324,7 @@ try {
             await b.wait(async () => !['0.75', 'fit'].includes(await zoomValue()));
             // From the page's own scale, Zoom In takes the next scale the menu lists.
             const fitted = Number(await zoomValue());
-            const next = [0.1, 0.25, 0.5, 0.75, 1, 1.25, 1.5, 2, 3, 4, 6, 8].find(
-                (scale) => scale > fitted + 1e-6,
-            );
+            const next = scales.find((scale) => scale > fitted + 1e-6);
             if (next) await zoomed('=', String(next));
 
             stage = 'reach the page';

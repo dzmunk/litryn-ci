@@ -56,7 +56,10 @@ export interface CommandServices {
     >;
     publication: Pick<PublicationService, 'frame' | 'upToDate'>;
     files: Pick<FilesService, 'save' | 'recovery' | 'replaceDocument'>;
-    queries: Pick<QueriesService, 'composition' | 'paragraph' | 'paragraphPlace' | 'textObjects'>;
+    queries: Pick<
+        QueriesService,
+        'publishing' | 'composition' | 'paragraph' | 'paragraphPlace' | 'textObjects'
+    >;
     source: CommandSource;
     post: SessionDeps['post'];
     /** Whether the page, not the source pane, has the keyboard. */

@@ -8,16 +8,20 @@ import { decodeProject, encodeProject, readProjectEntries } from '../apps/editor
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
-    withEditorBrowser,
-    queriesQuiet,
+    chooseValue,
+    applyStyle,
+    chooseFromMenu,
     closeSourcePane,
     examplesShown,
+    openAdvanced,
     openEditStyle,
+    queriesQuiet,
     resetStyleField,
+    selectObject,
     setStyleField,
-    applyStyle,
+    withEditorBrowser,
 } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, hookKey, jsFieldControl, jsHook, jsHookKey } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -71,10 +75,54 @@ try {
             // The panel's sections fill as the readings it opens with arrive, moving what is
             // below them: the next click waits until none is in flight.
             await queriesQuiet(b);
-            if (
-                !(await b.evaluate(`document.querySelector(${jsHook('properties.advanced')}).open`))
-            )
-                await click(`${hook('properties.advanced')}>summary`);
+            await openAdvanced(b);
+        };
+        // The page `id` chosen in Pages (shown if hidden): Properties shows its producer. True
+        // when Pages was shown for it, to hide again.
+        const choosePage = async (id) => {
+            const opened = !(await b.evaluate(
+                `getComputedStyle(document.querySelector(${jsHook('pages.panel')})).display!=='none'`,
+            ));
+            if (opened) await click(hook('pages.toggle'));
+            const owner = `document.querySelector(${jsHook('properties.page')})?.dataset.owner??''`;
+            const count = await b.evaluate(
+                `document.querySelectorAll(${jsHook('pages.row')}).length`,
+            );
+            for (let at = 1; at <= count; at++) {
+                await click(`${hookKey('pages.row', at)} ${hook('pages.select')}`);
+                await b.wait(async () => (await b.evaluate(owner)).length > 0);
+                if ((await b.evaluate(owner)) === id) return opened;
+            }
+            throw Error(`No page ${id} in Pages`);
+        };
+        // A Properties field typed and committed with Enter, its section opened when closed.
+        const enter = async (name, value) => {
+            const control = fieldControl(name);
+            await b.reveal(control);
+            await b.wait(() =>
+                b.evaluate(`!document.querySelector(${JSON.stringify(control)}).disabled`),
+            );
+            await b.evaluate(
+                `(()=>{const e=document.querySelector(${JSON.stringify(control)});e.focus();e.value=${JSON.stringify(value)}})()`,
+            );
+            await b.key('Enter');
+        };
+        // A point of page `page` (from 0), in inches, in the top document's coordinates; the page
+        // scrolled to the middle first.
+        const pagePoint = (page, x, y) =>
+            b.evaluate(
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),s=f.contentDocument.querySelectorAll('svg.page')[${page}];s.scrollIntoView({block:'center'});const p=s.createSVGPoint();p.x=${x};p.y=${y};const q=p.matrixTransform(s.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+q.x,y:r.y+q.y};})()`,
+            );
+        // A drag from one point of a page to another, once the queries rest.
+        const pageDrag = async (page, from, to) => {
+            await queriesQuiet(b);
+            const start = await pagePoint(page, ...from);
+            await b.drag(start, await pagePoint(page, ...to));
+        };
+        // Page › Move Page Earlier or Later, on the page chosen.
+        const movePage = async (direction) => {
+            await click(hook('menu.page'));
+            await click(hook(`page-menu.${direction}`));
         };
         const openExport = async () => {
             if (await b.evaluate(`document.querySelector(${jsHook('export.dialog')}).open`))
@@ -89,32 +137,7 @@ try {
                       ? hook('export.close')
                       : hook('properties.toggle'),
             );
-        const choose = async (selector, _index, value) => {
-            await b.reveal(selector);
-            await b.wait(() =>
-                b.evaluate(
-                    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return e&&!e.matches(':disabled')&&e.getBoundingClientRect().height>0;})()`,
-                ),
-            );
-            // Focus the real enabled select without opening its OS-owned popup. BiDi keys
-            // target DOM focus; they do not operate Firefox's separate popup widget.
-            await b.evaluate(
-                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e||e.matches(':disabled')||!e.getBoundingClientRect().height)throw Error('Select unavailable');e.focus();})()`,
-            );
-            await b.key('Home');
-            // Where the option is now: the list grows as the schema does.
-            const at = await b.evaluate(
-                `[...document.querySelector(${JSON.stringify(selector)}).options].findIndex((o)=>o.value===${JSON.stringify(value)})`,
-            );
-            assert(at >= 0, `${selector} offers ${value}`);
-            for (let n = 0; n < at; n++) await b.key('ArrowDown');
-            await b.key('Tab');
-            assert.equal(
-                await b.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`),
-                value,
-                'real keyboard selection before explicit submission',
-            );
-        };
+        const choose = (selector, _index, value) => chooseValue(b, selector, value);
         // With whole, until the quiet session has completed the pages left pending (PUBLISHING
         // "Pending pages"): a read of a page past the viewport waits for it.
         const ready = (whole = false) =>
@@ -431,7 +454,7 @@ try {
                 const revision = (await state()).revision;
                 await b.wait(() =>
                     b.evaluate(
-                        `!!window.releaseFrameUpdate&&publishingRequests.some(r=>r.route==='publishing-state'&&r.phase==='complete'&&r.body.revision===${JSON.stringify(revision)})&&!document.querySelector(${jsHook('frame.controls')}).disabled`,
+                        `!!window.releaseFrameUpdate&&publishingRequests.some(r=>r.route==='publishing-state'&&r.phase==='complete'&&r.body.revision===${JSON.stringify(revision)})`,
                     ),
                 );
                 await b.evaluate('releaseFrameUpdate()');
@@ -446,57 +469,6 @@ try {
                 if (canvas) await releaseCanvasUpdate();
                 await ready();
             };
-            stage = 'frame-resize';
-            await openProperties();
-            await choose(hook('frame.choice'), 0, 'lead');
-            await fill(hook('frame.width'), '3.5');
-            await click(hook('frame.apply'));
-            await b.wait(
-                async () =>
-                    (await state()).projection ===
-                    composedSource.replace('width: 3in', 'width: 3.5in'),
-            );
-            await closeSurface();
-            await ready();
-            assert.equal((await state()).selectedStory, 'article');
-            await undoExact(original.source);
-            stage = 'frame-duplicate';
-            await openProperties();
-            await choose(hook('frame.choice'), 0, 'lead');
-            await fill(hook('frame.new-id'), 'extra');
-            await click(hook('frame.create'));
-            await b.wait(async () => /\\frame\(\s*extra,/.test((await state()).projection));
-            await closeSurface();
-            await ready();
-            const created = await state();
-            assert.equal(
-                created.projection.match(/Across the quiet workshop/g).length,
-                source.match(/Across the quiet workshop/g).length,
-                'frame duplication never duplicates story text',
-            );
-            stage = 'frame-thread';
-            await openProperties();
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('frame.controls')}).disabled`),
-            );
-            await fill(hook('frame.order'), 'extra, lead, continued');
-            await click(hook('frame.thread'));
-            await b.wait(async () => (await state()).revision !== created.revision);
-            await closeSurface();
-            await ready();
-            assert.notEqual((await state()).source, created.source);
-            await undoExact(created.source);
-            stage = 'frame-delete';
-            await openProperties();
-            await choose(hook('frame.choice'), 1, 'extra');
-            await fill(hook('frame.columns'), '0'); // Invalid Create-only field must not block Delete.
-            await click(hook('frame.delete'));
-            await b.wait(async () => !/\\frame\(\s*extra,/.test((await state()).projection));
-            await closeSurface();
-            await ready();
-            await undoExact(created.source);
-            await undoExact(original.source);
-            assert.equal((await state()).selectedStory, 'article');
             stage = 'complete-publication';
             await openProperties();
             await click(hook('view.all-pages'));
@@ -512,6 +484,59 @@ try {
                 ),
                 2,
             );
+            // A frame is selected on the canvas of all pages, where its Properties write each
+            // field as it is committed: one edit, no Apply.
+            stage = 'frame-resize';
+            await openProperties();
+            await selectObject(b, 'lead');
+            await fill(fieldControl('frame.width'), '3.5in');
+            await b.wait(
+                async () =>
+                    (await state()).projection ===
+                    composedSource.replace('width: 3in', 'width: 3.5in'),
+            );
+            await closeSurface();
+            await ready();
+            await undoExact(original.source);
+            // Duplicate threads a copy after the frame, which takes the next free name.
+            stage = 'frame-duplicate';
+            await openProperties();
+            await selectObject(b, 'lead');
+            const frameIds = (text) =>
+                [...text.matchAll(/\\frame\(\s*([A-Za-z][\w-]*),/g)].map((m) => m[1]);
+            const before = frameIds((await state()).projection);
+            await click(hook('object.duplicate'));
+            await b.wait(async () => frameIds((await state()).projection).length > before.length);
+            const extra = frameIds((await state()).projection).find((id) => !before.includes(id));
+            await closeSurface();
+            await ready();
+            const created = await state();
+            assert.equal(
+                created.projection.match(/Across the quiet workshop/g).length,
+                source.match(/Across the quiet workshop/g).length,
+                'frame duplication never duplicates story text',
+            );
+            // Its Story section moves a frame of the thread earlier: lead, copy, continued
+            // becomes copy, lead, continued, one edit.
+            stage = 'frame-thread';
+            await openProperties();
+            await selectObject(b, extra);
+            await click(`${hook('thread.list')} button[aria-label="Move thread frame 2 earlier"]`);
+            await b.wait(async () => (await state()).revision !== created.revision);
+            await closeSurface();
+            await ready();
+            assert.notEqual((await state()).source, created.source);
+            await undoExact(created.source);
+            stage = 'frame-delete';
+            await openProperties();
+            await selectObject(b, extra);
+            await click(hook('object.delete'));
+            await b.wait(async () => !frameIds((await state()).projection).includes(extra));
+            await closeSurface();
+            await ready();
+            await undoExact(created.source);
+            await undoExact(original.source);
+            assert.equal((await state()).cursor, complete.cursor);
             stage = 'page-order';
             // A page moves with its whole body.
             const opening = /\\page\(opening,[^]*?\n\}/.exec(composedSource)[0],
@@ -523,14 +548,8 @@ try {
             await b.evaluate(
                 `window.beforePageMove=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview`,
             );
-            await openProperties();
-            await choose(hook('page-order.choice'), 0, 'opening');
-            assert(
-                await b.evaluate(
-                    `document.querySelector(${jsHook('page-order.earlier')}).disabled`,
-                ),
-            );
-            await click(hook('page-order.later'));
+            const pagesShown = await choosePage('opening');
+            await movePage('later');
             await b.wait(async () => (await state()).projection === reorderedSource);
             await closeSurface();
             await ready();
@@ -541,28 +560,26 @@ try {
                 false,
                 'old page mapping has no current authority',
             );
-            await openProperties();
+            // The page moved stays chosen, by its id, now the last: Later moves it no further.
             await b.wait(() =>
                 b.evaluate(
-                    `!document.querySelector(${jsHook('page-order.choice')}).matches(":disabled")`,
+                    `document.querySelector(${jsHook('properties.page')})?.dataset.owner==='opening'`,
                 ),
             );
-            assert.deepEqual(
-                await b.evaluate(
-                    `Array.from(document.querySelector(${jsHook('page-order.choice')}).options,o=>o.value)`,
+            const settled = (await state()).projection;
+            await movePage('later');
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('properties.action-error')}).textContent.length>0||document.querySelector(${jsHook('status.notice')})?.textContent.length>0`,
                 ),
-                ['continuation', 'opening'],
             );
-            assert.equal(
-                await b.evaluate(`document.querySelector(${jsHook('page-order.choice')}).value`),
-                'opening',
-                'selection follows stable page ID',
-            );
-            assert(
-                await b.evaluate(`document.querySelector(${jsHook('page-order.later')}).disabled`),
-            );
-            await closeSurface();
+            assert.equal((await state()).projection, settled);
+            assert.equal((await state()).cursor, complete.cursor + 1);
+            if (pagesShown) await click(hook('pages.toggle'));
             stage = 'complete-caption-input';
+            // The frames selected above leave the canvas selecting objects: the Text tool
+            // places a caret.
+            await click(hook('tool.text'));
             // Resolve the caption's global target from its native story scope. Its local
             // logical zero is distinct from the article's logical zero.
             const fullPoint =
@@ -593,8 +610,7 @@ try {
             await undoExact(complete.source);
             stage = 'current-story-capacity';
             await openProperties();
-            await choose(hook('story.choice'), 0, 'article');
-            await choose(hook('frame.choice'), 1, 'continued');
+            await selectObject(b, 'continued');
             await b.wait(() =>
                 b.evaluate(
                     `document.querySelector(${jsHook('story.capacity')}).textContent.includes("0 overset")&&document.querySelector(${jsHook('story.capacity')}).textContent.includes("still composing")===false`,
@@ -603,8 +619,7 @@ try {
             await b.evaluate(
                 `window.previousCapacityReader=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview`,
             );
-            await fill(hook('frame.height'), '0.125');
-            await click(hook('frame.apply'));
+            await fill(fieldControl('frame.height'), '0.125in');
             await b.wait(
                 async () =>
                     (await state()).projection ===
@@ -644,6 +659,8 @@ try {
             assert.equal(afterBlockedProof.highWater, blockedProof.highWater);
             assert.equal(afterBlockedProof.cursor, blockedProof.cursor);
             await click(hook('export.close'));
+            // Advanced publication, closed when the frame was selected on the canvas.
+            await openAdvanced(b);
             await click(hook('properties.refresh'));
             await click(hook('export.open'));
             await b.wait(() =>
@@ -661,9 +678,8 @@ try {
             await undoExact(complete.source);
             stage = 'unplaced-story-preservation';
             await openProperties();
-            await choose(hook('story.choice'), 1, 'caption');
-            await choose(hook('frame.choice'), 0, 'caption-box');
-            await click(hook('frame.delete'));
+            await selectObject(b, 'caption-box');
+            await click(hook('object.delete'));
             await b.wait(async () => !(await state()).projection.includes('\\frame(caption-box'));
             await ready();
             await b.wait(() =>
@@ -758,7 +774,7 @@ try {
             // cannot suppress the separate source-selection query being investigated.
             await b.wait(() =>
                 b.evaluate(
-                    `!!window.releaseFrameUpdate&&publishingRequests.some(r=>r.route==='publishing-state'&&r.phase==='complete'&&r.body.revision===${JSON.stringify(undoRevision)})&&!document.querySelector(${jsHook('frame.controls')}).disabled`,
+                    `!!window.releaseFrameUpdate&&publishingRequests.some(r=>r.route==='publishing-state'&&r.phase==='complete'&&r.body.revision===${JSON.stringify(undoRevision)})`,
                 ),
             );
             await b.evaluate('releaseFrameUpdate()');
@@ -1576,9 +1592,10 @@ try {
                 'Page 2',
             );
             stage = 'decorations-add';
-            await openProperties();
-            await choose(hook('decoration.owner'), 1, 'continuation');
-            await choose(hook('decoration.artwork'), 1, 'band');
+            // Page › Decorations… on the continuation page: its own list.
+            const decorationPages = await choosePage('continuation');
+            await movePage('decorations');
+            await chooseFromMenu(b, fieldControl('decoration.artwork'), 'band');
             await b.evaluate(
                 `window.parentOldReader=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview`,
             );
@@ -1599,23 +1616,22 @@ try {
             // The band has no text: the same repeated texts, all read-only.
             assert.equal(facts.stories.length, 5);
             assert(facts.stories.slice(1).every((s) => !s.targets));
-            await openProperties();
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('decoration.controls')}).disabled`),
-            );
-            assert.equal(
-                await b.evaluate(`document.querySelector(${jsHook('decoration.owner')}).value`),
-                'continuation',
-            );
-            assert.match(
-                await b.evaluate(
-                    `document.querySelector(${jsHook('decoration.current')}).textContent`,
-                ),
-                /editorial, band/,
-            );
+            // The page stays chosen: its Decorations show the list as it is now.
+            await movePage('decorations');
+            const current = (pattern) =>
+                b.wait(async () =>
+                    pattern.test(
+                        await b.evaluate(
+                            `document.querySelector(${jsHook('decoration.current')}).textContent`,
+                        ),
+                    ),
+                );
+            await current(/editorial, band/);
             stage = 'decorations-remove';
             await click(hook('decoration.remove-last'));
             await b.wait(async () => (await state()).projection === parentSource);
+            // Each removal is of the list the source has then.
+            await current(/Paints editorial before/);
             await click(hook('decoration.remove-last'));
             const cleared = parentSource.replace(
                 continuationPage,
@@ -1630,9 +1646,8 @@ try {
             await undoExact(Buffer.from(banded).toString('base64'));
             await undoExact(parentOriginal.source);
             stage = 'decorations-page-number-reorder';
-            await openProperties();
-            await choose(hook('page-order.choice'), 0, 'opening');
-            await click(hook('page-order.later'));
+            await choosePage('opening');
+            await movePage('later');
             // A page moves with the body that orders its objects.
             const p2 = '\\page(continuation, width: 8in, height: 10in, decorations: editorial)',
                 p1 = parentSource.slice(
@@ -1644,6 +1659,7 @@ try {
                 .replace(p2, p1)
                 .replace('PAGE_RECORD', p2);
             await b.wait(async () => (await state()).projection === parentMoved);
+            if (decorationPages) await click(hook('pages.toggle'));
             await closeSurface();
             await ready();
             facts = await parentFacts();
@@ -1663,6 +1679,8 @@ try {
                 `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,r=f.getBoundingClientRect();w.scrollBy({top:${JSON.stringify(beforeParentScroll.y)}-r.y-w.innerHeight/2,behavior:'instant'});await new Promise(resolve=>w.requestAnimationFrame(resolve));})()`,
             );
             const parentPoint = await captionEdge(0, false);
+            // The Text tool places a caret in the frame's text; Select would choose the frame.
+            await click(hook('tool.text'));
             assert(
                 await b.evaluate(
                     `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),r=f.getBoundingClientRect(),x=${JSON.stringify(parentPoint.x)},y=${JSON.stringify(parentPoint.y)};return document.elementFromPoint(x,y)===f&&!!f.contentDocument.elementFromPoint(x-r.x,y-r.y)?.closest('svg.page');})()`,
@@ -1709,18 +1727,27 @@ try {
                 'background rectangle precedes current native text',
             );
             stage = 'graphic-update';
-            await openProperties();
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('graphic.controls')}).disabled`),
-            );
-            // A drawn shape has no id: the list names it by kind and its `#N`, as read here.
-            const optionOf = (label) =>
+            // A drawn shape has no id: the canvas names it by its `#N`, as read here. Every object's
+            // without a kind (a CSS prefix match on "" matches nothing).
+            const keysOf = (kind) =>
                 b.evaluate(
-                    `[...document.querySelector(${jsHook('graphic.choice')}).options].find((o)=>o.textContent.startsWith(${JSON.stringify(label)})).value`,
+                    `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll(${JSON.stringify(kind ? `[data-publishing-object][aria-label^=${JSON.stringify(kind)}]` : '[data-publishing-object]')})].map(e=>e.dataset.publishingObject)`,
                 );
-            await choose(hook('graphic.choice'), 0, await optionOf('Rectangle'));
-            await fill(hook('graphic.x'), '3/4');
-            await click(hook('graphic.apply'));
+            // A document opens with the Text tool; Select's overlay gives the canvas's handles.
+            await click(hook('tool.select'));
+            await b
+                .wait(async () => (await keysOf('rectangle')).length > 0)
+                .catch(async (error) => {
+                    const labels = await b.evaluate(
+                        `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-publishing-object]')].map(e=>e.getAttribute('aria-label'))`,
+                    );
+                    throw Error(`${error.message}: ${JSON.stringify(labels)}`);
+                });
+            const [rectangle] = await keysOf('rectangle');
+            assert.match(rectangle, /^#[0-9]+$/);
+            // Its margin, round the text frame standing over its middle.
+            await selectObject(b, rectangle, { x: 0.04, y: 0.08 });
+            await enter('graphic.x', '0.75in');
             const graphicChanged = graphicSource.replace(
                 '\\rectangle(x: 0.5in',
                 '\\rectangle(x: 54pt',
@@ -1734,51 +1761,35 @@ try {
                 graphicPaint[0][0].order < graphicPaint[0][0].glyph,
                 'a geometry update keeps the rectangle behind native text',
             );
-            await openProperties();
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('graphic.apply')}).disabled`),
-            );
+            // The place it has, written again in another unit, changes nothing and takes no
+            // Undo step.
+            await selectObject(b, rectangle, { x: 0.04, y: 0.08 });
             const beforeNoop = await state();
-            console.log(
-                JSON.stringify({
-                    stage: 'graphic-noop-control',
-                    route,
-                    ui: await b.evaluate(
-                        `(()=>{const e=document.querySelector(${jsHook('graphic.apply')});return{hidden:document.querySelector(${jsHook('properties.panel')}).hidden,disabled:e.disabled,matchesDisabled:e.matches(':disabled'),height:e.getBoundingClientRect().height,fieldset:document.querySelector(${jsHook('graphic.controls')}).disabled,graph:document.querySelector(${jsHook('properties.summary')}).textContent,gestures:publishingGestures.slice(-8)};})()`,
-                    ),
-                }),
-            );
-            await click(hook('graphic.apply'));
+            await enter('graphic.x', '54pt');
             await b.wait(
                 async () => BigInt((await state()).highWater) > BigInt(beforeNoop.highWater),
             );
             assert.equal((await state()).source, beforeNoop.source);
             assert.equal((await state()).cursor, 1);
-            stage = 'graphic-create-delete';
-            // A new shape is written with no id; it is the one key the list did not have.
-            const keysBefore = await b.evaluate(
-                `[...document.querySelector(${jsHook('graphic.choice')}).options].map((o)=>o.value)`,
-            );
-            await choose(hook('graphic.page'), 1, 'second');
-            await click(hook('graphic.create'));
-            await b.wait(async () => (await state()).cursor === 2);
             await closeSurface();
+            stage = 'graphic-create-delete';
+            // The rectangle tool draws a new shape on the second page, with no id; Delete takes
+            // it away again, one Undo step each.
+            const keysBefore = await keysOf('');
+            await click(hook('tool.rectangle'));
+            await pageDrag(1, [2, 3], [4, 5]);
+            await b.wait(async () => (await state()).cursor === 2);
             await ready();
             const graphicCreated = await state();
             graphicPaint = await graphicFacts();
             assert.equal(graphicPaint[1].length, 2);
-            await openProperties();
-            await b.wait(() =>
-                b.evaluate(
-                    `document.querySelector(${jsHook('graphic.choice')}).options.length===3`,
-                ),
-            );
-            const copy = await b.evaluate(
-                `[...document.querySelector(${jsHook('graphic.choice')}).options].map((o)=>o.value).find((v)=>!${JSON.stringify(keysBefore)}.includes(v))`,
-            );
+            // The Rectangle tool stays chosen; Select's overlay gives the new shape's handle.
+            await click(hook('tool.select'));
+            await b.wait(async () => (await keysOf('')).length === keysBefore.length + 1);
+            const copy = (await keysOf('rectangle')).find((v) => !keysBefore.includes(v));
             assert.match(copy, /^#[0-9]+$/);
-            await choose(hook('graphic.choice'), 2, copy);
-            await click(hook('graphic.delete'));
+            await selectObject(b, copy);
+            await click(hook('object.delete'));
             await b.wait(async () => (await state()).cursor === 3);
             await closeSurface();
             await ready();
@@ -1790,6 +1801,7 @@ try {
             await b.evaluate(
                 `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),svg=f.contentDocument.querySelector('svg.page');svg.scrollIntoView({block:'start'});})()`,
             );
+            await click(hook('tool.text'));
             const graphicPoint = await captionEdge(0, false);
             await b.click(graphicPoint.x, graphicPoint.y);
             await b.type('Z');
@@ -1807,29 +1819,25 @@ try {
             );
             await undoExact(graphicOriginal.source);
             stage = 'image-acquisition';
-            await openProperties();
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('image.controls')}).disabled`),
-            );
+            await click(hook('tool.select'));
             const imageBefore = await state();
-            await b.files(hook('image.file'), [path.resolve('examples/resources/gradient.png')]);
+            await b.files(hook('image.place-file'), [
+                path.resolve('examples/resources/gradient.png'),
+            ]);
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('tool.image')}).getAttribute('aria-pressed')==='true'`,
+                ),
+            );
             assert.equal(
                 (await state()).source,
                 imageBefore.source,
                 'choosing a file alone never mutates source',
             );
-            // A new image has no id. x, y and a width: the height follows the picture's
-            // proportions.
-            for (const [field, value] of [
-                [hook('image.x'), '1'],
-                [hook('image.y'), '2'],
-                [hook('image.width'), '4'],
-                [hook('image.height'), ''],
-            ])
-                await fill(field, value);
-            await click(hook('image.create'));
+            // A new image has no id. A drag from 1in, 2in gives its width, 4in: the height
+            // follows the picture's proportions.
+            await pageDrag(0, [1, 2], [5, 3]);
             await b.wait(async () => (await state()).cursor === 1);
-            await closeSurface();
             await ready();
             const imageCreated = await state();
             assert(imageCreated.authorized);
@@ -1854,20 +1862,20 @@ try {
                 `(async()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow,d=w.document,i=new w.Image();i.src=d.getElementById(d.querySelector('svg[data-image] > use').getAttribute('href').slice(1)).querySelector('image').getAttribute('href');await i.decode();const c=d.createElement('canvas');c.width=8;c.height=6;const ctx=c.getContext('2d');ctx.drawImage(i,0,0);return {width:i.naturalWidth,height:i.naturalHeight,pixel:[...ctx.getImageData(2,1,1,1).data]};})()`,
             );
             assert.deepEqual(pixel, { width: 8, height: 6, pixel: [60, 40, 90, 255] });
-            stage = 'image-fit-and-refusal';
-            await openProperties();
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('image.apply')}).disabled`),
-            );
-            assert.equal(
-                await b.evaluate(`document.querySelector(${jsHook('image.file')}).value`),
-                '',
-            );
+            stage = 'image-fit-and-size';
+            // The image has no id: the canvas names it `#N`, as read now.
+            const imageKey = async () => (await keysOf('Image'))[0];
+            await click(hook('tool.select'));
+            await selectObject(b, await imageKey());
             // Fitting is a group's: a new group wraps the image, its box the rectangle the image
-            // fills, so nothing moves.
-            await choose(hook('image.fit'), 2, 'cover');
-            await click(hook('image.fit-apply'));
+            // fills, so nothing moves. The image stays selected, as `#N+1`.
+            await chooseFromMenu(b, fieldControl('image.fit'), 'cover');
             await b.wait(async () => (await state()).cursor === 2);
+            await b.wait(async () =>
+                b.evaluate(
+                    `!!document.querySelector(${jsHookKey('properties.image', await imageKey(), ':not([hidden])')})`,
+                ),
+            );
             await closeSurface();
             await ready();
             const imageCovered = await state();
@@ -1881,76 +1889,45 @@ try {
                 imagePaint[0].tuple.slice(3),
                 Array(3).fill(['0', '0', '17179869184', '12884901888']).flat(),
             );
-            await openProperties();
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('image.apply')}).disabled`),
-            );
+            // Its width written again in another unit changes nothing and takes no Undo step.
+            await selectObject(b, await imageKey());
             const beforeImageNoop = await state();
-            await click(hook('image.apply'));
+            await enter('image.width', '288pt');
             await b.wait(
                 async () => BigInt((await state()).highWater) > BigInt(beforeImageNoop.highWater),
             );
             assert.equal((await state()).source, imageCovered.source);
             assert.equal((await state()).cursor, 2);
-            // Width and height together are a box, which is a group's: the form refuses, and
-            // nothing commits.
-            await fill(hook('image.height'), '3');
-            const beforeImageRefusal = await state();
-            await click(hook('image.apply'));
-            await b.wait(() =>
-                b.evaluate(
-                    `document.querySelector(${jsHook('properties.action-error')}).textContent.includes("width or height, not both")`,
-                ),
-            );
-            assert.equal((await state()).source, imageCovered.source);
-            assert.equal((await state()).cursor, 2);
-            assert.equal((await state()).highWater, beforeImageRefusal.highWater);
-            await click(hook('properties.refresh'));
-            await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsHook('image.apply')}).disabled`),
-            );
-            assert.match(
-                await b.evaluate(
-                    `document.querySelector(${jsHook('properties.action-error')}).textContent`,
-                ),
-                /width or height, not both/,
-            );
-            stage = 'image-duplicate-delete';
-            await fill(hook('image.height'), '');
-            await choose(hook('image.page'), 1, 'second');
-            await click(hook('image.create'));
+            // A height written replaces the width: the other size follows the picture.
+            await enter('image.height', '3in');
+            await b.wait(async () => (await state()).cursor === 3);
+            const imageCall = (bytes) => {
+                const text = Buffer.from(bytes, 'base64').toString();
+                return text.slice(
+                    text.indexOf('\\image('),
+                    text.indexOf(')', text.indexOf('\\image(')),
+                );
+            };
+            const tall = imageCall((await state()).source);
+            assert.match(tall, /height: 216pt/);
+            assert.doesNotMatch(tall, /width:/);
+            await closeSurface();
+            await ready();
+            await undoExact(imageCovered.source);
+            stage = 'image-delete';
+            await selectObject(b, await imageKey());
+            await click(hook('object.delete'));
             await b.wait(async () => (await state()).cursor === 3);
             await closeSurface();
             await ready();
-            const imageDuplicate = await state();
-            assert.equal((await imageFacts()).length, 2);
-            await openProperties();
-            await b.wait(() =>
-                b.evaluate(`document.querySelector(${jsHook('image.choice')}).options.length===2`),
-            );
-            // The copy has no id either: it is the second image, keyed `#N`, on page second.
-            const imageCopy = await b.evaluate(
-                `document.querySelector(${jsHook('image.choice')}).options[1].value`,
-            );
-            assert.match(imageCopy, /^#[0-9]+$/);
-            await choose(hook('image.choice'), 1, imageCopy);
-            assert.equal(
-                await b.evaluate(`document.querySelector(${jsHook('image.page')}).value`),
-                'second',
-            );
-            await click(hook('image.delete'));
-            await b.wait(async () => (await state()).cursor === 4);
-            await closeSurface();
-            await ready();
-            assert.equal((await imageFacts()).length, 1);
-            await undoExact(imageDuplicate.source);
-            assert.equal((await imageFacts()).length, 2);
+            assert.equal((await imageFacts()).length, 0);
             await undoExact(imageCovered.source);
+            assert.equal((await imageFacts()).length, 1);
             await undoExact(imageCreated.source);
             stage = 'image-convert';
-            // A BMP chosen in the image form becomes a PNG copy, as the image tool's Place makes
-            // one (convertOnPlace): its dialog's Save copy creates the image from the copy's
-            // bytes, a PNG, in one step; Undo removes it.
+            // A BMP chosen to place becomes a PNG copy (convertOnPlace): its dialog's Save copy
+            // gives the image tool the copy's bytes, a PNG, which a drag places in one step; Undo
+            // removes it.
             {
                 const bmp = Buffer.alloc(54 + 8 * 2);
                 bmp.write('BM', 0, 'latin1');
@@ -1965,29 +1942,25 @@ try {
                 for (let i = 54; i + 3 <= bmp.length; i += 3) bmp.set([40, 120, 200], i);
                 const bmpPath = path.join(directory, 'tile.bmp');
                 await fs.writeFile(bmpPath, bmp);
-                await openProperties();
-                await b.wait(() =>
-                    b.evaluate(`!document.querySelector(${jsHook('image.controls')}).disabled`),
-                );
+                await click(hook('tool.select'));
                 assert.match(
-                    await b.evaluate(`document.querySelector(${jsHook('image.file')}).accept`),
+                    await b.evaluate(
+                        `document.querySelector(${jsHook('image.place-file')}).accept`,
+                    ),
                     /\.bmp/,
                 );
-                await b.files(hook('image.file'), [bmpPath]);
-                for (const [field, value] of [
-                    [hook('image.x'), '5'],
-                    [hook('image.y'), '2'],
-                    [hook('image.width'), '1'],
-                    [hook('image.height'), ''],
-                ])
-                    await fill(field, value);
-                await click(hook('image.create'));
+                await b.files(hook('image.place-file'), [bmpPath]);
                 await b.wait(() =>
                     b.evaluate(`!!document.querySelector(${jsHook('image-copy.dialog')})?.open`),
                 );
                 await b.evaluate(`document.querySelector(${jsHook('image-copy.save')}).click()`);
+                await b.wait(() =>
+                    b.evaluate(
+                        `document.querySelector(${jsHook('tool.image')}).getAttribute('aria-pressed')==='true'`,
+                    ),
+                );
+                await pageDrag(0, [5, 2], [6, 3]);
                 await b.wait(async () => (await state()).cursor === 2);
-                await closeSurface();
                 await ready();
                 const converted = await imageFacts();
                 assert.equal(converted.length, 2);
@@ -2001,6 +1974,8 @@ try {
             await b.evaluate(
                 `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('svg.page').scrollIntoView({block:'start'})`,
             );
+            // Text is typed with the Text tool; Select would take the frame.
+            await click(hook('tool.text'));
             const imagePoint = await captionEdge(0, false);
             await b.click(imagePoint.x, imagePoint.y);
             await b.type('Z');
@@ -2018,6 +1993,10 @@ try {
             );
             await undoExact(imageCreated.source);
             stage = 'image-canvas-controls';
+            // At 100%, where a drag's pixels are whole fractions of a point (the window opens at
+            // Fit Page, where a browser's rounded pointer may land a grid step on).
+            await chooseValue(b, hook('view.zoom'), '1');
+            await ready();
             await click(hook('tool.select'));
             const objectReady = (formats = false) =>
                 b.wait(() =>
@@ -2428,6 +2407,7 @@ try {
             }
             assert.equal((await imageFacts()).length, 1);
             stage = 'editorial-native-input';
+            await click(hook('tool.text'));
             const articlePoint = await b.evaluate(
                 `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=await ${snapshotExpression('w')},text=h=>new TextDecoder().decode(Uint8Array.from(h.match(/../g)??[],x=>parseInt(x,16))),storyIndex=d.stories.findIndex(s=>text(s.id)==='article'),story=d.stories[storyIndex],target=d.stories.slice(0,storyIndex).reduce((sum,s)=>sum+s.targets,0);if(!story?.targets)throw Error('Missing article authority');const v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,base=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;for(let i=0;i<n(120);i++){const at=base+i*96;if(n(at)!==target||n(at+32)!==0||(n(at+80)&2))continue;if(n(at+8)!==1)throw Error('Article must start on second page');const svg=w.document.querySelectorAll('svg.page')[1];svg.scrollIntoView({block:'start'});const p=new w.DOMPoint(q(at+48)+(q(at+64)-q(at+48))*.2,(q(at+56)+q(at+72))/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+p.x,y:r.y+p.y};}throw Error('Missing current article caret');})()`,
             );
@@ -2449,10 +2429,8 @@ try {
             assert.equal(await canonicalFacts(), editorialFacts);
             stage = 'editorial-frame-reflow';
             await openProperties();
-            await choose(hook('story.choice'), 4, 'article');
-            await choose(hook('frame.choice'), 0, 'article-open');
-            await fill(hook('frame.height'), '1/8');
-            await click(hook('frame.apply'));
+            await selectObject(b, 'article-open');
+            await fill(fieldControl('frame.height'), '0.125in');
             await b.wait(
                 async () =>
                     (await state()).revision !== editorialBefore.revision &&
@@ -2645,7 +2623,7 @@ try {
                     state: await state().catch(() => null),
                     ui: await b
                         .evaluate(
-                            `({gestures:window.publishingGestures,frameEvents:window.frameEvents,objectEvents:window.objectEvents,installedFormats:window.installedFormats,composer:document.querySelector(${jsHook('composer.choice')})?.value,active:document.activeElement?.id,notice:document.querySelector(${jsHook('status.notice')})?.textContent,query:document.querySelector(${jsHook('properties.query-error')})?.textContent,recovery:document.querySelector(${jsHook('recovery.status')})?.textContent,canvas:document.querySelector(${jsHook('canvas.error')})?.textContent,action:document.querySelector(${jsHook('properties.action-error')})?.textContent,proofError:document.querySelector(${jsHook('export.error')})?.textContent,proofResult:document.querySelector(${jsHook('export.result')})?.textContent,panelHidden:document.querySelector(${jsHook('properties.panel')})?.hidden,graphicControl:(()=>{const e=document.querySelector(${jsHook('graphic.apply')});return{disabled:e?.disabled,matchesDisabled:e?.matches(':disabled'),height:e?.getBoundingClientRect().height,fieldset:document.querySelector(${jsHook('graphic.controls')})?.disabled,graph:document.querySelector(${jsHook('properties.summary')})?.textContent};})(),requests:window.publishingRequests,pending:[...window.publishingPending],queue:(()=>{try{return JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent).queue}catch{return null}})(),preflight:(()=>{const e=document.querySelector(${jsHook('export.preflight')});return{disabled:e?.disabled,busy:e?.getAttribute('aria-busy'),pendingPages:document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.pendingPages?.()??null}})(),diagnostics:document.querySelector(${jsHook('problems.diagnostics')})?.textContent?.slice(0,12000),preview:document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.observe()})`,
+                            `({gestures:window.publishingGestures,frameEvents:window.frameEvents,objectEvents:window.objectEvents,installedFormats:window.installedFormats,composer:document.querySelector(${jsHook('composer.choice')})?.value,active:document.activeElement?.id,notice:document.querySelector(${jsHook('status.notice')})?.textContent,query:document.querySelector(${jsHook('properties.query-error')})?.textContent,recovery:document.querySelector(${jsHook('recovery.status')})?.textContent,canvas:document.querySelector(${jsHook('canvas.error')})?.textContent,action:document.querySelector(${jsHook('properties.action-error')})?.textContent,proofError:document.querySelector(${jsHook('export.error')})?.textContent,proofResult:document.querySelector(${jsHook('export.result')})?.textContent,panelHidden:document.querySelector(${jsHook('properties.panel')})?.hidden,graphicControl:(()=>{const e=document.querySelector(${jsHook('properties.graphic')});return{key:e?.dataset.testKey,hidden:e?.hidden,graph:document.querySelector(${jsHook('properties.summary')})?.textContent};})(),requests:window.publishingRequests,pending:[...window.publishingPending],queue:(()=>{try{return JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent).queue}catch{return null}})(),preflight:(()=>{const e=document.querySelector(${jsHook('export.preflight')});return{disabled:e?.disabled,busy:e?.getAttribute('aria-busy'),pendingPages:document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.pendingPages?.()??null}})(),diagnostics:document.querySelector(${jsHook('problems.diagnostics')})?.textContent?.slice(0,12000),preview:document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview?.observe()})`,
                         )
                         .catch(() => null),
                 }),

@@ -207,10 +207,10 @@ try {
             const step = (await state()).cursor;
             await dependencies();
             await click(hook('dependencies.font-local'));
-            const family = hook('dependencies.font-local-family') + ' select';
+            const family = hook('dependencies.font-local-family') + ' .kit-dropdown__trigger';
             await b.wait(async () =>
                 b.evaluate(
-                    `[...(document.querySelector(${JSON.stringify(family)})?.options??[])].map((o)=>o.value).join()==='Arimo,Tinos'`,
+                    `(document.querySelector(${JSON.stringify(family)})?.choices??[]).map((o)=>o.value).join()==='Arimo,Tinos'`,
                 ),
             );
             await b.evaluate(
@@ -252,7 +252,7 @@ try {
             await click(hook('dependencies.font-local'));
             await b.wait(async () =>
                 b.evaluate(
-                    `[...(document.querySelector(${JSON.stringify(family)})?.options??[])].map((o)=>o.value).join()==='Tinos'`,
+                    `(document.querySelector(${JSON.stringify(family)})?.choices??[]).map((o)=>o.value).join()==='Tinos'`,
                 ),
             );
             await click(hook('dependencies.font-local-add'));
