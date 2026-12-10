@@ -4,10 +4,10 @@ import { fixtures } from './editor_prose_fixtures.mjs';
 import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
 import {
-    chooseValue,
     awaitPublication,
     check,
     clickExample,
+    commitChoice,
     compositionReady,
     commitField,
     openComposition,
@@ -28,7 +28,7 @@ import {
     dockStyleLabels,
     downloadCheck,
 } from './editor_browser_driver.mjs';
-import { fieldControl, hook, hookKey, jsFieldControl, jsHook, jsHookKey } from './editor_hooks.mjs';
+import { fieldControl, hook, jsHook, jsHookKey } from './editor_hooks.mjs';
 const [
     worker = 'build-editor-typography-native/litryn_editor_worker',
     browser = 'google-chrome',
@@ -118,7 +118,10 @@ try {
             'Source reveal uses native projection without history',
         );
         await compositionReady(b, fieldControl('typography.alignment'));
-        await chooseValue(b, fieldControl('typography.alignment'), '1');
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(fieldControl('typography.alignment'))}).value="1"`,
+        );
+        await commitChoice(b, fieldControl('typography.alignment'));
         await b.wait(() => app.snapshot().steps === 1 && app.snapshot().preview === 'current');
         await b.wait(ready);
         check(app.snapshot().usage.spaces > 0, 'Native justification has a real effect');
@@ -379,7 +382,10 @@ try {
             ),
         );
         await compositionReady(b, fieldControl('typography.alignment'));
-        await chooseValue(b, fieldControl('typography.alignment'), '1');
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(fieldControl('typography.alignment'))}).value="1"`,
+        );
+        await commitChoice(b, fieldControl('typography.alignment'));
         await b.wait(() => app.snapshot().preview === 'current' && app.snapshot().usage.spaces > 0);
         await b.wait(ready);
         // Hyphenation is on by default: turn it off for the plain lines.
@@ -392,7 +398,10 @@ try {
             );
             await compositionReady(b, fieldControl('typography.hyphenation'));
             const before = app.snapshot().source;
-            await chooseValue(b, fieldControl('typography.hyphenation'), String(value));
+            await b.evaluate(
+                `document.querySelector(${JSON.stringify(fieldControl('typography.hyphenation'))}).value="${value}"`,
+            );
+            await commitChoice(b, fieldControl('typography.hyphenation'));
             await b.wait(
                 () => app.snapshot().source !== before && app.snapshot().preview === 'current',
             );
@@ -612,7 +621,21 @@ try {
         {
             const headings = await fs.readFile('examples/headings.litryn', 'utf8');
             const text = () => Buffer.from(app.snapshot().source, 'base64').toString();
-            const choose = (selector, value) => chooseValue(b, selector, value);
+            const choose = async (selector, value) => {
+                await b.reveal(selector);
+                await b.wait(() =>
+                    b.evaluate(
+                        `!document.querySelector(${JSON.stringify(selector)}).matches(':disabled')`,
+                    ),
+                );
+                const index = await b.evaluate(
+                    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].findIndex(o=>o.value===${JSON.stringify(value)});})()`,
+                );
+                check(index >= 0, `${selector} offers ${value}`);
+                await b.key('Home');
+                for (let i = 0; i < index; i++) await b.key('ArrowDown');
+                await b.key('Tab');
+            };
             await b.evaluate('window.confirm=()=>true');
             await click(hook('file.examples'));
             await clickExample(b, 'Headings');
@@ -803,7 +826,7 @@ try {
                 ),
             );
             await b.evaluate(
-                `(()=>{const e=document.querySelector(${jsFieldControl('frame.stroke-width')});e.value='2';e.dispatchEvent(new Event('change'))})()`,
+                `(()=>{const e=document.querySelector(${jsHook('frame.stroke-width')});e.value='2';e.dispatchEvent(new Event('change'))})()`,
             );
             await b.wait(
                 () =>
@@ -832,7 +855,7 @@ try {
             await b.click(square.x, square.y);
             await b.wait(() =>
                 b.evaluate(
-                    `!document.querySelector(${jsHook('object.actions')}).hidden&&document.querySelector(${jsHook('object-style.choice')}).value==='clear'&&document.querySelector(${jsFieldControl('graphic.wrap')}).value==='bounds'`,
+                    `!document.querySelector(${jsHook('object.actions')}).hidden&&document.querySelector(${jsHook('object-style.choice')}).value==='clear'&&document.querySelector(${jsHook('graphic.wrap')}).value==='bounds'`,
                 ),
             );
             await choose(hook('object-style.choice'), '');
@@ -911,7 +934,7 @@ try {
             await openEditStyle(b, '#document');
             check(
                 await b.evaluate(
-                    `(()=>{const o=document.querySelector(${JSON.stringify(fieldControl('edit-style.style'))}).choices[0];return o.value==='#document'&&o.label==='Document'})()`,
+                    `(()=>{const o=document.querySelector(${JSON.stringify(fieldControl('edit-style.style'))}).options[0];return o.value==='#document'&&o.textContent==='Document'})()`,
                 ),
                 'Edit Style lists the document style first, as Document',
             );
@@ -961,42 +984,41 @@ try {
                     `(()=>{const t=document.querySelector(${jsHook('outline.list')})?.textContent??'',s=t.indexOf('Soundings');return s>=0&&t.indexOf('The gauge')>s&&!${JSON.stringify(app.snapshot().problems.length)};})()`,
                 ),
             );
-            // The list's own numbering, in Properties' List section at the caret in its second
-            // item: one source change, one Undo step.
-            const countedItem = counted.indexOf('Write the depth down.') + 3;
+            const countedList = counted.indexOf('\\list(kind: numbered)') + 3;
             await b.evaluate(
-                `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.dispatch({selection:{anchor:${countedItem}}});v.focus();})()`,
+                `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.dispatch({selection:{anchor:${countedList}}});v.focus();})()`,
             );
-            // Shown on the page: the caret there is the text Properties reads.
-            await b.reveal(hook('selection.reveal-document'));
-            await b.clickElement(hook('selection.reveal-document'), { y: 10 });
-            const listField = (name) => `${hookKey('paragraph.list-field', name)} input`;
-            // The field its list's kind shows, in the section shown for a list (closed until
-            // revealed).
-            const setList = async (name, value, expected) => {
-                await b.wait(() =>
-                    b.evaluate(
-                        `(()=>{const e=document.querySelector(${JSON.stringify(hookKey('paragraph.list-field', name))});return !!e&&!e.hidden&&!document.querySelector(${jsHook('paragraph.list')}).hidden})()`,
-                    ),
-                );
-                await b.reveal(listField(name));
-                await b.evaluate(
-                    `(()=>{const e=document.querySelector(${JSON.stringify(listField(name))});e.focus();e.value=${JSON.stringify(value)}})()`,
-                );
-                await b.key('Enter');
-                await b.wait(
-                    () =>
-                        text() === counted.replace('\\list(kind: numbered)', expected) &&
-                        app.snapshot().preview === 'current',
-                );
-                await b.wait(ready);
-                await click(hook('edit.undo'));
-                await b.wait(() => text() === counted && app.snapshot().preview === 'current');
-                await b.wait(ready);
-            };
-            await setList('numbering', 'roman', '\\list(kind: numbered, numbering: roman)');
-            // Its own marker gap (LANGUAGE §6), the same way: a bare number is points.
-            await setList('marker-gap', '4', '\\list(kind: numbered, marker-gap: 4pt)');
+            await b.reveal(hook('list-numbering.choice'));
+            await choose(hook('list-numbering.choice'), 'roman');
+            await click(hook('list-numbering.apply'));
+            await b.wait(
+                () =>
+                    text() ===
+                        counted.replace(
+                            '\\list(kind: numbered)',
+                            '\\list(kind: numbered, numbering: roman)',
+                        ) && app.snapshot().preview === 'current',
+            );
+            await b.wait(ready);
+            await click(hook('edit.undo'));
+            await b.wait(() => text() === counted && app.snapshot().preview === 'current');
+            await b.wait(ready);
+            // Its own marker gap (LANGUAGE §6), the same way.
+            await click(hook('list.marker-gap'));
+            await b.type('4');
+            await click(hook('list.marker-gap-apply'));
+            await b.wait(
+                () =>
+                    text() ===
+                        counted.replace(
+                            '\\list(kind: numbered)',
+                            '\\list(kind: numbered, marker-gap: 4pt)',
+                        ) && app.snapshot().preview === 'current',
+            );
+            await b.wait(ready);
+            await click(hook('edit.undo'));
+            await b.wait(() => text() === counted && app.snapshot().preview === 'current');
+            await b.wait(ready);
             // A figure's own style (LANGUAGE §6), cleared at the caret in its header: the
             // chart reads Figure 2.1 again from its for: style, one Undo step.
             const figureHeader = counted.indexOf('\\figure(style: chart-label)') + 3;

@@ -2,63 +2,35 @@
    or a section Find does not answer is filtered out. */
 .properties-frame__header {
     display: grid;
-    gap: var(--s-3);
+    gap: var(--s-2);
+    padding: 0 0 var(--s-3);
 }
 .properties-frame__subject {
     display: flex;
-    align-items: center;
-    gap: var(--s-3);
+    align-items: baseline;
+    gap: var(--s-2);
     min-width: 0;
-}
-.properties-frame__icon {
-    display: flex;
-    color: var(--c-fg-2);
 }
 .properties-frame__kind {
+    font-size: var(--fs-md);
     font-weight: var(--w-strong);
-    white-space: nowrap;
 }
 .properties-frame__where {
-    flex: 1;
-    min-width: 0;
     overflow: hidden;
     color: var(--c-fg-3);
+    font-size: var(--fs-xs);
     text-overflow: ellipsis;
     white-space: nowrap;
 }
-/* Find a property: a compact search field at the head's end. */
-.properties-frame__finder {
-    display: flex;
-    align-items: center;
-    gap: var(--s-2);
-    flex: 0 0 var(--properties-find);
-    height: var(--h-status-control);
+.properties-frame__find {
+    width: 100%;
+    min-height: var(--h-control);
     padding: 0 var(--s-3);
     border: var(--line-width) solid var(--c-line);
     border-radius: var(--r-2);
     background: var(--c-field);
-    color: var(--c-fg-3);
-}
-/* Its ring is the box's, as a kit field's is. */
-.properties-frame__finder:focus-within {
-    border-color: var(--c-accent);
-    box-shadow: 0 0 0 var(--s-1) var(--c-accent-weak);
-}
-.properties-frame__finder svg {
-    flex: none;
-    width: var(--icon-xs);
-    height: var(--icon-xs);
-}
-.properties-frame__find {
-    min-width: 0;
-    flex: 1;
-    padding: 0;
-    border: 0;
-    outline: 0;
-    background: none;
     color: var(--c-fg);
     font: inherit;
-    font-size: var(--fs-xs);
 }
 .properties-frame [data-filtered] {
     display: none;
