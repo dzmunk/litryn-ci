@@ -82,7 +82,7 @@ static bool page_layout_case(litryn_font_opentype *fonts, const char *body, unsi
     /* 0.01in rounds to 42949673; native body subtracts the materialized bottom. */
     litryn_layout_unit height = variant == 3 ? INT64_C(42949673) : 3 * inch / 4;
     CHECK(page.body_right - page.body_left == width && page.body_bottom - page.body_top == height);
-    litryn_typesetting_harfbuzz_context hb = {litryn_allocator_system()};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = litryn_allocator_system()};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     q.measure = width;

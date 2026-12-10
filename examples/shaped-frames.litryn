@@ -16,15 +16,14 @@
   slip: \path{\to(x: 46mm, y: 0mm) \to(x: 46mm, y: 40mm) \to(x: 66mm, y: 40mm)
     \to(x: 66mm, y: 0mm) \to(x: 112mm, y: 0mm) \to(x: 112mm, y: 90mm) \to(x: 0mm, y: 90mm)
     \close})
-\style(basic, font-family: "Tinos", font-size: 10pt, leading: 13pt, space-after: 4pt)
-\document(style: basic)
+\document(font-size: 10pt, leading: 13pt, space-after: 4pt)
 \page(harbour, size: a5){
   \frame(pond, x: 18mm, y: 18mm, shape: \ellipse(width: 112mm, height: 90mm), inset: 3mm,
          fill: sea, stroke: rust){The inner harbour is an oval basin, dredged every spring, its
 walls of dressed granite. Small boats lie along its western side, where the water is still in
 any wind, and the ferry turns in its middle on the hour. The text of this frame keeps three
 millimetres inside the oval: its first lines are short, near the top of the curve, and its
-middle lines take nearly the whole width. Choose the frame tool, click the oval, and set its
+middle lines take nearly the whole width. Choose Select objects, click the oval, and set its
 Shape to Rectangle: the text takes the whole box, and Undo brings the oval back.}
   \frame(quay, x: 18mm, y: 116mm, shape: bay, inset: 2mm, columns: 2, gutter: 5mm,
          fill: sand){The quay runs round the bay in a long curve, its sides drawn in by the old
@@ -36,12 +35,12 @@ at its head, with the tide table posted on its door. High water at the bar comes
 it does at the quay.}
 }
 \artwork(seal){
-  \frame(text, x: 0mm, y: 0mm, shape: \ellipse(width: 44mm, height: 30mm), fill: sand,
+  \frame(text, shape: \ellipse(width: 44mm, height: 30mm), fill: sand,
          stroke: rust){High water at the bar an hour before the quay; low water at six.}
 }
 \page(notes, size: a5){
   \group(x: 30mm, y: 30mm, rotation: 12deg){
-    \frame(buoy, x: 0mm, y: 0mm, shape: \ellipse(width: 90mm, height: 70mm), inset: 3mm,
+    \frame(buoy, shape: \ellipse(width: 90mm, height: 70mm), inset: 3mm,
            fill: sea, stroke: rust){The fairway buoy rides at the harbour mouth, turned a little
 on its chain by the tide. This frame stands in a group turned twelve degrees: its lines are set
 in the frame's own oval and turn with it. Click into the text and type: the caret stands turned

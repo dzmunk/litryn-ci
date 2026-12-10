@@ -34,7 +34,7 @@ bool litryn_parser_name_continues(int byte, int following);
  * In text it opens one only as the first non-horizontal text of a physical line
  * and only when a space, tab, line ending or end of input follows; any other --
  * in text is ordinary punctuation. Every comment ends with its line
- * (LANGUAGE_12 §2: there are no long comments). */
+ * (LANGUAGE §2: there are no long comments). */
 bool litryn_parser_comment_opens(litryn_parser_cursor cursor);
 
 /* Consume a -- document comment through the end of its line; caller first

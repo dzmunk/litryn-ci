@@ -14,13 +14,14 @@ import {
 } from '../apps/editor/host/project.mjs';
 import { storySource } from './story_fixture.mjs';
 import { EditorWorker } from '../apps/editor/host/worker.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [litryn, executable] = process.argv.slice(2).map((p) => path.resolve(p));
-const fontDir = path.resolve('tests/fonts/tinos');
+const fontDir = path.resolve('dependencies/fonts/tinos');
 const example = path.resolve('examples/house-style');
 const faces = ['Regular', 'Bold', 'Italic', 'BoldItalic'];
 const facePaths = faces.map((f) => path.join(fontDir, `Tinos-${f}.ttf`));
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-library-hosts-'));
+const directory = temporaryDirectory('litryn-library-hosts-');
 const compile = (input, ...args) =>
     spawnSync(litryn, ['compile', input, '--font-dir', fontDir, ...args], { encoding: 'utf8' });
 const raw = (input, ...args) =>
@@ -71,15 +72,20 @@ try {
             /Editorial desk \/ 2 copies|The editors \/ 1 copies/,
             'a number default concatenated onto the page',
         );
-        // Untrusted: a used library's Lua is refused before anything runs, naming the library.
+        // Untrusted: a used library's Lua is refused before anything runs: naming the library, or
+        // at the first call the pages draw from it (`\rule-mark` in the library's page mark,
+        // located in the library's bytes).
         result = compile(input, '--check');
         assert.equal(result.status, 2, result.stderr);
-        assert.match(result.stderr, /library (house|office) contains Lua; pass --evaluate/);
+        assert.match(
+            result.stderr,
+            /library (house|office) contains Lua; pass --evaluate|house\.litryn:\d+:\d+: this value comes from a library's Lua; pass --evaluate/,
+        );
     }
     assert.notDeepEqual(facts.report, facts.letter);
 
     // A document with no Lua of its own whose margin calls a library's Lua-valued command
-    // (LANGUAGE_12 §9a): untrusted, nothing runs (the body would stop with 3199 if it did);
+    // (LANGUAGE §9): untrusted, nothing runs (the body would stop with 3199 if it did);
     // trusted, the Lua computes the margin.
     await write(
         'styles/measure.litryn',
@@ -128,13 +134,13 @@ try {
         'unqualified.litryn',
         use + '\\paginate(s){\n\\note{x}\n}\n',
         3,
-        /:4:1: .*unknown command \\note/,
+        /:4:1: .*no command has this name: .* \(\\note\)/,
     );
     await refused(
         'other.litryn',
         use + '\\paginate(s){\\other.note{x}}\n',
         3,
-        /unknown command \\other\.note/,
+        /no command has this name: .* \(\\other\.note\)/,
     );
     await refused(
         'undeclared-style.litryn',
@@ -143,25 +149,25 @@ try {
         /:3:21: no style has this name/,
     );
 
-    // Missing dependency: located at the \use, exit 5.
+    // Missing dependency: a problem located at the \use, which is left out, exit 3.
     await refused(
         'missing.litryn',
         '\n\\use(x, file: "styles/none.litryn")\n',
-        5,
-        /:2:1: .*missing library: cannot read styles\/none\.litryn/,
+        3,
+        /:2:1: .*no file is at this path/,
     );
-    // Collision: the only collision is a repeated qualifier or path, diagnosed.
+    // Collision: a repeated qualifier or path is a problem at the later \use, left out.
     await refused(
         'collision.litryn',
         '\\use(x, file: "styles/plain.litryn")\n\\use(x, file: "styles/house.litryn")\n',
-        4,
-        /:2:.*duplicate publication identifier/,
+        3,
+        /:2:.*already used under another name/,
     );
     await refused(
         'collision-path.litryn',
         '\\use(a, file: "styles/plain.litryn")\n\\use(b, file: "styles/plain.litryn")\n',
-        4,
-        /:2:.*duplicate publication identifier/,
+        3,
+        /:2:.*already used under another name/,
     );
     // Traversal and absolute paths are language errors, never filesystem reads.
     for (const spelled of ['../outside.litryn', '/etc/x.litryn', 'a/../b.litryn', 'a\\\\b.litryn'])
@@ -181,13 +187,13 @@ try {
         await refused(
             'root/link-doc.litryn',
             `\\use(x, file: "${spelled}")\n`,
-            5,
-            /missing library: cannot read/,
+            3,
+            /no file is at this path/,
         );
     // --library-root replaces the input's directory, and only reads inside it.
     await write('elsewhere/l.litryn', styleOnly);
     input = await write('rooted.litryn', storySource('\\use(h, file: "l.litryn")\n\n', 'Hi.'));
-    assert.equal(compile(input, '--check').status, 5);
+    assert.equal(compile(input, '--check').status, 3);
     assert.equal(
         compile(input, '--check', '--library-root', path.join(directory, 'elsewhere')).status,
         0,
@@ -204,7 +210,7 @@ try {
     // An authored pin: immutable, and changed bytes are diagnosed at the \use.
     const pinned = (digest) =>
         storySource(`\\use(x, file: "styles/plain.litryn", sha256: "${digest}")\n\n`, 'Hi.');
-    await refused('pinned-bad.litryn', pinned('0'.repeat(64)), 5, /:1:1: .*differ from the sha256/);
+    await refused('pinned-bad.litryn', pinned('0'.repeat(64)), 3, /:1:1: .*differ from the sha256/);
     input = await write('pinned.litryn', pinned(sha(Buffer.from(styleOnly))));
     result = compile(input, '--check', '--json');
     assert.equal(result.status, 0, result.stderr);
@@ -250,7 +256,11 @@ try {
     const project = await write('report.litryn-project', encoded);
     result = raw(project, '--check');
     assert.equal(result.status, 2, result.stderr);
-    assert.match(result.stderr, /library house contains Lua/, 'a project imports no trust');
+    assert.match(
+        result.stderr,
+        /library house contains Lua|house\.litryn:\d+:\d+: this value comes from a library's Lua/,
+        'a project imports no trust',
+    );
     const fromProject = path.join(directory, 'project.ltf');
     result = raw(project, '-o', fromProject, '--evaluate');
     assert.equal(result.status, 0, result.stderr);
@@ -300,7 +310,7 @@ try {
     oldManifest.set(
         'project.json',
         Buffer.from(
-            reopened.entries.get('project.json').toString().replace('"version": 4', '"version": 3'),
+            reopened.entries.get('project.json').toString().replace('"version": 5', '"version": 4'),
         ),
     );
     result = raw(await write('old.litryn-project', reencode(oldManifest)), '--check');
@@ -309,7 +319,7 @@ try {
 
     // Source completion lists qualified declared commands while untrusted; nothing executes,
     // though this library's setup would fail if it ever ran.
-    const worker = new EditorWorker(executable, ['--evaluate', 'Tinos', ...facePaths]);
+    const worker = new EditorWorker(executable, ['Tinos', ...facePaths]);
     try {
         const failing = Buffer.from(
             '\\command(boom, takes: inline){ error("must not run") }\n\\lua{error("must not run")}\n',
@@ -381,7 +391,7 @@ try {
             '\\let(rust: (c: 0%, m: 60%, y: 80%, k: 10%), ' +
             'gold: (spot: "Gold", fallback: (c: 0%, m: 20%, y: 90%, k: 0%)), ' +
             'rule: (paint: rust, width: 0.5pt, dash: [2pt, 1pt]), gap: 0.05em, ' +
-            'card: (ink: gold, edge: rule), numbered: 2mm, ' +
+            'card: (ink: gold, edge: rule), ' +
             'pen: (paint: gold, width: 0.3pt, join: bevel), sea: (c: 80%, m: 10%, y: 0%, k: 0%), ' +
             'tide: \\linear-gradient([rust, sea], angle: 0deg))\n';
         const text = '{Office 1/2 fi 0123 Text\\footnote{One} more\\footnote{Two}}';
@@ -453,8 +463,6 @@ try {
         const grid =
             '\\command(grid, returns: blocks){ return doc.table({stroke = "rule", fill = "rust", ' +
             'body = {doc.row({body = {"a", "b"}})}}) }\n' +
-            // Only a paint's or line's option reads the library's names: `kind = 'numbered'` stays
-            // a word though the library names a value `numbered`.
             "\\command(steps, returns: blocks){ return doc.list({kind = 'numbered', " +
             "body = {doc.item({body = 'x'})}}) }\n" +
             // A text colour by name reads the library's own colour too, and a text stroke its line.
@@ -483,7 +491,7 @@ try {
             ),
             "a library's Lua names its own line and colour",
         );
-        // Lua's constructors take what source's options take (LANGUAGE_12 §9a): a gradient's name
+        // Lua's constructors take what source's options take (LANGUAGE §9): a gradient's name
         // as a colour and overprint's words, each printing as the same text written in source.
         const painted =
             '\\command(tinted){ return doc.color({color = "tide", body = "Gradient words"}) }\n' +
@@ -559,13 +567,18 @@ try {
             ),
             "a library's spot gradient prints in the document's ink of that name",
         );
-        // A line has one colour, so gradient text's underline needs a paint of its own, from a
-        // library's style or Lua as in the document: each refuses.
+        // Gradient text's underline in its colour paints its gradient (LANGUAGE §5), from a
+        // library's style or Lua as in the document: the library's PDF is the document's own.
         await write(
             'parity/styles/lined.litryn',
             values + '\\style(s, color: tide, underline: true)\n',
         );
+        const lined = {};
         for (const [name, source] of [
+            [
+                'lined-own',
+                values + '\\style(s, color: tide, underline: true)\n\\paginate(t){\\block(s){x}}\n',
+            ],
             [
                 'lined-used',
                 '\\use(h, file: "styles/lined.litryn")\n\\paginate(t){\\block(h.s){x}}\n',
@@ -577,18 +590,62 @@ try {
                     '\\paginate(t){\\g}\n',
             ],
         ]) {
+            const output = path.join(directory, `parity/${name}.pdf`);
             const result = compile(
                 await write(`parity/${name}.litryn`, source),
                 '-o',
-                path.join(directory, `parity/${name}.pdf`),
+                output,
                 '--evaluate',
             );
-            assert.notEqual(
-                result.status,
-                0,
-                `${name} refuses gradient text's own-colour underline`,
-            );
+            assert.equal(result.status, 0, `${name}: ${result.stderr}`);
+            lined[name] = await fs.readFile(output);
         }
+        assert(
+            lined['lined-used'].equals(lined['lined-own']),
+            "a library's gradient text underlines as the document's own style",
+        );
+    }
+    // A project path of any length (LANGUAGE "Limits"): a library and an included file named past
+    // 256 bytes are read, a problem in that file names its path whole on the terminal and in
+    // --json, and a project carries a library at such a path.
+    {
+        const deep = Array.from({ length: 40 }, (_, i) => `segment-${i % 10}/`).join('');
+        const libraryPath = `styles/${deep}house.litryn`,
+            chapterPath = `ch/${deep}one.litryn`;
+        assert(libraryPath.length > 400 && chapterPath.length > 400);
+        const style = Buffer.from('\\style(lead, italic: true)\n');
+        await write(`deep/${libraryPath}`, style);
+        await write(`deep/${chapterPath}`, '\\paginate(river){The weir.}\n');
+        const main = await write(
+            'deep/main.litryn',
+            `\\use(house, file: "${libraryPath}")\n` +
+                '\\paginate(opening){\\format(house.lead){Opening}}\n' +
+                `\\include("${chapterPath}")\n`,
+        );
+        let result = compile(main, '--check', '--json');
+        assert.equal(result.status, 0, result.stderr);
+        await write(`deep/${chapterPath}`, '\\paginate(river){A}\n\\paginate(opening){B}\n');
+        result = compile(main, '--check', '--json');
+        assert.notEqual(result.status, 0);
+        assert(
+            // The input's directory as the system writes it, then the include's path as given.
+            result.stderr.includes(
+                `${path.join(directory, 'deep')}${path.sep}${chapterPath}:2:11:`,
+            ),
+            result.stderr,
+        );
+        assert.equal(JSON.parse(result.stdout).diagnostics[0].file, chapterPath);
+        const carried = await writeProjectEntries({
+            source: Buffer.from(storySource(`\\use(house, file: "${libraryPath}")\n\n`, 'Hi.')),
+            profile,
+            fonts,
+            licenses: [license],
+            libraries: [{ path: libraryPath, bytes: style }],
+        });
+        const reopened = await decodeProject(await encodeProject(carried));
+        assert.equal(reopened.libraries[0].path, libraryPath);
+        result = raw(await write('deep.litryn-project', await encodeProject(carried)), '--check');
+        assert.equal(result.status, 0, result.stderr);
     }
 } finally {
     await fs.rm(directory, { recursive: true, force: true });

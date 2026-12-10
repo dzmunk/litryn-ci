@@ -1,7 +1,9 @@
 #include "authored_reuse.h"
 #include "line_compose.h"
+#include "lineflow_internal.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
+#include "publishing.h"
 #include "test.h"
 #include "text_itemize.h"
 #include "utf8.h"
@@ -239,7 +241,7 @@ static bool finish(setup *s, backend *b, litryn_typesetting_direction direction)
         fprintf(stderr, "shaping refusal %d at %zu\n", s->shaped.outcome, s->shaped.logical_start);
     CHECK(s->shaped.outcome == LITRYN_TYPESETTING_SHAPED);
     CHECK(litryn_typesetting_get(s->shaped.result, &s->tv) == LITRYN_OK);
-    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s->shaped.result, &s->breaks) ==
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s->shaped.result, NULL, &s->breaks) ==
           LITRYN_OK);
     CHECK(litryn_linebreak_get(s->breaks.result, &s->bv) == LITRYN_OK);
     return true;
@@ -745,7 +747,7 @@ static bool failure_lifetime(void)
     s.f.tokens = NULL;
     litryn_typesetting_glyph original[128];
     CHECK(s.tv.glyph_count <= 128);
-    memcpy(original, s.tv.glyphs, s.tv.glyph_count * sizeof *original);
+    memcpy(original, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof *original);
     test_allocator_state a = {0};
     litryn_line_compose_report r;
     litryn_line_compose_report sentinel;
@@ -781,7 +783,7 @@ static bool failure_lifetime(void)
             CHECK(status == LITRYN_OK && r.result == NULL);
         CHECK(a.live_count == 0 && !a.metadata_error);
     }
-    CHECK(memcmp(original, s.tv.glyphs, s.tv.glyph_count * sizeof *original) == 0);
+    CHECK(memcmp(original, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof *original) == 0);
     printf(
         "compose failures/retry=%zu; callback failures=7; detached source/CST; immutable glyphs\n",
         attempts);
@@ -1102,6 +1104,218 @@ static bool harfbuzz_smoke(void)
 }
 #endif
 
+/* A decimal stop's text is measured as the composed line places it (LANGUAGE §4): the line
+ * search's index (litryn_flow_select's tabbed widths, which the line composer and lineflow use)
+ * takes the width between the tab and the full stop's edge facing it on the page, which the
+ * composed line's natural advance holds. Hebrew after a decimal tab in a left-to-right paragraph
+ * shows its letters before the full stop beyond it; a number in a right-to-left paragraph its
+ * digits before it; Hebrew then a number in a left-to-right paragraph shows the number first, so
+ * the Hebrew run stands beyond the full stop's run; Hebrew in a right-to-left paragraph has its
+ * letters before the full stop on the tab's side, five of thirteen glyphs, measured from its run's
+ * right edge (the run's width less the rest's), which rounds otherwise than the five alone, each
+ * glyph 10/9 em; and the same with tracking. For each, the narrowest measure holding the
+ * paragraph on one line is its natural advance and one unit less breaks it, each line within its
+ * measure, and lineflow takes the same lines and widths. Mutants measuring the text logically,
+ * flipping a run's side, measuring the right-to-left part directly or dropping its tracking each
+ * fail here. */
+#define DECIMAL_SOURCE \
+    "\\style(probe, font-size: 0.1in, tab-stops: [(at: 2in, align: decimal)])\n" \
+    "\\page(p, width: 6in, height: 4in){\\frame(f, x: 1in, y: 1in, width: 4in, height: 2in)}\n" \
+    "\\story(s, through: [f]){\\block(probe){"
+#define DECIMAL_TRACKED \
+    "\\style(probe, font-size: 0.1in, tracking: 0.05em, " \
+    "tab-stops: [(at: 2in, align: decimal)])\n" \
+    "\\page(p, width: 6in, height: 4in){\\frame(f, x: 1in, y: 1in, width: 4in, height: 2in)}\n" \
+    "\\story(s, through: [f]){\\block(probe){"
+
+static bool decimal_stops_measured_on_page(void)
+{
+    static const struct
+    {
+        const char *text;
+        litryn_typesetting_direction direction;
+    } cases[] = {
+        {DECIMAL_SOURCE
+         "A\\tab "
+         "\xd7\x90\xd7\x91\xd7\x92\xd7\x93\xd7\x94\xd7\x95\xd7\x96\xd7\x97.\xd7\x98 xxxx yy}}\n",
+         LITRYN_TYPESETTING_LTR},
+        {DECIMAL_SOURCE "\xd7\x90\\tab 1234567.8 \xd7\x90\xd7\x91 \xd7\x92\xd7\x93}}\n",
+         LITRYN_TYPESETTING_RTL},
+        {DECIMAL_SOURCE "A\\tab \xd7\x90\xd7\x91\xd7\x92\xd7\x93\xd7\x94\xd7\x95 12.5 xxxx yy}}\n",
+         LITRYN_TYPESETTING_LTR},
+        {DECIMAL_SOURCE "\xd7\x90\\tab \xd7\x90\xd7\x91\xd7\x92\xd7\x93\xd7\x94."
+                        "\xd7\x98 \xd7\x90\xd7\x91 \xd7\x92\xd7\x93}}\n",
+         LITRYN_TYPESETTING_RTL},
+        {DECIMAL_TRACKED "\xd7\x90\\tab \xd7\x90\xd7\x91\xd7\x92\xd7\x93\xd7\x94."
+                         "\xd7\x98 \xd7\x90\xd7\x91 \xd7\x92\xd7\x93}}\n",
+         LITRYN_TYPESETTING_RTL},
+        {DECIMAL_TRACKED "\xd7\x90\\tab 1234567.8 \xd7\x90\xd7\x91 \xd7\x92\xd7\x93}}\n",
+         LITRYN_TYPESETTING_RTL},
+        {DECIMAL_TRACKED "A\\tab \xd7\x90\xd7\x91\xd7\x92\xd7\x93\xd7\x94\xd7\x95\xd7\x96\xd7\x97."
+                         "\xd7\x98 xxxx yy}}\n",
+         LITRYN_TYPESETTING_LTR},
+    };
+
+    const litryn_layout_unit glyph = LITRYN_LAYOUT_ONE_INCH / 9;
+    for (size_t i = 0; i < sizeof cases / sizeof *cases; ++i)
+    {
+        setup s = {0};
+        backend b = {.upem = 9};
+        litryn_publishing_report graph;
+        CHECK(create(&s.f, cases[i].text, 0));
+        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), s.f.source, source_id,
+                                                s.f.authored, NULL, NULL, &graph) == LITRYN_OK &&
+              graph.result && graph.outcome == LITRYN_PUBLISHING_READY);
+        litryn_typography_request typography = request_for(&s.f);
+        typography.publishing = graph.result;
+        litryn_typography_resolution resolution;
+        CHECK(litryn_typography_resolve(litryn_allocator_system(), &typography, &resolution) ==
+                  LITRYN_OK &&
+              resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED);
+        s.typography = resolution.result;
+        CHECK(finish(&s, &b, cases[i].direction));
+        litryn_line_compose_report r;
+        litryn_line_compose_view v;
+        CHECK(compose(&s, &b, 100 * LITRYN_LAYOUT_ONE_INCH, &r, &v));
+        CHECK(v.line_count == 1);
+        const litryn_layout_unit natural = v.lines[0].natural_advance;
+        litryn_line_compose_destroy(r.result);
+        const litryn_layout_unit measures[] = {natural, natural - 1, natural - 3 * glyph};
+        for (size_t m = 0; m < sizeof measures / sizeof *measures; ++m)
+        {
+            CHECK(compose(&s, &b, measures[m], &r, &v));
+            CHECK(v.line_count == (m ? 2u : 1u));
+            for (size_t j = 0; j < v.line_count; ++j)
+            {
+                CHECK(!v.lines[j].overfull && v.lines[j].natural_advance <= measures[m]);
+            }
+            litryn_lineflow_report f;
+            litryn_lineflow_view fv;
+            CHECK(execute(&s, measures[m], &f, &fv));
+            CHECK(fv.line_count == v.line_count);
+            for (size_t j = 0; j < v.line_count; ++j)
+            {
+                CHECK(fv.lines[j].logical_length == v.lines[j].logical_length &&
+                      fv.lines[j].natural_advance == v.lines[j].natural_advance);
+            }
+            litryn_lineflow_destroy(f.result);
+            litryn_line_compose_destroy(r.result);
+        }
+        cleanup(&s);
+        litryn_publishing_report_destroy(&graph);
+    }
+    puts("PASS decimal stops: the line search measures a decimal stop's text as the composed "
+         "line places it, in either direction");
+    return true;
+}
+
+/* The line search after a RIGHT patch (PARAGRAPH_OPTIMIZATION "Measurement groups"): its first run
+ * slice is measured with the patch's glyphs, which the index reads about the start's prefix less
+ * the patch's design. litryn_flow_select's choice is the last candidate whose joined width
+ * (litryn_flow_width_joined) fits, for joins of several designs at every start, at measures of
+ * each candidate's joined width and a unit less, with scaled, negative and nonmonotonic advances,
+ * in one run and across runs of other sizes. Mutants fitting by the original slice alone, or
+ * measuring the rest of the first run without the join, fail here. */
+static bool joined_selection(void)
+{
+    size_t compared = 0;
+    size_t moved = 0;
+    for (unsigned metric = 0; metric < 8; ++metric)
+    {
+        setup s;
+        backend b = {.concat = true,
+                     .upem = metric % 4 ? 7 : 1,
+                     .negative = metric % 4 == 2,
+                     .nonmonotonic = metric % 4 == 3};
+        /* One run, then runs of other sizes, where a line runs on past its first run. */
+        CHECK(prepare(&s,
+                      metric < 4 ? "aaa bb cccc d eeeee ff ggg hhhh ii jjjjj k ll"
+                                 : "aaa bb \\format(font-size: 1.5em){cccc d eeeee} ff ggg "
+                                   "\\format(font-size: 0.7em){hhhh ii} jjjjj k ll",
+                      0, &b, LITRYN_TYPESETTING_LTR));
+        CHECK(metric < 4 ? s.tv.run_count == 1 : s.tv.run_count > 3);
+        litryn_flow_engine *reference;
+        CHECK(litryn_flow_create(litryn_allocator_system(), s.breaks.result, INT64_MAX / 4,
+                                 &reference) == LITRYN_OK);
+        CHECK(litryn_flow_segment(reference, 0, s.bv.opportunity_count - 1) == LITRYN_OK);
+        const size_t last = s.bv.opportunity_count - 1;
+        for (size_t si = 0; si < last; ++si)
+        {
+            const size_t start = si ? s.bv.opportunities[si - 1].logical_boundary : 0;
+            const int64_t designs[] = {1, 3, 4, 6, 11};
+            for (size_t di = 0; di < sizeof designs / sizeof *designs; ++di)
+            {
+                size_t cluster = litryn_flow_cluster_lower(reference, start);
+                const litryn_typesetting_run *run =
+                    &s.tv.runs[litryn_typesetting_cluster_at(&s.tv, cluster).run];
+                litryn_layout_unit size;
+                CHECK(litryn_layout_from_length(run->key.size, &size) == LITRYN_OK);
+                litryn_flow_join join = {.run = litryn_typesetting_cluster_at(&s.tv, cluster).run,
+                                         .design = designs[di]};
+                litryn_layout_unit scaled;
+                CHECK(litryn_layout_scale_advance(join.design, size, run->units_per_em, &scaled) ==
+                      LITRYN_OK);
+                join.width = scaled < 0 ? -scaled : scaled;
+                /* Every candidate measured joined; each measure at a candidate's width and a
+                 * unit under it, where the join decides the fit. */
+                litryn_layout_unit widths[64];
+                CHECK(last < 64);
+                for (size_t k = si; k <= last; ++k)
+                {
+                    const litryn_linebreak_opportunity *o = &s.bv.opportunities[k];
+                    const size_t end =
+                        o->separator_length ? o->separator_start : o->logical_boundary;
+                    widths[k] = INT64_MAX;
+                    if (o->safety == LITRYN_LINEBREAK_REQUIRES_RESHAPE || end < start)
+                        continue;
+                    CHECK(litryn_flow_width_joined(reference, start, end, &join, NULL,
+                                                   &widths[k]) == LITRYN_OK);
+                    widths[k] += join.width;
+                }
+                for (size_t mk = si; mk <= last; ++mk)
+                    for (litryn_layout_unit less = 0; less < 2 && widths[mk] != INT64_MAX; ++less)
+                    {
+                        const litryn_layout_unit measure = widths[mk] - less;
+                        if (measure < join.width)
+                            continue;
+                        size_t want = SIZE_MAX;
+                        for (size_t k = si; k <= last; ++k)
+                            if (widths[k] <= measure)
+                                want = k;
+                        if (want == SIZE_MAX)
+                            continue;
+                        litryn_flow_engine *flow;
+                        CHECK(litryn_flow_create(litryn_allocator_system(), s.breaks.result,
+                                                 measure, &flow) == LITRYN_OK);
+                        CHECK(litryn_flow_segment(flow, 0, last) == LITRYN_OK);
+                        litryn_flow_selection got;
+                        CHECK(litryn_flow_select(flow, 0, start, si, last, start, join.width, &join,
+                                                 &got) == LITRYN_OK);
+                        CHECK(got.outcome == LITRYN_LINEFLOW_READY);
+                        {
+                            CHECK(got.opportunity == want &&
+                                  got.line.natural_advance == widths[want]);
+                            litryn_layout_unit plain = 0;
+                            CHECK(litryn_flow_measure_range(flow, start,
+                                                            start + got.line.logical_length,
+                                                            &plain) == LITRYN_OK);
+                            moved += plain + join.width != widths[want];
+                            ++compared;
+                        }
+                        litryn_flow_destroy(flow);
+                    }
+            }
+        }
+        litryn_flow_destroy(reference);
+        cleanup(&s);
+    }
+    CHECK(compared > 100 && moved > 0);
+    printf("PASS joined selection: %zu choices equal the joined reference, %zu widths moved by "
+           "the join\n",
+           compared, moved);
+    return true;
+}
+
 int main(void)
 {
 #ifdef LITRYN_TEST_HARFBUZZ
@@ -1109,7 +1323,8 @@ int main(void)
         return 1;
 #endif
     if (!safe_oracle() || !measured_plan() || !patched() || !prefix_and_chains() ||
-        !display_controls() || !failure_lifetime() || !locality())
+        !display_controls() || !failure_lifetime() || !locality() ||
+        !decimal_stops_measured_on_page() || !joined_selection())
         return 1;
     return 0;
 }

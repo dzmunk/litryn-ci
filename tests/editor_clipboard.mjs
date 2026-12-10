@@ -1,14 +1,16 @@
-// Controlled promises execute the real visual input owner and Cut dispatch.
+// Controlled promises execute the real visual input service and Cut dispatch.
 import assert from 'node:assert/strict';
 import { buildSync } from '../apps/editor/node_modules/esbuild/lib/main.js';
 const built = buildSync({
-    entryPoints: ['apps/editor/src/visual_input.ts'],
+    entryPoints: ['apps/editor/src/core/visual_input.ts'],
     bundle: true,
     platform: 'node',
     format: 'esm',
     write: false,
+    // The app's stylesheets are the browser's; a module test bundles none.
+    loader: { '.css': 'empty' },
 });
-const { createVisualInput } = await import(
+const { createVisualInputService } = await import(
     'data:text/javascript;base64,' + Buffer.from(built.outputFiles[0].contents).toString('base64')
 );
 const deferred = () => {
@@ -19,38 +21,8 @@ const deferred = () => {
     });
     return { promise, resolve, reject };
 };
-class Element extends EventTarget {
-    style = {};
-    listeners = new Map();
-    setAttribute() {}
-    focus() {
-        document.activeElement = this;
-    }
-    addEventListener(type, fn, options) {
-        super.addEventListener(type, fn, options);
-        const list = this.listeners.get(type) || [];
-        list.push(fn);
-        this.listeners.set(type, list);
-    }
-    emit(type, values = {}) {
-        const event = {
-            isTrusted: true,
-            cancelable: true,
-            preventDefault() {
-                this.prevented = true;
-            },
-            ...values,
-        };
-        for (const fn of this.listeners.get(type) || []) fn(event);
-        return event;
-    }
-}
 globalThis.window = new EventTarget();
-globalThis.document = Object.assign(new EventTarget(), {
-    createElement: () => new Element(),
-    body: { append() {} },
-    hasFocus: () => true,
-});
+globalThis.document = Object.assign(new EventTarget(), { hasFocus: () => true });
 const writes = [],
     commands = [],
     messages = [],
@@ -97,8 +69,52 @@ Object.defineProperty(globalThis, 'navigator', {
         },
     },
 });
-const owner = createVisualInput(ports);
-owner.installContinuationSink();
+// The service's dependencies over the fake session, publication and source above.
+const owner = createVisualInputService({
+    session: {
+        get current() {
+            return ports.current;
+        },
+        busy: false,
+        get querying() {
+            return ports.querying;
+        },
+        sourceBoundary: 0,
+        command: (kind, body) => ports.command(kind, body),
+        waitSlot: async () => {},
+        ask: async (run) => {
+            ports.querying = true;
+            try {
+                return await run();
+            } finally {
+                ports.querying = false;
+            }
+        },
+    },
+    publication: { frame: ports.frame, adoptingFrame: false, upToDate: () => ports.upToDate() },
+    source: {
+        ready: true,
+        get composing() {
+            return ports.sourceComposition;
+        },
+        selection: () => ({ from: 0, to: 0 }),
+    },
+    onPage: () => true,
+    takePage() {},
+    shortcut: () => false,
+    history() {},
+    post: (route, body) => ports.post(route, body),
+    showFormats() {},
+    message: (text) => ports.message(text),
+    status() {},
+});
+owner.watchInput();
+// Resolves once the copy under way has reached its clipboard write.
+const writing = async () => {
+    const before = writes.length;
+    for (let i = 0; i < 100 && writes.length === before; i++) await Promise.resolve();
+    assert(writes.length > before, 'the copy reaches its clipboard write');
+};
 const copy = (cut = false) => window.litrynEditorFrame.clipboard(win, [...target], cut);
 await copy();
 assert.deepEqual(writes, ['Café\nText']);
@@ -106,12 +122,11 @@ assert.equal(commands.length, 0);
 assert.equal(queries[0].route, 'extract-text');
 writeGate = deferred();
 let operation = copy(true);
-await Promise.resolve();
-await Promise.resolve();
+await writing();
 writeGate.reject(Error('permission denied'));
 await operation;
 assert.equal(commands.length, 0);
-assert.match(messages.at(-1), /permission denied/);
+assert.match(messages.at(-1), /did not let/);
 writeGate = null;
 queryGate = deferred();
 operation = copy(true);
@@ -120,18 +135,17 @@ queryGate.resolve({ status: 0, clipboard: 'old' });
 await operation;
 assert.equal(commands.length, 0);
 assert(!writes.includes('old'));
-assert.match(messages.at(-1), /Selection changed/);
+assert.match(messages.at(-1), /selection changed/);
 assert(!ports.querying);
 queryGate = null;
 writeGate = deferred();
 operation = copy(true);
-await Promise.resolve();
-await Promise.resolve();
+await writing();
 target = [...target.slice(0, 9), '7'];
 writeGate.resolve();
 await operation;
 assert.equal(commands.length, 0);
-assert.match(messages.at(-1), /selection changed before Cut/);
+assert.match(messages.at(-1), /copied but not cut/);
 writeGate = null;
 await copy(true);
 assert.deepEqual(commands, [{ kind: 'visual', body: { target, action: 0, text: '' } }]);
@@ -143,7 +157,7 @@ for (const kind of ['source', 'native', 'continuation']) {
     const count = queries.length;
     await copy();
     assert.equal(queries.length, count);
-    assert.match(messages.at(-1), /finish pending input/);
+    assert.match(messages.at(-1), /still updating/);
     owner.continuation.finish();
 }
 ports.sourceComposition = false;
@@ -152,14 +166,12 @@ input = false;
 writeGate = deferred();
 const oldGate = writeGate;
 operation = copy();
-await Promise.resolve();
-await Promise.resolve();
+await writing();
 ports.current = { ...ports.current, document: '2' };
 target = ['2', ...target.slice(1)];
 writeGate = deferred();
 const fresh = copy();
-await Promise.resolve();
-await Promise.resolve();
+await writing();
 const notice = messages.length;
 oldGate.resolve();
 await operation;
@@ -174,74 +186,52 @@ console.log(
     'PASS native clipboard owner: exact extraction, read-only Copy, checked Cut, denial, selection/document changes, pending input and old-completion isolation',
 );
 
-// Run the actual sink handler with controlled event admission. The browser
-// counterpart supplies real trusted clipboard gestures at a held reply boundary.
-const sink = owner.continuationSink,
+// What the page's field hands over while an edit lands (EDITOR_APP "One keyboard owner"),
+// through the bridge: the browser counterpart supplies real trusted gestures at a held reply.
+const bridge = window.litrynEditorFrame,
     q = owner.continuation;
 assert(q.begin('2', '1'));
-sink.focus();
 assert(q.append('a'));
 const beforeCommands = commands.length;
-sink.emit('paste', {
-    clipboardData: {
-        getData: (type) => {
-            assert.equal(type, 'text/plain');
-            return 'é\r\n\\strong{x}\r';
-        },
-    },
-});
+assert(bridge.continuing(win), 'the page asks whether the continuation holds its input');
+bridge.pending(win, 'paste', 'é\r\n\\strong{x}\r');
 assert(q.active);
 assert.equal(commands.length, beforeCommands, 'capture does not use stale geometry or dispatch');
-sink.emit('beforeinput', { inputType: 'insertFromPaste', data: 'duplicate', isComposing: false });
-sink.emit('input');
-assert.equal(q.pending, 2, 'trailing paste/default input is not another intention');
-sink.emit('beforeinput', { inputType: 'insertText', data: 'next', isComposing: false });
+bridge.pending(win, 'text', 'next');
 assert.equal(q.pending, 3, 'independent trusted typing follows paste');
 assert.deepEqual(q.takeCommand(), { text: 'a', action: 0 });
-assert.deepEqual(q.takeCommand(), { text: 'é\n\\strong{x}\n', action: 0 });
+assert.deepEqual(q.takeCommand(), { text: 'é\n\\strong{x}\n', action: 0, paste: true });
 assert.deepEqual(q.takeCommand(), { text: 'next', action: 0 });
 q.finish();
-for (const variant of ['untrusted', 'uncancelable']) {
+// Another window (a retired frame's) hands nothing over.
+assert(q.begin('2', '1'));
+bridge.pending({}, 'text', 'stale');
+assert.equal(q.pending, 0);
+q.finish();
+for (const variant of ['document', 'composition', 'invalid']) {
     assert(q.begin('2', '1'));
-    sink.focus();
-    sink.emit('paste', {
-        isTrusted: variant !== 'untrusted',
-        cancelable: variant !== 'uncancelable',
-        clipboardData: { getData: () => 'ignored' },
-    });
-    assert.equal(q.pending, 0);
-    q.finish();
-}
-for (const variant of ['focus', 'document', 'composition', 'invalid', 'missing']) {
-    assert(q.begin('2', '1'));
-    sink.focus();
     assert(q.append('retained'));
-    if (variant === 'focus') document.activeElement = null;
     if (variant === 'document') ports.current = { ...ports.current, document: '3' };
     ports.sourceComposition = variant === 'composition';
-    sink.emit('paste', {
-        clipboardData:
-            variant === 'missing'
-                ? null
-                : { getData: () => (variant === 'invalid' ? '\0' : 'refused') },
-    });
+    bridge.pending(win, 'paste', variant === 'invalid' ? '\0' : 'refused');
     assert(!q.active);
     assert.equal(q.recovery, 'retained');
     assert.equal(commands.length, beforeCommands);
-    assert.match(messages.at(-1), /Paste refused/);
+    assert.match(messages.at(-1), /not pasted/);
     q.recovery = '';
     ports.current = { ...ports.current, document: '2' };
     ports.sourceComposition = false;
 }
-for (const kind of ['cut', 'copy', 'drop', 'compositionstart']) {
+// Escape, and the page's field leaving focus, end the continuation, its input kept.
+for (const end of ['cancel', 'blurred']) {
     assert(q.begin('2', '1'));
-    sink.focus();
     assert(q.append('safe'));
-    sink.emit(kind);
+    if (end === 'cancel') bridge.pending(win, 'cancel');
+    else bridge.blurred(win);
     assert(!q.active);
     assert.equal(q.recovery, 'safe');
     q.recovery = '';
 }
 console.log(
-    'PASS real continuation paste owner: trusted bounded normalization, no stale dispatch, source/document/focus refusal, retained earlier input and unchanged Cut/Copy/composition cancellation',
+    'PASS real continuation input owner: the page hands typed text and a bounded, normalized paste over the bridge; no stale dispatch, another window, document or source composition refuses with earlier input retained; Escape and leaving the field end it',
 );

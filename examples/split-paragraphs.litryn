@@ -3,13 +3,14 @@
 -- between the lanes, 1 em of the paragraph's font size when omitted. The lanes share the column's
 -- width less their gutters, so the lines break as in a narrower column. A split paragraph that
 -- does not fit fills its lanes to the column's end and goes on, split again, in the next column.
-\style(basic, font-family: "Tinos", font-size: 10pt, leading: 13pt, space-after: 6pt)
+-- A list item may be split too: its lanes each take the item's indent, its number beside the first.
 \style(ingredients, split: 2, split-gutter: 6mm)
 \style(glossary, split: 3, split-gutter: 4mm, font-size: 9pt, leading: 12pt)
-\document(style: basic, size: a5, margin: 18mm)
+\document(font-size: 10pt, leading: 13pt, space-after: 6pt, size: a5,
+  margin: 18mm)
 
 \paginate(recipe){
-\heading(level: 1){Fish stew from the harbour}
+\heading{Fish stew from the harbour}
 
 A stew for four, made with whatever the boats brought in that morning. Any firm white fish will
 do; the mussels and the saffron are what make it the harbour's.
@@ -23,6 +24,11 @@ Soften the onions, garlic and fennel in the oil without letting them colour. Add
 bay leaves and the wine, and let it bubble for a few minutes before the stock goes in with the
 saffron. Simmer for twenty minutes, then add the fish in large pieces and the mussels on top, cover,
 and cook until the mussels open. Serve with bread.
+
+\list(kind: numbered){
+\item{Warm the bowls and ladle the fish and mussels in first.}
+\item(style: ingredients){Rouille\newline{}Toasted bread\newline{}Grated cheese\newline{}Lemon wedges}
+}
 
 \heading(level: 2){Words from the quay}
 

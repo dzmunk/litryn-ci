@@ -153,7 +153,7 @@ static bool finish(setup *s, backend *b, litryn_typesetting_direction direction)
         fprintf(stderr, "shaping refusal %d at %zu\n", s->shaped.outcome, s->shaped.logical_start);
     CHECK(s->shaped.outcome == LITRYN_TYPESETTING_SHAPED);
     CHECK(litryn_typesetting_get(s->shaped.result, &s->tv) == LITRYN_OK);
-    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s->shaped.result, &s->breaks) ==
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s->shaped.result, NULL, &s->breaks) ==
           LITRYN_OK);
     CHECK(litryn_linebreak_get(s->breaks.result, &s->bv) == LITRYN_OK);
     return true;
@@ -219,13 +219,16 @@ static litryn_result provide(void *user, const litryn_hyphenation_provider_reque
         for (size_t g = first; g < end;)
         {
             size_t z = p->mode == 2 && end - g > 4 ? g + 4 : end;
-            size_t start = q->typesetting->graphemes[g].logical_start;
-            const litryn_typesetting_grapheme *last = &q->typesetting->graphemes[z - 1];
+            size_t start = litryn_typesetting_grapheme_at(q->typesetting, g).logical_start;
+            const litryn_typesetting_grapheme last_value =
+                litryn_typesetting_grapheme_at(q->typesetting, z - 1);
+            const litryn_typesetting_grapheme *last = &last_value;
             size_t length = last->logical_start + last->logical_length - start;
             for (size_t i = g + 1; i < z; ++i)
             {
                 litryn_result status =
-                    emit(sink, start, length, q->typesetting->graphemes[i].logical_start);
+                    emit(sink, start, length,
+                         litryn_typesetting_grapheme_at(q->typesetting, i).logical_start);
                 if (status != LITRYN_OK && !p->ignore_emit_error)
                     return status;
             }
@@ -344,12 +347,16 @@ static bool spans(void)
                 litryn_typography_context a;
                 litryn_typography_context z;
                 CHECK(litryn_typography_get_context(
-                          s.typography, litryn_text_item_get(&s.text, s.tv.scalars[0].item).context,
+                          s.typography,
+                          litryn_text_item_get(&s.text, litryn_typesetting_scalar_at(&s.tv, 0).item)
+                              .context,
                           &a) == LITRYN_OK);
                 CHECK(litryn_typography_get_context(
-                          s.typography, litryn_text_item_get(&s.text, s.tv.scalars[5].item).context,
+                          s.typography,
+                          litryn_text_item_get(&s.text, litryn_typesetting_scalar_at(&s.tv, 5).item)
+                              .context,
                           &z) == LITRYN_OK);
-                CHECK(a.values.language.offset != z.values.language.offset);
+                CHECK(a.values->language.offset != z.values->language.offset);
             }
             provider p = {.values = {{0, 0, 13, 5}, {0, 0, 13, 8}}, .count = 2};
             litryn_hyphenation_report r;
@@ -447,15 +454,18 @@ static bool collisions_and_unicode(void)
     return true;
 }
 
-/* \\nobreak text takes no hyphen: a candidate after any of its graphemes is dropped, so a word
- * may still break before the run. */
+/* \\nobreak text takes no hyphen inside it: a candidate between two of its graphemes is dropped,
+ * so a word may still break at either edge of the run (the provider here offers every grapheme
+ * boundary). */
 static bool nobreak_runs(void)
 {
     static const struct
     {
         const char *text;
-        size_t count, boundaries[3];
-    } cases[] = {{"\\nobreak{abcd} efgh", 3, {6, 7, 8}}, {"ab\\nobreak{cd}ef", 3, {1, 2, 5}}};
+        size_t count, boundaries[4];
+    } cases[] = {{"\\nobreak{abcd} efgh", 4, {4, 6, 7, 8}},
+                 {"ab\\nobreak{cd}ef", 4, {1, 2, 4, 5}},
+                 {"\\nobreak{ab}cd", 2, {2, 3}}};
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
     {
@@ -546,8 +556,8 @@ static uint64_t bytes(uint64_t h, const void *data, size_t length)
 static uint64_t snapshot(const setup *s)
 {
     uint64_t h = bytes(0, s->text.utf8, s->text.utf8_length);
-    h = bytes(h, s->tv.scalars, s->tv.scalar_count * sizeof(*s->tv.scalars));
-    h = bytes(h, s->tv.graphemes, s->tv.grapheme_count * sizeof(*s->tv.graphemes));
+    h = bytes(h, s->tv.pieces->scalars, s->tv.scalar_count * sizeof(*s->tv.pieces->scalars));
+    h = bytes(h, s->tv.pieces->graphemes, s->tv.grapheme_count * sizeof(*s->tv.pieces->graphemes));
     h = bytes(h, s->tv.runs, s->tv.run_count * sizeof(*s->tv.runs));
     return bytes(h, s->bv.opportunities, s->bv.opportunity_count * sizeof(*s->bv.opportunities));
 }
@@ -787,7 +797,7 @@ static bool realized_language(void)
               LITRYN_OK &&
           shaped.outcome == LITRYN_TYPESETTING_SHAPED);
     litryn_linebreak_report breaks;
-    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), shaped.result, &breaks) ==
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), shaped.result, NULL, &breaks) ==
               LITRYN_OK &&
           breaks.result);
     provider p = {.mode = 1};
@@ -865,9 +875,9 @@ static bool kept_discovery(void)
             CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &kept) == LITRYN_OK &&
                   kept.result);
             litryn_linebreak_report breaks;
-            CHECK(litryn_linebreak_analyze(litryn_allocator_system(), kept.result, &breaks) ==
+            CHECK(litryn_linebreak_analyze(litryn_allocator_system(), kept.result, NULL, &breaks) ==
                   LITRYN_OK);
-            unsigned char keys[8] = {1, 1, 1, 1, 1, 1, 1, 1};
+            litryn_u64 keys[8] = {1, 1, 1, 1, 1, 1, 1, 1};
             provider p = {.mode = 2};
             litryn_hyphenation_request hq = {.linebreak = breaks.result,
                                              .provider = provide,
@@ -884,8 +894,8 @@ static bool kept_discovery(void)
             CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &patched) == LITRYN_OK &&
                   patched.work.kept_paragraphs != 0);
             litryn_linebreak_report now;
-            CHECK(litryn_linebreak_analyze_kept(litryn_allocator_system(), patched.result, &patched,
-                                                breaks.result, &now) == LITRYN_OK);
+            CHECK(litryn_linebreak_analyze_kept(litryn_allocator_system(), patched.result, NULL,
+                                                &patched, breaks.result, &now) == LITRYN_OK);
             /* With keyed, the first paragraph's key changes: it is discovered again. */
             keys[0] = keyed ? 0 : 1;
             hq.linebreak = now.result;

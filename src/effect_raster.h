@@ -8,20 +8,22 @@
 #include <stddef.h>
 #include <stdint.h>
 
-/* A group's shadow and glow (LANGUAGE_12 §5) as pixels, the one thing paint rasterizes: the
+/* A group's shadow and glow (LANGUAGE §5) as pixels, the one thing paint rasterizes: the
  * group's coverage sampled 4 by 4 per pixel, blurred by three box passes per axis approximating a
  * Gaussian of standard deviation blur / 2, then given the effect's paint and opacity. Integer
  * arithmetic only, on the caller's allocator, so every host computes the same bytes. */
 
-/* An effect's pixels, either side's, and a page's effects' together. */
-#define LITRYN_EFFECT_PIXELS UINT64_C(4000000)
-#define LITRYN_EFFECT_PAGE_PIXELS UINT64_C(16000000)
+/* An effect's pixels on a side: the raster's arithmetic (a row's 4 samples a pixel and its sums in
+ * 32 bits), 218 inches at the finest step, past PDF's largest page (200 inches). How many pixels an
+ * effect and a page's effects have is bounded by nothing but the memory the caller's allocator
+ * gives: a byte a pixel while one is computed (its alpha), and what its PNG keeps after. */
 #define LITRYN_EFFECT_SIDE 65536u
 /* A pixel's side is blur / 4 on a 1/1200 inch grid, from 1/300 inch to 1/36 inch (33/1200). */
 #define LITRYN_EFFECT_STEP_MIN 4u
 #define LITRYN_EFFECT_STEP_MAX 33u
-/* The most edges an effect's outlines flatten to, and the most cuts one stroke's dashes make. */
-#define LITRYN_EFFECT_EDGES ((size_t)1 << 20)
+/* The most cuts one stroke's dashes make: a dash too short to follow is bounded work. How many
+ * edges an effect's outlines flatten to is bounded by memory alone. */
+#define LITRYN_EFFECT_CUTS ((size_t)1 << 20)
 
 typedef enum litryn_effect_op
 {
@@ -29,20 +31,23 @@ typedef enum litryn_effect_op
     LITRYN_EFFECT_OPEN, /* A scope: what follows to its CLOSE, clipped and at an opacity. */
     LITRYN_EFFECT_CLOSE,
     LITRYN_EFFECT_STROKE, /* An opaque stroked outline (litryn_effect_stroke). */
-    LITRYN_EFFECT_IMAGE   /* An outline filled with an image's alpha (litryn_effect_item.pixels). */
+    LITRYN_EFFECT_IMAGE,  /* An outline filled with an image's alpha (litryn_effect_item.pixels). */
+    LITRYN_EFFECT_MASK    /* A mask's body: what follows to its CLOSE, whose coverage is the alpha
+                           * of the OPEN right after that CLOSE, which must be `masked`. */
 } litryn_effect_op;
 
 /* A STROKE's line, in the item's own coordinates (before `matrix`): `width` and `miter` (the miter
  * limit, at least 1) Q31.32, `cap` 0 butt, 1 round, 2 square and `join` 0 mitred, 1 round, 2
- * bevelled, as PDF numbers them, and `dash_count` (even, at most LITRYN_EFFECT_DASHES) positive
- * lengths, on and off alternately from each subpath's start. */
-#define LITRYN_EFFECT_DASHES 16u
+ * bevelled, as PDF numbers them, and `dash_count` (even) positive lengths, on and off alternately
+ * from each subpath's start, borrowed from the caller for the call. */
 
 /* One step of the content, in paint order. Its outline is `path` moved by (dx, dy), then mapped
  * into raster space (the effect's own coordinates) by `matrix`; `even_odd` is its rule, else
  * non-zero. An OPEN with `clipped` clips to its outline (none: it clips everything); its
- * children composite source-over, then its alpha is times `opacity` (Q31.32 in [0, 1]) and
- * composites over what is beneath it. */
+ * children composite source-over, then its alpha is times its mask's (a `masked` OPEN, which
+ * follows its MASK's CLOSE at once: that body's children composited source-over, as an alpha soft
+ * mask reads them), then times `opacity` (Q31.32 in [0, 1]), and composites over what is beneath
+ * it. A MASK takes no outline, clip or opacity. */
 typedef struct litryn_effect_item
 {
     litryn_effect_op op;
@@ -50,7 +55,7 @@ typedef struct litryn_effect_item
     int64_t dx, dy;
     const litryn_path_segment *path;
     size_t count;
-    bool even_odd, clipped;
+    bool even_odd, clipped, masked;
     int64_t opacity;
     /* A STROKE's line. A matrix that keeps the pen round (litryn_effect_round_pen: a rotation, a
      * uniform scale, a reflection) has the stroke taken in raster space at the width mapped along
@@ -58,7 +63,7 @@ typedef struct litryn_effect_item
     int64_t width, miter;
     unsigned char cap, join;
     size_t dash_count;
-    int64_t dash[LITRYN_EFFECT_DASHES];
+    const int64_t *dash;
     /* An IMAGE's samples: `pixels` straight RGBA, `pixel_width` by `pixel_height` (each 1 to
      * 65536), stretched over `place` (left, top, right, bottom in the item's own coordinates,
      * before `matrix`, which must be invertible); its outline, filled non-zero, is the window that
@@ -70,6 +75,12 @@ typedef struct litryn_effect_item
     unsigned orientation;
     int64_t place[4];
     const unsigned char *digest; /* The pixels' file's SHA-256, for an owner's keys; not read. */
+    /* A FILL of one glyph's outline as its face gives it (`path`, design units), for an owner's
+     * keys: its font resources' namespace (litryn_font_resources_namespace, never reused for
+     * other bytes), face value and glyph, which name that outline exactly; zero namespace for any
+     * other outline. Not read. */
+    litryn_u64 glyph_namespace, glyph_face;
+    litryn_u32 glyph;
 } litryn_effect_item;
 
 /* Whether a map keeps a pen round, so a STROKE is taken in raster space: a = d and b = -c, or a =
@@ -108,8 +119,8 @@ typedef struct litryn_effect_grid
 
 /* The grid for content inside `bounds` (left, top, right, bottom, Q31.32 in raster space) blurred
  * by `blur` (Q31.32, positive): the content's pixels and, on every side, room for the blur. A grid
- * of more than LITRYN_EFFECT_SIDE pixels on a side or LITRYN_EFFECT_PIXELS in all, or a blur past
- * 256 inches, is LITRYN_ERROR_LIMIT. *out is unchanged on failure. */
+ * of more than LITRYN_EFFECT_SIDE pixels on a side, or a blur past 256 inches, is
+ * LITRYN_ERROR_LIMIT. *out is unchanged on failure. */
 litryn_result litryn_effect_plan(const int64_t bounds[4], int64_t blur, litryn_effect_grid *out);
 
 /* The grid's box in raster space, Q31.32, each edge rounded to the nearest unit. */
@@ -142,7 +153,7 @@ litryn_result litryn_effect_place(const litryn_effect_grid *, int64_t box[4]);
  * LITRYN_ERROR_LIMIT. `alpha` holds width * height bytes and is unchanged on failure. */
 litryn_result litryn_effect_coverage(litryn_allocator, const litryn_effect_item *, size_t count,
                                      const litryn_effect_grid *, unsigned char *alpha);
-/* The same pixels, each sample tested on its own against every edge: the coverage oracle. */
+/* Oracle: the same pixels, each sample tested on its own against every edge. */
 litryn_result litryn_effect_coverage_reference(litryn_allocator, const litryn_effect_item *,
                                                size_t count, const litryn_effect_grid *,
                                                unsigned char *alpha);
@@ -152,29 +163,50 @@ litryn_result litryn_effect_coverage_reference(litryn_allocator, const litryn_ef
  * on the boundary before each pixel, then after it, then a box one wider centred. In place. */
 litryn_result litryn_effect_blur(litryn_allocator, const litryn_effect_grid *,
                                  unsigned char *alpha);
-/* The same passes summed afresh at every pixel: the blur oracle. */
+/* Oracle: the same passes summed afresh at every pixel. */
 litryn_result litryn_effect_blur_reference(litryn_allocator, const litryn_effect_grid *,
                                            unsigned char *alpha);
 
-/* An effect image: straight-alpha RGBA, the paint `rgb` at every pixel with `alpha` times
- * `opacity` (Q31.32 in [0, 1], rounded half up), and the same pixels as a PNG (RGBA, 8 bits, no
- * filter, stored deflate). Both are allocated; release them with litryn_effect_pixels_release. */
+/* An effect image, its one kept form: a PNG of the pixels the effect paints, straight-alpha RGBA,
+ * the paint `rgb` at every pixel with `alpha` times `opacity` (Q31.32 in [0, 1], rounded half up).
+ * Indexed: palette entry i is the paint with tRNS alpha i, up to the largest alpha, and each
+ * pixel's index its alpha; 8 bits, each row filtered (litryn_png_filter_row) and the rows
+ * compressed by core's deflate, so the same pixels make the same bytes on every build. Allocated;
+ * release it with litryn_effect_pixels_release. */
 typedef struct litryn_effect_pixels
 {
-    unsigned char *rgba, *png;
-    size_t rgba_bytes, png_bytes;
+    unsigned char *png;
+    size_t png_bytes;
 } litryn_effect_pixels;
 
-litryn_result litryn_effect_image(litryn_allocator, const unsigned char *alpha, uint32_t width,
-                                  uint32_t height, const unsigned rgb[3], int64_t opacity,
-                                  litryn_effect_pixels *out);
+/* Test hook: the image, its zlib stream cut into IDAT chunks of at most `chunk` bytes, 1 to
+ * LITRYN_EFFECT_IDAT (PNG's largest chunk, the one cut the effects make), so that every split is
+ * proved to decode to the same pixels. Sizes no allocation can hold are
+ * LITRYN_ERROR_OUT_OF_MEMORY. */
+#define LITRYN_EFFECT_IDAT ((size_t)0x7fffffff)
+litryn_result litryn_effect_image_chunked(litryn_allocator, const unsigned char *alpha,
+                                          uint32_t width, uint32_t height, const unsigned rgb[3],
+                                          int64_t opacity, size_t chunk, litryn_effect_pixels *out);
 void litryn_effect_pixels_release(litryn_allocator, litryn_effect_pixels *);
+/* The RGBA an effect image of this width and height paints, width * height * 4 bytes allocated at
+ * *rgba (release them with litryn_deallocate, alignment 1), for a reader of pixels (PDF's samples
+ * and soft mask, an enclosing effect's coverage): its stream inflated by core's inflater (pdf.h)
+ * and its rows unfiltered. INVALID_ARGUMENT for bytes no effect image of that size has. */
+litryn_result litryn_effect_pixels_decode(litryn_allocator, const litryn_effect_pixels *,
+                                          uint32_t width, uint32_t height, unsigned char **rgba);
+/* The paint of an effect image of this width and height, read from its chunks' headers, palette
+ * and alphas alone (nothing inflated, nothing allocated): every palette entry that paint and entry
+ * i's alpha i. So its zlib stream, read as 8-bit grey rows by PNG's predictors, is its pixels'
+ * alpha, which PDF's soft mask takes as it is (an image of that paint over it paints the same
+ * pixels). INVALID_ARGUMENT for bytes of any other shape. */
+litryn_result litryn_effect_pixels_paint(const litryn_effect_pixels *, uint32_t width,
+                                         uint32_t height, unsigned rgb[3]);
 
 /* Coverage, blur and image in one: what paint draws for one effect. */
 litryn_result litryn_effect_render(litryn_allocator, const litryn_effect_item *, size_t count,
                                    const litryn_effect_grid *, const unsigned rgb[3],
                                    int64_t opacity, litryn_effect_pixels *out);
-/* A feather's soft mask (LANGUAGE_12 §5): the coverage blurred as a blur of `feather` would blur it
+/* A feather's soft mask (LANGUAGE §5): the coverage blurred as a blur of `feather` would blur it
  * (standard deviation feather / 2 on the grid planned for it), then each alpha a made max(0,
  * 2a - 255), so the mask is opaque well inside and fades to nothing at the content's edge; white,
  * at that alpha. */

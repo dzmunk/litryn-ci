@@ -23,9 +23,6 @@ litryn_result litryn_reuse_sequence_get(const reuse_rope *rope, size_t index, re
 litryn_result litryn_reuse_sequence_cursor_init(const reuse_rope *rope, reuse_rope_cursor *out);
 litryn_result litryn_reuse_sequence_cursor_next(reuse_rope_cursor *cursor, reuse_rope_item *out);
 bool litryn_reuse_sequence_local_summary_valid(const reuse_rope *rope);
-litryn_result litryn_reuse_sequence_get_with_leaf(const reuse_rope *rope, size_t index,
-                                                  reuse_rope_item *out,
-                                                  const reuse_rope **out_leaf);
 litryn_result litryn_reuse_sequence_find_key(const reuse_rope *rope, litryn_u64 key,
                                              reuse_rope_item *out, size_t *prefix);
 litryn_result litryn_reuse_sequence_replace(const reuse_rope *old, size_t start,

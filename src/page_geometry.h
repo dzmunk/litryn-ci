@@ -29,7 +29,7 @@ typedef struct litryn_publishing_column_box
  * Page/canvas translations are not applied here. */
 litryn_result litryn_publishing_column_materialize(const litryn_publishing *, size_t frame,
                                                    size_t column, litryn_publishing_column_box *);
-/* A region of a frame (`span`, LANGUAGE_12 §4): `columns` of its columns from `first`, `measure`
+/* A region of a frame (`span`, LANGUAGE §4): `columns` of its columns from `first`, `measure`
  * wide from the first's left edge or, `from_right`, to the last's right edge, and from `top` below
  * their top, `extent` high. One column at its full height and its own width is the column's box;
  * a region beyond its columns, or of no extent, refuses. The one box text layout, pagination and
@@ -45,7 +45,7 @@ litryn_result litryn_publishing_region_materialize(const litryn_publishing *, si
 litryn_result litryn_publishing_column_width(const litryn_publishing *, size_t frame,
                                              litryn_quantity *out);
 
-/* Text wrap (LANGUAGE_12 §5, §12 "Wrap"; STATUS "Text wrap"): one block a wrap makes in a column,
+/* Text wrap (LANGUAGE §5, §12 "Wrap"): one block a wrap makes in a column,
  * in the column's coordinates (from its box's top left, y down): across [top, bottom) it blocks
  * [left, right): reaching one edge of the column or both, or, for `wrap-side: both`, only its
  * own box, leaving text a stretch on each side; `column` for `jump-column`: from its top the
@@ -58,8 +58,8 @@ typedef struct litryn_publishing_wrap_block
 
 /* Every block a wrap makes in column `column` of frame `frame`: *count of them, the first
  * `capacity` written to `out` (call with capacity zero to count them first). From
- * each drawn shape and image on the frame's page with a wrap (W1, W2), its box through its node's
- * world transform, and each group with one (W2c), the box around what its children show, never
+ * each drawn shape and image on the frame's page with a wrap, its box through its node's
+ * world transform, and each group with one, the box around what its children show, never
  * reaching a frame inside it; each kept within the clips above it, axis-aligned, in the frame's
  * own coordinates (a frame in a group stands in its group's), grown by its gap (inside and
  * outside by the page's side),
@@ -71,7 +71,7 @@ litryn_result litryn_publishing_wraps(const litryn_publishing *, size_t frame, s
                                       litryn_publishing_wrap_block *out, size_t capacity,
                                       size_t *count);
 
-/* `wrap: outline` (W3, STATUS "Text wrap"): one object's outline reaching a column, its rings
+/* `wrap: outline`: one object's outline reaching a column, its rings
  * (rings[first, first + count)) in the frame's own coordinates, its gap (top, right, bottom,
  * left, inside and outside resolved by the page's side) and the side it keeps text on:
  * LITRYN_PUBLISHING_WRAP_LEFT, _RIGHT or _BOTH (largest and the spine's resolved once for the
@@ -84,7 +84,7 @@ typedef struct litryn_publishing_wrap_outline
 } litryn_publishing_wrap_outline;
 
 /* Every object with `wrap: outline` on the frame's page whose outline, grown by its gap, reaches
- * column `column` of `frame` (W3): a drawn shape's outline, flattened in its own coordinates as
+ * column `column` of `frame`: a drawn shape's outline, flattened in its own coordinates as
  * the boolean operations flatten it and each point mapped through its node's map, or a group's
  * shapes' together, then into the frame's coordinates; rings appended to `rings` (of
  * litryn_path_segment), records to `outlines` (of litryn_publishing_wrap_outline). None for a
@@ -94,7 +94,7 @@ litryn_result litryn_publishing_wrap_outlines(const litryn_publishing *, size_t 
                                               size_t column, litryn_vector *rings,
                                               litryn_vector *outlines);
 
-/* A shaped frame's outline (S1, LANGUAGE_12 §5): its `shape:` flattened as the boolean
+/* A shaped frame's outline (LANGUAGE §5): its `shape:` flattened as the boolean
  * operations flatten (chords within 1/4096in on the 1/65536in grid, nonzero), with its origin
  * added: closed rings of straight edges in page coordinates, appended to `rings` (an initialised
  * vector of litryn_path_segment), and its inset, the distance its lines keep from the outline.
@@ -102,12 +102,7 @@ litryn_result litryn_publishing_wrap_outlines(const litryn_publishing *, size_t 
 litryn_result litryn_publishing_frame_outline(const litryn_publishing *, size_t frame,
                                               litryn_vector *rings, litryn_layout_unit *inset);
 
-/* A path frame's column (T1, STATUS "Text on a path") is its one line unbent: from its bounds'
- * top left, along_end - along_start wide and this high (64 inches), so a line of any size fits;
- * glyph geometry bends the line onto the path (litryn_publishing_frame_path). */
-#define LITRYN_PUBLISHING_ALONG_EXTENT (INT64_C(64) << 32)
-
-/* A path frame's path, read from the model (T1): its chords (litryn_path_chords) with its origin
+/* A path frame's path, read from the model: its chords (litryn_path_chords) with its origin
  * added, in page coordinates, appended to `chords` (of litryn_path_chord), and its reach: where
  * its text starts and ends along the path, whether it reads backwards (path-side: bottom) and the
  * line that stands on it (`path-align`, litryn_publishing_path_align), how its letters stand
@@ -137,12 +132,13 @@ litryn_result litryn_publishing_frame_path(const litryn_publishing *, size_t fra
  * and blocks its x extent there (each edge's ends at the band's heights, rounded outward), grown
  * by its left and right gap, to the column's edge on the side it keeps text from; the pieces left
  * at least a quarter of the column wide, left to right, at most LITRYN_PUBLISHING_STRETCHES, in
- * place. At most 64 outlines. Deterministic, allocation-free. */
+ * place. Any number of outlines: past 64, their intervals take `allocator`'s storage for the
+ * call. Deterministic. */
 litryn_result litryn_publishing_outline_cut(
     const litryn_path_segment *rings, const litryn_publishing_wrap_outline *, size_t count,
     litryn_layout_unit left, litryn_layout_unit right, litryn_layout_unit top,
-    litryn_layout_unit bottom, litryn_layout_unit room[2 * LITRYN_PUBLISHING_STRETCHES],
-    size_t *rooms);
+    litryn_layout_unit bottom, litryn_allocator allocator,
+    litryn_layout_unit room[2 * LITRYN_PUBLISHING_STRETCHES], size_t *rooms);
 
 /* The room a line has inside an outline's `rings` (page coordinates): the intervals of x that are
  * inside at every height of the band [top - inset, bottom + inset) (a band of no height is one
@@ -161,9 +157,10 @@ litryn_result litryn_publishing_room(const litryn_path_segment *rings, size_t co
 
 /* A drawn shape's box, or a line's start and end, each rounded once from its exact sum, and its
  * stroke's width (zero when it strokes nothing). Line direction is retained; positive extents or a
- * stroke width that collapse at native precision refuse. A rectangle's corner radii (LANGUAGE_12
- * §5), top-left, top-right, bottom-right, bottom-left, are each rounded once and limited to half
- * the box's shorter side; all zero when it has none. */
+ * stroke width that collapse at native precision refuse. A rectangle's corner radii (LANGUAGE
+ * §5, its `corner`, litryn_publishing_corner_part's), top-left, top-right, bottom-right,
+ * bottom-left, are each rounded once and limited to half the box's shorter side; all zero when it
+ * has none. */
 typedef struct litryn_publishing_graphic_box
 {
     litryn_layout_unit left, top, right, bottom, stroke;
@@ -171,9 +168,10 @@ typedef struct litryn_publishing_graphic_box
 } litryn_publishing_graphic_box;
 
 litryn_result litryn_publishing_graphic_materialize(const litryn_publishing_graphic *,
+                                                    const litryn_publishing_corner *corner,
                                                     litryn_publishing_graphic_box *);
 
-/* A box's stroke written by edge (LANGUAGE_12 §5, §12), for the box of `g`'s exact lengths:
+/* A box's stroke written by edge (LANGUAGE §5, §12), for the box of `g`'s exact lengths:
  * `painted` has bit k for each edge k (top, right, bottom, left) that paints, `stroke` its width
  * and `at` where its line runs, the box's edge moved by half the width into the box (`align:
  * inside`) or out of it (`outside`), or not (centred): y for the top and bottom, x for the right

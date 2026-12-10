@@ -1,5 +1,4 @@
-\style(basic, language: "en-GB")
-\document(style: basic)
+\document(language: "en-GB", hyphenate: false)
 
 \command(important, inputs: (prefix: "Important: "), takes: blocks){
   return doc.strong({

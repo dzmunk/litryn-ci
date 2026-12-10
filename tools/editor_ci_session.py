@@ -1,9 +1,13 @@
 #!/usr/bin/env python3
-"""Run full ordinary acceptance in an owned Linux desktop session, never the user's.
+"""Run a command in an owned Linux desktop session, never the user's.
 
-This is environment setup, not an alternative acceptance runner. No desktop IME
-consent or input-engine test modes are enabled. All children receive a fresh home,
-explicit private bus addresses and a software Wayland display.
+    editor_ci_session.py --output NEW_DIR -- COMMAND [ARG...]
+
+This is environment setup, not an alternative test runner: the command (an acceptance suite,
+a shard of the journey list) owns its selection. No desktop IME consent or input-engine test
+modes are enabled. All children receive a fresh home, explicit private bus addresses and a
+software Wayland display; of the caller's environment they keep only the toolchain, build
+cache and editor asset locations (PASSED).
 """
 
 import argparse
@@ -71,13 +75,29 @@ print('private encrypted login collection ready', flush=True)
 """
 
 
+# Toolchain, build cache and asset locations; never inherited display, input, configuration or
+# test flags.
+PASSED = (
+    "PATH",
+    "EMSDK",
+    "EM_CONFIG",
+    "EMSDK_NODE",
+    "EM_COMPILER_WRAPPER",
+    "CMAKE_GENERATOR",
+    "CMAKE_C_COMPILER_LAUNCHER",
+    "CMAKE_CXX_COMPILER_LAUNCHER",
+    "CCACHE_DIR",
+    "CCACHE_BASEDIR",
+    "CCACHE_MAXSIZE",
+    "LITRYN_FONT_BUNDLE",
+    "LITRYN_EDITOR_ASSETS",
+    "LITRYN_INSPECTION_ASSETS",
+    "LITRYN_BROWSER_ASSETS",
+)
+
+
 def environment(scratch, output):
-    # Allow SDK locations, not inherited display/input/configuration or test flags.
-    env = {
-        key: os.environ[key]
-        for key in ("PATH", "EMSDK", "EM_CONFIG", "EMSDK_NODE")
-        if key in os.environ
-    }
+    env = {key: os.environ[key] for key in PASSED if key in os.environ}
     for key, name in (
         ("HOME", "home"),
         ("XDG_RUNTIME_DIR", "runtime"),
@@ -303,11 +323,24 @@ class Session:
             record["exit"] = child.returncode
 
 
-def execute(output, jobs):
+def unmount_below(scratch):
+    """Detach what services the session's bus started mounted in its directories (the document
+    portal's FUSE mount at runtime/doc), so that the directories can go."""
+    prefix = str(scratch) + "/"
+    with open("/proc/self/mounts") as mounts:
+        points = [line.split()[1] for line in mounts if line.split()[1].startswith(prefix)]
+    for point in sorted(points, reverse=True):
+        for tool in ("fusermount3", "fusermount"):
+            if shutil.which(tool):
+                subprocess.run([tool, "-u", "-z", point], check=False)
+                break
+
+
+def execute(output, command):
     output.mkdir(parents=True, exist_ok=False)
     code = 1
     session = None
-    result = {"status": "failed", "suite": "full", "browser": "both", "osIme": "UNRUN"}
+    result = {"status": "failed", "command": list(command), "osIme": "UNRUN"}
     previous = {}
 
     def interrupted(number, _frame):
@@ -334,43 +367,11 @@ def execute(output, jobs):
             try:
                 session.run("source-head", ["git", "rev-parse", "HEAD"], STARTUP_SECONDS)
                 session.run("source-state", ["git", "status", "--porcelain=v1"], STARTUP_SECONDS)
-                # Metadata-only full preflight intentionally leaves live IBus
-                # unverified. Check build prerequisites separately, then connect
-                # only to our own services below. Never ignore a failed preflight.
-                session.run(
-                    "build-prerequisites",
-                    [
-                        sys.executable,
-                        "tools/validate.py",
-                        "prerequisites",
-                        "editor-app",
-                        "--suite",
-                        "unit",
-                        "--json",
-                    ],
-                    60,
-                )
                 session.prepare()
-                session.run(
-                    "validation",
-                    [
-                        sys.executable,
-                        "tools/validate.py",
-                        "--jobs",
-                        str(jobs),
-                        "--build-root",
-                        str(output / "build"),
-                        "--evidence-dir",
-                        str(output / "evidence"),
-                        "editor-app",
-                        "--suite",
-                        "full",
-                        "--browser",
-                        "both",
-                    ],
-                )
+                session.run("command", command)
             finally:
                 session.close()
+                unmount_below(scratch)
         result["status"], code = "passed", 0
     except subprocess.CalledProcessError as error:
         code = error.returncode if error.returncode > 0 else 128 - error.returncode
@@ -385,22 +386,12 @@ def execute(output, jobs):
             signal.signal(sig, handler)
         result["exit"] = code
         result["commands"] = session.commands if session else []
-        # Keep asset identities beside logs, without uploading the whole build.
-        for relative in (
-            "editor-app/manifest.json",
-            "editor-native/litryn_editor_worker.build.json",
-        ):
-            source = output / "build" / relative
-            if source.is_file():
-                destination = output / "identities" / relative
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(source, destination)
         (output / "session.json").write_text(json.dumps(result, indent=2) + "\n")
         files = [
             p
             for p in output.rglob("*")
             if p.is_file()
-            and p.relative_to(output).parts[0] not in ("build", "test-tmp")
+            and p.relative_to(output).parts[0] != "test-tmp"
             and p.name != "hashes.json"
         ]
         hashes = {
@@ -415,12 +406,10 @@ def execute(output, jobs):
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument(
-        "--output", required=True, type=Path, help="new directory for builds and retained logs"
+        "--output", required=True, type=Path, help="new directory for the session's logs"
     )
-    parser.add_argument("--jobs", type=int, default=2)
+    parser.add_argument("command", nargs="+", help="the command to run in the session")
     args = parser.parse_args()
-    if args.jobs < 1:
-        parser.error("--jobs must be positive")
-    sys.exit(execute(args.output.resolve(), args.jobs))
+    sys.exit(execute(args.output.resolve(), args.command))

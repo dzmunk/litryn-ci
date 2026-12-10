@@ -15,7 +15,7 @@ typedef struct retained_line
 } retained_line;
 
 /* Prose gives ASCII punctuation meaning only as a backslash or a Content brace, and directly in a
- * \\row's body a `|` too (`pipe`: it ends a cell, LANGUAGE_12 §8). Hyphens are written as typed: a
+ * \\row's body a `|` too (`pipe`: it ends a cell, LANGUAGE §8). Hyphens are written as typed: a
  * pair opens a comment only at a line's start, which the batch checks find in the prospective
  * source (litryn_edit_comment_opener) and the text planner shields as `\\--`. Every other literal
  * byte keeps its readable spelling. */
@@ -162,76 +162,6 @@ static bool range_is_literal(const litryn_edit_text_context *context, size_t sta
         position = fragment_end < end ? fragment_end : end;
     }
     return position == end;
-}
-
-static bool semantic_before(const litryn_edit_text_context *context, size_t position,
-                            litryn_u32 *out)
-{
-    if (position <= context->start)
-    {
-        return false;
-    }
-    for (size_t i = context->fragment_count; i != 0; --i)
-    {
-        const litryn_authored_text_fragment fragment = context->fragments[i - 1];
-        const size_t end = fragment.origin.start + fragment.origin.length;
-        if (position > fragment.origin.start)
-        {
-            if (position > end)
-            {
-                position = end;
-            }
-            if (fragment.kind == LITRYN_AUTHORED_TEXT_ESCAPED_PUNCTUATION ||
-                fragment.kind == LITRYN_AUTHORED_TEXT_HORIZONTAL_WHITESPACE ||
-                fragment.kind == LITRYN_AUTHORED_TEXT_SOFT_WHITESPACE ||
-                fragment.kind == LITRYN_AUTHORED_TEXT_EXPLICIT_SPACE ||
-                fragment.kind == LITRYN_AUTHORED_TEXT_HARD_BREAK)
-            {
-                *out = fragment.value;
-            }
-            else
-            {
-                *out = context->bytes[position - context->start - 1];
-            }
-            return true;
-        }
-    }
-    return false;
-}
-
-static bool semantic_after(const litryn_edit_text_context *context, size_t position,
-                           litryn_u32 *out)
-{
-    if (position >= context->end)
-    {
-        return false;
-    }
-    for (size_t i = 0; i < context->fragment_count; ++i)
-    {
-        const litryn_authored_text_fragment fragment = context->fragments[i];
-        const size_t end = fragment.origin.start + fragment.origin.length;
-        if (position < end)
-        {
-            if (position < fragment.origin.start)
-            {
-                position = fragment.origin.start;
-            }
-            if (fragment.kind == LITRYN_AUTHORED_TEXT_ESCAPED_PUNCTUATION ||
-                fragment.kind == LITRYN_AUTHORED_TEXT_HORIZONTAL_WHITESPACE ||
-                fragment.kind == LITRYN_AUTHORED_TEXT_SOFT_WHITESPACE ||
-                fragment.kind == LITRYN_AUTHORED_TEXT_EXPLICIT_SPACE ||
-                fragment.kind == LITRYN_AUTHORED_TEXT_HARD_BREAK)
-            {
-                *out = fragment.value;
-            }
-            else
-            {
-                *out = context->bytes[position - context->start];
-            }
-            return true;
-        }
-    }
-    return false;
 }
 
 bool litryn_edit_selection_valid(const litryn_edit_text_context *context,
@@ -451,6 +381,7 @@ litryn_result litryn_edit_command_join(const litryn_source *source,
                 record->as.node.kind == LITRYN_SYNTAX_STRONG ||
                 record->as.node.kind == LITRYN_SYNTAX_EMPHASIS ||
                 record->as.node.kind == LITRYN_SYNTAX_STRIKE ||
+                record->as.node.kind == LITRYN_SYNTAX_UNDERLINE ||
                 record->as.node.kind == LITRYN_SYNTAX_SUPERSCRIPT ||
                 record->as.node.kind == LITRYN_SYNTAX_SUBSCRIPT ||
                 record->as.node.kind == LITRYN_SYNTAX_LUA)
@@ -653,12 +584,19 @@ static litryn_result code_at(const litryn_syntax_tree *syntax, size_t position, 
     return status;
 }
 
-litryn_result litryn_edit_comment_opener(const litryn_source *source,
-                                         const litryn_syntax_tree *syntax,
-                                         const litryn_authored_plan_edit *edits, size_t count,
-                                         size_t index, bool *found, bool *shieldable,
-                                         size_t *before, size_t *after,
-                                         litryn_authored_edit_measurement *work)
+/* Whether edit `index` of a complete prospective batch leaves `--`, a comment's opener whatever
+ * follows it (as the plan's finalizer takes it), as the first non-blank bytes of a line it touches:
+ * the line holding its start, or one beginning inside its payload. Text held none there, so any
+ * found is new. *before counts the opener's hyphens retained just before the edit (0 to 2);
+ * otherwise *after is the opener's offset into the prospective bytes from the edit's start. In text
+ * read as code (the root, a code-body owner's body) any hyphen pair the edit makes opens a comment;
+ * it is never *shieldable, since not every run of hyphens has a spelling there. */
+static litryn_result litryn_edit_comment_opener(const litryn_source *source,
+                                                const litryn_syntax_tree *syntax,
+                                                const litryn_authored_plan_edit *edits,
+                                                size_t count, size_t index, bool *found,
+                                                bool *shieldable, size_t *before, size_t *after,
+                                                litryn_authored_edit_measurement *work)
 {
     *found = false;
     *shieldable = true;
@@ -759,10 +697,11 @@ litryn_result litryn_edit_comment_opener(const litryn_source *source,
 
 /* A discretionary hyphen `\\-` before an edit means a hyphen when a hyphen follows it (`\\--`):
  * an edit at its end that changes whether one follows would change its meaning. */
-litryn_result litryn_edit_escape_join(const litryn_source *source, const litryn_syntax_tree *syntax,
-                                      const litryn_authored_plan_edit *edits, size_t count,
-                                      size_t index, bool *changes,
-                                      litryn_authored_edit_measurement *work)
+static litryn_result litryn_edit_escape_join(const litryn_source *source,
+                                             const litryn_syntax_tree *syntax,
+                                             const litryn_authored_plan_edit *edits, size_t count,
+                                             size_t index, bool *changes,
+                                             litryn_authored_edit_measurement *work)
 {
     *changes = false;
     const size_t at = edits[index].start;
@@ -849,6 +788,60 @@ litryn_result litryn_edit_comment_join(const litryn_source *source,
     return LITRYN_OK;
 }
 
+litryn_result litryn_authored_plan_keeps_comments(const litryn_authored_text_edit_plan *plan,
+                                                  const litryn_source *source,
+                                                  const litryn_syntax_tree *syntax, bool *kept)
+{
+    if (!plan || !source || !syntax || !kept)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *kept = true;
+    litryn_authored_edit_measurement work = {0};
+    const size_t count = litryn_authored_text_edit_plan_edit_count(plan);
+    for (size_t i = 0; i < count; ++i)
+    {
+        litryn_source_edit edit;
+        litryn_result status = litryn_authored_text_edit_plan_edit(plan, i, &edit);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        size_t leaf;
+        if (!edit.start || edit.start > syntax->source_length ||
+            litryn_edit_leaf_at(syntax, edit.start - 1, &leaf, &work) != LITRYN_OK)
+        {
+            continue;
+        }
+        const litryn_syntax_record *record = litryn_syntax_record_at(syntax, leaf);
+        if (record->as.node.kind != LITRYN_SYNTAX_COMMENT ||
+            litryn_edit_record_start(syntax, leaf) + record->as.node.length != edit.start)
+        {
+            continue;
+        }
+        unsigned char next = '\n';
+        if (edit.insert_length)
+        {
+            next = *(const unsigned char *)edit.insert;
+        }
+        else if (edit.start + edit.delete_length < litryn_source_length(source))
+        {
+            status = litryn_edit_source_byte(source, litryn_source_revision(source),
+                                             edit.start + edit.delete_length, &next, &work);
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+        }
+        if (next != '\r' && next != '\n')
+        {
+            *kept = false;
+            return LITRYN_OK;
+        }
+    }
+    return LITRYN_OK;
+}
+
 litryn_result litryn_edit_command_batch_check(const litryn_source *source,
                                               const litryn_syntax_tree *syntax,
                                               const litryn_authored_plan_edit *edits, size_t count,
@@ -890,6 +883,15 @@ litryn_result litryn_edit_join_inline_check(const litryn_source *source,
     {
         return status;
     }
+    return litryn_edit_join_delimiter_check(source, edits, count, work, capability);
+}
+
+litryn_result litryn_edit_join_delimiter_check(const litryn_source *source,
+                                               const litryn_authored_plan_edit *edits, size_t count,
+                                               litryn_authored_edit_measurement *work,
+                                               litryn_authored_edit_capability *capability)
+{
+    litryn_result status = LITRYN_OK;
     /* The actual retained source neighbors, not old raw paragraph indentation.
      * Complete wrappers/escaped atoms stay intact. Unproved literal delimiter
      * attachment refuses rather than changing the source grammar. */
@@ -932,8 +934,11 @@ litryn_result litryn_edit_join_inline_check(const litryn_source *source,
     return LITRYN_OK;
 }
 
-bool litryn_edit_append_escaped(unsigned char *destination, size_t *at, const unsigned char *bytes,
-                                size_t length)
+/* Encoders borrow input and caller-owned destination. A NULL destination counts
+ * required bytes before the caller allocates; false reports size overflow.
+ * They retain neither buffer. Only finalized plans may own emitted payload. */
+static bool litryn_edit_append_escaped(unsigned char *destination, size_t *at,
+                                       const unsigned char *bytes, size_t length)
 {
     for (size_t i = 0; i < length; ++i)
     {
@@ -954,9 +959,9 @@ static bool ordinary_byte(unsigned char byte)
 }
 
 /* Explicit spaces and escapes are distinct neighbors. */
-bool litryn_edit_ordinary_whitespace_at(const litryn_edit_text_context *context, size_t position,
-                                        bool before, size_t *out_end,
-                                        litryn_authored_edit_measurement *measurement)
+static bool litryn_edit_ordinary_whitespace_at(const litryn_edit_text_context *context,
+                                               size_t position, bool before, size_t *out_end,
+                                               litryn_authored_edit_measurement *measurement)
 {
     if (before)
     {
@@ -1129,6 +1134,129 @@ static bool intentional_boundary_at(const litryn_edit_text_context *context, siz
  * formatting is transparent; Content siblings and opaque owners are barriers.
  * This establishes whether a raw payload space would collapse or disappear,
  * without parsing source spelling or scanning other Paragraphs. */
+/* Whether the construct at `entry` (or the one a standalone construct holds) is a heading, a
+ * \\block, \\contents or \\endnotes, which end the paragraph before them and start one after. */
+static bool alone_block_at(const litryn_authored_text_edit_request *request, size_t entry,
+                           litryn_authored_edit_measurement *measurement)
+{
+    static const char *const names[] = {"heading", "block", "contents", "endnotes"};
+    const litryn_syntax_tree *syntax = request->syntax;
+    const litryn_syntax_record *record = litryn_syntax_record_at(syntax, entry);
+    for (size_t i = entry + 1 + record->as.node.metadata; i < entry + record->as.node.entries;)
+    {
+        const litryn_syntax_record *child = litryn_syntax_record_at(syntax, i);
+        ++measurement->syntax_records_inspected;
+        if (child->type != LITRYN_SYNTAX_RECORD_NODE)
+        {
+            ++i;
+            continue;
+        }
+        if (child->as.node.kind == LITRYN_SYNTAX_CONSTRUCT)
+        {
+            return alone_block_at(request, i, measurement);
+        }
+        if (child->as.node.kind == LITRYN_SYNTAX_QUALIFIED_NAME)
+        {
+            unsigned char spelled[8];
+            const size_t length = child->as.node.length;
+            if (length > sizeof(spelled) ||
+                litryn_source_copy(request->source, request->expected_revision,
+                                   litryn_edit_record_start(syntax, i), length,
+                                   spelled) != LITRYN_OK)
+            {
+                return false;
+            }
+            measurement->source_bytes_copied += length;
+            for (size_t n = 0; n < sizeof(names) / sizeof(*names); ++n)
+            {
+                if (strlen(names[n]) == length && !memcmp(spelled, names[n], length))
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        i += child->as.node.entries;
+    }
+    return false;
+}
+
+/* Whether a tab or a fixed-width space (an explicit space other than U+0020) ends (`before`)
+ * or starts at `position` in the Text: ordinary spaces beside one merge into it (LANGUAGE §8),
+ * so a run there shows nothing of its own. */
+static bool merging_space_at(const litryn_edit_text_context *context, size_t position, bool before,
+                             litryn_authored_edit_measurement *measurement)
+{
+    for (size_t i = 0; i < context->fragment_count; ++i)
+    {
+        const litryn_authored_text_fragment f = context->fragments[i];
+        ++measurement->text_fragments_inspected;
+        if (f.kind == LITRYN_AUTHORED_TEXT_EXPLICIT_SPACE && f.value != ' ' &&
+            (before ? f.origin.start + f.origin.length == position : f.origin.start == position))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Past the comment lines beside ordinary whitespace ending (`before`) or starting at `position`
+ * in the Text: the position where the text they stand between resumes, the whitespace after
+ * (or before) the last of them skipped too; `position` itself where no comment line stands
+ * there. A comment line's line endings read as one space (EDITING "Comment lines in text"), so an
+ * edge or a neighbour is looked for beyond them. */
+static litryn_result beyond_comment_lines(const litryn_authored_text_edit_request *request,
+                                          const litryn_edit_text_context *context, size_t position,
+                                          bool before, size_t *out,
+                                          litryn_authored_edit_measurement *measurement)
+{
+    size_t at = position;
+    *out = position;
+    for (bool crossed = false;;)
+    {
+        size_t end = 0, start = at;
+        litryn_result status = LITRYN_OK;
+        if (!before && at < context->end)
+        {
+            status = litryn_edit_comment_opening(request->syntax, at, &end, measurement);
+        }
+        else if (before && at > context->start)
+        {
+            size_t leaf;
+            status = litryn_edit_leaf_at(request->syntax, at - 1, &leaf, measurement);
+            if (status == LITRYN_OK &&
+                litryn_syntax_record_at(request->syntax, leaf)->as.node.kind ==
+                    LITRYN_SYNTAX_COMMENT)
+            {
+                start = litryn_edit_record_start(request->syntax, leaf);
+                status =
+                    start >= context->start
+                        ? litryn_edit_comment_opening(request->syntax, start, &end, measurement)
+                        : LITRYN_OK;
+                end = end == at ? end : 0;
+            }
+        }
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (end == 0 || end == SIZE_MAX)
+        {
+            *out = crossed ? at : position;
+            return LITRYN_OK;
+        }
+        crossed = true;
+        at = before ? start : end;
+        while (before
+                   ? at > context->start && ordinary_byte(context->bytes[at - 1 - context->start])
+                   : at < context->end && ordinary_byte(context->bytes[at - context->start]))
+        {
+            at += before ? (size_t)-1 : 1;
+            ++measurement->context_bytes_inspected;
+        }
+    }
+}
+
 static litryn_result horizontal_or_paragraph_edge(const litryn_authored_text_edit_request *request,
                                                   const litryn_edit_text_context *context,
                                                   size_t position, bool before, bool *out,
@@ -1170,7 +1298,8 @@ static litryn_result horizontal_or_paragraph_edge(const litryn_authored_text_edi
         }
         bool transparent = kind == LITRYN_SYNTAX_PARAGRAPH || kind == LITRYN_SYNTAX_STRONG ||
                            kind == LITRYN_SYNTAX_EMPHASIS || kind == LITRYN_SYNTAX_STRIKE ||
-                           kind == LITRYN_SYNTAX_SUPERSCRIPT || kind == LITRYN_SYNTAX_SUBSCRIPT;
+                           kind == LITRYN_SYNTAX_UNDERLINE || kind == LITRYN_SYNTAX_SUPERSCRIPT ||
+                           kind == LITRYN_SYNTAX_SUBSCRIPT;
         if (kind == LITRYN_SYNTAX_CONTENT)
         {
             const litryn_syntax_record *parent =
@@ -1180,11 +1309,12 @@ static litryn_result horizontal_or_paragraph_edge(const litryn_authored_text_edi
                           (parent->as.node.kind == LITRYN_SYNTAX_STRONG ||
                            parent->as.node.kind == LITRYN_SYNTAX_EMPHASIS ||
                            parent->as.node.kind == LITRYN_SYNTAX_STRIKE ||
+                           parent->as.node.kind == LITRYN_SYNTAX_UNDERLINE ||
                            parent->as.node.kind == LITRYN_SYNTAX_SUPERSCRIPT ||
                            parent->as.node.kind == LITRYN_SYNTAX_SUBSCRIPT);
         }
         /* A \\block holding the position is a container: its edges are the paragraph's. So is a
-         * row or an item standing on its own lines in a table's or list's body (LANGUAGE_12 §8). */
+         * row or an item standing on its own lines in a table's or list's body (LANGUAGE §8). */
         if (!transparent &&
             (kind == LITRYN_SYNTAX_CONSTRUCT || kind == LITRYN_SYNTAX_CONTENT ||
              kind == LITRYN_SYNTAX_STANDALONE_CONSTRUCT) &&
@@ -1232,8 +1362,13 @@ static litryn_result horizontal_or_paragraph_edge(const litryn_authored_text_edi
             continue;
         }
         /* A blank line in a native scope's flow, or a row's `|`, parts its paragraphs (as
-         * lowering's presentation separator does): an edge. */
-        bool separator = kind == LITRYN_SYNTAX_CELL_SEPARATOR;
+         * lowering's presentation separator does): an edge. So does a heading, a \\block,
+         * \\contents or \\endnotes on either side: one ends the paragraph before it and starts a
+         * new one after it (LANGUAGE §12 "Paragraphs"). */
+        bool separator =
+            kind == LITRYN_SYNTAX_CELL_SEPARATOR ||
+            ((kind == LITRYN_SYNTAX_CONSTRUCT || kind == LITRYN_SYNTAX_STANDALONE_CONSTRUCT) &&
+             alone_block_at(request, entry, measurement));
         if (kind == LITRYN_SYNTAX_BLANK_LINE)
         {
             const size_t owner = litryn_syntax_parent_entry(syntax, entry);
@@ -1244,6 +1379,7 @@ static litryn_result horizontal_or_paragraph_edge(const litryn_authored_text_edi
                         (parent->as.node.kind == LITRYN_SYNTAX_STRONG ||
                          parent->as.node.kind == LITRYN_SYNTAX_EMPHASIS ||
                          parent->as.node.kind == LITRYN_SYNTAX_STRIKE ||
+                         parent->as.node.kind == LITRYN_SYNTAX_UNDERLINE ||
                          parent->as.node.kind == LITRYN_SYNTAX_SUPERSCRIPT ||
                          parent->as.node.kind == LITRYN_SYNTAX_SUBSCRIPT ||
                          (parent->as.node.kind == LITRYN_SYNTAX_CONTENT &&
@@ -1640,6 +1776,356 @@ static size_t continuation_space(const litryn_edit_text_context *context, size_t
     return low - first + 1;
 }
 
+static bool horizontal(unsigned char byte)
+{
+    return byte == ' ' || byte == '\t';
+}
+
+static bool line_end_byte(unsigned char byte)
+{
+    return byte == '\r' || byte == '\n';
+}
+
+/* Whether the byte at `at` is a word's: not whitespace, in prose (a literal or an escape). */
+static litryn_result word_byte(const litryn_authored_text_edit_request *request, size_t at,
+                               bool *out, litryn_authored_edit_measurement *work)
+{
+    *out = false;
+    unsigned char byte;
+    litryn_result status =
+        litryn_edit_source_byte(request->source, request->expected_revision, at, &byte, work);
+    if (status != LITRYN_OK || horizontal(byte) || line_end_byte(byte))
+    {
+        return status;
+    }
+    size_t leaf;
+    status = litryn_edit_leaf_at(request->syntax, at, &leaf, work);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    const litryn_syntax_kind kind = litryn_syntax_record_at(request->syntax, leaf)->as.node.kind;
+    *out = kind == LITRYN_SYNTAX_RAW_CONTENT || kind == LITRYN_SYNTAX_PROSE_ESCAPE;
+    return LITRYN_OK;
+}
+
+/* The byte at source position `at` inside the context's Text. */
+static unsigned char byte_at(const litryn_edit_text_context *context, size_t at)
+{
+    return context->bytes[at - context->start];
+}
+
+litryn_result litryn_authored_comment_space_plan(litryn_allocator allocator,
+                                                 const litryn_authored_text_edit_request *request,
+                                                 const litryn_authored_content_scope *scope,
+                                                 litryn_authored_text_edit_plan **out_plan,
+                                                 litryn_authored_edit_disposition *out_disposition,
+                                                 litryn_authored_edit_capability *out_capability,
+                                                 litryn_authored_edit_measurement *out_measurement)
+{
+    if (!request || !request->source || !request->syntax || !out_plan || !out_disposition ||
+        !out_capability || request->selection.length == 0)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out_plan = NULL;
+    litryn_authored_edit_measurement work = {0};
+    litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    litryn_edit_text_context context = {0};
+    unsigned char *insert = NULL;
+    size_t insert_capacity = 0;
+    litryn_result status = litryn_edit_find_scoped_text_context(request, allocator, scope, &context,
+                                                                &work, &capability);
+    const size_t hole = request->selection.start;
+    const size_t hole_end = hole + request->selection.length;
+    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        goto done;
+    }
+    capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA;
+    if (hole < context.start || hole_end > context.end ||
+        (hole == context.start && hole_end == context.end))
+    {
+        goto done; /* The space lies in this text, beside a piece of it (a word to move). */
+    }
+    /* The comment lines stay where they are: from the first line ending to the last comment's
+     * end (`kept`, `kept_end`); the line ending's spelling is the one a moved line takes. */
+    size_t kept = hole, kept_end = hole_end;
+    while (kept < kept_end && !line_end_byte(byte_at(&context, kept)))
+    {
+        ++kept;
+    }
+    while (kept_end > kept && (horizontal(byte_at(&context, kept_end - 1)) ||
+                               line_end_byte(byte_at(&context, kept_end - 1))))
+    {
+        --kept_end;
+    }
+    if (kept >= kept_end)
+    {
+        status = LITRYN_ERROR_INVALID_ARGUMENT;
+        goto done;
+    }
+    const size_t ending =
+        byte_at(&context, kept) == '\r' && byte_at(&context, kept + 1) == '\n' ? 2 : 1;
+    /* Typed over the space: the text written where the words join, as typed between them. */
+    size_t typed = 0;
+    bool pipe = false;
+    status = litryn_edit_pipe(request->syntax, hole, request->replacement,
+                              request->replacement_length, &pipe, &work);
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    if (!litryn_edit_encode_literal(NULL, &typed, request->replacement, request->replacement_length,
+                                    false, false, pipe))
+    {
+        status = LITRYN_ERROR_OVERFLOW;
+        goto done;
+    }
+    const litryn_syntax_record *paragraph =
+        litryn_syntax_record_at(request->syntax, context.paragraph_entry);
+    const size_t paragraph_end =
+        litryn_edit_record_start(request->syntax, context.paragraph_entry) +
+        paragraph->as.node.length;
+    /* Forward: the word after the space, then the whitespace after it or the paragraph's end. A
+     * word ending its Text goes on past the closing braces of the scopes holding the space, in
+     * its paragraph (`a\strong{b⏎-- c⏎c}d` moves `c}d`): the comment lines then stand outside
+     * those scopes, where their line endings read nothing. */
+    size_t word_end = hole_end;
+    bool is_word = true;
+    while (status == LITRYN_OK && word_end < context.end && is_word)
+    {
+        status = word_byte(request, word_end, &is_word, &work);
+        word_end += is_word;
+    }
+    size_t run_end = word_end, first = word_end;
+    while (run_end < context.end &&
+           (horizontal(byte_at(&context, run_end)) || line_end_byte(byte_at(&context, run_end))))
+    {
+        first += first == run_end && horizontal(byte_at(&context, run_end));
+        ++run_end;
+    }
+    bool edge = false, ordinary = false;
+    if (status == LITRYN_OK && word_end > hole_end && word_end == context.end)
+    {
+        status = horizontal_or_paragraph_edge(request, &context, context.end, false, &ordinary,
+                                              &edge, NULL, NULL, &work);
+    }
+    /* No place in the Text: on past its scopes' closing braces. */
+    for (bool outside = false; status == LITRYN_OK && word_end > hole_end && word_end == run_end &&
+                               !edge && word_end < paragraph_end;)
+    {
+        unsigned char byte;
+        size_t leaf;
+        status = litryn_edit_source_byte(request->source, request->expected_revision, word_end,
+                                         &byte, &work);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_edit_leaf_at(request->syntax, word_end, &leaf, &work);
+        }
+        if (status != LITRYN_OK)
+        {
+            break;
+        }
+        const litryn_syntax_kind kind =
+            litryn_syntax_record_at(request->syntax, leaf)->as.node.kind;
+        bool brace = byte == '}' && kind == LITRYN_SYNTAX_TOKEN;
+        if (!brace && outside &&
+            (kind == LITRYN_SYNTAX_TOKEN || kind == LITRYN_SYNTAX_NAME ||
+             kind == LITRYN_SYNTAX_QUALIFIED_NAME))
+        {
+            /* A fixed wrapper's header after them (`c}\emph{d}`): the word goes on in it. */
+            const size_t owner = litryn_syntax_parent_entry(request->syntax, leaf);
+            const litryn_syntax_record *parent = litryn_syntax_record_at(request->syntax, owner);
+            ++work.syntax_records_inspected;
+            brace = parent != NULL && parent->type == LITRYN_SYNTAX_RECORD_NODE &&
+                    (parent->as.node.kind == LITRYN_SYNTAX_STRONG ||
+                     parent->as.node.kind == LITRYN_SYNTAX_EMPHASIS ||
+                     parent->as.node.kind == LITRYN_SYNTAX_STRIKE ||
+                     parent->as.node.kind == LITRYN_SYNTAX_UNDERLINE ||
+                     parent->as.node.kind == LITRYN_SYNTAX_SUPERSCRIPT ||
+                     parent->as.node.kind == LITRYN_SYNTAX_SUBSCRIPT);
+        }
+        if (!brace && outside && (horizontal(byte) || line_end_byte(byte)))
+        {
+            /* The whitespace after the word: the lines' place. */
+            for (run_end = first = word_end; run_end < paragraph_end; ++run_end)
+            {
+                status = litryn_edit_source_byte(request->source, request->expected_revision,
+                                                 run_end, &byte, &work);
+                if (status != LITRYN_OK || (!horizontal(byte) && !line_end_byte(byte)))
+                {
+                    break;
+                }
+                first += first == run_end && horizontal(byte);
+            }
+            break;
+        }
+        if (!brace)
+        {
+            status = outside ? word_byte(request, word_end, &is_word, &work) : LITRYN_OK;
+            if (status != LITRYN_OK || !outside || !is_word)
+            {
+                break;
+            }
+        }
+        outside = true;
+        run_end = first = ++word_end;
+        if (word_end == paragraph_end)
+        {
+            edge = true; /* The paragraph's end. */
+        }
+    }
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    litryn_authored_plan_edit edits[2];
+    size_t caret;
+    unsigned char *at;
+    if (word_end > hole_end && (run_end > word_end || edge))
+    {
+        /* The word goes before the lines; after them, a line ending opens the whitespace after
+         * the word, its leading horizontal run dropped (or ends the paragraph). */
+        const size_t word = word_end - hole_end;
+        unsigned char opener = 0;
+        status = first < run_end
+                     ? litryn_edit_source_byte(request->source, request->expected_revision, first,
+                                               &opener, &work)
+                     : LITRYN_OK;
+        const bool opens = first < run_end && line_end_byte(opener);
+        insert_capacity = typed + word + ending + (run_end - first);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_edit_allocate_counted(allocator, insert_capacity, 1, (void **)&insert,
+                                                  &work);
+        }
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        size_t written = 0;
+        (void)litryn_edit_encode_literal(insert, &written, request->replacement,
+                                         request->replacement_length, false, false, pipe);
+        status = litryn_source_copy(request->source, request->expected_revision, hole_end, word,
+                                    insert + typed);
+        work.source_bytes_copied += word;
+        at = insert + typed + word;
+        if (!opens)
+        {
+            memcpy(at, context.bytes + (kept - context.start), ending);
+            at += ending;
+        }
+        if (status == LITRYN_OK)
+        {
+            status = litryn_source_copy(request->source, request->expected_revision, first,
+                                        run_end - first, at);
+            work.source_bytes_copied += run_end - first;
+        }
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        at += run_end - first;
+        edits[0] = (litryn_authored_plan_edit){hole, kept - hole, insert, typed + word};
+        edits[1] = (litryn_authored_plan_edit){kept_end, run_end - kept_end, insert + typed + word,
+                                               (size_t)(at - insert) - typed - word};
+        caret = hole + typed;
+    }
+    else
+    {
+        /* Backward: the word before the space goes after the lines, which the whitespace before
+         * the word (its trailing horizontal run dropped) or the paragraph's start precedes. */
+        size_t word = hole;
+        is_word = true;
+        while (status == LITRYN_OK && word > context.start && is_word)
+        {
+            status = word_byte(request, word - 1, &is_word, &work);
+            word -= is_word;
+        }
+        size_t before = word, last = word;
+        while (before > context.start && (horizontal(byte_at(&context, before - 1)) ||
+                                          line_end_byte(byte_at(&context, before - 1))))
+        {
+            last -= last == before && horizontal(byte_at(&context, before - 1));
+            --before;
+        }
+        edge = false;
+        if (status == LITRYN_OK && word < hole && word == context.start)
+        {
+            status = horizontal_or_paragraph_edge(request, &context, context.start, true, &ordinary,
+                                                  &edge, NULL, NULL, &work);
+        }
+        if (status != LITRYN_OK || word == hole || (before == word && !edge))
+        {
+            goto done;
+        }
+        const bool closes = last > before && line_end_byte(byte_at(&context, last - 1));
+        const size_t length = hole - word;
+        insert_capacity = ending + length + typed;
+        status =
+            litryn_edit_allocate_counted(allocator, insert_capacity, 1, (void **)&insert, &work);
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        memcpy(insert, context.bytes + (kept - context.start), ending);
+        memcpy(insert + ending, context.bytes + (word - context.start), length);
+        size_t written = ending + length;
+        (void)litryn_edit_encode_literal(insert, &written, request->replacement,
+                                         request->replacement_length, false, false, pipe);
+        /* A line ending closing the whitespace before goes, the lines' first standing for it:
+         * no deletion ends at a comment's opener. */
+        const size_t closing = !closes
+                                   ? 0
+                                   : (last - before >= 2 && byte_at(&context, last - 2) == '\r' &&
+                                              byte_at(&context, last - 1) == '\n'
+                                          ? 2
+                                          : 1);
+        edits[0] = (litryn_authored_plan_edit){last - closing, kept - (last - closing), NULL, 0};
+        edits[1] =
+            (litryn_authored_plan_edit){kept_end, hole_end - kept_end, insert, insert_capacity};
+        caret = kept_end - edits[0].delete_length + insert_capacity;
+    }
+    capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    status = litryn_edit_join_inline_check(request->source, request->syntax, edits, 2, &work,
+                                           &capability);
+    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        goto done;
+    }
+    status = litryn_authored_plan_batch(
+        allocator,
+        (litryn_authored_plan_basis){request->source, request->source_id,
+                                     request->expected_revision, request->expected_length},
+        edits, 2, edits[0].start, edits[1].start + edits[1].delete_length, caret, 0,
+        LITRYN_AUTHORED_EDIT_BEFORE_NEXT, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
+        LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan,
+        out_disposition, out_capability, out_measurement);
+    if (insert)
+    {
+        litryn_deallocate(allocator, insert, insert_capacity, 1);
+    }
+    litryn_edit_destroy_text_context(allocator, &context);
+    return status;
+done:
+    if (insert)
+    {
+        litryn_deallocate(allocator, insert, insert_capacity, 1);
+    }
+    litryn_edit_destroy_text_context(allocator, &context);
+    if (status == LITRYN_OK)
+    {
+        *out_disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
+        *out_capability = capability;
+        if (out_measurement)
+        {
+            *out_measurement = work;
+        }
+    }
+    return status;
+}
+
 static litryn_result
 plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *request,
           const litryn_authored_content_scope *scope, bool replacement_horizontal,
@@ -1666,6 +2152,7 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
         have_replacement && memchr(replacement, '\n', request->replacement_length) != NULL;
     bool empties_text, left_horizontal = false, right_horizontal = false;
     bool shield_horizontal = false, shield_left = false, simplify_space = false;
+    size_t merged_after = 0;
     size_t simplify_atoms = 0;
     bool terminate_name = false;
     retained_line line = {0};
@@ -1715,8 +2202,21 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
             }
             if (record->as.node.kind == LITRYN_SYNTAX_COMMENT)
             {
-                capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA;
-                goto done;
+                /* A comment goes only with text selected around its whole line. */
+                litryn_edit_comment_cover cover;
+                status = litryn_edit_comment_cover_of(request->source, request->expected_revision,
+                                                      request->syntax, request->selection.start,
+                                                      selection_end, false, &cover, &measurement);
+                if (status != LITRYN_OK)
+                {
+                    goto done;
+                }
+                if (cover != LITRYN_EDIT_COMMENTS_WHOLE)
+                {
+                    capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA;
+                    goto done;
+                }
+                break;
             }
         }
     }
@@ -1891,9 +2391,15 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
                 --start;
                 ++measurement.context_bytes_inspected;
             }
+            /* Beside comment lines the neighbour is the text before them. */
+            size_t probe = start;
+            status = beyond_comment_lines(request, &context, start, true, &probe, &measurement);
             bool ordinary = false, edge = false, opaque = false;
-            status = horizontal_or_paragraph_edge(request, &context, start, true, &ordinary, &edge,
-                                                  NULL, &opaque, &measurement);
+            if (status == LITRYN_OK)
+            {
+                status = horizontal_or_paragraph_edge(request, &context, probe, true, &ordinary,
+                                                      &edge, NULL, &opaque, &measurement);
+            }
             if (status != LITRYN_OK)
             {
                 goto done;
@@ -1903,7 +2409,9 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
                 capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
                 goto done;
             }
-            if (!edge)
+            /* A run merged into a tab or a fixed-width space before it shows nothing: the break
+             * goes at the caret, the run kept. */
+            if (!edge && !merging_space_at(&context, start, true, &measurement))
             {
                 shield_left = true;
                 edit_start = start;
@@ -1914,9 +2422,17 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
             size_t end;
             (void)litryn_edit_ordinary_whitespace_at(&context, selection_end, false, &end,
                                                      &measurement);
+            /* Beside comment lines the neighbour is the text after them; the explicit space
+             * stands for the one their line endings read as (keep_comment_lines writes it on
+             * the text's line). */
+            size_t probe = end;
+            status = beyond_comment_lines(request, &context, end, false, &probe, &measurement);
             bool ordinary = false, edge = false, opaque = false;
-            status = horizontal_or_paragraph_edge(request, &context, end, false, &ordinary, &edge,
-                                                  NULL, &opaque, &measurement);
+            if (status == LITRYN_OK)
+            {
+                status = horizontal_or_paragraph_edge(request, &context, probe, false, &ordinary,
+                                                      &edge, NULL, &opaque, &measurement);
+            }
             if (status != LITRYN_OK)
             {
                 goto done;
@@ -1926,10 +2442,16 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
                 capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
                 goto done;
             }
-            if (!edge)
+            if (!edge && !merging_space_at(&context, end, false, &measurement))
             {
                 shield_horizontal = true;
                 edit_end = end;
+            }
+            else if (!edge)
+            {
+                /* The run kept after the break shows nothing: the caret stands past it, at the
+                 * space it merged into. */
+                merged_after = end - selection_end;
             }
         }
     }
@@ -1979,8 +2501,12 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
         status = LITRYN_ERROR_OVERFLOW;
         goto done;
     }
+    /* A typed line break is no word continuation: `\\space{}` before it stays, as a raw space
+     * there would be hidden at the line's end. */
     if (have_replacement && request->selection.length == 0 &&
         !horizontal_scalar(((const unsigned char *)request->replacement)[0]) &&
+        ((const unsigned char *)request->replacement)[0] != '\n' &&
+        ((const unsigned char *)request->replacement)[0] != '\r' &&
         edit_start == request->selection.start)
     {
         simplify_atoms = continuation_space(&context, request->selection.start, &measurement);
@@ -2180,7 +2706,7 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
         goto done;
     }
     size_t post;
-    if (!litryn_edit_add_size(edit_start, caret_prefix, &post))
+    if (!litryn_edit_add_size(edit_start, caret_prefix + merged_after, &post))
     {
         status = LITRYN_ERROR_OVERFLOW;
         goto done;
@@ -2264,53 +2790,6 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
         &edit, 1, edit_start, edit_end, post, 0, affinity, affinity, LITRYN_AUTHORED_SELECTION_TEXT,
         LITRYN_AUTHORED_SELECTION_TEXT, measurement, out_plan, out_disposition, out_capability,
         out_measurement);
-    if (scope == NULL && status == LITRYN_OK && *out_disposition == LITRYN_AUTHORED_EDIT_PREPARED &&
-        !context.hard_break_projection && !replacement_breaks && !simplify_space &&
-        !terminate_name && request->selection.length == 0 && have_replacement)
-    {
-        litryn_authored_plan_draft_get(*out_plan)->literal_insert_result = request->result;
-    }
-    if (scope == NULL && status == LITRYN_OK && *out_disposition == LITRYN_AUTHORED_EDIT_PREPARED &&
-        !context.hard_break_projection && !replacement_breaks && !terminate_name &&
-        request->selection.length != 0 && have_replacement)
-    {
-        /* Admission is the literal planner's own validated context. Only a
-         * selection contained by one LiteralBytes fragment receives this proof. */
-        for (size_t i = 0; i < context.fragment_count; ++i)
-        {
-            const litryn_authored_text_fragment fragment = context.fragments[i];
-            if (fragment.kind != LITRYN_AUTHORED_TEXT_LITERAL_BYTES ||
-                request->selection.start < fragment.origin.start ||
-                selection_end > fragment.origin.start + fragment.origin.length)
-            {
-                continue;
-            }
-            litryn_authored_text_edit_plan *plan = *out_plan;
-            litryn_authored_plan_draft *draft = litryn_authored_plan_draft_get(plan);
-            draft->replacement_result = request->result;
-            draft->replacement = (litryn_authored_replacement_proof){
-                .syntax_identity = request->syntax,
-                .publication = request->syntax->publication,
-                .text = request->target,
-                .body = context.body,
-
-                .body_origin = context.body_origin,
-                .paragraph = {.start = context.paragraph_start,
-                              .length =
-                                  litryn_syntax_record_at(request->syntax, context.paragraph_entry)
-                                      ->as.node.length},
-                .literal = fragment.origin,
-                .selection = request->selection,
-                .post = draft->post_selection,
-                .change = litryn_authored_plan_first_change(plan),
-                .fragment_index = i,
-                .retained_prefix = prefix_length,
-                .retained_suffix = suffix_length,
-                .inserted_prefix = caret_prefix - replacement_encoded,
-                .inserted_replacement = replacement_encoded};
-            break;
-        }
-    }
 done:
     if (candidate != NULL)
     {
@@ -2428,26 +2907,10 @@ void litryn_edit_analyze_text_split(const litryn_edit_text_context *text,
         *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
         return;
     }
-    /* Enter beside ordinary spaces/tabs: the separator replaces the whole
-     * adjacent run, which would otherwise be invisible paragraph-edge whitespace.
-     * Explicit spaces, hard breaks and other source spellings stay refused. */
-    size_t start = selection.start;
-    while (start > text->start && (text->bytes[start - text->start - 1] == ' ' ||
-                                   text->bytes[start - text->start - 1] == '\t'))
-    {
-        --start;
-    }
-    while (selection_end < text->end && (text->bytes[selection_end - text->start] == ' ' ||
-                                         text->bytes[selection_end - text->start] == '\t'))
-    {
-        ++selection_end;
-    }
-    if (start != selection_end &&
-        !litryn_edit_selected_horizontal_source(text, start, selection_end))
-    {
-        *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA;
-        return;
-    }
+    /* Enter beside ordinary spaces/tabs leaves them where they are written, at the end of the
+     * paragraph before or the start of the one after, where they show nothing; a join gives one
+     * of them back (EDITING "Joins"). */
+    const size_t start = selection.start;
     const bool left_text = text_range_has_nonhorizontal(text, text->start, start, &left_valid);
     const bool right_text =
         text_range_has_nonhorizontal(text, selection_end, text->end, &right_valid);
@@ -2511,311 +2974,6 @@ void litryn_edit_single_line_ending_bytes(litryn_authored_edit_line_ending endin
     }
 }
 
-static bool word_scalar(litryn_u32 scalar)
-{
-    return (scalar >= 'a' && scalar <= 'z') || (scalar >= 'A' && scalar <= 'Z') ||
-           (scalar >= '0' && scalar <= '9') || scalar >= UINT32_C(0x80);
-}
-
-bool litryn_edit_selected_word(const litryn_edit_text_context *context, size_t start, size_t end)
-{
-    size_t fragment = SIZE_MAX;
-    for (size_t i = 0; i < context->fragment_count; ++i)
-    {
-        const litryn_authored_origin origin = context->fragments[i].origin;
-        const size_t fragment_end = origin.start + origin.length;
-        if (start >= origin.start && end <= fragment_end &&
-            context->fragments[i].kind == LITRYN_AUTHORED_TEXT_LITERAL_BYTES)
-        {
-            fragment = i;
-            break;
-        }
-    }
-    if (start == end || fragment == SIZE_MAX)
-    {
-        return false;
-    }
-    size_t offset = start - context->start;
-    const size_t limit = end - context->start;
-    while (offset < limit)
-    {
-        litryn_u32 scalar;
-        if (!decode_utf8(context->bytes, limit, &offset, &scalar) || !word_scalar(scalar))
-        {
-            return false;
-        }
-    }
-    litryn_u32 neighbor;
-    if ((semantic_before(context, start, &neighbor) && word_scalar(neighbor)) ||
-        (semantic_after(context, end, &neighbor) && word_scalar(neighbor)))
-    {
-        return false;
-    }
-    return true;
-}
-
-/* Distinct semantic intention. No literal payload, execution or parser replay. */
-litryn_result litryn_authored_line_break_plan_create(
-    litryn_allocator allocator, const litryn_authored_paragraph_text_request *request,
-    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
-    litryn_authored_edit_capability *out_capability,
-    litryn_authored_edit_measurement *out_measurement)
-{
-    if (!litryn_allocator_is_valid(allocator) || request == NULL || out_plan == NULL ||
-        out_disposition == NULL || out_capability == NULL || request->replacement != NULL ||
-        request->replacement_length != 0 || request->selection.length != 0 ||
-        request->selection.start_affinity < LITRYN_AUTHORED_EDIT_BEFORE_NEXT ||
-        request->selection.start_affinity > LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS ||
-        request->selection.end_affinity != request->selection.start_affinity)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_authored_edit_measurement work = {0};
-    litryn_authored_edit_capability capability;
-    litryn_authored_delete_domain domain;
-    litryn_edit_visible_separator separator = {0};
-    litryn_result status = litryn_edit_query_delete_domain(allocator, request, &domain, &capability,
-                                                           &work, &separator);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    if (capability != LITRYN_AUTHORED_EDIT_CAPABLE)
-    {
-        return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET, work, out_plan,
-                                       out_disposition, out_capability, out_measurement);
-    }
-    const litryn_authored_text_edit_request text_request = {
-        .source = request->source,
-        .syntax = request->syntax,
-        .result = request->result,
-        .source_id = request->source_id,
-        .expected_revision = request->expected_revision,
-        .expected_length = request->expected_length,
-        .target_kind = LITRYN_AUTHORED_EDIT_TEXT,
-        .target = request->text,
-        .selection = request->selection};
-    litryn_edit_text_context context = {0};
-    status = litryn_edit_find_text_context(&text_request, allocator, &context, &work, &capability);
-    const size_t position = request->selection.start;
-    if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
-    {
-        if (!fragment_boundary(&context, position) ||
-            position < domain.start + domain.suppressed_prefix ||
-            position > domain.end - domain.suppressed_suffix ||
-            (!separator.found && position != domain.start + domain.suppressed_prefix &&
-             litryn_edit_ordinary_whitespace_at(&context, position, true, NULL, &work)) ||
-            (!separator.found && position != domain.end - domain.suppressed_suffix &&
-             litryn_edit_ordinary_whitespace_at(&context, position, false, NULL, &work)))
-        {
-            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
-        }
-    }
-    static const unsigned char command[] = "\\newline{}";
-    static const unsigned char before_separator[] = "\\newline{}\\space{}";
-    static const unsigned char after_separator[] = "\\space{}\\newline{}";
-    const bool before = separator.found && position == separator.start;
-    const unsigned char *insert = !separator.found ? command
-                                  : before         ? before_separator
-                                                   : after_separator;
-    const size_t insert_length = !separator.found ? sizeof(command) - 1
-                                 : before         ? sizeof(before_separator) - 1
-                                                  : sizeof(after_separator) - 1;
-    const size_t post_offset = !separator.found || before ? sizeof(command) - 1 : insert_length;
-    const size_t edit_start = separator.found ? separator.start : position;
-    const size_t edit_end = separator.found ? separator.end : position;
-    if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
-    {
-        status = litryn_edit_validate_generated_command_boundary(
-            request->source, request->syntax, context.paragraph_entry, edit_end, insert,
-            insert_length, &work, &capability);
-    }
-    litryn_edit_destroy_text_context(allocator, &context);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    if (capability != LITRYN_AUTHORED_EDIT_CAPABLE)
-    {
-        return litryn_edit_unsupported(capability, work, out_plan, out_disposition, out_capability,
-                                       out_measurement);
-    }
-    return litryn_authored_plan_single(
-        allocator,
-        (litryn_authored_plan_basis){request->source, request->source_id,
-                                     request->expected_revision, request->expected_length},
-        edit_start, edit_end, insert, insert_length, post_offset,
-        LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, work, out_plan, out_disposition, out_capability,
-        out_measurement);
-}
-
-litryn_result litryn_authored_delete_plan_create(
-    litryn_allocator allocator, const litryn_authored_paragraph_text_request *request,
-    litryn_authored_delete_kind kind, bool no_op, bool retained_prefix,
-    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
-    litryn_authored_edit_capability *out_capability,
-    litryn_authored_edit_measurement *out_measurement)
-{
-    if (!litryn_allocator_is_valid(allocator) || request == NULL || out_plan == NULL ||
-        (kind != LITRYN_AUTHORED_DELETE_GRAPHEME && kind != LITRYN_AUTHORED_DELETE_SELECTION) ||
-        (kind == LITRYN_AUTHORED_DELETE_SELECTION && no_op) || out_disposition == NULL ||
-        out_capability == NULL || request->replacement != NULL ||
-        request->replacement_length != 0 || (no_op && request->selection.length != 0) ||
-        (!no_op && request->selection.length == 0))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_result status = litryn_authored_edit_validate_state(
-        request->source, request->syntax, request->result, request->source_id,
-        request->expected_revision, request->expected_length);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    if (request->selection.start > request->expected_length ||
-        request->selection.length > request->expected_length - request->selection.start)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_authored_edit_measurement comments = {0};
-    litryn_edit_paragraph_context paragraph = {0};
-    if (kind == LITRYN_AUTHORED_DELETE_SELECTION)
-    {
-        litryn_authored_edit_capability comment_capability = LITRYN_AUTHORED_EDIT_CAPABLE;
-        status =
-            litryn_edit_find_paragraph_context(request->syntax, request->result, request->paragraph,
-                                               &paragraph, &comments, &comment_capability);
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-        if (comment_capability == LITRYN_AUTHORED_EDIT_CAPABLE &&
-            litryn_edit_deletion_has_comment(request, &paragraph, &comments))
-        {
-            comment_capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA;
-        }
-        if (comment_capability != LITRYN_AUTHORED_EDIT_CAPABLE)
-        {
-            return litryn_edit_unsupported(comment_capability, comments, out_plan, out_disposition,
-                                           out_capability, out_measurement);
-        }
-    }
-    else if (!no_op)
-    {
-        /* Bind the supplied owner without another Text context or projection.
-         * Selected deletion already acquired these facts for its comment check. */
-        status = litryn_authored_result_node(request->result, request->paragraph, &paragraph.info);
-        ++comments.authored_records_inspected;
-        if (status != LITRYN_OK || paragraph.info.kind != LITRYN_AUTHORED_PARAGRAPH)
-        {
-            return status != LITRYN_OK ? status : LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        bool found = false;
-        for (size_t i = 0; i < paragraph.info.origin_count; ++i)
-        {
-            status = litryn_authored_result_origin(request->result, request->paragraph, i,
-                                                   &paragraph.origin);
-            ++comments.authored_records_inspected;
-            if (status != LITRYN_OK)
-            {
-                return status;
-            }
-            if (paragraph.origin.role == LITRYN_AUTHORED_ORIGIN_WHOLE)
-            {
-                found = true;
-                break;
-            }
-        }
-        if (!found)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-    }
-    if (!no_op &&
-        (paragraph.origin.source_entry != 0 || request->selection.start < paragraph.origin.start ||
-         request->selection.start - paragraph.origin.start > paragraph.origin.length ||
-         request->selection.length >
-             paragraph.origin.length - (request->selection.start - paragraph.origin.start)))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_authored_text_edit_plan *plan = NULL;
-    litryn_authored_edit_disposition disposition;
-    litryn_authored_edit_capability capability;
-    litryn_authored_edit_measurement measurement = {0};
-    if (no_op)
-    {
-        status = litryn_authored_plan_batch(
-            allocator,
-            (litryn_authored_plan_basis){request->source, request->source_id,
-                                         request->expected_revision, request->expected_length},
-            NULL, 0, request->selection.start, request->selection.start, request->selection.start,
-            0, request->selection.start_affinity, request->selection.end_affinity,
-            LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT, measurement, &plan,
-            &disposition, &capability, &measurement);
-    }
-    else
-    {
-        const litryn_authored_text_edit_request text = {request->source,
-                                                        request->syntax,
-                                                        request->result,
-                                                        request->source_id,
-                                                        request->expected_revision,
-                                                        request->expected_length,
-                                                        LITRYN_AUTHORED_EDIT_TEXT,
-                                                        request->text,
-                                                        request->selection,
-                                                        NULL,
-                                                        0,
-                                                        LITRYN_AUTHORED_EDIT_LINE_LF,
-                                                        NULL,
-                                                        {0}};
-        status = litryn_edit_text_plan_create(allocator, &text, &plan, &disposition, &capability,
-                                              &measurement);
-    }
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    status = litryn_edit_include_edit_measurement(&measurement, comments);
-    if (status != LITRYN_OK)
-    {
-        litryn_authored_text_edit_plan_destroy(plan);
-        return status;
-    }
-    if (plan != NULL && !no_op)
-    {
-        litryn_authored_plan_draft *draft = litryn_authored_plan_draft_get(plan);
-        /* litryn_edit_plan_text computes this coordinate after litryn_edit_append_escaped(retained
-         * prefix) and before the surviving suffix. Empty replacement contributes zero. Only
-         * affinity changes here; no public plan can be mutated this way. */
-        const litryn_authored_edit_affinity affinity = retained_prefix
-                                                           ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS
-                                                           : LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
-        draft->post_selection.start_affinity = affinity;
-        draft->post_selection.end_affinity = affinity;
-        if (disposition == LITRYN_AUTHORED_EDIT_PREPARED)
-        {
-            /* Both authentic deletion routes finish here after their distinct
-             * Unicode admission and survivor checks. Presentation proves the
-             * finalized transaction, not a one-grapheme discovery or shrinkage.
-             * HardBreak remains real content; the persistent consumer validates
-             * the canonical populated Paragraph. Generic empty replacement
-             * never enters this finalizer. */
-            draft->deletion_result = request->result;
-            draft->deletion_owner = request->paragraph;
-        }
-    }
-    *out_plan = plan;
-    *out_disposition = disposition;
-    *out_capability = capability;
-    if (out_measurement != NULL)
-    {
-        *out_measurement = measurement;
-    }
-    return LITRYN_OK;
-}
-
 litryn_result litryn_edit_validate_text_request(const litryn_authored_text_edit_request *request)
 {
     litryn_result status;
@@ -2850,41 +3008,6 @@ litryn_result litryn_edit_validate_text_request(const litryn_authored_text_edit_
         return status;
     }
     return LITRYN_OK;
-}
-
-litryn_result litryn_edit_text_plan_create(litryn_allocator allocator,
-                                           const litryn_authored_text_edit_request *request,
-                                           litryn_authored_text_edit_plan **out_plan,
-                                           litryn_authored_edit_disposition *out_disposition,
-                                           litryn_authored_edit_capability *out_capability,
-                                           litryn_authored_edit_measurement *out_measurement)
-{
-    bool horizontal;
-    litryn_result status;
-    if (!litryn_allocator_is_valid(allocator) || request == NULL || out_plan == NULL ||
-        out_disposition == NULL || out_capability == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    status = litryn_edit_validate_text_request(request);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    if (request->target_kind != LITRYN_AUTHORED_EDIT_TEXT)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    if (!litryn_edit_replacement_valid(request->replacement, request->replacement_length,
-                                       &horizontal))
-    {
-        return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_REPLACEMENT,
-                                       (litryn_authored_edit_measurement){0}, out_plan,
-                                       out_disposition, out_capability, out_measurement);
-    }
-    status = plan_text(allocator, request, NULL, horizontal, (litryn_authored_edit_measurement){0},
-                       out_plan, out_disposition, out_capability, out_measurement);
-    return status;
 }
 
 litryn_result litryn_authored_content_text_query(litryn_allocator allocator,

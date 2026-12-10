@@ -1,8 +1,20 @@
 import { decodePublishing } from './publishing.mjs';
+import { SOURCE_CHANGE, SOURCE_PIECES, encodedSource } from './source_delta.mjs';
+import { Pieces } from './source_pieces.mjs';
 import { Buffer } from 'buffer';
+import { base64Encode } from './project.mjs';
 import { compositionPartValue } from './composition_values.mjs';
 // litryn_live_edit_refusal, in value order.
-const EDIT_REFUSALS = [null, 'cell-boundary'];
+const EDIT_REFUSALS = [
+    null,
+    'cell-boundary',
+    'structure',
+    'spacing',
+    'empty',
+    'selection',
+    'profile',
+    'source',
+];
 // litryn_publishing_tree_refusal, in value order.
 const TREE_REFUSALS = [
     null,
@@ -25,7 +37,6 @@ const TREE_REFUSALS = [
     'stale',
     'effect',
     'coordinates',
-    'shared-clip',
     'not-shared',
     'relationship',
     'value-invalid',
@@ -34,6 +45,7 @@ const TREE_REFUSALS = [
     'not-copyable',
     'decoration-order',
     'layered',
+    'spread',
 ];
 // litryn_frame_fit_outcome, in value order.
 const FIT_OUTCOMES = [
@@ -50,10 +62,6 @@ const FIT_OUTCOMES = [
     'source',
     'work',
     'stale',
-    'effect',
-    'coordinates',
-    'shared-clip',
-    'not-shared',
 ];
 import {
     FIELD,
@@ -75,8 +83,16 @@ const range = (fields, word, name) =>
         }),
     );
 const jsonQuery = (op) =>
-    op === OP.command_schema || op === OP.outline || op === OP.explain || op === OP.library_state;
-export function decodeResponse(b, { protocol, op, sections = false }) {
+    op === OP.command_schema ||
+    op === OP.outline ||
+    op === OP.explain ||
+    op === OP.library_state ||
+    op === OP.paragraph_settings ||
+    op === OP.value_given ||
+    op === OP.text_objects;
+// `base`: the source pieces of the last reply (its `SOURCE_PIECES`), which a reply after a
+// source_replacements request replaces a range of (EDITOR_APP "Source replacements").
+export function decodeResponse(b, { protocol, op, sections = false, base = null }) {
     if (b.length < HEADER) throw Error('Truncated worker header');
     const fields = Array.from({ length: RESPONSE_WORDS }, (_, i) => b.readBigUInt64BE(i * 8));
     const source = Number(fields[FIELD.source_length]),
@@ -84,6 +100,7 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
         html = Number(fields[FIELD.paint_length]),
         diagnostic = Number(fields[FIELD.diagnostic_length]),
         problemCount = Number(fields[FIELD.problem_count]),
+        notesLength = Number(fields[FIELD.problem_notes_length]),
         languageLength = Number(fields[FIELD.language_length]),
         lineCount = Number(fields[FIELD.line_count]),
         publishingLength = Number(fields[FIELD.publishing_length]),
@@ -99,8 +116,8 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
     if (
         fields[FIELD.version] !== BigInt(protocol) ||
         fields[FIELD.operation] !== BigInt(op) ||
-        flowOutcome > 3 ||
-        fields[FIELD.flow_unplaced] > 4096n ||
+        flowOutcome > 2 ||
+        fields[FIELD.flow_unplaced] > BigInt(Number.MAX_SAFE_INTEGER) ||
         fields[FIELD.fit_result] >= 1n << 24n ||
         fields[FIELD.fit_result] % 256n > 13n ||
         source > Number.MAX_SAFE_INTEGER ||
@@ -145,18 +162,19 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
                 preflightLength ||
         (proofLength && (!proofOperation || fields[FIELD.status] !== 0n || proofLength < 8)) ||
         (proofOperation && fields[FIELD.status] === 0n && !proofLength) ||
-        diagnostic > LIMIT.diagnostic ||
         problemCount > LIMIT.problems ||
-        languageLength > LIMIT.language ||
+        notesLength > Number.MAX_SAFE_INTEGER ||
+        notesLength % 8 !== 0 ||
         lineCount > LIMIT.lines ||
         HEADER +
             source +
             projection +
             html +
             diagnostic +
-            problemCount * 24 +
+            problemCount * RECORD.problem +
+            notesLength +
             languageLength +
-            lineCount * 88 +
+            lineCount * RECORD.line +
             publishingLength +
             clipboardLength +
             resourceLength +
@@ -198,14 +216,16 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
             throw Error('Invalid native preflight flags');
         preflight = { pages, blocked, flags: flags.map(Number) };
     }
-    // PDF/X-4 (protocol 128) answers with its file or its refusal: "LTXR1", then for each reason
-    // its problem code and its place (UTF-16 from and to, 2^64 - 1 for none), 8 bytes each. A file
-    // written with warnings follows them: "LTXW1", their number, then for each its code, its place
-    // and the ICC profile's version as its header writes it.
+    // A proof answers with its file or its refusal: "LTXR1", then for each reason its problem code
+    // and its place (UTF-16 from and to, 2^64 - 1 for none), 8 bytes each: what PDF/X-4 cannot
+    // take and, for every format, a face whose licence keeps it out of output
+    // (3360). A PDF/X-4 file written with warnings follows them: "LTXW1", their
+    // number, then for each its code, its place and the ICC profile's version as its header
+    // writes it.
     const proofStart = b.length - proofLength;
     const proofHead = proofLength ? b.subarray(proofStart, proofStart + 8) : null;
-    const pdfxRefused =
-        op === OP.proof_pdfx &&
+    const proofRefused =
+        (op === OP.proof_pdf || op === OP.proof_svg || op === OP.proof_pdfx) &&
         !!proofHead?.equals(Buffer.from('LTXR1\0\0\0', 'latin1')) &&
         (proofLength - 8) % 24 === 0;
     let pdfxWarnings = null,
@@ -244,7 +264,7 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
     const fileHead = proofLength ? b.subarray(fileStart, fileStart + 8) : null;
     if (
         fileHead &&
-        !pdfxRefused &&
+        !proofRefused &&
         !fileHead.equals(
             Buffer.from(
                 op === OP.proof_pdf ? '%PDF-1.7' : op === OP.proof_pdfx ? '%PDF-1.6' : '<svg xml',
@@ -252,21 +272,20 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
         )
     )
         throw Error('Invalid native proof format');
-    let pdfxRefusal = null;
-    if (pdfxRefused) {
+    let proofRefusal = null;
+    if (proofRefused) {
         const data = b.subarray(b.length - proofLength + 8);
-        pdfxRefusal = Array.from({ length: data.length / 24 }, (_, i) => {
+        proofRefusal = Array.from({ length: data.length / 24 }, (_, i) => {
             const code = data.readBigUInt64BE(i * 24),
                 from = data.readBigUInt64BE(i * 24 + 8),
                 to = data.readBigUInt64BE(i * 24 + 16);
             const placed = from !== 0xffffffffffffffffn;
             if (
-                code < 3225n ||
-                code > 3234n ||
+                ((code < 3225n || code > 3234n || op !== OP.proof_pdfx) && code !== 3360n) ||
                 placed !== (to !== 0xffffffffffffffffn) ||
                 (placed && (to < from || to > BigInt(Number.MAX_SAFE_INTEGER)))
             )
-                throw Error('Invalid PDF/X-4 refusal');
+                throw Error('Invalid proof refusal');
             return {
                 code: Number(code),
                 from: placed ? Number(from) : null,
@@ -288,15 +307,32 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
     if (fields[FIELD.eol] > 2n || (fields[FIELD.format_flags] & ~3n) !== 0n)
         throw Error('Invalid native flag range');
     let offset = HEADER;
-    const raw = b.subarray(offset, (offset += source)),
+    const carried = b.subarray(offset, (offset += source)),
         projected = b.subarray(offset, (offset += projection)),
         paint = b.subarray(offset, (offset += html)),
         message = b.subarray(offset, (offset += diagnostic)),
-        problems = Array.from({ length: problemCount }, (_, i) => ({
-            code: Number(b.readBigUInt64BE(offset + i * 24)),
-            from: Number(b.readBigUInt64BE(offset + i * 24 + 8)),
-            to: Number(b.readBigUInt64BE(offset + i * 24 + 16)),
-        }));
+        problems = Array.from({ length: problemCount }, (_, i) => {
+            const at = offset + i * RECORD.problem,
+                problem = {
+                    code: Number(b.readBigUInt64BE(at)),
+                    from: Number(b.readBigUInt64BE(at + 8)),
+                    to: Number(b.readBigUInt64BE(at + 16)),
+                },
+                none = 0xffffffffffffffffn,
+                page = b.readBigUInt64BE(at + 24),
+                frame = b.readBigUInt64BE(at + 32);
+            // Where the page marks it when no text stands in its place: its page, its frame
+            // (null for the page's coordinates) and its box in layout units.
+            if (page !== none)
+                problem.mark = {
+                    page: Number(page),
+                    frame: frame === none ? null : Number(frame),
+                    box: [0, 1, 2, 3].map(
+                        (k) => Number(b.readBigInt64BE(at + 40 + 8 * k)) / 2 ** 32,
+                    ),
+                };
+            return problem;
+        });
     const decode = (value) => {
         try {
             return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(value);
@@ -304,13 +340,79 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
             throw Error('Invalid UTF-8 in native text field');
         }
     };
-    const scoped = op === OP.paragraph_settings || op === OP.style_settings;
+    // Then each problem's note, what `litryn compile` says after its text where the source before
+    // it decides it: its length the record's last word, its bytes padded to eight with zeros, in
+    // the records' order, filling the notes' length exactly.
+    const notesEnd = offset + problemCount * RECORD.problem + notesLength;
+    let noteAt = offset + problemCount * RECORD.problem;
+    problems.forEach((problem, i) => {
+        const length = b.readBigUInt64BE(offset + i * RECORD.problem + 72);
+        if (length > BigInt(notesEnd - noteAt)) throw Error('Contradictory problem notes');
+        const end = noteAt + Number(length),
+            next = end + ((8 - (Number(length) % 8)) % 8);
+        if (next > notesEnd || b.subarray(end, next).some((byte) => byte !== 0))
+            throw Error('Contradictory problem notes');
+        if (length) problem.note = decode(b.subarray(noteAt, end));
+        noteAt = next;
+    });
+    if (noteAt !== notesEnd) throw Error('Contradictory problem notes');
+    // A replacement's kept parts come from the base, whole otherwise.
+    const replaces = fields[FIELD.source_replaces],
+        [keptStart, keptEnd, , , unitsStart, unitsEnd] = [
+            FIELD.source_kept_start,
+            FIELD.source_kept_end,
+            FIELD.projection_kept_start,
+            FIELD.projection_kept_end,
+            FIELD.projection_units_start,
+            FIELD.projection_units_end,
+        ].map((field) => fields[field]);
+    if (replaces > 1n || (!replaces && (keptStart || keptEnd || unitsStart || unitsEnd)))
+        throw Error('Invalid native source replacement');
+    // The reply's own copy of what it carries, so its source never keeps the reply alive.
+    let bytes, text, change;
+    if (replaces) {
+        if (!base) throw Error('Native source replacement without a base');
+        const start = Number(keptStart),
+            end = Number(keptEnd),
+            from = Number(unitsStart),
+            to = Number(unitsEnd);
+        if (
+            keptStart + keptEnd > BigInt(base.bytes.length) ||
+            unitsStart + unitsEnd > BigInt(base.projection.length)
+        )
+            throw Error('Invalid native source replacement');
+        // A source the reply keeps whole is the base's own pieces; any other keeps the base's
+        // pieces outside the replaced range and adds the reply's middle (source_pieces.mjs).
+        bytes =
+            !carried.length && start + end === base.bytes.length
+                ? base.bytes
+                : base.bytes.replace(start, base.bytes.length - end, Buffer.from(carried));
+        text =
+            !projected.length && from + to === base.projection.length
+                ? base.projection
+                : base.projection.replace(from, base.projection.length - to, decode(projected));
+        if (text.length !== Number(fields[FIELD.units])) throw Error('Invalid native projection');
+        change = {
+            base: base.bytes,
+            from: start,
+            to: base.bytes.length - end,
+            projectionFrom: from,
+            projectionTo: base.projection.length - to,
+            projectionLength: base.projection.length,
+        };
+    } else {
+        bytes = Pieces.bytes(Buffer.from(carried));
+        text = Pieces.text(decode(projected));
+    }
+    const scoped =
+        op === OP.paragraph_settings || op === OP.style_settings || op === OP.story_settings;
     for (let i = FIELD.scope_paragraphs; i <= FIELD.scope_reserved_4; i++) {
         const v = fields[i];
         if (
             (!scoped && v !== 0n) ||
-            (i >= FIELD.scope_reserved_0 && v !== 0n) ||
-            (i >= FIELD.scope_field_0 && v > 4n) ||
+            (i >= FIELD.scope_reserved_3 && v !== 0n) ||
+            // A field's supplier: 0 engine, 1 document, 3 paragraph style, 4 local, 5 enclosing.
+            (i >= FIELD.scope_field_0 && (v > 5n || v === 2n)) ||
             (i === FIELD.scope_style && v > 128n) ||
             (i === FIELD.scope_style_mixed && v > 1n) ||
             ((i === FIELD.scope_mixed || i === FIELD.scope_supplier_mixed) &&
@@ -320,36 +422,55 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
     }
     if (fields[FIELD.tree_refusal] >= BigInt(TREE_REFUSALS.length))
         throw Error('Invalid tree refusal');
-    // Only a refused command names why a visual edit was refused (protocol 95).
+    // Only a refused command names why a visual edit was refused.
     if (
         fields[FIELD.edit_refusal] >= BigInt(EDIT_REFUSALS.length) ||
         (fields[FIELD.edit_refusal] && fields[FIELD.status] === 0n)
     )
         throw Error('Invalid edit refusal');
-    for (let i = FIELD.composition_reserved_1; i < FIELD.tree_refusal; i++)
+    for (let i = FIELD.composition_reserved_8; i < FIELD.tree_refusal; i++)
         if (fields[i] !== 0n) throw Error('Invalid composition origin');
-    // Only a refused image tool's file, supply or Open with files names its problem (protocol
-    // 120): an image problem code of G10's block.
+    // Only a refused change names its problem: an image tool's file, a
+    // supply or Open with files, a fill naming no paint (a box edit, a paragraph's own fields), a
+    // paper refused on a paginate, a language's hyphenation exceptions (a document field) or a
+    // use placed without an input it needs.
     if (
-        fields[FIELD.image_refusal] &&
+        fields[FIELD.refusal_problem] &&
         (fields[FIELD.status] === 0n ||
-            fields[FIELD.image_refusal] < 3000n ||
-            fields[FIELD.image_refusal] >= 4000n ||
-            ![OP.image_edit, OP.open_with_files, OP.library_supply].includes(op))
+            fields[FIELD.refusal_problem] < 3000n ||
+            fields[FIELD.refusal_problem] >= 4000n ||
+            ![
+                OP.image_edit,
+                OP.open_with_files,
+                OP.library_supply,
+                OP.box_edit,
+                OP.paragraph_fields,
+                OP.flow_set,
+                OP.document_identity,
+                OP.use_place,
+            ].includes(op))
     )
-        throw Error('Invalid image refusal');
-    if (fields[FIELD.composition_reserved_0] !== 0n) throw Error('Invalid composition range');
+        throw Error('Invalid refusal problem');
+    // 0 from its text, 1 ltr, 2 rtl (LANGUAGE §6).
+    if (fields[FIELD.composition_direction] > 2n) throw Error('Invalid composition direction');
+    // 0 paragraph, 1 line (LANGUAGE §6).
+    if (fields[FIELD.composition_composer] > 1n) throw Error('Invalid composition composer');
     // Only a refused Open with files names a file: one more than its index in the request.
     if (
         fields[FIELD.refused_file] > BigInt(Number.MAX_SAFE_INTEGER) ||
         (fields[FIELD.refused_file] && (op !== OP.open_with_files || fields[FIELD.status] === 0n))
     )
         throw Error('Invalid refused file');
-    for (let i = FIELD.score_reserved_0; i <= FIELD.score_reserved_5; i++)
+    for (let i = FIELD.score_reserved_0; i <= FIELD.score_reserved_4; i++)
         if (fields[i] !== 0n) throw Error('Invalid composition scoring');
-    const composition = [OP.composition_state, OP.paragraph_settings, OP.style_settings].includes(
-        Number(fields[FIELD.operation]),
-    )
+    for (let i = FIELD.search_reserved_0; i <= FIELD.search_reserved_4; i++)
+        if (fields[i] !== 0n) throw Error('Invalid optimizer usage');
+    const composition = [
+        OP.composition_state,
+        OP.paragraph_settings,
+        OP.style_settings,
+        OP.story_settings,
+    ].includes(Number(fields[FIELD.operation]))
         ? {
               paragraphs: Number(fields[FIELD.scope_paragraphs]),
               mixed: Number(fields[FIELD.scope_mixed]),
@@ -364,8 +485,8 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
                   outcome: Number(fields[FIELD.language_outcome]),
                   text: decode(
                       b.subarray(
-                          offset + problemCount * 24,
-                          offset + problemCount * 24 + languageLength,
+                          offset + problemCount * RECORD.problem + notesLength,
+                          offset + problemCount * RECORD.problem + notesLength + languageLength,
                       ),
                   ),
                   revealable: fields[FIELD.language_revealable] === 1n,
@@ -373,9 +494,11 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
                   to: Number(fields[FIELD.language_to]),
               },
               present: fields[FIELD.composition_present] === 1n,
-              objective: Number(fields[FIELD.composition_objective]),
               optimized: fields[FIELD.composition_optimized] === 1n,
-              justify: fields[FIELD.composition_justify] === 1n,
+              // 1 justify, 4 center-justify (its last line centred).
+              justify:
+                  fields[FIELD.composition_justify] === 1n ||
+                  fields[FIELD.composition_justify] === 4n,
               alignment: Number(fields[FIELD.composition_justify]),
               hyphenation: fields[FIELD.composition_hyphenation] === 1n,
               // Each range's min, desired and max: absolute signed parts, as exact source values.
@@ -383,6 +506,8 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
               glyphScaling: range(fields, 'glyph_scaling', 'glyph-scaling'),
               letterSpacing: range(fields, 'letter_spacing', 'letter-spacing'),
               protrusion: fields[FIELD.composition_protrusion] === 1n,
+              direction: Number(fields[FIELD.composition_direction]),
+              composer: fields[FIELD.composition_composer] === 1n ? 'line' : 'paragraph',
               outcome: Number(fields[FIELD.composition_outcome]),
               specified: Number(fields[FIELD.composition_specified]),
               revealable: Number(fields[FIELD.composition_revealable]),
@@ -390,12 +515,15 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
               scoring: Array.from({ length: 2 }, (_, i) =>
                   Number(fields[FIELD.composition_score_0 + i]),
               ),
-              // Origins 16 and later follow the first sixteen's words elsewhere in the header.
+              // Origins 16 to 19 follow the first sixteen's words elsewhere in the header, and 20
+              // past the composer's.
               origins: Array.from({ length: COMPOSITION_FIELDS }, (_, i) => {
                   const from =
                       i < 16
                           ? FIELD.composition_origin_0_from + 2 * i
-                          : FIELD.composition_origin_16_from + 2 * (i - 16);
+                          : i < 20
+                            ? FIELD.composition_origin_16_from + 2 * (i - 16)
+                            : FIELD.composition_origin_20_from + 2 * (i - 20);
                   return { from: Number(fields[from]), to: Number(fields[from + 1]) };
               }),
           }
@@ -432,7 +560,12 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
         ),
         cpuUs: fields.slice(FIELD.cpu_us_0, FIELD.command_cpu_us).map(Number),
         lineDetails: Array.from({ length: lineCount }, (_, i) => {
-            const at = offset + problemCount * 24 + languageLength + i * 88;
+            const at =
+                offset +
+                problemCount * RECORD.problem +
+                notesLength +
+                languageLength +
+                i * RECORD.line;
             return {
                 line: Number(b.readBigUInt64BE(at)),
                 page: Number(b.readBigUInt64BE(at + 8)),
@@ -470,13 +603,11 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
         edges: Number(fields[FIELD.optimizer_edges]),
         certified: Number(fields[FIELD.optimizer_certified]),
         exact: Number(fields[FIELD.optimizer_exact]),
-        exhausted: Number(fields[FIELD.search_exhausted]),
-        searchUsed: fields.slice(FIELD.search_used_0, FIELD.language_present).map(Number),
     };
     const reply = {
         // Automatic continuation of the reported publication.
         flow: {
-            outcome: ['ready', 'unplaceable', 'limit', 'search'][flowOutcome],
+            outcome: ['ready', 'unplaceable', 'limit'][flowOutcome],
             failed:
                 fields[FIELD.flow_failed] === 0xffffffffffffffffn
                     ? null
@@ -487,17 +618,19 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
         treeRefusal: TREE_REFUSALS[Number(fields[FIELD.tree_refusal])],
         editRefusal: EDIT_REFUSALS[Number(fields[FIELD.edit_refusal])],
         refusedFile: fields[FIELD.refused_file] ? Number(fields[FIELD.refused_file]) - 1 : null,
-        imageRefusal: fields[FIELD.image_refusal] ? Number(fields[FIELD.image_refusal]) : null,
+        refusalProblem: fields[FIELD.refusal_problem]
+            ? Number(fields[FIELD.refusal_problem])
+            : null,
         fit: {
             outcome: FIT_OUTCOMES[Number(fields[FIELD.fit_result] % 256n)],
             added: Number((fields[FIELD.fit_result] >> 8n) % 256n),
             probes: Number(fields[FIELD.fit_result] >> 16n),
         },
         preflight,
-        proof: proofLength && !pdfxRefused ? b.subarray(fileStart).toString('base64') : null,
-        pdfxRefusal,
+        proof: proofLength && !proofRefused ? base64Encode(b.subarray(fileStart)) : null,
+        proofRefusal,
         pdfxWarnings,
-        facts: factsLength ? b.subarray(b.length - factsLength).toString('base64') : null,
+        facts: factsLength ? base64Encode(b.subarray(b.length - factsLength)) : null,
         commandSchema: schemaLength ? decode(b.subarray(b.length - schemaLength)) : null,
         filesGeneration,
         resource: resourceLength
@@ -505,7 +638,7 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
                   sha256: b
                       .subarray(b.length - resourceLength, b.length - resourceLength + 32)
                       .toString('hex'),
-                  bytes: b.subarray(b.length - resourceLength + 32).toString('base64'),
+                  bytes: base64Encode(b.subarray(b.length - resourceLength + 32)),
               }
             : null,
         clipboard:
@@ -545,15 +678,22 @@ export function decodeResponse(b, { protocol, op, sections = false }) {
         units: Number(fields[FIELD.units]),
         eol: ['LF', 'CRLF', 'CR'][Number(fields[FIELD.eol])],
         bom: fields[FIELD.bom] === 1n,
-        source: raw.toString('base64'),
-        projection: decode(projected),
+        get source() {
+            return encodedSource(this[SOURCE_PIECES].bytes);
+        },
+        // Joined when read: a reply sent as a source delta never reads it.
+        get projection() {
+            return this[SOURCE_PIECES].projection.whole();
+        },
+        [SOURCE_PIECES]: { bytes, projection: text },
+        [SOURCE_CHANGE]: change,
         publishing: publishingLength
             ? decodePublishing(
                   b.subarray(
                       b.length - publishingLength - clipboardLength,
                       b.length - clipboardLength,
                   ),
-                  source,
+                  bytes.length,
               )
             : null,
         html: sections ? '' : decode(paint),

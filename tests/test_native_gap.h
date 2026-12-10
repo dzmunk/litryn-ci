@@ -97,8 +97,8 @@ static int gap_queries(const char *filename)
         for (litryn_i64 x = cells[i].left; x <= cells[i].right; ++x)
         {
             litryn_native_edit_hit hit;
-            CHECK(litryn_native_edit_point(edit, id, i, cells[i].page, x, cells[i].top + 5, &hit) ==
-                  LITRYN_OK);
+            CHECK(litryn_native_edit_frame_point(edit, id, i, SIZE_MAX, cells[i].page, x,
+                                                 cells[i].top + 5, &hit) == LITRYN_OK);
             if (hit.outcome != (i == 2 || x == cells[i].right ? LITRYN_NATIVE_EDIT_NONE
                                                               : LITRYN_NATIVE_EDIT_CARET))
                 fprintf(stderr, "gap point i=%zu x=%lld outcome=%d\n", i, (long long)x,
@@ -141,7 +141,7 @@ static int gap_queries(const char *filename)
                                                 region_count,
                                                 4,
                                                 .page_boxes = d.page_boxes};
-    const litryn_inspection_limits il = {100, 100000, 10, 10000, 100, 100, false, false};
+    const litryn_inspection_limits il = {100, 100000, 10, 10000, 100, 100, false, false, 0};
     litryn_native_inspection *inspection = NULL;
     litryn_native_inspection *decoded = NULL;
     litryn_native_edit *de = NULL;

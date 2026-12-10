@@ -168,14 +168,15 @@ static bool prefix_matrix(void)
                            "aa bb abcdefghijklmnop\\space{}zz",
                            "aa bb abcאבגdef zz",
                            "אב גד אבגדהוזחטיכלמנסעפצקרשת אב",
-                           "aa bb abcdefgh\\format(font-size: 1.5em){ijkl}mnop zz"};
+                           "aa bb abcdefgh\\format(font-size: 1.5em){ijkl}mnop zz",
+                           "aa bb abcdefghijklmnop zz"};
     size_t safe = 0;
     size_t prepared = 0;
     size_t spaces = 0;
     size_t bidi = 0;
     size_t joins = 0;
     size_t kind = 0;
-    for (unsigned ti = 0; ti < 9; ++ti)
+    for (unsigned ti = 0; ti < 10; ++ti)
         for (unsigned variant = 0; variant < 6; ++variant)
         {
             setup s = {0};
@@ -187,7 +188,7 @@ static bool prefix_matrix(void)
                          .multiple = variant == 3,
                          .split_faces = variant == 4};
             CHECK(prepare(&s, texts[ti], 0, &b,
-                          ti == 7 ? LITRYN_TYPESETTING_RTL : LITRYN_TYPESETTING_AUTO));
+                          ti == 7 || ti == 9 ? LITRYN_TYPESETTING_RTL : LITRYN_TYPESETTING_AUTO));
             language l = {.words = {6, 6, 6},
                           .lengths = {16, 16, 16},
                           .boundaries = {10, 12, 18},
@@ -227,8 +228,12 @@ static bool prefix_matrix(void)
             kind += w.compact_prefix_fallback_kind;
             if (ti == 0 && variant == 0)
                 CHECK(w.compact_prefix_fallback_join);
-            if (ti == 6 && variant == 0)
-                CHECK(w.compact_prefix_fallback_bidi);
+            /* Text against its paragraph's direction (Hebrew in a left-to-right paragraph, Latin
+             * in a right-to-left one): a patch at one embedded level composes as any other. */
+            if ((ti == 6 || ti == 9) && variant == 0)
+                CHECK(!w.compact_prefix_fallback_bidi && w.compact_prefix_safe_edges);
+            if (ti == 9 && variant == 0)
+                CHECK(w.compact_prefix_prepared_edges && w.prepared_reuse_edges);
             if (variant == 2)
                 CHECK(w.compact_prefix_fallback_spacing || !w.prepared_reuse_edges);
             if (variant == 1)
@@ -238,7 +243,7 @@ static bool prefix_matrix(void)
             litryn_hyphenation_destroy(h);
             cleanup(&s);
         }
-    CHECK(safe && prepared && spaces && bidi && joins && kind);
+    CHECK(safe && prepared && spaces && joins && kind);
     printf(
         "prefix matrix safe=%zu prepared=%zu space/empty=%zu bidi=%zu join=%zu exact-origin=%zu\n",
         safe, prepared, spaces, bidi, joins, kind);
@@ -380,9 +385,9 @@ static bool prefix_queries(litryn_font_expansion_policy_fn expansion, void *expa
         .terminal = true};
     if (expansion)
     {
-        CHECK(litryn_compose_prepared_measure(first.boundary) == LITRYN_OK);
-        CHECK(litryn_compose_prepared_measure(equal.boundary) == LITRYN_OK);
-        CHECK(litryn_compose_prepared_measure(second.boundary) == LITRYN_OK);
+        CHECK(litryn_compose_prepared_measure(b.evaluator, first.boundary) == LITRYN_OK);
+        CHECK(litryn_compose_prepared_measure(b.evaluator, equal.boundary) == LITRYN_OK);
+        CHECK(litryn_compose_prepared_measure(b.evaluator, second.boundary) == LITRYN_OK);
     }
     size_t attempts = a.attempts;
     size_t shapes = backend_state.shapes;
@@ -610,7 +615,9 @@ static bool prefix_metrics(void)
         CHECK(prepare(&s, "aa abcdefghijklmnopqrstuvwxyz zz", 0, &b, LITRYN_TYPESETTING_AUTO));
         litryn_hyphenation_result *h;
         CHECK(hyphenate(&s, &l, &h));
-        spacing p = {.stretch = 20, .shrink = 5};
+        /* Stretch enough that the hyphenated lines, whose prefixes these edges follow, are
+         * within tolerance in every face (seeded advances run wide). */
+        spacing p = {.stretch = 80, .shrink = 5};
         litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 85);
         litryn_paragraph_interactive_options options = {.spacing_intrinsic = intrinsic,
                                                         .spacing_intrinsic_user = &p,

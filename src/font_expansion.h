@@ -34,7 +34,7 @@ typedef struct litryn_font_expansion_limit
 typedef litryn_result (*litryn_font_expansion_policy_fn)(
     void *, const litryn_font_expansion_policy_request *, litryn_font_expansion_limit *);
 
-/* Segments of an earlier result to keep (LIVE_PUBLISHING, edit-proportional layout): paragraph p
+/* Segments of an earlier result to keep (PUBLISHING "Proportionate updates"): paragraph p
  * of this result whose justification segment is the earlier result's justification segment of
  * paragraph map[p], taken by reference (the same records), keeps that paragraph's expansion
  * segment, segments[segment_of[map[p]]], when it has one and the same line count. A justification

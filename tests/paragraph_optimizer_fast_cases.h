@@ -427,10 +427,31 @@ static bool fast_failures(void)
             CHECK(r.outcome == LITRYN_PARAGRAPH_OPTIMIZER_INVALID_INTRINSIC_POLICY && !r.result);
             CHECK(!a.live_count);
             p.invalid = false;
+            /* A certificate other than the policy is refused where a selected line shows it: one
+             * with space capacity. At 45 scenario 1's optimum is one overfull word, then "ij",
+             * with no space on either line; at 120 its one line holds the space. */
+            litryn_paragraph_optimizer_request shown_at =
+                scenario == 1 ? request(&s, h, &b, &p, 120) : q;
+            bool shown = false;
+            {
+                litryn_paragraph_optimizer_report selected;
+                CHECK(litryn_paragraph_optimizer_build_interactive(
+                          test_allocator_make(&a), &shown_at,
+                          &(litryn_paragraph_interactive_options){.spacing_intrinsic = ip,
+                                                                  .spacing_intrinsic_user = &p},
+                          &selected) == LITRYN_OK &&
+                      selected.result);
+                litryn_paragraph_optimizer_view v;
+                CHECK(litryn_paragraph_optimizer_get(selected.result, &v) == LITRYN_OK);
+                for (size_t li = 0; li < v.line_count; ++li)
+                    shown |= v.lines[li].stretch > 0;
+                litryn_paragraph_optimizer_destroy(selected.result);
+            }
+            CHECK(shown && !a.live_count);
             spacing different = {.stretch = 21, .shrink = 5};
             r = sentinel;
             CHECK(litryn_paragraph_optimizer_build_interactive(
-                      test_allocator_make(&a), &q,
+                      test_allocator_make(&a), &shown_at,
                       &(litryn_paragraph_interactive_options){.spacing_intrinsic = ip,
                                                               .spacing_intrinsic_user = &different},
                       &r) == LITRYN_ERROR_INVALID_ARGUMENT);
@@ -460,7 +481,7 @@ static bool fast_failures(void)
 }
 
 #ifdef LITRYN_TEST_LIANG
-#include "hyphenation_liang.h"
+#include "hyphenation_packs.h"
 
 static bool real_setup(setup *s, backend *b, const char *text, const char *tag,
                        litryn_hyphenation_result **out)
@@ -474,7 +495,7 @@ static bool real_setup(setup *s, backend *b, const char *text, const char *tag,
     s->typography = tr.result;
     CHECK(finish(s, b, LITRYN_TYPESETTING_AUTO));
     litryn_hyphenation_liang_context context = {.allocator = litryn_allocator_system(),
-                                                .registry = litryn_hyphenation_liang_builtin()};
+                                                .registry = test_hyphenation()};
     litryn_hyphenation_request hq = {.linebreak = s->breaks.result,
                                      .provider = litryn_hyphenation_liang_provide,
                                      .provider_user = &context};
@@ -940,7 +961,8 @@ static bool policy_certificates(void)
                                 .unsuppressed_byte = SIZE_MAX,
                                 .bad_start = SIZE_MAX,
                                 .bad_end = SIZE_MAX};
-        litryn_paragraph_optimizer_request q = request(&s, h, &b, &unused, 75);
+        /* A measure whose first pass composes, where two edges end at the suppressed space. */
+        litryn_paragraph_optimizer_request q = request(&s, h, &b, &unused, 95);
         q.spacing_policy = certified_final;
         q.spacing_user = &p;
         litryn_paragraph_interactive_work w;
@@ -952,6 +974,8 @@ static bool policy_certificates(void)
             printf("partial suppression safe=%zu exact=%zu certificates=%zu/%zu\n", w.safe_queries,
                    w.materializations, w.unsuppressed_certificates, w.suppressed_certificates);
         }
+        /* A measure where a line starts at the second word within tolerance, over the space. */
+        q.max_inline_advance = 55;
         p.suppressed_byte = SIZE_MAX;
         p.unsuppressed_byte = t == 2 ? 8 : 7;
         p.varying = true;
@@ -1144,7 +1168,7 @@ static bool multiple_suppressed_certificates(void)
     CHECK(s.tv.scalar_count == 4 && s.tv.cluster_count == 4);
     litryn_typesetting_scalar scalars[4];
     for (size_t i = 0; i < 4; ++i)
-        scalars[i] = s.tv.scalars[i];
+        scalars[i] = litryn_typesetting_scalar_at(&s.tv, i);
     scalars[1].kind = scalars[2].kind = LITRYN_TEXT_ITEM_ORDINARY_SPACE;
     litryn_hyphenation_result *h;
     CHECK(hyphenate(&s, &lp, &h));
@@ -1160,7 +1184,10 @@ static bool multiple_suppressed_certificates(void)
                                   .breaks = s.bv,
                                   .intrinsic = certified_intrinsic,
                                   .intrinsic_user = &p};
-    b.text.scalars = scalars;
+    CHECK(s.tv.piece_count == 1);
+    litryn_typesetting_piece piece = s.tv.pieces[0];
+    piece.scalars = scalars;
+    b.text.pieces = &piece;
     CHECK(litryn_optimizer_fast_create(&b) == LITRYN_OK);
     for (size_t paragraph = 0; paragraph < b.text.paragraph_count; ++paragraph)
     {
@@ -1187,8 +1214,8 @@ static bool multiple_suppressed_certificates(void)
     CHECK(litryn_optimizer_fast_facts(&b, &c, 0, NULL, &e) == LITRYN_OK && e.fast);
     CHECK(e.facts[0].natural_advance == 5 && e.facts[0].effective_natural_advance == 2 &&
           e.facts[0].total_stretch == 0 && e.facts[0].total_shrink == 0);
-    CHECK(s.tv.scalars[1].kind == LITRYN_TEXT_ITEM_EXPLICIT_SPACE &&
-          s.tv.scalars[2].kind == LITRYN_TEXT_ITEM_EXPLICIT_SPACE);
+    CHECK(litryn_typesetting_scalar_at(&s.tv, 1).kind == LITRYN_TEXT_ITEM_EXPLICIT_SPACE &&
+          litryn_typesetting_scalar_at(&s.tv, 2).kind == LITRYN_TEXT_ITEM_EXPLICIT_SPACE);
     litryn_optimizer_fast_destroy(&b);
     CHECK(!a.live_count && !a.metadata_error);
     litryn_hyphenation_destroy(h);
@@ -1327,51 +1354,51 @@ static bool history_independent_frontier(void)
         size_t terminals = 0;
         for (size_t i = 0; i < s.bv.opportunity_count; ++i)
             terminals += s.bv.opportunities[i].kind == LITRYN_LINEBREAK_MANDATORY;
-        for (unsigned objective = 0; objective < 2; ++objective)
-            for (unsigned start = 0; start < 2; ++start)
-                for (unsigned history = 0; history < 4; ++history)
-                    for (litryn_layout_unit width = 25; width <= 85; width += 15)
-                    {
-                        litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, width);
-                        q.selection = (litryn_paragraph_selection)objective;
-                        q.start_aligned = start != 0;
-                        if (q.start_aligned)
-                            q.spacing_policy = NULL;
-                        if (q.start_aligned && q.selection != LITRYN_PARAGRAPH_SELECTION_FIT_FIRST)
-                            continue;
-                        q.scoring = (litryn_paragraph_scoring){.line_penalty = 10};
-                        if (history == 1)
-                            q.scoring.adjacent_fitness_demerits = 10000;
-                        if (history == 2)
-                            q.scoring.double_discretionary_demerits = 10000;
-                        if (history == 3)
-                            q.scoring.final_discretionary_demerits = 10000;
-                        litryn_paragraph_optimizer_report exact, fast;
-                        litryn_paragraph_optimizer_view reference, actual;
-                        CHECK(optimize(&q, &exact, &reference));
-                        if (fixture_index < 2)
-                            CHECK(exhaustive(&s, &q, &reference));
-                        CHECK(litryn_paragraph_optimizer_build_interactive(
-                                  litryn_allocator_system(), &q,
-                                  &(litryn_paragraph_interactive_options){
-                                      .spacing_intrinsic = intrinsic,
-                                      .spacing_intrinsic_user = &p,
-                                      .complete_traversal = true},
-                                  &fast) == LITRYN_OK &&
-                              fast.result);
-                        CHECK(litryn_paragraph_optimizer_get(fast.result, &actual) == LITRYN_OK);
-                        CHECK(value_fingerprint(&reference) == value_fingerprint(&actual));
-                        /* Existing terminal score-bound pruning can omit one losing
-                         * terminal fitness state. Nonterminal indices stay unchanged. */
-                        CHECK(fast.work.states <= exact.work.states &&
-                              exact.work.states - fast.work.states <= terminals);
-                        if (!history && fast.work.edges < exact.work.edges)
-                            reduced = true;
-                        if (history)
-                            CHECK(fast.work.edges == exact.work.edges);
-                        litryn_paragraph_optimizer_destroy(fast.result);
-                        litryn_paragraph_optimizer_destroy(exact.result);
-                    }
+        for (unsigned start = 0; start < 2; ++start)
+            for (unsigned history = 0; history < 4; ++history)
+                for (litryn_layout_unit width = 25; width <= 85; width += 15)
+                {
+                    litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, width);
+                    q.start_aligned = start != 0;
+                    if (q.start_aligned)
+                        q.spacing_policy = NULL;
+                    q.scoring = (litryn_paragraph_scoring){.line_penalty = 10};
+                    if (history == 1)
+                        q.scoring.adjacent_fitness_demerits = 10000;
+                    if (history == 2)
+                        q.scoring.double_discretionary_demerits = 10000;
+                    if (history == 3)
+                        q.scoring.final_discretionary_demerits = 10000;
+                    litryn_paragraph_optimizer_report exact, fast;
+                    litryn_paragraph_optimizer_view reference, actual;
+                    CHECK(optimize(&q, &exact, &reference));
+                    if (fixture_index < 2)
+                        CHECK(exhaustive(&s, &q, &reference));
+                    CHECK(
+                        litryn_paragraph_optimizer_build_interactive(
+                            litryn_allocator_system(), &q,
+                            &(litryn_paragraph_interactive_options){.spacing_intrinsic = intrinsic,
+                                                                    .spacing_intrinsic_user = &p,
+                                                                    .complete_traversal = true},
+                            &fast) == LITRYN_OK &&
+                        fast.result);
+                    CHECK(litryn_paragraph_optimizer_get(fast.result, &actual) == LITRYN_OK);
+                    CHECK(value_fingerprint(&reference) == value_fingerprint(&actual));
+                    /* Existing terminal score-bound pruning can omit one losing
+                     * terminal fitness state. Nonterminal indices stay unchanged. */
+                    CHECK(fast.work.states <= exact.work.states &&
+                          exact.work.states - fast.work.states <= terminals);
+                    /* Fitness demerits read a state's history and keep the frontier whole;
+                     * the hyphen costs read only its hyphen ending, by which it folds. */
+                    if (history != 1 && fast.work.edges < exact.work.edges)
+                        reduced = true;
+                    if (history == 1)
+                        CHECK(fast.work.edges == exact.work.edges);
+                    else
+                        CHECK(fast.work.edges <= exact.work.edges);
+                    litryn_paragraph_optimizer_destroy(fast.result);
+                    litryn_paragraph_optimizer_destroy(exact.result);
+                }
         /* Huge coefficients still produce the same checked operational error,
          * including when worse partial scores are absent from the active frontier. */
         litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 40);
@@ -1389,8 +1416,72 @@ static bool history_independent_frontier(void)
         cleanup(&s);
     }
     CHECK(reduced);
-    puts("PASS history-independent frontier: exhaustive ties, both objectives, stored-state order, "
+    puts("PASS history-independent frontier: exhaustive ties, both alignments, stored-state order, "
          "history-cost guards, arithmetic refusal and fewer charged edges");
+    return true;
+}
+
+/* A word-spacing policy reading the space's final bidi level, and its certificate. */
+static litryn_result level_capacity(void *user, const litryn_spacing_policy_request *q,
+                                    litryn_spacing_capacity *out)
+{
+    litryn_result status = capacity(user, q, out);
+    if (status != LITRYN_OK)
+        return status;
+    out->stretch += q->level & 1U ? 0 : 6;
+    return LITRYN_OK;
+}
+
+static litryn_result level_intrinsic(void *user, const litryn_spacing_intrinsic_request *q,
+                                     litryn_spacing_intrinsic_certificate *out)
+{
+    *out = (litryn_spacing_intrinsic_certificate){.unsuppressed_valid = true,
+                                                  .suppressed_valid = true};
+    return level_capacity(user, &(litryn_spacing_policy_request){.level = q->level},
+                          &out->capacity);
+}
+
+/* Text against its paragraph's direction (Latin in a right-to-left paragraph, Hebrew in a
+ * left-to-right one) is embedded a level above it, and L1 resets a space ending a line to the
+ * paragraph's level: such a space is indexed when its policy answers the same at both levels
+ * and composed exactly when it does not. Either way the result equals the exact search. */
+static bool embedded_level_spaces(void)
+{
+    const char *texts[] = {"aa bb cc dd ee ff gg hh ii jj kk ll mm nn oo pp",
+                           "\xd7\x90\xd7\x91 \xd7\x92\xd7\x93 \xd7\x94\xd7\x95 "
+                           "\xd7\x96\xd7\x97 \xd7\x98\xd7\x99 \xd7\x9b\xd7\x9c "
+                           "\xd7\x9e\xd7\xa0 \xd7\xa1\xd7\xa2"};
+    const litryn_typesetting_direction directions[] = {LITRYN_TYPESETTING_RTL,
+                                                       LITRYN_TYPESETTING_LTR};
+    for (size_t ti = 0; ti < 2; ++ti)
+        for (unsigned dependent = 0; dependent < 2; ++dependent)
+            for (int64_t width = 45; width <= 125; width += 20)
+            {
+                setup s = {0};
+                backend b = {0};
+                CHECK(prepare(&s, texts[ti], 0, &b, directions[ti]));
+                language lp = {0};
+                litryn_hyphenation_result *h;
+                CHECK(hyphenate(&s, &lp, &h));
+                spacing p = {.stretch = 20, .shrink = 5};
+                litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, width);
+                if (dependent)
+                    q.spacing_policy = level_capacity;
+                litryn_paragraph_interactive_work w;
+                CHECK(prepared_differential(
+                    &q,
+                    &(litryn_paragraph_interactive_options){
+                        .spacing_intrinsic = dependent ? level_intrinsic : intrinsic,
+                        .spacing_intrinsic_user = &p},
+                    &w));
+                /* Independent of level, every line is indexed; dependent, every line holding a
+                 * space is composed (only a last line of one word is not). */
+                CHECK(dependent ? w.materializations > w.safe_queries
+                                : w.safe_queries && !w.materializations);
+                litryn_hyphenation_destroy(h);
+                cleanup(&s);
+            }
+    puts("embedded-level spaces: indexed when certified at both levels, exact otherwise");
     return true;
 }
 
@@ -1411,6 +1502,7 @@ static bool fast_suite(void)
     CHECK(fast_seeded());
     CHECK(fast_fragments());
     CHECK(fast_capacity_limits());
+    CHECK(embedded_level_spaces());
     CHECK(fast_failures());
     CHECK(fast_individual_contract());
     CHECK(fast_locality());

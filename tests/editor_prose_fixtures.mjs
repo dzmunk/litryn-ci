@@ -33,22 +33,15 @@ export function variedParagraph(i) {
 // Blank lines frame the body, so splitting on them yields [head, ...paragraphs, closing brace].
 export function documentSource(
     body,
-    {
-        policy = 2,
-        auto = true,
-        tracking = false,
-        language = 'en-us',
-        optical = true,
-        expansion = true,
-    } = {},
+    { auto = true, tracking = false, language = 'en-us', optical = true, expansion = true } = {},
 ) {
-    return `\\style(basic, font-family:"Tinos",font-size:12pt,language:"${language}", objective:${policy === 1 ? 'score-only' : 'fit-first'},align:justify,hyphenate:${auto ? 'true' : 'false'},${expansion ? 'glyph-scaling:(min:99%,max:101%),' : ''}${tracking ? 'letter-spacing:(min:-0.4%,max:0.8%),' : ''}protrusion:${optical ? 'true' : 'false'})
+    return `\\style(basic, font-family:"Tinos",font-size:12pt,language:"${language}", align:justify,hyphenate:${auto ? 'true' : 'false'},${expansion ? 'glyph-scaling:(min:99%,max:101%),' : ''}${tracking ? 'letter-spacing:(min:-0.4%,max:0.8%),' : ''}protrusion:${optical ? 'true' : 'false'})
 \\document(style: basic)\n\\paginate(text,margin:(right:1in,left:1in)){\n\n${body}\n\n}\n`;
 }
-export function fixtures(policy = 2) {
+export function fixtures() {
     const rows = [];
     const add = (name, body, options = {}) =>
-        rows.push({ name, source: documentSource(body, { policy, ...options }), body });
+        rows.push({ name, source: documentSource(body, options), body });
     for (const n of [1, 10, 100])
         for (const varied of [false, true])
             for (const tracking of [false, true])
@@ -88,17 +81,17 @@ export function fixtures(policy = 2) {
     add('short-paragraphs-1000', Array(1000).fill('Alpha beta. Hello.').join('\n\n'), {
         auto: false,
     });
-    for (const language of ['en', 'en-gb', 'da-dk'])
-        add(`unavailable-${language}`, paragraph, { language });
+    // A language whose tag finds no hyphenation patterns.
+    add('unavailable-ja', paragraph, { language: 'ja' });
     const english = readFileSync(
         new URL('../examples/editor-typography.litryn', import.meta.url),
         'utf8',
     );
     const body = storyBody(english);
-    // Keep the existing body, page/font/language; only the document style's options change.
-    const open = english.indexOf('\\style(basic, ') + '\\style(basic, '.length,
-        end = english.indexOf(')\n\\document(', open);
-    const book = `objective: ${policy === 1 ? 'score-only' : 'fit-first'}, align: justify, hyphenate: true, glyph-scaling: (min: 99%, max: 101%), protrusion: true`;
+    // Keep the existing body, page/font/language; only the document's own options change.
+    const open = english.indexOf('\\document(') + '\\document('.length,
+        end = english.indexOf(')\n\\paginate(', open);
+    const book = `align: justify, hyphenate: true, glyph-scaling: (min: 99%, max: 101%), protrusion: true`;
     rows.push({
         name: 'english-book',
         body,
@@ -111,10 +104,7 @@ export function fixtures(policy = 2) {
     rows.push({
         name: 'danish-original',
         body: storyBody(danish),
-        source: danish.replace(
-            'objective: score-only',
-            `objective: ${policy === 1 ? 'score-only' : 'fit-first'}`,
-        ),
+        source: danish,
     });
     const da = [
         'København har grønne træer og blåbær.',

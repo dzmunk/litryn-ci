@@ -1,0 +1,2811 @@
+/* Generated content: Lua calls, generated notes, figures and visuals, stand-ins, left-out text. */
+#include "test_editor_session.h"
+
+/* Generated notes (doc.footnote, doc.endnote) pair their marks and bodies by their marks'
+ * occurrences: edits that move those occurrences (text before them, an authored note before a
+ * generated one, a second generated note) compose as a cold trusted session over the same bytes
+ * does, with plans and pages kept and verified or not. */
+static bool generated_notes_equal_cold(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char original[] =
+        "\\command(fn){ return doc.footnote('A generated note.') }\n"
+        "\\command(en, takes: inline){ return doc.endnote{body = doc.forward(body)} }\n"
+        "\\paginate(t){\nText\\fn{} and\\en{typed} more\\footnote{Authored.}.\n\n"
+        "\\endnotes\n}\n";
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                  original, sizeof(original) - 1, NULL, 0, NULL,
+                                                  &s) == LITRYN_OK);
+    litryn_u64 sequence = 0;
+    litryn_editor_receipt receipt;
+#define RUN(...) \
+    do \
+    { \
+        litryn_editor_command c = {.sequence = ++sequence, \
+                                   .revision = litryn_editor_session_state(s).revision, \
+                                   __VA_ARGS__}; \
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK && \
+              receipt.status == LITRYN_OK); \
+    } while (0)
+#define EDIT(from, to, text) \
+    do \
+    { \
+        const litryn_editor_source_change change = {(from), (to), (text), strlen(text)}; \
+        RUN(.kind = LITRYN_EDITOR_SOURCE_EDIT, .changes = &change, .count = 1); \
+    } while (0)
+    RUN(.kind = LITRYN_EDITOR_TRUST);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, true, &report));
+    const size_t text = (size_t)(strstr(original, "Text") - original);
+    static const char *const edits[] = {"Before ", "an\\footnote{Earlier.} ",
+                                        "x\\fn{} y\\endnote{Authored end.} "};
+    for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
+    {
+        EDIT(text, text, edits[i]);
+        CHECK(litryn_editor_session_trusted(s));
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(same_as_cold(s, true, &report));
+    }
+    /* Undone, the first bytes again. */
+    for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
+    {
+        RUN(.kind = LITRYN_EDITOR_UNDO);
+    }
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, true, &report));
+#undef EDIT
+#undef RUN
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    session_native.reuse_plans = false;
+    session_native.verify_pages = false;
+    puts(reuse ? "PASS generated notes, kept and verified, compose as a cold session's"
+               : "PASS generated notes compose as a cold session's");
+    return true;
+}
+
+/* Generated figures (doc.figure of a doc.group holding doc.place, LANGUAGE §9) read their
+ * picture as its source spelling: edits before them, an authored figure written before one (which
+ * renumbers it), a Lua edit moving its caption above it and an undo compose as a cold trusted
+ * session over the same bytes does, with plans and pages kept and verified or not. */
+static bool generated_figures_equal_cold(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char original[] =
+        "\\artwork(chart){\\rectangle(x: 0mm, y: 0mm, width: 20mm, height: 6mm, fill: black)}\n"
+        "\\command(fig, inputs: (n: 1), returns: blocks){ return doc.figure{id = 'f' .. n, body = "
+        "{doc.group{width = 30 * mm, height = 8 * mm, alt = 'Bars', body = doc.place{'chart'}}, "
+        "doc.caption{body = 'Chart ' .. n}}} }\n"
+        "\\paginate(t){\nText and \\ref(f2).\n\n\\fig(n: 1)\n\nMore.\n\n\\fig(n: 2)\n}\n";
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                  original, sizeof(original) - 1, NULL, 0, NULL,
+                                                  &s) == LITRYN_OK);
+    litryn_u64 sequence = 0;
+    litryn_editor_receipt receipt;
+#define RUN(...) \
+    do \
+    { \
+        litryn_editor_command c = {.sequence = ++sequence, \
+                                   .revision = litryn_editor_session_state(s).revision, \
+                                   __VA_ARGS__}; \
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK && \
+              receipt.status == LITRYN_OK); \
+    } while (0)
+    RUN(.kind = LITRYN_EDITOR_TRUST);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, true, &report));
+    const size_t text = (size_t)(strstr(original, "Text") - original);
+    const size_t more = (size_t)(strstr(original, "More.") - original);
+    const size_t body = (size_t)(strstr(original, "body = {doc.group") - original) + 8;
+    const size_t group_end = (size_t)(strstr(original, "}}, doc.caption") - original) + 3;
+    const size_t caption_end = (size_t)(strstr(original, "n}}} }") - original) + 2;
+
+    /* Text before both, an authored figure between them, and the caption moved above. */
+    const struct
+    {
+        size_t from, to;
+        const char *text;
+    } edits[] = {
+        {text, text, "Before "},
+        {more, more,
+         "\\figure(by-hand){\\group(width: 10mm, height: 5mm){\\chart}\\caption{By hand.}}\n\n"},
+    };
+
+    for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
+    {
+        size_t length = 0;
+        const unsigned char *now = litryn_editor_session_bytes(s, &length);
+        const size_t shift = i ? strlen(edits[0].text) : 0;
+        CHECK(length > edits[i].to + shift && now);
+        const litryn_editor_source_change change = {edits[i].from + shift, edits[i].to + shift,
+                                                    edits[i].text, strlen(edits[i].text)};
+        RUN(.kind = LITRYN_EDITOR_SOURCE_EDIT, .changes = &change, .count = 1);
+        CHECK(litryn_editor_session_trusted(s));
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(same_as_cold(s, true, &report));
+    }
+    /* In the Lua: the caption first, so each is set above its picture; trusted again. */
+    {
+        const char *caption = "doc.caption{body = 'Chart ' .. n}, ";
+        char moved[256];
+        const size_t group = group_end - body;
+        CHECK(group + strlen(caption) < sizeof(moved));
+        memcpy(moved, caption, strlen(caption));
+        memcpy(moved + strlen(caption), original + body, group - 1);
+        moved[strlen(caption) + group - 1] = 0;
+        const litryn_editor_source_change change = {body, caption_end, moved, strlen(moved)};
+        RUN(.kind = LITRYN_EDITOR_SOURCE_EDIT, .changes = &change, .count = 1);
+        CHECK(!litryn_editor_session_trusted(s));
+        RUN(.kind = LITRYN_EDITOR_TRUST);
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(same_as_cold(s, true, &report));
+    }
+    /* Undone, the first bytes again, trusted once more. */
+    for (size_t i = 0; i < 3; ++i)
+    {
+        RUN(.kind = LITRYN_EDITOR_UNDO);
+    }
+    size_t length = 0;
+    const unsigned char *back = litryn_editor_session_bytes(s, &length);
+    CHECK(length == sizeof(original) - 1 && !memcmp(back, original, length));
+    if (!litryn_editor_session_trusted(s))
+    {
+        RUN(.kind = LITRYN_EDITOR_TRUST);
+    }
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, true, &report));
+#undef RUN
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    session_native.reuse_plans = false;
+    session_native.verify_pages = false;
+    puts(reuse ? "PASS generated figures, kept and verified, compose as a cold session's"
+               : "PASS generated figures compose as a cold session's");
+    return true;
+}
+
+/* Trust is bound to the Lua bytes reached (LANGUAGE §9 "Trust"): prose, options and offsets
+ * keep it (the digest of the spliced authored result equals the full lowering's the grant read);
+ * an edit of a Lua body lapses it until granted again; Lua edited back to the granted bytes is
+ * trusted again, and a new grant replaces the old. A grant failing at any allocation grants
+ * nothing and leaks nothing. */
+static bool trust_follows_lua_bytes(bool reuse)
+{
+    /* With plans and pages reused and verified, a stand-in's story is never kept for trust. */
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char original[] = "\\lua{function f() return 1 end}\n"
+                                   "\\command(g){ return doc.text('x') }\n"
+                                   "\\paginate(t){Hello \\g.}\n";
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                  original, sizeof(original) - 1, NULL, 0, NULL,
+                                                  &s) == LITRYN_OK);
+    CHECK(!litryn_editor_session_trusted(s) && !litryn_editor_session_authorized(s));
+    litryn_u64 sequence = 0;
+    litryn_editor_receipt receipt;
+#define RUN(...) \
+    do \
+    { \
+        litryn_editor_command c = {.sequence = ++sequence, \
+                                   .revision = litryn_editor_session_state(s).revision, \
+                                   __VA_ARGS__}; \
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK && \
+              receipt.status == LITRYN_OK); \
+    } while (0)
+#define EDIT(from, to, text) \
+    do \
+    { \
+        const litryn_editor_source_change change = {(from), (to), (text), strlen(text)}; \
+        RUN(.kind = LITRYN_EDITOR_SOURCE_EDIT, .changes = &change, .count = 1); \
+    } while (0)
+    /* Opened untrusted, the page renders with stand-ins; granted, the same bytes compose as a
+     * cold trusted session's, nothing kept from before the grant. */
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, false, &report));
+    RUN(.kind = LITRYN_EDITOR_TRUST);
+    CHECK(litryn_editor_session_trusted(s) && litryn_editor_session_authorized(s));
+    /* What was composed before the grant is never output, even granted. */
+    litryn_vector early = {0};
+    CHECK(litryn_editor_session_facts(s, report.revision, report.publication, 16 * 1024 * 1024,
+                                      &early) != LITRYN_OK &&
+          !early.length);
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, true, &report));
+    /* Prose, before and after the Lua, and a new line moving every body: trust holds. */
+    const size_t hello = (size_t)(strstr(original, "Hello") - original);
+    EDIT(hello + 1, hello + 2, "a");
+    EDIT(0, 0, "\n\n");
+    CHECK(litryn_editor_session_trusted(s));
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    /* A helper's body: asks again; Undo returns the granted bytes and their trust. */
+    const size_t one = (size_t)(strstr(original, "return 1") - original) + 2 + 7;
+    EDIT(one, one + 1, "2");
+    CHECK(!litryn_editor_session_trusted(s) && !litryn_editor_session_authorized(s));
+    /* The page renders with its call a needs-trust stand-in (LANGUAGE §9), as a cold
+     * untrusted session paints it; nothing is output from it. */
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, false, &report));
+    litryn_vector out = {0};
+    litryn_native_preflight preflight;
+    CHECK(litryn_editor_session_facts(s, report.revision, report.publication, 1 << 20, &out) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          litryn_editor_session_preflight(s, report.revision, report.publication, &preflight) ==
+              LITRYN_ERROR_INVALID_ARGUMENT &&
+          litryn_editor_session_proof(s, report.revision, report.publication, true, 0, 1 << 20,
+                                      false, &out) == LITRYN_ERROR_INVALID_ARGUMENT &&
+          !out.length);
+    RUN(.kind = LITRYN_EDITOR_UNDO);
+    CHECK(litryn_editor_session_trusted(s));
+    /* Trusted again, the stand-ins are gone: the page is a cold trusted session's. */
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, true, &report));
+    /* A command's body likewise; granted again, the earlier bytes are no longer trusted. */
+    const size_t x = (size_t)(strstr(original, "'x'") - original) + 2 + 1;
+    EDIT(x, x + 1, "y");
+    CHECK(!litryn_editor_session_trusted(s));
+    RUN(.kind = LITRYN_EDITOR_TRUST);
+    CHECK(litryn_editor_session_trusted(s));
+    RUN(.kind = LITRYN_EDITOR_UNDO);
+    CHECK(!litryn_editor_session_trusted(s));
+    RUN(.kind = LITRYN_EDITOR_REDO);
+    CHECK(litryn_editor_session_trusted(s));
+    /* A new Lua body is new Lua. */
+    EDIT(0, 0, "\\lua{function h() end}");
+    CHECK(!litryn_editor_session_trusted(s));
+#undef EDIT
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    /* A grant failing at an allocation grants nothing. */
+    for (size_t fail = 1;; ++fail)
+    {
+        memory = (test_allocator_state){0};
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                      original, sizeof(original) - 1, NULL, 0, NULL,
+                                                      &s) == LITRYN_OK);
+        memory.fail_on_attempt = memory.attempts + fail;
+        litryn_editor_command c = {.sequence = 1, .revision = 1, .kind = LITRYN_EDITOR_TRUST};
+        const litryn_result r = litryn_editor_session_execute(s, &c, &receipt);
+        const bool failed =
+            memory.fail_on_attempt != 0 && memory.attempts >= memory.fail_on_attempt;
+        memory.fail_on_attempt = 0;
+        if (!failed)
+        {
+            CHECK(r == LITRYN_OK && receipt.status == LITRYN_OK &&
+                  litryn_editor_session_trusted(s));
+            litryn_editor_session_destroy(s);
+            CHECK(!memory.live_count && !memory.metadata_error);
+            break;
+        }
+        CHECK(!litryn_editor_session_trusted(s));
+        litryn_editor_session_destroy(s);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+#undef RUN
+    session_native.reuse_plans = false;
+    session_native.verify_pages = false;
+    puts("PASS trust is bound to the Lua bytes reached: prose keeps it, Lua asks again");
+    return true;
+}
+
+/* The current facts equal composing the same bytes cold with `files`, by the default search or the
+ * complete one (the reference), with no reuse. */
+static bool files_equal_cold(litryn_editor_session *s, const litryn_live_report *warm_report,
+                             const litryn_live_file *files, size_t count, bool reference)
+{
+    size_t length = 0;
+    const unsigned char *source = litryn_editor_session_bytes(s, &length);
+    test_allocator_state memory = {0};
+    litryn_live_native_policy native = session_native;
+    native.reference_search = reference;
+    native.reuse_plans = false;
+    native.verify_pages = false;
+    litryn_live_policy policy = session_policy();
+    policy.native = &native;
+    litryn_editor_session *cold = NULL;
+    litryn_live_report report;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 7, &policy,
+                                                  (const char *)source, length, files, count, NULL,
+                                                  &cold) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(cold, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    litryn_vector warm = {0}, expected = {0};
+    CHECK(litryn_editor_session_facts(s, warm_report->revision, warm_report->publication,
+                                      16 * 1024 * 1024, &warm) == LITRYN_OK);
+    CHECK(litryn_editor_session_facts(cold, report.revision, report.publication, 16 * 1024 * 1024,
+                                      &expected) == LITRYN_OK);
+    CHECK(warm.length == expected.length && !memcmp(warm.data, expected.data, expected.length));
+    litryn_vector_destroy(&warm);
+    litryn_vector_destroy(&expected);
+    litryn_editor_session_destroy(cold);
+    CHECK(!memory.live_count);
+    return true;
+}
+
+/* An image file that is there but does not read (a PNG whose data's checksum is damaged, 3216),
+ * held at Open (LANGUAGE "Problems and their stand-ins"): the image on a page is left out and the
+ * one in text stands as its bytes, each listed once where its file is named; the rest publishes,
+ * equal to a cold compile and to the reference. Good bytes at the path clear both. */
+static bool file_stand_ins_equal_cold(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char source[] =
+        "\\page(p,width:4in,height:4in){\\image(\"images/a.png\",x:1in,y:1in)\n"
+        "\\frame(f,x:0.5in,y:2in,width:3in,height:1.5in){Before \\image(\"images/a.png\","
+        "height:9pt) after.}}\n";
+    unsigned char damaged[sizeof(test_png_bytes)];
+    memcpy(damaged, test_png_bytes, sizeof(damaged));
+    damaged[sizeof(damaged) - 30] ^= 0xffu; /* In the image data: its checksum fails. */
+    const litryn_live_file files[] = {{"images/a.png", 12, damaged, sizeof(damaged)}};
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy, source,
+                                                  sizeof(source) - 1, files, 1, NULL,
+                                                  &s) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(files_equal_cold(s, &report, files, 1, false) &&
+          files_equal_cold(s, &report, files, 1, true));
+    litryn_editor_problem out[8];
+    const size_t count = litryn_editor_session_problems_from(s, &report, 0, out, 8);
+    const size_t page = (size_t)(strstr(source, "\\image") - source);
+    const size_t text = (size_t)(strstr(source, "Before \\image") - source) + 7;
+    bool on_page = false, in_text = false;
+    for (size_t i = 0; i < count; ++i)
+    {
+        CHECK(out[i].code ==
+              LITRYN_PUBLISHING_HINT_PROBLEM_BASE + LITRYN_PUBLISHING_HINT_IMAGE_DAMAGED);
+        on_page |= out[i].from == page;
+        in_text |= out[i].from == text;
+    }
+    if (count != 2 || !on_page || !in_text)
+    {
+        for (size_t i = 0; i < count; ++i)
+        {
+            fprintf(stderr, "file stand-in: problem %zu at %zu..%zu\n", out[i].code, out[i].from,
+                    out[i].to);
+        }
+    }
+    CHECK(count == 2 && on_page && in_text);
+    CHECK(litryn_editor_session_library_supply(s, "images/a.png", test_png_bytes,
+                                               sizeof(test_png_bytes)) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    {
+        /* A placement past what the good file's pixels print sharply only warns. */
+        const size_t now = litryn_editor_session_problems_from(s, &report, 0, out, 8);
+        for (size_t i = 0; i < now; ++i)
+        {
+            CHECK(out[i].code >= LITRYN_PUBLISHING_WARNING_BASE);
+        }
+    }
+    const litryn_live_file good[] = {{"images/a.png", 12, test_png_bytes, sizeof(test_png_bytes)}};
+    CHECK(files_equal_cold(s, &report, good, 1, false) &&
+          files_equal_cold(s, &report, good, 1, true));
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    return true;
+}
+
+/* Files missing, differing from their pins or no usable font (LANGUAGE "Problems and their
+ * stand-ins"): an image on a page is left out, one in text stands as its bytes, and a declared face
+ * is set in the default family's; each is listed once where its file is named, Dependencies names
+ * each file still to supply, and the rest publishes, equal to a cold compile and to the reference.
+ * Supplying the files clears every problem. */
+static bool missing_files_equal_cold(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char source[] =
+        "\\font(\"Serif\", file: \"fonts/serif.ttf\")\n"
+        "\\font(\"Serif\", file: \"fonts/serif-bold.ttf\", font-weight: 700)\n"
+        "\\font(\"Tinos\", file: \"fonts/tinos.ttf\")\n"
+        "\\style(body, font-family: \"Serif\")\n"
+        "\\page(p,width:4in,height:4in){\\image(\"images/a.png\",x:1in,y:1in)\n"
+        "\\image(\"images/"
+        "b.png\",sha256:\"0000000000000000000000000000000000000000000000000000000000"
+        "000000\",x:2in,y:1in)\n"
+        "\\frame(f,x:0.5in,y:2in,width:3in,height:1.5in){\\block(body){Before "
+        "\\image(\"images/a.png\",height:9pt) \\strong{after}.}}}\n";
+    litryn_vector tinos;
+    CHECK(read_fixture(LITRYN_TEST_ROOT "/dependencies/fonts/tinos/Tinos-Regular.ttf", &tinos));
+    static const unsigned char not_font[] = "not a font";
+    const litryn_live_file files[] = {{"fonts/serif-bold.ttf", 20, not_font, sizeof(not_font) - 1},
+                                      {"fonts/tinos.ttf", 15, tinos.data, tinos.length},
+                                      {"images/b.png", 12, test_png_bytes, sizeof(test_png_bytes)}};
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy, source,
+                                                  sizeof(source) - 1, files, 3, NULL,
+                                                  &s) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(files_equal_cold(s, &report, files, 3, false) &&
+          files_equal_cold(s, &report, files, 3, true));
+
+    static const struct
+    {
+        const char *at;
+        size_t code;
+    } expected[] = {
+        {"\\font(\"Serif\", file: \"fonts/serif.ttf\")", LITRYN_PUBLISHING_HINT_FILE_MISSING},
+        {"\\font(\"Serif\", file: \"fonts/serif-bold", LITRYN_PUBLISHING_HINT_FONT_REFUSED},
+        {"\\image(\"images/a.png\",x:", LITRYN_PUBLISHING_HINT_FILE_MISSING},
+        {"\\image(\"images/b.png\"", LITRYN_PUBLISHING_HINT_FILE_PIN},
+        {"\\image(\"images/a.png\",height", LITRYN_PUBLISHING_HINT_FILE_MISSING}};
+
+    litryn_editor_problem out[16];
+    const size_t count = litryn_editor_session_problems_from(s, &report, 0, out, 16);
+    bool found[5] = {false};
+    for (size_t i = 0; i < count; ++i)
+    {
+        for (size_t e = 0; e < 5; ++e)
+        {
+            found[e] |= out[i].from == (size_t)(strstr(source, expected[e].at) - source) &&
+                        out[i].code == LITRYN_PUBLISHING_HINT_PROBLEM_BASE + expected[e].code;
+        }
+    }
+    if (count != 5 || !found[0] || !found[1] || !found[2] || !found[3] || !found[4])
+    {
+        for (size_t i = 0; i < count; ++i)
+        {
+            fprintf(stderr, "missing files: problem %zu at %zu..%zu\n", out[i].code, out[i].from,
+                    out[i].to);
+        }
+    }
+    CHECK(count == 5 && found[0] && found[1] && found[2] && found[3] && found[4]);
+    litryn_vector json = {0};
+    CHECK(litryn_editor_session_library_state(s, litryn_editor_session_state(s).revision,
+                                              1024 * 1024, &json) == LITRYN_OK &&
+          litryn_vector_append(&json, "", 1) == LITRYN_OK);
+    const char *listed =
+        strstr(json.data, "\"unresolved\":[{\"path\":\"images/a.png\",\"status\":\"missing\"},"
+                          "{\"path\":\"images/b.png\",\"status\":\"pin-differs\"},"
+                          "{\"path\":\"fonts/serif.ttf\",\"status\":\"missing\"}]");
+    if (!listed)
+    {
+        const char *at = strstr(json.data, "\"unresolved\"");
+        fprintf(stderr, "missing files: listed %.300s\n", at ? at : "nothing");
+    }
+    CHECK(listed);
+    litryn_vector_destroy(&json);
+    /* What is supplied composes: every problem goes. */
+    CHECK(litryn_editor_session_library_supply(s, "fonts/serif.ttf", tinos.data, tinos.length) ==
+              LITRYN_OK &&
+          litryn_editor_session_library_supply(s, "fonts/serif-bold.ttf", tinos.data,
+                                               tinos.length) == LITRYN_OK &&
+          litryn_editor_session_library_supply(s, "images/a.png", test_png_bytes,
+                                               sizeof(test_png_bytes)) == LITRYN_OK);
+    size_t length = 0;
+    const char *bytes = (const char *)litryn_editor_session_bytes(s, &length);
+    const char *zeros = strstr(bytes, "sha256:\"") + 8;
+    unsigned char digest[32];
+    char hex[65];
+    CHECK(litryn_resource_digest(test_png_bytes, sizeof(test_png_bytes), digest) == LITRYN_OK);
+    for (size_t b = 0; b < 32; ++b)
+    {
+        (void)snprintf(hex + 2 * b, 3, "%02x", digest[b]);
+    }
+    const litryn_editor_source_change change = {(size_t)(zeros - bytes),
+                                                (size_t)(zeros - bytes) + 64, hex, 64};
+    const litryn_editor_command repin = {.sequence = 1,
+                                         .revision = litryn_editor_session_state(s).revision,
+                                         .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                         .changes = &change,
+                                         .count = 1};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(s, &repin, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    const size_t now = litryn_editor_session_problems_from(s, &report, 0, out, 16);
+    for (size_t i = 0; i < now; ++i)
+    {
+        CHECK(out[i].code >= LITRYN_PUBLISHING_WARNING_BASE);
+    }
+    const litryn_live_file good[] = {{"fonts/serif.ttf", 15, tinos.data, tinos.length},
+                                     {"fonts/serif-bold.ttf", 20, tinos.data, tinos.length},
+                                     {"fonts/tinos.ttf", 15, tinos.data, tinos.length},
+                                     {"images/a.png", 12, test_png_bytes, sizeof(test_png_bytes)},
+                                     {"images/b.png", 12, test_png_bytes, sizeof(test_png_bytes)}};
+    CHECK(files_equal_cold(s, &report, good, 5, false) &&
+          files_equal_cold(s, &report, good, 5, true));
+    litryn_editor_session_destroy(s);
+    litryn_vector_destroy(&tinos);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    return true;
+}
+
+/* Names a missing library would give, and a style no declaration gives (LANGUAGE "Problems and
+ * their stand-ins"): the `\use` is left out (3002), a dotted name in a style's value whose
+ * qualifier names no held library or value is no shared value (3029), its property left out, and
+ * an artwork frame's `text-style:` naming no style is left out (3170). The rest publishes, equal
+ * to a cold compile and to the reference; supplying the library clears its problems. */
+static bool library_names_equal_cold(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char source[] =
+        "\\use(house, file: \"styles/house.litryn\")\n"
+        "\\style(body, font-size: 10pt, color: house.masthead.ink, space-after: kit.gap)\n"
+        "\\artwork(running){\\frame(folio, x: 0.5in, y: 3in, width: 2in, height: 0.3in, "
+        "text-style: nosuch){Folio}}\n"
+        "\\paginate(s, width: 4in, height: 4in, decorations: [running], text-style: body){First "
+        "paragraph.}\n";
+    static const char library[] = "\\let(masthead: (gap: 9pt, ink: (r: 140, g: 40, b: 20)))\n";
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy, source,
+                                                  sizeof(source) - 1, NULL, 0, NULL,
+                                                  &s) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(files_equal_cold(s, &report, NULL, 0, false) &&
+          files_equal_cold(s, &report, NULL, 0, true));
+
+    static const struct
+    {
+        const char *at;
+        size_t code;
+    } expected[] = {{"\\use(house", LITRYN_PUBLISHING_HINT_FILE_MISSING},
+                    {"house.masthead.ink", LITRYN_PUBLISHING_HINT_VALUE_UNKNOWN},
+                    {"kit.gap", LITRYN_PUBLISHING_HINT_VALUE_UNKNOWN},
+                    {"nosuch", LITRYN_PUBLISHING_HINT_STYLE_UNKNOWN}};
+
+    litryn_editor_problem out[16];
+    size_t count = litryn_editor_session_problems_from(s, &report, 0, out, 16);
+    bool found[4] = {false};
+    for (size_t i = 0; i < count; ++i)
+    {
+        for (size_t e = 0; e < 4; ++e)
+        {
+            found[e] |= out[i].from == (size_t)(strstr(source, expected[e].at) - source) &&
+                        out[i].code == LITRYN_PUBLISHING_HINT_PROBLEM_BASE + expected[e].code;
+        }
+    }
+    if (count != 4 || !found[0] || !found[1] || !found[2] || !found[3])
+    {
+        for (size_t i = 0; i < count; ++i)
+        {
+            fprintf(stderr, "library names: problem %zu at %zu..%zu\n", out[i].code, out[i].from,
+                    out[i].to);
+        }
+    }
+    CHECK(count == 4 && found[0] && found[1] && found[2] && found[3]);
+
+    /* Supplied, the library's names are read: only the names nothing gives remain. */
+    CHECK(litryn_editor_session_library_supply(s, "styles/house.litryn", library,
+                                               sizeof(library) - 1) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    count = litryn_editor_session_problems_from(s, &report, 0, out, 16);
+    CHECK(
+        count == 2 &&
+        out[0].code == LITRYN_PUBLISHING_HINT_PROBLEM_BASE + LITRYN_PUBLISHING_HINT_VALUE_UNKNOWN &&
+        out[0].from == (size_t)(strstr(source, "kit.gap") - source) &&
+        out[1].code == LITRYN_PUBLISHING_HINT_PROBLEM_BASE + LITRYN_PUBLISHING_HINT_STYLE_UNKNOWN);
+    const litryn_live_file supplied[] = {
+        {"styles/house.litryn", 19, (const unsigned char *)library, sizeof(library) - 1}};
+    CHECK(files_equal_cold(s, &report, supplied, 1, false) &&
+          files_equal_cold(s, &report, supplied, 1, true));
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    return true;
+}
+
+/* Each problem built to stand in, typed one byte at a time into the middle of a paragraph as a
+ * writer types it (LANGUAGE "Problems and their stand-ins"): every revision publishes, equal to a
+ * cold compile and to the reference, the finished problem is listed with its code, and the
+ * paragraphs around it keep their own structure. Undo returns the clean document, equal to cold. */
+static bool stand_ins_equal_cold(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char original[] = "\\paginate(s){First paragraph, before.\n\nAlpha beta gamma.\n\n"
+                                   "Last paragraph, after.}\n";
+
+    static const struct
+    {
+        const char *typed;
+        size_t code;
+    } problems[] = {
+        {"\\strong{open", 1},              /* Its closer missing at its paragraph's end. */
+        {"\\emph{a", 1},                   /* Another inline body, the same recovery. */
+        {"^{x", 1},                        /* A prose script. */
+        {"\\(x+", 18},                     /* Maths not closed. */
+        {"\\ b", 12},                      /* A backslash that begins no command. */
+        {"\\strong(x){y}", 2},             /* Syntax that fits nowhere. */
+        {"\\nosuch{x}", 2005},             /* A call to no command. */
+        {"\\emph{\\heading{H}}", 3318},    /* A heading in a formatting command. */
+        {"\\strong{\\verbatim{x}}", 3319}, /* A listing in a formatting command. */
+        {"\\cell{x}", 3321},               /* A part outside its whole. */
+    };
+
+    for (size_t p = 0; p < sizeof(problems) / sizeof(problems[0]); ++p)
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *s = NULL;
+        litryn_live_policy policy = session_policy();
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                      original, sizeof(original) - 1, NULL, 0, NULL,
+                                                      &s) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        const size_t at = (size_t)(strstr(original, "gamma") - original);
+        const size_t typed = strlen(problems[p].typed);
+        litryn_u64 sequence = 0;
+        for (size_t i = 0; i < typed; ++i)
+        {
+            const litryn_editor_source_change change = {at + i, at + i, problems[p].typed + i, 1};
+            const litryn_editor_command c = {.sequence = ++sequence,
+                                             .revision = litryn_editor_session_state(s).revision,
+                                             .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                             .changes = &change,
+                                             .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK);
+            if (report.phase != LITRYN_LIVE_READY || report.status != LITRYN_OK)
+            {
+                fprintf(stderr, "%s: refused after %zu bytes\n", problems[p].typed, i + 1);
+            }
+            CHECK(report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+            CHECK(equals_cold(s, &report) && equals_reference(s, &report));
+        }
+        litryn_editor_problem out[8];
+        const size_t count = litryn_editor_session_problems_from(s, &report, 0, out, 8);
+        bool listed = false;
+        for (size_t i = 0; i < count; ++i)
+        {
+            /* Within its paragraph: a missing closer is at the paragraph's end. */
+            listed |= out[i].code == problems[p].code && out[i].from >= at &&
+                      out[i].to <= (size_t)(strstr(original, "\n\nLast") - original) + typed;
+        }
+        if (!listed)
+        {
+            for (size_t i = 0; i < count; ++i)
+            {
+                fprintf(stderr, "%s: problem %zu at %zu..%zu\n", problems[p].typed, out[i].code,
+                        out[i].from, out[i].to);
+            }
+        }
+        CHECK(listed);
+        for (size_t i = 0; i < typed; ++i)
+        {
+            const litryn_editor_command undo = {.sequence = ++sequence,
+                                                .revision = litryn_editor_session_state(s).revision,
+                                                .kind = LITRYN_EDITOR_UNDO};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            size_t length = 0;
+            const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
+            if (length == sizeof(original) - 1 && !memcmp(bytes, original, length))
+            {
+                break; /* One Undo step may hold several typed bytes. */
+            }
+        }
+        CHECK(bytes_are(s, original));
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK &&
+              litryn_editor_session_problems_from(s, &report, 0, out, 8) == 0);
+        CHECK(equals_cold(s, &report) && equals_reference(s, &report));
+        litryn_editor_session_destroy(s);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    return true;
+}
+
+/* Each problem outside text that the graph stands in for by leaving out what it is in, and one
+ * in text that evaluation finds, typed one byte at a time as a writer types it (LANGUAGE "Problems
+ * and their stand-ins"): an option of a style, of the document and of a page's object, a
+ * declaration and an object of a page tree, a call in text with a value in error, a length
+ * typed without its unit or with one no value has, a style's value only composition reads, and
+ * a second \\document.
+ * Every revision publishes, equal to a cold compile and to the reference, with and without
+ * reuse; the finished problem is listed with its code where it stands, export refuses the
+ * document until asked to write it anyway, and Undo returns the clean document. */
+static bool left_out_equal_cold(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char original[] =
+        "\\style(body, font-size: 10pt)\n\\document(style: body)\n\n"
+        "\\page(p, width: 4in, height: 4in){\n"
+        "  \\rectangle(x: 1in, y: 1in, width: 1in, height: 1in, fill: black)\n}\n\n"
+        "\\paginate(s){First paragraph.\n\nLast paragraph.}\n";
+
+    static const struct
+    {
+        const char *after, *typed;
+        size_t code;
+    } problems[] = {
+        {"font-size: 10pt", ", colr: red", 3018},            /* A style's unknown option. */
+        {"style: body", ", nosuch: 1", 3018},                /* The document's. */
+        {"height: 1in", ", nosuch: 2", 3018},                /* A page object's. */
+        {"(style: body)\n", "\\style(fill: red)\n", 3041},   /* A style with no name. */
+        {"fill: black)\n", "  \\rectangle(x: 1in)\n", 3014}, /* An object without its size. */
+        /* A call in text whose value only composition reads: the call stands as its bytes. */
+        {"{First", " \\format(font-weight: red){y}", 3035},
+        /* A length typed without its unit, and with a unit no value has: the option is left out,
+         * and with it the object it leaves without its size, one problem. */
+        {"fill: black)\n", "  \\rectangle(x: 1in, y: 1in, width: 1in, height: 2)\n", 3331},
+        {"fill: black)\n", "  \\rectangle(x: 1in, y: 1in, width: 1in, height: 2i)\n", 3332},
+        /* A value of the document's style that only composition reads: its option is left out
+         * of the style, as if not written. */
+        {"font-size: 10pt", ", align: sideways", 3035},
+        /* A second \\document: the first configures, the later one is left out. */
+        {"(style: body)\n", "\\document(font-size: 20pt)\n", 3317},
+    };
+
+    /* Where the page marks each object left out (LANGUAGE "Problems and their stand-ins"): the
+     * point its x and y give, y unread as 0, or with its height unread. */
+    const litryn_i64 inch = INT64_C(1) << 32;
+    const litryn_i64 marks[][4] = {{0},
+                                   {0},
+                                   {0},
+                                   {0},
+                                   {inch, 0, inch, 0},
+                                   {0},
+                                   {inch, inch, inch, inch},
+                                   {inch, inch, inch, inch},
+                                   {0},
+                                   {0}};
+
+    for (size_t p = 0; p < sizeof(problems) / sizeof(problems[0]); ++p)
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *s = NULL;
+        litryn_live_policy policy = session_policy();
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                      original, sizeof(original) - 1, NULL, 0, NULL,
+                                                      &s) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        const size_t at =
+            (size_t)(strstr(original, problems[p].after) - original) + strlen(problems[p].after);
+        const size_t typed = strlen(problems[p].typed);
+        litryn_u64 sequence = 0;
+        for (size_t i = 0; i < typed; ++i)
+        {
+            const litryn_editor_source_change change = {at + i, at + i, problems[p].typed + i, 1};
+            const litryn_editor_command c = {.sequence = ++sequence,
+                                             .revision = litryn_editor_session_state(s).revision,
+                                             .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                             .changes = &change,
+                                             .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK);
+            if (report.phase != LITRYN_LIVE_READY || report.status != LITRYN_OK)
+            {
+                fprintf(stderr, "%s: refused after %zu bytes\n", problems[p].typed, i + 1);
+            }
+            CHECK(report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+            CHECK(equals_cold(s, &report) && equals_reference(s, &report));
+        }
+        litryn_editor_problem out[8];
+        const size_t count = litryn_editor_session_problems_from(s, &report, 0, out, 8);
+        bool listed = false;
+        for (size_t i = 0; i < count; ++i)
+        {
+            listed |=
+                out[i].code == problems[p].code && out[i].from >= at && out[i].to <= at + typed;
+        }
+        if (!listed)
+        {
+            for (size_t i = 0; i < count; ++i)
+            {
+                fprintf(stderr, "%s: problem %zu at %zu..%zu\n", problems[p].typed, out[i].code,
+                        out[i].from, out[i].to);
+            }
+        }
+        CHECK(listed);
+        /* Only an object of a page is marked there, on its page in the page's coordinates. */
+        for (size_t i = 0; i < count; ++i)
+        {
+            const bool object = marks[p][0] != 0;
+            if (out[i].marked != object ||
+                (object && (out[i].page != 0 || out[i].frame != SIZE_MAX ||
+                            memcmp(out[i].box, marks[p], sizeof(marks[p])))))
+            {
+                fprintf(stderr, "%s: problem %zu marked %d on page %zu at %lld %lld %lld %lld\n",
+                        problems[p].typed, out[i].code, out[i].marked, out[i].page,
+                        (long long)out[i].box[0], (long long)out[i].box[1],
+                        (long long)out[i].box[2], (long long)out[i].box[3]);
+                CHECK(false);
+            }
+        }
+        litryn_live_snapshot snapshot;
+        CHECK(litryn_editor_session_snapshot(s, &snapshot) == LITRYN_OK);
+        litryn_vector file = {0};
+        CHECK(litryn_editor_session_proof(s, snapshot.revision, snapshot.publication, true,
+                                          SIZE_MAX, SIZE_MAX, false,
+                                          &file) == LITRYN_ERROR_INVALID_ARGUMENT &&
+              !file.data);
+        CHECK(litryn_editor_session_proof(s, snapshot.revision, snapshot.publication, true,
+                                          SIZE_MAX, SIZE_MAX, true, &file) == LITRYN_OK &&
+              file.length > 8 && !memcmp(file.data, "%PDF-1.7", 8));
+        litryn_vector_destroy(&file);
+        for (size_t i = 0; i < typed; ++i)
+        {
+            const litryn_editor_command undo = {.sequence = ++sequence,
+                                                .revision = litryn_editor_session_state(s).revision,
+                                                .kind = LITRYN_EDITOR_UNDO};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            size_t length = 0;
+            const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
+            if (length == sizeof(original) - 1 && !memcmp(bytes, original, length))
+            {
+                break;
+            }
+        }
+        CHECK(bytes_are(s, original));
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        const size_t after = litryn_editor_session_problems_from(s, &report, 0, out, 8);
+        for (size_t i = 0; i < after; ++i)
+        {
+            fprintf(stderr, "%s undone: problem %zu at %zu..%zu\n", problems[p].typed, out[i].code,
+                    out[i].from, out[i].to);
+        }
+        CHECK(!after);
+        CHECK(equals_cold(s, &report) && equals_reference(s, &report));
+        litryn_editor_session_destroy(s);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    return true;
+}
+
+/* A left-out object of a page is boxed where it stood (LANGUAGE "Problems and their stand-ins"):
+ * an image given both width and height (3013) in a group moved by x and y is marked at the box
+ * its own x, y, width and height give there, on its page in the page's coordinates. */
+static bool left_out_marks_where_it_stood(void)
+{
+    static const char source[] = "\\page(p,width:5in,height:5in){\\group(x:1in,y:1in){"
+                                 "\\image(\"images/a.png\",x:1in,y:1in,width:2in,height:1in)}}\n";
+    const litryn_live_file files[] = {{"images/a.png", 12, test_png_bytes, sizeof(test_png_bytes)}};
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy, source,
+                                                  sizeof(source) - 1, files, 1, NULL,
+                                                  &s) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    litryn_editor_problem out[4];
+    const size_t count = litryn_editor_session_problems_from(s, &report, 0, out, 4);
+    const litryn_i64 inch = INT64_C(1) << 32;
+    const litryn_i64 box[4] = {2 * inch, 2 * inch, 4 * inch, 3 * inch};
+    if (count != 1 || out[0].code != 3013 || !out[0].marked || out[0].page != 0 ||
+        out[0].frame != SIZE_MAX || memcmp(out[0].box, box, sizeof(box)))
+    {
+        for (size_t i = 0; i < count; ++i)
+        {
+            fprintf(stderr, "problem %zu marked %d on page %zu at %lld %lld %lld %lld\n",
+                    out[i].code, out[i].marked, out[i].page, (long long)out[i].box[0],
+                    (long long)out[i].box[1], (long long)out[i].box[2], (long long)out[i].box[3]);
+        }
+        CHECK(false);
+    }
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    return true;
+}
+
+/* Each paragraph composition sets without what it cannot take, typed one byte at a time as a
+ * writer types it (LANGUAGE "Problems and their stand-ins"): lanes and a span in a thread whose
+ * frames' columns differ stand in as a plain paragraph. Every revision publishes, equal to a cold
+ * compile and to the reference, with and without reuse; the problem is listed with its code at the
+ * paragraph's text, and stays there, moved with it, when the story before it is edited; export
+ * refuses the document until asked to write it anyway, and Undo returns the clean document. */
+static bool layout_stand_ins_equal_cold(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char original[] =
+        "\\style(body, font-size: 10pt)\n\\document(style: body)\n"
+        "\\style(wide, font-size: 10pt)\n\n"
+        "\\page(p, width: 8in, height: 8in){\n"
+        "  \\frame(a, x: 1in, y: 1in, width: 6in, height: 1in)\n"
+        "  \\frame(f, x: 1in, y: 3in, width: 6in, height: 2in, columns: 2)\n"
+        "  \\frame(g, x: 1in, y: 5.5in, width: 5in, height: 2in, columns: 3)\n}\n\n"
+        "\\story(one, through: [a]){First story.}\n\n"
+        "\\story(two, through: [f, g]){\\block(wide){Alpha beta gamma.}\n\nLast paragraph.}\n";
+
+    static const struct
+    {
+        const char *typed;
+        size_t code;
+    } problems[] = {
+        {", split: 2", 3082},  /* Lanes in frames whose columns differ. */
+        {", span: all", 3085}, /* A span in frames of other columns. */
+    };
+
+    const size_t at =
+        (size_t)(strstr(original, "font-size: 10pt)\n\n") - original) + strlen("font-size: 10pt");
+    for (size_t p = 0; p < sizeof(problems) / sizeof(problems[0]); ++p)
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *s = NULL;
+        litryn_live_policy policy = session_policy();
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                      original, sizeof(original) - 1, NULL, 0, NULL,
+                                                      &s) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        const size_t typed = strlen(problems[p].typed);
+        litryn_u64 sequence = 0;
+        for (size_t i = 0; i < typed; ++i)
+        {
+            const litryn_editor_source_change change = {at + i, at + i, problems[p].typed + i, 1};
+            const litryn_editor_command c = {.sequence = ++sequence,
+                                             .revision = litryn_editor_session_state(s).revision,
+                                             .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                             .changes = &change,
+                                             .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK);
+            if (report.phase != LITRYN_LIVE_READY || report.status != LITRYN_OK)
+            {
+                fprintf(stderr, "%s: refused after %zu bytes\n", problems[p].typed, i + 1);
+            }
+            CHECK(report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+            CHECK(equals_cold(s, &report) && equals_reference(s, &report));
+        }
+        /* Listed at the paragraph's text; then the story before it edited, still there. */
+        for (size_t edit = 0; edit < 2; ++edit)
+        {
+            const size_t alpha =
+                (size_t)(strstr(original, "Alpha") - original) + typed + (edit ? 1 : 0);
+            litryn_editor_problem out[8];
+            const size_t count = litryn_editor_session_problems_from(s, &report, 0, out, 8);
+            bool listed = false;
+            for (size_t i = 0; i < count; ++i)
+            {
+                listed |=
+                    out[i].code == problems[p].code && out[i].from <= alpha && alpha < out[i].to;
+            }
+            if (!listed || count != 1)
+            {
+                for (size_t i = 0; i < count; ++i)
+                {
+                    fprintf(stderr, "%s: problem %zu at %zu..%zu, Alpha at %zu\n",
+                            problems[p].typed, out[i].code, out[i].from, out[i].to, alpha);
+                }
+            }
+            CHECK(listed && count == 1);
+            /* Marked where it is set: its lines in frame f, its first, on the page. */
+            const litryn_i64 inch = INT64_C(1) << 32;
+            if (!out[0].marked || out[0].page != 0 || out[0].frame != 1 || out[0].box[0] != inch ||
+                out[0].box[1] != 3 * inch || out[0].box[2] <= out[0].box[0] ||
+                out[0].box[3] <= out[0].box[1] || out[0].box[3] > 5 * inch)
+            {
+                fprintf(stderr, "%s: marked %d on page %zu, frame %zu at %lld %lld %lld %lld\n",
+                        problems[p].typed, out[0].marked, out[0].page, out[0].frame,
+                        (long long)out[0].box[0], (long long)out[0].box[1],
+                        (long long)out[0].box[2], (long long)out[0].box[3]);
+                CHECK(false);
+            }
+            if (edit)
+            {
+                break;
+            }
+            const size_t first = (size_t)(strstr(original, "First") - original) + typed;
+            const litryn_editor_source_change change = {first, first, "x", 1};
+            const litryn_editor_command c = {.sequence = ++sequence,
+                                             .revision = litryn_editor_session_state(s).revision,
+                                             .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                             .changes = &change,
+                                             .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+            CHECK(equals_cold(s, &report) && equals_reference(s, &report));
+        }
+        litryn_live_snapshot snapshot;
+        CHECK(litryn_editor_session_snapshot(s, &snapshot) == LITRYN_OK);
+        litryn_vector file = {0};
+        CHECK(litryn_editor_session_proof(s, snapshot.revision, snapshot.publication, true,
+                                          SIZE_MAX, SIZE_MAX, false,
+                                          &file) == LITRYN_ERROR_INVALID_ARGUMENT &&
+              !file.data);
+        CHECK(litryn_editor_session_proof(s, snapshot.revision, snapshot.publication, true,
+                                          SIZE_MAX, SIZE_MAX, true, &file) == LITRYN_OK &&
+              file.length > 8 && !memcmp(file.data, "%PDF-1.7", 8));
+        litryn_vector_destroy(&file);
+        for (size_t i = 0; i <= typed; ++i)
+        {
+            const litryn_editor_command undo = {.sequence = ++sequence,
+                                                .revision = litryn_editor_session_state(s).revision,
+                                                .kind = LITRYN_EDITOR_UNDO};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            size_t length = 0;
+            const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
+            if (length == sizeof(original) - 1 && !memcmp(bytes, original, length))
+            {
+                break;
+            }
+        }
+        CHECK(bytes_are(s, original));
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        litryn_editor_problem out[8];
+        CHECK(!litryn_editor_session_problems_from(s, &report, 0, out, 8));
+        CHECK(equals_cold(s, &report) && equals_reference(s, &report));
+        litryn_editor_session_destroy(s);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    return true;
+}
+
+/* Text a wrap cannot be set beside is set as if no wrap reached it (LANGUAGE "Problems and their
+ * stand-ins"), typed one byte at a time: a drop cap (3162), a first line's style (3163) or lanes
+ * (3122) in text beside a wrap. Every revision publishes, equal to a cold compile and to the
+ * reference, with and without reuse; the problem is listed at the paragraph's text and boxed at
+ * its lines; and Undo returns the clean document. */
+static bool wrap_stand_ins_equal_cold(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char original[] =
+        "\\style(body, font-size: 10pt)\n\\document(style: body)\n"
+        "\\style(lead, font-size: 10pt)\n\\style(f, font-size: 8pt)\n\n"
+        "\\page(p, width: 8in, height: 8in){\n"
+        "  \\frame(f, x: 1in, y: 1in, width: 6in, height: 3in, columns: 2)\n"
+        "  \\rectangle(x: 1in, y: 1in, width: 1in, height: 1in, fill: black, wrap: bounds)\n}\n\n"
+        "\\story(two, through: [f]){\\block(lead){Alpha beta gamma delta epsilon zeta eta theta "
+        "iota kappa lambda.}\n\nLast paragraph.}\n";
+
+    static const struct
+    {
+        const char *typed;
+        size_t code;
+    } problems[] = {
+        {", drop-cap: 2", 3162},         /* A drop cap beside a wrap. */
+        {", first-line-style: f", 3163}, /* A first line's style beside it. */
+        {", split: 2", 3122},            /* Lanes beside it. */
+    };
+
+    const size_t at = (size_t)(strstr(original, "(lead, font-size: 10pt") - original) +
+                      strlen("(lead, font-size: 10pt");
+    for (size_t p = 0; p < sizeof(problems) / sizeof(problems[0]); ++p)
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *s = NULL;
+        litryn_live_policy policy = session_policy();
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                      original, sizeof(original) - 1, NULL, 0, NULL,
+                                                      &s) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        const size_t typed = strlen(problems[p].typed);
+        litryn_u64 sequence = 0;
+        for (size_t i = 0; i < typed; ++i)
+        {
+            const litryn_editor_source_change change = {at + i, at + i, problems[p].typed + i, 1};
+            const litryn_editor_command c = {.sequence = ++sequence,
+                                             .revision = litryn_editor_session_state(s).revision,
+                                             .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                             .changes = &change,
+                                             .count = 1};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK);
+            if (report.phase != LITRYN_LIVE_READY || report.status != LITRYN_OK)
+            {
+                fprintf(stderr, "%s: refused after %zu bytes (phase %d, hint %d, status %d)\n",
+                        problems[p].typed, i + 1, (int)report.phase, (int)report.publishing_hint,
+                        (int)report.status);
+            }
+            CHECK(report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+            CHECK(equals_cold(s, &report) && equals_reference(s, &report));
+        }
+        const size_t alpha = (size_t)(strstr(original, "Alpha") - original) + typed;
+        litryn_editor_problem out[8];
+        const size_t count = litryn_editor_session_problems_from(s, &report, 0, out, 8);
+        bool listed = false;
+        for (size_t i = 0; i < count; ++i)
+        {
+            listed |= out[i].code == problems[p].code && out[i].from <= alpha &&
+                      alpha < out[i].to && out[i].marked && out[i].page == 0 && out[i].frame == 0;
+        }
+        if (!listed)
+        {
+            for (size_t i = 0; i < count; ++i)
+            {
+                fprintf(stderr, "%s: problem %zu at %zu..%zu, Alpha at %zu, marked %d\n",
+                        problems[p].typed, out[i].code, out[i].from, out[i].to, alpha,
+                        out[i].marked);
+            }
+        }
+        CHECK(listed);
+        for (size_t i = 0; i < typed; ++i)
+        {
+            const litryn_editor_command undo = {.sequence = ++sequence,
+                                                .revision = litryn_editor_session_state(s).revision,
+                                                .kind = LITRYN_EDITOR_UNDO};
+            litryn_editor_receipt receipt;
+            CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+            size_t length = 0;
+            const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
+            if (length == sizeof(original) - 1 && !memcmp(bytes, original, length))
+            {
+                break;
+            }
+        }
+        CHECK(bytes_are(s, original));
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        /* The unused style's warning stays: no error does. */
+        const size_t left = litryn_editor_session_problems_from(s, &report, 0, out, 8);
+        for (size_t i = 0; i < left; ++i)
+        {
+            CHECK(out[i].code >= LITRYN_PUBLISHING_WARNING_BASE);
+        }
+        CHECK(equals_cold(s, &report) && equals_reference(s, &report));
+        litryn_editor_session_destroy(s);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    return true;
+}
+
+/* A wrap found only once the text is composed stands in as the others do, the text set again
+ * as if no wrap reached it: one reaching into its column's footnotes (3159), at the note's text,
+ * and lines an object at a column's top moves into a wrap (3160), at the object. An object at a
+ * column's top in text with footnotes (3096), and one at a column's top or bottom written in a
+ * footnote (3305) or a table's cell (3419), at its `anchor`, stands at its anchor line; a list
+ * nested past eight levels (2002) stands as its bytes, and a footnote's paragraph with a break or
+ * a span (3090) or a table (3418) is set as a plain paragraph of the note, and a turned cell
+ * holding what turned text cannot is set upright (3155), and a table whose header or footer rows
+ * leave a column no room is set with them standing once, where written (3089), and a paginate's
+ * text that fits at the top of no column is left out from there (3091), as is a margin note leaving
+ * its page (3107), and an object with a wrap written last in its text takes its own line as with no
+ * wrap (3352). Each publishes, equal to a cold compile and to the reference, with the problem
+ * listed where it stands. */
+static bool text_stand_ins_equal_cold(void)
+{
+    session_native.reuse_plans = true;
+    session_native.verify_pages = true;
+#define EDGE_LOREM \
+    "Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt " \
+    "ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation.\n\n"
+#define TABLE_FRAMES \
+    "\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:1in)\n" \
+    "\\frame(b,x:0.5in,y:2in,width:4in,height:1in)}\n"
+#define TABLE_ROWS \
+    "\\row{A | B}\n\\row{C | D}\n\\row{E | F}\n\\row{G | H}\n\\row{I | J}\n\\row{K | L}\n" \
+    "\\row{M | N}\n\\row{O | P}"
+
+    static const struct
+    {
+        const char *source, *at;
+        size_t code;
+    } cases[] = {
+        {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n"
+         "\\rectangle(x:2.5in,y:3in,width:2in,height:0.4in,wrap:bounds)}\n"
+         "\\story(s,through:[a]){Text\\footnote{A note.}.}\n",
+         "A note", 3159},
+        {"\\document(orphans:0,widows:0)\n"
+         "\\artwork(tag){\\rectangle(x:0in,y:0in,width:1in,height:0.6in)}\n"
+         "\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)\n"
+         "\\rectangle(x:2.5in,y:1.3in,width:2in,height:0.6in,wrap:bounds)}\n"
+         "\\page(q,width:5in,height:4in){\\frame(b,x:0.5in,y:0.5in,width:4in,height:3in)}\n"
+         "\\story(s,through:[a,b]){" EDGE_LOREM EDGE_LOREM
+         "\\group(anchor:top,width:1in,height:0.6in){\\tag}\n\n" EDGE_LOREM "End.}\n",
+         "\\group(anchor:top", 3160},
+        {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)}\n"
+         "\\story(s,through:[a]){Text\\footnote{A note.}.\n\n\\group(anchor:top,width:1in,"
+         "height:0.5in){\\rectangle(x:0in,y:0in,width:1in,height:0.5in,fill:black)}\n\nMore.}\n",
+         "\\group(anchor:top", 3096},
+        {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)}\n"
+         "\\story(s,through:[a]){Text\\footnote{A note.\n\n\\group(anchor:top,width:1in,"
+         "height:0.5in){\\rectangle(x:0in,y:0in,width:1in,height:0.5in,fill:black)}\n\nMore.}"
+         ".}\n",
+         "top,width", 3305},
+        {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)}\n"
+         "\\story(s,through:[a]){Before.\n\n\\table{\\row{\\cell{In a cell.\n\n"
+         "\\group(anchor:bottom,width:1in,height:0.5in){\\rectangle(x:0in,y:0in,width:1in,"
+         "height:0.5in,fill:black)}\n\nAfter it.} | b}}\n\nMore.}\n",
+         "bottom,width", 3419},
+        /* A footnote's paragraph with a break or a span (3090), or a table (3418), is set without
+         * it. */
+        {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)}\n"
+         "\\story(s,through:[a]){Text\\footnote{A note.\n\n\\block(break-before:column){"
+         "Broken.}}.}\n",
+         "Broken", 3090},
+        {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in,"
+         "columns:2)}\n\\story(s,through:[a]){Text\\footnote{A note.\n\n\\block(span:all){"
+         "Spanning.}}.}\n",
+         "Spanning", 3090},
+        {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)}\n"
+         "\\story(s,through:[a]){Text\\footnote{A note.\n\n\\table{\\row{left | right}}}.}\n",
+         "left", 3418},
+        /* A turned cell holding a list, or turned a quarter holding a footnote's mark, is set
+         * upright (3155). */
+        {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)}\n"
+         "\\story(s,through:[a]){Before.\n\n\\table{\\row{\\cell(rotation:90deg){"
+         "\\list{\\item{Listed}}} | b}}\n\nAfter.}\n",
+         "Listed", 3155},
+        {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)}\n"
+         "\\story(s,through:[a]){Before.\n\n\\table{\\row{\\cell(rotation:90deg){"
+         "Noted\\footnote{n}} | b}}\n\nAfter.}\n",
+         "Noted", 3155},
+        /* A table whose header rows are taller than a frame is set with them standing once,
+         * where written (3089). */
+        {TABLE_FRAMES
+         "\\story(s,through:[a,b]){Before.\n\n\\table(header-rows:1){"
+         "\\row{Head\\newline{}1\\newline{}2\\newline{}3\\newline{}4\\newline{}5\\newline{}6"
+         "\\newline{}7\\newline{}8 | h}\n" TABLE_ROWS "}\n\nAfter.}\n",
+         "Head", 3089},
+        /* A paginate's text whose keep fits at the top of no column is left out from there (3091),
+         * its pages those the text before it uses: a lead kept with ten lines, in columns of nine.
+         */
+        {"\\style(base,leading:14pt,space-before:0pt,space-after:0pt)\n"
+         "\\paginate(a,width:3in,height:2.4in,margin:0.25in,columns:2,gutter:0.2in){Before.\n\n"
+         "\\block(base,break-before:page,keep-with-next:10){Lead}\n\n"
+         "\\block(base){one\\newline{}two\\newline{}three\\newline{}four"
+         "\\newline{}five\\newline{}six\\newline{}seven\\newline{}eight\\newline{}nine"
+         "\\newline{}ten}\n\nAfter.\n}\n",
+         "Lead", 3091},
+        /* A margin note leaving its page is left out (3107), and one written last in its text
+         * stands beside its own line (3107). */
+        {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)}\n"
+         "\\story(s,through:[a]){Before.\n\n\\group(anchor:outside,width:2in,height:0.5in){"
+         "\\rectangle(x:0in,y:0in,width:2in,height:0.5in,fill:black)}\n\nAfter.}\n",
+         "\\group(anchor:outside", 3107},
+        {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)}\n"
+         "\\story(s,through:[a]){Before.\n\n\\group(anchor:outside,width:0.3in,height:0.3in){"
+         "\\rectangle(x:0in,y:0in,width:0.3in,height:0.3in,fill:black)}}\n",
+         "\\group(anchor:outside", 3107},
+        /* An object with a wrap written last in its text takes its own line, standing in it as
+         * with no wrap, its wrap moving no text (3352). */
+        {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in)}\n"
+         "\\story(s,through:[a]){Before.\n\n\\group(anchor:top,width:1in,height:0.5in,"
+         "wrap:bounds){\\rectangle(x:0in,y:0in,width:1in,height:0.5in,fill:black)}}\n",
+         "\\group(anchor:top", 3352},
+        {"\\page(p,width:5in,height:4in){\\frame(a,x:0.5in,y:0.5in,width:4in,height:3in,"
+         "columns:2)}\n\\story(s,through:[a]){Before.\n\n\\group(anchor:above,width:1in,"
+         "height:0.5in,wrap:jump,wrap-gap:6pt){\\rectangle(x:0in,y:0in,width:1in,height:0.5in,"
+         "fill:black)}}\n",
+         "\\group(anchor:above", 3352},
+        /* A list nested nine deep stands as its bytes, at the ninth list (2002). */
+        {"\\paginate(t){Before.\n\n\\list{\\item{L1\n\n\\list{\\item{L2\n\n\\list{\\item{"
+         "L3\n\n\\list{\\item{L4\n\n\\list{\\item{L5\n\n\\list{\\item{L6\n\n\\list{\\item{"
+         "L7\n\n\\list{\\item{L8\n\n\\list{\\item{L9\n\ndeep}}}}}}}}}}}}}}}}}}\n\nAfter.}\n",
+         "\\list{\\item{L9", 2002},
+    };
+
+    /* The header row grown past a frame by one edit stands in; undone, it repeats again. */
+    static const char repeating[] =
+        TABLE_FRAMES "\\story(s,through:[a,b]){Before.\n\n"
+                     "\\table(header-rows:1){\\row{Head | h}\n" TABLE_ROWS "}\n\nAfter.}\n";
+#undef TABLE_ROWS
+#undef TABLE_FRAMES
+#undef EDGE_LOREM
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *s = NULL;
+        litryn_live_policy policy = session_policy();
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                      repeating, sizeof(repeating) - 1, NULL, 0,
+                                                      NULL, &s) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        litryn_editor_problem out[8];
+        CHECK(!litryn_editor_session_problems_from(s, &report, 0, out, 8));
+        static const char grown[] =
+            "\\newline{}1\\newline{}2\\newline{}3\\newline{}4\\newline{}5\\newline{}6"
+            "\\newline{}7\\newline{}8";
+        const size_t head = (size_t)(strstr(repeating, "Head") - repeating);
+        const litryn_editor_source_change change = {head + 4, head + 4, grown, sizeof(grown) - 1};
+        const litryn_editor_command c = {.sequence = 1,
+                                         .revision = litryn_editor_session_state(s).revision,
+                                         .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                         .changes = &change,
+                                         .count = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(equals_cold(s, &report) && equals_reference(s, &report));
+        const size_t count = litryn_editor_session_problems_from(s, &report, 0, out, 8);
+        CHECK(count == 1 && out[0].code == 3089 && out[0].from <= head && head < out[0].to);
+        const litryn_editor_command undo = {.sequence = 2,
+                                            .revision = litryn_editor_session_state(s).revision,
+                                            .kind = LITRYN_EDITOR_UNDO};
+        CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK && bytes_are(s, repeating));
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(equals_cold(s, &report) && equals_reference(s, &report));
+        CHECK(!litryn_editor_session_problems_from(s, &report, 0, out, 8));
+        litryn_editor_session_destroy(s);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k)
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *s = NULL;
+        litryn_live_policy policy = session_policy();
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                      cases[k].source, strlen(cases[k].source),
+                                                      NULL, 0, NULL, &s) == LITRYN_OK);
+        litryn_live_report report;
+        const litryn_result prepared = litryn_editor_session_prepare(s, &report);
+        if (prepared != LITRYN_OK || report.phase != LITRYN_LIVE_READY ||
+            report.status != LITRYN_OK)
+        {
+            fprintf(stderr, "stand-in case %zu: result %d phase %d status %d hint %d\n%s\n", k,
+                    (int)prepared, (int)report.phase, (int)report.status,
+                    (int)report.publishing_hint, cases[k].source);
+        }
+        CHECK(prepared == LITRYN_OK && report.phase == LITRYN_LIVE_READY &&
+              report.status == LITRYN_OK);
+        CHECK(equals_cold(s, &report) && equals_reference(s, &report));
+        const size_t at = (size_t)(strstr(cases[k].source, cases[k].at) - cases[k].source);
+        litryn_editor_problem out[8];
+        const size_t count = litryn_editor_session_problems_from(s, &report, 0, out, 8);
+        bool listed = false;
+        for (size_t i = 0; i < count; ++i)
+        {
+            listed |= out[i].code == cases[k].code && out[i].from <= at && at < out[i].to;
+        }
+        CHECK(listed);
+        litryn_editor_session_destroy(s);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    return true;
+}
+
+/* Settled generated values (doc.page_count, doc.contents{page_numbers = true}) after edits that
+ * change the page count and move a heading to another page: as a cold trusted session's, with
+ * plans and pages kept and verified or not; a kept story never holds a stale count or number. */
+/* A session with the test PNG supplied, trusted and prepared: its facts. */
+static bool image_session_facts(const char *source, size_t length, litryn_editor_session **out,
+                                litryn_vector *facts)
+{
+    litryn_live_policy policy = session_policy();
+    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 9, &policy, source,
+                                                  length, NULL, 0, NULL, out) == LITRYN_OK);
+    CHECK(litryn_editor_session_library_supply(*out, "images/27f45f710ae1d156.png", test_png_bytes,
+                                               sizeof(test_png_bytes)) == LITRYN_OK);
+    litryn_editor_receipt receipt;
+    const litryn_editor_command trust = {.sequence = 1, .revision = 1, .kind = LITRYN_EDITOR_TRUST};
+    CHECK(litryn_editor_session_execute(*out, &trust, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(*out, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(litryn_editor_session_facts(*out, report.revision, report.publication, 16 * 1048576,
+                                      facts) == LITRYN_OK);
+    return true;
+}
+
+/* A `returns: visual` command drawing an image (doc.image, LANGUAGE §9) draws the supplied
+ * file as the \image written in a group does; an edit of its call's input and an undo settle as a
+ * cold session's, kept and verified or not. */
+static bool generated_image_equal_cold(bool reuse)
+{
+#if LITRYN_NATIVE_RASTER
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char source[] =
+        "\\command(photo, inputs: (w: 30mm), returns: visual){ return doc.image{file = "
+        "'images/27f45f710ae1d156.png', x = 5 * mm, y = 5 * mm, width = w} }\n"
+        "\\page(p, size: a6){\n  \\photo(w: 30mm)\n}\n"
+        "\\paginate(t, size: a6){Text.}\n";
+    static const char written[] =
+        "\\page(p, size: a6){\n  \\group{\\image(\"images/27f45f710ae1d156.png\", width: 30mm, "
+        "x: 5mm, y: 5mm)}\n}\n"
+        "\\paginate(t, size: a6){Text.}\n";
+    litryn_editor_session *s = NULL, *twin = NULL;
+    litryn_vector a = {0}, b = {0};
+    CHECK(image_session_facts(source, strlen(source), &s, &a));
+    CHECK(image_session_facts(written, strlen(written), &twin, &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+    litryn_vector_destroy(&a);
+    litryn_vector_destroy(&b);
+    litryn_editor_session_destroy(twin);
+    litryn_u64 sequence = 1;
+    litryn_editor_receipt receipt;
+    const size_t at = (size_t)(strstr(source, "w: 30mm)\n}") - source);
+    const litryn_editor_source_change change = {at, at + 7, "w: 42mm", 7};
+    for (int step = 0; step < 2; ++step)
+    {
+        litryn_editor_command c = {.sequence = ++sequence,
+                                   .revision = litryn_editor_session_state(s).revision,
+                                   .kind = step ? LITRYN_EDITOR_UNDO : LITRYN_EDITOR_SOURCE_EDIT,
+                                   .changes = step ? NULL : &change,
+                                   .count = step ? 0 : 1};
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(litryn_editor_session_facts(s, report.revision, report.publication, 16 * 1048576,
+                                          &a) == LITRYN_OK);
+        size_t length = 0;
+        const char *now = (const char *)litryn_editor_session_bytes(s, &length);
+        CHECK(image_session_facts(now, length, &twin, &b));
+        CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+        litryn_vector_destroy(&a);
+        litryn_vector_destroy(&b);
+        litryn_editor_session_destroy(twin);
+    }
+    litryn_editor_session_destroy(s);
+    session_native.reuse_plans = false;
+    session_native.verify_pages = false;
+    puts(reuse ? "PASS a generated image draws its supplied file as written, kept and verified, "
+                 "and settles as cold"
+               : "PASS a generated image draws its supplied file as written and settles as cold");
+#else
+    (void)reuse;
+#endif
+    return true;
+}
+
+/* A visual Lua makes in text (LANGUAGE §5, §9): a shape in a line, in a heading and a
+ * footnote, and a generated figure's drawn picture, each drawn by the graph read again once that
+ * Lua has run (litryn_document_semantics_pictures). Untrusted, the text composes with each call's
+ * needs-trust stand-in; granted, it settles as a cold session's after edits to a call's input, to
+ * its Lua, to a value it names, to text beside it, a call typed anew and one removed, kept and
+ * verified or not and under the worker's policy, then Undo restores the source. */
+static bool lua_objects_equal_cold(int mode)
+{
+    const bool reuse = mode != 0;
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    litryn_live_native_policy worker = session_native;
+    worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
+    worker.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    worker.retention_allocator = litryn_allocator_system();
+    worker.queries_elsewhere = true;
+    static const char source[] =
+        "\\let(rust: (r: 180, g: 80, b: 40))\n"
+        "\\command(mark, inputs: (w: 3mm)){\n"
+        "  return doc.content{'M ', doc.rectangle{width = w, height = 3 * mm, fill = 'rust'}}\n"
+        "}\n"
+        "\\command(plate, returns: blocks){\n"
+        "  return doc.figure{doc.ellipse{width = 30 * mm, height = 12 * mm, fill = 'rust'}, "
+        "doc.caption{body = 'Plate'}}\n"
+        "}\n"
+        "\\paginate(t, size: a6){\\heading{Head \\mark(w: 2mm) line}\n\n"
+        "Lead \\mark(w: 4mm) tail\\footnote{Note \\mark(w: 2.5mm) end.}.\n\n"
+        "\\plate\n\nAfter.}\n"
+        "\\page(plate, width: 4in, height: 3in){\\rectangle(x: 5mm, y: 5mm, width: 10mm, height: "
+        "3mm, fill: rust)}\n";
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    if (mode == 2)
+    {
+        policy.native = &worker;
+    }
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy, source,
+                                                  strlen(source), NULL, 0, NULL, &s) == LITRYN_OK);
+    litryn_u64 sequence = 0;
+    litryn_editor_receipt receipt;
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+
+    const struct
+    {
+        const char *from, *to;
+    } edits[] = {
+        {"mark(w: 4mm)", "mark(w: 6mm)"},          /* A call's input: a new picture. */
+        {"mark(w: 2mm)", "mark(w: 5mm)"},          /* One in a heading. */
+        {"Note ", "A note "},                      /* Text before one in a footnote. */
+        {"width = 30 * mm", "width = 36 * mm"},    /* The figure's Lua. */
+        {"height = 3 * mm", "height = 4 * mm"},    /* Every mark's Lua, the same inputs. */
+        {"r: 180", "r: 90"},                       /* A value they name. */
+        {"Lead ", "Lead and more "},               /* Text before one. */
+        {"After.", "After \\mark(w: 4mm) again."}, /* A call typed anew. */
+        {"\\mark(w: 6mm) ", ""},                   /* A call removed whole. */
+        {"width: 10mm", "width: 20mm"},            /* A page's shape. */
+    };
+
+    for (size_t i = 0; i <= sizeof(edits) / sizeof(*edits); ++i)
+    {
+        if (i)
+        {
+            size_t length = 0;
+            const char *now = (const char *)litryn_editor_session_bytes(s, &length);
+            const char *at = strstr(now, edits[i - 1].from);
+            CHECK(at != NULL);
+            const size_t start = (size_t)(at - now);
+            const litryn_editor_source_change change = {start, start + strlen(edits[i - 1].from),
+                                                        edits[i - 1].to, strlen(edits[i - 1].to)};
+            litryn_editor_command edit = {.sequence = ++sequence,
+                                          .revision = litryn_editor_session_state(s).revision,
+                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                          .changes = &change,
+                                          .count = 1};
+            CHECK(litryn_editor_session_execute(s, &edit, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        if (!litryn_editor_session_authorized(s))
+        {
+            const litryn_editor_command trust = {.sequence = ++sequence,
+                                                 .revision =
+                                                     litryn_editor_session_state(s).revision,
+                                                 .kind = LITRYN_EDITOR_TRUST};
+            CHECK(litryn_editor_session_execute(s, &trust, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(same_as_cold(s, true, &report));
+    }
+    /* Typed in the page's text, before the heading's call. */
+    CHECK(type_at(s, 0, 0, "Big ", (size_t)++sequence));
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, true, &report));
+    for (size_t i = 0; i <= sizeof(edits) / sizeof(*edits); ++i)
+    {
+        const litryn_editor_command undo = {.sequence = ++sequence,
+                                            .revision = litryn_editor_session_state(s).revision,
+                                            .kind = LITRYN_EDITOR_UNDO};
+        CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+    }
+    CHECK(bytes_are(s, source));
+    if (!litryn_editor_session_authorized(s))
+    {
+        const litryn_editor_command trust = {.sequence = ++sequence,
+                                             .revision = litryn_editor_session_state(s).revision,
+                                             .kind = LITRYN_EDITOR_TRUST};
+        CHECK(litryn_editor_session_execute(s, &trust, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+    }
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, true, &report));
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    session_native.reuse_plans = false;
+    session_native.verify_pages = false;
+    puts(mode == 2   ? "PASS visuals Lua makes in text, under the worker's policy, settle as cold "
+                       "after edits"
+         : mode == 1 ? "PASS visuals Lua makes in text, kept and verified, settle as cold after "
+                       "edits"
+                     : "PASS visuals Lua makes in text settle as cold after edits");
+    return true;
+}
+
+/* A generated figure's image no authored \image names (LANGUAGE §9) is found once its Lua has
+ * run: Dependencies lists it unresolved, Supply resolves it, it is read by the document, and the
+ * figure equals the written one, before and after an edit of its Lua and an undo, kept and
+ * verified or not. */
+static bool lua_figure_file_equal_cold(bool reuse)
+{
+#if LITRYN_NATIVE_RASTER
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char source[] =
+        "\\command(plate, returns: blocks){ return doc.figure{doc.image{file = "
+        "'images/27f45f710ae1d156.png', width = 30 * mm}, doc.caption{body = 'Plate'}} }\n"
+        "\\paginate(t, size: a6){Before.\n\n\\plate\n\nAfter.}\n";
+    static const char written[] =
+        "\\paginate(t, size: a6){Before.\n\n\\figure{\\image(\"images/27f45f710ae1d156.png\", "
+        "width: 30mm)\\caption{Plate}}\n\nAfter.}\n";
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *s = NULL, *twin = NULL;
+    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 9, &policy, source,
+                                                  strlen(source), NULL, 0, NULL, &s) == LITRYN_OK);
+    litryn_editor_receipt receipt;
+    const litryn_editor_command trust = {.sequence = 1, .revision = 1, .kind = LITRYN_EDITOR_TRUST};
+    CHECK(litryn_editor_session_execute(s, &trust, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    litryn_live_report report;
+    /* Missing where the call stands, which alone names it. */
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase != LITRYN_LIVE_READY && report.native_has_origin &&
+          report.native_origin_start == (size_t)(strstr(source, "\\plate\n") - source));
+    litryn_vector json = {0};
+    CHECK(litryn_editor_session_library_state(s, litryn_editor_session_state(s).revision,
+                                              1024 * 1024, &json) == LITRYN_OK &&
+          litryn_vector_append(&json, "", 1) == LITRYN_OK);
+    CHECK(strstr(json.data, "\"unresolved\":[{\"path\":\"images/27f45f710ae1d156.png\","
+                            "\"status\":\"missing\"}]"));
+    litryn_vector_destroy(&json);
+    CHECK(litryn_editor_session_library_supply(s, "images/27f45f710ae1d156.png", test_png_bytes,
+                                               sizeof(test_png_bytes)) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    json = (litryn_vector){0};
+    CHECK(litryn_editor_session_library_state(s, litryn_editor_session_state(s).revision,
+                                              1024 * 1024, &json) == LITRYN_OK &&
+          litryn_vector_append(&json, "", 1) == LITRYN_OK);
+    const char *listed = strstr(json.data, "{\"path\":\"images/27f45f710ae1d156.png\"");
+    /* Read by the document: its own entry says so, before any other file's. */
+    const char *used = listed ? strstr(listed, "\"used\":") : NULL;
+    CHECK(used && !strncmp(used, "\"used\":true", 11) && !strstr(json.data, "\"unresolved\""));
+    litryn_vector_destroy(&json);
+    litryn_vector a = {0}, b = {0};
+    CHECK(litryn_editor_session_facts(s, report.revision, report.publication, 16 * 1048576, &a) ==
+          LITRYN_OK);
+    CHECK(image_session_facts(written, strlen(written), &twin, &b));
+    CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+    litryn_vector_destroy(&a);
+    litryn_vector_destroy(&b);
+    litryn_editor_session_destroy(twin);
+    litryn_u64 sequence = 1;
+    const size_t at = (size_t)(strstr(source, "width = 30") - source);
+    const litryn_editor_source_change change = {at, at + 10, "width = 42", 10};
+    for (int step = 0; step < 2; ++step)
+    {
+        litryn_editor_command c = {.sequence = ++sequence,
+                                   .revision = litryn_editor_session_state(s).revision,
+                                   .kind = step ? LITRYN_EDITOR_UNDO : LITRYN_EDITOR_SOURCE_EDIT,
+                                   .changes = step ? NULL : &change,
+                                   .count = step ? 0 : 1};
+        CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+        if (!litryn_editor_session_authorized(s))
+        {
+            const litryn_editor_command again = {.sequence = ++sequence,
+                                                 .revision =
+                                                     litryn_editor_session_state(s).revision,
+                                                 .kind = LITRYN_EDITOR_TRUST};
+            CHECK(litryn_editor_session_execute(s, &again, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(litryn_editor_session_facts(s, report.revision, report.publication, 16 * 1048576,
+                                          &a) == LITRYN_OK);
+        static const char wider[] =
+            "\\paginate(t, size: a6){Before.\n\n\\figure{\\image(\"images/27f45f710ae1d156.png\", "
+            "width: 42mm)\\caption{Plate}}\n\nAfter.}\n";
+        const char *twin_source = step ? written : wider;
+        CHECK(image_session_facts(twin_source, strlen(twin_source), &twin, &b));
+        CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+        litryn_vector_destroy(&a);
+        litryn_vector_destroy(&b);
+        litryn_editor_session_destroy(twin);
+    }
+    litryn_editor_session_destroy(s);
+    session_native.reuse_plans = false;
+    session_native.verify_pages = false;
+    puts(reuse ? "PASS a figure's image only Lua names is listed, supplied and drawn as written, "
+                 "kept and verified"
+               : "PASS a figure's image only Lua names is listed, supplied and drawn as written");
+#else
+    (void)reuse;
+#endif
+    return true;
+}
+
+/* A `returns: visual` command's call in text and as a figure's picture (LANGUAGE §5, §8, §9)
+ * is drawn as an unnamed artwork holding its visual: untrusted it stands as nothing in its line
+ * with warning 4010 at each call; granted, it settles as a cold session's after edits to a call's
+ * input, to its Lua with the same inputs, to text beside it and a call typed anew, in a paragraph,
+ * a heading and a footnote, kept and verified or not, then Undo restores the source. */
+/* mode 0: cold; 1: reused and verified; 2: the worker's policy (sections, glyph runs and
+ * publication reuse verified), where trust changes a call's size with no source byte changed. */
+static bool visual_calls_in_text_equal_cold(int mode)
+{
+    const bool reuse = mode != 0;
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    litryn_live_native_policy worker = session_native;
+    worker.reuse_plans = worker.update_sections = worker.glyph_runs = true;
+    worker.publication_reuse = LITRYN_PUBLICATION_REUSE_VERIFY;
+    worker.retention_allocator = litryn_allocator_system();
+    worker.queries_elsewhere = true;
+    static const char source[] =
+        "\\let(rust: (r: 180, g: 80, b: 40))\n"
+        "\\command(badge, inputs: (w: 3mm), returns: visual){\n"
+        "  return doc.rectangle{width = w, height = 3 * mm, fill = 'rust'}\n"
+        "}\n"
+        "\\paginate(t, size: a6){\\heading{Head \\badge(w: 2mm) line}\n\n"
+        "Lead \\badge(w: 4mm) tail\\footnote{Note \\badge(w: 2.5mm) mark.}.\n\n"
+        "\\figure{\\badge(w: 30mm) \\caption{Plate}}\n\nAfter.}\n";
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    if (mode == 2)
+    {
+        policy.native = &worker;
+    }
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy, source,
+                                                  strlen(source), NULL, 0, NULL, &s) == LITRYN_OK);
+    litryn_u64 sequence = 0;
+    litryn_editor_receipt receipt;
+    litryn_live_report report;
+    /* Untrusted, no Lua runs: each call draws nothing, with warning 4010 at it. */
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    {
+        litryn_editor_problem problems[8];
+        const size_t count = litryn_editor_session_problems_from(s, &report, 0, problems, 8);
+        static const char *const calls[] = {"\\badge(w: 2mm)", "\\badge(w: 4mm)",
+                                            "\\badge(w: 2.5mm)", "\\badge(w: 30mm)"};
+        CHECK(count == 4);
+        for (size_t k = 0; k < count; ++k)
+        {
+            CHECK(problems[k].code == 4010 &&
+                  problems[k].from == (size_t)(strstr(source, calls[k]) - source));
+        }
+        litryn_live_snapshot paint;
+        CHECK(litryn_editor_session_snapshot(s, &paint) == LITRYN_OK);
+        CHECK(snapshot_count(&paint, "5028") == 0);
+    }
+
+    const struct
+    {
+        const char *from, *to;
+    } edits[] = {
+        {"badge(w: 4mm)", "badge(w: 6mm)"},         /* A call's input. */
+        {"badge(w: 2mm)", "badge(w: 5mm)"},         /* One in a heading. */
+        {"Head ", "Head and "},                     /* Text before it there. */
+        {"Note ", "A note "},                       /* Text before one in a footnote. */
+        {"badge(w: 2.5mm)", "badge(w: 1mm)"},       /* Its input. */
+        {"height = 3 * mm", "height = 5 * mm"},     /* Its Lua, the same inputs. */
+        {"Lead ", "Lead and more "},                /* Text before it. */
+        {"After.", "After \\badge(w: 4mm) again."}, /* A call typed anew. */
+        {"\\badge(w: 6mm) ", ""},                   /* A call removed whole. */
+    };
+
+    for (size_t i = 0; i <= sizeof(edits) / sizeof(*edits); ++i)
+    {
+        if (i)
+        {
+            size_t length = 0;
+            const char *now = (const char *)litryn_editor_session_bytes(s, &length);
+            const char *at = strstr(now, edits[i - 1].from);
+            CHECK(at != NULL);
+            const size_t start = (size_t)(at - now);
+            const litryn_editor_source_change change = {start, start + strlen(edits[i - 1].from),
+                                                        edits[i - 1].to, strlen(edits[i - 1].to)};
+            litryn_editor_command edit = {.sequence = ++sequence,
+                                          .revision = litryn_editor_session_state(s).revision,
+                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                          .changes = &change,
+                                          .count = 1};
+            CHECK(litryn_editor_session_execute(s, &edit, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        if (!litryn_editor_session_authorized(s))
+        {
+            const litryn_editor_command trust = {.sequence = ++sequence,
+                                                 .revision =
+                                                     litryn_editor_session_state(s).revision,
+                                                 .kind = LITRYN_EDITOR_TRUST};
+            CHECK(litryn_editor_session_execute(s, &trust, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(same_as_cold(s, true, &report));
+        /* Drawn, not a stand-in: the paint holds the rust colour. */
+        litryn_live_snapshot paint;
+        CHECK(litryn_editor_session_snapshot(s, &paint) == LITRYN_OK);
+        const size_t drawn = snapshot_count(&paint, "5028");
+        CHECK(drawn && drawn != SIZE_MAX);
+    }
+    for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
+    {
+        const litryn_editor_command undo = {.sequence = ++sequence,
+                                            .revision = litryn_editor_session_state(s).revision,
+                                            .kind = LITRYN_EDITOR_UNDO};
+        CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+    }
+    CHECK(bytes_are(s, source));
+    if (!litryn_editor_session_authorized(s))
+    {
+        const litryn_editor_command trust = {.sequence = ++sequence,
+                                             .revision = litryn_editor_session_state(s).revision,
+                                             .kind = LITRYN_EDITOR_TRUST};
+        CHECK(litryn_editor_session_execute(s, &trust, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+    }
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, true, &report));
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    session_native.reuse_plans = false;
+    session_native.verify_pages = false;
+    puts(mode == 2   ? "PASS a visual call in text and as a figure's picture, under the worker's "
+                       "policy, settles as cold after edits"
+         : mode == 1 ? "PASS a visual call in text and as a figure's picture, kept and verified, "
+                       "settles as cold after edits"
+                     : "PASS a visual call in text and as a figure's picture settles as cold after "
+                       "edits");
+    return true;
+}
+
+/* A library's `returns: visual` command placing a document's artwork (`doc.place{'chart'}`,
+ * LANGUAGE §9) draws it as `\chart(x:, y:, tint: rust)` written at the call: after edits to
+ * the artwork, a value its input names, the call's place among the page's children and an undo, the
+ * trusted session's facts equal a cold trusted session's of the same bytes and library, kept and
+ * verified or not. */
+static bool library_visual_places_artwork(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char library[] = "\\command(mark, returns: visual){ return doc.place{'chart', x = "
+                                  "12 * mm, y = 10 * mm, tint "
+                                  "= 'rust'} }\n";
+    static const char path[] = "styles/marks.litryn";
+    static const char source[] =
+        "\\use(m, file: \"styles/marks.litryn\")\n"
+        "\\let(rust: (r: 180, g: 80, b: 40))\n"
+        "\\artwork(chart, inputs: (tint: color)){\\rectangle(width: 10mm, height: 6mm, fill: "
+        "tint)}\n"
+        "\\page(p, size: a6){\n  \\m.mark\n  \\rectangle(x: 5mm, y: 60mm, width: 5mm, height: 5mm, "
+        "fill: (r: 0, g: 0, b: 0))\n}\n"
+        "\\paginate(t, size: a6){Text.}\n";
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    litryn_editor_session *s = NULL;
+    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2, &policy, source,
+                                                  strlen(source), NULL, 0, NULL, &s) == LITRYN_OK);
+    CHECK(litryn_editor_session_library_supply(s, path, library, sizeof(library) - 1) == LITRYN_OK);
+    litryn_u64 sequence = 0;
+    litryn_editor_receipt receipt;
+    litryn_live_report report;
+
+    const struct
+    {
+        const char *from, *to;
+    } edits[] = {
+        {"width: 10mm, height: 6mm", "width: 14mm, height: 6mm"}, /* The artwork it places. */
+        {"r: 180,", "r: 20,"}, /* A value the use's input names. */
+        {"  \\m.mark\n  \\rectangle(x: 5mm, y: 60mm, width: 5mm, height: 5mm, fill: (r: 0, g: 0, "
+         "b: 0))\n",
+         "  \\rectangle(x: 5mm, y: 60mm, width: 5mm, height: 5mm, fill: (r: 0, g: 0, b: 0))\n  "
+         "\\m.mark\n"}, /* Its place in paint order. */
+    };
+
+    const size_t count = sizeof(edits) / sizeof(*edits);
+    for (size_t i = 0; i <= count + 1; ++i)
+    {
+        if (i && i <= count)
+        {
+            size_t length = 0;
+            const char *now = (const char *)litryn_editor_session_bytes(s, &length);
+            const char *at = strstr(now, edits[i - 1].from);
+            CHECK(at != NULL);
+            const size_t start = (size_t)(at - now);
+            const litryn_editor_source_change change = {start, start + strlen(edits[i - 1].from),
+                                                        edits[i - 1].to, strlen(edits[i - 1].to)};
+            litryn_editor_command edit = {.sequence = ++sequence,
+                                          .revision = litryn_editor_session_state(s).revision,
+                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                          .changes = &change,
+                                          .count = 1};
+            CHECK(litryn_editor_session_execute(s, &edit, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        else if (i)
+        {
+            const litryn_editor_command undo = {.sequence = ++sequence,
+                                                .revision = litryn_editor_session_state(s).revision,
+                                                .kind = LITRYN_EDITOR_UNDO};
+            CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        if (!litryn_editor_session_authorized(s))
+        {
+            const litryn_editor_command trust = {.sequence = ++sequence,
+                                                 .revision =
+                                                     litryn_editor_session_state(s).revision,
+                                                 .kind = LITRYN_EDITOR_TRUST};
+            CHECK(litryn_editor_session_execute(s, &trust, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        /* A cold trusted session of the same bytes and library. */
+        size_t length = 0;
+        const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
+        litryn_editor_session *cold = NULL;
+        litryn_live_report cold_report;
+        CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 9, &policy,
+                                                      (const char *)bytes, length, NULL, 0, NULL,
+                                                      &cold) == LITRYN_OK);
+        CHECK(litryn_editor_session_library_supply(cold, path, library, sizeof(library) - 1) ==
+              LITRYN_OK);
+        const litryn_editor_command trust = {.sequence = 1,
+                                             .revision = litryn_editor_session_state(cold).revision,
+                                             .kind = LITRYN_EDITOR_TRUST};
+        CHECK(litryn_editor_session_execute(cold, &trust, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(cold, &cold_report) == LITRYN_OK &&
+              cold_report.phase == LITRYN_LIVE_READY && cold_report.status == LITRYN_OK);
+        litryn_vector warm = {0}, expected = {0};
+        CHECK(litryn_editor_session_facts(s, report.revision, report.publication, 16 * 1024 * 1024,
+                                          &warm) == LITRYN_OK &&
+              litryn_editor_session_facts(cold, cold_report.revision, cold_report.publication,
+                                          16 * 1024 * 1024, &expected) == LITRYN_OK);
+        CHECK(warm.length == expected.length && !memcmp(warm.data, expected.data, warm.length));
+        /* Drawn: the paint holds the artwork's colour, rust or (edited) its new red. */
+        litryn_live_snapshot paint;
+        CHECK(litryn_editor_session_snapshot(s, &paint) == LITRYN_OK);
+        const char *colour = i >= 2 ? "145028" : "b45028";
+        const size_t drawn = snapshot_count(&paint, colour);
+        CHECK(drawn && drawn != SIZE_MAX);
+        litryn_vector_destroy(&warm);
+        litryn_vector_destroy(&expected);
+        litryn_editor_session_destroy(cold);
+    }
+    litryn_editor_session_destroy(s);
+    printf("PASS a library's visual placing a document artwork follows the artwork, its value, "
+           "its place and an undo, equal to cold trusted%s\n",
+           reuse ? ", kept and verified" : "");
+    return true;
+}
+
+static bool lua_picture_query(test_allocator_state *memory, const char *source,
+                              litryn_editor_session **out, litryn_vector facts[2],
+                              litryn_vector pdf[2])
+{
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(memory), 1, &policy, source,
+                                                  strlen(source), NULL, 0, NULL, out) == LITRYN_OK);
+    litryn_editor_session *s = *out;
+    litryn_editor_receipt receipt;
+    /* Opened, shown untrusted, then trusted, as the editor does. */
+    litryn_live_report untrusted;
+    CHECK(litryn_editor_session_prepare(s, &untrusted) == LITRYN_OK &&
+          untrusted.phase == LITRYN_LIVE_READY);
+    const litryn_editor_command trust = {.sequence = 1, .revision = 1, .kind = LITRYN_EDITOR_TRUST};
+    CHECK(litryn_editor_session_execute(s, &trust, &receipt) == LITRYN_OK);
+    const size_t text = (size_t)(strstr(source, "Text.") - source) + 4;
+    for (size_t k = 0; k < 2; ++k)
+    {
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(same_as_cold(s, true, &report));
+        CHECK(litryn_editor_session_facts(s, report.revision, report.publication, 16 * 1024 * 1024,
+                                          &facts[k]) == LITRYN_OK);
+        CHECK(litryn_editor_session_proof(s, report.revision, report.publication, true, SIZE_MAX,
+                                          64 << 20, false, &pdf[k]) == LITRYN_OK);
+        /* Then one word typed in the page's text: the edited revision's queries draw them too. */
+        const litryn_editor_source_change change = {text, text, " more", 5};
+        const litryn_editor_command edit = {.sequence = 2,
+                                            .revision = litryn_editor_session_state(s).revision,
+                                            .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                            .changes = &change,
+                                            .count = 1};
+        CHECK(k || (litryn_editor_session_execute(s, &edit, &receipt) == LITRYN_OK &&
+                    receipt.status == LITRYN_OK));
+    }
+    return true;
+}
+
+static bool lua_pictures_in_queries(int mode)
+{
+    const litryn_live_native_policy held = session_native;
+    if (mode == 2)
+    {
+        session_native = worker_policy(false);
+    }
+    else
+    {
+        session_native.reuse_plans = mode == 1;
+        session_native.verify_pages = mode == 1;
+    }
+#define PICTURE_HEAD \
+    "\\artwork(chart, inputs: (legend: string)){\\rectangle(width: 40pt, height: 20pt, fill: " \
+    "black) \\frame(x: 50pt, y: 0pt, width: 90pt, height: 12pt){\\block(font-size: 7pt, " \
+    "leading: 8pt){\\legend}}}\n"
+    static const char made[] = PICTURE_HEAD
+        "\\command(fig, inputs: (count: \"2 notes\"), subject: count, returns: blocks){\n"
+        "  return doc.figure({body = {doc.group({width = 2 * inch, height = 0.5 * "
+        "inch, alt = 'A', body = doc.place({'chart', legend = doc.text(count)})}), "
+        "doc.caption({body = doc.text('Cap')})}})\n"
+        "}\n"
+        "\\paginate(r, width: 4in, height: 6in){\nText.\n\n\\fig(\"2 notes\")\n\n"
+        "\\fig(\"1 note\")\n}\n";
+    static const char written[] =
+        PICTURE_HEAD "\\paginate(r, width: 4in, height: 6in){\nText.\n\n\\figure{\\group(width: "
+                     "2in, height: 0.5in, alt: \"A\"){\\chart(legend: \"2 notes\")}\\caption{Cap}}"
+                     "\n\n\\figure{\\group(width: 2in, height: 0.5in, alt: \"A\"){\\chart(legend: "
+                     "\"1 note\")}\\caption{Cap}}\n}\n";
+#undef PICTURE_HEAD
+    /* One allocator each: both sessions stay open while their outputs are compared. */
+    static test_allocator_state memory[2];
+    memset(memory, 0, sizeof(memory));
+    litryn_editor_session *sessions[2] = {NULL, NULL};
+    litryn_vector facts[2][2] = {{{0}}}, pdf[2][2] = {{{0}}};
+    bool passed = lua_picture_query(&memory[0], made, &sessions[0], facts[0], pdf[0]) &&
+                  lua_picture_query(&memory[1], written, &sessions[1], facts[1], pdf[1]);
+    for (size_t k = 0; k < 2; ++k)
+    {
+        passed = passed && facts[0][k].length && facts[1][k].length &&
+                 pdf[0][k].length == pdf[1][k].length &&
+                 !memcmp(pdf[0][k].data, pdf[1][k].data, pdf[0][k].length);
+    }
+    for (size_t k = 0; k < 4; ++k)
+    {
+        litryn_vector_destroy(&facts[k / 2][k % 2]);
+        litryn_vector_destroy(&pdf[k / 2][k % 2]);
+    }
+    for (size_t k = 0; k < 2; ++k)
+    {
+        litryn_editor_session_destroy(sessions[k]);
+    }
+    session_native = held;
+    CHECK(passed);
+    CHECK(!memory[0].live_count && !memory[0].metadata_error && !memory[1].live_count &&
+          !memory[1].metadata_error);
+    printf("PASS Lua-made pictures with a text frame, two instances of one artwork: facts and the "
+           "PDF proof as written, before and after an edit%s\n",
+           mode == 2   ? ", under the worker's policy"
+           : mode == 1 ? ", kept and verified"
+                       : "");
+    return true;
+}
+
+/* A `returns: visual` command's drawing settles as a cold session's (LANGUAGE §9) after edits
+ * to its call's inputs, to a value its visual names, to its Lua with the same inputs (granted
+ * again) and to an undo, kept and verified or not; and no edit names a node it drew: a shape
+ * update, a paint, a box edit, a deletion and a move of each are refused, Source unchanged. */
+static bool generated_visuals_equal_cold(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char source[] =
+        "\\let(rust: (r: 180, g: 80, b: 40))\n"
+        "\\command(badges, inputs: (n: 2), returns: visual){\n"
+        "  local k = {}\n"
+        "  for i = 1, n do k[i] = doc.rectangle{x = i * 12 * mm, y = 10 * mm, width = 10 * mm, "
+        "height = 10 * mm, fill = 'rust'} end\n"
+        "  return doc.group{body = k}\n"
+        "}\n"
+        "\\command(marks, returns: visual){\n"
+        "  return doc.group{y = 30 * mm, body = {\n"
+        "    doc.path{x = 5 * mm, y = 0 * mm, fill = 'rust', body = {doc.move{x = 0 * mm, y = 0 * "
+        "mm}, doc.to{x = 20 * mm, y = 0 * mm, via = {x = 10 * mm, y = 9 * mm}}, doc.close()}},\n"
+        "    doc.union{fill = 'rust', body = {doc.rectangle{x = 30 * mm, y = 0 * mm, width = 8 * "
+        "mm, height = 8 * mm}, doc.ellipse{x = 34 * mm, y = 4 * mm, width = 8 * mm, height = 8 * "
+        "mm}}},\n"
+        "    doc.line{x = 50 * mm, y = 0 * mm, to = {x = 10 * mm, y = 10 * mm}, stroke = {paint = "
+        "'rust', width = 2 * pt}}}}\n"
+        "}\n"
+        "\\page(p, size: a6){\n"
+        "  \\badges(n: 2)\n"
+        "  \\marks{}\n"
+        "  \\rectangle(x: 5mm, y: 60mm, width: 5mm, height: 5mm, fill: (r: 0, g: 0, b: 0))\n"
+        "}\n"
+        "\\paginate(t, size: a6){Text.}\n";
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy, source,
+                                                  strlen(source), NULL, 0, NULL, &s) == LITRYN_OK);
+    litryn_u64 sequence = 0;
+    litryn_editor_receipt receipt;
+    litryn_live_report report;
+
+    const struct
+    {
+        const char *from, *to;
+    } edits[] = {
+        {"badges(n: 2)", "badges(n: 3)"},               /* The call's input. */
+        {"r: 180,", "r: 20,"},                          /* A value the visual names. */
+        {"height = 10 * mm", "height = 14 * mm"},       /* Its Lua, the same inputs. */
+        {"y: 60mm, width: 5mm", "y: 61mm, width: 5mm"}, /* The page's own rectangle. */
+        {"y = 9 * mm}", "y = 12 * mm}"},                /* A path's curve. */
+    };
+
+    for (size_t i = 0; i <= sizeof(edits) / sizeof(*edits); ++i)
+    {
+        if (i)
+        {
+            size_t length = 0;
+            const char *now = (const char *)litryn_editor_session_bytes(s, &length);
+            const char *at = strstr(now, edits[i - 1].from);
+            CHECK(at != NULL);
+            const size_t start = (size_t)(at - now);
+            const litryn_editor_source_change change = {start, start + strlen(edits[i - 1].from),
+                                                        edits[i - 1].to, strlen(edits[i - 1].to)};
+            litryn_editor_command edit = {.sequence = ++sequence,
+                                          .revision = litryn_editor_session_state(s).revision,
+                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                          .changes = &change,
+                                          .count = 1};
+            CHECK(litryn_editor_session_execute(s, &edit, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        if (!i)
+        {
+            /* Untrusted, no Lua runs: each call draws nothing, with warning 4010 at it. */
+            CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+            litryn_editor_problem problems[8];
+            const size_t count = litryn_editor_session_problems_from(s, &report, 0, problems, 8);
+            const size_t badges = (size_t)(strstr(source, "\\badges(n: 2)") - source),
+                         marks = (size_t)(strstr(source, "\\marks{}") - source);
+            CHECK(count == 2 && problems[0].code == 4010 && problems[1].code == 4010 &&
+                  problems[0].from == badges && problems[1].from == marks);
+            litryn_live_snapshot paint;
+            CHECK(litryn_editor_session_snapshot(s, &paint) == LITRYN_OK);
+            CHECK(snapshot_count(&paint, "5028") == 0);
+        }
+        if (!litryn_editor_session_authorized(s))
+        {
+            const litryn_editor_command trust = {.sequence = ++sequence,
+                                                 .revision =
+                                                     litryn_editor_session_state(s).revision,
+                                                 .kind = LITRYN_EDITOR_TRUST};
+            CHECK(litryn_editor_session_execute(s, &trust, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(same_as_cold(s, true, &report));
+        /* Drawn, not a stand-in: the paint holds the rust (or, edited, the new) colour. */
+        litryn_live_snapshot paint;
+        CHECK(litryn_editor_session_snapshot(s, &paint) == LITRYN_OK);
+        const size_t drawn = snapshot_count(&paint, "5028");
+        CHECK(drawn && drawn != SIZE_MAX);
+    }
+    const litryn_editor_command undo = {.sequence = ++sequence,
+                                        .revision = litryn_editor_session_state(s).revision,
+                                        .kind = LITRYN_EDITOR_UNDO};
+    CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    /* The undone Lua is not the bytes last granted: granted again. */
+    CHECK(!litryn_editor_session_authorized(s));
+    const litryn_editor_command again = {.sequence = ++sequence,
+                                         .revision = litryn_editor_session_state(s).revision,
+                                         .kind = LITRYN_EDITOR_TRUST};
+    CHECK(litryn_editor_session_execute(s, &again, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, true, &report));
+    /* Every node the calls drew (their groups, rectangles, the path, the union and its parts, the
+     * line) is generated, and none is named; the page's own rectangle, the last node, is not. */
+    size_t before_length = 0;
+    const unsigned char *before = litryn_editor_session_bytes(s, &before_length);
+    char *kept = malloc(before_length);
+    CHECK(kept != NULL);
+    memcpy(kept, before, before_length);
+    size_t nodes = 0;
+    {
+        litryn_publishing_report graph = {0};
+        litryn_publishing_view view;
+        CHECK(litryn_editor_session_publishing(s, litryn_editor_session_state(s).revision,
+                                               &graph) == LITRYN_OK &&
+              litryn_publishing_get(graph.result, &view) == LITRYN_OK);
+        nodes = view.node_count;
+        CHECK(nodes >= 10);
+        for (size_t k = 0; k < nodes; ++k)
+            CHECK(view.nodes[k].generated == (k + 1 < nodes));
+        litryn_publishing_report_destroy(&graph);
+    }
+    for (size_t node = 0; node < nodes; ++node)
+    {
+        /* The page's own rectangle is the negative control: it takes each edit, and
+         * Undo restores the bytes. Each other command naming a node resolves it as these do. */
+        for (size_t kind = 0; kind < 5; ++kind)
+        {
+            char name[24];
+            snprintf(name, sizeof(name), "#%zu", node);
+            litryn_publishing_graphic g = {
+                .page_id = "p", .kind = LITRYN_PUBLISHING_RECTANGLE, .rgb = {1, 2, 3}};
+            g.id = name;
+            for (size_t j = 0; j < 5; ++j)
+                g.lengths[j] =
+                    (litryn_quantity_length){.absolute = {j < 4, 1, false}, .em = {0, 1, false}};
+            const char *subject = name;
+            litryn_publishing_tree_request tree = {
+                .action =
+                    kind == 3 ? LITRYN_PUBLISHING_TREE_DELETE : LITRYN_PUBLISHING_TREE_TRANSLATE,
+                .ids = &subject,
+                .count = 1,
+                .dx = {.absolute = {1, 1, false}, .em = {0, 1, false}},
+                .dy = {.absolute = {0, 1, false}, .em = {0, 1, false}},
+                .compact = true};
+            litryn_editor_command change = {.sequence = ++sequence,
+                                            .revision = litryn_editor_session_state(s).revision,
+                                            .compact_source = true};
+            if (kind == 0)
+            {
+                change.kind = LITRYN_EDITOR_GRAPHIC;
+                change.graphic = &g;
+                change.graphic_operation = (litryn_publishing_graphic_operation)1;
+            }
+            else if (kind < 3)
+            {
+                change.kind = kind == 1 ? LITRYN_EDITOR_GRAPHIC_PAINT : LITRYN_EDITOR_BOX_EDIT;
+                change.style = name;
+                /* A paint's name, or a rectangle's corner in points (box field 3). */
+                change.text = kind == 1 ? "rust" : "2";
+                change.length = kind == 1 ? 4 : 1;
+                change.furniture_field = kind == 1 ? 0 : 3;
+            }
+            else
+            {
+                change.kind = LITRYN_EDITOR_PAGE_TREE;
+                change.tree = &tree;
+            }
+            CHECK(litryn_editor_session_execute(s, &change, &receipt) == LITRYN_OK);
+            size_t now_length = 0;
+            const unsigned char *now = litryn_editor_session_bytes(s, &now_length);
+            const bool same = now_length == before_length && !memcmp(now, kept, now_length);
+            const bool drawn_node = node + 1 < nodes;
+            if ((receipt.status != LITRYN_OK) != drawn_node || same != drawn_node)
+            {
+                fprintf(stderr, "node %zu, command %zu: status %d\n", node, kind,
+                        (int)receipt.status);
+                CHECK(false);
+            }
+            if (!drawn_node)
+            {
+                const litryn_editor_command back = {.sequence = ++sequence,
+                                                    .revision =
+                                                        litryn_editor_session_state(s).revision,
+                                                    .kind = LITRYN_EDITOR_UNDO};
+                CHECK(litryn_editor_session_execute(s, &back, &receipt) == LITRYN_OK &&
+                      receipt.status == LITRYN_OK);
+                now = litryn_editor_session_bytes(s, &now_length);
+                CHECK(now_length == before_length && !memcmp(now, kept, now_length));
+            }
+            CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        }
+    }
+    free(kept);
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    session_native.reuse_plans = false;
+    session_native.verify_pages = false;
+    puts(reuse ? "PASS a Lua command's visual, kept and verified, settles as cold after edits"
+               : "PASS a Lua command's visual settles as cold after edits");
+    return true;
+}
+
+/* Lua results of other kinds than a number's (LANGUAGE §9 "Results"): a colour in a fill, a
+ * string, a word and a list given to an artwork's inputs, and a colour in a `\\let`, and a length
+ * read after the graph in a text command's option, settle as a cold session's after edits to a
+ * call's input, to a value the answer names and to the Lua, kept and verified or not; untrusted,
+ * each call stands in with warning 4010 at it. */
+static bool value_results_equal_cold(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char source[] =
+        "\\let(sea: (r: 30, g: 90, b: 140), beat: [2pt, 1pt])\n"
+        "\\command(ink, inputs: (deep: false), subject: deep, returns: color){ deep and 'sea' or "
+        "{r = 20, g = 30, b = 50} }\n"
+        "\\command(legend, returns: string){ 'Port' }\n"
+        "\\command(pattern, returns: list){ 'beat' }\n"
+        "\\command(step, inputs: (n: 0), subject: n, returns: length){ 11 * pt + n * pt }\n"
+        "\\let(tone: \\ink)\n"
+        "\\artwork(tag, inputs: (words: \"Tag\", marks: [1pt, 1pt], tint: black)){\n"
+        "  \\line(x: 0mm, y: 0mm, to: (x: 20mm, y: 0mm), stroke: (paint: tint, width: 3pt, dash: "
+        "marks))\n"
+        "  \\frame(x: 0mm, y: 4mm, width: 30mm, height: 10mm){\\words}\n"
+        "}\n"
+        "\\page(p, size: a6){\n"
+        "  \\rectangle(x: 10mm, y: 10mm, width: 20mm, height: 10mm, fill: \\ink(true))\n"
+        "  \\rectangle(x: 10mm, y: 25mm, width: 20mm, height: 10mm, fill: tone)\n"
+        "  \\tag(x: 10mm, y: 50mm, words: \\legend, marks: \\pattern, tint: \\ink(true))\n"
+        "}\n"
+        "\\paginate(t, size: a6){A \\format(font-size: \\step(1)){sized} word.\n\n"
+        "\\block(space-before: \\step(2)){Spaced.}}\n";
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    policy.editable = true;
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy, source,
+                                                  strlen(source), NULL, 0, NULL, &s) == LITRYN_OK);
+    litryn_u64 sequence = 0;
+    litryn_editor_receipt receipt;
+    litryn_live_report report;
+
+    const struct
+    {
+        const char *from, *to;
+    } edits[] = {
+        {"fill: \\ink(true)", "fill: \\ink(false)"}, /* A call's input. */
+        {"g: 90,", "g: 95,"},                        /* A value the answer names. */
+        {"'Port'", "'Starboard'"},                   /* The Lua. */
+        {"beat: [2pt, 1pt]", "beat: [3pt, 1pt]"},    /* A list the answer names. */
+        {"\\step(1)", "\\step(4)"},                  /* A call read after the graph. */
+        {"\\step(2)", "\\step(7)"},                  /* One a block's option reads. */
+    };
+
+    for (size_t i = 0; i <= sizeof(edits) / sizeof(*edits); ++i)
+    {
+        if (i)
+        {
+            size_t length = 0;
+            const char *now = (const char *)litryn_editor_session_bytes(s, &length);
+            const char *at = strstr(now, edits[i - 1].from);
+            CHECK(at != NULL);
+            const size_t start = (size_t)(at - now);
+            const litryn_editor_source_change change = {start, start + strlen(edits[i - 1].from),
+                                                        edits[i - 1].to, strlen(edits[i - 1].to)};
+            litryn_editor_command edit = {.sequence = ++sequence,
+                                          .revision = litryn_editor_session_state(s).revision,
+                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                          .changes = &change,
+                                          .count = 1};
+            CHECK(litryn_editor_session_execute(s, &edit, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        else
+        {
+            /* Untrusted, no Lua runs: each call stands in, with warning 4010 at it. */
+            CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+                  report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+            litryn_editor_problem problems[8];
+            const size_t count = litryn_editor_session_problems_from(s, &report, 0, problems, 8);
+            CHECK(count >= 1 && problems[0].code == 4010 &&
+                  problems[0].from == (size_t)(strstr(source, "\\ink)") - source));
+        }
+        if (!litryn_editor_session_authorized(s))
+        {
+            const litryn_editor_command trust = {.sequence = ++sequence,
+                                                 .revision =
+                                                     litryn_editor_session_state(s).revision,
+                                                 .kind = LITRYN_EDITOR_TRUST};
+            CHECK(litryn_editor_session_execute(s, &trust, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+        CHECK(same_as_cold(s, true, &report));
+        litryn_editor_problem problems[4];
+        CHECK(litryn_editor_session_problems_from(s, &report, 0, problems, 4) == 0);
+    }
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    session_native.reuse_plans = false;
+    session_native.verify_pages = false;
+    puts(reuse ? "PASS Lua results of other kinds, kept and verified, settle as cold after edits"
+               : "PASS Lua results of other kinds settle as cold after edits");
+    return true;
+}
+
+/* Whether an id names a page, frame, story or paginate decides what a `\\ref` to it shows
+ * (LANGUAGE §8, D12): a page added or renamed elsewhere turns a story's reference from missing
+ * to its page and back, with the story's own bytes unchanged, as a cold session over the same
+ * bytes shows it. */
+static bool element_references_equal_cold(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    static const char original[] =
+        "\\page(cover,width:5in,height:4in){\\frame(fr,x:1in,y:1in,width:3in,height:2in)}\n"
+        "\\story(aside,through:[fr]){See p\\ref(box).}\n"
+        "\\paginate(main,width:5in,height:4in){Main.}\n"
+        "\\page(other,width:5in,height:4in){}\n";
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                  original, sizeof(original) - 1, NULL, 0, NULL,
+                                                  &s) == LITRYN_OK);
+    litryn_u64 sequence = 0;
+    litryn_editor_receipt receipt;
+    static const char shown_text[] = "3f"; /* A missing target's "?", in the paint's hex. */
+    size_t first_shown = 0;
+    const size_t other = (size_t)(strstr(original, "(other") - original) + 1;
+    for (int step = 0; step < 3; ++step)
+    {
+        if (step == 1)
+        {
+            const litryn_editor_source_change rename = {other, other + 5, "box", 3};
+            litryn_editor_command c = {.sequence = ++sequence,
+                                       .revision = litryn_editor_session_state(s).revision,
+                                       .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                       .changes = &rename,
+                                       .count = 1};
+            CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        else if (step == 2)
+        {
+            litryn_editor_command c = {.sequence = ++sequence,
+                                       .revision = litryn_editor_session_state(s).revision,
+                                       .kind = LITRYN_EDITOR_UNDO};
+            CHECK(litryn_editor_session_execute(s, &c, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK);
+        size_t length = 0;
+        const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
+        test_allocator_state cold_memory = {0};
+        litryn_editor_session *cold = NULL;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&cold_memory), 9, &policy,
+                                                      (const char *)bytes, length, NULL, 0, NULL,
+                                                      &cold) == LITRYN_OK);
+        litryn_live_report cold_report;
+        CHECK(litryn_editor_session_prepare(cold, &cold_report) == LITRYN_OK);
+        CHECK(report.phase == cold_report.phase && report.status == cold_report.status);
+        litryn_live_snapshot warm, expected;
+        CHECK(litryn_editor_session_snapshot(s, &warm) == LITRYN_OK &&
+              litryn_editor_session_snapshot(cold, &expected) == LITRYN_OK);
+        const size_t shown = snapshot_count(&warm, shown_text);
+        CHECK(shown != SIZE_MAX && shown == snapshot_count(&expected, shown_text));
+        /* Missing, the reference stands as `?`, its problem (2001) listed. */
+        size_t missing = 0, cold_missing = 0;
+        for (size_t i = 0; i < report.semantic_issue_count; ++i)
+        {
+            missing += report.semantic_issues[i].kind == LITRYN_SEMANTIC_MISSING_TARGET;
+        }
+        for (size_t i = 0; i < cold_report.semantic_issue_count; ++i)
+        {
+            cold_missing += cold_report.semantic_issues[i].kind == LITRYN_SEMANTIC_MISSING_TARGET;
+        }
+        CHECK(missing == cold_missing && (missing != 0) == (step != 1));
+        /* The page shows one `?` fewer while the reference reads its page. */
+        CHECK(step == 0 || (step == 1 ? shown < first_shown : shown == first_shown));
+        first_shown = step == 0 ? shown : first_shown;
+        if (step == 1)
+        {
+            litryn_vector a = {0}, b = {0};
+            CHECK(litryn_editor_session_facts(s, report.revision, report.publication,
+                                              16 * 1024 * 1024, &a) == LITRYN_OK &&
+                  litryn_editor_session_facts(cold, cold_report.revision, cold_report.publication,
+                                              16 * 1024 * 1024, &b) == LITRYN_OK);
+            CHECK(a.length == b.length && !memcmp(a.data, b.data, a.length));
+            litryn_vector_destroy(&a);
+            litryn_vector_destroy(&b);
+        }
+        litryn_editor_session_destroy(cold);
+        CHECK(!cold_memory.live_count);
+    }
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    session_native.reuse_plans = false;
+    session_native.verify_pages = false;
+    puts(reuse ? "PASS a reference to a page renamed elsewhere, kept and verified, shows as cold"
+               : "PASS a reference to a page renamed elsewhere shows as cold");
+    return true;
+}
+
+static bool generated_page_values_equal_cold(bool reuse)
+{
+    session_native.reuse_plans = reuse;
+    session_native.verify_pages = reuse;
+    char source[8192];
+    static const char words[] =
+        "Some words of prose to fill the page, some words of prose to fill the page. ";
+    size_t used = (size_t)snprintf(
+        source, sizeof(source),
+        "\\command(count){ return doc.page_count() }\n"
+        "\\command(here){ return doc.page_number() }\n"
+        "\\command(toc, returns: blocks){ return doc.contents{page_numbers = true} }\n"
+        "\\paginate(t){\n\\toc\n\nPages: \\count{}.\n\nMARK\n\n\\heading{Late}\n\nOn page "
+        "\\here{}.\n");
+    for (int i = 0; i < 12; ++i)
+    {
+        used += (size_t)snprintf(source + used, sizeof(source) - used, "%s", words);
+    }
+    used += (size_t)snprintf(source + used, sizeof(source) - used, "\n}\n");
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy, source,
+                                                  used, NULL, 0, NULL, &s) == LITRYN_OK);
+    litryn_u64 sequence = 0;
+    litryn_editor_receipt receipt;
+    litryn_editor_command trust = {
+        .sequence = ++sequence, .revision = 1, .kind = LITRYN_EDITOR_TRUST};
+    CHECK(litryn_editor_session_execute(s, &trust, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, true, &report));
+    /* A long paragraph before the heading pushes it, the page number after it and the text onto
+     * more pages; then less. */
+    char filler[4096] = "";
+    for (int i = 0; i < 40; ++i)
+    {
+        strcat(filler, words);
+    }
+    const size_t mark = (size_t)(strstr(source, "MARK") - source);
+    const litryn_editor_source_change grow = {mark, mark + 4, filler, strlen(filler)};
+    litryn_editor_command edit = {.sequence = ++sequence,
+                                  .revision = litryn_editor_session_state(s).revision,
+                                  .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                  .changes = &grow,
+                                  .count = 1};
+    CHECK(litryn_editor_session_execute(s, &edit, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, true, &report));
+    const litryn_editor_command undo = {.sequence = ++sequence,
+                                        .revision = litryn_editor_session_state(s).revision,
+                                        .kind = LITRYN_EDITOR_UNDO};
+    CHECK(litryn_editor_session_execute(s, &undo, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
+    CHECK(same_as_cold(s, true, &report));
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    session_native.reuse_plans = false;
+    session_native.verify_pages = false;
+    puts(reuse ? "PASS generated page counts, numbers and contents, kept and verified, settle as "
+                 "cold"
+               : "PASS generated page counts, numbers and contents settle as cold");
+    return true;
+}
+
+/* A generated note's forwarded body (doc.footnote and doc.endnote of doc.forward(body)) is typed
+ * into at the foot or under \\endnotes as the call's own text anywhere else: the letter lands in
+ * the call's body, and the page composes as a cold session's. */
+static bool generated_note_forward_typing(void)
+{
+    static const char *const notes[] = {"footnote", "endnote"};
+    for (size_t n = 0; n < 2; ++n)
+    {
+        char source[512], expected[512];
+        const char *after = n ? "\n\n\\endnotes" : "";
+        snprintf(source, sizeof(source),
+                 "\\command(en, takes: inline){ return doc.%s{body = doc.forward(body)} }\n"
+                 "\\paginate(t){\nAb\\en{typed} c.%s\n}\n",
+                 notes[n], after);
+        snprintf(expected, sizeof(expected),
+                 "\\command(en, takes: inline){ return doc.%s{body = doc.forward(body)} }\n"
+                 "\\paginate(t){\nAb\\en{typeXd} c.%s\n}\n",
+                 notes[n], after);
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1937, &policy,
+                                                      source, strlen(source), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_editor_receipt receipt;
+        const litryn_editor_command trust = {
+            .sequence = 1, .revision = 1, .kind = LITRYN_EDITOR_TRUST};
+        CHECK(litryn_editor_session_execute(session, &trust, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        /* The note's body is the text's last: its last letter is the last logical stop. */
+        litryn_live_snapshot snap;
+        litryn_native_edit_view geometry;
+        CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
+              litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+        size_t last = 0;
+        for (size_t i = 0; i < geometry.count * 2; ++i)
+        {
+            litryn_native_edit_stop stop;
+            if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) ==
+                    LITRYN_OK &&
+                !stop.after && stop.logical > last)
+            {
+                last = stop.logical;
+            }
+        }
+        CHECK(type_at(session, last, 0, "X", 2));
+        CHECK(bytes_are(session, expected));
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.status == LITRYN_OK && report.phase == LITRYN_LIVE_READY);
+        CHECK(same_as_cold(session, true, &report));
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+    puts("PASS a generated note's forwarded body is typed into as the call's text");
+    return true;
+}
+
+/* A call's message of any length (DEVELOPMENT "No artificial limits"), here over 1000 bytes, is the
+ * refusal's diagnostic whole: from a cold open and after an edit, in the live report and in a
+ * response to the host. */
+static bool long_lua_message(void)
+{
+    /* The call names a global of 999 bytes that is nil: its message quotes it. */
+    char expected[1003];
+    expected[0] = '\'';
+    memset(expected + 1, 'w', 999);
+    memcpy(expected + 1000, "'", 2);
+    char original[1100];
+    CHECK(snprintf(original, sizeof(original),
+                   "\\command(bad){ return %.999s() }\n\\paginate(t){Text \\bad{} more.}\n",
+                   expected + 1) > 0);
+    test_allocator_state memory = {0};
+    litryn_editor_session *s = NULL;
+    litryn_live_policy policy = session_policy();
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1, &policy,
+                                                  original, strlen(original), NULL, 0, NULL,
+                                                  &s) == LITRYN_OK);
+    litryn_editor_receipt receipt;
+    litryn_editor_command trust = {.sequence = 1,
+                                   .revision = litryn_editor_session_state(s).revision,
+                                   .kind = LITRYN_EDITOR_TRUST};
+    CHECK(litryn_editor_session_execute(s, &trust, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    for (unsigned round = 0; round < 2; ++round)
+    {
+        if (round)
+        {
+            const size_t at = (size_t)(strstr(original, "Text") - original);
+            const litryn_editor_source_change change = {at, at, "More ", 5};
+            litryn_editor_command edit = {.sequence = 2,
+                                          .revision = litryn_editor_session_state(s).revision,
+                                          .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                          .changes = &change,
+                                          .count = 1};
+            CHECK(litryn_editor_session_execute(s, &edit, &receipt) == LITRYN_OK &&
+                  receipt.status == LITRYN_OK);
+        }
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(s, &report) == LITRYN_OK);
+        CHECK(report.status != LITRYN_OK && report.document.outcome == LITRYN_DOCUMENT_CALL &&
+              report.document.runtime.diagnostic_length >= 1000 && report.document.diagnostic &&
+              strstr((const char *)report.document.diagnostic, expected) != NULL);
+    }
+    litryn_editor_session_destroy(s);
+    CHECK(!memory.live_count && !memory.metadata_error);
+    puts("PASS a call's message of over 1000 bytes is its refusal's diagnostic whole, cold and "
+         "after an edit");
+    return true;
+}
+
+static bool session_cases(case_selection *selection)
+{
+    bool passed = true;
+    SESSION_CASE(trust_follows_lua_bytes(false));
+    SESSION_CASE(trust_follows_lua_bytes(true));
+    SESSION_CASE(generated_notes_equal_cold(false));
+    SESSION_CASE(generated_notes_equal_cold(true));
+    SESSION_CASE(generated_note_forward_typing());
+    SESSION_CASE(element_references_equal_cold(false));
+    SESSION_CASE(element_references_equal_cold(true));
+    SESSION_CASE(generated_page_values_equal_cold(false));
+    SESSION_CASE(generated_page_values_equal_cold(true));
+    SESSION_CASE(lua_pictures_in_queries(0));
+    SESSION_CASE(lua_pictures_in_queries(1));
+    SESSION_CASE(lua_pictures_in_queries(2));
+    SESSION_CASE(generated_visuals_equal_cold(false));
+    SESSION_CASE(generated_visuals_equal_cold(true));
+    SESSION_CASE(value_results_equal_cold(false));
+    SESSION_CASE(value_results_equal_cold(true));
+    SESSION_CASE(library_visual_places_artwork(false));
+    SESSION_CASE(library_visual_places_artwork(true));
+    SESSION_CASE(visual_calls_in_text_equal_cold(0));
+    SESSION_CASE(visual_calls_in_text_equal_cold(1));
+    SESSION_CASE(visual_calls_in_text_equal_cold(2));
+    SESSION_CASE(generated_image_equal_cold(false));
+    SESSION_CASE(generated_image_equal_cold(true));
+    SESSION_CASE(lua_objects_equal_cold(0));
+    SESSION_CASE(lua_objects_equal_cold(1));
+    SESSION_CASE(lua_objects_equal_cold(2));
+    SESSION_CASE(lua_figure_file_equal_cold(false));
+    SESSION_CASE(lua_figure_file_equal_cold(true));
+    SESSION_CASE(generated_figures_equal_cold(false));
+    SESSION_CASE(generated_figures_equal_cold(true));
+    SESSION_CASE(stand_ins_equal_cold(false));
+    SESSION_CASE(stand_ins_equal_cold(true));
+    SESSION_CASE(file_stand_ins_equal_cold(false));
+    SESSION_CASE(file_stand_ins_equal_cold(true));
+    SESSION_CASE(missing_files_equal_cold(false));
+    SESSION_CASE(missing_files_equal_cold(true));
+    SESSION_CASE(library_names_equal_cold(false));
+    SESSION_CASE(library_names_equal_cold(true));
+    SESSION_CASE(left_out_equal_cold(false));
+    SESSION_CASE(left_out_equal_cold(true));
+    SESSION_CASE(left_out_marks_where_it_stood());
+    SESSION_CASE(layout_stand_ins_equal_cold(false));
+    SESSION_CASE(layout_stand_ins_equal_cold(true));
+    SESSION_CASE(wrap_stand_ins_equal_cold(false));
+    SESSION_CASE(wrap_stand_ins_equal_cold(true));
+    SESSION_CASE(text_stand_ins_equal_cold());
+    SESSION_CASE(long_lua_message());
+    return passed;
+}
+
+#undef SESSION_CASE
+
+int main(int argc, char **argv)
+{
+    test_allocator_state fonts = {0};
+    if (!session_fonts(&fonts))
+        return 1;
+    if (argc == 2 && !strcmp(argv[1], "--left-out"))
+    {
+        const bool passed = left_out_equal_cold(false) && left_out_equal_cold(true) &&
+                            left_out_marks_where_it_stood() && layout_stand_ins_equal_cold(false) &&
+                            layout_stand_ins_equal_cold(true) && wrap_stand_ins_equal_cold(false) &&
+                            wrap_stand_ins_equal_cold(true) && text_stand_ins_equal_cold();
+        litryn_font_opentype_destroy(session_native.fonts);
+        return passed ? 0 : 1;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--lua-objects"))
+    {
+        /* Visuals Lua makes in text alone, as --trust and the full run also run them. */
+        const bool passed = lua_objects_equal_cold(0) && lua_objects_equal_cold(1) &&
+                            lua_objects_equal_cold(2) && lua_figure_file_equal_cold(false) &&
+                            lua_figure_file_equal_cold(true) && lua_pictures_in_queries(0) &&
+                            lua_pictures_in_queries(1) && lua_pictures_in_queries(2);
+        litryn_font_opentype_destroy(session_native.fonts);
+        return passed ? 0 : 1;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--trust"))
+    {
+        const bool passed =
+            trust_follows_lua_bytes(false) && trust_follows_lua_bytes(true) &&
+            generated_notes_equal_cold(false) && generated_notes_equal_cold(true) &&
+            generated_note_forward_typing() && element_references_equal_cold(false) &&
+            element_references_equal_cold(true) && generated_page_values_equal_cold(false) &&
+            generated_page_values_equal_cold(true) && generated_visuals_equal_cold(false) &&
+            generated_visuals_equal_cold(true) && value_results_equal_cold(false) &&
+            value_results_equal_cold(true) && visual_calls_in_text_equal_cold(0) &&
+            visual_calls_in_text_equal_cold(1) && visual_calls_in_text_equal_cold(2) &&
+            generated_image_equal_cold(false) && generated_image_equal_cold(true) &&
+            lua_objects_equal_cold(0) && lua_objects_equal_cold(1) && lua_objects_equal_cold(2) &&
+            lua_figure_file_equal_cold(false) && lua_figure_file_equal_cold(true) &&
+            generated_figures_equal_cold(false) && generated_figures_equal_cold(true) &&
+            library_visual_places_artwork(false) && library_visual_places_artwork(true);
+        litryn_font_opentype_destroy(session_native.fonts);
+        return passed ? 0 : 1;
+    }
+    return run_case_lists(argc, argv, session_cases, NULL, &fonts);
+}
