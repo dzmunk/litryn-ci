@@ -50,8 +50,6 @@ export interface RootPorts {
     /** The page Properties shows, by its id; `chosen` makes it the subject. */
     showPage(id: string, chosen?: boolean): void;
     showView(view: Partial<Pick<WorkspaceState, 'sourcePane' | 'zoom' | 'fitWidth'>>): void;
-    /** A document New made takes its caret on its first adoption. */
-    newDocumentCaret: boolean;
 }
 
 const SESSION = [
@@ -122,7 +120,7 @@ export interface EditorPorts
     extends Pick<SessionService, (typeof SESSION)[number]>,
         Pick<PublicationService, (typeof PUBLICATION)[number]>,
         Pick<FilesService, 'bytes' | 'download' | 'replaceDocument'>,
-        Pick<RootPorts, (typeof ROOT)[number] | 'newDocumentCaret'>,
+        Pick<RootPorts, (typeof ROOT)[number]>,
         OwnerPorts {
     readonly view: EditorView;
     readonly sourceComposition: boolean;
@@ -187,7 +185,6 @@ export function editorPorts({ root, services: parts, owners }: PortParts): Edito
     forward(ports, () => parts.session, SESSION);
     forward(ports, () => parts.publication, PUBLICATION);
     forward(ports, () => root, ROOT);
-    forward(ports, () => root, ['newDocumentCaret'], true);
     forward(ports, () => owners, ['activePane'], true);
     forward(ports, () => parts.source, ['view']);
     Object.defineProperties(ports, {

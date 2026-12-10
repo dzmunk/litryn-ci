@@ -507,12 +507,32 @@ a click on the next line put the caret at the next line's start, where typing ap
 click at the line's end put it after the line's last character. Typed, the character lands at that
 position and the caret is drawn right after it (`tests/editor_caret_affinity_browser.mjs`).
 
+A document has its caret once its first page is ready (`apps/editor/src/core/load_caret.ts`, at
+the adoption that makes the page editable): typing needs no click. A document this tab had open
+before goes back to where its caret last rested, in view, when its text is still the text that
+place was taken in (the same length and SHA-256, the place kept as UTF-16 source offsets in the
+tab's `sessionStorage`); any other, or a place that no longer resolves, starts at its first text in
+page order, and a place on a page still pending is shown once that page is. The place is mapped by
+the worker (13 `reveal_source`) once typing rests or a caret the person placed stays half a second,
+and kept when the tab is hidden or left and before
+another document replaces it, never while typing. The keyboard comes to the page with that first
+page only: not after a press or Tab elsewhere while the document loaded, not from an open dialog or
+a form field, not while the editor's window is in the background (the page's sandboxed frame takes
+the focus only from the editor's focused window or a press of its own), and not on a touch-only
+device, where the caret shows and the on-screen keyboard stays down. A document with no editable text has no caret and the keyboard stays where it is.
+A reconnection keeps the person's caret. `tests/editor_load_caret_browser.mjs` proves it on both
+routes.
+
 The view follows the caret the person moves, as Word's does: a caret key (arrows, Home and End,
 Ctrl+Home and Ctrl+End, PageUp and PageDown, Shift extending), a carried one once it lands, an edit
 typed on the page (text, Enter, Backspace, Delete), Undo and Redo, Find and Show on Page scroll the
 page's own window the least that shows the caret, or a selection's moving end, with about two lines
 round it, across pages and at any zoom; PageDown and PageUp move it about a view's height by lines,
-the view going with it. Nothing else scrolls: after a wheel or scrollbar scroll the view stays where
+the view going with it. A move that reaches a page still pending (PUBLISHING "Pending pages"):
+Ctrl+Home, Ctrl+End or Ctrl+A whose story's edge may stand on one, or PageUp and PageDown whose
+view's worth of lines goes on to one, is handed to the editor, which completes every page and then
+makes it, so the caret is placed only on an exact page; a move the person makes meanwhile drops it.
+Nothing else scrolls: after a wheel or scrollbar scroll the view stays where
 it was put until the caret next moves, and an edit made in Source leaves the page's view be
 (`tests/editor_caret_view_browser.mjs`). `tests/native_caret.mjs` and
 `tests/editor_selection_delete_browser.mjs` (a selection by click, keys or drag deleted by
@@ -710,7 +730,9 @@ insertions of one typing run, each where the last ended, are one step until a wo
 punctuation after a letter join it, the next letter opens one; a batch holding several is that many
 steps in one commit. The first key over a selection opens the run with the replacement, so one Undo
 restores the word typed over. Text typed at once after a deletion took formatting away is written in
-it again (EDITING "Inside fixed formatting"); the run goes on inside it, joining that step.
+it again (EDITING "Inside fixed formatting"); the run goes on inside it, joining that step. Undo and
+Redo are disabled with no step to take, and their keys then do nothing and say nothing, as Word's
+(`tests/editor_load_caret_browser.mjs`).
 
 A step closes at any other change (deletion, Enter, paste, formatting, a panel command), at Undo,
 Redo, save and export, and at a new run: the client names each typed command's run (`typing`, a
