@@ -1501,6 +1501,18 @@ static inline litryn_result hinted(collector *c, litryn_authored_origin origin,
     return LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
+/* A String value holding bytes no UTF-8 holds is a value in error at its first such run
+ * (LANGUAGE "Problems and their stand-ins", 3380), its option left out as any other's. LITRYN_OK
+ * when it holds none: the reader then names its own problem. */
+static inline litryn_result malformed_value(collector *c, litryn_authored_handle h)
+{
+    bool found = false;
+    litryn_authored_origin run = {0};
+    TRY(litryn_authored_string_malformed(c->model->source, c->model->id, c->authored, h, &found,
+                                         &run));
+    return found ? hinted(c, run, LITRYN_PUBLISHING_HINT_MALFORMED_TEXT) : LITRYN_OK;
+}
+
 /* `length` bytes held once in the graph's names, whole however long (DEVELOPMENT "No artificial
  * limits"): equal names are one pointer. */
 static inline litryn_result held_name(litryn_publishing *m, const void *bytes, size_t length,

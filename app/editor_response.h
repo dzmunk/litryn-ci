@@ -44,16 +44,20 @@ litryn_result litryn_editor_section_transport_init(litryn_editor_section_transpo
                                                    litryn_allocator);
 void litryn_editor_section_transport_destroy(litryn_editor_section_transport *);
 
-/* The source and projection the host last received (EDITOR_APP "Source replacements"). Once the
- * host asks for replacements, a response carries of its source and projection only what lies
- * between the bytes it shares at the start and the end with the last response's, the projection's
- * kept parts on character boundaries; the host rebuilds both exactly. A response is whole when
- * nothing is held (the first one, or after the held copy could not be made). */
+/* The source, projection and atoms the host last received (EDITOR_APP "Source replacements").
+ * Once the host asks for replacements, a response carries of its source and projection only what
+ * lies between the bytes it shares at the start and the end with the last response's, the
+ * projection's kept parts on character boundaries, and of its atoms only those between the ones
+ * the last response's list shares at its start and, moved by the change in length, at its end;
+ * the host rebuilds all three exactly. A response is whole when nothing is held (the first one,
+ * or after the held copy could not be made). */
 typedef struct litryn_editor_source_transport
 {
     litryn_allocator allocator;
     unsigned char *source, *projection;
     size_t source_length, source_capacity, projection_length, projection_capacity;
+    litryn_source_projection_atom *atoms;
+    size_t atom_count, atom_capacity, units;
     bool replaces, held;
 } litryn_editor_source_transport;
 

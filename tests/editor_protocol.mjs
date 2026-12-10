@@ -414,13 +414,14 @@ try {
     r = await worker.request(1, 2, 2, 2, b);
     assert(r.replayed);
     assert.equal(r.document, '2');
-    const invalid = Buffer.from([0xff]);
-    r = await worker.request(1, 3, 1, 1, invalid);
+    // A refused Open (here a files payload with no frame) leaves the current document.
+    const invalid = Buffer.alloc(8);
+    r = await worker.request(OP.open_with_files, 3, 1, 1, invalid);
     assert.notEqual(r.status, 0);
     assert.equal(r.document, '2');
     assert.equal(r.source, b.toString('base64'));
     assert.equal(r.highWater, '1');
-    r = await worker.request(1, 3, 1, 1, invalid);
+    r = await worker.request(OP.open_with_files, 3, 1, 1, invalid);
     assert(r.replayed);
     assert.notEqual(r.status, 0);
     assert.equal(r.highWater, '1');
@@ -2174,8 +2175,20 @@ try {
     console.log(
         'PASS publishing worker: nonexecuting exact graph, trust, source-bound story/full/sections, malformed/stale/unknown refusal, exact edit/Undo and fresh publication',
     );
+    // Any bytes open (EDITING "Bytes are authority"): a run no UTF-8 holds and a NUL are each
+    // one atom, a unit shown as U+FFFD, and the source is kept exactly.
+    {
+        const bytes = Buffer.from([0x41, 0xff, 0xfe, 0x42, 0x00, 0x43]);
+        const next = BigInt(r.document) + 1n;
+        r = await worker.request(1, next, BigInt(r.highWater) + 1n, r.revision, bytes);
+        assert.equal(r.status, 0);
+        assert.equal(r.document, String(next));
+        assert.equal(r.source, bytes.toString('base64'));
+        assert.equal(r.projection, 'A\ufffdB\ufffdC');
+        assert.deepEqual(r.atoms, [1, 1, 2, 3, 4, 1]);
+    }
     console.log(
-        'PASS native application protocol: exact source, lifecycle/typing/Undo replay, failed Open retention, changed/evicted identity refusal, typed settings/query/replay/source-first refusal and Retry',
+        'PASS native application protocol: exact source, any bytes opened as atoms, lifecycle/typing/Undo replay, failed Open retention, changed/evicted identity refusal, typed settings/query/replay/source-first refusal and Retry',
     );
 } finally {
     worker.close();

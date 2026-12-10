@@ -81,6 +81,51 @@ const jsonQuery = (op) =>
     op === OP.paragraph_settings ||
     op === OP.value_given ||
     op === OP.text_objects;
+// The reply's atoms, three numbers each (unit, first byte, length): those it carries, between the
+// ones it keeps of `base`'s at the start and, moved by the change in units and bytes, at the end
+// (EDITOR_APP "Source replacements"). Each atom stands on a unit of the projection and within the
+// source, in order.
+function replacedAtoms(fields, records, count, base, bytes, text) {
+    const keptStart = Number(fields[FIELD.atoms_kept_start]),
+        keptEnd = Number(fields[FIELD.atoms_kept_end]),
+        held = base ? base.atoms : [];
+    if (
+        (!base && (keptStart || keptEnd)) ||
+        keptStart + keptEnd > held.length / 3 ||
+        !Number.isSafeInteger(keptStart + keptEnd)
+    )
+        throw Error('Invalid native atoms');
+    const units = base ? text.length - base.projection.length : 0,
+        length = base ? bytes.length - base.bytes.length : 0;
+    const atoms = new Array(3 * (keptStart + count + keptEnd));
+    for (let i = 0; i < 3 * keptStart; i++) atoms[i] = held[i];
+    for (let i = 0; i < count; i++)
+        for (let k = 0; k < 3; k++)
+            atoms[3 * (keptStart + i) + k] = Number(
+                records.readBigUInt64BE(i * RECORD.atom + 8 * k),
+            );
+    for (let i = 0; i < keptEnd; i++) {
+        const from = held.length - 3 * keptEnd + 3 * i,
+            to = 3 * (keptStart + count + i);
+        atoms[to] = held[from] + units;
+        atoms[to + 1] = held[from + 1] + length;
+        atoms[to + 2] = held[from + 2];
+    }
+    for (let i = 0; i < atoms.length; i += 3) {
+        const [unit, byte, size] = [atoms[i], atoms[i + 1], atoms[i + 2]];
+        if (
+            !Number.isSafeInteger(unit) ||
+            !Number.isSafeInteger(byte) ||
+            !(size >= 1) ||
+            unit >= text.length ||
+            byte + size > bytes.length ||
+            (i && (unit <= atoms[i - 3] || byte < atoms[i - 2] + atoms[i - 1]))
+        )
+            throw Error('Invalid native atoms');
+    }
+    return atoms;
+}
+
 // `base`: the source pieces of the last reply (its `SOURCE_PIECES`), which a reply after a
 // source_replacements request replaces a range of (EDITOR_APP "Source replacements").
 export function decodeResponse(b, { protocol, op, sections = false, base = null }) {
@@ -88,6 +133,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
     const fields = Array.from({ length: RESPONSE_WORDS }, (_, i) => b.readBigUInt64BE(i * 8));
     const source = Number(fields[FIELD.source_length]),
         projection = Number(fields[FIELD.projection_length]),
+        atomCount = Number(fields[FIELD.atom_count]),
         html = Number(fields[FIELD.paint_length]),
         diagnostic = Number(fields[FIELD.diagnostic_length]),
         problemCount = Number(fields[FIELD.problem_count]),
@@ -113,6 +159,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         fields[FIELD.fit_result] % 256n > 13n ||
         source > Number.MAX_SAFE_INTEGER ||
         projection > Number.MAX_SAFE_INTEGER ||
+        atomCount > Math.floor(0xffffffff / RECORD.atom) ||
         html > Number.MAX_SAFE_INTEGER ||
         publishingLength > Number.MAX_SAFE_INTEGER - html ||
         clipboardLength > Number.MAX_SAFE_INTEGER ||
@@ -160,6 +207,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         HEADER +
             source +
             projection +
+            atomCount * RECORD.atom +
             html +
             diagnostic +
             problemCount * RECORD.problem +
@@ -300,6 +348,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
     let offset = HEADER;
     const carried = b.subarray(offset, (offset += source)),
         projected = b.subarray(offset, (offset += projection)),
+        atomRecords = b.subarray(offset, (offset += atomCount * RECORD.atom)),
         paint = b.subarray(offset, (offset += html)),
         message = b.subarray(offset, (offset += diagnostic)),
         problems = Array.from({ length: problemCount }, (_, i) => {
@@ -395,6 +444,14 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         bytes = Pieces.bytes(Buffer.from(carried));
         text = Pieces.text(decode(projected));
     }
+    const atoms = replacedAtoms(
+        fields,
+        atomRecords,
+        atomCount,
+        replaces ? base : null,
+        bytes,
+        text,
+    );
     const scoped =
         op === OP.paragraph_settings || op === OP.style_settings || op === OP.story_settings;
     for (let i = FIELD.scope_paragraphs; i <= FIELD.scope_reserved_4; i++) {
@@ -676,7 +733,12 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
         get projection() {
             return this[SOURCE_PIECES].projection.whole();
         },
-        [SOURCE_PIECES]: { bytes, projection: text },
+        // Each atom of the projection (EDITOR_APP "Source projection"): a unit shown as U+FFFD, the
+        // first of its exact bytes and how many, three numbers each.
+        get atoms() {
+            return this[SOURCE_PIECES].atoms;
+        },
+        [SOURCE_PIECES]: { bytes, projection: text, atoms },
         [SOURCE_CHANGE]: change,
         publishing: publishingLength
             ? decodePublishing(

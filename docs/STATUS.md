@@ -58,7 +58,7 @@ the engine cannot build is refused where written.
 | Drop cap: caret height at the cap | not built | [EDITOR_APP](EDITOR_APP.md#structure-on-the-page) | the caret takes its first line's height |
 | Lua results of other kinds | partial | [LANGUAGE](LANGUAGE.md) §9 | a result other than a number's in a Content option, a style, or a field other than a colour or paint field (refused at the call) |
 | Unequal-measure stories with no wrap | not built | [ROADMAP](ROADMAP.md) "Language rulings" | refused |
-| Problems stand in | partial | [LANGUAGE](LANGUAGE.md) "Problems and their stand-ins" | stand-ins, marks, quick fixes, Export anyway; refused: 3004 (a library's problems), 3201 (maths only), 3251, 3273 (a guard), 3380, a missing include; not built: marks in artworks and decorations, a reference's mark, a file only Lua names, mark units in the publication record |
+| Problems stand in | partial | [LANGUAGE](LANGUAGE.md) "Problems and their stand-ins" | stand-ins, marks, quick fixes, Export anyway; refused: 3004 (a library's problems), 3201 (maths only), 3251, 3273 (a guard), a missing include (or one its path's bytes do not name); not built: marks in artworks and decorations, a reference's mark, a file only Lua names, mark units in the publication record |
 
 ## Language: syntax, declarations and vocabulary
 
@@ -338,6 +338,7 @@ The editor is a canvas-first page editor over one authoritative source and journ
 | Styles dock | works | [EDITOR_GUIDE](EDITOR_GUIDE.md) "Styles: one cascade" | not built: groups by kind, use counts, Duplicate, Delete, Show in Source |
 | Commands at the caret | works | [EDITOR_APP](EDITOR_APP.md#commands-at-the-caret) | generated text takes none; an insert with no caret in text is disabled with its reason; Heading, List and Quote take the caret's paragraph, a story's first and last too, and an empty paragraph |
 | Messages | works | [EDITOR_APP](EDITOR_APP.md#messages) | none |
+| Files holding bytes that are not UTF-8 or NUL | works | [EDITING](EDITING.md#bytes-are-authority), [EDITOR_APP](EDITOR_APP.md#source-projection) | Open admits any bytes; each run is one U+FFFD on the page (3380) and a box of its bytes in Source, deleted whole, saved exactly (example **Kept bytes**); reading it as Latin-1 is [later](ROADMAP.md#reading-a-run-of-kept-bytes-as-latin-1) |
 | What still needs Source | partial | [EDITOR_APP](EDITOR_APP.md#commands-at-the-caret) | by design: the source text, a formula's rewrite, a commented value, a library's styles; not built, each refused with its reason: artwork declarations and bodies, path and flattened text, segment resizing, decorations by page, moving table cells and the rest listed there |
 | Rebuild decisions | partial | [EDITOR_APP](EDITOR_APP.md#workspace-rebuild) | Write/Design/Review built (Review shows Problems under the canvas); not built: Proof and Press presets, Adjust Image… copy, table cell selection and Insert Row/Column, history step kinds, multi-object sets |
 | App guard rails | works | [EDITOR_APP](EDITOR_APP.md#enforcement) | `tools/editor_architecture.mjs` ratchets layers, cycles, DOM lookups, sizes, storage, writers, hooks and tokens against `apps/editor/architecture-baseline.json`; hook map `tests/editor_hook_map.json` |
@@ -378,7 +379,7 @@ The editor is a canvas-first page editor over one authoritative source and journ
 | Fonts with no option | works | [PUBLISHING_SDK](PUBLISHING_SDK.md) "Compile flags and rendering entry points" | none |
 | Quiet compile | works | [VALIDATION](VALIDATION.md) "Standalone compile" | a run of `litryn compile` that succeeds prints nothing; problems and warnings print on stderr; `--verbose` adds the report of what the run used and the release fallback notes, which `--json` keeps; none |
 | Compile output naming | works | [VALIDATION](VALIDATION.md) "Standalone compile" | `litryn compile notes.litryn` writes `notes.pdf` beside the input; `-o` names the output and `-o -` writes it to standard output with `--format`; `--check` writes nothing; none |
-| Compile messages and close names | works | [PUBLISHING_SDK](PUBLISHING_SDK.md) "Compile flags and rendering entry points", [VALIDATION](VALIDATION.md) "Standalone compile" | text that is not UTF-8 is 3380 at its bytes, with no editor quick fix |
+| Compile messages and close names | works | [PUBLISHING_SDK](PUBLISHING_SDK.md) "Compile flags and rendering entry points", [VALIDATION](VALIDATION.md) "Standalone compile" | text that is not UTF-8 is 3380 at its bytes, one U+FFFD standing in; in a value, the option is left out; no editor quick fix |
 | Compile help | works | [PUBLISHING_SDK](PUBLISHING_SDK.md) "Compile flags and rendering entry points" | none |
 | Watch and new | works | [PUBLISHING_SDK](PUBLISHING_SDK.md) "Compile flags and rendering entry points", [VALIDATION](VALIDATION.md) "Standalone compile" | the Wasm build refuses `--watch` |
 | Public hosting | works | — | Optional manual hosting of exact master commits; documents stay in memory and need explicit download |

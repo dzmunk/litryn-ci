@@ -471,8 +471,8 @@ typedef enum litryn_publishing_hint
     LITRYN_PUBLISHING_HINT_THREADED_TEXT_OPTION = 368,
     /* Options that leave an object no box: empty, out of reach or flattened. */
     LITRYN_PUBLISHING_HINT_OBJECT_BOX = 369,
-    /* Text whose bytes are not UTF-8 (LANGUAGE "Problems and their stand-ins"; 3380): at the
-     * malformed bytes, from the byte their sequence starts at. */
+    /* Bytes no UTF-8 holds (LANGUAGE "Problems and their stand-ins"; 3380), at the run's first
+     * byte: in text each run stands as one U+FFFD; in a value its option is left out. */
     LITRYN_PUBLISHING_HINT_MALFORMED_TEXT = 380,
     /* Declarations that reach themselves (3400-3402): a style's `base:` chain, at the `base:`
      * closing it; an artwork using itself through its uses; an outline built from itself. */

@@ -399,6 +399,10 @@ static litryn_result value_written(collector *c, size_t at, litryn_authored_hand
             }
             litryn_vector_destroy(&bytes);
             TRY(s);
+            if (!valid)
+            {
+                TRY(malformed_value(c, expression));
+            }
             if (!text)
             {
                 return refuse(c, LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_VALUE_FORM);
@@ -1518,7 +1522,11 @@ static litryn_result located_path(collector *c, litryn_authored_handle h,
     {
         status = held_name(c->model, decoded.data, decoded.length, out);
     }
-    else if (status == LITRYN_OK)
+    else if (status == LITRYN_OK && !ok)
+    {
+        status = malformed_value(c, h);
+    }
+    if (status == LITRYN_OK && !(ok && valid(decoded.data, decoded.length)))
     {
         c->report.hint = refused;
         status = hinted(c, origin, refused);
@@ -2718,7 +2726,9 @@ litryn_result litryn_publish_font_declaration(collector *c, litryn_authored_hand
     }
     else if (status == LITRYN_OK)
     {
-        status = hinted(c, located, LITRYN_PUBLISHING_HINT_FONT_FORM);
+        status = valid ? LITRYN_OK : malformed_value(c, v[0]);
+        status =
+            status == LITRYN_OK ? hinted(c, located, LITRYN_PUBLISHING_HINT_FONT_FORM) : status;
     }
     litryn_vector_destroy(&decoded);
     TRY(status);
@@ -2878,8 +2888,10 @@ static litryn_result identity_string(collector *c, litryn_authored_handle h)
     size_t copied = 0;
     TRY(litryn_authored_decode_string(c->model->source, c->model->id, c->authored, h, &c->budget,
                                       &c->model->identity, &copied, &valid));
+    TRY(valid ? LITRYN_OK : malformed_value(c, h));
     return valid ? LITRYN_OK
-                 : refuse(c, LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_MALFORMED_TEXT);
+                 : litryn_publish_refuse_at(c, LITRYN_PUBLISHING_UNSUPPORTED, h,
+                                            LITRYN_PUBLISHING_HINT_VALUE_FORM);
 }
 
 /* \\document(title:, author:, description:) take a string, `keywords:` a list of them, joined with
@@ -2996,6 +3008,10 @@ static litryn_result hyphenate_exceptions(collector *c, litryn_authored_handle v
             bool valid = false;
             TRY(litryn_authored_decode_string(m->source, m->id, c->authored, item.target,
                                               &c->budget, out, &copied, &valid));
+            if (!valid)
+            {
+                TRY(malformed_value(c, item.target));
+            }
             const unsigned char *word = (const unsigned char *)out->data + start;
             const size_t length = out->length - start;
             for (size_t b = 0; valid && b < length; ++b)

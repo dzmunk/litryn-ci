@@ -400,8 +400,8 @@ nothing suggests the closest one in scope: compile a document with `\strng{x}` i
 "did you mean `\strong`?", the name the Problems list offers as a quick fix; `\paginate(font-weight:
 700){x}` names the commands that take `font-weight` instead, a value its option refuses says what
 the option takes (`\style(s, space-before: -1pt)`: "`space-before` takes a nonnegative Length, …"),
-and a file saved as Latin-1 is refused at
-its first byte that is not UTF-8, saying what that byte reads as ("did you mean `é`?"). `--verbose` adds what the run used, such as
+and a file saved as Latin-1 names each run of bytes that are not UTF-8 at its first byte, saying
+what it reads as ("did you mean `é`?"), each run standing as U+FFFD with `--allow-problems`. `--verbose` adds what the run used, such as
 `litryn compile: exit=0 family=Tinos baseline=12pt language=en-US evaluate=off page=595.276x841.89pt composer=paragraph pages=1 stories=1 blocked=0`,
 and the notes naming each release fallback family it set. `--json` prints that report, digests and
 located diagnostics on stdout. To see a refusal, compile a document whose text overflows its story's last frame: the story

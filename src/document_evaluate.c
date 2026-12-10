@@ -1,8 +1,10 @@
 #include "document_evaluate.h"
+#include "authored_value.h"
 #include "evaluated_view.h"
 #include "library.h"
 #include "litryn/vector.h"
 #include "problem_text.h"
+#include "utf8.h"
 #include <limits.h>
 #include <stdint.h>
 #include <stdlib.h>
@@ -625,6 +627,20 @@ static litryn_result located_refusal(coordinator *c, litryn_authored_handle at)
     {
         return LITRYN_OK;
     }
+    /* A String holding bytes no UTF-8 holds is that value's error, at its first run (3380). */
+    bool malformed = false;
+    litryn_authored_origin run = {0};
+    const litryn_result scanned = litryn_authored_string_malformed(c->request->document.source,
+                                                                   c->request->document.source_id,
+                                                                   authored, at, &malformed, &run);
+    if (scanned != LITRYN_OK || malformed)
+    {
+        if (malformed)
+        {
+            located(c, run, LITRYN_PUBLISHING_HINT_MALFORMED_TEXT);
+        }
+        return scanned;
+    }
     if (n.kind == LITRYN_AUTHORED_BINDING && t == LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE)
     {
         hint = LITRYN_PUBLISHING_HINT_UNKNOWN_OPTION;
@@ -1101,6 +1117,57 @@ static litryn_result stand_in(coordinator *c)
  * break or tab read as a space, set as `\\verb` text in a problem mark (the problem colour,
  * underlined). Built natively as a needs-trust stand-in is: generated text, so nothing in it takes
  * a caret, and its provenance names the problem's whole source. */
+/* A stand-in's bytes as the text it shows: each run of them no UTF-8 holds one U+FFFD, as
+ * authored text shows one (LANGUAGE "Problems and their stand-ins"). *bytes, `*length` long, is
+ * replaced when it holds one. */
+static litryn_result replaced_runs(litryn_allocator a, unsigned char **bytes, size_t *length)
+{
+    const unsigned char *from = *bytes;
+    size_t runs = 0, kept = 0;
+    for (size_t at = 0; at < *length;)
+    {
+        const size_t scalar = litryn_utf8_scalar_at(from + at, *length - at);
+        const size_t run = scalar ? 0 : litryn_utf8_malformed_at(from + at, *length - at);
+        runs += run != 0;
+        kept += scalar;
+        at += scalar ? scalar : run;
+    }
+    if (!runs)
+    {
+        return LITRYN_OK;
+    }
+    if (runs > (SIZE_MAX - kept) / 3)
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    unsigned char *to = NULL;
+    const litryn_result s = litryn_allocate(a, kept + runs * 3, 1, (void **)&to);
+    if (s != LITRYN_OK)
+    {
+        return s;
+    }
+    size_t made = 0;
+    for (size_t at = 0; at < *length;)
+    {
+        const size_t scalar = litryn_utf8_scalar_at(from + at, *length - at);
+        if (scalar)
+        {
+            memcpy(to + made, from + at, scalar);
+            made += scalar;
+            at += scalar;
+            continue;
+        }
+        static const unsigned char replacement[3] = {0xefu, 0xbfu, 0xbdu};
+        memcpy(to + made, replacement, sizeof(replacement));
+        made += sizeof(replacement);
+        at += litryn_utf8_malformed_at(from + at, *length - at);
+    }
+    litryn_deallocate(a, *bytes, *length, 1);
+    *bytes = to;
+    *length = made;
+    return LITRYN_OK;
+}
+
 static litryn_result problem_stand_in(coordinator *c)
 {
     const litryn_document_request *r = c->request;
@@ -1140,6 +1207,11 @@ static litryn_result problem_stand_in(coordinator *c)
                 bytes[i] = ' ';
             }
         }
+    }
+    size_t shown = length;
+    if (s == LITRYN_OK && length)
+    {
+        s = replaced_runs(c->allocator, &bytes, &shown);
     }
     const bool standing =
         r->document.stand_in && c->report.invocation.index < r->document.stand_in_count &&
@@ -1209,7 +1281,7 @@ static litryn_result problem_stand_in(coordinator *c)
     litryn_content_value *value = NULL;
 #define BUILT(call) \
     (s == LITRYN_OK && outcome == LITRYN_CONTENT_BUILT && ((s = (call)) == LITRYN_OK))
-    if (length ? BUILT(litryn_content_text(builder, bytes, length, &outcome, &text)) &&
+    if (length ? BUILT(litryn_content_text(builder, bytes, shown, &outcome, &text)) &&
                      BUILT(litryn_content_native(builder, LITRYN_CONTENT_VERB, &text, 1, NULL, 0,
                                                  &outcome, &root))
                : BUILT(litryn_content_sequence(builder, NULL, 0, &outcome, &root)))
@@ -1232,7 +1304,7 @@ static litryn_result problem_stand_in(coordinator *c)
     litryn_content_builder_destroy(builder);
     if (bytes)
     {
-        litryn_deallocate(c->allocator, bytes, length, 1);
+        litryn_deallocate(c->allocator, bytes, shown, 1);
     }
     if (s == LITRYN_OK && outcome != LITRYN_CONTENT_BUILT)
     {
@@ -2284,13 +2356,6 @@ static litryn_result evaluate(coordinator *c)
     if (c->report.realization.outcome != LITRYN_CONTENT_REALIZED)
     {
         c->report.outcome = LITRYN_DOCUMENT_REALIZATION;
-        if (c->report.realization.has_malformed)
-        {
-            /* Text that is not UTF-8 is refused at its bytes (LANGUAGE "Problems and their
-             * stand-ins"). */
-            located(c, c->report.realization.malformed, LITRYN_PUBLISHING_HINT_MALFORMED_TEXT);
-            return LITRYN_OK;
-        }
         return misplaced_lua(c);
     }
     return LITRYN_OK;
@@ -2598,10 +2663,12 @@ static litryn_result refused_option(const litryn_document_request *r,
                                     litryn_authored_handle *out)
 {
     *out = litryn_authored_handle_null();
+    /* Bytes no UTF-8 holds in a value are that value's error: its option is left out. */
     if (!standable(report) || !report->has_origin || report->origin.source_entry ||
         !r->document.publishing || report->hint == LITRYN_PUBLISHING_HINT_NONE ||
-        litryn_problem_class_of(LITRYN_PUBLISHING_HINT_PROBLEM_BASE + (unsigned)report->hint) !=
-            LITRYN_PROBLEM_CLASS_OPTION)
+        (litryn_problem_class_of(LITRYN_PUBLISHING_HINT_PROBLEM_BASE + (unsigned)report->hint) !=
+             LITRYN_PROBLEM_CLASS_OPTION &&
+         report->hint != LITRYN_PUBLISHING_HINT_MALFORMED_TEXT))
     {
         return LITRYN_OK;
     }

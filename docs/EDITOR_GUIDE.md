@@ -2286,6 +2286,30 @@ At the command line, `litryn compile problems.litryn` names both problems and wr
 
 Rules: [Problems and their stand-ins](LANGUAGE.md#problems-and-their-stand-ins).
 
+#### Kept bytes walkthrough
+
+Open **Kept bytes**: the menu was saved by an older program in Latin-1, so each `é` of "café" is
+the one byte E9, which is not UTF-8, and a NUL byte follows the price. The editor opens it as it
+is: on the page each E9 shows as a replacement character boxed in red, and the status bar counts
+2 problems.
+
+1. Open Source (Ctrl+`): each E9 is a small box reading `E9`, and the NUL one reading `00`. Point
+   at one: its tooltip says the file keeps these bytes exactly. Move the caret across a box with
+   the arrow keys: it is one stop.
+2. On the page, put the caret after the replacement character in the heading and press
+   Backspace: the byte goes, one Undo step. Type `é`: the heading reads "Harbour café", and one
+   problem goes.
+3. In Source, put the caret after the box in "caf" of the first paragraph, press Backspace and
+   type `é`: the last problem goes. The box after `6.50` is still there.
+4. **File → Save** (or **Download Source**): the NUL byte is saved as it was, and so is every
+   byte you did not change.
+
+At the command line, `litryn compile kept-bytes.litryn` names both bytes at their line and column
+and suggests `é`.
+
+Rules: [Bytes are authority](EDITING.md#bytes-are-authority),
+[Source projection](EDITOR_APP.md#source-projection).
+
 #### Warnings walkthrough
 
 Open **Shapes**. A warning never stops the page or its export.

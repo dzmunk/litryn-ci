@@ -16,3 +16,6 @@ input.clipboard-denied The browser did not let the editor use the clipboard.
 input.copied-not-cut The text was copied but not cut: cut it again.
 input.copied Copied to the clipboard.
 input.cut Cut to the clipboard.
+input.atom-byte invalid byte {bytes}
+input.atom-bytes invalid bytes {bytes}
+input.atom-kept These bytes are not UTF-8, so no character shows them: the file keeps them exactly as they are. Delete them, or type the character they stand for.
