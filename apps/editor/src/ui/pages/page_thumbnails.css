@@ -1,9 +1,0 @@
-/* A page's greeked lines, under the marks of its frames and pictures. */
-.page-thumbnails__canvas {
-    --page-thumbnail-heading: var(--k-thumb-heading);
-    position: absolute;
-    inset: 0;
-    width: 100%;
-    height: 100%;
-    color: var(--k-thumb-text);
-}

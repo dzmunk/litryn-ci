@@ -128,6 +128,9 @@ export const MESSAGES = Object.freeze({
     "edits.line-ends": "A line's two ends cannot meet.",
     "edits.link-plain": "Select plain text within one line to link it.",
     "edits.link-target": "Enter a link address or an id.",
+    "edits.list-caret": "Put the caret in a list to set its options.",
+    "edits.list-marker-numbered": "A numbered list shows its numbers, not a marker: write kind: bulleted on it first, then its marker.",
+    "edits.list-numbering-bulleted": "A bulleted list has no numbers: write kind: numbered on it first, then its numbering.",
     "edits.list-plain": "Select whole lines of plain text to make a list.",
     "edits.listed-value": "Choose one of the listed values.",
     "edits.listing-lines": "Select whole lines to make a listing, or text within one line to mark it as code.",
@@ -138,8 +141,10 @@ export const MESSAGES = Object.freeze({
     "edits.none-or-colour": "Enter none or a colour name.",
     "edits.not-a-length": "Not a length: {typed}",
     "edits.numbering-choice": "Numbering is arabic, roman, upper-roman, alpha, upper-alpha, symbols or none, or a format holding {n}, as ({n}).",
+    "edits.numbering-format": "A numbering format holds {n}, as \"({n})\" or \"{p}{n:a}\".",
     "edits.object-not-written": "Select an object written in this document to choose its style.",
     "edits.object-style-comment": "This object's settings hold a comment, so its style is chosen in Source.",
+    "edits.outline-marker-gap": "Enter a marker gap of zero or more, in points or em: 6 or 0.5em.",
     "edits.paragraph-style-only": "This is set in the paragraph's style: choose Edit Style.",
     "edits.path-size": "A path takes its size from its segments, which are edited in Source.",
     "edits.percentage": "Enter a percentage from {range}, to {decimals} decimal places.",
@@ -288,7 +293,11 @@ export const MESSAGES = Object.freeze({
     "publishing.choose-graphic": "Choose a shape first.",
     "publishing.choose-image": "Choose an image first.",
     "publishing.choose-image-file": "Choose a PNG, JPEG, TIFF, PDF or SVG.",
+    "publishing.choose-image-file-or-copy": "Choose a PNG, JPEG, TIFF, PDF or SVG, or select an image to copy.",
     "publishing.choose-object": "Select an object first.",
+    "publishing.choose-page": "Choose a page.",
+    "publishing.choose-shape": "Choose a rectangle, an ellipse or a line.",
+    "publishing.choose-story": "Choose a story first.",
     "publishing.cmyk-refused": "A shape drawn from an artwork takes its colour there, and a stroke named by \\let is changed at its \\let.",
     "publishing.cmyk-values": "Enter each of C, M, Y and K as a percentage from 0 to 100, to at most two decimals.",
     "publishing.colour-refused": "A shape drawn from an artwork takes its colour there, and a paint written as a value is changed under Shared values.",
@@ -328,8 +337,10 @@ export const MESSAGES = Object.freeze({
     "publishing.frame-styled": "From its style: {fields}. A change here is written on this frame.",
     "publishing.graph-refused": "The pages cannot be laid out ({reason}): fix it under Problems, or Undo.",
     "publishing.height-grows": "Fits its text, growing {direction} from Y: set each time it composes.",
+    "publishing.image-one-size": "An image takes width or height, not both: the other follows its proportions. To fill a box, set Fit.",
     "publishing.licence-assertion": "You are saying that you hold a licence that allows {path} to be embedded in PDF and SVG output, although the font says its licence does not. Litryn remembers this on this computer for this exact file (SHA-256 {sha256}…), never in the document or a project; File › Dependencies can withdraw it.",
     "publishing.negative-line": "Only a line's width and height may be negative.",
+    "publishing.new-frame": "Give the new frame an id that starts with a letter, a page, and 1 or more columns.",
     "publishing.number": "Write a number zero or more, such as 1.5 or 3/2.",
     "publishing.number-too-large": "That number is too large.",
     "publishing.overprint-refused": "A line overprints its stroke only, and a shape drawn from an artwork is changed in its artwork.",
@@ -353,7 +364,9 @@ export const MESSAGES = Object.freeze({
     "publishing.repeat-composing": "{story}: still composing. Repeated text, read-only.",
     "publishing.repeat-fits": "{story}: fits its frame. Repeated text, read-only.",
     "publishing.repeat-overset": "{story}: overset; enlarge its text in the artwork. Repeated text, read-only.",
+    "publishing.rgb-value": "Write {channel} as a whole number from 0 to {max}.",
     "publishing.select-again": "The document changed meanwhile: select the frame again.",
+    "publishing.shape-kept": "A shape keeps its kind: draw a new one to change it.",
     "publishing.shape-refused": "Only a frame in a page's tree or its groups takes a shape, in place of its width and height; a frame with area: keeps its box. A value holding a comment is changed in Source.",
     "publishing.shared-field": "{field}, which reads {value} ({spelled})",
     "publishing.shared-prompt": "This would replace {fields}, so nothing moved. Change the shared value below for every reader, or use fixed values for this object.",
@@ -364,6 +377,7 @@ export const MESSAGES = Object.freeze({
     "publishing.story-unplaced": "{story}: not placed; its text is kept.",
     "publishing.stroke-refused": "Write a width in points, up to four decimals, or choose a part this shape draws. A stroke named by \\let is changed at its \\let.",
     "publishing.stroke-width-refused": "Give the frame a stroke first, then a width in points, up to four decimals.",
+    "publishing.thread-order": "Write the frames' ids in order, separated by commas.",
     "publishing.unplaced-many": "{count} stories have no place on a page: their text is kept. Add a paginate or a frame to export them.",
     "publishing.unplaced-one": "A story has no place on a page: its text is kept. Add a paginate or a frame to export it.",
     "publishing.vertical-align-refused": "A frame on a path has no box to align in. A value reading a shared value is changed under Shared values, and one holding a comment in Source.",
@@ -614,6 +628,9 @@ export interface MessageValues {
     "edits.line-ends": {};
     "edits.link-plain": {};
     "edits.link-target": {};
+    "edits.list-caret": {};
+    "edits.list-marker-numbered": {};
+    "edits.list-numbering-bulleted": {};
     "edits.list-plain": {};
     "edits.listed-value": {};
     "edits.listing-lines": {};
@@ -624,8 +641,10 @@ export interface MessageValues {
     "edits.none-or-colour": {};
     "edits.not-a-length": { "typed": string | number };
     "edits.numbering-choice": { "n": string | number };
+    "edits.numbering-format": { "n": string | number; "p": string | number };
     "edits.object-not-written": {};
     "edits.object-style-comment": {};
+    "edits.outline-marker-gap": {};
     "edits.paragraph-style-only": {};
     "edits.path-size": {};
     "edits.percentage": { "decimals": string | number; "range": string | number };
@@ -774,7 +793,11 @@ export interface MessageValues {
     "publishing.choose-graphic": {};
     "publishing.choose-image": {};
     "publishing.choose-image-file": {};
+    "publishing.choose-image-file-or-copy": {};
     "publishing.choose-object": {};
+    "publishing.choose-page": {};
+    "publishing.choose-shape": {};
+    "publishing.choose-story": {};
     "publishing.cmyk-refused": {};
     "publishing.cmyk-values": {};
     "publishing.colour-refused": {};
@@ -814,8 +837,10 @@ export interface MessageValues {
     "publishing.frame-styled": { "fields": string | number };
     "publishing.graph-refused": { "reason": string | number };
     "publishing.height-grows": { "direction": string | number };
+    "publishing.image-one-size": {};
     "publishing.licence-assertion": { "path": string | number; "sha256": string | number };
     "publishing.negative-line": {};
+    "publishing.new-frame": {};
     "publishing.number": {};
     "publishing.number-too-large": {};
     "publishing.overprint-refused": {};
@@ -839,7 +864,9 @@ export interface MessageValues {
     "publishing.repeat-composing": { "story": string | number };
     "publishing.repeat-fits": { "story": string | number };
     "publishing.repeat-overset": { "story": string | number };
+    "publishing.rgb-value": { "channel": string | number; "max": string | number };
     "publishing.select-again": {};
+    "publishing.shape-kept": {};
     "publishing.shape-refused": {};
     "publishing.shared-field": { "field": string | number; "spelled": string | number; "value": string | number };
     "publishing.shared-prompt": { "fields": string | number };
@@ -850,6 +877,7 @@ export interface MessageValues {
     "publishing.story-unplaced": { "story": string | number };
     "publishing.stroke-refused": {};
     "publishing.stroke-width-refused": {};
+    "publishing.thread-order": {};
     "publishing.unplaced-many": { "count": string | number };
     "publishing.unplaced-one": {};
     "publishing.vertical-align-refused": {};

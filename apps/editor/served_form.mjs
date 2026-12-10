@@ -145,7 +145,7 @@ async function serviceWorkerCode(root) {
         bundle: true,
         write: false,
         format: 'esm',
-        target: ['chrome123', 'firefox120'],
+        target: ['chrome120', 'firefox120'],
         legalComments: 'none',
     });
     return Buffer.from(result.outputFiles[0].contents);

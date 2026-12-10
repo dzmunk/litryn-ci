@@ -1794,8 +1794,7 @@ using it, so an unchanged file is never sent again; every other output embeds ea
 **Ownership and acquisition.** The publication borrows the resource bank during construction and keeps
 each used resource for the scene's life; missing or ambiguous identities refuse, as do builds without
 the optional image provider. Image paint has no text-edit authority. The image planner stages exact
-create and update transactions (Crop, Fit and Fit once act on the group; Delete is the page tree's, a picture's taking the group
-that holds it alone),
+create and update transactions (Crop, Fit and Fit once act on the group; Delete is the page tree's),
 changing only unequal values. The live session stages a file with its mutation, checking identity and
 placement before the journal reservation; there is no bound on pixels, sides, memory or size (an
 allocation failure is 3217, size arithmetic checked), nothing external is fetched, and resources stay

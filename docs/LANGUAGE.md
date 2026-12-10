@@ -2484,8 +2484,8 @@ default label is `Figure {n}`, `Listing {n}`, or the kind's name capitalised (`P
 `for: \figure(kind: plate)` (specificity 1) beats `for: \figure`, which every kind takes. A list
 of figures is `\contents(\figure)` or `\contents(\figure(kind: plate))`, each numbered figure
 of that kind with its caption and, with `page-numbers: true`, its page; Outline → **List of
-figures** writes one on an empty line, and Properties' **List** › **Numbering** writes `numbering:`
-on the `\list` round the caret, one Undo step. Not implemented: `reset-at: page` (a note's number would depend on the page it is set on), and the numbering of
+figures** writes one on an empty line, and **List numbering** writes `numbering:` into the
+`\list` whose header holds the Source caret, one Undo step. Not implemented: `reset-at: page` (a note's number would depend on the page it is set on), and the numbering of
 lists a command builds. A label is as long as its format and numbers make it. Counters
 follow logical order, never paint order or coordinates: page order, a paginate's text at its
 first page and a story at its first frame (frames on one page in source order), with the

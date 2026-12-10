@@ -28,28 +28,6 @@ const OFF_ON = [
     { value: 'false', label: 'Off' },
     { value: 'true', label: 'On' },
 ];
-/** A character property one of a closed set: the field lists it (`choices`) as a dropdown; a
- * value written otherwise shows as written. */
-const pick = (field: StyleField, choices: readonly (readonly [string, string])[]): StyleField => ({
-    ...field,
-    kind: 'choice',
-    choices: choices.map(([value, label]) => ({ value, label })),
-});
-const WEIGHTS = [
-    ['100', '100 Thin'],
-    ['200', '200 Extra Light'],
-    ['300', '300 Light'],
-    ['400', '400 Regular'],
-    ['500', '500 Medium'],
-    ['600', '600 Semibold'],
-    ['700', '700 Bold'],
-    ['800', '800 Extra Bold'],
-    ['900', '900 Black'],
-] as const;
-const ON_OFF = [
-    ['false', 'Off'],
-    ['true', 'On'],
-] as const;
 const NUMBERED_OFF_ON = [
     { value: '0', label: 'Off' },
     { value: '1', label: 'On' },
@@ -128,7 +106,7 @@ export const STYLE_SECTIONS = [
 
 export const STYLE_FIELDS: readonly StyleField[] = [
     text('font-family', 'Font family', 'Tinos, or several: Tinos, Noto Serif Thai'),
-    pick(text('font-weight', 'Weight', '400 Regular'), WEIGHTS),
+    text('font-weight', 'Weight', 'true, false or 1 to 1000'),
     {
         ...text('italic', 'Italic'),
         kind: 'choice',
@@ -137,18 +115,9 @@ export const STYLE_FIELDS: readonly StyleField[] = [
     { ...text('font-size', 'Size'), kind: 'length', placeholder: '11pt' },
     text('tracking', 'Tracking', '0.05em'),
     text('baseline-shift', 'Baseline shift', '2pt'),
-    pick(text('caps', 'Capitals', 'Default'), [
-        ['default', 'Default'],
-        ['small', 'Small capitals'],
-        ['all-small', 'All small capitals'],
-        ['all', 'All capitals'],
-    ]),
+    text('caps', 'Capitals', 'small, all-small or all'),
     text('color', 'Colour', '#1e3c5a or a colour name'),
-    pick(text('kerning', 'Kerning', 'Metrics'), [
-        ['metrics', 'Metrics'],
-        ['optical', 'Optical'],
-        ['none', 'None'],
-    ]),
+    text('kerning', 'Kerning', 'metrics, none or optical'),
     {
         ...text('underline', 'Underline', '', 'Underline and strike'),
         kind: 'choice',
@@ -162,21 +131,13 @@ export const STYLE_FIELDS: readonly StyleField[] = [
     text('vertical-scale', 'Vertical scale', '110%', 'Scale and slant'),
     text('slant', 'Slant', '12deg', 'Scale and slant'),
     text('font-width', 'Font width', '87.5%', 'Scale and slant'),
-    pick(text('ligatures', 'Ligatures', 'On', 'OpenType'), ON_OFF),
-    pick(text('discretionary-ligatures', 'Discretionary ligatures', 'Off', 'OpenType'), ON_OFF),
-    pick(text('fractions', 'Fractions', 'Off', 'OpenType'), ON_OFF),
-    pick(text('ordinals', 'Ordinals', 'Off', 'OpenType'), ON_OFF),
-    pick(text('swash', 'Swash', 'Off', 'OpenType'), ON_OFF),
-    pick(text('figures', 'Figures', 'Default', 'OpenType'), [
-        ['default', 'Default'],
-        ['lining', 'Lining'],
-        ['oldstyle', 'Oldstyle'],
-    ]),
-    pick(text('figure-spacing', 'Figure spacing', 'Default', 'OpenType'), [
-        ['default', 'Default'],
-        ['proportional', 'Proportional'],
-        ['tabular', 'Tabular'],
-    ]),
+    text('ligatures', 'Ligatures', 'true or false', 'OpenType'),
+    text('discretionary-ligatures', 'Discretionary ligatures', 'true or false', 'OpenType'),
+    text('fractions', 'Fractions', 'true or false', 'OpenType'),
+    text('ordinals', 'Ordinals', 'true or false', 'OpenType'),
+    text('swash', 'Swash', 'true or false', 'OpenType'),
+    text('figures', 'Figures', 'lining or oldstyle', 'OpenType'),
+    text('figure-spacing', 'Figure spacing', 'tabular or proportional', 'OpenType'),
     text('stylistic-sets', 'Stylistic sets', '[1, 3]', 'OpenType'),
     text('features', 'OpenType features', '["zero", "-calt"]', 'OpenType'),
     text('math-font', 'Maths font', 'Latin Modern Math', 'OpenType'),

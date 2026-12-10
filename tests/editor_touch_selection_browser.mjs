@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { chooseValue, pause, withEditorBrowser } from './editor_browser_driver.mjs';
+import { pause, withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome'] = process.argv.slice(2);
@@ -77,9 +77,6 @@ try {
         await b.evaluate('window.confirm=()=>true');
         await b.files(hook('file.open-input'), [file]);
         await b.wait(async () => (await state()).document === '2');
-        await ready();
-        // At 100%, as a person reads on a tablet: a word's two handles stand apart.
-        await chooseValue(b, hook('view.zoom'), '1');
         await ready();
         await pause(300);
 

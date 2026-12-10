@@ -13,10 +13,9 @@ import {
     openSourcePane,
     closeSourcePane,
     applyStyle,
-    chooseFromMenu,
     pdfCheck,
 } from './editor_browser_driver.mjs';
-import { fieldControl, hook, jsFieldControl, jsHook } from './editor_hooks.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const shots = process.env.LITRYN_AUTHORING_SCREENSHOTS || '';
@@ -275,19 +274,7 @@ try {
                 ),
             );
             await shot('frame-selected');
-            // Its outlet, at the right of the selected frame, draws the next frame of its thread.
-            {
-                const p = await b.evaluate(
-                    `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.contentDocument.querySelector('[data-publishing-outlet="frame1"]'),r=o.getBoundingClientRect(),q=f.getBoundingClientRect();return{x:q.x+r.x+r.width/2,y:q.y+r.y+r.height/2};})()`,
-                );
-                await b.click(p.x, p.y);
-            }
-            // The Frame tool is on: each page takes a drawing.
-            await b.wait(() =>
-                b.evaluate(
-                    `!!document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector("[data-publishing-draw]")`,
-                ),
-            );
+            await click(hook('thread.draw-next'));
             await drag(1, [1, 1], [7, 4]);
             await b.wait(async () => /\\frame\(\s*frame2,/.test(await source()));
             await ready();
@@ -330,16 +317,24 @@ try {
                 ),
             );
             await shot('image-selected');
+            const fill = async (selector, value) => {
+                await click(selector);
+                await b.key('a', ['Control']);
+                await b.type(value);
+                await b.key('Tab');
+            };
             await b.wait(() =>
-                b.evaluate(`!document.querySelector(${jsFieldControl('image.fit')}).disabled`),
+                b.evaluate(`!document.querySelector(${jsHook('image.controls')}).disabled`),
             );
+            const imageEvaluate = (selector) =>
+                b.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`);
             // A drag wrote x, y and a width; the height follows the picture.
-            assert.equal(
-                await b.evaluate(`document.querySelector(${jsFieldControl('image.height')}).value`),
-                '',
-            );
+            assert.equal(await imageEvaluate(hook('image.height')), '');
+            await b.evaluate(`document.querySelector(${jsHook('image.fit')}).focus()`);
+            await b.key('ArrowDown');
+            assert.equal(await imageEvaluate(hook('image.fit')), 'contain');
             // Fitting is a group's: a new group wraps the image, its box the rectangle it fills.
-            await chooseFromMenu(b, fieldControl('image.fit'), 'contain');
+            await click(hook('image.fit-apply'));
             await b.wait(async () => (await source()) !== placed);
             await ready();
             const cropped = await source();
@@ -486,10 +481,8 @@ try {
                     `document.querySelector(${jsHook('properties.title')}).textContent==="Text frame"`,
                 ),
             );
-            await click(fieldControl('frame.height'));
-            await b.key('a', ['Control']);
-            await b.type('0.0625in');
-            await b.key('Tab');
+            await fill(hook('frame.height'), '1/16');
+            await click(hook('frame.apply'));
             await b.wait(async () => (await source()).includes('height: 0.0625in'));
             await ready();
             await click(hook('export.open'));

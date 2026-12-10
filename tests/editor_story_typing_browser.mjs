@@ -769,9 +769,7 @@ try {
                 `[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[data-publishing-frame][aria-pressed="true"]')].map(e=>e.dataset.publishingFrame)`,
             );
         const chosenFrame = () =>
-            b.evaluate(
-                `document.querySelector(${jsHook('properties.object', ':not([hidden])')})?.dataset.testKey??''`,
-            );
+            b.evaluate(`document.querySelector(${jsHook('frame.choice')}).value`);
         await click(hook('tool.select'));
         await b.wait(() =>
             b.evaluate(
