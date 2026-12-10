@@ -1,12 +1,8 @@
 // Toasts: one-line messages at the bottom right, above the status bar, each with at most one
 // action. A toast leaves after five seconds, and waits while the pointer or focus is on it.
-import toastCss from './toast.css?text';
-import { adoptSheet } from './adopt_sheet';
+import './toast.css';
 import { button } from './button';
 import { type Hooked, hooked, make } from './dom';
-
-// Only lazily loaded parts use this, so the shell's style.css does not carry its sheet.
-adoptSheet(toastCss);
 
 const TOAST_TIME = 5000;
 type ToastOptions = Hooked & {

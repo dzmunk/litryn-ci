@@ -7,7 +7,6 @@ import { EditorView } from '@codemirror/view';
 import type { Problem, SourceChange } from '../protocol';
 import type { SessionSource } from './session';
 import { installComposition } from './source_composition';
-import { problemName } from './problem_names';
 import { problemUpdate } from './source_problems';
 import { type Projection, type SourceDeps, remote } from './source_projection';
 import { makeState, position } from './source_state';
@@ -63,24 +62,6 @@ function windowAway(element: HTMLElement) {
     return () => away;
 }
 
-/** Draws problems as the source's marks. Each is titled `Problem N` until the problems' texts
- * arrive, then drawn again with them, unless an edit has cleared the marks or others have replaced
- * them meanwhile. */
-function problemMarker(view: () => EditorView) {
-    let marked: Problem[] = [];
-    const mark = (problems: Problem[]): void => {
-        marked = problems;
-        view().dispatch({ effects: problemUpdate.of(problems), annotations: remote.of(true) });
-        const doc = view().state.doc;
-        if (problems.length)
-            problemName(
-                problems[0]!,
-                () => marked === problems && view().state.doc === doc && mark(problems),
-            );
-    };
-    return mark;
-}
-
 /** What the session drives: the worker's changes, never the person's. The problem marks of a
  * source acknowledged while the person types are drawn once typing rests, so none flickers by the
  * caret meanwhile. */
@@ -88,7 +69,9 @@ function sessionSide(p: Projection, view: () => EditorView) {
     let held: Problem[] | null = null;
     // The editor's own focus (Show in Source, a command's) is no caret the person placed.
     let focusing = false;
-    const mark = problemMarker(view);
+    const mark = (problems: Problem[]): void => {
+        view().dispatch({ effects: problemUpdate.of(problems), annotations: remote.of(true) });
+    };
     p.deps.rest.onRest(() => {
         if (held && p.view) mark(held);
         held = null;

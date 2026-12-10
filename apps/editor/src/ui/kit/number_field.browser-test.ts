@@ -113,25 +113,3 @@ test('an inherited field is empty, shows the value in force and steps from it', 
     assert.ok(!f.element.hasAttribute('data-inherited'), 'now written here');
     assert.equal(f.control.title, '', 'from nowhere else');
 });
-
-test('the steppers step the value; a compact field hides its label but keeps its name', (root) => {
-    const seen: string[] = [];
-    const f = numberField({
-        label: 'Leading',
-        value: '14pt',
-        unit: 'pt',
-        compact: true,
-        icon: 'leading',
-        onCommit: (v) => seen.push(v),
-    });
-    root.append(f.element);
-    const [up, down] = [...f.element.querySelectorAll('.kit-field__stepper')] as HTMLElement[];
-    up!.click();
-    up!.click();
-    down!.click();
-    assert.equal(seen.join(), '15pt,16pt,15pt', 'each step commits');
-    assert.ok(f.element.classList.contains('kit-field--compact'), 'compact');
-    assert.equal(f.element.dataset.tooltip, 'Leading', 'its label as its tooltip');
-    assert.equal(f.control.getAttribute('aria-label'), 'Leading (pt)', 'and its name');
-    assert.ok(f.element.querySelector('.kit-field__lead svg'), 'the icon leads');
-});

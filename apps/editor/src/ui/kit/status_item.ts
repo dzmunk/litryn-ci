@@ -1,13 +1,9 @@
 // A status bar item: an icon and a short text. Its control is a button only when it acts; with a
 // detail it opens a small popover beside it holding that detail (Escape or a click elsewhere
 // closes it).
-import statusItemCss from './status_item.css?text';
-import { adoptSheet } from './adopt_sheet';
+import './status_item.css';
 import { type Hooked, hooked, make } from './dom';
 import { prependIcon } from './icons';
-
-// Only lazily loaded parts use this, so the shell's style.css does not carry its sheet.
-adoptSheet(statusItemCss);
 
 type KitStatusItem = HTMLElement & {
     setText(text: string): void;
