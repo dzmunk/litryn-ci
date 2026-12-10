@@ -88,12 +88,10 @@ function namedStyles(state: EditorState) {
 function facts(state: EditorState, reading: ParagraphReading): ParagraphFacts {
     const s = reading.state!;
     const style = styleName(state, reading);
-    // The composer is its story's (LANGUAGE §6), read at the paragraph.
-    const values = {
-        ...compositionValues(s),
-        direction: String(s.direction),
-        composer: s.composer,
-    } as Record<string, string>;
+    const values = { ...compositionValues(s), direction: String(s.direction) } as Record<
+        string,
+        string
+    >;
     const mixed = new Set<ParagraphField>();
     const origins = {} as Record<string, FieldOrigin>;
     const unread = { supplier: 0, mixed: false, mixedSupplier: false };

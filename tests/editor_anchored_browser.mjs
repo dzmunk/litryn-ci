@@ -26,7 +26,6 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import {
-    chooseValue,
     clickExample,
     pdfCheck,
     queriesQuiet,
@@ -103,7 +102,36 @@ try {
         };
         // A select changed with the keyboard, as a person does: the arrows pass over disabled
         // options, so the steps count the enabled ones before it.
-        const choose = (selector, value) => chooseValue(b, selector, value);
+        const choose = async (selector, value) => {
+            await b.reveal(selector);
+            const index = await b.evaluate(
+                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].filter(o=>!o.disabled).findIndex(o=>o.value===${JSON.stringify(value)})})()`,
+            );
+            assert(index >= 0, `${selector} offers ${value}`);
+            await b.key('Home');
+            for (let i = 0; i < index; i++) await b.key('ArrowDown');
+            // Before Tab: whether the keys reached the select (it is focused and holds the value).
+            const keyed = await b.evaluate(
+                `(()=>{const e=document.querySelector(${JSON.stringify(selector)}),a=document.activeElement;return{value:e?.value,focused:a===e,active:a?(a.dataset?.test??a.tagName):null}})()`,
+            );
+            await b.key('Tab');
+            await b
+                .wait(() =>
+                    b.evaluate(
+                        `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
+                    ),
+                )
+                .catch(async (error) => {
+                    // The control as the keys left it: its value, whether it is the one focused
+                    // (or was replaced), and what it offers.
+                    const shown = await b.evaluate(
+                        `(()=>{const e=document.querySelector(${JSON.stringify(selector)}),a=document.activeElement;return{value:e?.value,disabled:e?.disabled,connected:e?.isConnected,active:a?(a.dataset?.test??a.tagName):null,options:[...(e?.options??[])].map((o)=>o.value+(o.disabled?'(off)':''))}})()`,
+                    );
+                    throw Error(
+                        `${error.message}: ${selector} ${JSON.stringify(shown)}, before Tab ${JSON.stringify(keyed)}`,
+                    );
+                });
+        };
         // A click in the page placed a collapsed native caret (diagnosed when it did not).
         const caretPlaced = async () => {
             try {
@@ -754,7 +782,7 @@ try {
         await b
             .wait(async () => {
                 const [toggle, list] = await b.evaluate(problems);
-                return /^1 problem\b/.test(toggle) && list.includes('No style has this name');
+                return /^Problems \(1\)/.test(toggle) && list.includes('No style has this name');
             })
             .catch(async (error) => {
                 const host = await state();

@@ -8,12 +8,6 @@ import {
     supplier,
 } from '../../testing/text_properties_fixture';
 import { createTextProperties } from './text_properties';
-import type { KitChoice } from '../kit/dropdown';
-
-/** The alignment's icons, holding its value as a control does (null when mixed). */
-type Icons = HTMLElement & { value: string | null; disabled: boolean };
-const icons = (root: HTMLElement) =>
-    hooked<Icons>(root, 'paragraph.alignment', '[role=radiogroup]');
 
 test('the caret’s paragraph shows its style, values and where each comes from', async (root) => {
     const { ui, caret, read } = setup();
@@ -24,15 +18,19 @@ test('the caret’s paragraph shows its style, values and where each comes from'
     caret();
     await settle();
     assert.ok((note as HTMLElement).hidden, 'no sentence while reading');
-    const align = icons(text.root);
+    const align = hooked<HTMLSelectElement>(text.root, 'paragraph.alignment');
     assert.ok(align.disabled, 'nothing to edit before a reading');
     read();
     await settle();
     assert.ok(!align.disabled, 'read');
     assert.equal(align.value, '1', 'justified');
-    const style = hooked<KitChoice>(text.root, 'style-bar.paragraph');
+    const style = hooked<HTMLSelectElement>(text.root, 'style-bar.paragraph');
     assert.equal(style.value, 'Body', 'the paragraph style');
-    assert.equal(style.choices.map((o) => o.value).join(','), ',Body,Quote', 'named styles only');
+    assert.equal(
+        [...style.options].map((o) => o.value).join(','),
+        ',Body,Quote',
+        'named styles only',
+    );
     assert.equal(origin(text.root, 'align').dataset.origin, 'inherited', 'from the style');
     assert.equal(origin(text.root, 'align').dataset.tooltip, 'From the style Body', 'named');
     assert.equal(origin(text.root, 'hyphenate').dataset.origin, 'overridden', 'written');
@@ -50,9 +48,9 @@ test('typing keeps the last reading: no field empties, is disabled or is rebuilt
     caret();
     read();
     await settle();
-    const align = icons(text.root);
-    const style = hooked<KitChoice>(text.root, 'style-bar.paragraph');
-    const options = style.choices;
+    const align = hooked<HTMLSelectElement>(text.root, 'paragraph.alignment');
+    const style = hooked<HTMLSelectElement>(text.root, 'style-bar.paragraph');
+    const options = [...style.options];
     const note = text.root.querySelector<HTMLElement>('[data-test="properties.text-state"]')!;
     const changed: string[] = [];
     const watch = new MutationObserver((records) =>
@@ -75,7 +73,10 @@ test('typing keeps the last reading: no field empties, is disabled or is rebuilt
     await settle();
     watch.disconnect();
     assert.equal(changed.join(', '), '', 'nothing rebuilt, emptied or hidden');
-    assert.ok(style.choices === options, 'the style list kept its choices');
+    assert.ok(
+        [...style.options].every((o, i) => o === options[i]),
+        'the style list kept its options',
+    );
     text.destroy();
 });
 
@@ -86,8 +87,8 @@ test('a mixed field is empty; several paragraphs are read but not written', asyn
     caret();
     read({ ...settings, paragraphs: 2 }, { align: supplier(3, true) });
     await settle();
-    const align = icons(text.root);
-    assert.equal(align.value, null, 'mixed');
+    const align = hooked<HTMLSelectElement>(text.root, 'paragraph.alignment');
+    assert.equal(align.selectedIndex, -1, 'mixed');
     assert.ok(align.disabled, 'several paragraphs');
     const note = text.root.querySelector('[data-test="properties.text-state"]')!;
     assert.ok(/one paragraph/.test(note.textContent!), 'says why');
@@ -103,7 +104,7 @@ test('a choice, a part and Reset each run their command; a refusal shows under t
     caret();
     read();
     await settle();
-    const direction = hooked<KitChoice>(text.root, 'paragraph.direction');
+    const direction = hooked<HTMLSelectElement>(text.root, 'paragraph.direction');
     direction.value = '2';
     direction.dispatchEvent(new Event('change'));
     const max = text.root.querySelector<HTMLInputElement>(
@@ -111,7 +112,7 @@ test('a choice, a part and Reset each run their command; a refusal shows under t
     )!;
     max.value = '140';
     max.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
-    const style = hooked<KitChoice>(text.root, 'style-bar.paragraph');
+    const style = hooked<HTMLSelectElement>(text.root, 'style-bar.paragraph');
     style.value = 'Quote';
     style.dispatchEvent(new Event('change'));
     origin(text.root, 'hyphenate').click();
@@ -234,22 +235,21 @@ test('Character, Keeps and Paragraph box show each option where it is written', 
     ]);
     styled(writers);
     await settle();
-    const T = '.kit-dropdown__trigger';
     const field = (name: string, tag = 'input') =>
-        text.root.querySelector<HTMLInputElement & KitChoice>(
+        text.root.querySelector<HTMLInputElement & HTMLSelectElement>(
             `[data-test="paragraph.field"][data-test-key="${name}"] ${tag}`,
         )!;
     const where = (name: string) =>
         [origin(text.root, name).dataset.origin, origin(text.root, name).dataset.tooltip].join(
             ': ',
         );
-    assert.equal(field('font-size').value, '14', 'the paragraph’s own size, in points');
+    assert.equal(field('font-size').value, '14pt', 'the paragraph’s own size');
     assert.equal(where('font-size'), 'overridden: Written on this paragraph', 'written here');
-    assert.equal(field('italic', T).value, 'true', 'the nearest style’s italic');
+    assert.equal(field('italic', 'select').value, 'true', 'the nearest style’s italic');
     assert.equal(where('italic'), 'inherited: From the style Body', 'its style');
     assert.equal(field('color').value, 'rust', 'its base style’s colour');
     assert.equal(where('color'), 'inherited: From the style #2', 'the base');
-    assert.equal(field('keep-together', T).value, 'true', 'a keep from its style');
+    assert.equal(field('keep-together', 'select').value, 'true', 'a keep from its style');
     assert.equal(field('fill').value, 'linen', 'its own fill');
     assert.equal(field('inset').value, '4pt', 'its style’s inset');
     assert.equal(field('corner').value, '', 'a box is never inherited from a base');

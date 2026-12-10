@@ -4,7 +4,6 @@
 // paragraph's own fields into its style or into a new one, removes them, and opens Edit Style or
 // New Style from Preset. Each is one command and one Undo step; a refusal shows on the bar's
 // line.
-import { typingIn } from '../kit/field';
 import { say } from '../../messages/say';
 import { button } from '../kit/button';
 import { make } from '../kit/dom';
@@ -100,8 +99,19 @@ function showStyles(field: StyleField, facts: ParagraphFacts | null) {
     const names = facts?.styles ?? [];
     const options = [{ value: '', label: 'None' }, ...names.map((n) => ({ value: n, label: n }))];
     const select = field.control;
-    field.setChoices(options);
-    if (!typingIn(select)) select.value = facts?.style ?? '';
+    if (
+        select.options.length !== options.length ||
+        options.some((o, i) => select.options[i]!.value !== o.value)
+    ) {
+        select.replaceChildren(
+            ...options.map((o) => {
+                const option = make('option', undefined, o.label);
+                option.value = o.value;
+                return option;
+            }),
+        );
+    }
+    if (document.activeElement !== select) select.value = facts?.style ?? '';
     field.setMixed(!!facts && facts.style === null);
     field.setDisabled(!facts || !!facts.blocked);
 }
@@ -126,7 +136,7 @@ export function styleBar(ui: UiContext, shown: () => ParagraphFacts | null, line
         },
     };
     const field = selectField({
-        label: 'Style',
+        label: 'Paragraph style',
         test: 'style-bar.paragraph',
         choices: [],
         onChange: (style) => {
@@ -152,12 +162,11 @@ export function styleBar(ui: UiContext, shown: () => ParagraphFacts | null, line
     const menu = menuButton({
         label: 'Style Actions',
         test: 'style-bar.menu',
-        icon: 'panelMenu',
+        icon: 'chevron-down',
         iconOnly: true,
         variant: 'quiet',
         items: items(null, run),
     });
-    field.element.classList.add('style-bar__field');
     const count = button({
         label: '',
         test: 'style-bar.overrides',

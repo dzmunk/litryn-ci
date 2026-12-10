@@ -1,14 +1,15 @@
 /* The design tokens (docs/EDITOR_APP.md, "Size, naming and styles"): the only file with colour
    literals and raw pixel lengths. Type --fs-*, weights --w-*, spacing --s-* (a 4px grid with a 2px half-step),
-   sizes --h-* and --icon-*, the workspace's columns --col-*, radii --r-*; colours --c-* for the
-   chrome, --k-* for marks drawn on the page (the same in both themes), --x-* for the source pane.
-   The light theme is the default; the dark theme applies under data-theme="dark", and under the
-   system's dark preference unless data-theme="light" chooses light. The two dark blocks are equal (tests/editor_architecture.mjs). */
+   sizes --h-* and --icon-*, radii --r-*; colours --c-* for the chrome, --k-* for marks drawn on
+   the page (the same in both themes), --x-* for the source pane. The light theme is the default;
+   the dark theme applies under data-theme="dark", and under the system's dark preference unless
+   data-theme="light" chooses light. The two dark blocks are equal (tests/editor_architecture.mjs). */
 
 /* The interface faces, served beside style.css (dependencies/inter, dependencies/jetbrains-mono):
    Latin subsets; text outside their range falls back to the system faces. */
 @font-face {
     font-family: 'Inter';
+    font-style: normal;
     font-weight: 400;
     font-display: swap;
     src: url(inter-latin-400-normal.woff2) format('woff2');
@@ -18,6 +19,7 @@
 }
 @font-face {
     font-family: 'Inter';
+    font-style: normal;
     font-weight: 500;
     font-display: swap;
     src: url(inter-latin-500-normal.woff2) format('woff2');
@@ -27,6 +29,7 @@
 }
 @font-face {
     font-family: 'Inter';
+    font-style: normal;
     font-weight: 600;
     font-display: swap;
     src: url(inter-latin-600-normal.woff2) format('woff2');
@@ -36,6 +39,7 @@
 }
 @font-face {
     font-family: 'JetBrains Mono';
+    font-style: normal;
     font-weight: 400;
     font-display: swap;
     src: url(jetbrains-mono-latin-400-normal.woff2) format('woff2');
@@ -45,6 +49,7 @@
 }
 @font-face {
     font-family: 'JetBrains Mono';
+    font-style: normal;
     font-weight: 500;
     font-display: swap;
     src: url(jetbrains-mono-latin-500-normal.woff2) format('woff2');
@@ -54,13 +59,11 @@
 }
 
 :root {
-    color-scheme: light dark;
+    color-scheme: light;
     /* type */
     --font-ui: 'Inter', system-ui, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
     --fs-xs: 11px;
-    --fs-ruler: 9px;
-    --fs-tiny: 7px;
     --fs-sm: 12px;
     --fs-md: 13px;
     --fs-lg: 15px;
@@ -74,35 +77,17 @@
     --s-4: 8px;
     --s-5: 12px;
     --s-6: 16px;
+    --s-7: 20px;
     --s-8: 24px;
     /* sizes */
-    --h-control: 24px;
+    --h-control: 22px;
     --h-row: 24px;
     --h-section: 26px;
     --h-tab: 28px;
     --h-menu-bar: 30px;
-    --h-action-bar: 38px;
-    --h-status-bar: 24px;
-    --h-status-control: 20px;
-    --h-rule: 20px;
-    --h-ruler: 18px;
-    --h-tool: 30px;
-    --icon-tool: 18px;
-    /* the context toolbar's buttons and fields */
-    --toolbar-button: 26px;
-    --toolbar-style: 128px;
-    --toolbar-font: 124px;
-    --toolbar-weight: 96px;
-    --toolbar-number: 72px;
-    --toolbar-number-wide: 84px;
-    /* the most a toolbar's overflow panel spans before it wraps */
-    --toolbar-overflow: 480px;
-    /* the context toolbar's controls shown only in a wide window */
-    --toolbar-wide: none;
-    /* the workspace's columns: the tool rail, the left panel and the right column */
-    --col-rail: 40px;
-    --col-left: 212px;
-    --col-right: 284px;
+    --h-action-bar: 34px;
+    --h-status-bar: 22px;
+    --h-status-control: 18px;
     --icon: 16px;
     --icon-sm: 14px;
     --icon-xs: 12px;
@@ -122,9 +107,6 @@
     --caret-width: 2px;
     /* kit measures */
     --kit-label-min: 64px;
-    /* a field's label column, right-aligned before its control */
-    --kit-label: 92px;
-    --properties-find: 110px;
     --kit-count-min: 16px;
     --kit-hex-width: 72px;
     --kit-swatch: 18px;
@@ -155,82 +137,184 @@
     --gallery-target-width: 120px;
     --gallery-target-height: 64px;
 
-    /* colours, light-dark(light, dark): in light the chrome is darker than the page, so the page
-       is the brightest thing */
-    --c-paste: light-dark(#cfd2d6, #151618);
-    --c-panel: light-dark(#f4f5f6, #2a2b2f);
-    --c-panel-head: light-dark(#eceef0, #26272b);
-    --c-bar: light-dark(#e9eaec, #232427);
-    --c-field: light-dark(#ffffff, #1d1e21);
-    --c-hover: light-dark(#e2e4e8, #35363b);
-    --c-line: light-dark(#d3d6da, #3a3c41);
-    --c-line-soft: light-dark(#e1e3e6, #323338);
-    --c-line-strong: light-dark(#b9bdc3, #565961);
-    --c-fg: light-dark(#1c2027, #e7e8eb);
-    --c-fg-2: light-dark(#3d4450, #bcbfc6);
-    --c-fg-3: light-dark(#687080, #a2a6af);
-    --c-fg-4: light-dark(#9aa0aa, #747882);
-    --c-accent: light-dark(#2c6bd9, #3b6dd4);
-    --c-accent-weak: light-dark(#dbe6fa, #2c3d62);
-    --c-accent-faint: light-dark(#e9f0fc, #262f45);
-    --c-accent-line: light-dark(#b5cbf3, #3b5487);
-    --c-accent-wash: light-dark(#2a5fcc09, #7aa5ff0f);
-    --c-accent-tint: light-dark(#2a5fcc22, #7aa5ff33);
-    --c-accent-text: light-dark(#1d4fa8, #93b4ff);
+    /* light: the chrome is darker than the page, so the page is the brightest thing */
+    --c-paste: #c9cace;
+    --c-panel: #e9e9ec;
+    --c-bar: #e1e2e5;
+    --c-field: #f6f6f7;
+    --c-hover: #dcdde1;
+    --c-press: #cfd1d6;
+    --c-line: #cbccd1;
+    --c-line-soft: #d9dade;
+    --c-line-strong: #a9acb3;
+    --c-fg: #1b1c1f;
+    --c-fg-2: #44474e;
+    --c-fg-3: #5c5f67;
+    --c-accent: #2a5fcc;
+    --c-accent-press: #224fae;
+    --c-accent-weak: #d2ddf4;
+    --c-accent-faint: #e3e9f6;
+    --c-accent-line: #b7c8ea;
+    --c-accent-wash: #2a5fcc09;
+    --c-accent-tint: #2a5fcc22;
+    --c-accent-text: #1f4fb5;
     --c-on-accent: #ffffff;
-    --c-focus: light-dark(#2c6bd9, #7aa5ff);
-    --c-fill-faint: light-dark(#1b1c1f0d, #ffffff14);
-    --c-warn: light-dark(#8a4f00, #eaa94f);
-    --c-warn-mark: light-dark(#c7790a, #e19a35);
-    --c-warn-weak: light-dark(#f6e7cf, #3a2f1c);
-    --c-danger: light-dark(#c8352b, #f28b82);
-    --c-danger-weak: light-dark(#f3dcd9, #4a2a27);
-    --c-ok: light-dark(#2f8a4c, #7dc795);
-    --c-overlay: light-dark(rgba(20, 22, 28, 0.32), rgba(0, 0, 0, 0.5));
-    --c-popover: light-dark(#f2f2f4, #303135);
-    --shadow-raised: 0 1px 3px light-dark(rgba(0, 0, 0, 0.14), rgba(0, 0, 0, 0.5));
-    --shadow-pop:
-        0 6px 20px light-dark(rgba(0, 0, 0, 0.18), rgba(0, 0, 0, 0.5)),
-        0 0 0 1px light-dark(rgba(0, 0, 0, 0.08), rgba(255, 255, 255, 0.06));
-    --shadow-dialog:
-        0 18px 48px light-dark(rgba(0, 0, 0, 0.26), rgba(0, 0, 0, 0.6)),
-        0 0 0 1px light-dark(rgba(0, 0, 0, 0.1), rgba(255, 255, 255, 0.08));
+    --c-focus: #2a5fcc;
+    --c-fill-faint: #1b1c1f0d;
+    --c-warn: #8a4f00;
+    --c-warn-mark: #c97f00;
+    --c-warn-weak: #f6e7cf;
+    --c-danger: #ad271d;
+    --c-danger-weak: #f3dcd9;
+    --c-ok: #2b6a3b;
+    --c-overlay: rgba(20, 22, 28, 0.32);
+    --c-popover: #f2f2f4;
+    --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.14);
+    --shadow-pop: 0 6px 20px rgba(0, 0, 0, 0.18), 0 0 0 1px rgba(0, 0, 0, 0.08);
+    --shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.26), 0 0 0 1px rgba(0, 0, 0, 0.1);
+    --shadow-page: 0 1px 3px rgba(0, 0, 0, 0.22);
     /* canvas marks (the same in both themes: they draw on the page) */
-    --k-mask: light-dark(#5e2a84, #b48ad6);
-    --k-mask-tint: light-dark(#5e2a8418, #b48ad62a);
-    /* the Pages thumbnails' greeked text, headings and pictures, on white paper */
-    --k-thumb-text: #b8bcc4;
-    --k-thumb-heading: #555a63;
-    --k-thumb-image: #a9c4e3;
+    --k-sel: #2f7bf0;
+    --k-sel-weak: rgba(47, 123, 240, 0.12);
+    --k-overset: #d7261e;
+    --k-guide: #19b3c9;
+    --k-margin: #c86bd8;
+    --k-text-sel: rgba(47, 123, 240, 0.28);
+    --k-mask: #5e2a84;
+    --k-mask-tint: #5e2a8418;
     /* source syntax and find */
-    --x-cmd: light-dark(#2349a3, #a9c4ff);
-    --x-str: light-dark(#6b470b, #e8c88c);
-    --x-num: light-dark(#0b5c4f, #8fdcca);
-    --x-com: light-dark(#4f5258, #babec6);
-    --x-find: light-dark(#ffde8066, #d9a92a2b);
-    --x-find-edge: light-dark(#e0b95766, #d9a92a88);
-    --x-find-current: light-dark(#ffc75699, #d9a92a40);
-    --x-find-current-edge: light-dark(#be891d, #e0b03a);
+    --x-cmd: #2349a3;
+    --x-opt: #6d4c9e;
+    --x-str: #6b470b;
+    --x-num: #0b5c4f;
+    --x-com: #4f5258;
+    --x-mark: rgba(47, 123, 240, 0.14);
+    --x-field: #2a5fcc;
+    --x-find: #ffde8066;
+    --x-find-edge: #e0b95766;
+    --x-find-current: #ffc75699;
+    --x-find-current-edge: #be891d;
     /* the source pane's selection (focused, else not) and matching brackets */
-    --x-select: light-dark(#2a5fcc29, #7aa5ff2b);
-    --x-select-blur: light-dark(#2a5fcc1a, #7aa5ff1c);
-    --x-bracket: light-dark(#2a5fcc1f, #7aa5ff22);
-    --x-bracket-edge: light-dark(#2a5fcc, #7aa5ff);
-    --x-bracket-bad: light-dark(#c0392b1f, #ff7b7222);
-    --x-bracket-bad-edge: light-dark(#c0392b, #ff8f87);
-}
-/* A wide window gives the side columns more room, and the context toolbar its wide controls. */
-@media (min-width: 1600px) {
-    :root {
-        --col-left: 236px;
-        --col-right: 330px;
-        --toolbar-wide: inline-flex;
-    }
-}
-/* A theme chosen in View overrides the system's; each colour token is light-dark(light, dark). */
-:root[data-theme='light'] {
-    color-scheme: light;
+    --x-select: #2a5fcc29;
+    --x-select-blur: #2a5fcc1a;
+    --x-bracket: #2a5fcc1f;
+    --x-bracket-edge: #2a5fcc;
+    --x-bracket-bad: #c0392b1f;
+    --x-bracket-bad-edge: #c0392b;
 }
 :root[data-theme='dark'] {
     color-scheme: dark;
+    --c-paste: #151618;
+    --c-panel: #2a2b2f;
+    --c-bar: #232427;
+    --c-field: #1d1e21;
+    --c-hover: #35363b;
+    --c-press: #404248;
+    --c-line: #3a3c41;
+    --c-line-soft: #323338;
+    --c-line-strong: #565961;
+    --c-fg: #e7e8eb;
+    --c-fg-2: #bcbfc6;
+    --c-fg-3: #a2a6af;
+    --c-accent: #3b6dd4;
+    --c-accent-press: #325fbf;
+    --c-accent-weak: #2c3d62;
+    --c-accent-faint: #262f45;
+    --c-accent-line: #3b5487;
+    --c-accent-wash: #7aa5ff0f;
+    --c-accent-tint: #7aa5ff33;
+    --c-accent-text: #93b4ff;
+    --c-on-accent: #ffffff;
+    --c-focus: #7aa5ff;
+    --c-fill-faint: #ffffff14;
+    --c-warn: #eaa94f;
+    --c-warn-mark: #e19a35;
+    --c-warn-weak: #3a2f1c;
+    --c-danger: #f28b82;
+    --c-danger-weak: #4a2a27;
+    --c-ok: #7dc795;
+    --c-overlay: rgba(0, 0, 0, 0.5);
+    --c-popover: #303135;
+    --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.5);
+    --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
+    --shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+    --shadow-page: 0 1px 4px rgba(0, 0, 0, 0.6);
+    --k-mask: #b48ad6;
+    --k-mask-tint: #b48ad62a;
+    --x-cmd: #a9c4ff;
+    --x-opt: #c9a6f2;
+    --x-str: #e8c88c;
+    --x-num: #8fdcca;
+    --x-com: #babec6;
+    --x-mark: rgba(122, 165, 255, 0.16);
+    --x-field: #7aa5ff;
+    --x-find: #d9a92a2b;
+    --x-find-edge: #d9a92a88;
+    --x-find-current: #d9a92a40;
+    --x-find-current-edge: #e0b03a;
+    --x-select: #7aa5ff2b;
+    --x-select-blur: #7aa5ff1c;
+    --x-bracket: #7aa5ff22;
+    --x-bracket-edge: #7aa5ff;
+    --x-bracket-bad: #ff7b7222;
+    --x-bracket-bad-edge: #ff8f87;
+}
+@media (prefers-color-scheme: dark) {
+    :root:not([data-theme='light']) {
+        color-scheme: dark;
+        --c-paste: #151618;
+        --c-panel: #2a2b2f;
+        --c-bar: #232427;
+        --c-field: #1d1e21;
+        --c-hover: #35363b;
+        --c-press: #404248;
+        --c-line: #3a3c41;
+        --c-line-soft: #323338;
+        --c-line-strong: #565961;
+        --c-fg: #e7e8eb;
+        --c-fg-2: #bcbfc6;
+        --c-fg-3: #a2a6af;
+        --c-accent: #3b6dd4;
+        --c-accent-press: #325fbf;
+        --c-accent-weak: #2c3d62;
+        --c-accent-faint: #262f45;
+        --c-accent-line: #3b5487;
+        --c-accent-wash: #7aa5ff0f;
+        --c-accent-tint: #7aa5ff33;
+        --c-accent-text: #93b4ff;
+        --c-on-accent: #ffffff;
+        --c-focus: #7aa5ff;
+        --c-fill-faint: #ffffff14;
+        --c-warn: #eaa94f;
+        --c-warn-mark: #e19a35;
+        --c-warn-weak: #3a2f1c;
+        --c-danger: #f28b82;
+        --c-danger-weak: #4a2a27;
+        --c-ok: #7dc795;
+        --c-overlay: rgba(0, 0, 0, 0.5);
+        --c-popover: #303135;
+        --shadow-raised: 0 1px 3px rgba(0, 0, 0, 0.5);
+        --shadow-pop: 0 8px 24px rgba(0, 0, 0, 0.5), 0 0 0 1px rgba(255, 255, 255, 0.06);
+        --shadow-dialog: 0 18px 48px rgba(0, 0, 0, 0.6), 0 0 0 1px rgba(255, 255, 255, 0.08);
+        --shadow-page: 0 1px 4px rgba(0, 0, 0, 0.6);
+        --k-mask: #b48ad6;
+        --k-mask-tint: #b48ad62a;
+        --x-cmd: #a9c4ff;
+        --x-opt: #c9a6f2;
+        --x-str: #e8c88c;
+        --x-num: #8fdcca;
+        --x-com: #babec6;
+        --x-mark: rgba(122, 165, 255, 0.16);
+        --x-field: #7aa5ff;
+        --x-find: #d9a92a2b;
+        --x-find-edge: #d9a92a88;
+        --x-find-current: #d9a92a40;
+        --x-find-current-edge: #e0b03a;
+        --x-select: #7aa5ff2b;
+        --x-select-blur: #7aa5ff1c;
+        --x-bracket: #7aa5ff22;
+        --x-bracket-edge: #7aa5ff;
+        --x-bracket-bad: #ff7b7222;
+        --x-bracket-bad-edge: #ff8f87;
+    }
 }

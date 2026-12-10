@@ -13,7 +13,7 @@ import { createNativePublishing, nextCommand } from '../apps/publishing/native.m
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import { openComposition, withEditorBrowser, awaitShownPage } from './editor_browser_driver.mjs';
-import { fieldControl, hook, jsFieldControl, jsHook, jsHookKey } from './editor_hooks.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 import { pdfText } from './pdf_streams.mjs';
 
@@ -307,10 +307,12 @@ try {
                 `document.querySelector(${jsHook('properties.title')}).textContent==='Image'`,
             ),
         );
-        // Its fields come with Properties' picture sections, which load when first shown.
-        const sizes = `[${jsFieldControl('image.width')},${jsFieldControl('image.height')},${jsFieldControl('image.fit')}].map((s)=>document.querySelector(s))`;
-        await b.wait(() => b.evaluate(`${sizes}.every(Boolean)`));
-        assert.deepEqual(await b.evaluate(`${sizes}.map((e)=>e.value)`), ['2in', '', 'none']);
+        assert.deepEqual(
+            await b.evaluate(
+                `[${jsHook('image.width')},${jsHook('image.height')},${jsHook('image.fit')}].map((s)=>document.querySelector(s).value)`,
+            ),
+            ['2', '', 'none'],
+        );
         await ready();
         const plain = placed;
         witness.plain = plain;
@@ -428,10 +430,11 @@ try {
         await select(wrapped);
         await b.wait(() =>
             b.evaluate(
-                `!!document.querySelector(${jsHookKey('properties.image', wrapped, ':not([hidden])')})`,
+                `document.querySelector(${jsHook('image.choice')}).value===${JSON.stringify(wrapped)}`,
             ),
         );
-        await choose(fieldControl('image.fit'), 'cover');
+        await choose(hook('image.fit'), 'cover');
+        await click(hook('image.fit-apply'));
         const continuing = await includes('fit: cover');
         witness.continuing = continuing;
         // Cover scales the 2in by 1.25in image by 8/5 into the 2in box, centred: 3.2in wide,
@@ -777,8 +780,10 @@ try {
             /wash \(decoration\)/,
         );
         const decorated = await source();
-        // A page notes makes paints notes's decorations.
         await click(hook('decoration.open'));
+        await b.wait(() =>
+            b.evaluate(`document.querySelector(${jsHook('decoration.owner')}).value==='notes'`),
+        );
         await message(hook('decoration.current'), 'Paints wash');
         await b.wait(() =>
             b.evaluate(`!document.querySelector(${jsHook('decoration.remove-last')}).disabled`),
@@ -1086,11 +1091,11 @@ try {
                 '}',
                 '',
             ].join('\n');
-            // The toggle reads "No problems" with no error, "N problems" with N.
+            // The toggle reads "Problems" alone with no error, "Problems (N)" with N.
             const problems = (count) =>
                 b.wait(() =>
                     b.evaluate(
-                        `Number(/^(\\d+) problem/.exec(document.querySelector(${jsHook('problems.toggle')}).textContent)?.[1]??0)===${count}`,
+                        `Number(/^Problems(?: \\((\\d+)\\))?/.exec(document.querySelector(${jsHook('problems.toggle')}).textContent)?.[1]??0)===${count}`,
                     ),
                 );
             await open(shown);
@@ -1129,7 +1134,7 @@ try {
             const problems = (count) =>
                 b.wait(() =>
                     b.evaluate(
-                        `Number(/^(\\d+) problem/.exec(document.querySelector(${jsHook('problems.toggle')}).textContent)?.[1]??0)===${count}`,
+                        `Number(/^Problems(?: \\((\\d+)\\))?/.exec(document.querySelector(${jsHook('problems.toggle')}).textContent)?.[1]??0)===${count}`,
                     ),
                 );
             await open(objects(''));
@@ -1184,7 +1189,7 @@ try {
             const problems = (count) =>
                 b.wait(() =>
                     b.evaluate(
-                        `Number(/^(\\d+) problem/.exec(document.querySelector(${jsHook('problems.toggle')}).textContent)?.[1]??0)===${count}`,
+                        `Number(/^Problems(?: \\((\\d+)\\))?/.exec(document.querySelector(${jsHook('problems.toggle')}).textContent)?.[1]??0)===${count}`,
                     ),
                 );
             await open(labelled);
