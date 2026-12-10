@@ -106,6 +106,9 @@ typedef struct litryn_text_paragraph
      * (litryn_typography_paragraph_intern), or litryn_typography_no_paragraph; never NULL. A
      * writer interns a changed copy and releases the record it had. */
     const litryn_publishing_paragraph *paragraph_defaults;
+    /* Its break before is a `\\break`'s (litryn_text_flow_break) where its own `break-before:`
+     * starts no page: a page it opens takes no `first:` decorations (LANGUAGE §7). */
+    bool written_break;
     litryn_composition_spec paragraph_composition; /* Explicit block-style contribution. */
     unsigned heading_level;               /* Zero for prose; native semantic block levels 1–6. */
     litryn_authored_origin marker_origin; /* PERSISTENT_EMPTY only; never a Text mapping. */

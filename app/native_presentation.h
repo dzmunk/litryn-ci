@@ -93,9 +93,11 @@ typedef struct litryn_live_native_policy
     bool glyph_runs;  /* The editor's paint form: glyph runs, not one `<use>` per glyph. */
     bool layout_only; /* Capture only: layout report, no frame/outline/inspection/edit. */
     /* Called once with the laid-out display before a layout-only capture releases it, with each
-     * paragraph's break before it (litryn_text_layout_frames.break_before; none without). */
+     * paragraph's break before it (litryn_text_layout_frames.break_before; none without) and
+     * whether a page that break opens is a `first` page: a `break-before:`'s, not a `\\break`'s
+     * alone (LANGUAGE §7). */
     litryn_result (*on_layout)(void *user, const litryn_text_display *display,
-                               const unsigned char *breaks, size_t break_count);
+                               const unsigned char *breaks, const bool *firsts, size_t break_count);
     void *on_layout_user;
     /* Optional, with publishing: the layout's placement check (litryn_text_layout_request.placed).
      * When it stops the layout the capture fails, its report's layout.placement_stopped set. */

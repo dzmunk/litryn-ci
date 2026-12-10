@@ -537,9 +537,9 @@ static bool object_placement_diagnoses(void)
         outcome_is("\\group{}", LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_OBJECT_ROOT));
     CHECK(outcome_is(PAGE "{prose}", LITRYN_PUBLISHING_UNSUPPORTED,
                      LITRYN_PUBLISHING_HINT_TREE_CHILD));
-    /* `first:` is a paginate's first page; a designed page has only `rest:`. */
+    /* A designed page has no first page: `first:` written on one is its own problem. */
     CHECK(outcome_is("\\artwork(a){" RECT("g") "}\n" PAGE_WITH("decorations:(first:[a])"),
-                     LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_DECORATION_KEY));
+                     LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_DECORATION_FIRST));
     CHECK(outcome_is("\\artwork(a){" RECT("g") "}\n"
                                                "\\paginate(s,decorations:(left:[a])){x}",
                      LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_DECORATION_KEY));
@@ -2411,7 +2411,7 @@ static bool detach_paints_where_the_decoration_did(void)
                   LITRYN_PUBLISHING_TREE_UNKNOWN));
     CHECK(accepted(&d,
                    (action){.kind = LITRYN_PUBLISHING_TREE_DETACH, .target = "p", .name = "band"}));
-    CHECK(doc_is(&d, BAND PAGE_WITH("decorations:[rule]") "{\n  " RECT(
+    CHECK(doc_is(&d, BAND PAGE_WITH("decorations:rule") "{\n  " RECT(
                          "b") "\n  \\frame(folio-2,x:1in,y:8in,width:2in,height:1in){Page "
                               "\\page-number}\n  " RECT("a") "\n}\n"));
     CHECK(drawn(&d, 0, "[rule] b folio-2 a"));
@@ -2430,9 +2430,9 @@ static bool detach_paints_where_the_decoration_did(void)
                    (action){.kind = LITRYN_PUBLISHING_TREE_DETACH, .target = "p", .name = "band"}));
     CHECK(drawn(&d, 0, "[rule] b folio-2"));
     CHECK(doc_is(&d, BAND "\\document(decorations:[rule, band])\n" PAGE_WITH(
-                         " decorations: [rule]") "{\n  " RECT("b") "\n  \\frame(folio-2,x:1in,"
-                                                                   "y:8in,width:2in,height:1in){"
-                                                                   "Page \\page-number}\n}\n"));
+                         " decorations: rule") "{\n  " RECT("b") "\n  \\frame(folio-2,x:1in,"
+                                                                 "y:8in,width:2in,height:1in){"
+                                                                 "Page \\page-number}\n}\n"));
     doc_close(&d);
     /* A copy cannot carry a use's inputs or body, nor an artwork's own story; a generated page
      * has no source. */
@@ -2548,9 +2548,8 @@ static bool deleting_a_page_takes_what_it_holds(void)
     CHECK(refused(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = generated},
                   LITRYN_PUBLISHING_TREE_DERIVED));
     CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "two"}));
-    CHECK(doc_is(&d,
-                 "\\story(s,through:[a]){Kept text}\n" ONE "\\page(three,width:4in,height:4in)\n"
-                 "\\paginate(f,width:4in,height:4in){Flow}\n"));
+    CHECK(doc_is(&d, "\\story(s,through:a){Kept text}\n" ONE "\\page(three,width:4in,height:4in)\n"
+                     "\\paginate(f,width:4in,height:4in){Flow}\n"));
     /* A page with no body; then the last frame's page: the story stays, unplaced. */
     CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "three"}));
     CHECK(accepted(&d, (action){.kind = LITRYN_PUBLISHING_TREE_PAGE_DELETE, .target = "one"}));
