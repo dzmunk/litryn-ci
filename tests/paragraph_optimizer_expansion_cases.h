@@ -293,7 +293,7 @@ static bool expansion_chain(void)
     return true;
 }
 
-static bool expansion_work(size_t words, bool liang, bool reference)
+static bool expansion_work(size_t words, bool liang)
 {
 #ifndef LITRYN_TEST_LIANG
     if (liang)
@@ -348,14 +348,11 @@ static bool expansion_work(size_t words, bool liang, bool reference)
         CHECK(r.work.candidates == words * 3);
     litryn_paragraph_optimizer_view v;
     CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
-    if (reference)
-    {
-        litryn_paragraph_optimizer_report exact;
-        litryn_paragraph_optimizer_view rv;
-        CHECK(optimize(&q, &exact, &rv));
-        CHECK(expansion_fingerprint(&rv) == expansion_fingerprint(&v));
-        litryn_paragraph_optimizer_destroy(exact.result);
-    }
+    litryn_paragraph_optimizer_report reference;
+    litryn_paragraph_optimizer_view rv;
+    CHECK(optimize(&q, &reference, &rv));
+    CHECK(expansion_fingerprint(&rv) == expansion_fingerprint(&v));
+    litryn_paragraph_optimizer_destroy(reference.result);
     printf("expansion work words=%zu liang=%u candidates=%zu full=%zu fragment_queries=%zu "
            "patch_queries=%zu intrinsic=%zu policy=%zu allocations=%zu value=%016llx\n",
            words, liang, r.work.candidates, r.work.materialized_edges,

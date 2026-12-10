@@ -39,14 +39,6 @@ newline conversion, terminator or C-string reading; encoding errors are diagnose
 and lengths count bytes. A byte offset is a position in one revision, not an identity. No anchors or
 public snapshots exist.
 
-The editor opens any bytes. Each maximal run of bytes no well-formed UTF-8 holds stands in as one
-U+FFFD on the page, problem 3380 marking it ([LANGUAGE](LANGUAGE.md) "Problems and their
-stand-ins"), and Source draws it, and each NUL, as a box of its bytes in hexadecimal
-([EDITOR_APP](EDITOR_APP.md#source-projection)). Each is one caret stop on the page and in Source:
-Backspace or Delete takes its bytes whole, and typing beside it keeps them. Typed text is
-well-formed UTF-8 without CR or NUL, so no edit makes such bytes, and those left alone are saved
-exactly.
-
 [`include/litryn/source.h`](../include/litryn/source.h) declares an opaque `litryn_source` and
 states each call's contract: `litryn_source_create` (initial revision 1), `litryn_source_destroy`,
 `litryn_source_length`, `litryn_source_revision`, `litryn_source_copy` and `litryn_source_visit` at

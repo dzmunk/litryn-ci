@@ -82,12 +82,7 @@ litryn_result litryn_fragment_measure(const litryn_line_compose_view *v,
     litryn_result status = magnitude(run, m.design_advance, &m.advance);
     if (status == LITRYN_OK)
     {
-        /* Wholly retained, its retained advance is its advance. */
-        m.retained_advance = m.advance;
-        if (retained < count)
-        {
-            status = magnitude(run, m.retained_design_advance, &m.retained_advance);
-        }
+        status = magnitude(run, m.retained_design_advance, &m.retained_advance);
     }
     if (status == LITRYN_OK)
     {

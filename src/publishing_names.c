@@ -399,10 +399,6 @@ static litryn_result value_written(collector *c, size_t at, litryn_authored_hand
             }
             litryn_vector_destroy(&bytes);
             TRY(s);
-            if (!valid)
-            {
-                TRY(malformed_value(c, expression));
-            }
             if (!text)
             {
                 return refuse(c, LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_VALUE_FORM);
@@ -1522,11 +1518,7 @@ static litryn_result located_path(collector *c, litryn_authored_handle h,
     {
         status = held_name(c->model, decoded.data, decoded.length, out);
     }
-    else if (status == LITRYN_OK && !ok)
-    {
-        status = malformed_value(c, h);
-    }
-    if (status == LITRYN_OK && !(ok && valid(decoded.data, decoded.length)))
+    else if (status == LITRYN_OK)
     {
         c->report.hint = refused;
         status = hinted(c, origin, refused);
@@ -2726,9 +2718,7 @@ litryn_result litryn_publish_font_declaration(collector *c, litryn_authored_hand
     }
     else if (status == LITRYN_OK)
     {
-        status = valid ? LITRYN_OK : malformed_value(c, v[0]);
-        status =
-            status == LITRYN_OK ? hinted(c, located, LITRYN_PUBLISHING_HINT_FONT_FORM) : status;
+        status = hinted(c, located, LITRYN_PUBLISHING_HINT_FONT_FORM);
     }
     litryn_vector_destroy(&decoded);
     TRY(status);
@@ -2888,10 +2878,8 @@ static litryn_result identity_string(collector *c, litryn_authored_handle h)
     size_t copied = 0;
     TRY(litryn_authored_decode_string(c->model->source, c->model->id, c->authored, h, &c->budget,
                                       &c->model->identity, &copied, &valid));
-    TRY(valid ? LITRYN_OK : malformed_value(c, h));
     return valid ? LITRYN_OK
-                 : litryn_publish_refuse_at(c, LITRYN_PUBLISHING_UNSUPPORTED, h,
-                                            LITRYN_PUBLISHING_HINT_VALUE_FORM);
+                 : refuse(c, LITRYN_PUBLISHING_UNSUPPORTED, LITRYN_PUBLISHING_HINT_MALFORMED_TEXT);
 }
 
 /* \\document(title:, author:, description:) take a string, `keywords:` a list of them, joined with
@@ -3008,10 +2996,6 @@ static litryn_result hyphenate_exceptions(collector *c, litryn_authored_handle v
             bool valid = false;
             TRY(litryn_authored_decode_string(m->source, m->id, c->authored, item.target,
                                               &c->budget, out, &copied, &valid));
-            if (!valid)
-            {
-                TRY(malformed_value(c, item.target));
-            }
             const unsigned char *word = (const unsigned char *)out->data + start;
             const size_t length = out->length - start;
             for (size_t b = 0; valid && b < length; ++b)
@@ -3043,10 +3027,15 @@ static litryn_result hyphenate_exceptions(collector *c, litryn_authored_handle v
 }
 
 /* The baseline grid (LANGUAGE §4): its increment a positive absolute length, its start a
- * nonnegative one, either a shared value's name, read once the shared values are known. */
-litryn_result litryn_publish_baseline_grid(collector *c, bool start, litryn_authored_handle value)
+ * nonnegative one, each written at most once (read with \\document's other options, before any
+ * shared value). */
+static litryn_result baseline_grid(collector *c, bool start, litryn_authored_handle value)
 {
     litryn_publishing *m = c->model;
+    if (m->baseline_grid_origin[start].length)
+    {
+        return refuse(c, LITRYN_PUBLISHING_DUPLICATE, LITRYN_PUBLISHING_HINT_OPTION_TWICE);
+    }
     litryn_authored_origin at;
     TRY(litryn_publish_whole(c, value, &at));
     litryn_quantity q = {0};
@@ -3293,13 +3282,7 @@ litryn_result litryn_publish_root_configuration(collector *c)
         }
         else if (!strcmp(field_name, "baseline-grid") || !strcmp(field_name, "baseline-grid-start"))
         {
-            litryn_authored_handle *held =
-                &c->document_grid[!strcmp(field_name, "baseline-grid-start")];
-            if (litryn_authored_handle_is_valid(*held))
-            {
-                return refuse(c, LITRYN_PUBLISHING_DUPLICATE, LITRYN_PUBLISHING_HINT_OPTION_TWICE);
-            }
-            *held = value; /* Read once the shared values are known. */
+            TRY(baseline_grid(c, !strcmp(field_name, "baseline-grid-start"), value));
         }
         else if (!strcmp(field_name, "numbering"))
         {

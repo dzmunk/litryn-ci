@@ -6,7 +6,6 @@
 #include "parser_cursor.h"
 #include "source_cursor.h"
 #include "syntax_internal.h"
-#include "utf8.h"
 #include <string.h>
 
 typedef struct retained_line
@@ -111,7 +110,7 @@ bool litryn_edit_replacement_valid(const void *data, size_t length, bool *out_ho
     return true;
 }
 
-static bool utf8_well_formed(const unsigned char *bytes, size_t length)
+bool litryn_edit_utf8_well_formed(const unsigned char *bytes, size_t length)
 {
     size_t offset = 0;
     while (offset < length)
@@ -123,15 +122,6 @@ static bool utf8_well_formed(const unsigned char *bytes, size_t length)
         }
     }
     return true;
-}
-
-/* Where the step of a Text's bytes starting at `at` ends: past one well-formed scalar, or past a
- * maximal run of bytes no UTF-8 holds, which is one atom, as the page's U+FFFD standing for it
- * is (LANGUAGE "Problems and their stand-ins"). */
-static size_t text_step(const unsigned char *bytes, size_t length, size_t at)
-{
-    const size_t scalar = litryn_utf8_scalar_at(bytes + at, length - at);
-    return at + (scalar ? scalar : litryn_utf8_malformed_at(bytes + at, length - at));
 }
 
 static bool fragment_boundary(const litryn_edit_text_context *context, size_t position)
@@ -147,14 +137,7 @@ static bool fragment_boundary(const litryn_edit_text_context *context, size_t po
         if (position > origin.start && position < end &&
             context->fragments[i].kind == LITRYN_AUTHORED_TEXT_LITERAL_BYTES)
         {
-            /* Between two steps of its bytes: never inside a scalar or a malformed run. */
-            const unsigned char *bytes = context->bytes + (origin.start - context->start);
-            size_t at = 0;
-            while (at < position - origin.start)
-            {
-                at = text_step(bytes, origin.length, at);
-            }
-            return at == position - origin.start;
+            return (context->bytes[position - context->start] & 0xc0u) != 0x80u;
         }
     }
     return false;
@@ -2191,6 +2174,13 @@ plan_text(litryn_allocator allocator, const litryn_authored_text_edit_request *r
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
         goto done;
     }
+    if (request->selection.length != 0 &&
+        !litryn_edit_utf8_well_formed(context.bytes + request->selection.start - context.start,
+                                      request->selection.length))
+    {
+        capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+        goto done;
+    }
     if (request->selection.length != 0)
     {
         size_t first;
@@ -2859,7 +2849,11 @@ static bool text_range_has_nonhorizontal(const litryn_edit_text_context *context
         while (offset < limit)
         {
             litryn_u32 scalar;
-            if (!decode_utf8(context->bytes, limit, &offset, &scalar) || !horizontal_scalar(scalar))
+            if (!decode_utf8(context->bytes, limit, &offset, &scalar))
+            {
+                return false;
+            }
+            if (!horizontal_scalar(scalar))
             {
                 *valid = true;
                 return true;
@@ -2913,7 +2907,8 @@ void litryn_edit_analyze_text_split(const litryn_edit_text_context *text,
     }
     if (selection.length != 0 &&
         (!litryn_edit_selected_horizontal_source(text, selection.start, selection_end) ||
-         !utf8_well_formed(text->bytes + selection.start - text->start, selection.length)))
+         !litryn_edit_utf8_well_formed(text->bytes + selection.start - text->start,
+                                       selection.length)))
     {
         *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
         return;
@@ -3050,6 +3045,11 @@ litryn_result litryn_authored_content_text_query(litryn_allocator allocator,
                                                   &capability);
     if (status == LITRYN_OK)
     {
+        if (capability == LITRYN_AUTHORED_EDIT_CAPABLE &&
+            !litryn_edit_utf8_well_formed(context.bytes, context.end - context.start))
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_MALFORMED_TEXT;
+        }
         if (capability == LITRYN_AUTHORED_EDIT_CAPABLE)
         {
             *out_selection = (litryn_authored_edit_selection){

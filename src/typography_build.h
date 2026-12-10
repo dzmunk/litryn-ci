@@ -279,12 +279,6 @@ typedef struct litryn_typography_builder
     unsigned chain_box_set, chain_box_library; /* As the shape's box_library, box_module, box_at. */
     const litryn_library_module *chain_box_module[LITRYN_PUBLISHING_BOX_PROPERTIES];
     litryn_authored_handle chain_box_at[LITRYN_PUBLISHING_BOX_PROPERTIES];
-    /* The styles of the element being collected, graph indices most specific first, and whether
-     * any of them sets a composition property (collect_matched): its composition's, per
-     * property. */
-    const size_t *styled;
-    size_t styled_count;
-    bool styled_composition;
     /* The table being built (LANGUAGE §8), in source order: its index, how many of its rows
      * have been reached, its `header-style:`, the row being built (1 + its part), that row's `|`
      * separators and the ordinal of the cell they have reached. Tables do not nest. */

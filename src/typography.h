@@ -117,12 +117,6 @@ typedef enum litryn_typography_outcome
     LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE,
     LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR,
     LITRYN_TYPOGRAPHY_AMBIGUOUS_CONTRIBUTION,
-    /* Two `for:` styles of one specificity and origin, neither built on the other, setting one
-     * property of one element (LANGUAGE §6 "Matching"). */
-    LITRYN_TYPOGRAPHY_STYLES_CONFLICT,
-    /* A table row whose cells, spans counted with the cells spanning into it, make another number
-     * of columns than the table's rows (LANGUAGE §8 "Tables"). */
-    LITRYN_TYPOGRAPHY_ROW_COLUMNS,
     LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE,
     LITRYN_TYPOGRAPHY_QUANTITY_CONTEXT_ERROR,
     LITRYN_TYPOGRAPHY_OVERFLOW,

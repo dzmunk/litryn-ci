@@ -115,6 +115,9 @@ typedef struct litryn_content_realize_report
     litryn_quantity_outcome quantity_outcome;
     litryn_flow_limit limit;
     litryn_content_realize_work work;
+    /* UNSUPPORTED_TEXT for authored text that is not UTF-8: its malformed bytes. */
+    bool has_malformed;
+    litryn_authored_origin malformed;
 } litryn_content_realize_report;
 
 /* The call borrows immutable value/source/snapshot/bindings only while building.

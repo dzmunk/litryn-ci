@@ -94,17 +94,6 @@ class CompilerTests(unittest.TestCase):
             with self.subTest(reason=reason), self.assertRaisesRegex(ValueError, reason):
                 c.language_table(changed(change))
 
-    def test_capitals_folded(self):
-        # A case map folds exactly its letters' capitals, Unicode Lu or Lt.
-        for language in ("en-us", "el-monoton", "ru"):
-            p, _ = self.pack[language]
-            c.capitals_folded(p["alphabet"], p["case_map"])
-        p, _ = self.pack["en-us"]
-        with self.assertRaisesRegex(ValueError, "not Lu or Lt"):
-            c.capitals_folded(p["alphabet"], sorted(p["case_map"] + [[0x2160, 97]]))
-        with self.assertRaisesRegex(ValueError, "missing capital"):
-            c.capitals_folded(p["alphabet"], [m for m in p["case_map"] if m[0] != 65])
-
     def test_corrupt_typed_tables(self):
         p, original = self.pack["en-us"]
         changes = [

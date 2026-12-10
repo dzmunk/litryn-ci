@@ -55,7 +55,7 @@
                 doc.space('thin'),
                 doc.format{caps = 'small', tracking = 0.05 * em, body = doc.strong{'Source'}},
                 doc.space('thin'), doc.color{color = 'river', body = doc.verb(key)}, doc.strong{': '},
-                doc.link({target = found.source, body = doc.underline{doc.nobreak{'the survey'}}}),
+                doc.link({to = found.source, body = doc.underline{doc.nobreak{'the survey'}}}),
                 doc.footnote('Survey sheet ' .. found.sheet .. '.')}
   if found.depth then
       tail[9] = doc.text('. Mean depth ')
@@ -63,9 +63,9 @@
   end
   if found.next then
       tail[9] = doc.text('. Next: ')
-      tail[10] = doc.ref({target = 'sec-' .. found.next, show = 'title'})
+      tail[10] = doc.ref({to = 'sec-' .. found.next, show = 'title'})
       tail[11] = doc.text(', section ')
-      tail[12] = doc.ref({target = 'sec-' .. found.next})
+      tail[12] = doc.ref({to = 'sec-' .. found.next})
   end
   return doc.content({
       doc.heading({level = 2, numbering = 'arabic', id = 'sec-' .. key,
@@ -86,7 +86,7 @@
   for i = 1, #order do
       local key = order[i]
       local found = findings[key]
-      rows[i + 1] = doc.row({body = {doc.ref({target = 'sec-' .. key, show = 'number'}), found.title,
+      rows[i + 1] = doc.row({body = {doc.ref({to = 'sec-' .. key, show = 'number'}), found.title,
                                      '' .. #found.notes}})
   end
   rows[#rows + 1] = doc.caption({body = 'The findings, one row each.'})

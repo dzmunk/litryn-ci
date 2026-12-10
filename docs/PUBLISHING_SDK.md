@@ -407,9 +407,8 @@ Problems row. A value its option refuses (3034, 3035) says, after the problem's 
 option takes, from the first value matrix row its command reads: "`space-before` takes a
 nonnegative Length, absolute or in em of the paragraph's own font size", or "`min` in
 `word-spacing` takes …" for a record's field; the editor's Problems list, a source mark's title
-and a page mark's offer say it the same way. Bytes no UTF-8 holds are problem 3380 at the run, from its first byte, standing as one U+FFFD
-in text and leaving a value's option out, and it says what Latin-1 (Windows-1252) reads them as:
-"did you mean `é`?".
+and a page mark's offer say it the same way. Text whose bytes are not UTF-8 is problem 3380 at the malformed bytes, from the byte
+their sequence starts at, and says what Latin-1 (Windows-1252) reads them as: "did you mean `é`?".
 The editor's Problems list and page marks offer the same names as quick fixes
 (`apps/editor/src/edits/close_names.ts`); `litryn_cli.mjs` and `problem_fixes.test.ts` trace both.
 

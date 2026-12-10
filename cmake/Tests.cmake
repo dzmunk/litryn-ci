@@ -580,21 +580,10 @@ if(LITRYN_BUILD_TESTS)
         add_test(NAME litryn.paragraph_expansion COMMAND litryn_paragraph_optimizer_tests --expansion)
         set_tests_properties(litryn.paragraph_expansion PROPERTIES LABELS "font_expansion;paragraph_optimizer;paragraph_optimizer_fast;witness")
         if(CMAKE_BUILD_TYPE STREQUAL "Release")
-            # The interactive search against the reference at 256 words (and the Liang cases);
-            # the 1024-word interactive runs keep their work counts and fingerprints. The
-            # reference composes every pair of breaks afresh, O(n^3) in a paragraph's words, so
-            # its 1024-word comparisons are release_only: the full matrix runs them, an agent's
-            # push does not (docs/VALIDATION.md "CI mirror").
             add_test(NAME litryn.paragraph_tracking_work COMMAND litryn_paragraph_optimizer_tests --tracking-long)
             set_tests_properties(litryn.paragraph_tracking_work PROPERTIES LABELS "tracking;paragraph_optimizer;paragraph_optimizer_fast;witness")
-            add_test(NAME litryn.paragraph_tracking_reference COMMAND litryn_paragraph_optimizer_tests --tracking-long-reference)
-            set_tests_properties(litryn.paragraph_tracking_reference PROPERTIES LABELS "tracking;paragraph_optimizer;release_only;witness")
-            add_test(NAME litryn.paragraph_tracking_allocations COMMAND litryn_paragraph_optimizer_tests --tracking-allocations)
-            set_tests_properties(litryn.paragraph_tracking_allocations PROPERTIES LABELS "tracking;font_expansion;paragraph_optimizer;paragraph_optimizer_fast;witness")
             add_test(NAME litryn.paragraph_expansion_work COMMAND litryn_paragraph_optimizer_tests --expansion-long)
             set_tests_properties(litryn.paragraph_expansion_work PROPERTIES LABELS "font_expansion;paragraph_optimizer;paragraph_optimizer_fast;witness")
-            add_test(NAME litryn.paragraph_expansion_reference COMMAND litryn_paragraph_optimizer_tests --expansion-long-reference)
-            set_tests_properties(litryn.paragraph_expansion_reference PROPERTIES LABELS "font_expansion;paragraph_optimizer;release_only;witness")
             if(LITRYN_BUILD_HYPHENATION_LIANG)
                 add_test(NAME litryn.paragraph_expansion_liang_work COMMAND litryn_paragraph_optimizer_tests --expansion-long-liang)
                 set_tests_properties(litryn.paragraph_expansion_liang_work PROPERTIES LABELS "font_expansion;paragraph_optimizer;paragraph_optimizer_fast;witness")

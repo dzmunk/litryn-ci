@@ -1505,14 +1505,6 @@ static litryn_result collect(collector *c)
         m->document_notes = litryn_publish_note_defaults();
         litryn_publish_note_area_over(&m->document_notes, &written);
     }
-    /* The document's baseline grid and its start (LANGUAGE §8), which read shared values. */
-    for (unsigned start = 0; start < 2; ++start)
-    {
-        if (litryn_authored_handle_is_valid(c->document_grid[start]))
-        {
-            TRY(litryn_publish_baseline_grid(c, start, c->document_grid[start]));
-        }
-    }
     for (size_t i = 0; i < m->values.length; ++i)
     {
         TRY(litryn_publish_record_fields(c, i));
@@ -2104,7 +2096,6 @@ static litryn_result build(litryn_allocator allocator, const litryn_source *sour
                    .paper_value = litryn_authored_handle_null(),
                    .document_note_rule = litryn_authored_handle_null(),
                    .document_note_space = litryn_authored_handle_null(),
-                   .document_grid = {litryn_authored_handle_null(), litryn_authored_handle_null()},
                    .document_base = litryn_authored_handle_null(),
                    .scope = SIZE_MAX,
                    .bound_read = SIZE_MAX,
@@ -2422,26 +2413,6 @@ static litryn_result build(litryn_allocator allocator, const litryn_source *sour
                                                         .storage_bytes = 4194304}},
             &commands);
         p->commands = status == LITRYN_OK ? commands.result : NULL;
-        /* A \\command that cannot be declared as written is its problem (3420), and one named
-         * like another a name taken (3168), at what it names: evaluation would refuse the whole
-         * document there. */
-        if (status == LITRYN_OK &&
-            (commands.outcome == LITRYN_COMMAND_MANIFEST_NAME ||
-             commands.outcome == LITRYN_COMMAND_MANIFEST_DUPLICATE ||
-             commands.outcome == LITRYN_COMMAND_MANIFEST_LIMIT) &&
-            commands.origin.length)
-        {
-            litryn_authored_origin at = commands.origin, named;
-            if (litryn_authored_handle_is_valid(commands.subject) &&
-                litryn_publish_whole(&c, commands.subject, &named) == LITRYN_OK)
-            {
-                at = named;
-            }
-            status = hinted(&c, at,
-                            commands.outcome == LITRYN_COMMAND_MANIFEST_DUPLICATE
-                                ? LITRYN_PUBLISHING_HINT_DECLARATION_NAME
-                                : LITRYN_PUBLISHING_HINT_COMMAND_DECLARATION);
-        }
     }
     if (status == LITRYN_OK)
     {
@@ -2704,15 +2675,6 @@ bool litryn_publish_holds(litryn_authored_origin outer, litryn_authored_origin i
  * argument or field of a call or record, or item of a list, holding it; a declaration, the root
  * statement holding it; an object, the innermost call of a page tree's body holding it, else that
  * root statement. Null when nothing holds it. */
-/* What stands in for a problem the graph finds: its class's, but bytes no UTF-8 holds, which in a
- * value are that value's error, its option left out (LANGUAGE "Problems and their stand-ins"). */
-static litryn_problem_class graph_problem_class(litryn_publishing_hint hint)
-{
-    return hint == LITRYN_PUBLISHING_HINT_MALFORMED_TEXT
-               ? LITRYN_PROBLEM_CLASS_OPTION
-               : litryn_problem_class_of(LITRYN_PUBLISHING_HINT_PROBLEM_BASE + (unsigned)hint);
-}
-
 static litryn_result left_out_unit(const litryn_authored_result *a, litryn_problem_class kind,
                                    litryn_authored_origin at, bool statements,
                                    litryn_authored_handle stop, litryn_authored_handle *out)
@@ -3089,7 +3051,9 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
         const bool unplaced =
             out->hint == LITRYN_PUBLISHING_HINT_NONE || out->hint == LITRYN_PUBLISHING_HINT_FORM;
         const litryn_problem_class kind =
-            unplaced ? LITRYN_PROBLEM_CLASS_OPTION : graph_problem_class(out->hint);
+            unplaced ? LITRYN_PROBLEM_CLASS_OPTION
+                     : litryn_problem_class_of(LITRYN_PUBLISHING_HINT_PROBLEM_BASE +
+                                               (unsigned)out->hint);
         if (kind != LITRYN_PROBLEM_CLASS_OPTION && kind != LITRYN_PROBLEM_CLASS_DECLARATION &&
             kind != LITRYN_PROBLEM_CLASS_OBJECT && kind != LITRYN_PROBLEM_CLASS_FILE)
         {
@@ -3171,11 +3135,13 @@ static litryn_result build_standing(litryn_allocator allocator, const litryn_sou
             const litryn_publishing_problem *earlier =
                 (const litryn_publishing_problem *)set.problems.data + k;
             /* A call not in its form left out as an option of what holds it is that option. */
-            within = (graph_problem_class(earlier->hint) == LITRYN_PROBLEM_CLASS_OPTION ||
-                      earlier->hint == LITRYN_PUBLISHING_HINT_FORM) &&
-                             litryn_publish_holds(problem.left_out, earlier->left_out)
-                         ? k
-                         : within;
+            within =
+                (litryn_problem_class_of(LITRYN_PUBLISHING_HINT_PROBLEM_BASE +
+                                         (unsigned)earlier->hint) == LITRYN_PROBLEM_CLASS_OPTION ||
+                 earlier->hint == LITRYN_PUBLISHING_HINT_FORM) &&
+                        litryn_publish_holds(problem.left_out, earlier->left_out)
+                    ? k
+                    : within;
         }
         if (r == LITRYN_OK)
         {

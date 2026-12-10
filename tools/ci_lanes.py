@@ -143,23 +143,9 @@ def balance(cost: dict[str, float], shards: int) -> list[list[str]]:
     return parts
 
 
-def release_only_excluded() -> list[str]:
-    """CTest's arguments leaving out the release_only tests where the run is not the full matrix
-    (the workflow's LITRYN_CI_EXCLUDE, set on an agent's push)."""
-    label = os.environ.get("LITRYN_CI_EXCLUDE", "")
-    return ["-LE", label] if label else []
-
-
 def ctest(args: argparse.Namespace) -> int:
     listing = subprocess.run(
-        [
-            "ctest",
-            "--test-dir",
-            str(args.build),
-            "--show-only=json-v1",
-            *args.select,
-            *release_only_excluded(),
-        ],
+        ["ctest", "--test-dir", str(args.build), "--show-only=json-v1", *args.select],
         check=True,
         text=True,
         stdout=subprocess.PIPE,

@@ -7,7 +7,6 @@
         {"name": "editor_navigation_browser", "lane": "acceptance", "browsers": ["firefox"], "args": ["{browser}"], "reason": "the Firefox driver's own navigation and dropped-command checks", "seconds": 39},
         {"name": "editor_settings_readiness_browser", "lane": "acceptance", "seconds": 27},
         {"name": "editor_console_browser", "lane": "acceptance", "seconds": 15},
-        {"name": "editor_kept_bytes_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 20},
         {"name": "editor_components_browser", "lane": "acceptance", "seconds": 16},
         {"name": "editor_keyboard_browser", "lane": "acceptance", "seconds": 29},
         {"name": "editor_load_browser", "lane": "acceptance", "routes": ["native", "wasm"], "args": ["{worker}", "{browser}", "{route}"], "seconds": 17},

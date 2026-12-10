@@ -10,6 +10,8 @@
  * boundary checks do not substitute the current Paragraph projection. */
 bool litryn_edit_replacement_valid(const void *data, size_t length, bool *out_horizontal);
 
+bool litryn_edit_utf8_well_formed(const unsigned char *bytes, size_t length);
+
 bool litryn_edit_selection_valid(const litryn_edit_text_context *context,
                                  litryn_authored_edit_selection selection);
 

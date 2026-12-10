@@ -456,10 +456,6 @@ litryn_result litryn_editor_session_extract(litryn_editor_session *, litryn_live
 litryn_live_state litryn_editor_session_state(const litryn_editor_session *);
 litryn_source_history_info litryn_editor_session_history(const litryn_editor_session *);
 litryn_source_projection_info litryn_editor_session_projection(const litryn_editor_session *);
-/* The current projection's atoms [first, first + count), each a unit shown as U+FFFD and its exact
- * bytes (litryn_source_projection_atoms). */
-litryn_result litryn_editor_session_atoms(const litryn_editor_session *, size_t first, size_t count,
-                                          litryn_source_projection_atom *);
 litryn_source_eol litryn_editor_session_eol(const litryn_editor_session *);
 litryn_u64 litryn_editor_session_sequence(const litryn_editor_session *);
 bool litryn_editor_session_trusted(const litryn_editor_session *);

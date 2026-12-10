@@ -44,7 +44,6 @@ const ALIGNMENTS = [
     'End',
     'Justify, last line centred',
     'Justify all lines',
-    'Justify, last line at the end',
 ].map((label, i) => ({ value: String(i), label }));
 
 const text = (

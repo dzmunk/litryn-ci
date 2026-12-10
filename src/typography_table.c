@@ -496,7 +496,8 @@ static litryn_result table_place_row(builder *b, litryn_table *table, litryn_tab
     {
         /* Rows with different column counts, spans counted, a row's cells beside the cells
          * spanning into it (LANGUAGE §8), or more columns than an unsigned count holds. */
-        return refuse(b, LITRYN_TYPOGRAPHY_ROW_COLUMNS, subject, LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+        return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, subject,
+                      LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
     }
     /* The next row's: those still spanning past this row and this row's own, in column order. */
     litryn_vector *next = &b->spanned[!b->spanned_at];

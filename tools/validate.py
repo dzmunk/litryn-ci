@@ -151,9 +151,6 @@ def test(build_dir: Path, profile: str, jobs: int, *, wasm: dict | None = None) 
     label = PROFILE_LABELS[profile]
     if label is not None:
         args.extend(["-L", label])
-    # The CI mirror leaves the release_only tests to the full matrix (VALIDATION "CI mirror").
-    if os.environ.get("LITRYN_CI_EXCLUDE"):
-        args.extend(["-LE", os.environ["LITRYN_CI_EXCLUDE"]])
     if wasm is not None:
         args.append("--verbose")  # Retain the actual emulator command for every test.
     inventory = subprocess.run(

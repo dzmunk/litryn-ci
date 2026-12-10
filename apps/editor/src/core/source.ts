@@ -7,7 +7,6 @@ import { EditorView } from '@codemirror/view';
 import type { Problem, SourceChange } from '../protocol';
 import type { SessionSource } from './session';
 import { installComposition } from './source_composition';
-import { atomsIn, atomsUpdate, type SourceAtoms } from './source_atoms';
 import { problemUpdate } from './source_problems';
 import { type Projection, type SourceDeps, remote } from './source_projection';
 import { makeState, position } from './source_state';
@@ -24,9 +23,6 @@ export interface SourceService extends SessionSource {
     edit(changes: ChangeSpec, caret: number | undefined, userEvent: string): void;
     /** Selects the range and scrolls it into view. */
     show(from: number, to: number): void;
-    /** The text's atoms, three numbers each: unit, then first byte and length in the acknowledged
-     * source (core/source_atoms.ts). */
-    atoms(): number[];
     /** Opens the find bar, with replacing when asked. */
     find(replace: boolean): void;
 }
@@ -129,15 +125,6 @@ function sessionSide(p: Projection, view: () => EditorView) {
     };
 }
 
-/** The atoms the session gives (core/source_atoms.ts), and those the text holds now. */
-function atomSide(view: () => EditorView) {
-    return {
-        showAtoms: (atoms: SourceAtoms) =>
-            view().dispatch({ effects: atomsUpdate.of(atoms), annotations: remote.of(true) }),
-        atoms: () => atomsIn(view().state, 0, view().state.doc.length),
-    };
-}
-
 /** What the commands do: edits as the person's own input. */
 function commandSide(p: Projection, view: () => EditorView) {
     return {
@@ -179,7 +166,6 @@ export function createSourceService(deps: SourceDeps): SourceService {
     return {
         ...sessionSide(p, view),
         ...commandSide(p, view),
-        ...atomSide(view),
         get ready() {
             return !!p.view;
         },

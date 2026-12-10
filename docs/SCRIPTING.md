@@ -635,7 +635,7 @@ VISUAL leaf of its spelling). Where Lua differs from source:
 | --- | --- |
 | `doc.heading` | `body`; `level` 1–6, default 1 ([heading](#native-heading-content)) |
 | `doc.list` | `body`, a dense sequence of `item`s; without `numbering`, a `for: \list(kind: numbered)` style's |
-| `doc.item`, `doc.caption`, `doc.link`, `doc.nobreak` | `body` (`doc.nobreak` also its list); a link's `target` is an address when it holds a colon, else an id |
+| `doc.item`, `doc.caption`, `doc.link`, `doc.nobreak` | `body` (`doc.nobreak` also its list); a link's `to` is an address when it holds a colon, else an id |
 | `doc.ref`, `doc.tab`, `doc.page_count`, `doc.page_number`, `doc.endnotes` | no body ([page number](#native-content-construction)) |
 | `doc.figure` | one picture (`doc.image`, a drawn shape, a `doc.group` holding one, or `doc.place{'name', alt = …}`) and at most one `caption`, above when first, as `body` or its list |
 | `doc.verb`, `doc.verbatim` | a string, alone, first or as `body`, never Content; every byte shown |
@@ -662,8 +662,8 @@ empty bare cell or `doc.cell` is one read-only no-break space line, where `\cell
 [`test_generated_tables`](../tests/test_generated_tables.c) compares each generated table with the
 source table.
 
-`id`, `target`, `show` and `style` are Lua Strings under the source Symbol's spelling rules; in a
-library `id`, `target` and `style` take the document's qualifier. A figure's image `file` is a project
+`id`, `to`, `show` and `style` are Lua Strings under the source Symbol's spelling rules; in a
+library `id`, `to` and `style` take the document's qualifier. A figure's image `file` is a project
 path, the same in a library, located once the call has run. An unknown field, a wrong value type or
 a form its source refuses fails at construction with its Content outcome; an unresolved declared
 name refuses at realization. A block's composition properties are flat keys, records as tables

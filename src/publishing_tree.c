@@ -389,21 +389,12 @@ static litryn_result group_effect(collector *c, litryn_authored_handle h,
             TRY(litryn_publish_field_binding(c, h, "matrix", &value, &binding));
             return hinted(c, binding, LITRYN_PUBLISHING_HINT_TRANSFORM_TWICE);
         }
-        /* `matrix: [a, b, c, d, e, f]` in the y-down convention of PDF and SVG: any other form
-         * is its problem (3424), at the value. */
+        /* `matrix: [a, b, c, d, e, f]` in the y-down convention of PDF and SVG. */
         litryn_authored_node_info list;
-        TRY(node(c, v[7], &list));
-        litryn_authored_origin written;
-        if (list.kind != LITRYN_AUTHORED_SEQUENCE && !list.flags && !list.issue_count &&
-            litryn_publish_whole(c, v[7], &written) == LITRYN_OK)
-        {
-            c->report.origin = written;
-            return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_MATRIX_FORM);
-        }
         TRY(litryn_publish_kind(c, v[7], LITRYN_AUTHORED_SEQUENCE, &list));
         if (list.entry_count != 6)
         {
-            return refuse(c, LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_MATRIX_FORM);
+            return inadmissible(c);
         }
         litryn_authored_handle values[6];
         for (size_t i = 0; i < 6; ++i)
