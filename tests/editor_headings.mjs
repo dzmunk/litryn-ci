@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import {
-    headingChanges,
     headingStepChanges,
     elementStyleChanges,
     objectStyleChanges,
@@ -8,6 +7,7 @@ import {
     listMarkerChanges,
     enclosingHeader,
 } from '../apps/editor/src/edits/heading_source.ts';
+import { kindSkeleton } from '../apps/editor/src/edits/vocabulary_source.ts';
 import { say } from '../apps/editor/src/messages/say.ts';
 const apply = (text, changes) =>
     changes
@@ -15,79 +15,26 @@ const apply = (text, changes) =>
         .reverse()
         .reduce((s, c) => s.slice(0, c.from) + c.insert + s.slice(c.to), text);
 
-// Native headings need no setup: wrapping one whole plain line is one change, the heading
-// ending the paragraph before it and starting a new one after it (LANGUAGE §12 "Paragraphs"), so
-// no blank line is written beside it.
-const original = 'Title\nBody text.';
-// Level 1 is the default and is not written.
-const first = apply(original, headingChanges(original, 0, 5, 1));
-assert.equal(first, '\\heading{Title}\nBody text.');
-assert.equal(
-    apply('Lead.\nTitle\nBody.', headingChanges('Lead.\nTitle\nBody.', 6, 11, 2)),
-    'Lead.\n\\heading(level: 2){Title}\nBody.',
-);
-assert.equal(
-    apply('Lead.\n\n\nBody.', headingChanges('Lead.\n\n\nBody.', 7, 7, 2)),
-    'Lead.\n\n\\heading(level: 2){Heading}\nBody.',
-);
-assert.equal(
-    apply('Lead.\n\nBody.', headingChanges('Lead.\n\nBody.', 6, 6, 2)),
-    'Lead.\n\\heading(level: 2){Heading}\nBody.',
-);
-const at = first.indexOf('\\heading') + 5;
-const second = apply(first, headingChanges(first, at, at, 6));
-assert.equal(second, first.replace('\\heading', '\\heading(level: 6)'));
-// Back to level 1 removes the option; beside another it removes it with its comma.
-assert.equal(apply(second, headingChanges(second, at, at, 1)), first);
-const styled = '\\heading(level: 3, style: appendix){T}';
-assert.equal(apply(styled, headingChanges(styled, 2, 2, 1)), '\\heading(style: appendix){T}');
-assert.equal(
-    apply(
-        '\\heading(style: appendix){T}',
-        headingChanges('\\heading(style: appendix){T}', 2, 2, 4),
-    ),
-    '\\heading(style: appendix, level: 4){T}',
-);
-// The caret or a selection in a heading's text, as the page gives it, changes its level.
-assert.equal(
-    apply(first, headingChanges(first, first.indexOf('Title'), first.indexOf('Title') + 2, 2)),
-    first.replace('\\heading', '\\heading(level: 2)'),
-);
-// A caret in a plain paragraph, as the page's always is, makes the whole paragraph a heading.
-assert.equal(
-    apply('{\nA long\ntitle\n}', headingChanges('{\nA long\ntitle\n}', 4, 4, 2)),
-    '{\n\\heading(level: 2){A long title}\n}',
-);
+// Text becomes a heading natively (EDITING "Paragraph kinds"); a caret on an empty line or in an
+// empty paragraph takes a heading to type over, in place of that line, level 1 not written.
+const skeleton = (text, at, level) => {
+    const changes = kindSkeleton(text, at, at, 'heading', level);
+    return changes && apply(text, changes);
+};
+assert.equal(skeleton('Lead.\n\n\nBody.', 7, 2), 'Lead.\n\n\\heading(level: 2){Heading}\nBody.');
+assert.equal(skeleton('Lead.\n\nBody.', 6, 2), 'Lead.\n\\heading(level: 2){Heading}\nBody.');
+assert.equal(skeleton('', 0, 1), '\\heading{Heading}');
+assert.equal(skeleton('a\n\n\\blankline{}\n\nb', 5, 1), 'a\n\n\\heading{Heading}\n\nb');
+// Text, or a selected range, is the native command's.
+assert.equal(skeleton('Body', 4, 3), null);
+assert.equal(kindSkeleton('\n\n', 0, 1, 'heading', 1), null);
 assert.equal(
     enclosingHeader('\\list{\\item{a \\strong{b} c}}', 22, ['list']),
     0,
     "the list round an item's text, past a format",
 );
 assert.equal(enclosingHeader('\\list{x} y', 10, ['list']), -1, 'none after its body');
-console.log('PASS native heading insertion and level change without setup');
-
-// Only one whole plain line; comments, commands, braces and partial lines refuse.
-for (const [body, from, to] of [
-    ['One\n\nTwo', 0, 8],
-    ['-- comment', 0, 10],
-    ['\\emph{Title}', 0, 12],
-    ['{Title}', 0, 7],
-    ['   ', 0, 3],
-    ['Title more', 0, 5],
-])
-    assert.throws(() => headingChanges(body, from, to, 1));
-// Mid-line hyphens are prose and may become a heading.
-assert.equal(
-    apply('Run tool --help', headingChanges('Run tool --help', 0, 15, 2)),
-    '\\heading(level: 2){Run tool --help}',
-);
-assert.equal(apply('', headingChanges('', 0, 0, 1)), '\\heading{Heading}');
-assert.equal(
-    apply('Body', headingChanges('Body', 4, 4, 3)),
-    'Body\n\\heading(level: 3){Heading}\n',
-);
-assert.throws(() => headingChanges('Body', 0, 0, 7));
-console.log('PASS heading refusals, prose hyphens and empty-line insertion');
+console.log('PASS a heading to type over on an empty line or in an empty paragraph');
 
 // A heading's own style: set, replace or clear `style:` in the header at the caret, one change.
 for (const [text, style, expected] of [

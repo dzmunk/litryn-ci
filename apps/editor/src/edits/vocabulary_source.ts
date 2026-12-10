@@ -77,15 +77,8 @@ function blockPlace(source: string, from: number, to: number) {
     return { start: end, end, before: eol + eol };
 }
 
-/** The selected lines, or the paragraph holding a caret (its empty line when it stands on one). */
-function linesOf(source: string, from: number, to: number) {
-    const line = lineBounds(source, from, to);
-    if (from !== to || source.slice(line.start, line.end).trim() === '') return line;
-    return paragraphBounds(source, from);
-}
-
 /** Whether `text` is an empty paragraph as the page shows it: its `\\blankline{}` marker alone. */
-export const emptyParagraph = (text: string) => /^\s*\\blankline\{\}\s*$/.test(text);
+const emptyParagraph = (text: string) => /^\s*\\blankline\{\}\s*$/.test(text);
 
 export function checkRange(source: string, from: number, to: number) {
     if (from < 0 || to < from || to > source.length) throw Error('Invalid source selection.');
@@ -94,41 +87,38 @@ export function checkRange(source: string, from: number, to: number) {
 /** `command` in place of the line `start`..`end` (its bytes without the line break): a heading,
  * `\\contents` or `\\endnotes` ends the paragraph before it and starts a new one after it wherever
  * its lines break (LANGUAGE §12 "Paragraphs"), so it needs no blank line beside it. */
-export function ownParagraphChanges(start: number, end: number, command: string) {
+function ownParagraphChanges(start: number, end: number, command: string) {
     return [{ from: start, to: end, insert: command }];
 }
 
-/** Whole selected lines become one \list, the caret's paragraph one item of it, or a caret on
- * an empty line a skeleton. */
-export function listChanges(source: string, from: number, to: number, ordered: boolean) {
-    checkRange(source, from, to);
-    const open = ordered ? '\\list(kind: numbered){' : '\\list{';
-    const { start, end } = linesOf(source, from, to);
-    const text = source.slice(start, end);
-    if (text.trim() === '' || emptyParagraph(text))
-        return [{ from: start, to: end, insert: `${open}\n\\item{Item}\n}` }];
-    const eol = text.includes('\r\n') ? '\r\n' : '\n';
-    const lines = from === to ? [text.trim().replace(/\s*\r?\n\s*/g, ' ')] : text.split(/\r?\n/);
-    if (lines.some((line) => /[\\{}]/.test(line) || /^[ \t]*--/.test(line)))
-        throw refusal('edits.list-plain');
-    const items = lines
-        .filter((line) => line.trim() !== '')
-        .map((line) => `\\item{${line.trim()}}`);
-    return [{ from: start, to: end, insert: [open, ...items, '}'].join(eol) }];
-}
+/** What a heading, list or quote starts as on an empty line or an empty paragraph: a word to
+ * type over. Text already there becomes one natively (EDITING "Paragraph kinds"). */
+const SKELETONS = {
+    heading: (level: number) =>
+        `${level === 1 ? '\\heading' : `\\heading(level: ${level})`}{Heading}`,
+    list: () => '\\list{\n\\item{Item}\n}',
+    'numbered-list': () => '\\list(kind: numbered){\n\\item{Item}\n}',
+    quote: () => '\\quote{Quotation}',
+} as const;
 
-/** Whole selected lines, paragraphs kept, or the caret's paragraph become one \quote; a caret
- * on an empty line a skeleton. */
-export function quoteChanges(source: string, from: number, to: number) {
+export type ParagraphKind = keyof typeof SKELETONS;
+
+/** A caret on an empty line, or in an empty paragraph, replaced by the skeleton of `kind` (a
+ * heading of `level`); null when it stands in text or a range is selected. */
+export function kindSkeleton(
+    source: string,
+    from: number,
+    to: number,
+    kind: ParagraphKind,
+    level = 1,
+) {
     checkRange(source, from, to);
-    const { start, end } = linesOf(source, from, to);
-    const text = source.slice(start, end);
-    if (text.trim() === '' || emptyParagraph(text))
-        return [{ from: start, to: end, insert: '\\quote{Quotation}' }];
-    if (text.split(/\r?\n/).some((line) => /[\\{}]/.test(line) || /^[ \t]*--/.test(line)))
-        throw refusal('edits.quote-plain');
-    const body = text.replace(/^\s+|\s+$/g, '');
-    return [{ from: start, to: end, insert: `\\quote{${body}}` }];
+    if (from !== to) return null;
+    const line = lineBounds(source, from, to);
+    const place =
+        source.slice(line.start, line.end).trim() === '' ? line : paragraphBounds(source, from);
+    if (place !== line && !emptyParagraph(source.slice(place.start, place.end))) return null;
+    return ownParagraphChanges(place.start, place.end, SKELETONS[kind](level));
 }
 
 /** A table on the caret's empty line, else after its paragraph (LANGUAGE §8): `size` is "columns x rows" (1 to 20 columns, 1 to

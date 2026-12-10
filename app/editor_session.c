@@ -1423,6 +1423,7 @@ static bool book_admits(litryn_editor_command_kind kind)
         case LITRYN_EDITOR_SET_FORMAT:
         case LITRYN_EDITOR_TEXT_STYLE:
         case LITRYN_EDITOR_PARAGRAPH_STYLE:
+        case LITRYN_EDITOR_PARAGRAPH_KIND:
         case LITRYN_EDITOR_PARAGRAPH_COMPOSITION:
         case LITRYN_EDITOR_DOCUMENT_IDENTITY:
         case LITRYN_EDITOR_NON_PRINTING:
@@ -2080,7 +2081,7 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
         receipt.status = litryn_editor_session_composition_command(s, c, &receipt.update);
     }
     else if (c->kind == LITRYN_EDITOR_SET_FORMAT || c->kind == LITRYN_EDITOR_TEXT_STYLE ||
-             c->kind == LITRYN_EDITOR_PARAGRAPH_STYLE ||
+             c->kind == LITRYN_EDITOR_PARAGRAPH_STYLE || c->kind == LITRYN_EDITOR_PARAGRAPH_KIND ||
              c->kind == LITRYN_EDITOR_PARAGRAPH_COMPOSITION ||
              c->kind == LITRYN_EDITOR_PARAGRAPH_FIELDS)
     {

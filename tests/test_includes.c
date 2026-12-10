@@ -1278,6 +1278,10 @@ static void kind_command(const kind_row *row, bool chapter, const char *target, 
         case LITRYN_EDITOR_PARAGRAPH_STYLE:
             c->style = row->main_target ? row->main_target : "lead";
             break;
+        case LITRYN_EDITOR_PARAGRAPH_KIND:
+            c->paragraph_kind = LITRYN_LIVE_KIND_HEADING;
+            c->level = 2;
+            break;
         default:
             break;
     }
@@ -1298,6 +1302,7 @@ static bool kinds_both_ways(bool within)
     }
     static const kind_row rows[] = {
         {LITRYN_EDITOR_PARAGRAPH_STYLE, NULL, NULL, false, NULL},
+        {LITRYN_EDITOR_PARAGRAPH_KIND, NULL, NULL, false, NULL},
         {LITRYN_EDITOR_PARAGRAPH_COMPOSITION, NULL, NULL, false, NULL},
         {LITRYN_EDITOR_SET_FORMAT, NULL, NULL, false, NULL},
         {LITRYN_EDITOR_TEXT_STYLE, NULL, NULL, false, NULL},
@@ -1332,6 +1337,7 @@ static bool kinds_both_ways(bool within)
         const bool visual = row->kind == LITRYN_EDITOR_SET_FORMAT ||
                             row->kind == LITRYN_EDITOR_TEXT_STYLE ||
                             row->kind == LITRYN_EDITOR_PARAGRAPH_STYLE ||
+                            row->kind == LITRYN_EDITOR_PARAGRAPH_KIND ||
                             row->kind == LITRYN_EDITOR_PARAGRAPH_COMPOSITION;
         const bool document = !visual && !row->main_target;
         /* The other file's record first (refused, nothing changed), then the session's own. */
