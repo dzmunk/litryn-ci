@@ -28,18 +28,6 @@ globalThis.litrynComposition = {
             },
         }),
     createFilesService: (deps) => record('files', { deps, made: { download() {} } }),
-    createLoadCaret: (deps) => {
-        const calls = [];
-        return record('caret', {
-            deps,
-            calls,
-            made: {
-                begin: () => calls.push('begin'),
-                place: (win) => calls.push(['place', win]),
-                moved: () => calls.push('moved'),
-            },
-        });
-    },
     createTransport: (deps) =>
         record('transport', {
             deps,
@@ -84,7 +72,6 @@ const replaced = {
     'core/publication.ts': ['createPublicationService'],
     'core/visual_input.ts': ['createVisualInputService'],
     'core/files.ts': ['createFilesService'],
-    'core/load_caret.ts': ['createLoadCaret'],
     'transport.ts': ['createTransport'],
     'core/session.ts': ['createSessionService'],
     'ui.ts': ['createUi'],
@@ -132,13 +119,12 @@ assert.deepEqual(created, [
     'files',
     'transport',
     'session',
-    'caret',
     'publishing',
     'connect',
 ]);
 console.log('PASS the root creates the owners and services in order and connects once, last');
 
-const { ui, source, publication, input, files, session, publishing, caret } = stand;
+const { ui, source, publication, input, files, session, publishing } = stand;
 const ports = ui.ports;
 assert.equal(publishing.ports, ports, 'one view for every owner');
 // File › Dependencies… creates its owner when first opened, with the same view.
@@ -169,12 +155,6 @@ assert.equal(ui.made.activePane, 'source', 'the source pane takes it back');
 // Without a page there is no local recovery: a checkpoint keeps nothing and refuses nothing.
 files.deps.checkpoint({ document: '1' });
 session.deps.checkpoint({ document: '1' });
-// A document's caret: Files says when another begins to load, the publication when its first
-// page is adopted, and the caret reads the session and the page as they are then.
-files.deps.loadBegins();
-publication.deps.loadCaret.place('window-1');
-assert.deepEqual(caret.calls, ['begin', ['place', 'window-1']]);
-assert.equal(caret.deps.page(), undefined, 'the page is read from the publication, live');
 console.log('PASS each service reaches the services and views it is created with');
 
 // The owners' view reads each member from its owner when it is read.
@@ -188,11 +168,15 @@ assert.equal(ports.view, 'view-1');
 assert.equal(ports.frame, 'frame-1');
 assert.equal(ports.upToDate(), true);
 assert.equal(ports.continuation, input.made.continuation);
-// Only the active pane is written through it.
+// Only the active pane and the next document's caret are written through it.
 ports.activePane = 'document';
 assert.equal(ui.made.activePane, 'document');
+ports.newDocumentCaret = true;
+assert.equal(publication.deps.newDocumentCaret.wanted(), true);
+publication.deps.newDocumentCaret.placed();
+assert.equal(ports.newDocumentCaret, false);
 assert.throws(() => {
     ports.current = null;
 }, TypeError);
 assert.equal(ports.current, session.made.current, 'a refused write changes nothing');
-console.log('PASS the owners read the services live and write only the active pane');
+console.log('PASS the owners read the services live and write only their two members');

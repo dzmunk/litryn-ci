@@ -91,6 +91,7 @@ export function createUi(
         | 'focusSource'
         | 'command'
         | 'replaceDocument'
+        | 'newDocumentCaret'
         | 'stageTiming'
     >,
 ): Ui {
@@ -478,6 +479,7 @@ export function createUi(
     // history, exact bytes. No starter identity reaches the session.
     async function openStarter(starter: Starter) {
         const previous = ports.current?.document;
+        ports.newDocumentCaret = true;
         await ports.replaceDocument('open', {
             bytes: base64(starter.source),
             name: starter.filename,

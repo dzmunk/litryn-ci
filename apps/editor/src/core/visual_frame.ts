@@ -149,10 +149,7 @@ function selection(v: VisualInput, win: Window) {
     if (!shown(v, win)) return true;
     // A move the continuation carries ends the typing run, as the page's own key does, and
     // the continuation goes on.
-    if (!deps.publication.adoptingFrame) {
-        deps.session.sourceBoundary++;
-        deps.moved();
-    }
+    if (!deps.publication.adoptingFrame) deps.session.sourceBoundary++;
     if (!deps.publication.adoptingFrame && !v.state.moving) interrupt(v, 'selection-changed');
     deps.takePage();
     // A selection the page moves by itself (its caret settling after a click, a publication
