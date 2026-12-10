@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="en">
+<html lang="en" data-starting>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <title>Litryn Editor</title>
@@ -18,8 +18,46 @@
         type="font/woff2"
         crossorigin
     />
-    <link rel="stylesheet" href="style.css" />
+    <style>
+        :root {
+            background: #e1e2e5;
+            color: #5c5f67;
+        }
+        @media (prefers-color-scheme: dark) {
+            :root {
+                background: #232427;
+                color: #a2a6af;
+            }
+        }
+        [data-starting] body > :not(#start) {
+            opacity: 0 !important;
+        }
+        [data-starting]:not([data-starting='']) body > :not(#start),
+        :not([data-starting]) > body > #start,
+        #start [hidden] {
+            display: none !important;
+        }
+        #start {
+            position: fixed;
+            inset: 0;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            gap: 1em;
+            font: 13px system-ui;
+            pointer-events: none;
+        }
+        #start button {
+            pointer-events: auto;
+        }
+    </style>
+    <link rel="preload" href="style.css" as="style" />
     <body>
+        <div data-test="start.mark" id="start" role="status">
+            <span>Starting Litryn…</span>
+            <button data-test="start.reload" type="button" hidden>Reload</button>
+        </div>
         <div id="shell-menu-bar"></div>
         <div id="shell-action-bar"></div>
         <div
@@ -2326,6 +2364,7 @@
             accept=".litryn,.litryn-project"
             hidden
         />
+        <link rel="stylesheet" href="style.css" />
         <script type="module" src="app.js"></script>
     </body>
 </html>

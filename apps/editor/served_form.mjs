@@ -4,13 +4,13 @@
 // revalidated; Brotli and gzip copies beside each file that compresses. The service worker holds
 // one release's map of names to hashed names, so the files of two releases never mix.
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
-import zlib from 'node:zlib';
-import { promisify } from 'node:util';
+import { Worker } from 'node:worker_threads';
 import { createHash } from 'node:crypto';
-import { hashedName } from './browser/hashed_name.mjs';
+import { contentNamed, hashedName } from './browser/hashed_name.mjs';
 
-export { hashedName };
+export { contentNamed, hashedName };
 
 const sha256 = (bytes) => createHash('sha256').update(bytes).digest('hex');
 // The served form's own files: hashed and compressed copies, and the service worker. A build
@@ -80,11 +80,72 @@ export async function nameHashedReferences(out) {
     await fs.writeFile(page, html);
 }
 
+// The compressed copies of the served files, made on worker threads across the cores, as many at
+// once as half the free memory allows (Brotli at quality 11 takes some multiple of its input),
+// the largest first. Each job is served_compress.mjs's.
+async function compressAll(jobs) {
+    const budget = os.freemem() / 2;
+    const cost = (job) => 128 * 2 ** 20 + 6 * job.size;
+    const waiting = [...jobs].sort((a, b) => b.size - a.size);
+    const workers = Array.from(
+        { length: Math.max(1, Math.min(os.availableParallelism(), waiting.length)) },
+        () => new Worker(new URL('./served_compress.mjs', import.meta.url)),
+    );
+    const results = new Map();
+    let reserved = 0;
+    try {
+        await new Promise((resolve, reject) => {
+            let running = 0;
+            const next = () => {
+                if (!waiting.length && !running) return resolve();
+                for (const worker of workers) {
+                    if (worker.busy || !waiting.length) continue;
+                    const job = waiting[0];
+                    // One job always runs, however large; more only within the budget.
+                    if (running && reserved + cost(job) > budget) break;
+                    waiting.shift();
+                    worker.busy = true;
+                    running++;
+                    reserved += cost(job);
+                    worker.once('message', ({ result, error }) => {
+                        worker.busy = false;
+                        running--;
+                        reserved -= cost(job);
+                        if (error) return reject(Error(`Compressing ${job.source}: ${error}`));
+                        results.set(job, result);
+                        next();
+                    });
+                    worker.postMessage(job.message);
+                }
+            };
+            for (const worker of workers) worker.once('error', reject);
+            next();
+        });
+    } finally {
+        await Promise.all(workers.map((worker) => worker.terminate()));
+    }
+    return results;
+}
+
+const COMPRESSED_FORMS = ['.br', '.gz'];
+// The compressed copies of a content-named file (a hashed copy or a chunk): the same name means the
+// same content, so a later build may take them, once they decompress to that content.
+const earlierCopy = (name) => {
+    const form = COMPRESSED_FORMS.find((suffix) => name.endsWith(suffix));
+    const stem = form && name.slice(0, -form.length);
+    return !!stem && (/\.[0-9a-f]{16}(\.[^.]+)?$/.test(stem) || contentNamed(stem));
+};
+
 // After the manifest: the hashed copies, the service worker holding their map, and the
-// compressed copies of every served file.
-export async function writeServedForm(out, root, manifest) {
+// compressed copies of every served file. `earlier` names directories holding an earlier build's
+// compressed copies (another release, a cache), which this build takes where they are of the same
+// content; the directory's own copies from its last build count too.
+export async function writeServedForm(out, root, manifest, { earlier = [] } = {}) {
+    const kept = path.join(out, '.earlier-compressed');
+    await fs.mkdir(kept, { recursive: true });
     for (const name of await fs.readdir(out))
-        if (servedOutput(name)) await fs.rm(path.join(out, name));
+        if (earlierCopy(name)) await fs.rename(path.join(out, name), path.join(kept, name));
+        else if (servedOutput(name)) await fs.rm(path.join(out, name));
     const manifestBytes = await fs.readFile(path.join(out, 'manifest.json'));
     const files = { ...manifest.files, 'manifest.json': sha256(manifestBytes) };
     const assets = {};
@@ -92,7 +153,8 @@ export async function writeServedForm(out, root, manifest) {
         if (unloaded(name)) continue;
         assets[name] = hashedName(name, sha);
         if (name.endsWith('.wasm')) releaseModule(name, await fs.readFile(path.join(out, name)));
-        await fs.copyFile(path.join(out, name), path.join(out, assets[name]));
+        if (assets[name] !== name)
+            await fs.copyFile(path.join(out, name), path.join(out, assets[name]));
     }
     const { build } = await import('esbuild');
     await build({
@@ -110,37 +172,43 @@ export async function writeServedForm(out, root, manifest) {
     // The release's list of its hashed files, compressed copies included: a host keeps each file
     // while a kept release names it (tools/release_files.mjs).
     const listed = [];
-    const brotli = promisify(zlib.brotliCompress),
-        gzip = promisify(zlib.gzip);
-    // Each served name with the name it is copied to: compressed once, written for both.
-    const served = [['browser-service.js'], ...Object.entries(assets)];
+    // Each served name with the name it is copied to: compressed once, written for both (a chunk,
+    // content-named, is the one name).
+    const served = [
+        ['browser-service.js'],
+        ...Object.entries(assets).map(([name, copy]) => (copy === name ? [name] : [name, copy])),
+    ];
+    const content = new Set(Object.values(assets));
+    const jobs = [];
     for (const names of served) {
         if (compressed(names[0])) continue;
-        const bytes = await fs.readFile(path.join(out, names[0]));
-        const variants = [
-            [
-                '.br',
-                await brotli(bytes, {
-                    params: {
-                        [zlib.constants.BROTLI_PARAM_QUALITY]: 11,
-                        [zlib.constants.BROTLI_PARAM_LGWIN]: 24,
-                        [zlib.constants.BROTLI_PARAM_SIZE_HINT]: bytes.length,
-                    },
-                }),
-            ],
-            ['.gz', await gzip(bytes, { level: 9 })],
-        ];
-        // A copy that saves less than a twentieth is not worth a second form.
-        for (const [suffix, smaller] of variants)
-            if (smaller.length < bytes.length * 0.95)
-                for (const name of names) {
-                    await fs.writeFile(path.join(out, name + suffix), smaller);
-                    if (name !== names[0]) listed.push(name + suffix);
-                }
+        const source = path.join(out, names[0]);
+        const named = names.find((name) => content.has(name));
+        const places = (suffix) =>
+            named ? [kept, ...earlier].map((dir) => path.join(dir, named + suffix)) : [];
+        jobs.push({
+            names,
+            source,
+            size: (await fs.stat(source)).size,
+            message: {
+                source,
+                names: names.map((name) => path.join(out, name)),
+                earlier: Object.fromEntries(COMPRESSED_FORMS.map((s) => [s, places(s)])),
+            },
+        });
     }
+    const results = await compressAll(jobs);
+    let reused = 0;
+    for (const job of jobs) reused += results.get(job).reused;
+    for (const job of jobs)
+        for (const suffix of results.get(job).written)
+            for (const name of job.names) if (content.has(name)) listed.push(name + suffix);
+    for (const name of await fs.readdir(kept)) await fs.unlink(path.join(kept, name));
+    await fs.rmdir(kept);
     for (const name of Object.values(assets)) listed.push(name);
     await fs.writeFile(
         path.join(out, releaseListName(files['manifest.json'])),
         JSON.stringify({ release: files['manifest.json'], files: listed.sort() }, null, 1) + '\n',
     );
+    return { compressed: jobs.length, reused };
 }

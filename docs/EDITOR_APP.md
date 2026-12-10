@@ -82,8 +82,7 @@ selection to an exact native location; 14 `reveal_component` maps an inspected c
 generating invocation, never a union of glyph origins or an editing grant. One scan of the native
 source-stop capture needs unique exact endpoints and an admitted range, without allocating,
 evaluating or rebuilding; affinity ties, syntax-only locations and missing geometry refuse, with no
-nearest caret. `has_selection` marks `selection_from` and `selection_to`, and `history_object` an
-Undo or Redo of an object's step ("Undo and Redo of an object"); `reveal_epoch` to
+nearest caret. `has_selection` marks `selection_from` and `selection_to`; `reveal_epoch` to
 `reveal_focus` carry the native location (zero `reveal_epoch`: none). Only the Source pane receives
 source coordinates. Undo and Redo return the affected interval as a reveal fallback.
 
@@ -105,7 +104,7 @@ the worker's decoder's (`app/editor_worker.c`) and the host's encoder's
 `tests/editor_wire.mjs` holds independent literal-offset fixtures.
 
 Each body follows a four-byte big-endian length. A request header is nine big-endian u64 words (72
-bytes), a response header 252 (2,016 bytes). The request header's last word says where the page
+bytes), a response header 251 (2,008 bytes). The request header's last word says where the page
 looks: the last page in the preview's viewport plus one, 0 when not stated. The page measures it once
 a frame after a scroll, a resize, a change of scale or an installation (`litrynViewportEnd`), every
 request carries it (JSON `viewport`; the host keeps the writer's last one for the worker requests that
@@ -334,9 +333,8 @@ What each writes is [PUBLISHING](PUBLISHING.md#source-authoring-assistance)'s; r
 | 89 `box_edit` | A frame's or rectangle's [paint and shape options](PUBLISHING.md#a-frames-own-paint) or a style's [paragraph box](PUBLISHING.md#the-paragraph-box); the default removes an option; a value from the object style is written as the object's own, the style unchanged; a paint naming no paint is 3325. |
 | 41 `image_edit` | An image's `x`, `y` and one size from PNG, JPEG, TIFF, PDF (first page) or SVG bytes, digest, profile, dimensions and geometry verified before commitment; it names the document's file for those bytes or a new `images/` file named by the digest's first 16 hexadecimal digits; no filename or URL is resolved. [Crop, fit and fit once](PUBLISHING.md#images-file-natural-size-fitting-and-cropping) refuse as `unknown`, `derived`, `not-shared`, `relationship`, `depth`, `comment`, `geometry`, `empty`, `no-fit` or `coordinates` (a crop under a fitted group). |
 | 92 `use_input`; 114 `use_place` | The value a use gives one input ([PUBLISHING](PUBLISHING.md#reusable-compositions)); a use at the end of a page's body, refused on a generated, blank or another file's page (route `command`, `use-place`). A value of another kind is `value-invalid`; a use placed without a required input refuses with its problem (3196). |
-| 115 `free_move` | An object standing free in text ([objects in text](#objects-in-text)) moved or resized: its story's id, its index among that story's figures, the grip dragged (0 its box; else the side held across in bits 0–1 and down in bits 2–3, 1 left or top and 2 right or bottom, Alt bit 4, Shift bit 5) and the pointer's displacement across and down in sixty-fourths of an inch (route `command`, `free-move`); one structural edit and Undo step. One not free, a written name, a vanishing size, resizing one its options do not size, or a grip but the bottom right one without Alt or Shift refuses. |
+| 115 `free_move` | An object standing free in text ([objects in text](#objects-in-text)) moved or resized: its story's id, its index among that story's figures, move or resize and the displacement across and down in sixty-fourths of an inch (route `command`, `free-move`); one structural edit and Undo step. One not free, a written name, a vanishing size, or resizing one its options do not size refuses. |
 | 116 `text_object_set`; 117 `text_objects` | One option of an object in text written, its value as spelled or none (route `command`, `text-object-set`; [objects in text](#objects-in-text)), a new `anchor` converting what the old one read and the new one does not, one structural edit and Undo step, a problem it would make refusing with that problem; the objects written in the current publication's stories as JSON (route `text-objects`), read only for a publication that paints one. |
-| 118 `text_object_move` | An object in text that does not stand free carried to a text position ([objects in text](#objects-in-text)): its index among its story's figures, the position as a collapsed visual target of the shown publication (ten ids, as a visual edit's), then its story's id (route `command`, `text-object-move`): the session maps the position to its source byte as Show in Source does, and moves the whole call there, its anchor kept; one structural edit and Undo step. A drop on or beside its own place, or a bare call against a name's letters, refuses. |
 | 77 `page_tree` | One checked action on subjects named by ID or `#N`: move, group, ungroup, rename, translate, delete, front, back (sibling-scoped), set (one `\group` option), materialize, copy, mask, page-copy, detach, page-delete. Renaming an id-less node is `derived`, a written group's name `name-invalid`; a transform, clip, mask or opacity off a group is `not-group`; moving a node an arrangement places is `coordinates`; a mask over a leaf writing `layer:` is `layered`; a copy needing what only its source says is `not-copyable`, a detach under a later decoration `decoration-order`; deleting a generated or blank page is `derived`, one of a spread's two `spread`, another file's `included`. |
 
 The frame inspector's Shape, Path side, Path align and Path effect write `shape:`, `along:` and the
@@ -399,7 +397,10 @@ Gestures use the current native capability; refusals are explicit, change nothin
 back to source editing. A source barrier orders earlier source input before a visual intention.
 Accepted continuations keep their proven owner and cannot retarget a replacement publication; a
 layout or admission failure never discards committed source. Enter submits a paragraph intention;
-Shift+Enter refuses. Collapsed deletion sends the key with its adjacent native range, widened to
+Shift+Enter a line break, `\newline{}` at the caret or over the selection, an Undo step of its own
+whose caret stands at the next line's start, where Backspace takes it whole; in a caption it is
+the way to break a line, though a caption holding one refuses Backspace and Delete for now (Undo
+takes it back) (`tests/editor_line_break_browser.mjs`). Collapsed deletion sends the key with its adjacent native range, widened to
 whole graphemes ([EDITING](EDITING.md#unicode-boundaries)). Paste goes through the checked literal
 planner (command-looking bytes stay literal; cross-owner joins refuse); a trusted paste while an
 edit lands may join the continuation at the exact relocated caret. Cut, Copy and drop interrupt a
@@ -424,7 +425,8 @@ while an edit lands it hands in order to the continuation through the frame brid
 publications to the window's adapter, as it does a key pressed while a page being replaced shows
 no caret; the continuation keeps its order, limit, recovery and replay. Caret keys are carried with
 the text and deletions around them: an arrow (by word or paragraph with Ctrl, Option on a Mac),
-Home and End, each extending the selection with Shift, move the caret each edit's page places as
+Home and End (to the story's edge with Ctrl), PageUp and PageDown, each extending the selection
+with Shift, move the caret each edit's page places as
 the page's own key would, and text, Backspace or Delete after a range they made replaces or deletes
 it. A key the page refuses is said, even while its page is being replaced; one pressed on a current
 page that shows no caret asks for one.
@@ -465,7 +467,8 @@ On page text a double click selects a word, a triple click a paragraph, Ctrl+cli
 sentence; presses within half a second and 4 pixels are one multiple click, and a drag or
 Shift+click after one extends by its unit. Keys follow Word: Ctrl+Shift+Left/Right by words,
 Ctrl+Up/Down by paragraphs (Option on a Mac), Ctrl+Shift+Down to each paragraph's end,
-Shift+Home/End to the line's edge, Ctrl+A the caret's story. Units come from the native index
+Shift+Home/End to the line's edge, Ctrl+Shift+Home/End to the story's edge, Shift+PageUp/PageDown
+a view's height, Ctrl+A the caret's story. Units come from the native index
 ([selection units](OUTPUT.md#selection-units)), so they hold in frames, threads, turned groups,
 cells, notes and shaped frames (`tests/editor_selection_units_browser.mjs`).
 
@@ -484,8 +487,28 @@ The page's caret is its own layer (`app/native_caret.js`) on the engine's caret 
 device pixels, about one CSS pixel wide and never under one device pixel, as tall as its run's
 ascent and descent. It blinks with a 530 ms phase and soft fade (a step under reduced motion; View ›
 Steady Caret stops it), glides 60 ms along its line while typing or deletion moves it (View ›
-Animate Caret, off under reduced motion), moves at once on a click, an arrow or a new line, and is
-never hidden while a typed key is on its way; Source's caret follows the same settings. The one
+Animate Caret, off under reduced motion), moves at once on a click, an arrow, a new line or an
+edit that replaced a selection (to the removed text's start, as Word does), and is never hidden
+while a typed key is on its way. While an edit lands it holds a step back against the typing, at
+most until the second it waits for the edit ends, then stands where the page placed it. Source's
+caret follows the same settings.
+
+At a soft line end (a wrap between words, or a word hyphenated there, as "auc-" | "tion" in the
+Balanced columns example) one position has two places: an arrow onto it, Home, Shift extending and
+a click on the next line put the caret at the next line's start, where typing appears; End or a
+click at the line's end put it after the line's last character. Typed, the character lands at that
+position and the caret is drawn right after it (`tests/editor_caret_affinity_browser.mjs`).
+
+The view follows the caret the person moves, as Word's does: a caret key (arrows, Home and End,
+Ctrl+Home and Ctrl+End, PageUp and PageDown, Shift extending), a carried one once it lands, an edit
+typed on the page (text, Enter, Backspace, Delete), Undo and Redo, Find and Show on Page scroll the
+page's own window the least that shows the caret, or a selection's moving end, with about two lines
+round it, across pages and at any zoom; PageDown and PageUp move it about a view's height by lines,
+the view going with it. Nothing else scrolls: after a wheel or scrollbar scroll the view stays where
+it was put until the caret next moves, and an edit made in Source leaves the page's view be
+(`tests/editor_caret_view_browser.mjs`). `tests/native_caret.mjs` and
+`tests/editor_selection_delete_browser.mjs` (a selection by click, keys or drag deleted by
+Backspace, Delete or Cut, in ragged and justified text, on both routes) prove it. The one
 typing-rest signal (`apps/editor/src/core/typing_rest.ts`) rests 400 ms after the last typed key (at
 once for a caret-only key or a press); blink, Properties' reading and Source's problem marks settle
 on it. `tests/editor_typing_feel_browser.mjs` holds keys against `apps/editor/typing-budget.json`,
@@ -595,65 +618,30 @@ spelled alike, or written one after another where no text stands between them, a
 asked for. With Select, each object standing free in text takes a box over its paint, on any page (a
 repeated row's copies of one take none): a drag moves it, its `x` and `y` displaced exactly by the
 drag on the 1/64-inch grid, one Undo step, nothing else in its command changing. Where its own
-options size what it draws, its box has eight grips, at its corners and the middles of its sides, as
-InDesign's have (a side shorter than three grips takes none at its middle): a rectangle or ellipse
-drawn directly and a group (its width and height, and `fit: stretch` where it fits nothing, so what
-it holds takes the box dragged, as a page's group fits its children); a bare image or an artwork's
-use, whose proportions are kept unasked (its one written length, its width when it writes none); and
-a line drawn directly, whose two grips are its ends (its `x` and `y`, its `to:`). Which it is comes
-from its command, read as the next paragraph says, so Select reads the objects in text once a page
-it shows paints a free one; unread, the box takes the eight grips. A grip moves the sides it holds,
-the opposite side fixed; Shift keeps the proportions by the larger of the two scales (a line its
-direction), and Alt sizes about the centre, the opposite side moving as far the other way. A grip
-dragged past the opposite side turns the box over, drawn there with a positive width and height, and
-a line's end goes where it is dragged; one left with no width or height, or a line with its two ends
-at one point, draws a line or a dot there and refuses on release. A line written in text has a size
-of its own only running right of and below its start ([LANGUAGE](LANGUAGE.md#anchored-objects),
-3310), so a line's end dragged level with, above or left of its start is drawn there and refused on
-release. The canvas sends the grip and the pointer's exact displacement (`free_move`); the session
-works out the new place and size from the written values. The session takes a move and the bottom
-right grip alone: another grip, Shift, Alt or a box turned over refuses ([STATUS](STATUS.md)). A
-path, which its points size, and a visual call, which takes no option, only move. An `x` or `y`
-written as a name or a share of the line refuses, as does a size that would vanish. A move that
-leaves its anchor paragraph anchors it again, as InDesign's anchored objects follow a drop: when the
-line of its page's text nearest its new top left (by height, then across, as drawing places a free
-object) belongs to another paragraph than its anchor's and is another line than the one nearest it
-before the move, its whole call goes to the start of that line, its `x` and `y` written from there,
-one Undo step, and Show in Source finds it there. A move inside its paragraph, or one that keeps it
-nearest the line it stood by (a nudge along it), changes `x` and `y` alone, and on a page holding no
-line of a paginate's text it stays anchored where it is. A click on a box, or a drag, selects that
-object.
+options size what it draws, its box has a corner, whose drag resizes it, one Undo step: a rectangle,
+ellipse or line drawn directly (its width and height, a line's `to:`), a bare image or an artwork's
+use (its one written length, its width when it writes none) and a group (its width and height, and
+`fit: stretch` where it fits nothing, so what it holds takes the box dragged, as a page's group fits
+its children). The corner stops a sixty-fourth of an inch short of the opposite one, so the box never
+turns over; a level line's zero extent stays zero. A path, which its points size, and a visual call,
+which takes no option, only move. An `x` or `y` written as a name or a share of the
+line refuses, as does a size that would vanish. A click on a box, or a drag, selects that object.
 
-With Select, each object written in text that does not stand free takes a box over its paint too:
-a click selects it, and a drag carries the box with the pointer while the drop caret shows the text
-position under it (the page's `dropAt`, which leaves the caret and the selection as they are), as
-Word moves a picture in line. A release on text sends that position (`text_object_move`), and its
-whole call moves there as written, its anchor kept, one Undo step: an object in its line leaves the
-space that would stand doubled behind; one on lines of its own (`above`, `top`, `bottom`) takes its
-blank line with it and stands parted from the text where it lands, a blank line before and after
-it, the space there going. A release where no text stands says so and sends nothing.
-
-Once the objects in text are wanted, when Layers is first shown, one is first chosen by its box or
-Select shows a page painting a free one, the app reads the objects of its stories (`text_objects`,
-the `model` slice's `textObjects`, keyed by document, revision and publication), and again whenever
-pages paint after; a publication painting none is not asked and holds none. Layers lists under **In
-text** those whose line stands on the page it shows (the chosen object's, else the page selected),
-each named by its command and where it stands (`Rectangle · free`, `mark · in its line`); choosing
-one, in Layers or by its box, makes it the selection's subject (an `in-text` subject: its story and
-figure, read again under each new publication, cleared when that publication no longer holds it).
-Its row's menu (Shift+F10) and View › Show in Source select its whole command in Source. Properties
-shows, for that subject, its Anchor, its X and Y when free, its Width and Height where its options
-size it, Fill and Stroke for a drawn shape and Wrap off its line, each as it writes it or empty; a
-committed field writes that one option (`text_object_set`), one Undo step. A new Anchor converts the
-object: free or in its line drops `align` and `span`, leaving free drops `x` and `y`, in its line
-drops `wrap`, and above, top or bottom parts it from its text with a blank line on either side, so
-that the change is one step and Undo restores every byte. A field the language refuses says its
-problem under that field, writing nothing. **Float**, on the action bar and the Object menu while an
-object in text is the subject (pressed for a free one), converts it as Anchor does: a free one into
-its line, any other free, one Undo step. Freed with no X or Y given, by Float or Anchor, an object
-stays where it is painted: its call goes to the start of the line nearest its top left, with the
-blank line parting it when it stood on lines of its own, and its `x` and `y` are written from there;
-where its page holds no line of a paginate's text it stands at its line's start.
+Once the objects in text are wanted, when Layers is first shown or one is first chosen by its box,
+the app reads the objects of its stories (`text_objects`, the `model` slice's `textObjects`, keyed
+by document, revision and publication), and again whenever pages paint after; a publication
+painting none is not asked and holds none. Layers lists under **In text** those whose
+line stands on the page it shows, each named by its command and where it stands (`Rectangle · free`,
+`mark · in its line`); choosing one, in Layers or by its box, makes it the selection's subject (an
+`in-text` subject: its story and figure, read again under each new publication, cleared when that
+publication no longer holds it). Its row's menu (Shift+F10) and View › Show in Source select its
+whole command in Source. Properties shows, for that subject, its Anchor, its X and Y when free, its
+Width and Height where its options size it, Fill and Stroke for a drawn shape and Wrap off its line,
+each as it writes it or empty; a committed field writes that one option (`text_object_set`), one
+Undo step. A new Anchor converts the object: free or in its line drops `align` and `span`, leaving
+free drops `x` and `y`, in its line drops `wrap`, and above, top or bottom parts it from its text
+with a blank line on either side, so that the change is one step and Undo restores every byte. A
+field the language refuses says its problem under that field, writing nothing.
 
 ## History and scheduling
 
@@ -680,23 +668,6 @@ Backspace or Delete held is one step: a typed deletion adjoining the newest step
 joins it, one Undo restoring both spans (`litryn_source_history_prepare_deleted`). A deletion after
 typing, typing after a deletion and a deletion that also inserts open steps. Past the history's
 limits a typed command is a step of its own, not refused.
-
-### Undo and Redo of an object
-
-Undo and Redo of a step that changed an object, on a page or written in text (a move, a resize, a
-conversion of its anchor, Float, a Properties field, a Layers arrangement, an object drawn or
-placed), select that object and scroll the page view to it, as Undo of typing leaves its caret in
-view. The session marks such a step (`history_object`, beside the restored interval) by the kind of
-command that made it; once the publication of the restored revision is read, the editor selects the
-object whose source holds that interval, the smallest that does, found by its owner in that
-publication: a frame, drawn shape or image by its page tree node, an object in text by its call
-(`edits/history_object.ts`). A step that moved objects past each other, holding no one object, keeps
-the selected one when it is among them, else takes the first. Nothing is chosen by where anything
-was painted. A step that removed its object leaves the selection as it is, and so does any pointer
-or key pressed after the step before its object is found: the person's choice stands. The page view
-shows the object's handle, else what paints it, else its page (`ui/canvas/show_object.ts`),
-scrolling only a view that shows none of it, and leaves the panels as they are; the source pane
-selects the restored interval as for text.
 
 ### History and checkpoints
 
@@ -835,7 +806,8 @@ source or evaluates without trust ([VALIDATION](VALIDATION.md#browser-owned-engi
 
 `node apps/editor/build.mjs … --browser` writes the app as a static host serves it
 (`apps/editor/served_form.mjs`): every loaded file also under a hashed name (`app.js` as
-`app.<first 16 hex digits of its SHA-256>.js`) served
+`app.<first 16 hex digits of its SHA-256>.js`; a `chunk-*.js`, named by esbuild's hash of its
+content, under its own name) served
 `Cache-Control: public, max-age=31536000, immutable`; `index.html`, `manifest.json` and
 `browser-service.js` under their names, `no-cache` with their digest as `ETag`; Brotli and gzip
 copies of a file compressing by a twentieth or more; `release-HASH.json` listing a release's hashed
@@ -1119,21 +1091,35 @@ Files are `snake_case.ts`, one concept each (`create<Name>`, `create<Name>Servic
 `chunk-*.js` files with unreferenced source maps. The first view's code is one chunk, which the page
 preloads beside `app.js` on the native route: each lazy part also imports what `main.ts` imports, so
 esbuild does not split it into a chunk per set of parts sharing it (the load budget holds the first
-load's script requests too). `index.html` and `style.css` paint before any module runs; on the
-browser-engine route the app loads while the engine starts. A part a first view does not show loads
-when first opened (the Examples and New lists, the gallery, Edit Style, Dependencies, Properties'
-sections for an unseen scope, Layers and the Outline's tree until their tabs show (Layers too at the
-Object menu's first verb, its part inert until then), the objects in text, read and listed once
-Layers first shows or one is first chosen, Local recovery's panel until its status bar item first
-opens it, and a problem's quick fixes, with the name tables they read, fetched once a source first
-has a problem: until then its Problems row offers none; a value's note comes with its problem from
-the worker); its styles come with `style.css`, and the build refuses a chunk whose stylesheet
-`style.css` lacks. No form submits the page (its policy is `form-action 'none'`): `createUi`, which
-the root creates first, and on the browser-engine route `browser/start.mjs` before the page shows,
-prevent every submission, which each form's own handler acts on; the load journey proves it.
+load's script requests too). The first frame is `index.html`'s own, painted from its inline style
+alone: the ground of the system's theme (`prefers-color-scheme`, the tokens' `--c-bar`) and a
+centred *Starting Litryn…* mark. The shell lays out unseen behind it (`data-starting` on the root;
+on the browser-engine route not at all until `browser/start.mjs` keeps the page) and shows whole in
+one frame (`apps/editor/src/core/shell_reveal.ts`, the `litryn-revealed` mark) with the first
+publication shown, or with the session or its pages saying why they could not be. A start that fails
+before then says why in the mark's place, with **Reload**. On the browser-engine route the app loads
+while the engine starts. A part a first view does not show loads when first opened (the Examples and
+New lists, the gallery, Edit Style, Dependencies, Properties' sections for an unseen scope, Layers
+and the Outline's tree until their tabs show (Layers too at the Object menu's first verb, its part
+inert until then), the objects in text, read and listed once Layers first shows or one is first
+chosen, Local recovery's panel until its status bar item first opens it, and a problem's quick
+fixes, with the name tables they read, fetched once a source first has a problem: until then its
+Problems row offers none; a value's note comes with its problem from the worker); its styles come
+with `style.css`, and the build refuses a chunk whose stylesheet `style.css` lacks. A part's or
+`app.js`'s fetch that fails (a dropped connection, a host briefly refusing) is fetched again after
+0.3 s, then after 1 s at a fresh address (`?again`), which a browser that remembers a failed module
+for the page fetches anew (`apps/editor/src/state/code_parts.ts`, `browser/start.mjs`); a part that
+still cannot load shows message 4068 with **Save** and **Reload**, and `app.js` the start's failure
+with **Reload**. The problem help's chunk, fetched again at its next ask, is the one exception. No
+form submits the page (its policy is `form-action 'none'`): `createUi`, which the root creates
+first, and on the browser-engine route `browser/start.mjs` before the page shows, prevent every
+submission, which each form's own handler acts on; the load journey proves it.
 `tests/editor_load_browser.mjs` measures fresh and repeat loads against
 `apps/editor/load-budget.json`, whose `--write` only lowers ceilings; `--throttled` uses the [slow
-link](EDITOR_PERFORMANCE.md#load-on-a-slow-link) ([measurements](EDITOR_PERFORMANCE.md#load)).
+link](EDITOR_PERFORMANCE.md#load-on-a-slow-link) ([measurements](EDITOR_PERFORMANCE.md#load)). It
+also watches each frame from before the page parses: the start mark shows first, on the theme's
+ground, no element of the shell is visible before it shows whole, and it reports the time to that
+(`revealedMs`).
 
 ### Testing
 

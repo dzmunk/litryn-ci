@@ -91,6 +91,9 @@ struct litryn_paragraph_reuse
      * (PARAGRAPH_OPTIMIZATION "Resumed search"); each kept until a later successful build searches
      * one in its pass. */
     litryn_optimizer_resume *resume[LITRYN_OPTIMIZER_PASS_ANY + 1];
+    /* Raised each time its or its partner's shaping or kept lines are taken or kept, and when it
+     * gains or loses its partner. */
+    litryn_u64 stamp;
 };
 
 typedef struct reuse_region
@@ -109,12 +112,23 @@ litryn_result litryn_paragraph_reuse_create(litryn_allocator a, litryn_paragraph
     return litryn_paragraph_reuse_create_bounded(a, KEY_CAP, ENTRY_CAP, out);
 }
 
+/* What the store or its partner holds has changed. */
+static void touch(litryn_paragraph_reuse *r)
+{
+    ++r->stamp;
+    if (r->partner)
+    {
+        ++r->partner->stamp;
+    }
+}
+
 void litryn_paragraph_reuse_partner(litryn_paragraph_reuse *x, litryn_paragraph_reuse *y)
 {
     if (x && y && x != y && !x->partner && !y->partner)
     {
         x->partner = y;
         y->partner = x;
+        touch(x);
     }
 }
 
@@ -143,6 +157,11 @@ litryn_u64 litryn_paragraph_reuse_generation(const litryn_paragraph_reuse *r)
     return r && r->entries.length && r->generation != UINT64_MAX ? r->generation + 1 : 0;
 }
 
+litryn_u64 litryn_paragraph_reuse_stamp(const litryn_paragraph_reuse *r)
+{
+    return r ? r->stamp : 0;
+}
+
 litryn_allocator litryn_paragraph_reuse_allocator(const litryn_paragraph_reuse *r)
 {
     return r->allocator;
@@ -162,6 +181,7 @@ litryn_paragraph_reuse_shaping litryn_paragraph_reuse_take_shaping(litryn_paragr
     }
     const litryn_paragraph_reuse_shaping x = holder->shaping;
     holder->shaping = none;
+    touch(holder);
     return x;
 }
 
@@ -174,6 +194,7 @@ litryn_paragraph_reuse_lines litryn_paragraph_reuse_take_lines(litryn_paragraph_
     }
     const litryn_paragraph_reuse_lines x = r->lines_kept;
     r->lines_kept = none;
+    touch(r);
     return x;
 }
 
@@ -192,6 +213,7 @@ void litryn_paragraph_reuse_keep_lines(litryn_paragraph_reuse *r, litryn_paragra
         r->lines_kept.destroy(r->lines_kept.state);
     }
     r->lines_kept = x;
+    touch(r);
 }
 
 static void litryn_paragraph_reuse_shaping_destroy(litryn_paragraph_reuse_shaping x)
@@ -209,6 +231,7 @@ void litryn_paragraph_reuse_keep_shaping(litryn_paragraph_reuse *r,
     if (r)
     {
         r->shaping = x;
+        touch(r);
     }
     else
     {
@@ -323,6 +346,7 @@ void litryn_paragraph_reuse_destroy(litryn_paragraph_reuse *r)
     litryn_vector_destroy(&r->expansion_of);
     if (r->partner)
     {
+        ++r->partner->stamp;
         r->partner->partner = NULL;
     }
     if (r->lines_kept.destroy)

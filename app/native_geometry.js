@@ -856,40 +856,13 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             }
             window.litrynCaret?.place(
                 pages[f.page]?.editOverlay.querySelector('[data-native-edit=caret]') ?? null,
+                !selection.collapsed,
             );
             return selection;
         };
         const findClear = () => {
             for (const page of findPages) pages[page].findOverlay.replaceChildren();
             findPages.clear();
-        };
-        // The drop caret (EDITOR_APP "Objects in text"): where a dragged object in text would go,
-        // drawn at stop `id` beside the caret, which it leaves as it is; null takes it away.
-        let dropLine = null;
-        const drop = (id) => {
-            dropLine?.remove();
-            dropLine = null;
-            if (id === null || !active) return;
-            const s = stop(id);
-            if (pages[s.page]?.pending) return;
-            const owner = frameOfStop(s);
-            if (owner?.state === 'refused') return;
-            const staged = new Map();
-            const [x0, y0, x1, y1] = s.ends;
-            const parent = underFrame(fragment(staged, s.page), owner);
-            const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-            line.setAttribute('x1', value(x0));
-            line.setAttribute('x2', value(x1));
-            line.setAttribute('y1', value(y0));
-            line.setAttribute('y2', value(y1));
-            line.setAttribute('stroke', '#2a5fcc');
-            line.setAttribute('stroke-width', '2');
-            line.setAttribute('vector-effect', 'non-scaling-stroke');
-            line.setAttribute('pointer-events', 'none');
-            line.dataset.nativeEdit = 'drop';
-            parent.append(line);
-            dropLine = parent === staged.get(s.page) ? line : parent;
-            pages[s.page].findOverlay.append(staged.get(s.page));
         };
         // Find's matches, each a range of two stops, painted under the selection; a range the
         // engine refuses, or one entering a refused frame, is left unpainted. How many it painted.
@@ -980,6 +953,22 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             ++navigationQueries;
             if (r) throw Error(`Native line edge refused (${r})`);
             return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
+        };
+        // Where a stop's caret starts (its top end) in this window's client coordinates, through
+        // its frame's transform: for measuring a move by the view's height (PageDown).
+        const stopPoint = (id) => {
+            const s = stop(id),
+                frame = frameOfStop(s);
+            let x = Number(s.ends[0]) / 4294967296,
+                y = Number(s.ends[1]) / 4294967296;
+            if (frame && moved(frame)) {
+                const [a, b, c, d, e, f] = frame.matrix.map((v) => Number(v) / 4294967296);
+                [x, y] = [a * x + c * y + e, b * x + d * y + f];
+            }
+            const matrix = pages[s.page]?.svg.getScreenCTM();
+            if (!matrix) throw Error('Unplaced page');
+            const p = new DOMPoint(x, y).matrixTransform(matrix);
+            return { x: p.x, y: p.y };
         };
         const move = (id, direction, preferredX) => {
             if (!active) throw Error('Retired geometry');
@@ -1127,9 +1116,9 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             editRange,
             findClear,
             findRanges,
-            drop,
             adjacent,
             move,
+            stopPoint,
             lineEdge,
             targetEdge,
             unitRange,
@@ -1148,7 +1137,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
                     for (const page of problemPages) pages[page].problemOverlay.replaceChildren();
                     problemPages.clear();
                     if (!keepEditPaint) editClear();
-                    drop(null);
                     active = false;
                     engine._litryn_inspection_retire();
                     engine = null;

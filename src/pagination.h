@@ -397,6 +397,9 @@ typedef struct litryn_publishing_flow_view
 litryn_result litryn_publishing_flow_build(litryn_allocator, const litryn_publishing_flow_request *,
                                            litryn_publishing_flow_result **);
 void litryn_publishing_flow_destroy(litryn_publishing_flow_result *);
+/* The flow read from `publishing`, a graph made from the same source as the one it was built
+ * from (the same content, so the same pages, frames and columns), which it now borrows instead. */
+void litryn_publishing_flow_rebind(litryn_publishing_flow_result *, const litryn_publishing *);
 litryn_result litryn_publishing_flow_get(const litryn_publishing_flow_result *,
                                          litryn_publishing_flow_view *);
 #endif

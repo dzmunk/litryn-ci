@@ -127,6 +127,14 @@ typedef struct litryn_live_native_policy
     /* With exact_pages: the pages the session holds a last paint of
      * (litryn_text_display_request.painted_pages). */
     size_t painted_pages;
+    /* Optional: the layout continuation of a capture of this story with the same inputs, stopped
+     * before the pages this one wants (litryn_native_presentation.continuation), borrowed for
+     * the call. When the layout request may continue it, the capture continues it instead of
+     * laying the text out again. Its display reads `previous`, the one its capture read. */
+    litryn_text_layout_continuation *continuation;
+    /* A stopped capture keeps its layout's continuation (litryn_native_presentation
+     * .continuation), for a caller that holds it for the captures past its stop. */
+    bool keep_continuation;
 } litryn_live_native_policy;
 
 /* Whether a story's capture took its edit as one paragraph's (PUBLISHING "The
@@ -195,6 +203,8 @@ typedef struct litryn_native_report
      * discovery, selection/replay, geometry, display capture, outlines, inspection, serialization.
      */
     litryn_u64 cpu_us[10];
+    /* Its layout was a stopped capture's continued (litryn_live_native_policy.continuation). */
+    bool layout_continued;
     litryn_font_outline_work bounds;
     size_t regions, query_bytes, packet_bytes, svg_bytes;
     size_t kept_units; /* Packet units serialization took from a retained publication's. */
@@ -422,6 +432,12 @@ typedef struct litryn_native_presentation
     litryn_vector table_repeats; /* litryn_native_table_repeat, by part and line. */
     /* Set when this capture, asked to stop, cannot: it is then made again whole. */
     litryn_native_stop_refusal stop_refused;
+    /* A capture that stopped before its last page with a plan store: its layout's continuation
+     * (litryn_text_layout_continue), for a capture of the same inputs past the stop. Its storage
+     * is the capture's allocator's. NULL otherwise. */
+    litryn_text_layout_continuation *continuation;
+    /* Its layout continued a stopped capture's (litryn_live_native_policy.continuation). */
+    bool layout_continued;
     /* Where they stand, as inspection bands (litryn_inspection_band, in line order): a point
      * there finds the repetition, read-only, and no caret. */
     litryn_vector table_bands;

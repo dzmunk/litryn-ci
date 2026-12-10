@@ -5,6 +5,7 @@ import { say } from '../../messages/say';
 import type { RecoveryPanel, RecoveryPort, RecoveryRow } from '../dialogs/recovery_panel';
 import { button } from '../kit/button';
 import { uid } from '../kit/dom';
+import { loadPart } from '../../state/code_parts';
 
 /** Puts the item in `bar`; the panel takes `slot`'s place when first opened. */
 export function mountRecoveryItem<Row extends RecoveryRow>(
@@ -28,8 +29,9 @@ export function mountRecoveryItem<Row extends RecoveryRow>(
     };
     let panel: RecoveryPanel | null = null;
     let loading: Promise<RecoveryPanel> | null = null;
+    const part = () => loadPart(() => import('../dialogs/recovery_panel'));
     const load = () =>
-        (loading ??= import('../dialogs/recovery_panel').then(({ createRecoveryPanel }) => {
+        (loading ??= part().then(({ createRecoveryPanel }) => {
             panel = createRecoveryPanel(recovery, state);
             panel.root.id = uid('recovery');
             slot.replaceWith(panel.root);

@@ -58,9 +58,6 @@ function report(s: Session, kind: string, next: Snapshot, onPage: boolean) {
          * menu under the person's next click). The source pane takes the selection either way. */
         if (!onPage) deps.events.emit('focus-source');
         deps.source.reveal(next.postSelection.from);
-        // An object's step selects that object and shows it, once its publication is read.
-        const { from, to, object } = next.postSelection;
-        if (object) deps.events.emit('history-object', { from, to, revision: next.revision });
     }
     if (next.status)
         deps.message(

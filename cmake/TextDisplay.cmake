@@ -69,6 +69,10 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_input.mjs")
             set_tests_properties(litryn.native_input PROPERTIES LABELS "editor;integration"
                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60)
+            add_test(NAME litryn.native_caret COMMAND "${LITRYN_NODE_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_caret.mjs")
+            set_tests_properties(litryn.native_caret PROPERTIES LABELS "editor;integration"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60)
             add_test(NAME litryn.native_edit_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_edit_wasm.mjs"
                 "$<TARGET_FILE:litryn_native_edit_tests>" "${LITRYN_INSPECTION_ASSETS}" "$<TARGET_FILE:litryn_native_navigation_tests>")
@@ -107,7 +111,9 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_EDITOR)
         app/native_scene_build.c app/native_scene_output.c app/native_scene_facts.c app/native_policy.c
         app/document_literals.c app/font_catalogue.c)
     if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
-        target_sources(litryn_live_session PRIVATE app/native_publication.c app/publication_compile.c)
+        target_sources(litryn_live_session PRIVATE app/native_publication.c
+            app/native_publication_keys.c app/native_publication_flow.c
+            app/native_publication_output.c app/publication_compile.c)
     endif()
     target_compile_definitions(litryn_live_session PRIVATE _POSIX_C_SOURCE=200809L)
     target_link_libraries(litryn_live_session PUBLIC litryn::text_svg)

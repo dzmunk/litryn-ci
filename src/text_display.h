@@ -281,6 +281,11 @@ litryn_result litryn_text_display_signer_create(litryn_allocator,
                                                 const litryn_publishing_flow_result *flow,
                                                 size_t pages, litryn_text_display_signer **);
 void litryn_text_display_signer_destroy(litryn_text_display_signer *);
+/* The request the signer borrows, moved to `q` (the same request's values, kept elsewhere), and
+ * the flow it read read again (litryn_publishing_flow_rebind); NULL keeps it. */
+litryn_result litryn_text_display_signer_rebind(litryn_text_display_signer *,
+                                                const litryn_text_display_request *q,
+                                                const litryn_publishing_flow_result *flow);
 litryn_result litryn_text_display_sign_page(void *user, size_t page,
                                             const litryn_glyph_geometry_page *,
                                             const litryn_glyph_geometry_line *,
@@ -428,6 +433,9 @@ typedef struct litryn_text_display_view
     /* Of the matched lines, those carried: moved lines referenced as ranges of the previous
      * display's chunks without their records being built (PUBLISHING "Proportionate updates"). */
     size_t carried_lines;
+    /* Lines of pending pages (exact_pages) whose clusters and glyphs geometry took from the
+     * previous display, on a matched page or matched alone: those it did not build again. */
+    size_t pending_taken_lines;
     /* Per exact line, the least numbers of its records as this display numbers them, kept where
      * its page's records were packed (a page shared whole keeps none): a later display carrying
      * the line moves them by the carry's differences rather than reading its records. NULL: none.
@@ -682,6 +690,9 @@ litryn_result litryn_text_display_capture(litryn_allocator, const litryn_text_di
                                           litryn_text_display **);
 void litryn_text_display_destroy(litryn_text_display *);
 litryn_result litryn_text_display_get(const litryn_text_display *, litryn_text_display_view *);
+/* The stamp of the composition the display was captured from (litryn_line_compose_request.stamp),
+ * zero for none: a later layout's composition reaches it (litryn_line_compose_request.reach). */
+litryn_u64 litryn_text_display_composition(const litryn_text_display *);
 
 /* Whether page pa of a and page pb of b hold equal records once each page's bases are subtracted:
  * its lines, clusters, glyphs, logical, display and source positions, mappings and the display
