@@ -359,6 +359,23 @@ litryn_result litryn_composition_style_writes(const litryn_source *, litryn_sour
                                               const litryn_authored_result *, litryn_flow_budget *,
                                               const litryn_publishing *, const char *style,
                                               bool *out);
+/* The composition properties the graph's style at index `style` and the styles it builds on write,
+ * one bit per top-level litryn_composition_field: an element's styles set its composition per
+ * property, the most specific setting each (LANGUAGE §6 "Resolution"). */
+litryn_result litryn_composition_style_fields(const litryn_source *, litryn_source_id,
+                                              const litryn_authored_result *, litryn_flow_budget *,
+                                              const litryn_publishing *, size_t style,
+                                              litryn_u32 *out);
+/* An element's composition: the document's, or `base` when given (its enclosing scope's), then
+ * the graph's styles `styles`, most specific first, each property from the first that sets it,
+ * then its own options `local`. */
+litryn_result litryn_composition_resolve_styles(litryn_allocator, const litryn_source *,
+                                                litryn_source_id, const litryn_authored_result *,
+                                                litryn_flow_budget *, const litryn_publishing *,
+                                                size_t story, const litryn_composition_spec *base,
+                                                const size_t *styles, size_t count,
+                                                litryn_authored_handle local,
+                                                litryn_composition_resolution *);
 litryn_result litryn_composition_resolve_scope(litryn_allocator, const litryn_source *,
                                                litryn_source_id, const litryn_authored_result *,
                                                litryn_flow_budget *, const litryn_publishing *,

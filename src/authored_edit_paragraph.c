@@ -518,10 +518,6 @@ static litryn_result plan_formatted_break(litryn_allocator allocator, const brea
                                                           &next, &work, &capability);
             if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
             {
-                if (!litryn_edit_utf8_well_formed(next.bytes, next.end - next.start))
-                {
-                    capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_MALFORMED_TEXT;
-                }
                 if (fragment.kind == LITRYN_AUTHORED_TEXT_LITERAL_BYTES)
                 {
                     const size_t limit =

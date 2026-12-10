@@ -405,6 +405,15 @@ static litryn_result own_text(builder *b, size_t *text_owner, size_t *text_candi
     return LITRYN_OK;
 }
 
+/* Its `protrusion-amounts` table, held by digest where it is written (an inherited one is). */
+static litryn_result composition_amounts(builder *b, litryn_composition_resolution *out)
+{
+    return out->outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED
+               ? litryn_composition_amounts_intern(b->result->allocator, out, b->budget,
+                                                   &b->result->store->protrusion)
+               : LITRYN_OK;
+}
+
 /* A paragraph scope's composition (LANGUAGE §6): its style's chain (`style`, NULL for none)
  * with its own options (`local`) over it, each field neither sets taken from the enclosing
  * paragraph scope's composition, else from the story's and the document's. A table's rows and
@@ -427,11 +436,24 @@ litryn_result litryn_typography_scope_composition(builder *b, const char *style,
             b->result->allocator, b->request->source, b->request->source_id, b->request->authored,
             b->budget, b->request->publishing, b->request->story, style, local, out));
     }
-    /* Its `protrusion-amounts` table, held by digest where it is written (an inherited one is). */
-    return out->outcome == LITRYN_DOCUMENT_CONFIG_RESOLVED
-               ? litryn_composition_amounts_intern(b->result->allocator, out, b->budget,
-                                                   &b->result->store->protrusion)
-               : LITRYN_OK;
+    return composition_amounts(b, out);
+}
+
+/* An element's composition from its styles (graph indices, most specific first, its own
+ * `style:` among them), per property (LANGUAGE §6), its own options over them, over the
+ * enclosing scope's as litryn_typography_scope_composition. */
+static litryn_result styles_composition(builder *b, const size_t *styles, size_t count,
+                                        litryn_authored_handle local,
+                                        litryn_composition_resolution *out)
+{
+    const litryn_typography_context *parent =
+        &((const litryn_typography_context *)b->result->store->contexts.data)[b->parent];
+    const bool over = parent->paragraph_scope && parent->paragraph_composition.present;
+    TRY(litryn_composition_resolve_styles(
+        b->result->allocator, b->request->source, b->request->source_id, b->request->authored,
+        b->budget, b->request->publishing, b->request->story,
+        over ? &parent->paragraph_composition : NULL, styles, count, local, out));
+    return composition_amounts(b, out);
 }
 
 /* The paragraph, box and composition properties written on the element, over everything its
@@ -505,10 +527,19 @@ static litryn_result own_paragraph(builder *b, litryn_authored_handle node,
     {
         return LITRYN_OK;
     }
-    if (!composition && s->paragraph_style && s->paragraph_style[0])
+    if (!composition && b->styled)
     {
-        /* Its styles' composition (LANGUAGE §6): a heading's, item's, caption's or quote's
-         * from the most specific style's chain, as a \\block's from its subject's. */
+        /* Its styles' composition (LANGUAGE §6): a heading's, item's, caption's or quote's, per
+         * property from the most specific of its styles that sets it. */
+        composition = b->styled_composition;
+        if (composition)
+        {
+            s->local_composition = litryn_authored_handle_null();
+        }
+    }
+    else if (!composition && s->paragraph_style && s->paragraph_style[0])
+    {
+        /* A style named by the element's builder, as a \\block's subject is. */
         TRY(litryn_composition_style_writes(b->request->source, b->request->source_id,
                                             b->request->authored, b->budget, b->request->publishing,
                                             s->paragraph_style, &composition));
@@ -525,9 +556,16 @@ static litryn_result own_paragraph(builder *b, litryn_authored_handle node,
      * \\block's, over the enclosing scope's field by field (litryn_typography_scope_composition).
      */
     litryn_composition_resolution resolved;
-    TRY(litryn_typography_scope_composition(
-        b, s->paragraph_style && s->paragraph_style[0] ? s->paragraph_style : NULL,
-        s->local_composition, &resolved));
+    if (b->styled)
+    {
+        TRY(styles_composition(b, b->styled, b->styled_count, s->local_composition, &resolved));
+    }
+    else
+    {
+        TRY(litryn_typography_scope_composition(
+            b, s->paragraph_style && s->paragraph_style[0] ? s->paragraph_style : NULL,
+            s->local_composition, &resolved));
+    }
     if (resolved.outcome != LITRYN_DOCUMENT_CONFIG_RESOLVED)
     {
         return refuse(b, LITRYN_TYPOGRAPHY_UNSUPPORTED_PROPERTY_VALUE, resolved.subject,
@@ -659,6 +697,12 @@ static litryn_result collect_matched(builder *b, const char *command, unsigned l
     TRY(litryn_flow_charge(b->budget, LITRYN_FLOW_LIMIT_VISITS, count * (count + 1)));
     size_t field_owner[LITRYN_PUBLISHING_PARAGRAPH_FIELDS];
     size_t box_owner[LITRYN_PUBLISHING_BOX_PROPERTIES];
+    size_t composition_owner[LITRYN_COMPOSITION_FIELD_COUNT];
+    for (size_t i = 0; i < LITRYN_COMPOSITION_FIELD_COUNT; ++i)
+    {
+        composition_owner[i] = SIZE_MAX;
+    }
+    litryn_u32 composed = 0;
     for (size_t i = 0; i < LITRYN_PUBLISHING_BOX_PROPERTIES; ++i)
     {
         box_owner[i] = SIZE_MAX;
@@ -701,7 +745,7 @@ static litryn_result collect_matched(builder *b, const char *command, unsigned l
                 }
                 if (!derives_from(&view, matched[m], matched[owner]))
                 {
-                    return refuse(b, LITRYN_TYPOGRAPHY_AMBIGUOUS_CONTRIBUTION, node,
+                    return refuse(b, LITRYN_TYPOGRAPHY_STYLES_CONFLICT, node,
                                   (litryn_typography_property)property);
                 }
                 /* This style refines the earlier one: its value replaces the earlier's. */
@@ -736,7 +780,7 @@ static litryn_result collect_matched(builder *b, const char *command, unsigned l
                 }
                 if (!derives_from(&view, matched[m], matched[owner]))
                 {
-                    return refuse(b, LITRYN_TYPOGRAPHY_AMBIGUOUS_CONTRIBUTION, node,
+                    return refuse(b, LITRYN_TYPOGRAPHY_STYLES_CONFLICT, node,
                                   LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
                 }
             }
@@ -760,15 +804,55 @@ static litryn_result collect_matched(builder *b, const char *command, unsigned l
                 }
                 if (!derives_from(&view, matched[m], matched[owner]))
                 {
-                    return refuse(b, LITRYN_TYPOGRAPHY_AMBIGUOUS_CONTRIBUTION, node,
+                    return refuse(b, LITRYN_TYPOGRAPHY_STYLES_CONFLICT, node,
                                   LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
                 }
             }
             field_owner[field] = m;
             litryn_typography_paragraph_field(paragraph, &declared, field);
         }
+        /* Its composition properties, per property as its paragraph fields: two unrelated
+         * styles of one specificity setting one are refused. */
+        litryn_u32 fields = 0;
+        if (paragraph && b->shape)
+        {
+            TRY(litryn_composition_style_fields(b->request->source, b->request->source_id,
+                                                b->request->authored, b->budget,
+                                                b->request->publishing, matched[m], &fields));
+        }
+        composed |= fields;
+        for (unsigned field = 0; fields && field < LITRYN_COMPOSITION_FIELD_COUNT; ++field)
+        {
+            if (!(fields & (1u << field)))
+            {
+                continue;
+            }
+            const size_t owner = composition_owner[field];
+            if (owner != SIZE_MAX)
+            {
+                const litryn_publishing_style *earlier = &view.styles[matched[owner]];
+                if (owner < first || earlier->specificity != style->specificity ||
+                    !same_origin(earlier, style) || derives_from(&view, matched[owner], matched[m]))
+                {
+                    continue;
+                }
+                if (!derives_from(&view, matched[m], matched[owner]))
+                {
+                    return refuse(b, LITRYN_TYPOGRAPHY_STYLES_CONFLICT, node,
+                                  LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+                }
+            }
+            composition_owner[field] = m;
+        }
     }
-    return own_paragraph(b, node, paragraph);
+    b->styled = matched;
+    b->styled_count = count;
+    b->styled_composition = composed != 0;
+    const litryn_result r = own_paragraph(b, node, paragraph);
+    b->styled = NULL;
+    b->styled_count = 0;
+    b->styled_composition = false;
+    return r;
 }
 
 /* The styles an element matches, as many as there are (litryn_typography_matching_styles). */

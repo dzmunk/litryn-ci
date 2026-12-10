@@ -244,6 +244,7 @@ function createMarks(root: ServiceRoot, parts: Parts) {
         upToDate: () => parts.publication.upToDate(),
         source: {
             text: () => parts.source.text(),
+            atoms: () => parts.source.atoms(),
             selection: () => parts.source.selection(),
             edit: (changes, caret, userEvent) => parts.source.edit(changes, caret, userEvent),
             show: (from, to) => parts.source.show(from, to),

@@ -271,7 +271,10 @@
     "projection_kept_end",
     "projection_units_start",
     "projection_units_end",
-    "history_object"
+    "history_object",
+    "atoms_kept_start",
+    "atoms_kept_end",
+    "atom_count"
   ],
   "operations": {
     "open": 1,
@@ -366,6 +369,7 @@
   },
   "records": {
     "problem": 80,
+    "atom": 24,
     "line": 88,
     "publishing_header": 168,
     "publishing_page": 296,
