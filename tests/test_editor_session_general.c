@@ -160,7 +160,7 @@ static bool heading_into_paragraph(void)
          GENERAL_ENTER, NULL, GE_HEAD "\\heading(level: 2){The fi}\n\nrket opens.\n\nNext.}\n"},
         {GE_HEAD "Lead te[xt.\n\n\\heading{Ti]tle}\n\nNext.}\n", GENERAL_DELETE, NULL,
          GE_HEAD "Lead tetle\n\nNext.}\n"},
-        {GE_HEAD "\\heading{[H]}\n\nab}\n", GENERAL_DELETE, NULL, GE_HEAD "\\blankline{}\n\nab}\n"},
+        {GE_HEAD "\\heading{[H]}\n\nab}\n", GENERAL_DELETE, NULL, GE_HEAD "\\blankline\n\nab}\n"},
         {GE_HEAD "\\heading{One [two}\n\n\\heading(level: 2){Three ]four}\n\nNext.}\n",
          GENERAL_DELETE, NULL, GE_HEAD "\\heading{One four}\n\nNext.}\n"},
         {GE_HEAD "\\heading(intro, level: 2){The 1^{s[t} sur]vey}\n\nNext.}\n", GENERAL_ENTER, NULL,
@@ -331,7 +331,7 @@ static bool blocks_and_lists(void)
         {GE_HEAD "\\block(b){More.[}\n\\heading{H}}\n", GENERAL_FORWARD, NULL,
          GE_HEAD "\\block(b){More.H}}\n"},
         {GE_HEAD "Intro.\n\n\\quote{[Only.]}\n\nEnd.}\n", GENERAL_DELETE, NULL,
-         GE_HEAD "Intro.\n\n\\blankline{}\n\nEnd.}\n"},
+         GE_HEAD "Intro.\n\n\\blankline\n\nEnd.}\n"},
         /* A caption holds one paragraph: Enter in it ends the figure there, the rest a paragraph
          * after it. */
         {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The east [bank.}}\n\nNext.}\n",
@@ -345,14 +345,14 @@ static bool blocks_and_lists(void)
         {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The east [bank.}}\n\nNext.}\n",
          GENERAL_TYPE, "\n",
          GE_ART GE_HEAD
-         "\\figure{\\cone(alt: \"Cone\")\\caption{The east\\space{}\\newline{}bank.}}\n\nNext.}\n"},
+         "\\figure{\\cone(alt: \"Cone\")\\caption{The east\\space\\newline()bank.}}\n\nNext.}\n"},
         {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea[st bank.}}\n\nNe]xt.}\n",
          GENERAL_TYPE, "\n",
-         GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea\\newline{}xt.}}}\n"},
+         GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea\\newline()xt.}}}\n"},
         {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{Bank.[}}\n\nNext.}\n",
          GENERAL_ENTER, NULL,
          GE_ART GE_HEAD
-         "\\figure{\\cone(alt: \"Cone\")\\caption{Bank.}}\n\n\\blankline{}\n\nNext.}\n"},
+         "\\figure{\\cone(alt: \"Cone\")\\caption{Bank.}}\n\n\\blankline\n\nNext.}\n"},
         {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea[st bank.}}\n\nNe]xt.}\n",
          GENERAL_ENTER, NULL,
          GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea}}\n\nxt.}\n"},
@@ -407,8 +407,8 @@ static bool beside_objects_and_marks(void)
 static bool formatting_and_comments(void)
 {
     static const general_row rows[] = {
-        {GE_HEAD "a\\strong{[bc]}\n\\newline{}d}\n", GENERAL_DELETE, NULL,
-         GE_HEAD "a\n\\newline{}d}\n"},
+        {GE_HEAD "a\\strong{[bc]}\n\\newline()d}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "a\n\\newline()d}\n"},
         {GE_HEAD "x a[\\verb{y]}z}\n", GENERAL_DELETE, NULL, GE_HEAD "x az}\n"},
         {GE_HEAD "\\heading{A \\strong{b[c}}\n\nD \\emph{e]f} g.}\n", GENERAL_DELETE, NULL,
          GE_HEAD "\\heading{A \\strong{b}\\emph{f} g.}}\n"},
@@ -441,7 +441,7 @@ static bool clearing_cells(void)
          GENERAL_DELETE, NULL,
          GE_HEAD "\\table{\n  \\row{\\cell{One } | \\cell{\\emph{ee}}}\n}\n}\n"},
         {GE_HEAD "\\table{\n  \\row{Red ca[n | P]ort}\n}\n}\n", GENERAL_ENTER, NULL,
-         GE_HEAD "\\table{\n  \\row{Red ca\\newline{} | ort}\n}\n}\n"},
+         GE_HEAD "\\table{\n  \\row{Red ca\\newline | ort}\n}\n}\n"},
     };
     CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "clearing cells"));
     puts("PASS a range across table cells clears their text and keeps the table; typing and "
@@ -463,12 +463,12 @@ static bool literal_joins(void)
          GE_HEAD "\\heading{Literal teun \\verb{tool --help} to "
                  "list.}}\n"},
         /* `\\verbatim`'s rest joins a paragraph as text: its shared indentation left out, a line
-         * ending `\\newline{}`, a tab `\\tab{}`, braces escaped. */
+         * ending `\\newline`, a tab `\\tab`, braces escaped. */
         {GE_HEAD "Spaces: \\verb{a  b   " GE_FROM "c}.\n\n\\verbatim{\n    " GE_TO
                  "-- A line.\n  {x}\tend\n}\n\nEnd.}\n",
          GENERAL_DELETE, NULL,
          GE_HEAD "Spaces: \\verb{a  b   }-- A "
-                 "line.\\newline{}\\{x\\}\\tab{}end\n\nEnd.}\n"},
+                 "line.\\newline\\{x\\}\\tab()end\n\nEnd.}\n"},
         {GE_HEAD "Spaces: \\verb{a  b   c" GE_FROM "}.\n\n\\verbatim{\n    -" GE_TO
                  "- A line.\n}\n\nEnd.}\n",
          GENERAL_TYPE, "Z", GE_HEAD "Spaces: \\verb{a  b   cZ}- A line.\n\nEnd.}\n"},
@@ -550,7 +550,7 @@ static bool cells_to_text(void)
         {GE_HEAD "Lead.\n\n\\table{\n  \\row{High | 06:1[2}\n}\n\nMid.\n\nT]he end.}\n",
          GENERAL_ENTER, NULL,
          GE_HEAD "Lead.\n\n\\table{\n  \\row{High | "
-                 "06:1\\newline{}}\n}\n\nhe end.}\n"},
+                 "06:1\\newline}\n}\n\nhe end.}\n"},
         {GE_HEAD "\\block(b){Lead[.}\n\n\\table{\n  \\row{H]igh | 06:12}\n}\n\nEnd.}\n",
          GENERAL_DELETE, NULL,
          GE_HEAD "\\block(b){Lead}\n\n\\table{\n  \\row{igh | "

@@ -495,7 +495,8 @@ static bool constrained_signature_copies(void)
     return true;
 }
 
-/* Any command may be followed by an empty body, which means nothing. */
+/* `()` is an empty option list on any command; a body after one that takes none, `{}` included,
+ * is a body too many (LANGUAGE §12 "Tokens"). */
 static bool empty_bodies(void)
 {
     const litryn_command_field field = {
@@ -513,11 +514,12 @@ static bool empty_bodies(void)
     {
         const char *source;
         litryn_command_outcome outcome;
-    } cases[] = {{"\\plain{}", LITRYN_COMMAND_BOUND},
-                 {"\\plain(s: \"y\"){}", LITRYN_COMMAND_BOUND},
+    } cases[] = {{"\\plain()", LITRYN_COMMAND_BOUND},
+                 {"\\plain(s: \"y\")", LITRYN_COMMAND_BOUND},
+                 {"\\plain{}", LITRYN_COMMAND_INPUT_COUNT},
+                 {"\\plain(s: \"y\"){}", LITRYN_COMMAND_INPUT_COUNT},
                  {"\\plain{ }", LITRYN_COMMAND_INPUT_COUNT},
-                 {"\\plain{x}", LITRYN_COMMAND_INPUT_COUNT},
-                 {"\\plain{}{}", LITRYN_COMMAND_BOUND}};
+                 {"\\plain{x}", LITRYN_COMMAND_INPUT_COUNT}};
 
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
     {
@@ -533,7 +535,7 @@ static bool empty_bodies(void)
         destroy(&f);
     }
     litryn_command_signature_destroy(s);
-    puts("PASS an empty body after a command that takes none binds as nothing");
+    puts("PASS empty options bind as none, and a body after a command that takes none refuses");
     return true;
 }
 
