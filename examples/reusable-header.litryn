@@ -1,45 +1,34 @@
 -- A branded header of a logo mark, a rule and a title, declared once and used on two designed
 -- pages. Each use places the whole artwork at its x and y, and its body is the title: the frame
 -- written `{\body}` shows it. The rule's length and the mark's colour are inputs with defaults,
--- which the back page's use changes, as it does the rule's dash, the list input `beat`, its end,
--- the choice input `tip`, a bar there instead of none, and the mark's size, `mark`, which the title
--- frame's place reads too, `x: mark + 0.1in`: an input stands wherever a value of its kind is read,
--- arithmetic included, and each use draws the artwork with its own. Change the artwork and both
--- uses change. Generated pages of the paginate carry a folio artwork as their decoration; the entry
--- is a call whose body names the publication, shown where the folio's text writes `\body`, here
--- inside other text. A shape or an artwork's use written in a body stands in its line there, as in
--- any text: the cover's title ends with a rust square, and the folio's entry names its publication
--- with a navy dot. The folio's number stands on a band whose colour is its input `band`, which the
--- entry gives as sand, after the word its string input `prefix` gives, one of its choice's "page",
--- "Page" and "Folio": "Page" here instead of the first, its default. The back page's top use
--- writes `width: 2.5in`: one length scales the whole artwork in proportion, title and all, as an
--- image's does.
-\let(navy: (r: 30, g: 60, b: 90), rust: (r: 160, g: 70, b: 40), sand: (r: 236, g: 226, b: 204))
+-- which the back page's use changes. Change the artwork and both uses change. Generated pages of the
+-- paginate carry a folio artwork as their decoration; the entry is a call whose body names the
+-- publication.
+\let(navy: (r: 30, g: 60, b: 90), rust: (r: 160, g: 70, b: 40))
 
-\artwork(brand, inputs: (rule: 4.5in, tone: navy, beat: [], tip: \choice([none, bar]), mark: 0.4in)){
-  \rectangle(width: mark, height: mark, fill: tone)
-  \line(x: 0in, y: 0.5in, to: (x: rule, y: 0in), stroke: (paint: tone, dash: beat, end: tip))
-  \frame(title, x: mark + 0.1in, y: 0in, width: 4in, height: 0.4in){\body}
+\artwork(brand, inputs: (rule: 4.5in, tone: navy)){
+  \rectangle(x: 0in, y: 0in, width: 0.4in, height: 0.4in, fill: tone)
+  \line(x: 0in, y: 0.5in, to: (x: rule, y: 0in), stroke: tone)
+  \frame(title, x: 0.5in, y: 0in, width: 4in, height: 0.4in){\body}
 }
 
-\artwork(folio, inputs: (band: white, prefix: \choice(["page", "Page", "Folio"]))){
-  \frame(name, x: 0.75in, y: 8.4in, width: 3in, height: 0.3in){From \emph{\body}}
-  \frame(number, x: 3.75in, y: 8.4in, width: 1.5in, height: 0.3in, fill: band){\prefix \page-number}
+\artwork(folio){
+  \frame(name, x: 0.75in, y: 8.4in, width: 3in, height: 0.3in){\body}
+  \frame(number, x: 3.75in, y: 8.4in, width: 1.5in, height: 0.3in){page \page-number}
 }
 
 \page(cover, width: 6in, height: 9in){
-  \brand(x: 0.75in, y: 3in){Field Notes \rectangle(width: 3mm, height: 3mm, fill: rust)}
+  \brand(x: 0.75in, y: 3in){Field Notes}
 }
 
-\paginate(report, width: 6in, height: 9in, decorations: [\folio(band: sand, prefix: "Page"){Field Notes \ellipse(width: 2mm, height: 2mm, fill: navy)}]){
+\paginate(report, decorations: [\folio{Field Notes}]){
 Text flows through the pages once. The folio is repeated, a fresh copy for each page it is used
 on, and is no story: nothing here consumes the report, and nothing is duplicated from it.
 
-A use has no geometry of its own to learn beyond where it stands and the one length that scales
-it in proportion. To turn or stretch one, put it in a group.
+A use has no geometry of its own to learn beyond where it stands. To turn or scale one, put it in
+a group.
 }
 
 \page(back, width: 6in, height: 9in){
-  \brand(x: 0.75in, y: 1in, width: 2.5in){Notes}
-  \brand(x: 0.75in, y: 7in, rule: 2.5in, tone: rust, beat: [6pt, 3pt], tip: bar, mark: 0.25in){Thank you for reading}
+  \brand(x: 0.75in, y: 7in, rule: 2.5in, tone: rust){Thank you for reading}
 }

@@ -338,6 +338,33 @@ bool litryn_reuse_sequence_local_summary_valid(const reuse_rope *rope)
            rope->has_incomplete == incomplete;
 }
 
+litryn_result litryn_reuse_sequence_get_with_leaf(const reuse_rope *rope, size_t index,
+                                                  reuse_rope_item *out, const reuse_rope **out_leaf)
+{
+    if (rope == NULL || out == NULL || index >= rope->item_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    while (!rope->leaf)
+    {
+        if (index < rope->as.branch.left->item_count)
+        {
+            rope = rope->as.branch.left;
+        }
+        else
+        {
+            index -= rope->as.branch.left->item_count;
+            rope = rope->as.branch.right;
+        }
+    }
+    *out = rope->as.leaf.items[index];
+    if (out_leaf != NULL)
+    {
+        *out_leaf = rope;
+    }
+    return LITRYN_OK;
+}
+
 litryn_result litryn_reuse_sequence_find_key(const reuse_rope *rope, litryn_u64 key,
                                              reuse_rope_item *out, size_t *prefix)
 {

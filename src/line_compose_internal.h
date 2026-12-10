@@ -30,9 +30,7 @@ typedef struct litryn_compose_prefix_facts
     litryn_compose_prefix_origin origin;
     size_t paragraph, logical_start, logical_end, run_count, cluster_count;
     litryn_layout_unit natural_advance;
-    /* Its last measurement group, measured with the original text after it (litryn_flow_join). */
-    litryn_flow_join tail;
-    litryn_fixed_tracking_span tracking; /* Not in natural_advance (LANGUAGE §6). */
+    litryn_fixed_tracking_span tracking; /* Not in natural_advance (LANGUAGE_12 §6). */
     bool suffix_safe, visible, spacing, bidi, topology, compact;
 } litryn_compose_prefix_facts;
 
@@ -85,11 +83,7 @@ typedef struct litryn_compose_prepared_facts
     litryn_line_plan_line candidate;
     size_t left_start, left_end, right_end;
     litryn_layout_unit left_advance, left_suppression;
-    /* The LEFT patch's first measurement group, measured with the original text before it; and
-     * that group less the suppressed spaces ending its line (left_suppression), as the line's
-     * effective width measures it. */
-    litryn_flow_join left_head, left_head_retained;
-    litryn_fixed_tracking_span left_tracking; /* Not in left_advance (LANGUAGE §6). */
+    litryn_fixed_tracking_span left_tracking; /* Not in left_advance (LANGUAGE_12 §6). */
     bool reconstruction;
     bool unavailable, empty, spacing, certified, bounded_floor_valid;
     bool prefix_safe, suffix_safe;
@@ -127,8 +121,7 @@ litryn_compose_prepared_verify(litryn_compose_evaluator *, const litryn_compose_
                                litryn_line_discretionary_policy_fn, void *, bool *matches);
 /* Optional operation-local geometry index, built once only for expansion search.
  * Returned slices borrow the immutable patch owner; no per-edge glyph scan. */
-litryn_result litryn_compose_prepared_measure(litryn_compose_evaluator *,
-                                              litryn_compose_prepared_boundary *);
+litryn_result litryn_compose_prepared_measure(litryn_compose_prepared_boundary *);
 void litryn_compose_prepared_fragments(const litryn_compose_prepared_boundary *,
                                        const litryn_shaped_fragment **, size_t *);
 void litryn_compose_prefix_fragments(const litryn_compose_prefix *, const litryn_shaped_fragment **,

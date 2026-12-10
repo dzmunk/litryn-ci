@@ -10,7 +10,7 @@ examples/resources/litryn-cmyk.icc
     ink's band factor is the square root of the lightest band the colour needs (within what
     keeps each coloured ink between none and solid), then each coloured ink makes up its own
     band. There is no ink limit. A print shop's own profile
-    replaces it (OUTPUT, "PDF/X-4").
+    replaces it (LIVE_PUBLISHING, "PDF/X-4").
 src/srgb_profile.h
     IEC 61966-2-1 sRGB as an ICC v2.1 display profile (colorants Bradford-adapted to D50, the
     curve sampled at 1024 points), which PDF/X-4 output names for every sRGB colour and image.

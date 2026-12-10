@@ -10,7 +10,7 @@ import { createNativePublishing, nextCommand } from '../apps/publishing/native.m
 const [worker, nativeAssets, browserAssets, browser = 'google-chrome'] = process.argv.slice(2);
 const source = await fs.readFile('examples/typography-styles.litryn');
 const changed = Buffer.from(
-    source.toString().replace('auto-hyphen-penalty: 0', 'auto-hyphen-penalty: 20000'),
+    source.toString().replace('auto-hyphen-penalty:0', 'auto-hyphen-penalty:20000'),
 );
 // A signed range part through each host's wire: the caption's letter spacing minimum.
 const letter = {
@@ -24,7 +24,7 @@ const native = await createNativePublishing({
     worker,
     assets: nativeAssets,
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((n) =>
-        path.resolve(`dependencies/fonts/tinos/Tinos-${n}.ttf`),
+        path.resolve(`tests/fonts/tinos/Tinos-${n}.ttf`),
     ),
 });
 let facts, proof, lettered;
@@ -34,7 +34,7 @@ try {
     s = await native.mutate(nextCommand(s), letter);
     assert.equal(s.result.status, 0);
     lettered = Buffer.from(s.source);
-    assert.match(lettered.toString(), /letter-spacing: \(min:-0\.4%\)/);
+    assert.match(lettered.toString(), /letter-spacing:\(min:-0\.4%\)/);
     s = await native.mutate(nextCommand(s), { kind: 'trust' });
     s = await native.compose({ document: s.document, revision: s.revision });
     assert(s.layout.publication);

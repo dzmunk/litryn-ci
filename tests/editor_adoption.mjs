@@ -2,22 +2,14 @@ import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { build } from '../apps/editor/node_modules/esbuild/lib/main.js';
 import { currentAdoption, installAdoptionObservation } from './editor_adoption_observation.mjs';
-// The publication service's state and its installation, driven step by step.
 const bundle = await build({
-    stdin: {
-        contents: `export { createPublicationState } from './core/publication';
-export { prepareInstallation } from './core/publication_install';`,
-        resolveDir: 'apps/editor/src',
-        loader: 'ts',
-    },
+    entryPoints: ['apps/editor/src/publication_controller.ts'],
     bundle: true,
     platform: 'node',
     format: 'esm',
     write: false,
-    // The app's stylesheets are the browser's; a module test bundles none.
-    loader: { '.css': 'empty' },
 });
-const { createPublicationState, prepareInstallation } = await import(
+const { createPublicationController } = await import(
     'data:text/javascript;base64,' + Buffer.from(bundle.outputFiles[0].contents).toString('base64')
 );
 const deferred = () => {
@@ -40,8 +32,6 @@ const preview = {
     identity: { revision: '2', publication: '3', generation: '2' },
     isActive: () => true,
     adopted: () => true,
-    // A reader that reports no plan reuse.
-    planReuse: () => [],
 };
 const win = {
     scrollX: 0,
@@ -79,8 +69,7 @@ const current = () => ({
     artifact: { publication: '3', generation: '2', url, sections: false },
     preview: 'current',
 });
-// The session's facts the service reads, changed by the steps below.
-const facts = {
+const ports = {
     current: current(),
     pending: [],
     busy: false,
@@ -92,8 +81,13 @@ const facts = {
     },
     message() {},
     status() {},
-    continuation: { active: false, pending: 0 },
+    activePane: 'source',
+    continuation: { active: false },
     stageTiming: {},
+    reuseStatistics: () => null,
+    resumeOptimizeSelection: async () => {},
+    refreshFormats() {},
+    continueVisual: async () => {},
 };
 const bytes = new TextEncoder().encode('fixture');
 globalThis.fetch = async () => {
@@ -110,38 +104,7 @@ globalThis.fetch = async () => {
     Object.defineProperty(r, 'url', { value: url });
     return r;
 };
-const publication = createPublicationState({
-    preview: document.getElementById('native-frame'),
-    session: {
-        current: () => facts.current,
-        hasPending: () => facts.pending.length > 0,
-        busy: () => facts.busy,
-        disconnected: () => facts.disconnected,
-        composing: () => facts.sourceComposition,
-    },
-    continuation: facts.continuation,
-    newDocumentCaret: { wanted: () => false, placed() {} },
-    stageTiming: facts.stageTiming,
-    fitWidth: () => facts.fitWidth,
-    applyZoom: (...args) => facts.applyZoom(...args),
-    message() {},
-    status() {},
-    refreshFormats() {},
-    continueVisual: async () => {},
-});
-// The serial installation owner: a test may queue an installation behind its own promise.
-const owner = {
-    prepareInstallation: (url) => prepareInstallation(publication, url),
-    get installationTask() {
-        return publication.state.installationTask;
-    },
-    set installationTask(task) {
-        publication.state.installationTask = task;
-    },
-    get installation() {
-        return publication.state.installation;
-    },
-};
+const owner = createPublicationController(ports);
 owner.prepareInstallation(url);
 await owner.installationTask;
 assert.equal(window.litrynInstallationObservations, undefined);
@@ -179,13 +142,13 @@ owner.prepareInstallation(url);
 await new Promise((resolve) => setImmediate(resolve));
 const stale = window.litrynInstallationObservations.at(-1),
     count = commits;
-facts.current = { ...current(), revision: '4' };
+ports.current = { ...current(), revision: '4' };
 gate.resolve();
 await owner.installationTask;
 assert.equal(stale.outcome, 'stale');
 assert.equal(commits, count);
 assert(cancels > 0);
-facts.current = current();
+ports.current = current();
 gate = null;
 mode = 'fail';
 owner.prepareInstallation(url);
@@ -193,7 +156,7 @@ await owner.installationTask;
 assert.equal(window.litrynInstallationObservations.at(-1).outcome, 'failed');
 assert.equal(owner.installation, null);
 assert.equal(commits, count);
-assert.equal(facts.stageTiming.publication.phase, 'failed');
+assert.equal(ports.stageTiming.publication.phase, 'failed');
 mode = 'ok';
 owner.prepareInstallation(url);
 await owner.installationTask;

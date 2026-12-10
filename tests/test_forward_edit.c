@@ -144,6 +144,9 @@ static bool scoped(const char *original, const char *replacement, const char *ex
     r.selection = selection;
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
+    CHECK(litryn_authored_text_edit_plan_create(litryn_allocator_system(), &r, &plan, &disposition,
+                                                &capability, NULL) == LITRYN_OK &&
+          disposition == LITRYN_AUTHORED_EDIT_UNSUPPORTED && plan == NULL);
     test_allocator_state state = {0};
     CHECK(litryn_authored_content_text_plan_create(test_allocator_make(&state), &r, scope, &plan,
                                                    &disposition, &capability, NULL) == LITRYN_OK);
@@ -274,11 +277,9 @@ static bool refusals(void)
                                             .target_kind = LITRYN_AUTHORED_EDIT_TEXT};
     scope = (litryn_authored_content_scope){
         .content = body.reference.content, .records = 10000, .bytes = 1000000};
-    /* A comment line inside the body's text is a hole in it: the text spans both sides
-     * (EDITING "Comment lines in text"). */
     CHECK(litryn_authored_content_text_query(litryn_allocator_system(), &r, scope, &selection, &cap,
                                              NULL) == LITRYN_OK &&
-          cap == LITRYN_AUTHORED_EDIT_CAPABLE && selection.start == 10 && selection.length == 15);
+          cap == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA);
     litryn_command_binding_destroy(bound.result);
     destroy(&f);
     /* Its bytes lie inside the supplied body, but a nested invocation owns it. */
@@ -626,8 +627,141 @@ static bool text_at(const litryn_authored_result *result, litryn_authored_handle
     return false;
 }
 
-/* A structure row's expectation that the key changes nothing (an owned no-op). */
-static const char no_change[] = "(unchanged)";
+static bool root_parity(const char *original, const litryn_authored_text_edit_request *scoped,
+                        litryn_authored_content_action action,
+                        const litryn_authored_text_edit_plan *plan)
+{
+    const size_t prefix = 10;
+    const size_t length = strlen(original);
+    if (strncmp(original, "\\identity{", prefix) || original[length - 1] != '}')
+        return true;
+    char body[1024];
+    memcpy(body, original + prefix, length - prefix - 1);
+    body[length - prefix - 1] = 0;
+    fixture f;
+    CHECK(create(&f, body, 0));
+    litryn_authored_handle root;
+    litryn_authored_handle text;
+    litryn_authored_handle paragraph = litryn_authored_handle_null();
+    CHECK(litryn_authored_result_root_content(f.authored, &root) == LITRYN_OK);
+    const size_t position = scoped->selection.start - prefix;
+    CHECK(text_at(f.authored, root, position, &text));
+    litryn_authored_node_info info;
+    CHECK(litryn_authored_result_node(f.authored, root, &info) == LITRYN_OK);
+    size_t selected = SIZE_MAX;
+    for (size_t i = 0; i < info.child_count; ++i)
+    {
+        litryn_authored_handle child;
+        litryn_authored_node_info node;
+        CHECK(litryn_authored_result_child(f.authored, root, i, &child) == LITRYN_OK);
+        CHECK(litryn_authored_result_node(f.authored, child, &node) == LITRYN_OK);
+        for (size_t j = 0; j < node.origin_count; ++j)
+        {
+            litryn_authored_origin o;
+            CHECK(litryn_authored_result_origin(f.authored, child, j, &o) == LITRYN_OK);
+            if (o.role == LITRYN_AUTHORED_ORIGIN_WHOLE && position >= o.start &&
+                position - o.start <= o.length)
+            {
+                paragraph = child;
+                selected = i;
+                break;
+            }
+        }
+        if (selected != SIZE_MAX)
+            break;
+    }
+    CHECK(selected != SIZE_MAX);
+    litryn_authored_text_edit_plan *root_plan = NULL;
+    litryn_authored_edit_disposition d;
+    litryn_authored_edit_capability cap;
+    litryn_authored_edit_selection caret = scoped->selection;
+    caret.start = position;
+    if (action == LITRYN_AUTHORED_CONTENT_BREAK && caret.length)
+    {
+        const litryn_authored_format_range_request r = {
+            .first = {.source = f.source,
+                      .syntax = f.syntax,
+                      .result = f.authored,
+                      .source_id = source_id,
+                      .expected_revision = litryn_source_revision(f.source),
+                      .expected_length = strlen(body),
+                      .paragraph = paragraph,
+                      .text = text,
+                      .selection = caret},
+            .last_paragraph = paragraph,
+            .last_text = text,
+            .roles = {LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT}};
+        litryn_authored_format_range *range = NULL;
+        litryn_authored_edit_measurement work;
+        CHECK(litryn_authored_format_range_create(litryn_allocator_system(), &r, &range, &cap,
+                                                  &work) == LITRYN_OK &&
+              range);
+        CHECK(litryn_authored_range_paragraph_break_plan(litryn_allocator_system(), range,
+                                                         scoped->line_ending, &root_plan, &d, &cap,
+                                                         &work) == LITRYN_OK);
+        litryn_authored_format_range_destroy(range);
+    }
+    else if (action == LITRYN_AUTHORED_CONTENT_BREAK)
+    {
+        const litryn_authored_paragraph_break_request r = {.source = f.source,
+                                                           .syntax = f.syntax,
+                                                           .result = f.authored,
+                                                           .source_id = source_id,
+                                                           .expected_revision =
+                                                               litryn_source_revision(f.source),
+                                                           .expected_length = strlen(body),
+                                                           .paragraph = paragraph,
+                                                           .text = text,
+                                                           .caret = caret,
+                                                           .line_ending = scoped->line_ending};
+        CHECK(litryn_authored_paragraph_break_plan_create(litryn_allocator_system(), &r, &root_plan,
+                                                          &d, &cap, NULL) == LITRYN_OK);
+    }
+    else
+    {
+        litryn_authored_handle neighbor;
+        const bool backward = action == LITRYN_AUTHORED_CONTENT_DELETE_BACKWARD;
+        CHECK(litryn_authored_result_child(f.authored, root, backward ? selected - 1 : selected + 1,
+                                           &neighbor) == LITRYN_OK);
+        const litryn_authored_paragraph_join_request r = {
+            .source = f.source,
+            .syntax = f.syntax,
+            .result = f.authored,
+            .source_id = source_id,
+            .expected_revision = litryn_source_revision(f.source),
+            .expected_length = strlen(body),
+            .left = backward ? neighbor : paragraph,
+            .right = backward ? paragraph : neighbor,
+            .separator = LITRYN_AUTHORED_EDIT_JOIN_NONE};
+        litryn_authored_formatted_text sides[2] = {0};
+        CHECK(litryn_authored_paragraph_join_stage(litryn_allocator_system(), &r, sides, &root_plan,
+                                                   &d, &cap, NULL) == LITRYN_OK);
+        for (size_t i = 0; i < 2; ++i)
+            litryn_authored_profile_projection_destroy(sides[i].projection);
+    }
+    CHECK(root_plan && cap == LITRYN_AUTHORED_EDIT_CAPABLE);
+    const size_t count = litryn_authored_text_edit_plan_edit_count(plan);
+    CHECK(count == litryn_authored_text_edit_plan_edit_count(root_plan));
+    for (size_t i = 0; i < count; ++i)
+    {
+        litryn_source_edit a;
+        litryn_source_edit b;
+        CHECK(litryn_authored_text_edit_plan_edit(plan, i, &a) == LITRYN_OK &&
+              litryn_authored_text_edit_plan_edit(root_plan, i, &b) == LITRYN_OK);
+        CHECK(a.start == b.start + prefix && a.delete_length == b.delete_length &&
+              a.insert_length == b.insert_length &&
+              (!a.insert_length || !memcmp(a.insert, b.insert, a.insert_length)));
+    }
+    litryn_authored_edit_post_selection a;
+    litryn_authored_edit_post_selection b;
+    CHECK(litryn_authored_text_edit_plan_post_selection(plan, &a) == LITRYN_OK &&
+          litryn_authored_text_edit_plan_post_selection(root_plan, &b) == LITRYN_OK);
+    CHECK(a.start == b.start + prefix && a.length == 0 && b.length == 0 &&
+          a.start_affinity == b.start_affinity && a.kind == b.kind);
+    litryn_authored_text_edit_plan_destroy(root_plan);
+    destroy(&f);
+    return true;
+}
 
 static bool structure(const char *marked, const char *expected,
                       litryn_authored_content_action action,
@@ -767,13 +901,18 @@ static bool structure(const char *marked, const char *expected,
     test_allocator_state a = {0};
     CHECK(litryn_authored_content_structure_plan_create(test_allocator_make(&a), &r, scope, action,
                                                         &plan, &d, &cap, &work) == LITRYN_OK);
-    if (expected == no_change)
-        CHECK(!plan && d == LITRYN_AUTHORED_EDIT_NOOP);
-    else if (expected)
+    if (expected)
     {
         if (cap != LITRYN_AUTHORED_EDIT_CAPABLE)
             fprintf(stderr, "structural refusal %d: %s\n", cap, marked);
         CHECK(plan && d == LITRYN_AUTHORED_EDIT_PREPARED && cap == LITRYN_AUTHORED_EDIT_CAPABLE);
+        /* Root edge Enter uses transient gaps; native scopes deliberately persist markers.
+         * Marker correction has its own directional oracle below. */
+        if (!(action == LITRYN_AUTHORED_CONTENT_BREAK &&
+              (position == envelope.start ||
+               position + selected_length == envelope.start + envelope.length)) &&
+            !strstr(original, "\\blankline{}"))
+            CHECK(root_parity(original, &r, action, plan));
         for (size_t i = 1; i <= a.attempts; ++i)
         {
             test_allocator_state fail = {.fail_on_attempt = i};
@@ -1032,8 +1171,7 @@ static bool structures(void)
             CHECK(structure("\\identity{|\\blankline{}}", "\\identity{}",
                             LITRYN_AUTHORED_CONTENT_DELETE_FORWARD,
                             (litryn_authored_edit_line_ending)ending, mode));
-            /* The marker goes with one side's line endings, the other's staying as written. */
-            snprintf(expected, sizeof(expected), "\\identity{A\n\nB}");
+            snprintf(expected, sizeof(expected), "\\identity{A%sB}", separator);
             CHECK(structure("\\identity{A\n\n|\\blankline{}\n\nB}", expected,
                             LITRYN_AUTHORED_CONTENT_DELETE_BACKWARD,
                             (litryn_authored_edit_line_ending)ending, mode));
@@ -1051,37 +1189,27 @@ static bool structures(void)
                     LITRYN_AUTHORED_CONTENT_BREAK, 0, 0));
     CHECK(structure("\\identity{First.|}", "\\identity{First.\n\n\\blankline{}}",
                     LITRYN_AUTHORED_CONTENT_BREAK, 0, 0));
-    /* Nothing before a Content's first paragraph or after its last: the key changes nothing. */
-    CHECK(structure("Before.\n\n\\identity{|First.}\n\nAfter.", no_change,
+    CHECK(structure("Before.\n\n\\identity{|First.}\n\nAfter.", NULL,
                     LITRYN_AUTHORED_CONTENT_DELETE_BACKWARD, 0, 0));
-    CHECK(structure("Before.\n\n\\identity{First.|}\n\nAfter.", no_change,
+    CHECK(structure("Before.\n\n\\identity{First.|}\n\nAfter.", NULL,
                     LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
     CHECK(structure("\\identity{First.|\n\n\\nested{Second.}\n\nThird.}", NULL,
                     LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
     CHECK(structure("\\identity{Before \\strong{mid|dle} after.}",
-                    "\\identity{Before \\strong{mid}\n\n\\strong{dle} after.}",
-                    LITRYN_AUTHORED_CONTENT_BREAK, 0, 0));
+                    "\\identity{Before \\strong{mid\n\ndle} after.}", LITRYN_AUTHORED_CONTENT_BREAK,
+                    0, 0));
 
-    /* The spaces written at the seam stay as they are, the left paragraph's when both have
-     * some (EDITING "Joins"). */
-    CHECK(structure("\\identity{\\strong{A|  }\n\n\\emph{  B}}",
-                    "\\identity{\\strong{A  }\\emph{B}}", LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0,
-                    0));
+    CHECK(structure("\\identity{\\strong{A|  }\n\n\\emph{  B}}", "\\identity{\\strong{A}\\emph{B}}",
+                    LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
     CHECK(structure("\\identity{1|\n\n. item}", "\\identity{1. item}",
                     LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
-    /* The join keeps a comment line between as a line of the joined paragraph. */
-    CHECK(structure("\\identity{First.|\n-- comment\n\nSecond.}",
-                    "\\identity{First.\n-- comment\nSecond.}",
+    CHECK(structure("\\identity{First.|\n-- comment\n\nSecond.}", NULL,
                     LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
     CHECK(structure("\\identity{First.|\n\n\\blankline{}\n\nSecond.}",
                     "\\identity{First.\n\nSecond.}", LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
     CHECK(structure("\\identity{First.|\n\n\\newline{}}", NULL,
                     LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
-    /* A span's body is inline text (LANGUAGE §12): Enter closes it and reopens its header. */
-    CHECK(structure("\\identity{\\format(font-size: 15pt){mid|dle}}",
-                    "\\identity{\\format(font-size: 15pt){mid}\n\n\\format(font-size: 15pt){dle}}",
-                    LITRYN_AUTHORED_CONTENT_BREAK, 0, 0));
-    CHECK(structure("\\identity{\\format(font-size: 15pt -- [x]\n){mid|dle}}", NULL,
+    CHECK(structure("\\identity{\\format(font-size: 15pt){mid|dle}}", NULL,
                     LITRYN_AUTHORED_CONTENT_BREAK, 0, 0));
     CHECK(structure("\xef\xbb\xbf\\identity{First para|graph.\r\n\r\nSecond.}\r\n",
                     "\xef\xbb\xbf\\identity{First para\r\n\r\ngraph.\r\n\r\nSecond.}\r\n",
@@ -1344,8 +1472,7 @@ static bool scoped_hard_break_boundaries(void)
 }
 
 /* A named wrapper uses the same acquired source range and literal boundaries;
- * the semantic caller separately proves the named declaration is current. A name has no length
- * limit: one of 200 bytes is spelled whole. */
+ * the semantic caller separately proves the named declaration is current. */
 static bool named_style_range(void)
 {
     const char *const sources[] = {"\\identity{Alpha βeta.}",
@@ -1354,10 +1481,10 @@ static bool named_style_range(void)
     for (size_t row = 0; row < sizeof(sources) / sizeof(*sources); ++row)
     {
         const char *source = sources[row];
-        char long_name[201];
-        memset(long_name, 'x', 200);
-        long_name[200] = 0;
-        const char *name = row == 1 ? long_name : "accent";
+        char longest[64];
+        memset(longest, 'x', 63);
+        longest[63] = 0;
+        const char *name = row == 1 ? longest : "accent";
         fixture f = {0};
         litryn_command_report bound;
         litryn_content_binding body;
@@ -1406,8 +1533,11 @@ static bool named_style_range(void)
                                                          &work) == LITRYN_ERROR_OUT_OF_MEMORY);
             CHECK(unchanged == plan && !refused.live_count && !refused.metadata_error);
         }
-        const char *bad[] = {"",     "none", "true", "false", "bad--name", "bad){\\lua{evil}}",
-                             "a.b.c"};
+        const char *bad[] = {
+            "",          "none",
+            "true",      "false",
+            "bad--name", "bad){\\lua{evil}}",
+            "a.b.c",     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"};
         for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i)
         {
             litryn_authored_text_edit_plan *unchanged = plan;
@@ -1420,7 +1550,7 @@ static bool named_style_range(void)
         bool changed;
         CHECK(litryn_authored_text_edit_plan_apply(plan, f.source, &changed) == LITRYN_OK &&
               changed);
-        char actual[512], expected[512];
+        char actual[256], expected[256];
         size_t length = litryn_source_length(f.source);
         CHECK(length < sizeof(actual) &&
               litryn_source_copy(f.source, 2, 0, length, actual) == LITRYN_OK);
@@ -1449,22 +1579,19 @@ static bool paragraph_style_range(void)
         const char *body, *expected;
     } cases[] = {
         {"|Alpha βeta.|", "\\block(caption){Alpha βeta.}"},
-        /* The scope closes before the line ending: the blank line after it stays. */
-        {"|Alpha βeta.|\n\nNext.", "\\block(caption){Alpha βeta.}\n\nNext."},
-        /* A comment line before the paragraph stays outside its block; one inside it stays a
-         * line of its text, inside the block. */
+        {"|Alpha βeta.|\n\nNext.", "\\block(caption){Alpha βeta.\n}\nNext."},
+        /* A comment line before the paragraph stays outside its block; one inside it refuses. */
         {"\n-- [lead]\n \\strong{|Alpha} \\emph{βeta.|}",
          "\n-- [lead]\n\\block(caption){ \\strong{Alpha} \\emph{βeta.}}"},
-        {"\n-- [lead]\n \\strong{|Alpha}\n-- [middle]\n \\emph{βeta.|}",
-         "\n-- [lead]\n\\block(caption){ \\strong{Alpha}\n-- [middle]\n \\emph{βeta.}}"},
+        {"\n-- [lead]\n \\strong{|Alpha}\n-- [middle]\n \\emph{βeta.|}", NULL},
         {"\\strong{|Alpha} \\emph{βeta.|}", "\\block(caption){\\strong{Alpha} \\emph{βeta.}}"},
-        /* A comment line after the paragraph stays outside its block, a comment still. */
-        {"|Alpha βeta.|\n-- keep\r\n", "\\block(caption){Alpha βeta.}\n-- keep\r\n"},
+        /* The closer would precede a trailing line comment on its own line. */
+        {"|Alpha βeta.|\n-- keep\r\n", NULL},
         {"Al|pha βe|ta.", NULL},
         {"|Alpha\n\nβeta.|", NULL},
         {"|Alpha\\unknown{}βeta.|", NULL},
         /* A block holds blocks: the paragraph's own block goes around one it holds. */
-        {"|Alpha\\quote{βeta.|}", "\\block(caption){Alpha\\quote{βeta.}}"}};
+        {"|Alpha\\block(caption){βeta.|}", "\\block(caption){Alpha\\block(caption){βeta.}}"}};
 
     for (size_t row = 0; row < sizeof(cases) / sizeof(*cases); ++row)
         for (unsigned mode = 0; mode < 3; ++mode)
@@ -1580,17 +1707,14 @@ static bool paragraph_style_reference(void)
     {
         const char *body;
         bool admitted;
-        bool long_name; /* Its style written with a name of 150 bytes for `caption`. */
-    } cases[] = {
-        {"\\block(caption){|Alpha βeta.|}", true, false},
-        {"\\block(caption){|Alpha βeta.|}", true, true},
-        {"\\block(\n-- [header]\n caption, italic:true){\\strong{|Alpha} βeta.|}", true, false},
-        {"\\block(caption){|Alpha\n\nβeta.|}", false, false},
-        {"\\block(caption){|Alpha βeta.|\n\n -- [empty sibling]\n}", false, false},
-        {"\\format(caption){|Alpha βeta.|}", false, false},
-        {"\\block(\"caption\"){|Alpha βeta.|}", false, false},
-        {"\\block(caption){|Alpha\\empty βeta.|}", false, false},
-        {"\\block(caption){Al|pha βe|ta.}", false, false}};
+    } cases[] = {{"\\block(caption){|Alpha βeta.|}", true},
+                 {"\\block(\n-- [header]\n caption, italic:true){\\strong{|Alpha} βeta.|}", true},
+                 {"\\block(caption){|Alpha\n\nβeta.|}", false},
+                 {"\\block(caption){|Alpha βeta.|\n\n -- [empty sibling]\n}", false},
+                 {"\\format(caption){|Alpha βeta.|}", false},
+                 {"\\block(\"caption\"){|Alpha βeta.|}", false},
+                 {"\\block(caption){|Alpha\\empty βeta.|}", false},
+                 {"\\block(caption){Al|pha βe|ta.}", false}};
 
     for (size_t row = 0; row < sizeof(cases) / sizeof(*cases); ++row)
         for (unsigned mode = 0; mode < 3; ++mode)
@@ -1608,16 +1732,7 @@ static bool paragraph_style_reference(void)
                     body[n++] = cases[row].body[i];
             CHECK(k == 2);
             body[n] = 0;
-            char written[151] = "caption";
-            if (cases[row].long_name)
-            {
-                memset(written, 'c', 150);
-                written[150] = 0;
-            }
-            const char *named = strstr(body, "caption");
-            CHECK(named);
-            snprintf(source, sizeof(source), "%s%.*s%s%s}\r\n", prefix, (int)(named - body), body,
-                     written, named + 7);
+            snprintf(source, sizeof(source), "%s%s}\r\n", prefix, body);
             fixture f = {0};
             litryn_command_report bound;
             litryn_content_binding binding;
@@ -1625,11 +1740,10 @@ static bool paragraph_style_reference(void)
             CHECK(bind_body(&f, source, mode, &bound, &binding, &first));
             CHECK(find_kind(f.authored, binding.reference.content,
                             LITRYN_AUTHORED_CONSTRUCT_INVOCATION, &style));
-            const size_t grown = strlen(written) - 7; /* The written name past `caption`'s. */
-            CHECK(text_at(f.authored, binding.reference.content,
-                          strlen(prefix) + grown + positions[0], &first));
-            CHECK(text_at(f.authored, binding.reference.content,
-                          strlen(prefix) + grown + positions[1], &last));
+            CHECK(text_at(f.authored, binding.reference.content, strlen(prefix) + positions[0],
+                          &first));
+            CHECK(text_at(f.authored, binding.reference.content, strlen(prefix) + positions[1],
+                          &last));
             const litryn_authored_text_edit_request request = {
                 .source = f.source,
                 .syntax = f.syntax,
@@ -1639,7 +1753,7 @@ static bool paragraph_style_reference(void)
                 .expected_length = strlen(source),
                 .target_kind = LITRYN_AUTHORED_EDIT_TEXT,
                 .target = first,
-                .selection = {strlen(prefix) + grown + positions[0], positions[1] - positions[0],
+                .selection = {strlen(prefix) + positions[0], positions[1] - positions[0],
                               LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
                               LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS}};
             const litryn_authored_content_scope scope = {
@@ -1700,8 +1814,8 @@ static bool paragraph_style_reference(void)
                 CHECK(rejected == plan && disposition == LITRYN_AUTHORED_EDIT_PREPARED);
                 litryn_authored_text_edit_plan *same = NULL;
                 CHECK(litryn_authored_paragraph_style_range_plan(
-                          litryn_allocator_system(), range, (const unsigned char *)written,
-                          strlen(written), &same, &disposition, &cap, &work) == LITRYN_OK &&
+                          litryn_allocator_system(), range, (const unsigned char *)"caption", 7,
+                          &same, &disposition, &cap, &work) == LITRYN_OK &&
                       same && disposition == LITRYN_AUTHORED_EDIT_NOOP);
                 CHECK(litryn_authored_text_edit_plan_edit_count(same) == 0);
                 litryn_authored_text_edit_plan_destroy(same);
@@ -1731,10 +1845,10 @@ static bool paragraph_style_reference(void)
                 CHECK(litryn_source_copy(f.source, litryn_source_revision(f.source), 0, length,
                                          actual) == LITRYN_OK);
                 actual[length] = 0;
-                const char *old = strstr(source, written);
+                const char *old = strstr(source, "caption");
                 CHECK(old);
                 snprintf(expected, sizeof(expected), "%.*sbody%s", (int)(old - source), source,
-                         old + strlen(written));
+                         old + 7);
                 CHECK(!strcmp(actual, expected));
                 litryn_authored_text_edit_plan *unchanged = plan;
                 CHECK(litryn_authored_paragraph_style_range_plan(
@@ -1868,19 +1982,8 @@ static bool structure_neighbours(void)
 #undef SN_SOURCE
 }
 
-#include "test_document_format_large.h"
-
-int main(int argc, char **argv)
+int main(void)
 {
-    /* `--format-allocation PARAGRAPHS SAMPLES`: only the large format planning
-     * (tests/format_allocation.py observes its allocation). */
-    if (argc == 4 && !strcmp(argv[1], "--format-allocation"))
-        return document_format_large((size_t)strtoul(argv[2], NULL, 10),
-                                     (size_t)strtoul(argv[3], NULL, 10))
-                   ? 0
-                   : 1;
-    if (argc != 1 || !document_format_large(32, 1))
-        return 1;
     if (!structure_neighbours())
         return 1;
     if (!paragraph_style_reference() || !paragraph_style_range() || !named_style_range())

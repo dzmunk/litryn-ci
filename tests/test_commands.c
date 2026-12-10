@@ -3,7 +3,6 @@
 #include "lua_runtime.h"
 #include "realization_checks.h"
 #include "syntax_evidence.h"
-#include "typography_basis.h"
 #include <stdint.h>
 
 static litryn_luajit_command_request command_request(const fixture *f)
@@ -194,21 +193,20 @@ static bool examples(void)
                                                     &context) == LITRYN_OK);
                 if (i < 2)
                 {
-                    CHECK(context.values->font_size.absolute.numerator == (i == 0 ? 5u : 11u) &&
-                          context.values->font_size.absolute.denominator == (i == 0 ? 36u : 72u));
-                    CHECK(context.values->weight == LITRYN_TYPOGRAPHY_BOLD &&
-                          context.values->style ==
+                    CHECK(context.values.font_size.absolute.numerator == (i == 0 ? 5u : 11u) &&
+                          context.values.font_size.absolute.denominator == (i == 0 ? 36u : 72u));
+                    CHECK(context.values.weight == LITRYN_TYPOGRAPHY_BOLD &&
+                          context.values.style ==
                               (i == 0 ? LITRYN_TYPOGRAPHY_ITALIC : LITRYN_TYPOGRAPHY_NORMAL_STYLE));
                 }
                 if (i == 5 || i == 6)
-                    CHECK(context.values->weight == LITRYN_TYPOGRAPHY_BOLD);
+                    CHECK(context.values.weight == LITRYN_TYPOGRAPHY_BOLD);
                 if (i == 7)
                 {
                     const char *language;
-                    CHECK(litryn_typography_get_text(items.typography, context.values->language,
+                    CHECK(litryn_typography_get_text(items.typography, context.values.language,
                                                      &language) == LITRYN_OK &&
-                          context.values->language.length == 5 &&
-                          memcmp(language, "en-gb", 5) == 0);
+                          context.values.language.length == 5 && memcmp(language, "en-gb", 5) == 0);
                 }
             }
             litryn_content_realization_destroy(realized);
@@ -386,7 +384,7 @@ static bool shown_values(void)
     return true;
 }
 
-/* Constructors take what LANGUAGE §9 writes: a Lua number option and a string body. */
+/* Constructors take what LANGUAGE_12 §9a writes: a Lua number option and a string body. */
 static bool constructor_values(void)
 {
     fixture f;
@@ -553,9 +551,9 @@ static bool repeated_contexts(void)
         litryn_typography_context c;
         CHECK(litryn_typography_get_context(
                   items.typography, litryn_text_item_get(&items, i).context, &c) == LITRYN_OK);
-        CHECK(c.values->font_size.absolute.numerator == 5 &&
-              c.values->font_size.absolute.denominator == (i == 0 ? 18u : 9u));
-        basis[i] = test_context_basis(items.typography, &c, LITRYN_TYPOGRAPHY_FONT_SIZE);
+        CHECK(c.values.font_size.absolute.numerator == 5 &&
+              c.values.font_size.absolute.denominator == (i == 0 ? 18u : 9u));
+        basis[i] = c.properties[LITRYN_TYPOGRAPHY_FONT_SIZE].basis_context;
     }
     CHECK(basis[0] != basis[1] && items.mapping_count == 2);
     CHECK(litryn_text_mapping_get(&items, 0).origin.start ==
@@ -779,7 +777,7 @@ static bool typed_inputs(void)
         "b~=false then return nil end return body }\n"
         "\n"
         "\\x(n: 0.1, l: 6pt + 0.5em, r: 70%, s: \"A\\u{0}\\u{1f642}\", b: false){exact}",
-        /* A number is a Lua number: past 2^53 it is the nearest binary64. */
+        /* A number is a Lua number: past 2^53 it is the nearest binary64 (amendment 8). */
         "\\command(x, inputs: (n: number)){ if n~=2^53 or n+0~=n then "
         "return nil end return doc.text('exact') }\n"
         "\n"
@@ -818,12 +816,30 @@ static bool typed_inputs(void)
             CHECK(litryn_typography_get_context(items.typography,
                                                 litryn_text_item_get(&items, 0).context,
                                                 &context) == LITRYN_OK);
-            CHECK(i == 4   ? context.values->style == LITRYN_TYPOGRAPHY_ITALIC
-                  : i == 5 ? context.values->weight == LITRYN_TYPOGRAPHY_BOLD
-                           : context.values->decoration == LITRYN_TYPOGRAPHY_STRIKE &&
-                                 context.values->weight == LITRYN_TYPOGRAPHY_NORMAL_WEIGHT);
+            CHECK(i == 4   ? context.values.style == LITRYN_TYPOGRAPHY_ITALIC
+                  : i == 5 ? context.values.weight == LITRYN_TYPOGRAPHY_BOLD
+                           : context.values.decoration == LITRYN_TYPOGRAPHY_STRIKE &&
+                                 context.values.weight == LITRYN_TYPOGRAPHY_NORMAL_WEIGHT);
         }
         litryn_content_realization_destroy(realized);
+        litryn_luajit_destroy(result);
+        destroy(&f);
+    }
+    {
+        /* A Content input other than the body has no source value: text in braces is no value
+         * (LANGUAGE_12 §12), so the call is refused before its Lua runs. */
+        fixture f;
+        CHECK(create(&f,
+                     "\\command(x, inputs: (caption: content), takes: inline){ "
+                     "doc.content({body,caption}) }\n\n\\x(caption: {}){exact}",
+                     0));
+        const litryn_luajit_command_request r = command_request(&f);
+        litryn_luajit_result *result = NULL;
+        litryn_luajit_view v;
+        CHECK(litryn_luajit_invoke(litryn_allocator_system(), &r, &result) == LITRYN_OK &&
+              litryn_luajit_get(result, &v) == LITRYN_OK);
+        CHECK(v.outcome != LITRYN_LUAJIT_EVALUATED && v.content == NULL &&
+              v.invocation.binding.outcome == LITRYN_COMMAND_INVALID_INVOCATION);
         litryn_luajit_destroy(result);
         destroy(&f);
     }
@@ -1150,8 +1166,8 @@ static bool explicit_page_context(void)
         CHECK(create(&f, source, 0));
         litryn_luajit_command_request q = command_request(&f);
         q.setup.page_number = cases[i].page;
-        q.setup.page_label = cases[i].expected ? cases[i].expected : "";
-        q.setup.page_label_length = strlen(q.setup.page_label);
+        snprintf(q.setup.page_label, sizeof(q.setup.page_label), "%s",
+                 cases[i].expected ? cases[i].expected : "");
         litryn_luajit_result *result = NULL;
         litryn_luajit_view v;
         CHECK(litryn_luajit_invoke(litryn_allocator_system(), &q, &result) == LITRYN_OK &&
@@ -1164,15 +1180,6 @@ static bool explicit_page_context(void)
                   realization_text(realized, cases[i].expected, NULL));
             litryn_content_realization_destroy(realized);
         }
-        else if (!cases[i].page)
-        {
-            /* With no page context, a text owner's own text: a page field, settled at layout. */
-            litryn_content_node node;
-            CHECK(v.outcome == LITRYN_LUAJIT_EVALUATED && v.content &&
-                  litryn_content_inspect(v.content, litryn_content_root(v.content), &node) ==
-                      LITRYN_OK &&
-                  node.kind == LITRYN_CONTENT_PAGE_NUMBER);
-        }
         else
         {
             CHECK(v.outcome == LITRYN_LUAJIT_CONTENT_ERROR &&
@@ -1182,48 +1189,6 @@ static bool explicit_page_context(void)
         litryn_luajit_destroy(result);
         destroy(&f);
     }
-    /* A page's label of any length (LANGUAGE §12 "Limits"): 63, 64 and 301 bytes are written
-     * whole; a length near SIZE_MAX is refused before anything is held. */
-    static const size_t lengths[] = {63, 64, 301};
-    char label[302];
-    for (size_t k = 0; k < sizeof(lengths) / sizeof(*lengths); ++k)
-    {
-        for (size_t i = 0; i < lengths[k]; ++i)
-        {
-            label[i] = (char)('a' + i % 26);
-        }
-        label[lengths[k]] = 0;
-        fixture f;
-        CHECK(create(&f, "\\command(folio){ return doc.page_number() }\n\n\\folio", 0));
-        litryn_luajit_command_request q = command_request(&f);
-        q.setup.page_number = 7;
-        q.setup.page_label = label;
-        q.setup.page_label_length = lengths[k];
-        litryn_luajit_result *result = NULL;
-        litryn_luajit_view v;
-        CHECK(litryn_luajit_invoke(litryn_allocator_system(), &q, &result) == LITRYN_OK &&
-              litryn_luajit_get(result, &v) == LITRYN_OK && v.outcome == LITRYN_LUAJIT_EVALUATED);
-        litryn_content_realization *realized = NULL;
-        CHECK(realize(&f, &v, &realized) && realization_text(realized, label, NULL));
-        litryn_content_realization_destroy(realized);
-        litryn_luajit_destroy(result);
-        if (k == 2)
-        {
-            q.setup.page_label_length = SIZE_MAX - 8;
-            result = NULL;
-            CHECK(litryn_luajit_invoke(litryn_allocator_system(), &q, &result) ==
-                      LITRYN_ERROR_OVERFLOW &&
-                  !result);
-            q.setup.page_label = NULL;
-            q.setup.page_label_length = 1;
-            CHECK(litryn_luajit_invoke(litryn_allocator_system(), &q, &result) ==
-                      LITRYN_ERROR_INVALID_ARGUMENT &&
-                  !result);
-        }
-        destroy(&f);
-    }
-    puts("PASS page labels of 63, 64 and 301 bytes written whole by doc.page_number(); a length "
-         "near SIZE_MAX refused");
     return true;
 }
 
@@ -1272,8 +1237,7 @@ static bool preparation_replay(void)
           refused == prepared);
     /* Nor a page of the same place with another label. */
     call.setup.page_number = 1;
-    call.setup.page_label = "i";
-    call.setup.page_label_length = 1;
+    snprintf(call.setup.page_label, sizeof(call.setup.page_label), "%s", "i");
     CHECK(litryn_luajit_replay(litryn_allocator_system(), &call, prepared, &refused) ==
               LITRYN_ERROR_INVALID_ARGUMENT &&
           refused == prepared);

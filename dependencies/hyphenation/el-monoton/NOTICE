@@ -1,9 +1,0 @@
-Hyphenation patterns for Modern Greek, monotonic (el-monoton), version 5.0.
-Copyright (C) 2008-2011 Dimitrios Filippou
-Authors: Dimitrios Filippou.
-
-From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
-upstream/hyph-el-monoton.tex is the original source, and upstream/hyph-el-monoton.pat.txt its plain patterns, copied unchanged.
-Litryn's packs/el-monoton.hyph is generated from hyph-el-monoton.pat.txt by tools/compile_hyphenation.py.
-
-Licence: MIT, chosen among those the file offers (MIT, LPPL-1.3c); see LICENSE.

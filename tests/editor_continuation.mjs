@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { VisualContinuation } from '../apps/editor/src/core/visual_continuation.ts';
+import { VisualContinuation } from '../apps/editor/src/visual_continuation.ts';
 const q = new VisualContinuation();
 assert.equal(q.append('x'), false);
 assert(q.begin('1', '2'));
@@ -20,7 +20,7 @@ assert(q.active);
 q.finish();
 assert(q.begin('1', '3'));
 for (const bad of ['', '\n', '\r', '\0', '\ud800']) assert(!q.append(bad));
-// No payload ceiling (DEVELOPMENT "No artificial limits"): a value past 64 KiB is one command of its own.
+// No payload ceiling (ROADMAP D11): a value past 64 KiB is one command of its own.
 assert(q.append('a'.repeat(65537)));
 assert(q.append('a'.repeat(65536)));
 assert.equal(q.take().length, 65537);
@@ -87,25 +87,12 @@ assert(paste.appendPaste('é\n\\strong{x}\n'));
 assert(paste.append('after'));
 assert(paste.appendAction(2));
 assert.deepEqual(paste.takeCommand(), { text: 'before', action: 0 });
-assert.deepEqual(paste.takeCommand(), { text: 'é\n\\strong{x}\n', action: 0, paste: true });
+assert.deepEqual(paste.takeCommand(), { text: 'é\n\\strong{x}\n', action: 0 });
 assert.deepEqual(paste.takeCommand(), { text: 'after', action: 0 });
 assert.equal(paste.takeCommand().action, 2);
 assert.equal(paste.pendingBytes, 0);
 paste.finish();
 assert(!paste.appendPaste('late'));
-
-// Shift+Enter while an edit lands: a line break, a command of its own between the typing.
-const broken = new VisualContinuation();
-assert(broken.begin('1', '1'));
-assert(broken.append('ab'));
-assert(broken.appendBreak());
-assert(broken.append('cd'));
-assert(!broken.append('\n'), 'a typed newline is no line break');
-assert.deepEqual(broken.takeCommand(), { text: 'ab', action: 0 });
-assert.deepEqual(broken.takeCommand(), { text: '\n', action: 0, paste: true });
-assert.deepEqual(broken.takeCommand(), { text: 'cd', action: 0 });
-broken.finish();
-assert(!broken.appendBreak());
 assert(paste.begin('1', '2'));
 for (const invalid of ['', '\r', '\0', '\x01', '\x0b', '\x7f', '\ud800'])
     assert(!paste.appendPaste(invalid));
@@ -121,54 +108,4 @@ assert.deepEqual(paste.recoveryActions, [
 assert(!paste.begin('2', '1'));
 console.log(
     'PASS pending literal paste: independent command boundary, normalized multiline admission, exact limits and interrupted recovery',
-);
-
-// A caret key pressed while an edit lands is carried in order, between the text around it: it
-// joins no typing, deletes nothing counted with Backspace, and moves nothing in recovered text.
-const moves = new VisualContinuation();
-assert(!moves.appendMove({ key: 'ArrowLeft', shift: false, unit: false }));
-assert(moves.begin('4', '1'));
-assert(moves.append('ab'));
-assert(moves.appendMove({ key: 'ArrowLeft', shift: true, unit: true }));
-assert(moves.append('c'));
-assert(moves.appendAction(2));
-assert(moves.appendMove({ key: 'End', shift: false, unit: false }));
-assert(moves.appendAction(2));
-for (const invalid of [
-    { key: 'PageUp', shift: false, unit: true },
-    { key: 'a', shift: false, unit: false },
-    null,
-])
-    assert(!moves.appendMove(invalid));
-// PageDown and PageUp, and Ctrl+Home and Ctrl+End to the story's edges, are carried too.
-{
-    const pages = new VisualContinuation();
-    assert(pages.begin('4', '1'));
-    for (const move of [
-        { key: 'PageDown', shift: true, unit: false },
-        { key: 'End', shift: false, unit: true },
-    ]) {
-        assert(pages.appendMove(move));
-        assert.deepEqual(pages.takeCommand().move, move);
-    }
-}
-assert.deepEqual(moves.takeCommand(), { text: 'ab', action: 0 });
-assert.deepEqual(moves.takeCommand().move, { key: 'ArrowLeft', shift: true, unit: true });
-assert.deepEqual(moves.takeCommand(), { text: 'c', action: 0 });
-assert.equal(moves.countAction(2), 1);
-assert.equal(moves.takeCommand().action, 2);
-assert.equal(moves.nextAction(), 0);
-assert.equal(moves.takeCommand().move.key, 'End');
-assert(moves.appendMove({ key: 'ArrowDown', shift: false, unit: false }));
-assert(moves.append('d'));
-moves.moved = true;
-moves.interrupt();
-assert.equal(moves.recovery, 'd');
-assert.deepEqual(moves.recoveryActions, [
-    { text: '', action: 2 },
-    { text: 'd', action: 0 },
-]);
-assert(!moves.moved);
-console.log(
-    'PASS caret keys and line breaks carried in order between typing and deletions, never recovered as text',
 );

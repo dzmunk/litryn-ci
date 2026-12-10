@@ -15,7 +15,7 @@ typedef struct litryn_evaluated_identity
 
 typedef struct litryn_evaluated_limits
 {
-    size_t bytes, records, visits, depth, storage_bytes;
+    size_t bytes, records, visits, depth, storage_bytes, query_visits, candidates;
 } litryn_evaluated_limits;
 
 typedef struct litryn_evaluated_call_input
@@ -23,7 +23,6 @@ typedef struct litryn_evaluated_call_input
     const litryn_content_command *command;
     const litryn_command_binding *binding;
     litryn_content_generator setup;
-    bool problem; /* A problem's stand-in (LANGUAGE "Problems and their stand-ins"). */
 } litryn_evaluated_call_input;
 
 typedef struct litryn_evaluated_request
@@ -39,11 +38,6 @@ typedef struct litryn_evaluated_request
     const litryn_source *story_source;
     const litryn_authored_result *story_authored;
     const litryn_authored_handle *story_content;
-    /* Optional, borrowed during creation: the view whose realization the realization took but for
-     * one paragraph (litryn_content_realization_spliced). The view then takes that view's records
-     * but for the paragraph's and checks the paragraph's alone (PUBLISHING "The
-     * paragraph-local edit"); when they are not the records it took, it makes them all. */
-    const litryn_evaluated_view *last;
 } litryn_evaluated_request;
 
 typedef struct litryn_evaluated_bytes
@@ -76,7 +70,6 @@ typedef struct litryn_evaluated_call
     size_t first_definition, definition_count; /* The called declaration, copied once. */
     size_t first_field, field_count;
     size_t occurrence_count;
-    bool problem; /* It stands in for a problem, which the editor marks where it is set. */
 } litryn_evaluated_call;
 
 typedef struct litryn_evaluated_component
@@ -144,12 +137,8 @@ typedef struct litryn_evaluated_snapshot
     const litryn_evaluated_chunk_bases *bases; /* Per chunk. */
     const litryn_text_boundary *boundaries;
     size_t boundary_count;
-    /* The typography's contexts, which the view holds (litryn_typography_store): their text
-     * values (font family, language, maths font) address context_text. */
-    const litryn_typography_context *contexts;
+    const litryn_typography_context *contexts; /* family/language offsets address bytes. */
     size_t context_count;
-    const unsigned char *context_text;
-    size_t context_text_length;
     const litryn_evaluated_occurrence *occurrences;
     size_t occurrence_count;
     const litryn_evaluated_forward *forwards;
@@ -176,8 +165,13 @@ typedef struct litryn_evaluated_report
     litryn_evaluated_outcome outcome;
     litryn_evaluated_view *view;
     litryn_evaluated_work work;
-    bool spliced; /* Its records taken from the request's last view but for one paragraph's. */
 } litryn_evaluated_report;
+
+typedef struct litryn_evaluated_target
+{
+    litryn_u64 publication;
+    size_t component;
+} litryn_evaluated_target;
 
 /* Borrow everything only during creation. Own all exported records/bytes afterward, items and
  * mappings by holding the itemization's chunks (whose allocator must outlive the view).
@@ -190,18 +184,18 @@ litryn_result litryn_evaluated_create(litryn_allocator allocator,
 void litryn_evaluated_destroy(litryn_evaluated_view *view);
 litryn_result litryn_evaluated_get(const litryn_evaluated_view *view,
                                    litryn_evaluated_snapshot *out);
-/* The realization a view was made from, as the view holds it: what a later realization of the
- * same story may take (litryn_content_realize_splice). Borrowed from the view. */
-litryn_result litryn_evaluated_realized(const litryn_evaluated_view *view,
-                                        litryn_content_realized *out);
-/* Whether `view` took `last`'s records but for one paragraph (litryn_evaluated_request.last), and
- * which: every other chunk is the one `last` held at its index, those past the paragraph moved by
- * its differences, and the contexts and occurrences are `last`'s. */
-bool litryn_evaluated_taken_from(const litryn_evaluated_view *view,
-                                 const litryn_evaluated_view *last, size_t *paragraph);
-/* Whether two views hold the same records, contexts, occurrences, bases and charged work: the
- * oracle for a view that took the last one's (litryn_evaluated_request.last). */
-bool litryn_evaluated_equal(const litryn_evaluated_view *a, const litryn_evaluated_view *b);
+litryn_result litryn_evaluated_select(const litryn_evaluated_view *view,
+                                      litryn_evaluated_target target,
+                                      litryn_evaluated_component *out);
+/* Exact UTF-8 range within one paragraph, nonempty. Returns unique outermost
+ * candidates, including ambiguous collapsed-space suppliers. No editing authority.
+ * Query visits and candidate count bounded independently. Any failure preserves
+ * count AND the complete caller array. Scratch is snapshot-owned immutable indexes;
+ * query itself performs no allocation. */
+litryn_result litryn_evaluated_hit(const litryn_evaluated_view *view, litryn_u64 publication,
+                                   size_t paragraph, size_t start, size_t length,
+                                   litryn_evaluated_target *targets, size_t capacity,
+                                   size_t *count);
 /* Frame construction only: the original materialized input must still be alive.
  * Detached read-only queries never consult this transient association token. */
 litryn_result litryn_evaluated_validate_input(const litryn_evaluated_view *,

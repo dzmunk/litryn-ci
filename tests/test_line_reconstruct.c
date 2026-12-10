@@ -246,8 +246,8 @@ static bool finish(setup *s, backend *b, litryn_layout_unit measure)
     CHECK(litryn_typesetting_shape(litryn_allocator_system(), &tq, &s->original) == LITRYN_OK);
     CHECK(s->original.outcome == LITRYN_TYPESETTING_SHAPED);
     CHECK(litryn_typesetting_get(s->original.result, &s->tv) == LITRYN_OK);
-    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s->original.result, NULL,
-                                   &s->breaks) == LITRYN_OK);
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s->original.result, &s->breaks) ==
+          LITRYN_OK);
     litryn_lineflow_request fq = {.linebreak = s->breaks.result, .max_inline_advance = measure};
     CHECK(litryn_lineflow_build(litryn_allocator_system(), &fq, &s->handoff) == LITRYN_OK);
     if (s->handoff.outcome != LITRYN_LINEFLOW_RESHAPE_REQUIRED)
@@ -349,8 +349,8 @@ static bool ranges(void)
         litryn_typesetting_glyph old[32];
         litryn_typesetting_cluster oldc[32];
         CHECK(s.tv.glyph_count < 32 && s.tv.cluster_count < 32);
-        memcpy(old, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof *old);
-        memcpy(oldc, s.tv.pieces->clusters, s.tv.cluster_count * sizeof *oldc);
+        memcpy(old, s.tv.glyphs, s.tv.glyph_count * sizeof *old);
+        memcpy(oldc, s.tv.clusters, s.tv.cluster_count * sizeof *oldc);
         litryn_line_reconstruct_report r;
         litryn_line_reconstruct_view v;
         CHECK(reconstruct(&s, &b, &r, &v));
@@ -358,8 +358,8 @@ static bool ranges(void)
               v.patches[0].logical_length == 5 - cases[i].left);
         CHECK(v.patches[1].logical_start == 5 && v.patches[1].logical_length == cases[i].right - 5);
         CHECK(r.work.retries == cases[i].retries && r.work.shaper_calls == 2 + cases[i].retries);
-        CHECK(memcmp(old, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof *old) == 0);
-        CHECK(memcmp(oldc, s.tv.pieces->clusters, s.tv.cluster_count * sizeof *oldc) == 0);
+        CHECK(memcmp(old, s.tv.glyphs, s.tv.glyph_count * sizeof *old) == 0);
+        CHECK(memcmp(oldc, s.tv.clusters, s.tv.cluster_count * sizeof *oldc) == 0);
         for (size_t j = 0; j < b.shapes; ++j)
         {
             const litryn_typesetting_shape_request *q = &b.calls[j];

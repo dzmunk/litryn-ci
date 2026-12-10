@@ -25,8 +25,8 @@ static bool open_fonts_namespace(test_allocator_state *a, litryn_font_opentype *
     for (size_t i = 0; i < 4; ++i)
     {
         char path[1024];
-        int n = snprintf(path, sizeof(path), "%s/dependencies/fonts/tinos/Tinos-%s.ttf",
-                         LITRYN_TEST_ROOT, names[i]);
+        int n = snprintf(path, sizeof(path), "%s/tests/fonts/tinos/Tinos-%s.ttf", LITRYN_TEST_ROOT,
+                         names[i]);
         CHECK(n > 0 && (size_t)n < sizeof(path));
         CHECK(read_fixture(ligatures && i == 0
                                ? (ligatures == 2 ? LITRYN_TEST_ROOT

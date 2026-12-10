@@ -8,7 +8,7 @@ import { createEditorHost } from '../editor/host/session.mjs';
 import { connectPublishing } from './client.mjs';
 export { SDK_VERSION, nextCommand } from './client.mjs';
 const sha = (bytes) => createHash('sha256').update(bytes).digest('hex');
-// `mathFont`, optional, is the release's maths face (LANGUAGE §7), which the worker adds to a
+// `mathFont`, optional, is the release's maths face (LANGUAGE_12 §7), which the worker adds to a
 // document holding maths or Lua; the browser engine embeds the same face, so hosts agree only
 // when the caller supplies it.
 export async function createNativePublishing({ worker: executable, assets, fonts, mathFont }) {
@@ -21,11 +21,17 @@ export async function createNativePublishing({ worker: executable, assets, fonts
     fonts = fonts.map((file) => path.resolve(file));
     const manifest = JSON.parse(await fs.readFile(path.join(assets, 'manifest.json'), 'utf8'));
     if (
-        manifest.version !== 13 ||
+        manifest.version !== 8 ||
         manifest.execution !== 'native' ||
         sha(await fs.readFile(executable)) !== manifest.workerSha256
     )
         throw Error('Native publishing worker/asset mismatch');
+    const projectBytes = await fs.readFile(path.join(assets, 'project-assets.json'));
+    if (
+        projectBytes.byteLength > 4 * 1048576 ||
+        sha(projectBytes) !== manifest.files['project-assets.json']
+    )
+        throw Error('Project asset mismatch');
     const fontIdentities = await Promise.all(
         fonts.map(async (file) => ({
             name: path.basename(file),
@@ -33,6 +39,7 @@ export async function createNativePublishing({ worker: executable, assets, fonts
         })),
     );
     const worker = new EditorWorker(path.resolve(executable), [
+        '--evaluate',
         'Tinos',
         ...fonts.map((f) => path.resolve(f)),
         ...(mathFont === undefined ? [] : [path.resolve(mathFont)]),
@@ -43,8 +50,7 @@ export async function createNativePublishing({ worker: executable, assets, fonts
             starter: Buffer.from('\\paginate(text){Litryn.}\n'),
             manifest,
             fontIdentities,
-            // A portable project's faces and license: the app's served files.
-            projectAssets: (name) => fs.readFile(path.join(assets, path.basename(name))),
+            projectAssets: JSON.parse(projectBytes),
         });
         return await connectPublishing({
             state: async () => host.snapshot(),

@@ -10,7 +10,7 @@ const engine = await createNativePublishing({
     worker,
     assets: nativeAssets,
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((n) =>
-        path.resolve(`dependencies/fonts/tinos/Tinos-${n}.ttf`),
+        path.resolve(`tests/fonts/tinos/Tinos-${n}.ttf`),
     ),
 });
 let native;

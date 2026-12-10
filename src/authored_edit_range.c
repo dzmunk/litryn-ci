@@ -2,17 +2,40 @@
 #include "authored_edit_context.h"
 #include "authored_edit_format.h"
 #include "authored_edit_private.h"
-#include "authored_edit_range_internal.h"
 #include "authored_edit_text.h"
 #include "authored_plan_build.h"
 #include "authored_wrapper.h"
 #include "command_names.h"
-#include "held_text.h"
 #include "presentation_value.h"
 #include "source_cursor.h"
 #include "syntax_internal.h"
 #include "utf8.h"
 #include <string.h>
+
+typedef struct format_paragraph
+{
+    litryn_authored_formatted_text current;
+    litryn_authored_handle owner;
+    size_t start, end, syntax_entry, body_index;
+} format_paragraph;
+
+struct litryn_authored_format_range
+{
+    litryn_allocator allocator;
+    litryn_authored_format_range_request request;
+    size_t count, allocation_size;
+    litryn_authored_handle body;
+    size_t first_owner, owner_count;
+    litryn_authored_origin edges[2];
+    bool edge_marker[2];
+    bool persistent_right; /* Scoped native breaks never publish an interior vacancy. */
+
+    litryn_u64 syntax_publication;
+    bool paragraph_scope;
+    litryn_authored_handle scope_owner;
+    litryn_authored_origin paragraph_style; /* Proved existing symbol; zero means new scope. */
+    format_paragraph paragraphs[];
+};
 
 void litryn_authored_format_range_destroy(litryn_authored_format_range *range)
 {
@@ -49,41 +72,10 @@ litryn_authored_format_range_paragraph(const litryn_authored_format_range *range
     return LITRYN_OK;
 }
 
-litryn_result litryn_authored_format_range_atoms(const litryn_authored_format_range *range,
-                                                 bool *out_atoms,
-                                                 litryn_authored_edit_measurement *work)
-{
-    if (range == NULL || out_atoms == NULL || work == NULL)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out_atoms = false;
-    for (size_t i = 0; i < range->count && !*out_atoms; ++i)
-    {
-        const litryn_authored_profile_projection *projection =
-            range->paragraphs[i].current.projection;
-        const size_t events = litryn_authored_profile_projection_event_count(projection);
-        for (size_t k = 0; k < events && !*out_atoms; ++k)
-        {
-            litryn_authored_profile_event event;
-            const litryn_result status =
-                litryn_authored_profile_projection_event(projection, k, &event);
-            ++work->profile_events_inspected;
-            if (status != LITRYN_OK)
-            {
-                return status;
-            }
-            *out_atoms = event.kind == LITRYN_AUTHORED_PROFILE_ATOM;
-        }
-    }
-    return LITRYN_OK;
-}
-
-litryn_result litryn_edit_range_format_child(const litryn_authored_result *result,
-                                             litryn_authored_handle body, size_t index,
-                                             litryn_authored_handle *child,
-                                             litryn_authored_origin *origin,
-                                             litryn_authored_edit_measurement *work)
+static litryn_result format_child(const litryn_authored_result *result, litryn_authored_handle body,
+                                  size_t index, litryn_authored_handle *child,
+                                  litryn_authored_origin *origin,
+                                  litryn_authored_edit_measurement *work)
 {
     litryn_result status = litryn_authored_result_child(result, body, index, child);
     if (status == LITRYN_OK)
@@ -115,7 +107,7 @@ static litryn_result format_child_index(const litryn_authored_result *result,
         const size_t mid = low + (high - low) / 2;
         litryn_authored_handle child;
         litryn_authored_origin here;
-        status = litryn_edit_range_format_child(result, body, mid, &child, &here, work);
+        status = format_child(result, body, mid, &child, &here, work);
         if (status != LITRYN_OK)
         {
             return status;
@@ -133,7 +125,7 @@ static litryn_result format_child_index(const litryn_authored_result *result,
     if (low < count)
     {
         litryn_authored_handle child;
-        status = litryn_edit_range_format_child(result, body, low, &child, &origin, work);
+        status = format_child(result, body, low, &child, &origin, work);
         if (status == LITRYN_OK && litryn_authored_handle_equal(child, wanted))
         {
             *out = low;
@@ -266,7 +258,7 @@ static litryn_result format_range_create(litryn_allocator allocator,
     {
         ++work.formatting_body_owners;
         litryn_authored_handle child;
-        status = litryn_edit_range_format_child(r->result, body, index, &child, &origin, &work);
+        status = format_child(r->result, body, index, &child, &origin, &work);
         if (status != LITRYN_OK)
         {
             goto done;
@@ -430,7 +422,7 @@ static litryn_result format_range_create(litryn_allocator allocator,
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
             goto done;
         }
-        litryn_edit_paragraph_context paragraph = {0};
+        litryn_edit_paragraph_context paragraph;
         status = litryn_edit_find_scoped_paragraph_context(r->syntax, r->result, child, scope,
                                                            &paragraph, &work, &capability);
         if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
@@ -464,12 +456,20 @@ done:
     return status;
 }
 
+litryn_result litryn_authored_format_range_create(
+    litryn_allocator allocator, const litryn_authored_format_range_request *request,
+    litryn_authored_format_range **out_range, litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement)
+{
+    return format_range_create(allocator, request, NULL, out_range, out_capability,
+                               out_measurement);
+}
+
 /* The last child of `content` starting at or before `start`, as one more than its index; 0 when
  * none does. */
-litryn_result litryn_edit_range_child_before(const litryn_authored_result *result,
-                                             litryn_authored_handle content, size_t count,
-                                             size_t start, size_t *out,
-                                             litryn_authored_edit_measurement *work)
+static litryn_result child_before(const litryn_authored_result *result,
+                                  litryn_authored_handle content, size_t count, size_t start,
+                                  size_t *out, litryn_authored_edit_measurement *work)
 {
     size_t low = 0;
     size_t high = count;
@@ -478,8 +478,7 @@ litryn_result litryn_edit_range_child_before(const litryn_authored_result *resul
         size_t mid = low + (high - low) / 2;
         litryn_authored_handle child;
         litryn_authored_origin here;
-        litryn_result status =
-            litryn_edit_range_format_child(result, content, mid, &child, &here, work);
+        litryn_result status = format_child(result, content, mid, &child, &here, work);
         if (status != LITRYN_OK)
         {
             return status;
@@ -508,7 +507,7 @@ static bool text_container(litryn_authored_core_form core)
 }
 
 /* A table, list or figure written on its own lines after other text is a standalone construct in
- * its Content, not a Paragraph (LANGUAGE §8): the text stands in a Paragraph of its body,
+ * its Content, not a Paragraph (LANGUAGE_12 §8): the text stands in a Paragraph of its body,
  * through any such construct nested in it (a row or an item on its own lines is one too, so the
  * Paragraph found may be a bare cell's own, in its row's Content). Edits planned there take the
  * outcomes of the same table held in a Paragraph (table_cell_deletion, table_row_lines_deletion).
@@ -538,15 +537,14 @@ static litryn_result standalone_paragraph(const litryn_authored_result *result,
                 return LITRYN_OK;
             }
             size_t low = 0;
-            status =
-                litryn_edit_range_child_before(result, at, info.child_count, start, &low, work);
+            status = child_before(result, at, info.child_count, start, &low, work);
             litryn_authored_handle inner;
             litryn_authored_origin here;
             if (status != LITRYN_OK || !low)
             {
                 return status;
             }
-            status = litryn_edit_range_format_child(result, at, low - 1, &inner, &here, work);
+            status = format_child(result, at, low - 1, &inner, &here, work);
             if (status != LITRYN_OK || here.source_entry || start - here.start >= here.length)
             {
                 return status;
@@ -616,8 +614,7 @@ static litryn_result standalone_paragraph(const litryn_authored_result *result,
         size_t low = 0;
         if (status == LITRYN_OK)
         {
-            status = litryn_edit_range_child_before(result, inner, inner_info.child_count, start,
-                                                    &low, work);
+            status = child_before(result, inner, inner_info.child_count, start, &low, work);
         }
         litryn_authored_origin here;
         if (status != LITRYN_OK || !low)
@@ -625,7 +622,7 @@ static litryn_result standalone_paragraph(const litryn_authored_result *result,
             return status;
         }
         body = inner;
-        status = litryn_edit_range_format_child(result, inner, low - 1, &at, &here, work);
+        status = format_child(result, inner, low - 1, &at, &here, work);
         if (status != LITRYN_OK)
         {
             return status;
@@ -708,7 +705,7 @@ static litryn_result cell_at(const litryn_authored_result *result, litryn_author
         }
         if (info.kind != LITRYN_AUTHORED_CONTENT && info.kind != LITRYN_AUTHORED_PARAGRAPH &&
             info.kind != LITRYN_AUTHORED_STRONG && info.kind != LITRYN_AUTHORED_EMPHASIS &&
-            info.kind != LITRYN_AUTHORED_STRIKE && info.kind != LITRYN_AUTHORED_UNDERLINE)
+            info.kind != LITRYN_AUTHORED_STRIKE)
         {
             return LITRYN_OK;
         }
@@ -720,7 +717,7 @@ static litryn_result cell_at(const litryn_authored_result *result, litryn_author
                 litryn_authored_handle child;
                 litryn_authored_origin whole;
                 litryn_authored_node_info kind;
-                status = litryn_edit_range_format_child(result, node, i, &child, &whole, &work);
+                status = format_child(result, node, i, &child, &whole, &work);
                 if (status == LITRYN_OK)
                 {
                     status = litryn_authored_result_node(result, child, &kind);
@@ -737,14 +734,14 @@ static litryn_result cell_at(const litryn_authored_result *result, litryn_author
             }
         }
         size_t low = 0;
-        status = litryn_edit_range_child_before(result, node, info.child_count, at, &low, &work);
+        status = child_before(result, node, info.child_count, at, &low, &work);
         litryn_authored_handle child;
         litryn_authored_origin whole;
         if (status != LITRYN_OK || !low)
         {
             return status;
         }
-        status = litryn_edit_range_format_child(result, node, low - 1, &child, &whole, &work);
+        status = format_child(result, node, low - 1, &child, &whole, &work);
         if (status != LITRYN_OK || !strictly_inside(whole, at))
         {
             return status;
@@ -869,8 +866,8 @@ litryn_result litryn_authored_content_format_range_create(
             goto done;
         }
         size_t low = 0;
-        status = litryn_edit_range_child_before(request->result, scope.content, body.child_count,
-                                                origin.start, &low, &work);
+        status = child_before(request->result, scope.content, body.child_count, origin.start, &low,
+                              &work);
         if (status != LITRYN_OK)
         {
             goto done;
@@ -882,8 +879,7 @@ litryn_result litryn_authored_content_format_range_create(
         }
         litryn_authored_handle paragraph;
         litryn_authored_origin here;
-        status = litryn_edit_range_format_child(request->result, scope.content, low - 1, &paragraph,
-                                                &here, &work);
+        status = format_child(request->result, scope.content, low - 1, &paragraph, &here, &work);
         if (status != LITRYN_OK)
         {
             goto done;
@@ -994,11 +990,44 @@ done:
     return status;
 }
 
+/* Deletion across a block's paragraphs. A \block body's paragraphs are transparent flow in the
+ * root Paragraph holding the block: Text and ParagraphSeparator children of one Content, not
+ * Paragraph nodes, so the format range (one projected segment per Paragraph) cannot hold them. */
+static litryn_result flow_byte(const litryn_authored_text_edit_request *r, size_t at,
+                               unsigned char *out, litryn_authored_edit_measurement *work)
+{
+    ++work->context_bytes_inspected;
+    ++work->source_bytes_copied;
+    return litryn_source_copy(r->source, r->expected_revision, at, 1, out);
+}
+
+static bool flow_space(unsigned char byte)
+{
+    return byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r';
+}
+
+/* Whether [from, to) holds whitespace only. */
+static litryn_result flow_blank(const litryn_authored_text_edit_request *r, size_t from, size_t to,
+                                bool *out, litryn_authored_edit_measurement *work)
+{
+    *out = true;
+    for (size_t at = from; at < to && *out; ++at)
+    {
+        unsigned char byte;
+        const litryn_result status = flow_byte(r, at, &byte, work);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        *out = flow_space(byte);
+    }
+    return LITRYN_OK;
+}
+
 /* The child of `owner` holding byte `at` (its whole origin), or null. */
-litryn_result litryn_edit_range_flow_child(const litryn_authored_result *result,
-                                           litryn_authored_handle owner, size_t at,
-                                           litryn_authored_handle *out, size_t *index,
-                                           litryn_authored_edit_measurement *work)
+static litryn_result flow_child(const litryn_authored_result *result, litryn_authored_handle owner,
+                                size_t at, litryn_authored_handle *out, size_t *index,
+                                litryn_authored_edit_measurement *work)
 {
     *out = litryn_authored_handle_null();
     litryn_authored_node_info info;
@@ -1010,7 +1039,7 @@ litryn_result litryn_edit_range_flow_child(const litryn_authored_result *result,
     while (status == LITRYN_OK && low < high)
     {
         const size_t mid = low + (high - low) / 2;
-        status = litryn_edit_range_format_child(result, owner, mid, &child, &whole, work);
+        status = format_child(result, owner, mid, &child, &whole, work);
         if (status == LITRYN_OK && !whole.source_entry && whole.start <= at)
         {
             low = mid + 1;
@@ -1022,7 +1051,7 @@ litryn_result litryn_edit_range_flow_child(const litryn_authored_result *result,
     }
     if (status == LITRYN_OK && low)
     {
-        status = litryn_edit_range_format_child(result, owner, low - 1, &child, &whole, work);
+        status = format_child(result, owner, low - 1, &child, &whole, work);
         if (status == LITRYN_OK && at - whole.start < whole.length + 1)
         {
             *out = child;
@@ -1034,9 +1063,9 @@ litryn_result litryn_edit_range_flow_child(const litryn_authored_result *result,
 
 /* Whether position `at` of Text `text` is a boundary deletion may cut: a fragment edge, or a
  * scalar boundary inside literal bytes. */
-litryn_result litryn_edit_range_flow_cut(const litryn_authored_text_edit_request *r,
-                                         litryn_authored_handle text, size_t at, bool *out,
-                                         litryn_authored_edit_measurement *work)
+static litryn_result flow_cut(const litryn_authored_text_edit_request *r,
+                              litryn_authored_handle text, size_t at, bool *out,
+                              litryn_authored_edit_measurement *work)
 {
     *out = false;
     size_t count;
@@ -1074,9 +1103,8 @@ litryn_result litryn_edit_range_flow_cut(const litryn_authored_text_edit_request
 }
 
 /* Whether Text `text` is clean and editable here: no literal-group or invalid fragment. */
-litryn_result litryn_edit_range_flow_text(const litryn_authored_result *result,
-                                          litryn_authored_handle text, bool *out,
-                                          litryn_authored_edit_measurement *work)
+static litryn_result flow_text(const litryn_authored_result *result, litryn_authored_handle text,
+                               bool *out, litryn_authored_edit_measurement *work)
 {
     litryn_authored_node_info info;
     litryn_result status = litryn_authored_result_node(result, text, &info);
@@ -1099,17 +1127,1978 @@ litryn_result litryn_edit_range_flow_text(const litryn_authored_result *result,
     return status;
 }
 
+/* A flow and the scopes around it, down from the root Paragraph: level 0 is that Paragraph, each
+ * further level the body of a scope written in the level above. A \block's body is a paragraph
+ * scope, its braces paragraph edges; a \format family scope's body and a fixed wrapper's (\strong,
+ * \emph, \strike: its own children) are inline, the paragraph they are in going on outside them.
+ */
+typedef struct flow_level
+{
+    litryn_authored_handle owner;
+    size_t index;                  /* The child holding the next level, or the Text sought. */
+    size_t start, end;             /* Between the scope's delimiters (level 0: its whole). */
+    size_t whole_start, whole_end; /* The scope's whole construct in the level above. */
+    bool inline_scope;
+} flow_level;
+
+enum
+{
+    FLOW_LEVELS = 32
+};
+
+typedef struct flow_path
+{
+    flow_level level[FLOW_LEVELS];
+    size_t count;
+} flow_path;
+
+/* Whether child `node` is a scope flow goes into: *out_body its body (a fixed wrapper's is its own
+ * children), null for any other child, and whether that body is inline. */
+static litryn_result flow_scope(const litryn_authored_result *result, litryn_authored_handle node,
+                                litryn_authored_handle *out_body, bool *out_inline,
+                                litryn_authored_edit_measurement *work)
+{
+    *out_body = litryn_authored_handle_null();
+    *out_inline = false;
+    litryn_authored_node_info info;
+    litryn_result status = litryn_authored_result_node(result, node, &info);
+    ++work->authored_records_inspected;
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    if (info.kind == LITRYN_AUTHORED_STRONG || info.kind == LITRYN_AUTHORED_EMPHASIS ||
+        info.kind == LITRYN_AUTHORED_STRIKE)
+    {
+        if (!info.flags && !info.issue_count)
+        {
+            *out_body = node;
+            *out_inline = true;
+        }
+        return LITRYN_OK;
+    }
+    litryn_authored_construct_info construct = {0};
+    if (info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        status = litryn_authored_result_construct(result, node, &construct);
+        ++work->authored_records_inspected;
+    }
+    if (status != LITRYN_OK || info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION ||
+        !construct.complete ||
+        (construct.core_form != LITRYN_AUTHORED_CORE_BLOCK &&
+         construct.core_form != LITRYN_AUTHORED_CORE_STYLE))
+    {
+        return status;
+    }
+    for (size_t e = 0; status == LITRYN_OK && e < info.entry_count; ++e)
+    {
+        litryn_authored_entry entry;
+        status = litryn_authored_result_entry(result, node, e, &entry);
+        ++work->authored_records_inspected;
+        if (status == LITRYN_OK && entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
+        {
+            *out_body = entry.target;
+        }
+    }
+    *out_inline = construct.core_form == LITRYN_AUTHORED_CORE_STYLE;
+    return status;
+}
+
+/* Scope body `owner`'s interior, between its open and close delimiters; *found false where it has
+ * no such clean pair. */
+static litryn_result flow_interior(const litryn_authored_result *result,
+                                   litryn_authored_handle owner, size_t *out_start, size_t *out_end,
+                                   bool *found, litryn_authored_edit_measurement *work)
+{
+    *found = false;
+    litryn_authored_node_info info;
+    litryn_result status = litryn_authored_result_node(result, owner, &info);
+    ++work->authored_records_inspected;
+    if (status != LITRYN_OK || info.flags || info.issue_count)
+    {
+        return status;
+    }
+    litryn_authored_origin open = {0}, close = {0}, body = {0};
+    size_t roles = 0;
+    for (size_t i = 0; i < info.origin_count; ++i)
+    {
+        litryn_authored_origin origin;
+        status = litryn_authored_result_origin(result, owner, i, &origin);
+        ++work->authored_records_inspected;
+        if (status != LITRYN_OK || origin.source_entry)
+        {
+            return status;
+        }
+        if (origin.role == LITRYN_AUTHORED_ORIGIN_OPEN_DELIMITER)
+        {
+            open = origin;
+            ++roles;
+        }
+        else if (origin.role == LITRYN_AUTHORED_ORIGIN_CLOSE_DELIMITER)
+        {
+            close = origin;
+            ++roles;
+        }
+        else if (origin.role == LITRYN_AUTHORED_ORIGIN_BODY)
+        {
+            body = origin;
+            ++roles;
+        }
+    }
+    *found = roles == 3 && open.length && close.length && open.start + open.length == body.start &&
+             body.start + body.length == close.start;
+    *out_start = body.start;
+    *out_end = close.start;
+    return LITRYN_OK;
+}
+
+/* The flow down from `scope`'s child holding `first` to the deepest level whose children hold
+ * `first` and `last` apart, or hold `node` itself (*found); *out_last is the child holding `last`
+ * there. */
+static litryn_result flow_locate(const litryn_authored_text_edit_request *r,
+                                 litryn_authored_content_scope scope, size_t first, size_t last,
+                                 litryn_authored_handle node, flow_path *path, size_t *out_last,
+                                 bool *found, litryn_authored_edit_measurement *work)
+{
+    *found = false;
+    path->count = 0;
+    litryn_authored_handle owner;
+    size_t index = 0;
+    litryn_authored_origin whole = {0};
+    litryn_result status = flow_child(r->result, scope.content, first, &owner, &index, work);
+    if (status == LITRYN_OK && litryn_authored_handle_is_valid(owner))
+    {
+        status = litryn_edit_node_whole(r->result, owner, &whole);
+        ++work->authored_records_inspected;
+    }
+    if (status != LITRYN_OK || !litryn_authored_handle_is_valid(owner) || whole.source_entry)
+    {
+        return status;
+    }
+    path->level[0] = (flow_level){.owner = owner,
+                                  .start = whole.start,
+                                  .end = whole.start + whole.length,
+                                  .whole_start = whole.start,
+                                  .whole_end = whole.start + whole.length};
+    path->count = 1;
+    for (;;)
+    {
+        flow_level *level = &path->level[path->count - 1];
+        litryn_authored_handle a, b;
+        status = flow_child(r->result, level->owner, first, &a, &level->index, work);
+        if (status == LITRYN_OK)
+        {
+            status = flow_child(r->result, level->owner, last, &b, out_last, work);
+        }
+        if (status != LITRYN_OK || !litryn_authored_handle_is_valid(a) ||
+            !litryn_authored_handle_is_valid(b))
+        {
+            return status;
+        }
+        if (!litryn_authored_handle_equal(a, b) || litryn_authored_handle_equal(a, node))
+        {
+            *found = true;
+            return LITRYN_OK;
+        }
+        if (path->count == FLOW_LEVELS)
+        {
+            return LITRYN_OK;
+        }
+        flow_level next = {.owner = litryn_authored_handle_null()};
+        bool interior = false;
+        status = flow_scope(r->result, a, &next.owner, &next.inline_scope, work);
+        if (status == LITRYN_OK && litryn_authored_handle_is_valid(next.owner))
+        {
+            status = flow_interior(r->result, next.owner, &next.start, &next.end, &interior, work);
+        }
+        if (status == LITRYN_OK && interior)
+        {
+            status = litryn_edit_node_whole(r->result, a, &whole);
+            ++work->authored_records_inspected;
+        }
+        if (status != LITRYN_OK || !interior || whole.source_entry)
+        {
+            return status;
+        }
+        next.whole_start = whole.start;
+        next.whole_end = whole.start + whole.length;
+        path->level[path->count++] = next;
+    }
+}
+
+/* Whether only whitespace lies between `at`, in level `k`, and its paragraph's edge on one side
+ * (`backward`: before it): a ParagraphSeparator child (*separated), else the level's interior
+ * edge, past which an inline level's paragraph goes on in the level above. */
+static litryn_result flow_bound_blank(const litryn_authored_text_edit_request *r,
+                                      const flow_path *path, size_t k, size_t at, bool backward,
+                                      bool *blank, bool *separated,
+                                      litryn_authored_edit_measurement *work)
+{
+    *blank = true;
+    *separated = false;
+    for (;;)
+    {
+        const flow_level *level = &path->level[k];
+        litryn_authored_node_info info;
+        litryn_result status = litryn_authored_result_node(r->result, level->owner, &info);
+        ++work->authored_records_inspected;
+        size_t low = 0;
+        if (status == LITRYN_OK)
+        {
+            status = child_before(r->result, level->owner, info.child_count, at, &low, work);
+        }
+        size_t edge = backward ? level->start : level->end;
+        /* Nearest first: a separator bounds the paragraph; anything but blank Text is its text. */
+        const size_t first = backward ? low : (low ? low - 1 : 0);
+        for (size_t step = 0; status == LITRYN_OK && step < info.child_count; ++step)
+        {
+            if (backward ? step >= first : first + step >= info.child_count)
+            {
+                break;
+            }
+            const size_t c = backward ? first - 1 - step : first + step;
+            litryn_authored_handle child;
+            litryn_authored_origin whole;
+            litryn_authored_node_info kind;
+            status = format_child(r->result, level->owner, c, &child, &whole, work);
+            if (status == LITRYN_OK)
+            {
+                status = litryn_authored_result_node(r->result, child, &kind);
+                ++work->authored_records_inspected;
+            }
+            if (status != LITRYN_OK || whole.source_entry)
+            {
+                *blank = false;
+                return status;
+            }
+            const size_t end = whole.start + whole.length;
+            if (backward ? whole.start >= at : end <= at)
+            {
+                continue;
+            }
+            if (kind.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR)
+            {
+                edge = backward ? end : whole.start;
+                *separated = true;
+                break;
+            }
+            if (kind.kind != LITRYN_AUTHORED_TEXT)
+            {
+                *blank = false;
+                return LITRYN_OK;
+            }
+            status = backward
+                         ? flow_blank(r, whole.start, at < end ? at : end, blank, work)
+                         : flow_blank(r, at > whole.start ? at : whole.start, end, blank, work);
+            if (status != LITRYN_OK || !*blank)
+            {
+                return status;
+            }
+        }
+        if (status == LITRYN_OK)
+        {
+            status = backward ? flow_blank(r, edge, at, blank, work)
+                              : flow_blank(r, at, edge, blank, work);
+        }
+        if (status != LITRYN_OK || !*blank || *separated || !level->inline_scope || !k)
+        {
+            return status;
+        }
+        at = backward ? level->whole_start : level->whole_end;
+        --k;
+    }
+}
+
+/* The byte beside `at`, in level `k`, on one side (`backward`: before it), out of an inline
+ * level's interior into the level above; *edge at a paragraph scope's edge, where it is 0. */
+static litryn_result flow_beside(const litryn_authored_text_edit_request *r, const flow_path *path,
+                                 size_t k, size_t at, bool backward, unsigned char *byte,
+                                 bool *edge, litryn_authored_edit_measurement *work)
+{
+    *byte = 0;
+    *edge = false;
+    for (;;)
+    {
+        const flow_level *level = &path->level[k];
+        if (backward ? at > level->start : at < level->end)
+        {
+            return flow_byte(r, backward ? at - 1 : at, byte, work);
+        }
+        if (!level->inline_scope || !k)
+        {
+            *edge = true;
+            return LITRYN_OK;
+        }
+        at = backward ? level->whole_start : level->whole_end;
+        --k;
+    }
+}
+
+/* The deletion [from, to) in level `k` of `path`, as written, or its replacement by the request's
+ * typed text. A deletion is refused where it would leave an inline scope no text (emptying a
+ * format) or a whole paragraph in it (its `\blankline{}` would take no caret), two ordinary spaces
+ * collapsing, an ordinary space at a paragraph's edge or `-` beside `-`; a `join` refuses a space
+ * either side too (hidden at its paragraph's edge before). A `whole` paragraph leaves
+ * `\blankline{}`. The caret stays at the deletion, beside what it touches: after the kept text
+ * before it, else before the text after it, past a scope's delimiters to that text. Typed text is
+ * encoded as typing writes it (explicit spaces where an ordinary one would merge or hide at an
+ * edge), the caret after it. The Unicode seams are the caller's to prove: the session reads them in
+ * the displayed text (litryn_editor_delete_validate_text_seam). */
+static litryn_result flow_remove(litryn_allocator allocator,
+                                 const litryn_authored_text_edit_request *r, const flow_path *path,
+                                 size_t k, size_t from, size_t to, bool whole, bool join,
+                                 litryn_authored_content_scope scope,
+                                 litryn_authored_edit_measurement work,
+                                 litryn_authored_text_edit_plan **out_plan,
+                                 litryn_authored_edit_disposition *out_disposition,
+                                 litryn_authored_edit_capability *out_capability,
+                                 litryn_authored_edit_measurement *out_measurement)
+{
+    const flow_level *level = &path->level[k];
+    litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    litryn_result status = LITRYN_OK;
+    const unsigned char *typed = r->replacement;
+    const size_t typed_length = r->replacement_length;
+    bool horizontal = false;
+    if (typed_length && (join || !litryn_edit_replacement_valid(typed, typed_length, &horizontal)))
+    {
+        return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_REPLACEMENT, work, out_plan,
+                                       out_disposition, out_capability, out_measurement);
+    }
+    if (level->inline_scope && !typed_length)
+    {
+        bool before = false, after = false;
+        status = flow_blank(r, level->start, from, &before, &work);
+        if (status == LITRYN_OK)
+        {
+            status = flow_blank(r, to, level->end, &after, &work);
+        }
+        /* A whole paragraph's `\blankline{}` takes a caret in a \format's body, a Content, and
+         * none among a fixed wrapper's own children (EDITING_PROFILES "Presentation flow
+         * profile"). */
+        litryn_authored_node_info owner = {0};
+        if (status == LITRYN_OK && whole)
+        {
+            status = litryn_authored_result_node(r->result, level->owner, &owner);
+            ++work.authored_records_inspected;
+        }
+        /* No text left, or a whole paragraph where its blank line could take no caret. */
+        if (status == LITRYN_OK &&
+            ((before && after) || (whole && owner.kind != LITRYN_AUTHORED_CONTENT)))
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_EMPTY_BLOCK;
+        }
+    }
+    unsigned char left = 0, right = 0;
+    bool left_edge = false, right_edge = false;
+    if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE &&
+        (!whole || typed_length))
+    {
+        status = flow_beside(r, path, k, from, true, &left, &left_edge, &work);
+        if (status == LITRYN_OK)
+        {
+            status = flow_beside(r, path, k, to, false, &right, &right_edge, &work);
+        }
+        left_edge = left_edge || flow_space(left);
+        right_edge = right_edge || flow_space(right);
+        if (status == LITRYN_OK && !typed_length &&
+            ((flow_space(right) && left_edge) || (flow_space(left) && right_edge) ||
+             (left == '-' && right == '-') || (join && (flow_space(left) || flow_space(right)))))
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+        }
+        /* As typing over a range in one paragraph: a space typed after `-`, or text before an
+         * opening brace, has no proof of its spelling here. */
+        if (status == LITRYN_OK && typed_length &&
+            ((litryn_edit_format_whitespace(typed[0]) && left == '-') || right == '{'))
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+        }
+    }
+    /* Typed text, encoded as typing writes it: explicit spaces where an ordinary one would merge
+     * with a kept space or hide at a paragraph's edge, `\\|` in a row's body. */
+    unsigned char local[256];
+    unsigned char *encoded = local;
+    size_t encoded_capacity = 0, used = 0;
+    bool pipe = false;
+    if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE && typed_length)
+    {
+        status = litryn_edit_pipe(r->syntax, from, typed, typed_length, &pipe, &work);
+        if (status == LITRYN_OK &&
+            !litryn_edit_encode_literal(NULL, &encoded_capacity, typed, typed_length, left_edge,
+                                        right_edge, pipe))
+        {
+            status = LITRYN_ERROR_OVERFLOW;
+        }
+        if (status == LITRYN_OK && encoded_capacity > sizeof(local))
+        {
+            status = litryn_edit_allocate_counted(allocator, encoded_capacity, 1, (void **)&encoded,
+                                                  &work);
+            if (status != LITRYN_OK)
+            {
+                encoded = local;
+            }
+        }
+        if (status == LITRYN_OK)
+        {
+            (void)litryn_edit_encode_literal(encoded, &used, typed, typed_length, left_edge,
+                                             right_edge, pipe);
+            work.replacement_bytes_inspected = typed_length;
+        }
+    }
+    static const unsigned char blank[] = "\\blankline{}";
+    const bool blanked = whole && !typed_length;
+    litryn_authored_plan_edit edit = {.start = from,
+                                      .delete_length = to - from,
+                                      .insert = typed_length ? encoded
+                                                : blanked    ? blank
+                                                             : NULL,
+                                      .insert_length = typed_length ? used
+                                                       : blanked    ? sizeof(blank) - 1
+                                                                    : 0};
+    if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        status = litryn_edit_join_inline_check(r->source, r->syntax, &edit, 1, &work, &capability);
+    }
+    if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE &&
+        (work.authored_records_inspected > scope.records ||
+         work.text_fragments_inspected > scope.records ||
+         work.context_bytes_inspected > scope.bytes))
+    {
+        status = LITRYN_ERROR_LIMIT;
+    }
+    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        if (encoded != local)
+        {
+            litryn_deallocate(allocator, encoded, encoded_capacity, 1);
+        }
+        return status != LITRYN_OK
+                   ? status
+                   : litryn_edit_unsupported(capability, work, out_plan, out_disposition,
+                                             out_capability, out_measurement);
+    }
+    const litryn_authored_edit_affinity affinity =
+        typed_length         ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS
+        : whole || left_edge ? LITRYN_AUTHORED_EDIT_BEFORE_NEXT
+                             : LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
+    size_t post = from;
+    if (typed_length)
+    {
+        post = from + used; /* After the typed text, inside the scope it was typed in. */
+    }
+    else if (!whole && affinity == LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS)
+    {
+        for (size_t j = k; j && path->level[j].inline_scope && post == path->level[j].start; --j)
+        {
+            post = path->level[j].whole_start;
+        }
+    }
+    else if (!whole)
+    {
+        size_t at = to;
+        for (size_t j = k; j && path->level[j].inline_scope && at == path->level[j].end; --j)
+        {
+            at = path->level[j].whole_end;
+        }
+        post = from + (at - to);
+    }
+    litryn_authored_text_edit_plan *plan = NULL;
+    litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
+    status = litryn_authored_plan_batch(
+        allocator,
+        (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                     r->expected_length},
+        &edit, 1, from, to, post, 0, affinity, affinity, LITRYN_AUTHORED_SELECTION_TEXT,
+        LITRYN_AUTHORED_SELECTION_TEXT, work, &plan, &disposition, &capability, &work);
+    if (encoded != local)
+    {
+        litryn_deallocate(allocator, encoded, encoded_capacity, 1);
+    }
+    if (status == LITRYN_OK && plan && blanked)
+    {
+        litryn_authored_plan_draft_get(plan)->post_selection.kind =
+            LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
+    }
+    if (status != LITRYN_OK)
+    {
+        litryn_authored_text_edit_plan_destroy(plan);
+        return status;
+    }
+    *out_plan = plan;
+    *out_disposition = disposition;
+    *out_capability = capability;
+    if (out_measurement)
+    {
+        *out_measurement = work;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_authored_flow_delete_plan(
+    litryn_allocator allocator, const litryn_authored_text_edit_request *r,
+    litryn_authored_handle last_text, litryn_authored_content_scope scope, bool *out_applies,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement)
+{
+    if (!litryn_allocator_is_valid(allocator) || !r || !out_applies || !out_plan ||
+        !out_disposition || !out_capability || !r->selection.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out_applies = false;
+    litryn_result status = litryn_authored_edit_validate_state(
+        r->source, r->syntax, r->result, r->source_id, r->expected_revision, r->expected_length);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    if (!scope.records || !scope.bytes || r->expected_length > scope.bytes ||
+        r->selection.start > r->expected_length ||
+        r->selection.length > r->expected_length - r->selection.start)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    litryn_authored_edit_measurement work = {0};
+    const size_t from = r->selection.start, to = from + r->selection.length;
+    litryn_authored_origin a, b;
+    status = litryn_edit_node_whole(r->result, r->target, &a);
+    if (status == LITRYN_OK)
+    {
+        status = litryn_edit_node_whole(r->result, last_text, &b);
+    }
+    work.authored_records_inspected += 2;
+    if (status != LITRYN_OK || a.source_entry || b.source_entry)
+    {
+        return status;
+    }
+    /* Down from the scope's Paragraph through \block, \format and fixed wrapper bodies to the flow
+     * whose children hold the two Texts apart (or one Text, for a whole paragraph). */
+    flow_path path;
+    size_t j = 0;
+    bool found = false;
+    status = flow_locate(r, scope, a.start, b.start, r->target, &path, &j, &found, &work);
+    if (status != LITRYN_OK || !found || path.count < 2)
+    {
+        return status; /* Root text: the format range plans it. */
+    }
+    const size_t k = path.count - 1;
+    const flow_level *level = &path.level[k];
+    const size_t i = level->index;
+    litryn_authored_handle ci, cj;
+    litryn_authored_origin unused;
+    status = format_child(r->result, level->owner, i, &ci, &unused, &work);
+    if (status == LITRYN_OK)
+    {
+        status = format_child(r->result, level->owner, j, &cj, &unused, &work);
+    }
+    if (status != LITRYN_OK || !litryn_authored_handle_equal(cj, last_text) ||
+        !litryn_authored_handle_equal(ci, r->target))
+    {
+        return status; /* Texts in wrappers inside the flow: the format range plans those. */
+    }
+    /* Between the Texts only Text and ParagraphSeparator children. */
+    size_t separators = 0;
+    for (size_t c = i; c <= j; ++c)
+    {
+        litryn_authored_handle child;
+        litryn_authored_origin whole;
+        litryn_authored_node_info info;
+        status = format_child(r->result, level->owner, c, &child, &whole, &work);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_result_node(r->result, child, &info);
+        }
+        ++work.authored_records_inspected;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (info.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR && !info.flags && !info.issue_count)
+        {
+            ++separators;
+            continue;
+        }
+        bool clean;
+        status = flow_text(r->result, child, &clean, &work);
+        if (status != LITRYN_OK || !clean)
+        {
+            return status;
+        }
+    }
+    /* The paragraphs' edges: the separators around the ends, or the scope's braces, past an
+     * inline scope's to the paragraph it is in. */
+    bool whole_start = false, whole_end = false, separated_start = false, separated_end = false;
+    bool cut_start = false, cut_end = false;
+    status = flow_bound_blank(r, &path, k, from, true, &whole_start, &separated_start, &work);
+    if (status == LITRYN_OK)
+    {
+        status = flow_bound_blank(r, &path, k, to, false, &whole_end, &separated_end, &work);
+    }
+    if (status == LITRYN_OK)
+    {
+        status = flow_cut(r, r->target, from, &cut_start, &work);
+    }
+    if (status == LITRYN_OK)
+    {
+        status = flow_cut(r, last_text, to, &cut_end, &work);
+    }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    const bool whole = whole_start && whole_end;
+    /* All of a Text's text in an inline scope holding a separator: its paragraph goes on outside
+     * the scope, so it is deleted as written (the format range, one paragraph's Text at a time,
+     * cannot). */
+    bool emptied = false;
+    if (!separators && !whole && level->inline_scope)
+    {
+        bool before = false, after = false;
+        status = flow_blank(r, a.start, from, &before, &work);
+        if (status == LITRYN_OK)
+        {
+            status = flow_blank(r, to, a.start + a.length, &after, &work);
+        }
+        litryn_authored_node_info owner_info;
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_result_node(r->result, level->owner, &owner_info);
+            ++work.authored_records_inspected;
+        }
+        for (size_t c = 0;
+             status == LITRYN_OK && before && after && !emptied && c < owner_info.child_count; ++c)
+        {
+            litryn_authored_handle child;
+            litryn_authored_origin whole_child;
+            litryn_authored_node_info info;
+            status = format_child(r->result, level->owner, c, &child, &whole_child, &work);
+            if (status == LITRYN_OK)
+            {
+                status = litryn_authored_result_node(r->result, child, &info);
+                ++work.authored_records_inspected;
+            }
+            emptied = status == LITRYN_OK && info.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR;
+        }
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+    }
+    if (!separators &&
+        (r->replacement_length || (!emptied && (!whole || (!separated_start && !separated_end)))))
+    {
+        return LITRYN_OK; /* Inside one paragraph, or its only one: the format range's. */
+    }
+    *out_applies = true;
+    if (from < level->start || to > level->end || !cut_start || !cut_end)
+    {
+        return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION, work, out_plan,
+                                       out_disposition, out_capability, out_measurement);
+    }
+    return flow_remove(allocator, r, &path, k, from, to, whole, false, scope, work, out_plan,
+                       out_disposition, out_capability, out_measurement);
+}
+
+/* Whether `node` is an inline object (LANGUAGE_12 §5): a complete anchored visual whose `anchor`
+ * is not `above`, as lowering and the windowed profile read it, a construct its publication
+ * realized as one (an artwork's use), or inline maths (§12). */
+static litryn_result anchored_inline(const litryn_authored_text_edit_request *r,
+                                     litryn_authored_handle node, bool *out,
+                                     litryn_authored_edit_measurement *work)
+{
+    *out = false;
+    litryn_authored_node_info info;
+    litryn_authored_construct_info construct;
+    litryn_result status = litryn_authored_result_node(r->result, node, &info);
+    ++work->authored_records_inspected;
+    if (status == LITRYN_OK && info.kind == LITRYN_AUTHORED_MATH && !info.flags &&
+        !info.issue_count)
+    {
+        *out = true; /* Inline maths (LANGUAGE_12 §12): one object of its line. */
+        return LITRYN_OK;
+    }
+    if (status != LITRYN_OK || info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION || info.flags ||
+        info.issue_count)
+    {
+        return status;
+    }
+    status = litryn_authored_result_construct(r->result, node, &construct);
+    ++work->authored_records_inspected;
+    if (status != LITRYN_OK || !construct.complete ||
+        (construct.core_form != LITRYN_AUTHORED_CORE_ANCHORED &&
+         (construct.core_form != LITRYN_AUTHORED_CORE_NONE ||
+          !litryn_authored_realized_object(r->realized, node))))
+    {
+        return status;
+    }
+    bool above = false;
+    for (size_t e = 0; status == LITRYN_OK && !above && e < info.entry_count; ++e)
+    {
+        litryn_authored_entry entry;
+        litryn_authored_node_info binding;
+        status = litryn_authored_result_entry(r->result, node, e, &entry);
+        ++work->authored_records_inspected;
+        if (status != LITRYN_OK || entry.kind != LITRYN_AUTHORED_ENTRY_ARGUMENT)
+        {
+            continue;
+        }
+        status = litryn_authored_result_node(r->result, entry.target, &binding);
+        ++work->authored_records_inspected;
+        if (status != LITRYN_OK || binding.kind != LITRYN_AUTHORED_BINDING ||
+            binding.entry_count != 1)
+        {
+            continue;
+        }
+        litryn_authored_name name;
+        size_t segments = 0;
+        litryn_authored_origin spelled;
+        status = litryn_authored_result_name(r->result, entry.target, &name);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_result_name_segment_count(r->result, name, &segments);
+        }
+        work->authored_records_inspected += 2;
+        if (status != LITRYN_OK || segments != 1)
+        {
+            continue;
+        }
+        status = litryn_authored_result_name_segment(r->result, name, 0, &spelled);
+        ++work->authored_records_inspected;
+        char word[7] = {0};
+        if (status != LITRYN_OK || spelled.length != 6)
+        {
+            continue;
+        }
+        status =
+            litryn_authored_result_copy_origin(r->result, &spelled, r->source_id, r->source, word);
+        work->context_bytes_inspected += 6;
+        if (status != LITRYN_OK || memcmp(word, "anchor", 6))
+        {
+            continue;
+        }
+        litryn_authored_entry value;
+        status = litryn_authored_result_entry(r->result, entry.target, 0, &value);
+        ++work->authored_records_inspected;
+        if (status == LITRYN_OK)
+        {
+            status = litryn_edit_node_whole(r->result, value.target, &spelled);
+            ++work->authored_records_inspected;
+        }
+        /* On its own lines: above, at its column's top or bottom, or in a margin (LANGUAGE_12 §5).
+         */
+        if (status == LITRYN_OK && spelled.length == 5)
+        {
+            status = litryn_authored_result_copy_origin(r->result, &spelled, r->source_id,
+                                                        r->source, word);
+            work->context_bytes_inspected += 5;
+            above = status == LITRYN_OK && !memcmp(word, "above", 5);
+        }
+        else if (status == LITRYN_OK &&
+                 (spelled.length == 3 || spelled.length == 6 || spelled.length == 7))
+        {
+            status = litryn_authored_result_copy_origin(r->result, &spelled, r->source_id,
+                                                        r->source, word);
+            work->context_bytes_inspected += spelled.length;
+            above = status == LITRYN_OK && (spelled.length == 3   ? !memcmp(word, "top", 3)
+                                            : spelled.length == 7 ? !memcmp(word, "outside", 7)
+                                                                  : !memcmp(word, "bottom", 6) ||
+                                                                        !memcmp(word, "inside", 6));
+        }
+    }
+    *out = status == LITRYN_OK && !above;
+    return status;
+}
+
+litryn_result litryn_authored_anchored_delete_plan(
+    litryn_allocator allocator, const litryn_authored_text_edit_request *r,
+    litryn_authored_content_scope scope, bool *out_applies,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement)
+{
+    if (!litryn_allocator_is_valid(allocator) || !r || !out_applies || !out_plan ||
+        !out_disposition || !out_capability || !r->selection.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out_applies = false;
+    litryn_result status = litryn_authored_edit_validate_state(
+        r->source, r->syntax, r->result, r->source_id, r->expected_revision, r->expected_length);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    if (!scope.records || !scope.bytes || r->expected_length > scope.bytes ||
+        r->selection.start > r->expected_length ||
+        r->selection.length > r->expected_length - r->selection.start)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    litryn_authored_edit_measurement work = {0};
+    size_t from = r->selection.start, to = from + r->selection.length;
+    /* Down from the scope through its Paragraph, \block and \format bodies and native scopes to
+     * the Content whose children hold the range's ends apart, or the one object it is. */
+    litryn_authored_handle owner = scope.content, ci, cj;
+    size_t i = 0, j = 0;
+    for (size_t depth = 0;; ++depth)
+    {
+        if (depth == 64)
+        {
+            return LITRYN_OK;
+        }
+        status = flow_child(r->result, owner, from, &ci, &i, &work);
+        if (status == LITRYN_OK)
+        {
+            status = flow_child(r->result, owner, to - 1, &cj, &j, &work);
+        }
+        if (status != LITRYN_OK || !litryn_authored_handle_is_valid(ci) ||
+            !litryn_authored_handle_is_valid(cj))
+        {
+            return status;
+        }
+        if (!litryn_authored_handle_equal(ci, cj))
+        {
+            break;
+        }
+        litryn_authored_node_info info;
+        status = litryn_authored_result_node(r->result, ci, &info);
+        ++work.authored_records_inspected;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (info.kind == LITRYN_AUTHORED_PARAGRAPH)
+        {
+            owner = ci;
+            continue;
+        }
+        if (info.kind == LITRYN_AUTHORED_MATH)
+        {
+            break; /* Inline maths itself: the range must be all of it. */
+        }
+        if (info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+        {
+            return LITRYN_OK; /* Within one Text: no object in it. */
+        }
+        litryn_authored_construct_info construct;
+        status = litryn_authored_result_construct(r->result, ci, &construct);
+        ++work.authored_records_inspected;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (construct.core_form == LITRYN_AUTHORED_CORE_ANCHORED ||
+            (construct.core_form == LITRYN_AUTHORED_CORE_NONE &&
+             litryn_authored_realized_object(r->realized, ci)))
+        {
+            break; /* The object itself: the range must be all of it. */
+        }
+        if (!construct.complete || (construct.core_form != LITRYN_AUTHORED_CORE_BLOCK &&
+                                    construct.core_form != LITRYN_AUTHORED_CORE_STYLE &&
+                                    !litryn_authored_core_scope(construct.core_form)))
+        {
+            return LITRYN_OK;
+        }
+        litryn_authored_handle body = litryn_authored_handle_null();
+        for (size_t e = 0; e < info.entry_count; ++e)
+        {
+            litryn_authored_entry entry;
+            status = litryn_authored_result_entry(r->result, ci, e, &entry);
+            ++work.authored_records_inspected;
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            if (entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
+            {
+                body = entry.target;
+            }
+        }
+        if (!litryn_authored_handle_is_valid(body))
+        {
+            return LITRYN_OK;
+        }
+        owner = body;
+    }
+    /* Between the ends: Texts and inline objects, at least one object wholly inside; no
+     * ParagraphSeparator (one paragraph); the ends a Text's cut or an object's edge. */
+    bool any = false;
+    litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    for (size_t k = i; k <= j; ++k)
+    {
+        litryn_authored_handle child;
+        litryn_authored_origin whole;
+        status = format_child(r->result, owner, k, &child, &whole, &work);
+        if (status != LITRYN_OK || whole.source_entry)
+        {
+            return status;
+        }
+        bool object = false;
+        status = anchored_inline(r, child, &object, &work);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (object)
+        {
+            const bool inside = whole.start >= from && whole.start + whole.length <= to;
+            any |= inside;
+            if (!inside)
+            {
+                capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION; /* Part of one. */
+            }
+            continue;
+        }
+        bool clean = false;
+        status = flow_text(r->result, child, &clean, &work);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (!clean)
+        {
+            if (!any && k == j)
+            {
+                return LITRYN_OK;
+            }
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+            continue;
+        }
+        bool cut = true;
+        if (k == i && from > whole.start)
+        {
+            status = flow_cut(r, child, from, &cut, &work);
+        }
+        if (status == LITRYN_OK && cut && k == j && to < whole.start + whole.length)
+        {
+            status = flow_cut(r, child, to, &cut, &work);
+        }
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (!cut)
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+        }
+    }
+    if (!any)
+    {
+        return LITRYN_OK;
+    }
+    *out_applies = true;
+    /* The paragraph's edges: the separators around the ends, or its owner's first and last
+     * children's; its edge spaces are not its text (layout suppresses them). */
+    litryn_authored_node_info owner_info;
+    status = litryn_authored_result_node(r->result, owner, &owner_info);
+    ++work.authored_records_inspected;
+    if (status != LITRYN_OK || !owner_info.child_count)
+    {
+        return status == LITRYN_OK ? LITRYN_ERROR_INVALID_ARGUMENT : status;
+    }
+    size_t interior_start = SIZE_MAX, interior_end = SIZE_MAX;
+    bool neighbour = false;
+    for (size_t k = i + 1; status == LITRYN_OK && interior_start == SIZE_MAX && k-- > 0;)
+    {
+        litryn_authored_handle child;
+        litryn_authored_origin whole;
+        litryn_authored_node_info info;
+        status = format_child(r->result, owner, k, &child, &whole, &work);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_result_node(r->result, child, &info);
+        }
+        ++work.authored_records_inspected;
+        if (status == LITRYN_OK && k < i &&
+            (info.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR ||
+             info.kind == LITRYN_AUTHORED_PARAGRAPH))
+        {
+            interior_start = whole.start + whole.length; /* A separator, or a root paragraph. */
+            neighbour = true;
+        }
+        else if (status == LITRYN_OK && !k)
+        {
+            interior_start = whole.start;
+        }
+    }
+    for (size_t k = j;
+         status == LITRYN_OK && interior_end == SIZE_MAX && k < owner_info.child_count; ++k)
+    {
+        litryn_authored_handle child;
+        litryn_authored_origin whole;
+        litryn_authored_node_info info;
+        status = format_child(r->result, owner, k, &child, &whole, &work);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_result_node(r->result, child, &info);
+        }
+        ++work.authored_records_inspected;
+        if (status == LITRYN_OK && k > j &&
+            (info.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR ||
+             info.kind == LITRYN_AUTHORED_PARAGRAPH))
+        {
+            interior_end = whole.start;
+            neighbour = true;
+        }
+        else if (status == LITRYN_OK && k + 1 == owner_info.child_count)
+        {
+            interior_end = whole.start + whole.length;
+        }
+    }
+    for (unsigned char byte = ' ';
+         status == LITRYN_OK && interior_start < from && flow_space(byte);)
+    {
+        status = flow_byte(r, interior_start, &byte, &work);
+        interior_start += status == LITRYN_OK && flow_space(byte);
+    }
+    for (unsigned char byte = ' '; status == LITRYN_OK && interior_end > to && flow_space(byte);)
+    {
+        status = flow_byte(r, interior_end - 1, &byte, &work);
+        interior_end -= status == LITRYN_OK && flow_space(byte);
+    }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    /* All of its paragraph: an empty paragraph stays, `\blankline{}`, as the flow planner leaves
+     * one; never the story's only text. */
+    const bool whole = from <= interior_start && to >= interior_end;
+    unsigned char left = 0, right = 0;
+    if (capability == LITRYN_AUTHORED_EDIT_CAPABLE && whole && !neighbour)
+    {
+        capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+    }
+    if (capability == LITRYN_AUTHORED_EDIT_CAPABLE && !whole)
+    {
+        if (from > interior_start)
+        {
+            status = flow_byte(r, from - 1, &left, &work);
+        }
+        if (status == LITRYN_OK && to < interior_end)
+        {
+            status = flow_byte(r, to, &right, &work);
+        }
+        const bool left_edge = from <= interior_start, right_edge = to >= interior_end;
+        if (status == LITRYN_OK && flow_space(right) && (left_edge || flow_space(left)))
+        {
+            ++to; /* The space after goes with it: one space survives, none at an edge. */
+            right = 0;
+            if (to < interior_end)
+            {
+                status = flow_byte(r, to, &right, &work);
+            }
+        }
+        else if (status == LITRYN_OK && flow_space(left) && right_edge)
+        {
+            --from; /* At the paragraph's end, the space before goes with it. */
+            left = 0;
+            if (from > interior_start)
+            {
+                status = flow_byte(r, from - 1, &left, &work);
+            }
+        }
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if ((flow_space(right) && (from <= interior_start || flow_space(left))) ||
+            (flow_space(left) && to >= interior_end) ||
+            (right >= 0x80 && from > interior_start && !flow_space(left)) ||
+            (left == '-' && right == '-'))
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+        }
+    }
+    /* A construct alone on its lines holds its line's end; the marker replaces the construct. */
+    for (unsigned char byte = ' '; status == LITRYN_OK &&
+                                   capability == LITRYN_AUTHORED_EDIT_CAPABLE && whole &&
+                                   to > from + 1 && flow_space(byte);)
+    {
+        status = flow_byte(r, to - 1, &byte, &work);
+        to -= status == LITRYN_OK && flow_space(byte);
+    }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    static const unsigned char blank[] = "\\blankline{}";
+    litryn_authored_plan_edit edit = {.start = from,
+                                      .delete_length = to - from,
+                                      .insert = whole ? blank : NULL,
+                                      .insert_length = whole ? sizeof(blank) - 1 : 0};
+    if (capability == LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        status = litryn_edit_join_inline_check(r->source, r->syntax, &edit, 1, &work, &capability);
+    }
+    if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE &&
+        (work.authored_records_inspected > scope.records ||
+         work.text_fragments_inspected > scope.records ||
+         work.context_bytes_inspected > scope.bytes))
+    {
+        status = LITRYN_ERROR_LIMIT;
+    }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    if (capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        return litryn_edit_unsupported(capability, work, out_plan, out_disposition, out_capability,
+                                       out_measurement);
+    }
+    const litryn_authored_edit_affinity affinity =
+        whole || from <= interior_start || flow_space(left) ? LITRYN_AUTHORED_EDIT_BEFORE_NEXT
+                                                            : LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
+    litryn_authored_text_edit_plan *plan = NULL;
+    litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
+    status = litryn_authored_plan_batch(
+        allocator,
+        (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                     r->expected_length},
+        &edit, 1, from, to, from, 0, affinity, affinity, LITRYN_AUTHORED_SELECTION_TEXT,
+        LITRYN_AUTHORED_SELECTION_TEXT, work, &plan, &disposition, &capability, &work);
+    if (status == LITRYN_OK && plan && whole)
+    {
+        litryn_authored_plan_draft_get(plan)->post_selection.kind =
+            LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
+    }
+    if (status != LITRYN_OK)
+    {
+        litryn_authored_text_edit_plan_destroy(plan);
+        return status;
+    }
+    *out_plan = plan;
+    *out_disposition = disposition;
+    *out_capability = capability;
+    if (out_measurement)
+    {
+        *out_measurement = work;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_authored_anchored_type_plan(litryn_allocator allocator,
+                                                 const litryn_authored_text_edit_request *r,
+                                                 litryn_authored_content_scope scope,
+                                                 litryn_authored_text_edit_plan **out_plan,
+                                                 litryn_authored_edit_disposition *out_disposition,
+                                                 litryn_authored_edit_capability *out_capability,
+                                                 litryn_authored_edit_measurement *out_measurement)
+{
+    if (!litryn_allocator_is_valid(allocator) || !r || !out_plan || !out_disposition ||
+        !out_capability || r->selection.length || !r->replacement_length || !r->replacement)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_result status = litryn_authored_edit_validate_state(
+        r->source, r->syntax, r->result, r->source_id, r->expected_revision, r->expected_length);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    if (!scope.records || !scope.bytes || r->expected_length > scope.bytes ||
+        r->selection.start > r->expected_length)
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    litryn_authored_edit_measurement work = {0};
+    litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    /* The object itself, whole in this Source, the caret at one of its ends. */
+    bool object = false;
+    litryn_authored_origin whole = {0};
+    status = anchored_inline(r, r->target, &object, &work);
+    if (status == LITRYN_OK && object)
+    {
+        status = litryn_edit_node_whole(r->result, r->target, &whole);
+        ++work.authored_records_inspected;
+    }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    const size_t at = r->selection.start;
+    const bool after = at == whole.start + whole.length;
+    bool horizontal = false;
+    if (!object || whole.source_entry || (at != whole.start && !after))
+    {
+        capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_TARGET;
+    }
+    else if (!litryn_edit_replacement_valid(r->replacement, r->replacement_length, &horizontal))
+    {
+        capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+    }
+    if (capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        return litryn_edit_unsupported(capability, work, out_plan, out_disposition, out_capability,
+                                       out_measurement);
+    }
+    /* Encoded as typing writes it: a space beside the object is an ordinary one, a space on the
+     * other side (perhaps the paragraph's edge, which layout suppresses) explicit; `\\|` in a
+     * row's body. */
+    const unsigned char *typed = r->replacement;
+    unsigned char local[256];
+    unsigned char *encoded = local;
+    size_t capacity = 0, used = 0;
+    bool pipe = false;
+    status = litryn_edit_pipe(r->syntax, at, typed, r->replacement_length, &pipe, &work);
+    if (status == LITRYN_OK &&
+        !litryn_edit_encode_literal(NULL, &capacity, typed, r->replacement_length, !after, after,
+                                    pipe))
+    {
+        status = LITRYN_ERROR_OVERFLOW;
+    }
+    if (status == LITRYN_OK && capacity > sizeof(local))
+    {
+        status = litryn_edit_allocate_counted(allocator, capacity, 1, (void **)&encoded, &work);
+        if (status != LITRYN_OK)
+        {
+            encoded = local;
+        }
+    }
+    if (status == LITRYN_OK)
+    {
+        (void)litryn_edit_encode_literal(encoded, &used, typed, r->replacement_length, !after,
+                                         after, pipe);
+        work.replacement_bytes_inspected = r->replacement_length;
+        /* Nothing the typed text spells may join the source beside it: a body or literal
+         * opener after the construct, or a comment opened at a line's start. */
+        const litryn_authored_plan_edit edit = {
+            .start = at, .delete_length = 0, .insert = encoded, .insert_length = used};
+        status = litryn_edit_join_inline_check(r->source, r->syntax, &edit, 1, &work, &capability);
+    }
+    if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE &&
+        (work.authored_records_inspected > scope.records ||
+         work.context_bytes_inspected > scope.bytes))
+    {
+        status = LITRYN_ERROR_LIMIT;
+    }
+    if (status == LITRYN_OK && capability == LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        /* The caret after the typed text, in the Text it now is. */
+        status = litryn_authored_plan_single(
+            allocator,
+            (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                         r->expected_length},
+            at, at, encoded, used, used, LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, work, out_plan,
+            out_disposition, out_capability, out_measurement);
+    }
+    else if (status == LITRYN_OK)
+    {
+        status = litryn_edit_unsupported(capability, work, out_plan, out_disposition,
+                                         out_capability, out_measurement);
+    }
+    if (encoded != local)
+    {
+        litryn_deallocate(allocator, encoded, capacity, 1);
+    }
+    return status;
+}
+
+/* The flow holding `node`: down from its root Paragraph in `scope` through scope bodies to the
+ * level of which `node` is a child (*index). *flow false: none such. */
+static litryn_result flow_find(const litryn_authored_text_edit_request *r,
+                               litryn_authored_content_scope scope, litryn_authored_handle node,
+                               size_t start, litryn_authored_handle *out_owner, size_t *out_index,
+                               bool *out_flow, litryn_authored_edit_measurement *work)
+{
+    *out_flow = false;
+    flow_path path;
+    size_t unused = 0;
+    bool found = false;
+    const litryn_result status =
+        flow_locate(r, scope, start, start, node, &path, &unused, &found, work);
+    if (status == LITRYN_OK && found && path.count > 1)
+    {
+        *out_owner = path.level[path.count - 1].owner;
+        *out_index = path.level[path.count - 1].index;
+        *out_flow = true;
+    }
+    return status;
+}
+
+/* A neighbouring paragraph's visible edge in `owner`'s flow, across the separator beside child
+ * `index` (before it when `backward`): *out_edge, with *out_text its Text, or a clean empty
+ * paragraph's marker (*out_marker, *out_edge its far edge). *found false: neither. */
+static litryn_result flow_neighbour(const litryn_authored_text_edit_request *r,
+                                    litryn_authored_handle owner, size_t index, bool backward,
+                                    bool *found, bool *out_marker, litryn_authored_handle *out_text,
+                                    size_t *out_separator, size_t *out_edge,
+                                    litryn_authored_edit_measurement *work)
+{
+    *found = false;
+    litryn_authored_node_info owner_info;
+    litryn_result status = litryn_authored_result_node(r->result, owner, &owner_info);
+    ++work->authored_records_inspected;
+    if (status != LITRYN_OK || (backward ? index < 2 : index + 2 >= owner_info.child_count))
+    {
+        return status;
+    }
+    litryn_authored_handle separator, neighbour;
+    litryn_authored_origin separator_origin, neighbour_origin;
+    litryn_authored_node_info separator_info, neighbour_info;
+    status = format_child(r->result, owner, backward ? index - 1 : index + 1, &separator,
+                          &separator_origin, work);
+    if (status == LITRYN_OK)
+    {
+        status = format_child(r->result, owner, backward ? index - 2 : index + 2, &neighbour,
+                              &neighbour_origin, work);
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_authored_result_node(r->result, separator, &separator_info);
+    }
+    if (status == LITRYN_OK)
+    {
+        status = litryn_authored_result_node(r->result, neighbour, &neighbour_info);
+    }
+    work->authored_records_inspected += 2;
+    if (status != LITRYN_OK || separator_info.kind != LITRYN_AUTHORED_PARAGRAPH_SEPARATOR ||
+        separator_info.flags || separator_info.issue_count || neighbour_origin.source_entry ||
+        separator_origin.source_entry)
+    {
+        return status;
+    }
+    /* The separator's edge on the caret's side. */
+    *out_separator =
+        backward ? separator_origin.start + separator_origin.length : separator_origin.start;
+    *out_text = neighbour;
+    if (neighbour_info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        litryn_authored_construct_info construct;
+        status = litryn_authored_result_construct(r->result, neighbour, &construct);
+        ++work->authored_records_inspected;
+        if (status != LITRYN_OK || construct.core_form != LITRYN_AUTHORED_CORE_BLANKLINE ||
+            !construct.complete || neighbour_info.flags || neighbour_info.issue_count ||
+            neighbour_info.child_count || neighbour_info.entry_count)
+        {
+            return status;
+        }
+        *out_marker = true;
+        *out_edge =
+            backward ? neighbour_origin.start : neighbour_origin.start + neighbour_origin.length;
+        *found = true;
+        return LITRYN_OK;
+    }
+    bool clean;
+    status = flow_text(r->result, neighbour, &clean, work);
+    if (status != LITRYN_OK || !clean)
+    {
+        return status;
+    }
+    size_t edge =
+        backward ? separator_origin.start : separator_origin.start + separator_origin.length;
+    for (;;)
+    {
+        unsigned char byte = 0;
+        if (backward ? edge <= neighbour_origin.start
+                     : edge >= neighbour_origin.start + neighbour_origin.length)
+        {
+            return LITRYN_OK;
+        }
+        status = flow_byte(r, backward ? edge - 1 : edge, &byte, work);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (!flow_space(byte))
+        {
+            break;
+        }
+        edge = backward ? edge - 1 : edge + 1;
+    }
+    *out_marker = false;
+    *out_edge = edge;
+    *found = true;
+    return LITRYN_OK;
+}
+
+/* One deletion [from, to) with a TEXT post caret at `from`. */
+static litryn_result flow_plain_plan(litryn_allocator allocator,
+                                     const litryn_authored_text_edit_request *r, size_t from,
+                                     size_t to, litryn_authored_edit_affinity affinity,
+                                     litryn_authored_edit_measurement work,
+                                     litryn_authored_text_edit_plan **out_plan,
+                                     litryn_authored_edit_disposition *out_disposition,
+                                     litryn_authored_edit_capability *out_capability,
+                                     litryn_authored_edit_measurement *out_measurement)
+{
+    const litryn_authored_plan_edit edit = {.start = from, .delete_length = to - from};
+    litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
+    litryn_authored_text_edit_plan *plan = NULL;
+    litryn_result status = litryn_authored_plan_batch(
+        allocator,
+        (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                     r->expected_length},
+        &edit, 1, from, to, from, 0, affinity, affinity, LITRYN_AUTHORED_SELECTION_TEXT,
+        LITRYN_AUTHORED_SELECTION_TEXT, work, &plan, &disposition, &capability, &work);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    *out_plan = plan;
+    *out_disposition = disposition;
+    *out_capability = capability;
+    if (out_measurement)
+    {
+        *out_measurement = work;
+    }
+    return LITRYN_OK;
+}
+
+/* Backspace at a paragraph's start, or Delete at its end, whose separator is not beside its Text
+ * `text` in one flow: it is first or last in a wrapper's body, the paragraph going on outside the
+ * wrapper, or inside a wrapper written beside the Text. It is reached out of an inline scope at its
+ * edge, or into one beside at its far edge, past blank Text in its own flow alone; the separator
+ * and the whitespace around it there go, every delimiter stays. */
+static litryn_result flow_join_across(litryn_allocator allocator,
+                                      const litryn_authored_text_edit_request *r,
+                                      litryn_authored_content_scope scope, flow_path *path,
+                                      bool backward, litryn_authored_origin text,
+                                      litryn_authored_edit_measurement work, bool *out_applies,
+                                      litryn_authored_text_edit_plan **out_plan,
+                                      litryn_authored_edit_disposition *out_disposition,
+                                      litryn_authored_edit_capability *out_capability,
+                                      litryn_authored_edit_measurement *out_measurement)
+{
+    const size_t caret = r->selection.start;
+    size_t k = path->count - 1;
+    size_t slot = backward ? path->level[k].index : path->level[k].index + 1;
+    /* Blank Text passed outside the separator's flow would be left, its hidden space shown. */
+    bool moved = false, found = false, skipped = false;
+    litryn_authored_origin separator = {0};
+    litryn_result status = LITRYN_OK;
+    for (size_t step = 0; !found && step < 4 * FLOW_LEVELS; ++step)
+    {
+        flow_level *level = &path->level[k];
+        litryn_authored_node_info info;
+        status = litryn_authored_result_node(r->result, level->owner, &info);
+        ++work.authored_records_inspected;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (backward ? slot == 0 : slot >= info.child_count)
+        {
+            if (!level->inline_scope || !k || skipped)
+            {
+                return LITRYN_OK;
+            }
+            --k;
+            slot = backward ? path->level[k].index : path->level[k].index + 1;
+            moved = true;
+            continue;
+        }
+        const size_t c = backward ? slot - 1 : slot;
+        litryn_authored_handle child;
+        litryn_authored_origin whole;
+        litryn_authored_node_info kind;
+        status = format_child(r->result, level->owner, c, &child, &whole, &work);
+        if (status == LITRYN_OK)
+        {
+            status = litryn_authored_result_node(r->result, child, &kind);
+            ++work.authored_records_inspected;
+        }
+        if (status != LITRYN_OK || whole.source_entry)
+        {
+            return status;
+        }
+        if (kind.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR)
+        {
+            if (kind.flags || kind.issue_count)
+            {
+                return LITRYN_OK;
+            }
+            separator = whole;
+            found = true;
+            break;
+        }
+        if (kind.kind == LITRYN_AUTHORED_TEXT)
+        {
+            bool clean = false, blank = false;
+            status = flow_text(r->result, child, &clean, &work);
+            if (status == LITRYN_OK && clean)
+            {
+                status = flow_blank(r, whole.start, whole.start + whole.length, &blank, &work);
+            }
+            if (status != LITRYN_OK || !blank)
+            {
+                return status; /* Text there: no paragraph edge. */
+            }
+            slot = backward ? slot - 1 : slot + 1;
+            moved = skipped = true;
+            continue;
+        }
+        flow_level next = {.owner = litryn_authored_handle_null(),
+                           .whole_start = whole.start,
+                           .whole_end = whole.start + whole.length};
+        bool interior = false;
+        status = flow_scope(r->result, child, &next.owner, &next.inline_scope, &work);
+        if (status == LITRYN_OK && litryn_authored_handle_is_valid(next.owner) &&
+            next.inline_scope && k + 1 < FLOW_LEVELS)
+        {
+            status = flow_interior(r->result, next.owner, &next.start, &next.end, &interior, &work);
+        }
+        litryn_authored_node_info body;
+        if (status == LITRYN_OK && interior)
+        {
+            status = litryn_authored_result_node(r->result, next.owner, &body);
+            ++work.authored_records_inspected;
+        }
+        if (status != LITRYN_OK || !interior || skipped)
+        {
+            return status;
+        }
+        level->index = c;
+        path->level[++k] = next;
+        path->count = k + 1;
+        slot = backward ? body.child_count : 0;
+        moved = true;
+    }
+    if (!found)
+    {
+        return status;
+    }
+    const flow_level *level = &path->level[k];
+    /* The far side: whitespace, then the neighbouring paragraph's Text in this flow, or nothing up
+     * to an inline scope's edge, its paragraph going on outside it with text. */
+    size_t edge = backward ? separator.start : separator.start + separator.length;
+    while (backward ? edge > level->start : edge < level->end)
+    {
+        unsigned char byte;
+        status = flow_byte(r, backward ? edge - 1 : edge, &byte, &work);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (!flow_space(byte))
+        {
+            break;
+        }
+        edge = backward ? edge - 1 : edge + 1;
+    }
+    if (backward ? edge == level->start : edge == level->end)
+    {
+        bool blank = false, separated = false;
+        if (!level->inline_scope || !k)
+        {
+            return LITRYN_OK;
+        }
+        status = flow_bound_blank(r, path, k, edge, backward, &blank, &separated, &work);
+        if (status != LITRYN_OK || blank)
+        {
+            return status;
+        }
+    }
+    else
+    {
+        litryn_authored_handle far;
+        size_t index = 0;
+        bool clean = false;
+        status =
+            flow_child(r->result, level->owner, backward ? edge - 1 : edge, &far, &index, &work);
+        if (status == LITRYN_OK && litryn_authored_handle_is_valid(far))
+        {
+            status = flow_text(r->result, far, &clean, &work);
+        }
+        if (status != LITRYN_OK || !clean)
+        {
+            return status;
+        }
+    }
+    /* The near side: whitespace up to the caret in its own flow, else up to the scope's edge,
+     * nothing but delimiters lying between that and the caret. */
+    size_t near = backward ? separator.start + separator.length : separator.start;
+    bool blank = false;
+    if (!moved)
+    {
+        status = backward ? flow_blank(r, near, caret, &blank, &work)
+                          : flow_blank(r, caret, near, &blank, &work);
+        if (status != LITRYN_OK || !blank)
+        {
+            return status;
+        }
+        near = caret;
+    }
+    else
+    {
+        while (backward ? near < level->end : near > level->start)
+        {
+            unsigned char byte;
+            status = flow_byte(r, backward ? near : near - 1, &byte, &work);
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            if (!flow_space(byte))
+            {
+                break;
+            }
+            near = backward ? near + 1 : near - 1;
+        }
+        if (caret != (backward ? text.start : text.start + text.length))
+        {
+            return LITRYN_OK; /* Whitespace hidden at the Text's edge would show. */
+        }
+    }
+    *out_applies = true;
+    return flow_remove(allocator, r, path, k, backward ? edge : near, backward ? near : edge, false,
+                       true, scope, work, out_plan, out_disposition, out_capability,
+                       out_measurement);
+}
+
+/* Backspace at a block paragraph's start, or Delete at its end: the paragraph joins its
+ * neighbour across their blank line, or the empty paragraph (`\blankline{}`) there goes. */
+litryn_result litryn_authored_flow_join_plan(litryn_allocator allocator,
+                                             const litryn_authored_text_edit_request *r,
+                                             litryn_authored_content_scope scope, bool backward,
+                                             bool *out_applies,
+                                             litryn_authored_text_edit_plan **out_plan,
+                                             litryn_authored_edit_disposition *out_disposition,
+                                             litryn_authored_edit_capability *out_capability,
+                                             litryn_authored_edit_measurement *out_measurement)
+{
+    if (!litryn_allocator_is_valid(allocator) || !r || !out_applies || !out_plan ||
+        !out_disposition || !out_capability || r->selection.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out_applies = false;
+    litryn_authored_edit_measurement work = {0};
+    litryn_authored_origin a;
+    litryn_result status = litryn_edit_node_whole(r->result, r->target, &a);
+    ++work.authored_records_inspected;
+    if (status != LITRYN_OK || a.source_entry)
+    {
+        return status;
+    }
+    flow_path path;
+    size_t unused = 0;
+    bool located = false;
+    status = flow_locate(r, scope, a.start, a.start, r->target, &path, &unused, &located, &work);
+    if (status != LITRYN_OK || !located)
+    {
+        return status;
+    }
+    bool found = false, marker = false;
+    litryn_authored_handle neighbour;
+    size_t separator = 0, edge = 0;
+    if (path.count > 1)
+    {
+        const flow_level *level = &path.level[path.count - 1];
+        status = flow_neighbour(r, level->owner, level->index, backward, &found, &marker,
+                                &neighbour, &separator, &edge, &work);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+    }
+    if (!found)
+    {
+        return flow_join_across(allocator, r, scope, &path, backward, a, work, out_applies,
+                                out_plan, out_disposition, out_capability, out_measurement);
+    }
+    const size_t caret = r->selection.start;
+    if (marker)
+    {
+        /* The caret at its paragraph's visible edge: the marker and the blank line between go. */
+        bool blank;
+        status = backward ? flow_blank(r, separator, caret, &blank, &work)
+                          : flow_blank(r, caret, separator, &blank, &work);
+        if (status != LITRYN_OK || !blank)
+        {
+            return status;
+        }
+        *out_applies = true;
+        return flow_plain_plan(allocator, r, backward ? edge : caret, backward ? caret : edge,
+                               backward ? LITRYN_AUTHORED_EDIT_BEFORE_NEXT
+                                        : LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
+                               work, out_plan, out_disposition, out_capability, out_measurement);
+    }
+    litryn_authored_text_edit_request join = *r;
+    join.target = backward ? neighbour : r->target;
+    join.selection = (litryn_authored_edit_selection){
+        backward ? edge : caret, backward ? caret - edge : edge - caret,
+        LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, LITRYN_AUTHORED_EDIT_BEFORE_NEXT};
+    if (!join.selection.length)
+    {
+        return LITRYN_OK;
+    }
+    return litryn_authored_flow_delete_plan(allocator, &join, backward ? r->target : neighbour,
+                                            scope, out_applies, out_plan, out_disposition,
+                                            out_capability, out_measurement);
+}
+
+/* Backspace or Delete on an empty paragraph's marker in a \block's body: the marker and the
+ * blank line towards the neighbouring paragraph go, the caret at that paragraph's edge. */
+litryn_result litryn_authored_flow_blank_plan(litryn_allocator allocator,
+                                              const litryn_authored_text_edit_request *r,
+                                              litryn_authored_content_scope scope, bool backward,
+                                              bool *out_applies,
+                                              litryn_authored_text_edit_plan **out_plan,
+                                              litryn_authored_edit_disposition *out_disposition,
+                                              litryn_authored_edit_capability *out_capability,
+                                              litryn_authored_edit_measurement *out_measurement)
+{
+    if (!litryn_allocator_is_valid(allocator) || !r || !out_applies || !out_plan ||
+        !out_disposition || !out_capability || r->selection.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out_applies = false;
+    litryn_authored_edit_measurement work = {0};
+    litryn_authored_origin marker;
+    litryn_result status = litryn_edit_node_whole(r->result, r->target, &marker);
+    ++work.authored_records_inspected;
+    if (status != LITRYN_OK || marker.source_entry)
+    {
+        return status;
+    }
+    litryn_authored_handle owner, neighbour;
+    size_t index = 0, separator = 0, edge = 0;
+    bool flow = false, found = false, blank = false;
+    status = flow_find(r, scope, r->target, marker.start, &owner, &index, &flow, &work);
+    if (status == LITRYN_OK && flow)
+    {
+        status = flow_neighbour(r, owner, index, backward, &found, &blank, &neighbour, &separator,
+                                &edge, &work);
+    }
+    if (status != LITRYN_OK || !found || blank)
+    {
+        return status; /* Beside no paragraph, or another marker: the root planner's. */
+    }
+    *out_applies = true;
+    return backward
+               ? flow_plain_plan(allocator, r, edge, marker.start + marker.length,
+                                 LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, work, out_plan,
+                                 out_disposition, out_capability, out_measurement)
+               : flow_plain_plan(allocator, r, marker.start, edge, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
+                                 work, out_plan, out_disposition, out_capability, out_measurement);
+}
+
+/* A deletion that would empty the text of a heading, a list item, a caption or a table's cell.
+ * A heading, an item and a caption are refused (an empty item, heading or caption has no text to
+ * keep a caret); a written \cell(…){…} is emptied to `{}`, and a bare cell's text becomes
+ * `\cell{}` (an empty bare cell is a generated, read-only no-break space with no caret). */
+litryn_result litryn_authored_container_delete_plan(
+    litryn_allocator allocator, const litryn_authored_text_edit_request *r,
+    litryn_authored_handle last_text, litryn_authored_content_scope scope, bool *out_applies,
+    litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement)
+{
+    if (!litryn_allocator_is_valid(allocator) || !r || !out_applies || !out_plan ||
+        !out_disposition || !out_capability || !r->selection.length)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out_applies = false;
+    litryn_authored_edit_measurement work = {0};
+    litryn_authored_origin a;
+    litryn_result status = litryn_edit_node_whole(r->result, r->target, &a);
+    ++work.authored_records_inspected;
+    if (status != LITRYN_OK || a.source_entry)
+    {
+        return status;
+    }
+    /* Down to the Text, keeping the innermost text container and its body. */
+    litryn_authored_handle owner = scope.content, body = litryn_authored_handle_null();
+    litryn_authored_core_form container = LITRYN_AUTHORED_CORE_NONE;
+    size_t at_index = 0, index = 0;
+    for (size_t depth = 0; status == LITRYN_OK && depth < 256; ++depth)
+    {
+        litryn_authored_handle child;
+        status = flow_child(r->result, owner, a.start, &child, &index, &work);
+        if (status != LITRYN_OK || !litryn_authored_handle_is_valid(child))
+        {
+            return status;
+        }
+        if (litryn_authored_handle_equal(child, r->target))
+        {
+            at_index = index;
+            break;
+        }
+        litryn_authored_node_info info;
+        status = litryn_authored_result_node(r->result, child, &info);
+        ++work.authored_records_inspected;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (info.kind != LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+        {
+            owner = child; /* A Paragraph, or a Strong, Emphasis or Strike wrapper. */
+            continue;
+        }
+        litryn_authored_construct_info construct;
+        status = litryn_authored_result_construct(r->result, child, &construct);
+        ++work.authored_records_inspected;
+        litryn_authored_handle content = litryn_authored_handle_null();
+        for (size_t e = 0; status == LITRYN_OK && e < info.entry_count; ++e)
+        {
+            litryn_authored_entry entry;
+            status = litryn_authored_result_entry(r->result, child, e, &entry);
+            ++work.authored_records_inspected;
+            if (status == LITRYN_OK && entry.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
+            {
+                content = entry.target;
+            }
+        }
+        if (status != LITRYN_OK || !litryn_authored_handle_is_valid(content))
+        {
+            return status;
+        }
+        const litryn_authored_core_form core = construct.core_form;
+        if (core == LITRYN_AUTHORED_CORE_HEADING || core == LITRYN_AUTHORED_CORE_ITEM ||
+            core == LITRYN_AUTHORED_CORE_CAPTION || core == LITRYN_AUTHORED_CORE_CELL ||
+            core == LITRYN_AUTHORED_CORE_ROW)
+        {
+            container = core;
+            body = content;
+        }
+        else if (core == LITRYN_AUTHORED_CORE_BLOCK || core == LITRYN_AUTHORED_CORE_STYLE ||
+                 core == LITRYN_AUTHORED_CORE_LINK)
+        {
+            /* Text within a scope stays the container's text. */
+        }
+        else if (core == LITRYN_AUTHORED_CORE_LIST || core == LITRYN_AUTHORED_CORE_TABLE ||
+                 core == LITRYN_AUTHORED_CORE_FIGURE)
+        {
+            container = LITRYN_AUTHORED_CORE_NONE;
+        }
+        else
+        {
+            return LITRYN_OK; /* A note's body, or other text: its own rules. */
+        }
+        owner = content;
+    }
+    if (status != LITRYN_OK || container == LITRYN_AUTHORED_CORE_NONE)
+    {
+        return status;
+    }
+    /* The container's text: its body's interior, or a bare cell's between its row's `|`. */
+    size_t start, end;
+    litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    const litryn_authored_content_scope body_scope = {
+        .content = body, .records = scope.records, .bytes = scope.bytes};
+    status = litryn_edit_content_interior(r, body_scope, &start, &end, &work, &capability);
+    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        return status;
+    }
+    if (container == LITRYN_AUTHORED_CORE_ROW)
+    {
+        if (!litryn_authored_handle_equal(owner, body))
+        {
+            /* The Text sits in a paragraph of the row: find that paragraph's index. */
+            litryn_authored_handle child;
+            status = flow_child(r->result, body, a.start, &child, &at_index, &work);
+            if (status != LITRYN_OK || !litryn_authored_handle_is_valid(child))
+            {
+                return status;
+            }
+        }
+        litryn_authored_node_info row;
+        status = litryn_authored_result_node(r->result, body, &row);
+        ++work.authored_records_inspected;
+        for (size_t k = at_index; status == LITRYN_OK && k-- > 0;)
+        {
+            litryn_authored_handle child;
+            litryn_authored_origin whole;
+            litryn_authored_node_info info;
+            status = format_child(r->result, body, k, &child, &whole, &work);
+            if (status == LITRYN_OK)
+            {
+                status = litryn_authored_result_node(r->result, child, &info);
+            }
+            ++work.authored_records_inspected;
+            if (status == LITRYN_OK && info.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR)
+            {
+                start = whole.start + whole.length;
+                break;
+            }
+        }
+        for (size_t k = at_index + 1; status == LITRYN_OK && k < row.child_count; ++k)
+        {
+            litryn_authored_handle child;
+            litryn_authored_origin whole;
+            litryn_authored_node_info info;
+            status = format_child(r->result, body, k, &child, &whole, &work);
+            if (status == LITRYN_OK)
+            {
+                status = litryn_authored_result_node(r->result, child, &info);
+            }
+            ++work.authored_records_inspected;
+            if (status == LITRYN_OK && info.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR)
+            {
+                end = whole.start;
+                break;
+            }
+        }
+    }
+    const size_t from = r->selection.start, to = from + r->selection.length;
+    bool before = false, after = false;
+    if (status == LITRYN_OK && from >= start && to <= end)
+    {
+        status = flow_blank(r, start, from, &before, &work);
+    }
+    if (status == LITRYN_OK && before)
+    {
+        status = flow_blank(r, to, end, &after, &work);
+    }
+    (void)last_text;
+    if (status != LITRYN_OK || !before || !after)
+    {
+        return status; /* Text stays: the ordinary planners'. */
+    }
+    *out_applies = true;
+    if (container == LITRYN_AUTHORED_CORE_ROW)
+    {
+        /* A bare cell emptied is written `\cell{}`: an empty bare cell is a generated no-break
+         * space that takes no caret, an empty written cell's body takes one (LANGUAGE "Tables").
+         * Its layout spaces stay; the caret stands in the new braces. */
+        static const unsigned char empty[] = "\\cell{}";
+        const litryn_authored_plan_edit edit = {.start = from,
+                                                .delete_length = to - from,
+                                                .insert = empty,
+                                                .insert_length = sizeof(empty) - 1};
+        status = litryn_authored_plan_batch(
+            allocator,
+            (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                         r->expected_length},
+            &edit, 1, from, to, from + sizeof(empty) - 2, 0, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
+            LITRYN_AUTHORED_EDIT_BEFORE_NEXT, LITRYN_AUTHORED_SELECTION_TEXT,
+            LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan, out_disposition, out_capability,
+            out_measurement);
+    }
+    else if (container != LITRYN_AUTHORED_CORE_CELL)
+    {
+        return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_EMPTY_BLOCK, work, out_plan,
+                                       out_disposition, out_capability, out_measurement);
+    }
+    else
+    {
+        status = flow_plain_plan(allocator, r, start, end, LITRYN_AUTHORED_EDIT_BEFORE_NEXT, work,
+                                 out_plan, out_disposition, out_capability, out_measurement);
+    }
+    /* The emptied cell's caret is its empty body's, a gap: the post-edit caret relocates there. */
+    if (status == LITRYN_OK && *out_plan)
+    {
+        litryn_authored_plan_draft_get(*out_plan)->post_selection.kind =
+            LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START;
+    }
+    return status;
+}
+
 /* Replacing a paragraph reference owns only its symbol, not its Content. The
  * caller supplies an exact current Style discovery handle; its enclosing source
  * authority is proved independently here before any inner-body projection. */
-/* A paragraph's own scope for a paragraph style (`composition` false: a \\block or a style
- * scope whose subject the planner replaces, or a list item or caption whose `style:` option it
- * writes) or for its composition (true: also a heading's call; each holds its composition among
- * its own options as a \\block does, LANGUAGE §6 step 1, whatever other options it has). */
-static litryn_result paragraph_scope_range_create(
+litryn_result litryn_authored_paragraph_style_range_create(
     litryn_allocator allocator, const litryn_authored_text_edit_request *request,
     litryn_authored_handle last_text, litryn_authored_content_scope outer,
-    litryn_authored_handle style, bool composition, litryn_authored_format_range **out_range,
+    litryn_authored_handle style, litryn_authored_format_range **out_range,
     litryn_authored_edit_capability *out_capability, litryn_authored_edit_measurement *out_work)
 {
     if (!litryn_authored_handle_is_valid(style))
@@ -1141,9 +3130,6 @@ static litryn_result paragraph_scope_range_create(
     litryn_authored_origin value = {0};
     bool composition_scope = false;
     bool options = false; /* An option-less \\block is a plain paragraph scope. */
-    bool composition_only = false;
-    bool style_option = false; /* A list item's, a caption's or a cell's `style:` option. */
-    bool row = false;          /* A bare cell's row (below). */
     size_t start;
     size_t end;
     status = litryn_edit_content_interior(request, outer, &start, &end, &work, &capability);
@@ -1176,17 +3162,9 @@ static litryn_result paragraph_scope_range_create(
     {
         goto done;
     }
-    const bool element = construct.core_form == LITRYN_AUTHORED_CORE_HEADING;
-    style_option = construct.core_form == LITRYN_AUTHORED_CORE_ITEM ||
-                   construct.core_form == LITRYN_AUTHORED_CORE_CAPTION ||
-                   construct.core_form == LITRYN_AUTHORED_CORE_CELL;
-    /* A row: the paragraph is a bare cell's, the row's text between `|`s (LANGUAGE §8), whose
-     * own scope is new, the \\cell the caller writes round it; the row's options are not its. */
-    row = construct.core_form == LITRYN_AUTHORED_CORE_ROW;
     if (!construct.complete ||
         (construct.core_form != LITRYN_AUTHORED_CORE_STYLE &&
-         construct.core_form != LITRYN_AUTHORED_CORE_BLOCK && !(composition && element) &&
-         !style_option && !row) ||
+         construct.core_form != LITRYN_AUTHORED_CORE_BLOCK) ||
         whole.source_entry || whole.start < start || whole.start > end ||
         whole.length > end - whole.start || !whole.length)
     {
@@ -1246,10 +3224,6 @@ static litryn_result paragraph_scope_range_create(
             body = argument.target;
             continue;
         }
-        if (row)
-        {
-            continue;
-        }
         options = true;
         litryn_authored_node_info binding;
         status = litryn_authored_result_node(request->result, argument.target, &binding);
@@ -1302,14 +3276,11 @@ static litryn_result paragraph_scope_range_create(
             {
                 goto done;
             }
-            /* A block's composition properties are its own flat options. */
+            /* A block's composition properties are its own flat options (amendment 12). */
             composition_scope =
                 composition_scope ||
                 litryn_property_class_of(spelling, origin.length) == LITRYN_PROPERTY_COMPOSITION;
-            if (!style_option || origin.length != 5 || memcmp(spelling, "style", 5))
-            {
-                continue;
-            }
+            continue;
         }
         litryn_authored_entry supplied;
         status = litryn_authored_result_entry(request->result, argument.target, 0, &supplied);
@@ -1335,11 +3306,10 @@ static litryn_result paragraph_scope_range_create(
             goto done;
         }
     }
-    composition_only = element || (!row && !style_option && !value.length && !composition_scope &&
-                                   (options || construct.core_form != LITRYN_AUTHORED_CORE_BLOCK));
-    if ((!composition && composition_only) || !litryn_authored_handle_is_valid(body) ||
-        value.source_entry || (value.length && value.start < whole.start) ||
-        value.start > whole.start + whole.length ||
+    if ((!value.length && !composition_scope &&
+         (options || construct.core_form != LITRYN_AUTHORED_CORE_BLOCK)) ||
+        value.length > 63 || !litryn_authored_handle_is_valid(body) || value.source_entry ||
+        (value.length && value.start < whole.start) || value.start > whole.start + whole.length ||
         (value.length && value.length > whole.start + whole.length - value.start))
     {
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE;
@@ -1354,27 +3324,6 @@ static litryn_result paragraph_scope_range_create(
     if (node.kind != LITRYN_AUTHORED_CONTENT || !node.child_count || node.flags || node.issue_count)
     {
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
-        goto done;
-    }
-    if (row)
-    {
-        /* The bare cell's own Paragraph in the row's body, as a paragraph without a scope is
-         * found in its text's (a windowed caller's window too): its new scope goes round that
-         * Paragraph alone. */
-        const litryn_authored_content_scope cell = {.content = body,
-                                                    .records = outer.records,
-                                                    .bytes = outer.bytes,
-                                                    .windowed = outer.windowed,
-                                                    .window_start = outer.window_start,
-                                                    .window_end = outer.window_end,
-                                                    .realized = outer.realized};
-        litryn_authored_edit_measurement acquired = {0};
-        status = litryn_authored_content_format_range_create(allocator, request, last_text, cell,
-                                                             &range, &capability, &acquired);
-        if (status == LITRYN_OK)
-        {
-            status = litryn_edit_include_edit_measurement(&work, acquired);
-        }
         goto done;
     }
     const size_t bytes = sizeof(*range) + sizeof(format_paragraph);
@@ -1406,44 +3355,8 @@ static litryn_result paragraph_scope_range_create(
                             .start = request->selection.start,
                             .end = request->selection.start + request->selection.length};
     litryn_authored_profile_context root;
-    /* A windowed caller's window and realized objects hold in the scope's body too. A list
-     * item's or a table cell's body is block text, its paragraph a Paragraph of its own: the one
-     * paragraph it holds is projected as a window at the selection reads it (a second refuses). */
-    bool held = false;
-    if (construct.core_form == LITRYN_AUTHORED_CORE_ITEM ||
-        construct.core_form == LITRYN_AUTHORED_CORE_CELL)
-    {
-        for (size_t i = 0; i < node.child_count; ++i)
-        {
-            litryn_authored_handle child;
-            litryn_authored_node_info child_node;
-            status = litryn_authored_result_child(request->result, body, i, &child);
-            if (status == LITRYN_OK)
-            {
-                status = litryn_authored_result_node(request->result, child, &child_node);
-            }
-            work.authored_records_inspected += 2;
-            if (status != LITRYN_OK)
-            {
-                goto done;
-            }
-            if (child_node.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR ||
-                (child_node.kind == LITRYN_AUTHORED_PARAGRAPH && held))
-            {
-                capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PARAGRAPH;
-                goto done;
-            }
-            held = held || child_node.kind == LITRYN_AUTHORED_PARAGRAPH;
-        }
-    }
     const litryn_authored_content_scope inner = {
-        .content = body,
-        .records = outer.records,
-        .bytes = outer.bytes,
-        .windowed = outer.windowed || held,
-        .window_start = outer.windowed ? outer.window_start : request->selection.start,
-        .window_end = outer.windowed ? outer.window_end : request->selection.start,
-        .realized = outer.realized};
+        .content = body, .records = outer.records, .bytes = outer.bytes};
     status = litryn_edit_project_edit_content(
         &inner, allocator, request->source, request->syntax, request->result, request->source_id,
         request->expected_revision, request->expected_length, body, litryn_authored_handle_null(),
@@ -1500,12 +3413,9 @@ done:
     {
         if (capability == LITRYN_AUTHORED_EDIT_CAPABLE)
         {
-            range->paragraph_scope = !row;
+            range->paragraph_scope = true;
             range->scope_owner = style;
             range->paragraph_style = value;
-            range->composition_only = composition_only;
-            range->style_option = style_option;
-            range->bare_cell = row;
             *out_range = range;
             range = NULL;
         }
@@ -1514,26 +3424,6 @@ done:
     }
     litryn_authored_format_range_destroy(range);
     return status;
-}
-
-litryn_result litryn_authored_paragraph_style_range_create(
-    litryn_allocator allocator, const litryn_authored_text_edit_request *request,
-    litryn_authored_handle last_text, litryn_authored_content_scope outer,
-    litryn_authored_handle style, litryn_authored_format_range **out_range,
-    litryn_authored_edit_capability *out_capability, litryn_authored_edit_measurement *out_work)
-{
-    return paragraph_scope_range_create(allocator, request, last_text, outer, style, false,
-                                        out_range, out_capability, out_work);
-}
-
-litryn_result litryn_authored_paragraph_composition_range_create(
-    litryn_allocator allocator, const litryn_authored_text_edit_request *request,
-    litryn_authored_handle last_text, litryn_authored_content_scope outer,
-    litryn_authored_handle scope, litryn_authored_format_range **out_range,
-    litryn_authored_edit_capability *out_capability, litryn_authored_edit_measurement *out_work)
-{
-    return paragraph_scope_range_create(allocator, request, last_text, outer, scope, true,
-                                        out_range, out_capability, out_work);
 }
 
 /* Operation-local scoped acquisition; the same selected-break planner owns all
@@ -1623,13 +3513,8 @@ static void format_edits_order(litryn_authored_plan_edit *edits, size_t count)
     }
 }
 
-/* Where a selection endpoint lands after the edits: an edit at the endpoint counts before it when
- * `start` (its insertion joins the selection's start, or a shield joins its end). Such an edit's
- * deleted bytes lie after the endpoint: removing a wrapper's closer after a selected `\space`
- * and writing its `{}` there leaves the endpoint after the `{}`. */
-litryn_result litryn_edit_range_format_map_endpoint(const litryn_authored_plan_edit *edits,
-                                                    size_t count, size_t position, bool start,
-                                                    size_t *out)
+static litryn_result format_map_endpoint(const litryn_authored_plan_edit *edits, size_t count,
+                                         size_t position, bool start, size_t *out)
 {
     size_t mapped = position;
     for (size_t i = 0; i < count; ++i)
@@ -1638,14 +3523,6 @@ litryn_result litryn_edit_range_format_map_endpoint(const litryn_authored_plan_e
         if (edit.start > position || (!start && edit.start == position))
         {
             break;
-        }
-        if (edit.start == position)
-        {
-            if (!litryn_edit_add_size(mapped, edit.insert_length, &mapped))
-            {
-                return LITRYN_ERROR_OVERFLOW;
-            }
-            continue;
         }
         if (edit.delete_length > position - edit.start || edit.delete_length > mapped)
         {
@@ -1663,9 +3540,10 @@ litryn_result litryn_edit_range_format_map_endpoint(const litryn_authored_plan_e
 
 /* Scalar/atom validation is source-planner policy. The action independently
  * validates graphemes over this same whole Paragraph, including its suffix. */
-litryn_result litryn_edit_range_format_fragment_valid(
-    const litryn_authored_paragraph_text_request *request, litryn_authored_text_fragment fragment,
-    size_t start, size_t end, bool *out_valid, litryn_authored_edit_measurement *work)
+static litryn_result format_fragment_valid(const litryn_authored_paragraph_text_request *request,
+                                           litryn_authored_text_fragment fragment, size_t start,
+                                           size_t end, bool *out_valid,
+                                           litryn_authored_edit_measurement *work)
 {
     *out_valid = false;
     if (fragment.kind != LITRYN_AUTHORED_TEXT_LITERAL_BYTES)
@@ -1712,6 +3590,1825 @@ litryn_result litryn_edit_range_format_fragment_valid(
     }
     *out_valid = decoder.valid && decoder.have == 0 && boundaries;
     return LITRYN_OK;
+}
+
+/* The selected break's empty right side resolves to the current body slot.
+ * Both single-Paragraph and document routes use this same source-trivia proof. */
+static litryn_result range_break_vacancy(const litryn_authored_paragraph_text_request *r,
+                                         const format_paragraph *p,
+                                         litryn_authored_edit_line_ending ending,
+                                         size_t *original_post,
+                                         litryn_authored_edit_measurement *work,
+                                         litryn_authored_edit_capability *capability)
+{
+    litryn_result status;
+    /* Select the canonical current vacancy after this Paragraph; raw
+     * separator bytes and the next owner are not additional caret stops. */
+    litryn_authored_handle body;
+    litryn_authored_origin origin;
+    litryn_authored_node_info info;
+    status = litryn_edit_root_content(r->result, &body, &origin);
+    if (status == LITRYN_OK)
+    {
+        status = litryn_authored_result_node(r->result, body, &info);
+    }
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    if (info.child_count == SIZE_MAX)
+    {
+        status = LITRYN_ERROR_OVERFLOW;
+        return status;
+    }
+    litryn_authored_paragraph_gap slot = {.body = body, .slot_count = info.child_count + 1};
+    const litryn_authored_text_edit_request positioned = {.source = r->source,
+                                                          .syntax = r->syntax,
+                                                          .result = r->result,
+                                                          .source_id = r->source_id,
+                                                          .expected_revision = r->expected_revision,
+                                                          .expected_length = r->expected_length,
+                                                          .line_ending = ending};
+    status = litryn_edit_position_slot(&positioned, &slot, p->current.paragraph.start, work);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    if (slot.slot + 1 == info.child_count)
+    {
+        size_t body_start;
+        size_t body_end;
+        status =
+            litryn_edit_deletion_body(r, &body, &origin, &body_start, &body_end, capability, work);
+        if (status != LITRYN_OK || *capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+        {
+            return status;
+        }
+        bool white, newline;
+        status = litryn_edit_whitespace_source_range(r->source, r->expected_revision,
+                                                     p->current.paragraph.start +
+                                                         p->current.paragraph.length,
+                                                     body_end, false, &white, &newline, work);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (!white)
+        {
+            *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA;
+            return status;
+        }
+        *original_post = body_end;
+    }
+    else
+    {
+        litryn_authored_handle next;
+        litryn_authored_origin next_origin;
+        bool marker;
+        status = litryn_edit_position_child(&positioned, body, slot.slot + 1, &next, &next_origin,
+                                            &marker, capability, work);
+        if (status != LITRYN_OK || *capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+        {
+            return status;
+        }
+        bool white, newline;
+        status = litryn_edit_whitespace_source_range(
+            r->source, r->expected_revision,
+            p->current.paragraph.start + p->current.paragraph.length, next_origin.start, false,
+            &white, &newline, work);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (!white)
+        {
+            *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BOUNDARY_TRIVIA;
+            return status;
+        }
+        *original_post = next_origin.start;
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result range_break_prefix(const litryn_authored_paragraph_text_request *r, size_t end,
+                                        litryn_authored_edit_measurement *work,
+                                        litryn_authored_edit_capability *capability)
+{
+    unsigned char byte;
+    litryn_result status =
+        litryn_edit_source_byte(r->source, r->expected_revision, end, &byte, work);
+    /* `--` opens a comment and `[` or `{` could attach or open a group; former marker bytes such
+     * as `1.`, `=` or `>` are ordinary prose. */
+    if (status == LITRYN_OK && strchr("-[{", byte) != NULL)
+    {
+        *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_CREATION_BOUNDARY;
+    }
+    return status;
+}
+
+/* The range owns one current projection. Replacement borrows it, validates both
+ * source endpoints and every relied-on fragment, and retains no frontend storage. */
+typedef enum range_text_intention
+{
+    RANGE_TEXT_REPLACE,
+    RANGE_TEXT_DELETE,
+    RANGE_TEXT_PARAGRAPH_BREAK
+} range_text_intention;
+
+static litryn_result
+range_text_plan(litryn_allocator allocator, const litryn_authored_format_range *range,
+                const void *replacement, size_t replacement_length, range_text_intention intention,
+                litryn_authored_edit_line_ending ending, litryn_authored_text_edit_plan **out_plan,
+                litryn_authored_edit_disposition *out_disposition,
+                litryn_authored_edit_capability *out_capability,
+                litryn_authored_edit_measurement *out_measurement)
+{
+    const bool deletion = intention == RANGE_TEXT_DELETE;
+    const bool breaking = intention == RANGE_TEXT_PARAGRAPH_BREAK;
+    const bool replacing = intention == RANGE_TEXT_REPLACE;
+
+    if (!litryn_allocator_is_valid(allocator) || range == NULL || out_plan == NULL ||
+        out_disposition == NULL || out_capability == NULL ||
+        (replacement_length != 0 && replacement == NULL))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_authored_paragraph_text_request *r = &range->request.first;
+    litryn_result status = litryn_authored_edit_validate_state(
+        r->source, r->syntax, r->result, r->source_id, r->expected_revision, r->expected_length);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    if (r->syntax->publication != range->syntax_publication)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_authored_edit_measurement work = {0};
+    litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    bool horizontal;
+    if (range->count != 1 ||
+        !litryn_authored_handle_equal(r->paragraph, range->request.last_paragraph) ||
+        range->request.roles[0] != LITRYN_AUTHORED_SELECTION_TEXT ||
+        range->request.roles[1] != LITRYN_AUTHORED_SELECTION_TEXT ||
+        (replacing && replacement_length == 0) ||
+        (replacing && !litryn_edit_replacement_valid(replacement, replacement_length, &horizontal)))
+    {
+        return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_REPLACEMENT, work, out_plan,
+                                       out_disposition, out_capability, out_measurement);
+    }
+    const format_paragraph *p = &range->paragraphs[0];
+    const litryn_authored_profile_projection *projection = p->current.projection;
+    const size_t nc = litryn_authored_profile_projection_context_count(projection);
+    const size_t ne = litryn_authored_profile_projection_event_count(projection);
+    litryn_edit_format_scope local_scopes[24];
+    litryn_edit_format_scope *scopes = local_scopes;
+    unsigned char local_payload[256];
+    unsigned char *payload = local_payload;
+    size_t scope_bytes = 0;
+    size_t payload_bytes = 0;
+    size_t first = SIZE_MAX;
+    size_t last = SIZE_MAX;
+    size_t start = 0;
+    size_t end = 0;
+    bool endpoints[2] = {false, false}, left_space = true, right_space = true;
+    bool previous_space = true, following = false;
+    size_t prefix_start = 0;
+    size_t prefix_end = 0;
+    size_t suffix_start = 0;
+    size_t suffix_end = 0;
+    bool prefix = false, suffix = false, prefix_ordinary = false, suffix_ordinary = false;
+    bool past = false; /* A separator after the range was read. */
+    litryn_authored_text_edit_plan *plan = NULL;
+    litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
+    if (nc > SIZE_MAX / (3 * sizeof(*scopes)))
+    {
+        return LITRYN_ERROR_OVERFLOW;
+    }
+    if (nc > 8)
+    {
+        scope_bytes = nc * 3 * sizeof(*scopes);
+        status = litryn_edit_allocate_counted(
+            allocator, scope_bytes, alignof(litryn_edit_format_scope), (void **)&scopes, &work);
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+    }
+    status = litryn_edit_format_projection_scopes(r, projection, scopes, &work, &capability);
+    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        goto done;
+    }
+    for (size_t i = 0; i < ne; ++i)
+    {
+        litryn_authored_profile_event event;
+        litryn_authored_text_fragment fragment;
+        status = litryn_authored_profile_projection_event(projection, i, &event);
+        ++work.profile_events_inspected;
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        if (breaking && event.kind == LITRYN_AUTHORED_PROFILE_PARAGRAPH_SEPARATOR)
+        {
+            /* A flow paragraph's separator (a \\block's body): text past it is another
+             * paragraph's, kept as it is, never this one's prefix or suffix. */
+            litryn_authored_origin parted;
+            status = litryn_edit_node_whole(r->result, event.owner, &parted);
+            ++work.authored_records_inspected;
+            if (status != LITRYN_OK)
+            {
+                goto done;
+            }
+            if (!parted.source_entry && parted.start + parted.length <= p->start)
+            {
+                prefix = prefix_ordinary = false;
+            }
+            else if (!parted.source_entry && parted.start >= p->end)
+            {
+                past = true;
+            }
+            continue;
+        }
+        if (event.kind != LITRYN_AUTHORED_PROFILE_TEXT_FRAGMENT || past)
+        {
+            continue;
+        }
+        status = litryn_authored_profile_projection_fragment(projection, i, &fragment);
+        ++work.text_fragments_inspected;
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        bool valid;
+        status = format_fragment_valid(r, fragment, p->start, p->end, &valid, &work);
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        if (!valid || fragment.kind == LITRYN_AUTHORED_TEXT_INVALID)
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+            goto done;
+        }
+        const size_t a = fragment.origin.start + event.suppressed_prefix - event.line_prefix;
+        const size_t b = fragment.origin.start + fragment.origin.length - event.suppressed_suffix +
+                         (event.suppressed_suffix == 0 ? event.ordinary_extension : 0);
+        for (size_t side = 0; side < 2; ++side)
+        {
+            const size_t position = side ? p->end : p->start;
+            const litryn_authored_handle owner = side ? range->request.last_text : r->text;
+            const litryn_authored_edit_affinity affinity =
+                side ? r->selection.end_affinity : r->selection.start_affinity;
+            const bool interior =
+                fragment.kind == LITRYN_AUTHORED_TEXT_LITERAL_BYTES &&
+                position > fragment.origin.start + event.suppressed_prefix &&
+                position < fragment.origin.start + fragment.origin.length - event.suppressed_suffix;
+            if (litryn_authored_handle_equal(owner, event.owner) && a < b && a <= position &&
+                position <= b && (interior || position == a || position == b) &&
+                (position != a || affinity == LITRYN_AUTHORED_EDIT_BEFORE_NEXT) &&
+                (position != b || affinity == LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS))
+            {
+                endpoints[side] = true;
+            }
+        }
+        if (event.suppressed_prefix + event.suppressed_suffix == fragment.origin.length)
+        {
+            continue;
+        }
+        scopes[event.context].content = true;
+        if (b > p->end)
+        {
+            scopes[event.context].selected = true; /* Retained visible suffix. */
+        }
+        /* The immediate retained source units are derived from projection origins,
+         * never a backward spelling search. Literal ordinary separators are one
+         * byte; folded/atomic contributions retain their complete source extent. */
+        if ((deletion || breaking) && a < p->start)
+        {
+            prefix = true;
+            prefix_end = b < p->start ? b : p->start;
+            prefix_start = a;
+            prefix_ordinary = fragment.kind == LITRYN_AUTHORED_TEXT_HORIZONTAL_WHITESPACE ||
+                              fragment.kind == LITRYN_AUTHORED_TEXT_SOFT_WHITESPACE;
+            if (fragment.kind == LITRYN_AUTHORED_TEXT_LITERAL_BYTES)
+            {
+                unsigned char byte;
+                status = litryn_edit_source_byte(r->source, r->expected_revision, prefix_end - 1,
+                                                 &byte, &work);
+                if (status != LITRYN_OK)
+                {
+                    goto done;
+                }
+                prefix_ordinary = byte == ' ' || byte == '\t';
+                prefix_start = prefix_end - 1;
+            }
+        }
+        if ((deletion || breaking) && !suffix && b > p->end)
+        {
+            suffix = true;
+            suffix_start = a > p->end ? a : p->end;
+            suffix_end = b;
+            suffix_ordinary = fragment.kind == LITRYN_AUTHORED_TEXT_HORIZONTAL_WHITESPACE ||
+                              fragment.kind == LITRYN_AUTHORED_TEXT_SOFT_WHITESPACE;
+            if (fragment.kind == LITRYN_AUTHORED_TEXT_LITERAL_BYTES)
+            {
+                unsigned char byte;
+                status = litryn_edit_source_byte(r->source, r->expected_revision, suffix_start,
+                                                 &byte, &work);
+                if (status != LITRYN_OK)
+                {
+                    goto done;
+                }
+                suffix_ordinary = byte == ' ' || byte == '\t';
+                suffix_end = suffix_start + 1;
+            }
+        }
+        const bool atom_space = fragment.kind == LITRYN_AUTHORED_TEXT_HORIZONTAL_WHITESPACE ||
+                                fragment.kind == LITRYN_AUTHORED_TEXT_SOFT_WHITESPACE ||
+                                fragment.kind == LITRYN_AUTHORED_TEXT_EXPLICIT_SPACE ||
+                                fragment.kind == LITRYN_AUTHORED_TEXT_HARD_BREAK;
+        if (b <= p->start)
+        {
+            previous_space = atom_space;
+            if (fragment.kind == LITRYN_AUTHORED_TEXT_LITERAL_BYTES)
+            {
+                unsigned char byte;
+                status =
+                    litryn_edit_source_byte(r->source, r->expected_revision, b - 1, &byte, &work);
+                if (status != LITRYN_OK)
+                {
+                    goto done;
+                }
+                previous_space = byte == ' ' || byte == '\t';
+            }
+            continue;
+        }
+        if (a >= p->end)
+        {
+            if (!following)
+            {
+                right_space = atom_space;
+                if (fragment.kind == LITRYN_AUTHORED_TEXT_LITERAL_BYTES)
+                {
+                    unsigned char byte;
+                    status =
+                        litryn_edit_source_byte(r->source, r->expected_revision, a, &byte, &work);
+                    if (status != LITRYN_OK)
+                    {
+                        goto done;
+                    }
+                    right_space = byte == ' ' || byte == '\t';
+                }
+                following = true;
+            }
+            continue;
+        }
+        /* New cross-scope joins do not consume a forced-line suppression domain.
+         * Existing same-Text replacement retains its independent line analysis. */
+        if (fragment.kind == LITRYN_AUTHORED_TEXT_HARD_BREAK)
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+            goto done;
+        }
+        if (first == SIZE_MAX)
+        {
+            first = event.context;
+            start = p->start > a ? p->start : a;
+            left_space = previous_space;
+            if (start > a)
+            {
+                unsigned char byte;
+                status = litryn_edit_source_byte(r->source, r->expected_revision, start - 1, &byte,
+                                                 &work);
+                if (status != LITRYN_OK)
+                {
+                    goto done;
+                }
+                left_space = byte == ' ' || byte == '\t';
+            }
+        }
+        last = event.context;
+        end = p->end < b ? p->end : b;
+        if (end < b)
+        {
+            unsigned char byte;
+            status = litryn_edit_source_byte(r->source, r->expected_revision, end, &byte, &work);
+            if (status != LITRYN_OK)
+            {
+                goto done;
+            }
+            right_space = byte == ' ' || byte == '\t';
+            following = true;
+        }
+    }
+    if (!endpoints[0] || !endpoints[1] || first == SIZE_MAX || start >= end)
+    {
+        capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+        goto done;
+    }
+    /* Propagate suffix coverage once, without reacquiring any leaf context. */
+    for (size_t i = nc; i-- > 1;)
+    {
+        litryn_authored_profile_context context;
+        status = litryn_authored_profile_projection_context(projection, i, &context);
+        ++work.profile_contexts_inspected;
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        if (context.parent >= i)
+        {
+            status = LITRYN_ERROR_INVALID_ARGUMENT;
+            goto done;
+        }
+        scopes[context.parent].selected |= scopes[i].selected;
+        scopes[context.parent].content |= scopes[i].content;
+        if (!scopes[i].content && scopes[i].start >= start && scopes[i].end <= end)
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+            goto done;
+        }
+    }
+    litryn_edit_format_scope *left = scopes + nc;
+    litryn_edit_format_scope *right = scopes + 2 * nc;
+    size_t nl;
+    size_t nr;
+    status = litryn_edit_format_projection_path(projection, scopes, first, left, &nl);
+    if (status == LITRYN_OK)
+    {
+        status = litryn_edit_format_projection_path(projection, scopes, last, right, &nr);
+    }
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    if (breaking)
+    {
+        /* A \\block or \\format around the selection is its container (no spelling): the
+         * separator goes inside its body, so it is neither closed nor reopened. Inside a fixed
+         * scope that Enter closes, it would be closed by that scope's brace: refuse; and inside a
+         * heading, an item, a caption or a cell, which holds one paragraph. */
+        for (size_t side = 0; side < 2; ++side)
+        {
+            litryn_edit_format_scope *path = side ? right : left;
+            size_t *n = side ? &nr : &nl;
+            while (*n != 0 && !path[*n - 1].spelling.opening_length)
+            {
+                if (path[*n - 1].container)
+                {
+                    capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+                    goto done;
+                }
+                --*n;
+            }
+            for (size_t i = 0; i < *n; ++i)
+            {
+                if (!path[i].spelling.opening_length)
+                {
+                    capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+                    goto done;
+                }
+            }
+        }
+    }
+    if (deletion || breaking)
+    {
+        /* Trim only completely consumed envelope edges. Unlike replacement,
+         * deletion contributes no character to retain the selected-start path. */
+        size_t consumed = 0;
+        while (consumed < nl && start == left[consumed].open_end)
+        {
+            start = left[consumed++].start;
+        }
+        memmove(left, left + consumed, (nl - consumed) * sizeof(*left));
+        nl -= consumed;
+        consumed = 0;
+        while (consumed < nr && end == right[consumed].close)
+        {
+            end = right[consumed++].end;
+        }
+        memmove(right, right + consumed, (nr - consumed) * sizeof(*right));
+        nr -= consumed;
+        if (deletion && !prefix && !suffix)
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+            goto done; /* Complete loss uses the independent structural clearer. */
+        }
+    }
+    /* Shared ancestors survive in place. The payload stays on the first selected
+     * content's path; then close it and reopen only the retained suffix path. */
+    while (!breaking && nl != 0 && nr != 0 && left[nl - 1].start == right[nr - 1].start)
+    {
+        --nl;
+        --nr;
+    }
+    size_t empty = 0;
+    while (empty < nr && end == right[empty].close)
+    {
+        end = right[empty].end;
+        ++empty;
+    }
+    for (size_t i = empty; i < nr; ++i)
+    {
+        if (!right[i].selected)
+        {
+            /* Hidden trailing source does not justify an empty reopened scope. */
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+            goto done;
+        }
+    }
+    if (replacing &&
+        ((((const unsigned char *)replacement)[0] == '\n' && prefix_ordinary) ||
+         (((const unsigned char *)replacement)[replacement_length - 1] == '\n' && suffix)))
+    {
+        /* This cross-scope path cannot yet re-spell an outside separator or
+         * certify a trailing-break caret in a retained different Text owner. */
+        capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+        goto done;
+    }
+    /* Hyphens are written as typed; the batch check refuses a comment opener the edges leave. */
+    size_t encoded = 1;
+    size_t capacity;
+    bool pipe = false;
+    status = replacing ? litryn_edit_pipe(r->syntax, r->selection.start, replacement,
+                                          replacement_length, &pipe, &work)
+                       : LITRYN_OK;
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    if ((replacing && !litryn_edit_encode_literal(NULL, &encoded, replacement, replacement_length,
+                                                  left_space, right_space, pipe)) ||
+        nc > SIZE_MAX / 9 || !litryn_edit_add_size(encoded, nc * 9, &capacity) ||
+        (breaking && !litryn_edit_add_size(capacity, range->persistent_right ? 28 : 16, &capacity)))
+    {
+        status = LITRYN_ERROR_OVERFLOW;
+        goto done;
+    }
+    if (capacity > sizeof(local_payload))
+    {
+        payload_bytes = capacity;
+        status =
+            litryn_edit_allocate_counted(allocator, payload_bytes, 1, (void **)&payload, &work);
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+    }
+    size_t used = 0;
+    if (replacing)
+    {
+        (void)litryn_edit_encode_literal(payload, &used, replacement, replacement_length,
+                                         left_space, right_space, pipe);
+    }
+    size_t post;
+    if (!litryn_edit_add_size(start, used, &post))
+    {
+        status = LITRYN_ERROR_OVERFLOW;
+        goto done;
+    }
+    for (size_t i = 0; i < nl; ++i)
+    {
+        payload[used++] = '}';
+    }
+    if (breaking)
+    {
+        if ((!prefix && nl != 0) || (!suffix && nr != empty))
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+            goto done;
+        }
+        if (!prefix)
+        {
+            memcpy(payload + used, "\\blankline{}", 12);
+            used += 12;
+        }
+        const unsigned char *separator;
+        size_t separator_length;
+        litryn_edit_line_ending_bytes(ending, &separator, &separator_length);
+        memcpy(payload + used, separator, separator_length);
+        used += separator_length;
+    }
+    for (size_t i = nr; i-- > empty;)
+    {
+        memcpy(payload + used, right[i].spelling.opening, right[i].spelling.opening_length);
+        used += right[i].spelling.opening_length;
+    }
+    size_t marker_offset = SIZE_MAX;
+    if (breaking && range->persistent_right && !suffix)
+    {
+        marker_offset = used;
+        memcpy(payload + used, "\\blankline{}", 12);
+        used += 12;
+    }
+    if (breaking)
+    {
+        static const unsigned char space[] = "\\space{}";
+        litryn_authored_plan_edit edits[3];
+        size_t count = 0;
+        if (prefix_ordinary)
+        {
+            edits[count++] =
+                (litryn_authored_plan_edit){prefix_start, prefix_end - prefix_start, space, 8};
+        }
+        edits[count++] = (litryn_authored_plan_edit){start, end - start, payload, used};
+        if (suffix_ordinary)
+        {
+            edits[count++] =
+                (litryn_authored_plan_edit){suffix_start, suffix_end - suffix_start, space, 8};
+        }
+        /* A new Paragraph start must not expose block syntax. Complete escaped
+         * atoms and canonical reopened scopes already shield their own spelling.
+         * Refuse other unproved punctuation/digit prefixes before publication. */
+        if (suffix && nr == empty && !suffix_ordinary)
+        {
+            status = range_break_prefix(r, end, &work, &capability);
+            if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+            {
+                goto done;
+            }
+        }
+        for (size_t i = 0; i < count; ++i)
+        {
+            if (i && edits[i - 1].start + edits[i - 1].delete_length > edits[i].start)
+            {
+                capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+                goto done;
+            }
+            status = litryn_edit_validate_generated_command_boundary(
+                r->source, r->syntax, p->syntax_entry, edits[i].start + edits[i].delete_length,
+                edits[i].insert, edits[i].insert_length, &work, &capability);
+            if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+            {
+                goto done;
+            }
+        }
+        status =
+            litryn_edit_command_batch_check(r->source, r->syntax, edits, count, &work, &capability);
+        if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+        {
+            goto done;
+        }
+        size_t original_post = suffix_start;
+        if (!suffix && !range->persistent_right)
+        {
+            status = range_break_vacancy(r, p, ending, &original_post, &work, &capability);
+            if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+            {
+                goto done;
+            }
+        }
+        status = format_map_endpoint(
+            edits, count, marker_offset == SIZE_MAX ? original_post : start, false, &post);
+        if (status == LITRYN_OK && marker_offset != SIZE_MAX &&
+            !litryn_edit_add_size(post, marker_offset, &post))
+        {
+            status = LITRYN_ERROR_OVERFLOW;
+        }
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        status = litryn_authored_plan_batch(
+            allocator,
+            (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                         r->expected_length},
+            edits, count, edits[0].start, edits[count - 1].start + edits[count - 1].delete_length,
+            post, 0, LITRYN_AUTHORED_EDIT_BEFORE_NEXT, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
+            LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT, work, &plan,
+            &disposition, &capability, &work);
+        if (status == LITRYN_OK && plan && !suffix)
+        {
+            litryn_authored_plan_draft_get(plan)->post_selection.kind =
+                range->persistent_right ? LITRYN_AUTHORED_EDIT_POST_BLANKLINE
+                                        : LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START;
+        }
+        goto done;
+    }
+    if (deletion)
+    {
+        static const unsigned char space[] = "\\space{}";
+        litryn_authored_plan_edit edits[3];
+        size_t count = 0;
+        const bool shield_left = prefix_ordinary && !suffix;
+        const bool shield_right = suffix_ordinary && (!prefix || prefix_ordinary);
+        if (shield_left)
+        {
+            edits[count++] = (litryn_authored_plan_edit){prefix_start, prefix_end - prefix_start,
+                                                         space, sizeof(space) - 1};
+        }
+        edits[count++] = (litryn_authored_plan_edit){start, end - start, payload, used};
+        if (shield_right)
+        {
+            edits[count++] = (litryn_authored_plan_edit){suffix_start, suffix_end - suffix_start,
+                                                         space, sizeof(space) - 1};
+        }
+        /* Prospective joins include the neighboring shield, if any. Never let
+         * deletion expose a command Content attachment or structural punctuation. */
+        unsigned char before = 0;
+        unsigned char after = 0;
+        if (start > p->current.paragraph.start)
+        {
+            status =
+                litryn_edit_source_byte(r->source, r->expected_revision, start - 1, &before, &work);
+        }
+        if (status == LITRYN_OK && end < p->current.paragraph.start + p->current.paragraph.length)
+        {
+            status = litryn_edit_source_byte(r->source, r->expected_revision, end, &after, &work);
+        }
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        if (shield_left && prefix_end == start)
+        {
+            before = ')';
+        }
+        if (shield_right && suffix_start == end)
+        {
+            after = '\\';
+        }
+        if ((used == 0 && (litryn_edit_format_joined_punctuation(before, after) || after == '-' ||
+                           before == '\n' || before == '\r' || after == '\n' || after == '\r')) ||
+            after == '{')
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+            goto done;
+        }
+        for (size_t i = 0; i < count; ++i)
+        {
+            if (i && edits[i - 1].start + edits[i - 1].delete_length > edits[i].start)
+            {
+                capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+                goto done;
+            }
+            status = litryn_edit_validate_generated_command_boundary(
+                r->source, r->syntax, p->syntax_entry, edits[i].start + edits[i].delete_length,
+                edits[i].insert, edits[i].insert_length, &work, &capability);
+            if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+            {
+                goto done;
+            }
+        }
+        status =
+            litryn_edit_command_batch_check(r->source, r->syntax, edits, count, &work, &capability);
+        if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+        {
+            goto done;
+        }
+        status =
+            format_map_endpoint(edits, count, prefix ? prefix_end : suffix_start, false, &post);
+        if (status != LITRYN_OK)
+        {
+            goto done;
+        }
+        const litryn_authored_edit_affinity affinity =
+            prefix ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS : LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
+        status = litryn_authored_plan_batch(
+            allocator,
+            (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                         r->expected_length},
+            edits, count, edits[0].start, edits[count - 1].start + edits[count - 1].delete_length,
+            post, 0, affinity, affinity, LITRYN_AUTHORED_SELECTION_TEXT,
+            LITRYN_AUTHORED_SELECTION_TEXT, work, &plan, &disposition, &capability, &work);
+        goto done;
+    }
+    unsigned char before = 0;
+    unsigned char after = 0;
+    if (start != 0)
+    {
+        status =
+            litryn_edit_source_byte(r->source, r->expected_revision, start - 1, &before, &work);
+    }
+    if (status == LITRYN_OK && end < r->expected_length)
+    {
+        status = litryn_edit_source_byte(r->source, r->expected_revision, end, &after, &work);
+    }
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    /* Encoding escapes only syntax-bearing input punctuation. These retained
+     * punctuation joins at a newly exposed line start or Content opener have no
+     * independent source proof yet; they refuse instead of re-spelling source. */
+    if ((litryn_edit_format_whitespace(payload[0]) && before == '-') || after == '{')
+    {
+        capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+        goto done;
+    }
+    work.replacement_bytes_inspected = replacement_length;
+    status = litryn_edit_validate_generated_command_boundary(
+        r->source, r->syntax, p->syntax_entry, end, payload, used, &work, &capability);
+    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        goto done;
+    }
+    status = litryn_authored_plan_single(
+        allocator,
+        (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                     r->expected_length},
+        start, end, payload, used, post - start, LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, work, &plan,
+        &disposition, &capability, &work);
+done:
+    if (scope_bytes != 0 && scopes != local_scopes)
+    {
+        litryn_deallocate(allocator, scopes, scope_bytes, alignof(litryn_edit_format_scope));
+    }
+    if (payload_bytes != 0 && payload != local_payload)
+    {
+        litryn_deallocate(allocator, payload, payload_bytes, 1);
+    }
+    if (status != LITRYN_OK)
+    {
+        litryn_authored_text_edit_plan_destroy(plan);
+        return status;
+    }
+    if (capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        return litryn_edit_unsupported(capability, work, out_plan, out_disposition, out_capability,
+                                       out_measurement);
+    }
+    if (plan != NULL && disposition == LITRYN_AUTHORED_EDIT_PREPARED &&
+        (!breaking || (prefix && suffix)))
+    {
+        litryn_authored_plan_draft *draft = litryn_authored_plan_draft_get(plan);
+        draft->region_result = r->result;
+        draft->region = (litryn_authored_paragraph_region){.syntax_identity = r->syntax,
+                                                           .publication = r->syntax->publication,
+                                                           .owners = {r->paragraph},
+                                                           .old_count = 1,
+                                                           .new_count = breaking ? 2u : 1u};
+    }
+    *out_plan = plan;
+    *out_disposition = disposition;
+    *out_capability = capability;
+    if (out_measurement != NULL)
+    {
+        *out_measurement = work;
+    }
+    return LITRYN_OK;
+}
+
+/* One retained edge, expressed using the same canonical scope paths as the
+ * one-Paragraph trimmer. No projected text is serialized into source. */
+typedef struct splice_edge
+{
+    bool present, ordinary, space;
+    size_t cut, unit_start, unit_end, depth;
+    litryn_edit_format_scope *path;
+} splice_edge;
+
+static litryn_result splice_edge_acquire(const litryn_authored_format_range *range,
+                                         const format_paragraph *p, bool prefix,
+                                         litryn_edit_format_scope *scopes,
+                                         litryn_edit_format_scope *path, splice_edge *edge,
+                                         litryn_authored_edit_measurement *work,
+                                         litryn_authored_edit_capability *capability)
+{
+    const litryn_authored_paragraph_text_request *r = &range->request.first;
+    const size_t side = prefix ? 0u : 1u;
+    bool endpoint = range->request.roles[side] != LITRYN_AUTHORED_SELECTION_TEXT;
+    const litryn_authored_handle endpoint_owner = prefix ? r->text : range->request.last_text;
+    const litryn_authored_edit_affinity affinity =
+        prefix ? r->selection.start_affinity : r->selection.end_affinity;
+    const litryn_authored_profile_projection *projection = p->current.projection;
+    litryn_result status =
+        litryn_edit_format_projection_scopes(r, projection, scopes, work, capability);
+    if (status != LITRYN_OK || *capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        return status;
+    }
+    const size_t position = prefix ? p->start : p->end;
+    size_t context = SIZE_MAX;
+    for (size_t i = 0; i < litryn_authored_profile_projection_event_count(projection); ++i)
+    {
+        litryn_authored_profile_event event;
+        litryn_authored_text_fragment fragment;
+        status = litryn_authored_profile_projection_event(projection, i, &event);
+        ++work->profile_events_inspected;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (event.kind != LITRYN_AUTHORED_PROFILE_TEXT_FRAGMENT)
+        {
+            continue;
+        }
+        status = litryn_authored_profile_projection_fragment(projection, i, &fragment);
+        ++work->text_fragments_inspected;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        bool valid;
+        status = format_fragment_valid(r, fragment, p->start, p->end, &valid, work);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (!valid || fragment.kind == LITRYN_AUTHORED_TEXT_INVALID)
+        {
+            *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+            return LITRYN_OK;
+        }
+        if (event.suppressed_prefix + event.suppressed_suffix == fragment.origin.length)
+        {
+            continue;
+        }
+        const size_t a = fragment.origin.start + event.suppressed_prefix - event.line_prefix;
+        const size_t b = fragment.origin.start + fragment.origin.length - event.suppressed_suffix +
+                         (event.suppressed_suffix == 0 ? event.ordinary_extension : 0);
+        if (litryn_authored_handle_equal(event.owner, endpoint_owner) && a <= position &&
+            position <= b && (position != a || affinity == LITRYN_AUTHORED_EDIT_BEFORE_NEXT) &&
+            (position != b || affinity == LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS))
+        {
+            endpoint = true;
+        }
+        if (prefix ? a >= position : b <= position || edge->present)
+        {
+            continue;
+        }
+        edge->present = true;
+        edge->unit_start = prefix ? a : (position > a ? position : a);
+        edge->unit_end = prefix ? (position < b ? position : b) : b;
+        edge->cut = prefix ? edge->unit_end : edge->unit_start;
+        edge->ordinary = fragment.kind == LITRYN_AUTHORED_TEXT_HORIZONTAL_WHITESPACE ||
+                         fragment.kind == LITRYN_AUTHORED_TEXT_SOFT_WHITESPACE;
+        if (fragment.kind == LITRYN_AUTHORED_TEXT_LITERAL_BYTES)
+        {
+            unsigned char byte;
+            const size_t at = prefix ? edge->unit_end - 1 : edge->unit_start;
+            status = litryn_edit_source_byte(r->source, r->expected_revision, at, &byte, work);
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            edge->ordinary = byte == ' ' || byte == '\t';
+            edge->unit_start = at;
+            edge->unit_end = at + 1;
+        }
+        edge->space = edge->ordinary || fragment.kind == LITRYN_AUTHORED_TEXT_EXPLICIT_SPACE ||
+                      fragment.kind == LITRYN_AUTHORED_TEXT_HARD_BREAK;
+        context = event.context;
+    }
+    if (!endpoint)
+    {
+        *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+        return LITRYN_OK;
+    }
+    edge->path = path;
+    if (edge->present)
+    {
+        return litryn_edit_format_projection_path(projection, scopes, context, path, &edge->depth);
+    }
+    return LITRYN_OK;
+}
+
+/* Borrowed current-state facts for one checked document splice. The range owns
+ * its selected Paragraph projections and proves every semantic body child and
+ * separator in the interval (including real marker identities). This stack value
+ * borrows that range and owns only the edge scope storage. Destroy even after
+ * partial acquisition; no pointer may escape into a finalized source plan.
+ * Result spelling, Unicode survivor policy, post-target and publication evidence
+ * belong to the individual planner, not this handoff. */
+typedef struct document_splice_facts
+{
+    const litryn_authored_format_range *range;
+    size_t first, consumed, start, end, contexts;
+    splice_edge edges[2];
+    litryn_edit_format_scope *storage;
+    size_t scope_bytes;
+} document_splice_facts;
+
+static void document_splice_destroy(litryn_allocator allocator, document_splice_facts *facts)
+{
+    litryn_deallocate(allocator, facts->storage, facts->scope_bytes,
+                      alignof(litryn_edit_format_scope));
+}
+
+static litryn_result document_splice_acquire(litryn_allocator allocator,
+                                             const litryn_authored_format_range *range,
+                                             document_splice_facts *facts,
+                                             litryn_authored_edit_measurement *work,
+                                             litryn_authored_edit_capability *capability)
+{
+    const litryn_authored_paragraph_text_request *r = &range->request.first;
+    litryn_result status = litryn_authored_edit_validate_state(
+        r->source, r->syntax, r->result, r->source_id, r->expected_revision, r->expected_length);
+    if (status != LITRYN_OK)
+    {
+        return status;
+    }
+    if (r->syntax->publication != range->syntax_publication)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    facts->range = range;
+    facts->start = range->edges[0].start;
+    facts->end = range->edges[1].start + range->edges[1].length;
+    facts->first = range->first_owner;
+    facts->consumed = range->owner_count;
+    /* Marker endpoints retain their before/after distinction. An excluded marker
+     * is exterior to this transaction, never an empty Text slice. */
+    if (range->edge_marker[0] && range->request.roles[0] == LITRYN_AUTHORED_SELECTION_AFTER_BLOCK)
+    {
+        ++facts->first;
+        --facts->consumed;
+        if (facts->consumed != 0)
+        {
+            litryn_authored_handle child;
+            litryn_authored_origin origin;
+            status = format_child(r->result, range->body, facts->first, &child, &origin, work);
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            facts->start = origin.start;
+        }
+    }
+    if (range->edge_marker[1] && range->request.roles[1] != LITRYN_AUTHORED_SELECTION_AFTER_BLOCK &&
+        facts->consumed)
+    {
+        --facts->consumed;
+        if (facts->consumed != 0)
+        {
+            litryn_authored_handle child;
+            litryn_authored_origin origin;
+            status = format_child(r->result, range->body, facts->first + facts->consumed - 1,
+                                  &child, &origin, work);
+            if (status != LITRYN_OK)
+            {
+                return status;
+            }
+            facts->end = origin.start + origin.length;
+        }
+    }
+    if (facts->consumed == 0)
+    {
+        *capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+        return status;
+    }
+    /* Reuse complete clearing's source envelope and empty-scope barrier. Only
+     * the selected first/last owner's exterior suppressed trivia is retained. */
+    for (size_t i = 0; i < range->count; ++i)
+    {
+        size_t a;
+        size_t b;
+        status =
+            litryn_edit_clear_extent(r, &range->paragraphs[i].current, &a, &b, work, capability);
+        if (status != LITRYN_OK || *capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+        {
+            return status;
+        }
+        if (range->paragraphs[i].body_index == facts->first)
+        {
+            facts->start = a;
+        }
+        if (range->paragraphs[i].body_index == facts->first + facts->consumed - 1)
+        {
+            facts->end = b;
+        }
+    }
+    facts->contexts = 0;
+    if (range->count != 0)
+    {
+        for (size_t side = 0; side < 2; ++side)
+        {
+            const format_paragraph *p = &range->paragraphs[side ? range->count - 1 : 0];
+            const size_t n =
+                litryn_authored_profile_projection_context_count(p->current.projection);
+            if (!litryn_edit_add_size(facts->contexts, n, &facts->contexts))
+            {
+                status = LITRYN_ERROR_OVERFLOW;
+                return status;
+            }
+        }
+        if (facts->contexts > SIZE_MAX / (2 * sizeof(*facts->storage)))
+        {
+            status = LITRYN_ERROR_OVERFLOW;
+            return status;
+        }
+        facts->scope_bytes = facts->contexts * 2 * sizeof(*facts->storage);
+        status = litryn_edit_allocate_counted(allocator, facts->scope_bytes,
+                                              alignof(litryn_edit_format_scope),
+                                              (void **)&facts->storage, work);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        size_t offset = 0;
+        for (size_t side = 0; side < 2; ++side)
+        {
+            const format_paragraph *p = &range->paragraphs[side ? range->count - 1 : 0];
+            const size_t n =
+                litryn_authored_profile_projection_context_count(p->current.projection);
+            status = splice_edge_acquire(range, p, side == 0, facts->storage + offset,
+                                         facts->storage + offset + n, &facts->edges[side], work,
+                                         capability);
+            if (status != LITRYN_OK || *capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+            {
+                return status;
+            }
+            offset += 2 * n;
+        }
+    }
+    if (facts->edges[0].present)
+    {
+        facts->start = facts->edges[0].cut;
+    }
+    if (facts->edges[1].present)
+    {
+        facts->end = facts->edges[1].cut;
+    }
+    return LITRYN_OK;
+}
+
+/* Structure is supplied by document_splice_facts; ParagraphBreak owns its
+ * independent two-sided result. In particular, there is no survivor join seam,
+ * inherited typing style, or bounded presentation certificate on this route. */
+static litryn_result document_break_plan(litryn_allocator allocator,
+                                         const litryn_authored_format_range *range,
+                                         litryn_authored_edit_line_ending ending,
+                                         litryn_authored_text_edit_plan **out_plan,
+                                         litryn_authored_edit_disposition *out_disposition,
+                                         litryn_authored_edit_capability *out_capability,
+                                         litryn_authored_edit_measurement *out_measurement)
+{
+    const litryn_authored_paragraph_text_request *r = &range->request.first;
+    litryn_authored_edit_measurement work = {0};
+    if (range->count < 2 || range->request.roles[0] != LITRYN_AUTHORED_SELECTION_TEXT ||
+        range->request.roles[1] != LITRYN_AUTHORED_SELECTION_TEXT)
+    {
+        return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION, work, out_plan,
+                                       out_disposition, out_capability, out_measurement);
+    }
+    litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    document_splice_facts facts = {0};
+    unsigned char *payload = NULL;
+    size_t payload_bytes = 0;
+    size_t used = 0;
+    litryn_authored_text_edit_plan *plan = NULL;
+    litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
+    litryn_result status = document_splice_acquire(allocator, range, &facts, &work, &capability);
+    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        goto done;
+    }
+    /* Match selected Enter's existing atom policy even for fully removed middle
+     * Paragraphs. Owning a complete Paragraph is not permission to consume a
+     * forced-line suppression domain. The projections are already range-owned. */
+    for (size_t p = 0; p < range->count; ++p)
+    {
+        const format_paragraph *paragraph = &range->paragraphs[p];
+        const litryn_authored_profile_projection *projection = paragraph->current.projection;
+        for (size_t i = 0; i < litryn_authored_profile_projection_event_count(projection); ++i)
+        {
+            litryn_authored_profile_event event;
+            status = litryn_authored_profile_projection_event(projection, i, &event);
+            ++work.profile_events_inspected;
+            if (status != LITRYN_OK)
+            {
+                goto done;
+            }
+            if (event.kind != LITRYN_AUTHORED_PROFILE_TEXT_FRAGMENT)
+            {
+                continue;
+            }
+            litryn_authored_text_fragment fragment;
+            status = litryn_authored_profile_projection_fragment(projection, i, &fragment);
+            ++work.text_fragments_inspected;
+            if (status != LITRYN_OK)
+            {
+                goto done;
+            }
+            const size_t a = fragment.origin.start + event.suppressed_prefix - event.line_prefix;
+            const size_t b = fragment.origin.start + fragment.origin.length -
+                             event.suppressed_suffix +
+                             (event.suppressed_suffix == 0 ? event.ordinary_extension : 0);
+            if (fragment.kind == LITRYN_AUTHORED_TEXT_HARD_BREAK && a < paragraph->end &&
+                b > paragraph->start)
+            {
+                capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+                goto done;
+            }
+        }
+    }
+    const splice_edge *left = &facts.edges[0];
+    const splice_edge *right = &facts.edges[1];
+    const format_paragraph *last = &range->paragraphs[range->count - 1];
+    work.document_first_owner = facts.first;
+    work.document_old_owners = facts.consumed;
+    /* A right vacancy is a position, not a semantic body owner. */
+    work.document_new_owners = right->present || range->persistent_right ? 2u : 1u;
+    if (facts.contexts > (SIZE_MAX - 32) / 9)
+    {
+        status = LITRYN_ERROR_OVERFLOW;
+        goto done;
+    }
+    payload_bytes = facts.contexts * 9 + 32;
+    status = litryn_edit_allocate_counted(allocator, payload_bytes, 1, (void **)&payload, &work);
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    for (size_t i = 0; i < left->depth; ++i)
+    {
+        payload[used++] = '}';
+    }
+    if (!left->present)
+    {
+        memcpy(payload + used, "\\blankline{}", 12);
+        used += 12;
+    }
+    const unsigned char *separator;
+    size_t separator_length;
+    litryn_edit_line_ending_bytes(ending, &separator, &separator_length);
+    memcpy(payload + used, separator, separator_length);
+    used += separator_length;
+    for (size_t i = right->depth; i-- > 0;)
+    {
+        memcpy(payload + used, right->path[i].spelling.opening,
+               right->path[i].spelling.opening_length);
+        used += right->path[i].spelling.opening_length;
+    }
+    size_t marker_offset = SIZE_MAX;
+    if (!right->present && range->persistent_right)
+    {
+        marker_offset = used;
+        memcpy(payload + used, "\\blankline{}", 12);
+        used += 12;
+    }
+    static const unsigned char space[] = "\\space{}";
+    litryn_authored_plan_edit edits[3];
+    size_t count = 0;
+    if (left->ordinary)
+    {
+        edits[count++] = (litryn_authored_plan_edit){left->unit_start,
+                                                     left->unit_end - left->unit_start, space, 8};
+    }
+    const size_t main_edit = count;
+    edits[count++] =
+        (litryn_authored_plan_edit){facts.start, facts.end - facts.start, payload, used};
+    if (right->ordinary)
+    {
+        edits[count++] = (litryn_authored_plan_edit){right->unit_start,
+                                                     right->unit_end - right->unit_start, space, 8};
+    }
+    if (right->present && right->depth == 0 && !right->ordinary)
+    {
+        status = range_break_prefix(r, facts.end, &work, &capability);
+        if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+        {
+            goto done;
+        }
+    }
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (i && edits[i - 1].start + edits[i - 1].delete_length > edits[i].start)
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+            goto done;
+        }
+        status = litryn_edit_validate_generated_command_boundary(
+            r->source, r->syntax,
+            i < main_edit ? range->paragraphs[0].syntax_entry : last->syntax_entry,
+            edits[i].start + edits[i].delete_length, edits[i].insert, edits[i].insert_length, &work,
+            &capability);
+        if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+        {
+            goto done;
+        }
+    }
+    status =
+        litryn_edit_command_batch_check(r->source, r->syntax, edits, count, &work, &capability);
+    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        goto done;
+    }
+    size_t original_post = right->unit_start;
+    size_t post;
+    if (!right->present && !range->persistent_right)
+    {
+        status = range_break_vacancy(r, last, ending, &original_post, &work, &capability);
+        if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+        {
+            goto done;
+        }
+    }
+    status = format_map_endpoint(
+        edits, count, marker_offset == SIZE_MAX ? original_post : facts.start, false, &post);
+    if (status == LITRYN_OK && marker_offset != SIZE_MAX &&
+        !litryn_edit_add_size(post, marker_offset, &post))
+    {
+        status = LITRYN_ERROR_OVERFLOW;
+    }
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    status = litryn_authored_plan_batch(
+        allocator,
+        (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                     r->expected_length},
+        edits, count, edits[0].start, edits[count - 1].start + edits[count - 1].delete_length, post,
+        0, LITRYN_AUTHORED_EDIT_BEFORE_NEXT, LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
+        LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT, work, &plan, &disposition,
+        &capability, &work);
+    if (status == LITRYN_OK && plan && !right->present)
+    {
+        litryn_authored_plan_draft_get(plan)->post_selection.kind =
+            range->persistent_right ? LITRYN_AUTHORED_EDIT_POST_BLANKLINE
+                                    : LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START;
+    }
+done:
+    document_splice_destroy(allocator, &facts);
+    litryn_deallocate(allocator, payload, payload_bytes, 1);
+    if (status != LITRYN_OK)
+    {
+        litryn_authored_text_edit_plan_destroy(plan);
+        return status;
+    }
+    if (capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        return litryn_edit_unsupported(capability, work, out_plan, out_disposition, out_capability,
+                                       out_measurement);
+    }
+    *out_plan = plan;
+    *out_disposition = disposition;
+    *out_capability = capability;
+    if (out_measurement)
+    {
+        *out_measurement = work;
+    }
+    return LITRYN_OK;
+}
+
+static litryn_result document_delete_plan(litryn_allocator allocator,
+                                          const litryn_authored_format_range *range,
+                                          litryn_authored_text_edit_plan **out_plan,
+                                          litryn_authored_edit_disposition *out_disposition,
+                                          litryn_authored_edit_capability *out_capability,
+                                          litryn_authored_edit_measurement *out_measurement)
+{
+    const litryn_authored_paragraph_text_request *r = &range->request.first;
+    litryn_authored_edit_measurement work = {0};
+    litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    document_splice_facts facts = {0};
+    unsigned char *payload = NULL;
+    size_t payload_bytes = 0;
+    size_t used = 0;
+    litryn_authored_text_edit_plan *plan = NULL;
+    litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
+    litryn_result status = document_splice_acquire(allocator, range, &facts, &work, &capability);
+    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        goto done;
+    }
+    work.document_first_owner = facts.first;
+    work.document_old_owners = facts.consumed;
+    work.document_new_owners = 1;
+    const splice_edge *edges = facts.edges;
+    const size_t start = facts.start;
+    const size_t end = facts.end;
+    const size_t contexts = facts.contexts;
+    if (contexts > (SIZE_MAX - 16) / 9)
+    {
+        status = LITRYN_ERROR_OVERFLOW;
+        goto done;
+    }
+    payload_bytes = contexts * 9 + 16;
+    status = litryn_edit_allocate_counted(allocator, payload_bytes, 1, (void **)&payload, &work);
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    for (size_t i = 0; i < edges[0].depth; ++i)
+    {
+        payload[used++] = '}';
+    }
+    for (size_t i = edges[1].depth; i-- != 0;)
+    {
+        const litryn_authored_wrapper_facts spelling = edges[1].path[i].spelling;
+        memcpy(payload + used, spelling.opening, spelling.opening_length);
+        used += spelling.opening_length;
+    }
+    const bool blank = !edges[0].present && !edges[1].present;
+    if (blank)
+    {
+        memcpy(payload, "\\blankline{}", 12);
+        used = 12;
+    }
+    if (start == end && used == 0)
+    {
+        capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+        goto done;
+    }
+    static const unsigned char space[] = "\\space{}";
+    litryn_authored_plan_edit edits[3];
+    size_t count = 0;
+    if (edges[0].ordinary && !edges[1].present)
+    {
+        edits[count++] = (litryn_authored_plan_edit){
+            edges[0].unit_start, edges[0].unit_end - edges[0].unit_start, space, 8};
+    }
+    edits[count++] = (litryn_authored_plan_edit){start, end - start, payload, used};
+    if (edges[1].ordinary && (!edges[0].present || edges[0].ordinary))
+    {
+        edits[count++] = (litryn_authored_plan_edit){
+            edges[1].unit_start, edges[1].unit_end - edges[1].unit_start, space, 8};
+    }
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (i && edits[i - 1].start + edits[i - 1].delete_length > edits[i].start)
+        {
+            capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
+            goto done;
+        }
+    }
+    status = litryn_edit_join_inline_check(r->source, r->syntax, edits, count, &work, &capability);
+    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        goto done;
+    }
+    const size_t suffix_offset = used;
+    for (size_t i = 0; i < count; ++i)
+    {
+        size_t entry = LITRYN_SYNTAX_NONE;
+        for (size_t side = 0; side < 2 && range->count; ++side)
+        {
+            const format_paragraph *p = &range->paragraphs[side ? range->count - 1 : 0];
+            const size_t at = edits[i].start + edits[i].delete_length;
+            if (at >= p->current.paragraph.start &&
+                at <= p->current.paragraph.start + p->current.paragraph.length)
+            {
+                entry = p->syntax_entry;
+            }
+        }
+        status = litryn_edit_validate_generated_command_boundary(
+            r->source, r->syntax, entry, edits[i].start + edits[i].delete_length, edits[i].insert,
+            edits[i].insert_length, &work, &capability);
+        if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+        {
+            goto done;
+        }
+    }
+    size_t post;
+    status = format_map_endpoint(edits, count, start, false, &post);
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    if (!edges[0].present && !blank && !litryn_edit_add_size(post, suffix_offset, &post))
+    {
+        status = LITRYN_ERROR_OVERFLOW;
+        goto done;
+    }
+    const litryn_authored_edit_affinity affinity =
+        edges[0].present ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS : LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
+    status = litryn_authored_plan_batch(
+        allocator,
+        (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                     r->expected_length},
+        edits, count, edits[0].start, edits[count - 1].start + edits[count - 1].delete_length, post,
+        0, affinity, affinity, LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT, work,
+        &plan, &disposition, &capability, &work);
+    if (status == LITRYN_OK && plan && blank)
+    {
+        litryn_authored_plan_draft_get(plan)->post_selection.kind =
+            LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
+    }
+done:
+    document_splice_destroy(allocator, &facts);
+    litryn_deallocate(allocator, payload, payload_bytes, 1);
+    if (status != LITRYN_OK)
+    {
+        litryn_authored_text_edit_plan_destroy(plan);
+        return status;
+    }
+    if (capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        return litryn_edit_unsupported(capability, work, out_plan, out_disposition, out_capability,
+                                       out_measurement);
+    }
+    *out_plan = plan;
+    *out_disposition = disposition;
+    *out_capability = capability;
+    if (out_measurement != NULL)
+    {
+        *out_measurement = work;
+    }
+    return LITRYN_OK;
+}
+
+/* Payload formatting belongs to replacement. Reuse the already acquired first
+ * edge's scope table; do not acquire another Paragraph or scan its body again. */
+static litryn_result replacement_start_path(const document_splice_facts *facts,
+                                            litryn_edit_format_scope *path, size_t *depth,
+                                            litryn_authored_edit_measurement *work)
+{
+    const litryn_authored_format_range *range = facts->range;
+    const format_paragraph *p = &range->paragraphs[0];
+    const litryn_authored_profile_projection *projection = p->current.projection;
+    size_t context = SIZE_MAX;
+    for (size_t i = 0; i < litryn_authored_profile_projection_event_count(projection); ++i)
+    {
+        litryn_authored_profile_event event;
+        litryn_authored_text_fragment fragment;
+        litryn_result status = litryn_authored_profile_projection_event(projection, i, &event);
+        ++work->profile_events_inspected;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (event.kind != LITRYN_AUTHORED_PROFILE_TEXT_FRAGMENT)
+        {
+            continue;
+        }
+        status = litryn_authored_profile_projection_fragment(projection, i, &fragment);
+        ++work->text_fragments_inspected;
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (event.suppressed_prefix + event.suppressed_suffix == fragment.origin.length)
+        {
+            continue;
+        }
+        const size_t b = fragment.origin.start + fragment.origin.length - event.suppressed_suffix +
+                         (event.suppressed_suffix == 0 ? event.ordinary_extension : 0);
+        /* First selected content supplies the path. At a Paragraph-end Text
+         * boundary there is no selected scalar on that side; retain that exact
+         * endpoint Text's path rather than borrowing the next Paragraph's marks. */
+        if (litryn_authored_handle_equal(event.owner, range->request.first.text))
+        {
+            context = event.context;
+        }
+        if (b > p->start)
+        {
+            context = event.context;
+            break;
+        }
+    }
+    return litryn_edit_format_projection_path(projection, facts->storage, context, path, depth);
+}
+
+static litryn_result document_replace_plan(litryn_allocator allocator,
+                                           const litryn_authored_format_range *range,
+                                           const void *replacement, size_t replacement_length,
+                                           litryn_authored_text_edit_plan **out_plan,
+                                           litryn_authored_edit_disposition *out_disposition,
+                                           litryn_authored_edit_capability *out_capability,
+                                           litryn_authored_edit_measurement *out_measurement)
+{
+    if (!litryn_allocator_is_valid(allocator) || range == NULL || out_plan == NULL ||
+        out_disposition == NULL || out_capability == NULL ||
+        (replacement_length && replacement == NULL))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_authored_edit_measurement work = {0};
+    litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
+    bool horizontal;
+    if (!replacement_length || range->count < 2 ||
+        range->request.roles[0] != LITRYN_AUTHORED_SELECTION_TEXT ||
+        range->request.roles[1] != LITRYN_AUTHORED_SELECTION_TEXT ||
+        !litryn_edit_replacement_valid(replacement, replacement_length, &horizontal))
+    {
+        return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_REPLACEMENT, work, out_plan,
+                                       out_disposition, out_capability, out_measurement);
+    }
+    const litryn_authored_paragraph_text_request *r = &range->request.first;
+    document_splice_facts facts = {0};
+    litryn_edit_format_scope *inherited = NULL;
+    unsigned char *payload = NULL;
+    size_t scope_bytes = 0;
+    size_t payload_bytes = 0;
+    size_t depth = 0;
+    litryn_authored_text_edit_plan *plan = NULL;
+    litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_UNSUPPORTED;
+    litryn_result status = document_splice_acquire(allocator, range, &facts, &work, &capability);
+    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        goto done;
+    }
+    work.document_first_owner = facts.first;
+    work.document_old_owners = facts.consumed;
+    work.document_new_owners = 1;
+    work.replacement_bytes_inspected = replacement_length;
+    const size_t nc =
+        litryn_authored_profile_projection_context_count(range->paragraphs[0].current.projection);
+    /* The shared acquisition already checked this bound for twice these scopes. */
+    scope_bytes = nc * sizeof(*inherited);
+    status = litryn_edit_allocate_counted(allocator, scope_bytes, alignof(litryn_edit_format_scope),
+                                          (void **)&inherited, &work);
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    status = replacement_start_path(&facts, inherited, &depth, &work);
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    const splice_edge *left = &facts.edges[0];
+    const splice_edge *right = &facts.edges[1];
+    if ((((const unsigned char *)replacement)[0] == '\n' && left->ordinary) ||
+        (((const unsigned char *)replacement)[replacement_length - 1] == '\n' && right->present))
+    {
+        capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+        goto done;
+    }
+    size_t common = 0;
+    while (common < left->depth && common < depth &&
+           left->path[left->depth - common - 1].start == inherited[depth - common - 1].start)
+    {
+        ++common;
+    }
+    size_t encoded = 1;
+    bool pipe = false;
+    status = litryn_edit_pipe(range->request.first.syntax, range->request.first.selection.start,
+                              replacement, replacement_length, &pipe, &work);
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    if (!litryn_edit_encode_literal(NULL, &encoded, replacement, replacement_length,
+                                    !left->present || left->space, !right->present || right->space,
+                                    pipe) ||
+        facts.contexts > (SIZE_MAX - 16) / 18 ||
+        !litryn_edit_add_size(encoded, facts.contexts * 18 + 16, &payload_bytes))
+    {
+        status = LITRYN_ERROR_OVERFLOW;
+        goto done;
+    }
+    status = litryn_edit_allocate_counted(allocator, payload_bytes, 1, (void **)&payload, &work);
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    size_t used = 0;
+    for (size_t i = common; i < left->depth; ++i)
+    {
+        payload[used++] = '}';
+    }
+    for (size_t i = depth - common; i-- != 0;)
+    {
+        memcpy(payload + used, inherited[i].spelling.opening, inherited[i].spelling.opening_length);
+        used += inherited[i].spelling.opening_length;
+    }
+    (void)litryn_edit_encode_literal(payload, &used, replacement, replacement_length,
+                                     !left->present || left->space, !right->present || right->space,
+                                     pipe);
+    const size_t payload_end = used;
+    for (size_t i = 0; i < depth; ++i)
+    {
+        payload[used++] = '}';
+    }
+    for (size_t i = right->depth; i-- != 0;)
+    {
+        memcpy(payload + used, right->path[i].spelling.opening,
+               right->path[i].spelling.opening_length);
+        used += right->path[i].spelling.opening_length;
+    }
+    litryn_authored_plan_edit edit = {facts.start, facts.end - facts.start, payload, used};
+    status = litryn_edit_join_inline_check(r->source, r->syntax, &edit, 1, &work, &capability);
+    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        goto done;
+    }
+
+    status = litryn_edit_validate_generated_command_boundary(
+        r->source, r->syntax, range->paragraphs[range->count - 1].syntax_entry,
+        edit.start + edit.delete_length, payload, used, &work, &capability);
+    if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        goto done;
+    }
+    /* The finalizer owns the encoded payload and maps this content-side offset;
+     * no intermediate deletion caret or marker is constructed. */
+    status = litryn_authored_plan_single(
+        allocator,
+        (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                     r->expected_length},
+        edit.start, edit.start + edit.delete_length, edit.insert, edit.insert_length, payload_end,
+        LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS, work, &plan, &disposition, &capability, &work);
+done:
+    document_splice_destroy(allocator, &facts);
+    litryn_deallocate(allocator, inherited, scope_bytes, alignof(litryn_edit_format_scope));
+    litryn_deallocate(allocator, payload, payload_bytes, 1);
+    if (status != LITRYN_OK)
+    {
+        litryn_authored_text_edit_plan_destroy(plan);
+        return status;
+    }
+    if (capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    {
+        return litryn_edit_unsupported(capability, work, out_plan, out_disposition, out_capability,
+                                       out_measurement);
+    }
+    *out_plan = plan;
+    *out_disposition = disposition;
+    *out_capability = capability;
+    if (out_measurement != NULL)
+    {
+        *out_measurement = work;
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_authored_range_replace_plan(litryn_allocator allocator,
+                                                 const litryn_authored_format_range *range,
+                                                 const void *replacement, size_t replacement_length,
+                                                 litryn_authored_text_edit_plan **out_plan,
+                                                 litryn_authored_edit_disposition *out_disposition,
+                                                 litryn_authored_edit_capability *out_capability,
+                                                 litryn_authored_edit_measurement *out_measurement)
+{
+    if (range && range->paragraph_scope)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+
+    if (range != NULL && !litryn_authored_handle_equal(range->request.first.paragraph,
+                                                       range->request.last_paragraph))
+    {
+        return document_replace_plan(allocator, range, replacement, replacement_length, out_plan,
+                                     out_disposition, out_capability, out_measurement);
+    }
+    return range_text_plan(allocator, range, replacement, replacement_length, RANGE_TEXT_REPLACE,
+                           LITRYN_AUTHORED_EDIT_LINE_LF, out_plan, out_disposition, out_capability,
+                           out_measurement);
+}
+
+litryn_result litryn_authored_range_delete_plan(litryn_allocator allocator,
+                                                const litryn_authored_format_range *range,
+                                                litryn_authored_text_edit_plan **out_plan,
+                                                litryn_authored_edit_disposition *out_disposition,
+                                                litryn_authored_edit_capability *out_capability,
+                                                litryn_authored_edit_measurement *out_measurement)
+{
+    if (range && range->paragraph_scope)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+
+    /* A scoped native range has persistent empty results, including a single
+     * completely selected Paragraph. Root EditorView clearing keeps its separate
+     * structural endpoint route. Reuse the checked document splice envelope. */
+    const bool complete_scoped =
+        range && range->persistent_right && range->count == 1 &&
+        range->paragraphs[0].start == range->paragraphs[0].current.visible_start &&
+        range->paragraphs[0].end == range->paragraphs[0].current.visible_end;
+    if (range != NULL && (complete_scoped ||
+                          !litryn_authored_handle_equal(range->request.first.paragraph,
+                                                        range->request.last_paragraph) ||
+                          range->request.roles[0] != LITRYN_AUTHORED_SELECTION_TEXT ||
+                          range->request.roles[1] != LITRYN_AUTHORED_SELECTION_TEXT))
+    {
+        if (!litryn_allocator_is_valid(allocator) || out_plan == NULL || out_disposition == NULL ||
+            out_capability == NULL)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        return document_delete_plan(allocator, range, out_plan, out_disposition, out_capability,
+                                    out_measurement);
+    }
+    return range_text_plan(allocator, range, NULL, 0, RANGE_TEXT_DELETE,
+                           LITRYN_AUTHORED_EDIT_LINE_LF, out_plan, out_disposition, out_capability,
+                           out_measurement);
+}
+
+litryn_result litryn_authored_range_paragraph_break_plan(
+    litryn_allocator allocator, const litryn_authored_format_range *range,
+    litryn_authored_edit_line_ending ending, litryn_authored_text_edit_plan **out_plan,
+    litryn_authored_edit_disposition *out_disposition,
+    litryn_authored_edit_capability *out_capability,
+    litryn_authored_edit_measurement *out_measurement)
+{
+    if (range && range->paragraph_scope)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+
+    if (ending < LITRYN_AUTHORED_EDIT_LINE_LF || ending > LITRYN_AUTHORED_EDIT_LINE_CR)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    if (range != NULL && !litryn_authored_handle_equal(range->request.first.paragraph,
+                                                       range->request.last_paragraph))
+    {
+        if (!litryn_allocator_is_valid(allocator) || out_plan == NULL || out_disposition == NULL ||
+            out_capability == NULL)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        return document_break_plan(allocator, range, ending, out_plan, out_disposition,
+                                   out_capability, out_measurement);
+    }
+    return range_text_plan(allocator, range, NULL, 0, RANGE_TEXT_PARAGRAPH_BREAK, ending, out_plan,
+                           out_disposition, out_capability, out_measurement);
 }
 
 static litryn_result format_range_plan(litryn_allocator allocator,
@@ -1787,37 +5484,10 @@ static litryn_result format_range_plan(litryn_allocator allocator,
             max_contexts = c;
         }
     }
-    /* OFF reopens a span inside the wrapper it takes away with the span's own header: its bytes,
-     * copied once, and room for them twice in the boundary payloads. */
-    size_t span_bytes = 0;
-    for (size_t p = 0; state == LITRYN_AUTHORED_EDIT_WRAPPER_OFF && p < range->count; ++p)
-    {
-        const litryn_authored_profile_projection *projection =
-            range->paragraphs[p].current.projection;
-        for (size_t i = 1; i < litryn_authored_profile_projection_context_count(projection); ++i)
-        {
-            litryn_authored_profile_context scope;
-            status = litryn_authored_profile_projection_context(projection, i, &scope);
-            ++work.profile_contexts_inspected;
-            if (status != LITRYN_OK)
-            {
-                return status;
-            }
-            if (scope.kind == LITRYN_AUTHORED_PROFILE_CONTEXT_STYLE && scope.has_whole_origin &&
-                scope.has_open_origin && scope.open_origin.start >= scope.whole_origin.start &&
-                !litryn_edit_add_size(span_bytes,
-                                      scope.open_origin.start + 1 - scope.whole_origin.start,
-                                      &span_bytes))
-            {
-                return LITRYN_ERROR_OVERFLOW;
-            }
-        }
-    }
     size_t capacity;
     if (!litryn_edit_add_size(events, contexts, &capacity) || capacity > SIZE_MAX / 64 ||
         max_contexts > SIZE_MAX / (3 * sizeof(litryn_edit_format_scope)) ||
-        capacity > SIZE_MAX / (2 * sizeof(litryn_authored_plan_edit)) ||
-        span_bytes > (SIZE_MAX - capacity * 64) / 3)
+        capacity > SIZE_MAX / (2 * sizeof(litryn_authored_plan_edit)))
     {
         return LITRYN_ERROR_OVERFLOW;
     }
@@ -1831,9 +5501,9 @@ static litryn_result format_range_plan(litryn_allocator allocator,
             goto done;
         }
     }
-    if (capacity * 64 + 3 * span_bytes > sizeof(local_payload))
+    if (capacity * 64 > sizeof(local_payload))
     {
-        payload_bytes = capacity * 64 + 3 * span_bytes;
+        payload_bytes = capacity * 64;
         status =
             litryn_edit_allocate_counted(allocator, payload_bytes, 1, (void **)&payload, &work);
         if (status != LITRYN_OK)
@@ -1841,9 +5511,6 @@ static litryn_result format_range_plan(litryn_allocator allocator,
             goto done;
         }
     }
-    /* The spans' copied headers, after the boundary payloads' room. */
-    unsigned char *const headers = payload + capacity * 64 + 2 * span_bytes;
-    size_t headers_used = 0;
     if (max_contexts > 8)
     {
         scope_bytes = max_contexts * 3 * sizeof(*scopes);
@@ -1864,8 +5531,7 @@ static litryn_result format_range_plan(litryn_allocator allocator,
         size_t last_context = SIZE_MAX;
         bool change = false;
         const size_t before = count;
-        status =
-            litryn_edit_format_projection_scopes(r, projection, false, scopes, &work, &capability);
+        status = litryn_edit_format_projection_scopes(r, projection, scopes, &work, &capability);
         if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
         {
             goto done;
@@ -1893,8 +5559,8 @@ static litryn_result format_range_plan(litryn_allocator allocator,
                 goto done;
             }
             bool valid;
-            status = litryn_edit_range_format_fragment_valid(r, fragment, paragraph->start,
-                                                             paragraph->end, &valid, &work);
+            status =
+                format_fragment_valid(r, fragment, paragraph->start, paragraph->end, &valid, &work);
             if (status != LITRYN_OK || !valid)
             {
                 capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
@@ -1950,43 +5616,21 @@ static litryn_result format_range_plan(litryn_allocator allocator,
                 goto done;
             }
             const bool effective = litryn_edit_format_effective(context, kind);
+            /* A prose script holds no other (LANGUAGE_12 §12). */
+            if (state == LITRYN_AUTHORED_EDIT_WRAPPER_ON &&
+                (kind == LITRYN_AUTHORED_WRAPPER_SUPERSCRIPT ||
+                 kind == LITRYN_AUTHORED_WRAPPER_SUBSCRIPT) &&
+                litryn_edit_format_effective(context, kind == LITRYN_AUTHORED_WRAPPER_SUPERSCRIPT
+                                                          ? LITRYN_AUTHORED_WRAPPER_SUBSCRIPT
+                                                          : LITRYN_AUTHORED_WRAPPER_SUPERSCRIPT))
+            {
+                capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
+                goto done;
+            }
             if (!named && effective == (state == LITRYN_AUTHORED_EDIT_WRAPPER_ON))
             {
                 previous = litryn_authored_handle_null();
                 continue;
-            }
-            if (!named && effective)
-            {
-                /* OFF where a `\\format` or `\\block` sets the mark (`font-weight: 700`,
-                 * `italic: true`) and no wrapper of the kind does: removing wrappers would leave
-                 * it, so only an edit of that scope could. */
-                bool wrapped = false;
-                for (size_t c = event.context; c != LITRYN_AUTHORED_PROFILE_INDEX_NONE && !wrapped;)
-                {
-                    litryn_authored_profile_context around;
-                    status = litryn_authored_profile_projection_context(projection, c, &around);
-                    ++work.profile_contexts_inspected;
-                    if (status != LITRYN_OK)
-                    {
-                        goto done;
-                    }
-                    if (around.kind == LITRYN_AUTHORED_PROFILE_CONTEXT_PARAGRAPH)
-                    {
-                        break;
-                    }
-                    wrapped = litryn_edit_format_marks(&scopes[c], kind);
-                    if (around.parent >= c)
-                    {
-                        status = LITRYN_ERROR_INVALID_ARGUMENT;
-                        goto done;
-                    }
-                    c = around.parent;
-                }
-                if (!wrapped)
-                {
-                    capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_PROFILE;
-                    goto done;
-                }
             }
             change = true;
             if (state == LITRYN_AUTHORED_EDIT_WRAPPER_ON)
@@ -2035,58 +5679,6 @@ static litryn_result format_range_plan(litryn_allocator allocator,
         }
         if (state == LITRYN_AUTHORED_EDIT_WRAPPER_OFF)
         {
-            /* A span inside the wrapper taken away is closed and reopened with its own header,
-             * as a fixed scope is with its spelling (EDITING "Formatting"). One whose header the
-             * span planners do not admit (a line break, a comment) stays unspelled, and refuses. */
-            for (size_t i = 1; i < nc; ++i)
-            {
-                litryn_authored_profile_context context;
-                status = litryn_authored_profile_projection_context(projection, i, &context);
-                ++work.profile_contexts_inspected;
-                if (status != LITRYN_OK)
-                {
-                    goto done;
-                }
-                bool span = false;
-                size_t header_end = 0;
-                litryn_authored_edit_capability header = LITRYN_AUTHORED_EDIT_CAPABLE;
-                if (scopes[i].spelling.opening == NULL && !scopes[i].container &&
-                    context.kind == LITRYN_AUTHORED_PROFILE_CONTEXT_STYLE)
-                {
-                    status = litryn_edit_span_scope_header(r, context, &span, &header_end, NULL,
-                                                           &work, &header);
-                }
-                if (status != LITRYN_OK)
-                {
-                    goto done;
-                }
-                const size_t length = span ? header_end - context.whole_origin.start : 0;
-                /* The header as sized above, through its open delimiter. */
-                if (!span || header != LITRYN_AUTHORED_EDIT_CAPABLE || !context.has_open_origin ||
-                    header_end != context.open_origin.start + 1 ||
-                    length > span_bytes - headers_used)
-                {
-                    continue;
-                }
-                status =
-                    litryn_source_copy(r->source, r->expected_revision, context.whole_origin.start,
-                                       length, headers + headers_used);
-                work.source_bytes_copied += length;
-                if (status != LITRYN_OK)
-                {
-                    goto done;
-                }
-                const bool selected = scopes[i].selected;
-                scopes[i] = (litryn_edit_format_scope){
-                    .start = context.whole_origin.start,
-                    .open_end = header_end,
-                    .close = context.close_origin.start,
-                    .end = context.close_origin.start + 1,
-                    .spelling = {.opening = headers + headers_used, .opening_length = length},
-                    .selected = selected,
-                    .source_header = true};
-                headers_used += length;
-            }
             litryn_authored_plan_edit boundary[2];
             for (size_t side = 0; side < 2; ++side)
             {
@@ -2096,13 +5688,6 @@ static litryn_result format_range_plan(litryn_allocator allocator,
                     projection, scopes, side == 0 ? first_context : last_context, path, &depth);
                 if (status != LITRYN_OK)
                 {
-                    goto done;
-                }
-                /* A scope inside the wrapper turned off that could not be reopened: a container,
-                 * or a span whose header holds a line break or a comment. */
-                if (!litryn_edit_format_split_supported(path, depth, kind))
-                {
-                    capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_STRUCTURED_BOUNDARY;
                     goto done;
                 }
                 litryn_edit_format_split_boundary(path, depth, kind,
@@ -2117,7 +5702,7 @@ static litryn_result format_range_plan(litryn_allocator allocator,
             for (size_t i = 1; i < nc; ++i)
             {
                 const litryn_edit_format_scope scope = scopes[i];
-                if (!litryn_edit_format_marks(&scope, kind) || !scope.selected)
+                if (scope.kind != kind || !scope.selected)
                 {
                     continue;
                 }
@@ -2232,17 +5817,17 @@ static litryn_result format_range_plan(litryn_allocator allocator,
     }
     size_t post_start;
     size_t post_end;
-    status = litryn_edit_range_format_map_endpoint(
-        edits, count, r->selection.start,
-        range->request.roles[0] != LITRYN_AUTHORED_SELECTION_BEFORE_BLOCK &&
-            range->request.roles[0] != LITRYN_AUTHORED_SELECTION_EMPTY_BLOCK,
-        &post_start);
+    status =
+        format_map_endpoint(edits, count, r->selection.start,
+                            range->request.roles[0] != LITRYN_AUTHORED_SELECTION_BEFORE_BLOCK &&
+                                range->request.roles[0] != LITRYN_AUTHORED_SELECTION_EMPTY_BLOCK,
+                            &post_start);
     if (status == LITRYN_OK)
     {
-        status = litryn_edit_range_format_map_endpoint(
-            edits, count, selection_end,
-            end_shield || range->request.roles[1] == LITRYN_AUTHORED_SELECTION_AFTER_BLOCK,
-            &post_end);
+        status = format_map_endpoint(edits, count, selection_end,
+                                     end_shield || range->request.roles[1] ==
+                                                       LITRYN_AUTHORED_SELECTION_AFTER_BLOCK,
+                                     &post_end);
     }
     if (status != LITRYN_OK)
     {
@@ -2306,10 +5891,10 @@ static bool style_name_valid(const unsigned char *name, size_t length)
     if (dot)
     {
         const size_t first = (size_t)(dot - name);
-        return litryn_name_valid(name, first, false) &&
+        return length <= 63 && litryn_name_valid(name, first, false) &&
                litryn_name_valid(dot + 1, length - first - 1, false);
     }
-    return litryn_name_valid(name, length, false) &&
+    return length <= 63 && litryn_name_valid(name, length, false) &&
            !(length == 4 && (!memcmp(name, "none", 4) || !memcmp(name, "true", 4))) &&
            !(length == 5 && !memcmp(name, "false", 5));
 }
@@ -2325,23 +5910,18 @@ litryn_result litryn_authored_named_style_range_plan(
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_spelling opening;
-    litryn_spelling_init(&opening, allocator);
-    litryn_result status = litryn_spelling_add(&opening, "\\format(");
-    status = status == LITRYN_OK ? litryn_spelling_append(&opening, name, length) : status;
-    status = status == LITRYN_OK ? litryn_spelling_add(&opening, "){") : status;
-    if (status == LITRYN_OK)
-    {
-        const litryn_authored_wrapper_facts spelling = {
-            .opening = (const unsigned char *)opening.bytes, .opening_length = opening.length};
-        /* Named formatting is an explicit inner contribution, not a toggle of the
-         * fixed Strong/Emphasis masks. Batch finalization owns a copy of the spelling. */
-        status = format_range_plan(allocator, range, LITRYN_AUTHORED_WRAPPER_STRONG,
-                                   LITRYN_AUTHORED_EDIT_WRAPPER_ON, &spelling, out_plan,
-                                   out_disposition, out_capability, out_measurement);
-    }
-    litryn_spelling_destroy(&opening);
-    return status;
+    unsigned char opening[80];
+    static const unsigned char prefix[] = "\\format(";
+    memcpy(opening, prefix, sizeof(prefix) - 1);
+    memcpy(opening + sizeof(prefix) - 1, name, length);
+    memcpy(opening + sizeof(prefix) - 1 + length, "){", 2);
+    const litryn_authored_wrapper_facts spelling = {
+        .opening = opening, .opening_length = sizeof(prefix) - 1 + length + 2};
+    /* Named formatting is an explicit inner contribution, not a toggle of the
+     * fixed Strong/Emphasis masks. Batch finalization owns a copy of the spelling. */
+    return format_range_plan(allocator, range, LITRYN_AUTHORED_WRAPPER_STRONG,
+                             LITRYN_AUTHORED_EDIT_WRAPPER_ON, &spelling, out_plan, out_disposition,
+                             out_capability, out_measurement);
 }
 
 /* Whether Content `body` holds a paragraph separator among its children. */
@@ -2388,10 +5968,10 @@ static litryn_result body_paragraph_extent(const litryn_authored_paragraph_text_
     {
         litryn_authored_handle ci, cj;
         size_t i = 0, j = 0;
-        status = litryn_edit_range_flow_child(r->result, owner, from, &ci, &i, work);
+        status = flow_child(r->result, owner, from, &ci, &i, work);
         if (status == LITRYN_OK)
         {
-            status = litryn_edit_range_flow_child(r->result, owner, to - 1, &cj, &j, work);
+            status = flow_child(r->result, owner, to - 1, &cj, &j, work);
         }
         if (status != LITRYN_OK || !litryn_authored_handle_is_valid(ci) ||
             !litryn_authored_handle_equal(ci, cj))
@@ -2446,10 +6026,10 @@ static litryn_result body_paragraph_extent(const litryn_authored_paragraph_text_
     }
     litryn_authored_handle ci, cj;
     size_t i = 0, j = 0;
-    status = litryn_edit_range_flow_child(r->result, found, from, &ci, &i, work);
+    status = flow_child(r->result, found, from, &ci, &i, work);
     if (status == LITRYN_OK)
     {
-        status = litryn_edit_range_flow_child(r->result, found, to - 1, &cj, &j, work);
+        status = flow_child(r->result, found, to - 1, &cj, &j, work);
     }
     if (status != LITRYN_OK)
     {
@@ -2483,7 +6063,7 @@ static litryn_result body_paragraph_extent(const litryn_authored_paragraph_text_
         litryn_authored_handle child;
         litryn_authored_origin whole;
         litryn_authored_node_info child_info;
-        status = litryn_edit_range_format_child(r->result, found, k, &child, &whole, work);
+        status = format_child(r->result, found, k, &child, &whole, work);
         if (status == LITRYN_OK)
         {
             status = litryn_authored_result_node(r->result, child, &child_info);
@@ -2518,158 +6098,6 @@ static litryn_result body_paragraph_extent(const litryn_authored_paragraph_text_
             *out_capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
         }
     }
-    return status;
-}
-
-/* Where a paragraph's new scope closes: before the spaces and line endings that end its last
- * line, so the line break or blank line between it and what follows stays outside the scope and
- * keeps separating them (a `\\heading`, `\\endnotes` or text after it keeps its own paragraph).
- * A comment ends with its line, excluding the line ending (FRONTEND "Comments and Lua"): after a
- * final comment the closer goes on a new line of its own, before those line endings. The bytes
- * kept outside stay exact. */
-static litryn_result paragraph_closer(const litryn_authored_paragraph_text_request *r, size_t start,
-                                      size_t end, size_t *out_at, bool *out_comment,
-                                      litryn_authored_edit_measurement *work)
-{
-    size_t at = end;
-    while (at > start)
-    {
-        unsigned char byte;
-        litryn_result status =
-            litryn_source_copy(r->source, r->expected_revision, at - 1, 1, &byte);
-        ++work->context_bytes_inspected;
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-        if (byte != '\n' && byte != '\r' && byte != ' ' && byte != '\t')
-        {
-            break;
-        }
-        size_t leaf;
-        status = litryn_edit_leaf_at(r->syntax, at - 1, &leaf, work);
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-        const litryn_syntax_record *record = litryn_syntax_record_at(r->syntax, leaf);
-        if (!record || record->type != LITRYN_SYNTAX_RECORD_NODE ||
-            (record->as.node.kind != LITRYN_SYNTAX_TRIVIA &&
-             record->as.node.kind != LITRYN_SYNTAX_SPACE &&
-             record->as.node.kind != LITRYN_SYNTAX_SOFT_NEWLINE))
-        {
-            break;
-        }
-        --at;
-    }
-    if (at == start)
-    {
-        at = end; /* Nothing but spaces: as written. */
-    }
-    size_t leaf;
-    const litryn_result status = litryn_edit_leaf_at(r->syntax, at - 1, &leaf, work);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    const litryn_syntax_record *last = litryn_syntax_record_at(r->syntax, leaf);
-    *out_comment = last && last->type == LITRYN_SYNTAX_RECORD_NODE &&
-                   last->as.node.kind == LITRYN_SYNTAX_COMMENT;
-    *out_at = at;
-    return LITRYN_OK;
-}
-
-/* A list item's or caption's new paragraph style: its own `style:` option (LANGUAGE §6),
- * written first in its options, spaced as they are (`\\item(style: lead, align: end)`), or as
- * its one option after its name (`\\caption(style:lead)`). An existing one is replaced in place
- * by the caller. */
-static litryn_result style_option_plan(litryn_allocator allocator,
-                                       const litryn_authored_format_range *range,
-                                       const unsigned char *name, size_t length,
-                                       litryn_authored_edit_measurement work,
-                                       litryn_authored_text_edit_plan **out_plan,
-                                       litryn_authored_edit_disposition *out_disposition,
-                                       litryn_authored_edit_capability *out_capability,
-                                       litryn_authored_edit_measurement *out_measurement)
-{
-    const litryn_authored_paragraph_text_request *r = &range->request.first;
-    litryn_authored_node_info scope;
-    litryn_result status = litryn_authored_result_node(r->result, range->scope_owner, &scope);
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    litryn_authored_origin arguments = {0}, call = {0};
-    for (size_t i = 0; i < scope.origin_count; ++i)
-    {
-        litryn_authored_origin origin;
-        status = litryn_authored_result_origin(r->result, range->scope_owner, i, &origin);
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-        ++work.authored_records_inspected;
-        if (origin.role == LITRYN_AUTHORED_ORIGIN_ARGUMENT_LIST)
-        {
-            arguments = origin;
-        }
-        else if (origin.role == LITRYN_AUTHORED_ORIGIN_NAME)
-        {
-            call = origin;
-        }
-    }
-    /* `style: ` and `, ` round the name. */
-    if (arguments.source_entry || call.source_entry || (!arguments.length && !call.length) ||
-        !length)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_spelling opening;
-    litryn_spelling_init(&opening, allocator);
-    size_t at;
-    if (arguments.length)
-    {
-        /* Spaced when the options it goes before are: a colon followed by a space. */
-        bool spaced = false;
-        unsigned char list[256];
-        const size_t read = arguments.length < sizeof(list) ? arguments.length : sizeof(list);
-        status = litryn_source_copy(r->source, r->expected_revision, arguments.start, read, list);
-        if (status != LITRYN_OK)
-        {
-            return status;
-        }
-        work.context_bytes_inspected += read;
-        for (size_t i = 0; i + 1 < read && !spaced; ++i)
-        {
-            spaced = list[i] == ':' && list[i + 1] == ' ';
-        }
-        static const char spaced_key[] = "style: ", key[] = "style:";
-        status = litryn_spelling_add(&opening, spaced ? spaced_key : key);
-        status = status == LITRYN_OK ? litryn_spelling_append(&opening, name, length) : status;
-        status = status == LITRYN_OK ? litryn_spelling_add(&opening, spaced ? ", " : ",") : status;
-        at = arguments.start + 1;
-    }
-    else
-    {
-        status = litryn_spelling_add(&opening, "(style:");
-        status = status == LITRYN_OK ? litryn_spelling_append(&opening, name, length) : status;
-        status = status == LITRYN_OK ? litryn_spelling_add(&opening, ")") : status;
-        at = call.start + call.length;
-    }
-    if (status == LITRYN_OK)
-    {
-        const litryn_authored_plan_edit edit = {at, 0, (const unsigned char *)opening.bytes,
-                                                opening.length};
-        status = litryn_authored_plan_batch(
-            allocator,
-            (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
-                                         r->expected_length},
-            &edit, 1, edit.start, edit.start, r->selection.start + edit.insert_length,
-            r->selection.length, r->selection.start_affinity, r->selection.end_affinity,
-            LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan,
-            out_disposition, out_capability, out_measurement);
-    }
-    litryn_spelling_destroy(&opening);
     return status;
 }
 
@@ -2711,41 +6139,25 @@ litryn_result litryn_authored_paragraph_style_range_plan(
         return litryn_edit_unsupported(LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION, work, out_plan,
                                        out_disposition, out_capability, out_measurement);
     }
-    if (range->composition_only)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
 
     if (range->paragraph_style.length)
     {
         const litryn_authored_origin original = range->paragraph_style;
-        /* The name written there, however long, against the one asked for. */
-        bool equal = original.length == length;
-        if (equal)
+        unsigned char previous[63];
+        status = litryn_source_copy(r->source, r->expected_revision, original.start,
+                                    original.length, previous);
+        if (status != LITRYN_OK)
         {
-            litryn_spelling previous;
-            litryn_spelling_init(&previous, allocator);
-            char *bytes = NULL;
-            status = litryn_spelling_extend(&previous, original.length, &bytes);
-            status = status == LITRYN_OK
-                         ? litryn_source_copy(r->source, r->expected_revision, original.start,
-                                              original.length, bytes)
-                         : status;
-            equal = status == LITRYN_OK && !memcmp(bytes, name, length);
-            litryn_spelling_destroy(&previous);
-            if (status != LITRYN_OK)
-            {
-                return status;
-            }
-            work.context_bytes_inspected += original.length;
+            return status;
         }
+        work.context_bytes_inspected += original.length;
+        const bool equal = original.length == length && !memcmp(previous, name, length);
         const litryn_authored_plan_edit edit = {.start = original.start,
                                                 .delete_length = original.length,
                                                 .insert = name,
                                                 .insert_length = length};
         size_t post;
-        status = litryn_edit_range_format_map_endpoint(&edit, equal ? 0 : 1, r->selection.start,
-                                                       false, &post);
+        status = format_map_endpoint(&edit, equal ? 0 : 1, r->selection.start, false, &post);
         if (status != LITRYN_OK)
         {
             return status;
@@ -2758,11 +6170,6 @@ litryn_result litryn_authored_paragraph_style_range_plan(
             r->selection.length, r->selection.start_affinity, r->selection.end_affinity,
             LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan,
             out_disposition, out_capability, out_measurement);
-    }
-    if (range->paragraph_scope && range->style_option)
-    {
-        return style_option_plan(allocator, range, name, length, work, out_plan, out_disposition,
-                                 out_capability, out_measurement);
     }
     if (range->paragraph_scope)
     {
@@ -2785,25 +6192,18 @@ litryn_result litryn_authored_paragraph_style_range_plan(
                 continue;
             }
             /* The style becomes the block's subject, written first without its name. */
-            litryn_spelling opening;
-            litryn_spelling_init(&opening, allocator);
-            status = litryn_spelling_append(&opening, name, length);
-            status = status == LITRYN_OK ? litryn_spelling_add(&opening, ",") : status;
-            if (status == LITRYN_OK)
-            {
-                const litryn_authored_plan_edit edit = {
-                    origin.start + 1, 0, (const unsigned char *)opening.bytes, opening.length};
-                status = litryn_authored_plan_batch(
-                    allocator,
-                    (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
-                                                 r->expected_length},
-                    &edit, 1, edit.start, edit.start, r->selection.start + edit.insert_length,
-                    r->selection.length, r->selection.start_affinity, r->selection.end_affinity,
-                    LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan,
-                    out_disposition, out_capability, out_measurement);
-            }
-            litryn_spelling_destroy(&opening);
-            return status;
+            unsigned char opening[80];
+            memcpy(opening, name, length);
+            opening[length] = ',';
+            const litryn_authored_plan_edit edit = {origin.start + 1, 0, opening, 1 + length};
+            return litryn_authored_plan_batch(
+                allocator,
+                (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                             r->expected_length},
+                &edit, 1, edit.start, edit.start, r->selection.start + edit.insert_length,
+                r->selection.length, r->selection.start_affinity, r->selection.end_affinity,
+                LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan,
+                out_disposition, out_capability, out_measurement);
         }
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2812,7 +6212,7 @@ litryn_result litryn_authored_paragraph_style_range_plan(
      * create several paragraph scopes and change their flow. Native callers
      * separately prove that this covers exactly one current semantic paragraph. */
     litryn_authored_origin whole = p->current.paragraph;
-    /* A paragraph among others in a \block or \format body (one round several paragraphs) is
+    /* A paragraph among others in a \block or \format body (a text's starting style, say) is
      * the extent between its separators there: the new scope goes inside that body, round this
      * paragraph alone, and its siblings keep their style. */
     bool inner = false;
@@ -2834,53 +6234,52 @@ litryn_result litryn_authored_paragraph_style_range_plan(
         whole.start = inner_start;
         whole.length = inner_end - inner_start;
     }
-    size_t end;
-    bool comment;
-    status = paragraph_closer(r, whole.start, whole.start + whole.length, &end, &comment, &work);
+    unsigned char opening[84];
+    static const unsigned char prefix[] = "\\block(";
+    const size_t opening_length = sizeof(prefix) - 1 + length + 2;
+    memcpy(opening, prefix, sizeof(prefix) - 1);
+    memcpy(opening + sizeof(prefix) - 1, name, length);
+    memcpy(opening + sizeof(prefix) - 1 + length, "){", 2);
+    const size_t end = whole.start + whole.length;
+    size_t leaf;
+    status = litryn_edit_leaf_at(r->syntax, end - 1, &leaf, &work);
     if (status != LITRYN_OK)
     {
         return status;
     }
-    litryn_spelling opening;
-    litryn_spelling_init(&opening, allocator);
-    status = litryn_spelling_add(&opening, "\\block(");
-    status = status == LITRYN_OK ? litryn_spelling_append(&opening, name, length) : status;
-    status = status == LITRYN_OK ? litryn_spelling_add(&opening, "){") : status;
+    /* A final comment may own the line ending channel. Supply a new LF before
+     * the closing delimiter; existing comment bytes and line endings stay exact.
+     * Trailing ordinary whitespace is suppressed by the paragraph reducer. */
+    const litryn_syntax_record *last = litryn_syntax_record_at(r->syntax, leaf);
+    const bool comment = last->as.node.kind == LITRYN_SYNTAX_COMMENT;
     const litryn_authored_plan_edit edits[] = {
-        {.start = whole.start,
-         .insert = (const unsigned char *)opening.bytes,
-         .insert_length = opening.length},
+        {.start = whole.start, .insert = opening, .insert_length = opening_length},
         {.start = end,
          .insert = (const unsigned char *)(comment ? "\n}" : "}"),
          .insert_length = comment ? 2 : 1}};
     litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
-    status = status == LITRYN_OK ? litryn_edit_command_batch_check(r->source, r->syntax, edits, 2,
-                                                                   &work, &capability)
-                                 : status;
-    size_t post = 0;
-    if (status == LITRYN_OK && capability != LITRYN_AUTHORED_EDIT_CAPABLE)
+    status = litryn_edit_command_batch_check(r->source, r->syntax, edits, 2, &work, &capability);
+    if (status != LITRYN_OK)
     {
-        status = litryn_edit_unsupported(capability, work, out_plan, out_disposition,
-                                         out_capability, out_measurement);
+        return status;
     }
-    else if (status == LITRYN_OK &&
-             !litryn_edit_add_size(r->selection.start, opening.length, &post))
+    if (capability != LITRYN_AUTHORED_EDIT_CAPABLE)
     {
-        status = LITRYN_ERROR_OVERFLOW;
+        return litryn_edit_unsupported(capability, work, out_plan, out_disposition, out_capability,
+                                       out_measurement);
     }
-    else if (status == LITRYN_OK)
+    size_t post;
+    if (!litryn_edit_add_size(r->selection.start, opening_length, &post))
     {
-        status = litryn_authored_plan_batch(
-            allocator,
-            (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
-                                         r->expected_length},
-            edits, 2, whole.start, end, post, r->selection.length, r->selection.start_affinity,
-            r->selection.end_affinity, LITRYN_AUTHORED_SELECTION_TEXT,
-            LITRYN_AUTHORED_SELECTION_TEXT, work, out_plan, out_disposition, out_capability,
-            out_measurement);
+        return LITRYN_ERROR_OVERFLOW;
     }
-    litryn_spelling_destroy(&opening);
-    return status;
+    return litryn_authored_plan_batch(
+        allocator,
+        (litryn_authored_plan_basis){r->source, r->source_id, r->expected_revision,
+                                     r->expected_length},
+        edits, 2, whole.start, end, post, r->selection.length, r->selection.start_affinity,
+        r->selection.end_affinity, LITRYN_AUTHORED_SELECTION_TEXT, LITRYN_AUTHORED_SELECTION_TEXT,
+        work, out_plan, out_disposition, out_capability, out_measurement);
 }
 
 litryn_authored_handle litryn_authored_paragraph_scope(const litryn_authored_format_range *range)
@@ -3012,37 +6411,16 @@ litryn_result litryn_authored_paragraph_header_range_plan(
         const size_t opening = header->opening_length;
         const litryn_authored_origin whole = p->current.paragraph;
         first = whole.start;
-        bool comment;
-        status =
-            paragraph_closer(r, whole.start, whole.start + whole.length, &end, &comment, &work);
-        /* `Aa | Bb`: the cells' texts are `Aa` and `Bb`, the spaces round the `|` the row's. */
-        while (status == LITRYN_OK && range->bare_cell && !comment && end > first + 1)
-        {
-            unsigned char byte;
-            status = litryn_source_copy(r->source, r->expected_revision, end - 1, 1, &byte);
-            ++work.context_bytes_inspected;
-            if (status != LITRYN_OK || (byte != ' ' && byte != '\t'))
-            {
-                break;
-            }
-            --end;
-        }
-        while (status == LITRYN_OK && range->bare_cell && first + 1 < end &&
-               first < r->selection.start)
-        {
-            unsigned char byte;
-            status = litryn_source_copy(r->source, r->expected_revision, first, 1, &byte);
-            ++work.context_bytes_inspected;
-            if (status != LITRYN_OK || (byte != ' ' && byte != '\t'))
-            {
-                break;
-            }
-            ++first;
-        }
+        end = whole.start + whole.length;
+        size_t leaf;
+        status = litryn_edit_leaf_at(r->syntax, end - 1, &leaf, &work);
         if (status != LITRYN_OK)
         {
             return status;
         }
+        const litryn_syntax_record *last = litryn_syntax_record_at(r->syntax, leaf);
+        const bool comment = last && last->type == LITRYN_SYNTAX_RECORD_NODE &&
+                             last->as.node.kind == LITRYN_SYNTAX_COMMENT;
         edits[0] = (litryn_authored_plan_edit){first, 0, header->opening, opening};
         edits[1] = (litryn_authored_plan_edit){
             end, 0, (const unsigned char *)(comment ? "\n}" : "}"), comment ? 2u : 1u};

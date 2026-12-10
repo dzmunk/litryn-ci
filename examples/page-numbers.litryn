@@ -16,18 +16,18 @@
 }
 
 \paginate(front, numbering: roman, decorations: [folio]){
-\heading{Preface}
+\heading(level: 1){Preface}
 
 This survey was walked over three summers, from the weir to the estuary. Its pages are numbered
 as a book's are: the front matter in roman numerals, the chapters from 1.
 
-\heading{Contents}
+\heading(level: 1){Contents}
 
 The river, its banks, and the tide that reaches up it twice a day.
 }
 
 \paginate(chapter, start: 1, decorations: [folio-of]){
-\heading{The river}
+\heading(level: 1){The river}
 
 Below the weir the river widens and slows. The banks are soft, the water brown with the silt of
 the fields above, and the path keeps to the higher ground on the left bank for most of a mile.
@@ -36,7 +36,7 @@ Where the path drops to the water there is a ford, used by cattle and by nobody 
 side the alders begin, and the river runs between them in long reaches with little to break the
 surface but the rise of a fish.
 
-\heading{The banks}
+\heading(level: 1){The banks}
 
 The left bank is pasture; the right is wood, then marsh, then the sea wall. Each kind of bank holds
 its own plants, and the survey records them reach by reach.
@@ -44,7 +44,7 @@ its own plants, and the survey records them reach by reach.
 Two miles down, the first of the sluices lets the marsh drain at low water. Its gate is iron, its
 frame oak, and the date cut into the frame is older than the wall it stands in.
 
-\heading{The tide}
+\heading(level: 1){The tide}
 
 Twice a day the tide comes up the river as far as the second sluice, and on the spring tides past
 it. The water stands still for a while at the top of the tide, then turns.

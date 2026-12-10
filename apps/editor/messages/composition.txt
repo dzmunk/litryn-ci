@@ -1,7 +1,0 @@
-# Properties › Composition: the document's composition, set with nothing selected.
-
-composition.range-order Keep min ≤ desired ≤ max: here min is {min}, desired {desired} and max {max}. Change the other part first.
-composition.choose-start Choose a starting set.
-composition.refused This setting cannot be changed here: it is written in a form the page does not write, or holds a comment. Change it in Source.
-composition.preset-refused The settings are written in a form the page does not write, hold a comment or have a problem, so a starting set cannot replace them: change them in Source.
-composition.unread The composition settings could not be read: fix the problems listed under Problems.
