@@ -59,6 +59,7 @@ export function observe() {
         queue: d.queue,
         model: document.querySelector('.cm-content')?.cmTile?.root?.view.state.doc.toString(),
         identity: p?.identity,
+        // Not a wait for the current page: what the page shows, measured.
         active: p?.isActive() === true,
         selection: p?.selectionState().nativeSelection,
         command: p?.commandSelection(p.publication),
@@ -85,8 +86,10 @@ export function armUsableFrame(armed) {
     m.usable = null;
     m.usableArmed = armed;
     m.usableTicks = 0;
-    const tick = () => {
-        const a = m.usableArmed;
+    m.usableDoc = undefined;
+    const tick = (frameTime) => {
+        const a = m.usableArmed,
+            callbackAt = performance.now();
         if (a !== armed) return;
         if (++m.usableTicks > 4096) {
             m.usableArmed = null;
@@ -95,10 +98,17 @@ export function armUsableFrame(armed) {
         }
         const f = document.querySelector('#native-frame'),
             p = f?.contentWindow?.litrynPreview,
-            model = document.querySelector('.cm-content')?.cmTile?.root?.view.state.doc.toString();
+            doc = document.querySelector('.cm-content')?.cmTile?.root?.view.state.doc;
+        // A frame's probe stays cheap: the source is compared once per document state (states
+        // are immutable), and only when its length matches.
+        if (doc !== m.usableDoc) {
+            m.usableDoc = doc;
+            m.usableModel = !!doc && doc.length === a.source.length && doc.toString() === a.source;
+        }
         const revealed =
             !a.reveal || m.secondary.some((r) => r.route === 'reveal' && r.start >= a.after);
-        if (p?.isActive() === true && model === a.source && revealed) {
+        // Not a wait for the current page: what the page shows, measured.
+        if (p?.isActive() === true && m.usableModel && revealed) {
             const id = p.identity,
                 c = p.commandSelection(p.publication),
                 caret = f.contentDocument?.querySelector('[data-native-edit=caret]');
@@ -110,10 +120,23 @@ export function armUsableFrame(armed) {
                 c[5] === id.generation &&
                 p.selectionState().nativeSelection &&
                 caret &&
-                caret.getBoundingClientRect().height > 0
+                caret.getBoundingClientRect().height > 0 &&
+                // After typing, the typed character is painted too: the caret's page shows this
+                // publication's glyph runs, drawn, so the caret never counts ahead of its text.
+                (a.reveal ||
+                    f.contentWindow.litrynPreviewInstallation?.painted(
+                        p.publication,
+                        Number(caret.closest('section[data-page]')?.dataset.page),
+                        caret.getBoundingClientRect(),
+                    ) === true)
             ) {
-                m.usable = {
+                const usable = {
                     at: performance.now(),
+                    // The frame's own time, this callback's start, and (nested, after the
+                    // endpoint) when the frame's style, layout and paint let the next task run.
+                    frameTime,
+                    callbackAt,
+                    painted: null,
                     identity: {
                         document: c[0],
                         revision: id.revision,
@@ -121,6 +144,13 @@ export function armUsableFrame(armed) {
                         generation: id.generation,
                     },
                 };
+                m.usable = usable;
+                const after = new MessageChannel();
+                after.port1.onmessage = () => {
+                    usable.painted = performance.now();
+                    after.port1.close();
+                };
+                after.port2.postMessage(0);
                 m.usableArmed = null;
                 return;
             }
@@ -166,7 +196,7 @@ export function visualPartition(sample, installations, usable, owner) {
         ['queue', i.start],
         ['transfer', i.entered],
         ['staging', i.transferred],
-        ['commit', i.staged],
+        ['install-commit', i.staged],
         ['adopt', i.committed],
         ['caret', i.adopted],
         [null, usable.at],
@@ -183,12 +213,50 @@ export function visualPartition(sample, installations, usable, owner) {
         nested: {
             commandCpuUs: c.commandCpuUs,
             renderCpuUs: r.usage?.cpuUs,
+            renderServerTiming: r.serverTiming,
+            phases: installationPhases(sample, usable),
             commitStartedAfterStagedMs: i.commitStarted - i.staged,
             secondary: sample.telemetry.secondary.filter(
                 (s) => s.end >= sample.start && s.start <= usable.at,
             ),
         },
     };
+}
+
+// Where an installation's time goes, nested in the partition (never added to it), in ms: the
+// host's account of the render and the transfer (`Server-Timing`), the transfer's own steps, the
+// reader's marks from the installation's start, and the usable frame's layout and paint.
+function installationPhases(sample, usable) {
+    const frame = sample.observation?.timing?.frame,
+        transfer = frame?.transfer,
+        phases = {};
+    const server = (text, prefix) => {
+        for (const [, name, ms] of (text ?? '').matchAll(/([a-z]+);dur=([0-9.]+)/g))
+            phases[prefix + name] = Number(ms);
+    };
+    server(sample.telemetry.requests.find((r) => r.route === 'render')?.serverTiming, 'render.');
+    if (transfer) {
+        server(transfer.serverTiming, 'transfer.');
+        for (const key of ['headersMs', 'deltaMs', 'verificationMs', 'textDecodeMs'])
+            if (Number.isFinite(transfer[key]))
+                phases['transfer.' + key.slice(0, -2)] = transfer[key];
+        phases['transfer.body'] = transfer.transferMs - transfer.headersMs - transfer.deltaMs;
+    }
+    const marks = frame?.readerMarks ?? [];
+    const start = marks.find((m) => m.name === 'litryn-install-start')?.ms;
+    let previous = start;
+    if (start !== undefined)
+        for (const mark of marks)
+            if (mark.ms >= start && mark.name !== 'litryn-install-start') {
+                phases['reader.' + mark.name.slice(7)] = mark.ms - previous;
+                previous = mark.ms;
+            }
+    if (usable) {
+        phases['frame.wait'] = usable.callbackAt - usable.frameTime;
+        phases['frame.probe'] = usable.at - usable.callbackAt;
+        if (Number.isFinite(usable.painted)) phases['frame.paint'] = usable.painted - usable.at;
+    }
+    return phases;
 }
 
 export function validateFrameEndpoints(sample, settled) {
@@ -232,7 +300,10 @@ export function validateSamples(samples) {
 // reader. This is reflow observation, never an authority or glyph-paint oracle.
 // Global target/line ordinals can shift when another story changes; preserve the
 // story-relative target/line, logical range, native bounds and flags instead.
-export function nativeReflow(snapshot, bytes) {
+// It runs where the packet is and returns digests: each story's text and each line's cells (the
+// cell's story-relative target and its eight geometry and range fields, 72 bytes a cell) as SHA-256
+// hex, with the line's box, so the observation of a long story stays small.
+export async function nativeReflow(snapshot, bytes) {
     const fail = (message) => {
         throw Error(message);
     };
@@ -249,14 +320,16 @@ export function nativeReflow(snapshot, bytes) {
         if (x > BigInt(Number.MAX_SAFE_INTEGER)) fail('Reflow index');
         return Number(x);
     };
-    if (!bytes.subarray(0, 8).every((x, i) => x === [76, 78, 73, 15, 76, 69, 0, 0][i]))
+    if (!bytes.subarray(0, 8).every((x, i) => x === [76, 78, 73, 16, 76, 69, 0, 0][i]))
         fail('Reflow packet version');
     const lines = n(72),
-        boxes = 136 + n(64) * 64;
-    const base = boxes + (n(128) ? lines * 56 : 0) + n(88) * 16 + n(96) * 104 + n(104) * 8;
+        boxes = 136 + n(64) * 64,
+        boxed = n(128) !== 0,
+        count = n(120);
+    const base = boxes + (boxed ? lines * 56 : 0) + n(88) * 16 + n(96) * 104 + n(104) * 8;
     if (
         n(8) !== bytes.length ||
-        base + n(120) * 96 !== bytes.length ||
+        base + count * 96 !== bytes.length ||
         !Array.isArray(snapshot.stories) ||
         snapshot.stories.length > 128
     )
@@ -270,46 +343,108 @@ export function nativeReflow(snapshot, bytes) {
             id: s.id,
             start,
             end: target,
-            cells: [],
+            cells: 0,
             lines: new Map(),
             text: s.text,
             paragraphs: s.paragraphs.length,
         };
     });
-    for (let i = 0; i < n(120); i++) {
+    const hex = async (data) =>
+        Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', data)), (x) =>
+            x.toString(16).padStart(2, '0'),
+        ).join('');
+    // Each line's cells, packed in the order they come: its own cells' 72 bytes each. Indexes are
+    // read as two 32-bit halves, bounded as `n` bounds them.
+    const index = (at) => {
+            const high = v.getUint32(at + 4, true);
+            if (high > 0x1fffff) fail('Reflow index');
+            return high * 4294967296 + v.getUint32(at, true);
+        },
+        packed = new Uint8Array(count * 72),
+        pv = new DataView(packed.buffer);
+    let owner = stories[0];
+    for (let i = 0; i < count; i++) {
         const at = base + i * 96,
-            t = n(at),
-            line = n(at + 16);
-        const s = stories.find((s) => t >= s.start && t < s.end);
-        if (!s || line >= lines) fail('Reflow cell owner');
-        const box = n(128)
-            ? Array.from({ length: 6 }, (_, k) =>
-                  v.getBigUint64(boxes + line * 56 + k * 8, true).toString(),
-              )
-            : null;
-        if (!s.lines.has(line)) s.lines.set(line, { box, cells: [] });
-        const cell = [
-            String(t - s.start),
-            ...[8, 32, 40, 48, 56, 64, 72, 80].map((k) => v.getBigUint64(at + k, true).toString()),
-        ];
-        s.lines.get(line).cells.push(cell);
+            t = index(at),
+            line = index(at + 16);
+        if (!owner || t < owner.start || t >= owner.end)
+            owner = stories.find((s) => t >= s.start && t < s.end);
+        if (!owner || line >= lines) fail('Reflow cell owner');
+        let l = owner.lines.get(line);
+        if (!l) {
+            const box = boxed
+                ? Array.from({ length: 6 }, (_, k) =>
+                      v.getBigUint64(boxes + line * 56 + k * 8, true).toString(),
+                  )
+                : null;
+            owner.lines.set(line, (l = { box, cells: [], whole: true }));
+        }
+        const to = i * 72,
+            relative = t - owner.start;
+        pv.setUint32(to, relative % 4294967296, true);
+        pv.setUint32(to + 4, Math.floor(relative / 4294967296), true);
+        // The fields at 8 and from 32 to 88: 8 bytes, then 56.
+        for (let k = 0; k < 8; k++) packed[to + 8 + k] = bytes[at + 8 + k];
+        for (let k = 0; k < 56; k++) packed[to + 16 + k] = bytes[at + 32 + k];
+        if (l.cells.length && l.cells[l.cells.length - 1] !== to - 72) l.whole = false;
+        l.cells.push(to);
+        owner.cells++;
     }
-    return stories.map((s) => {
-        const lines = [...s.lines.entries()].sort((a, b) => a[0] - b[0]).map(([, l]) => l);
-        // Complete-scene assembly prefixes reading order by preceding story line
-        // counts. Compare the relative order of observed lines, not that global base.
-        const orders = [...new Set(lines.filter((l) => l.box).map((l) => l.box[5]))].sort((a, b) =>
-            BigInt(a) < BigInt(b) ? -1 : BigInt(a) > BigInt(b) ? 1 : 0,
-        );
-        return {
-            id: s.id,
-            text: s.text,
-            paragraphs: s.paragraphs,
-            observedCells: lines.reduce((sum, l) => sum + l.cells.length, 0),
-            lines: lines.map((l) => ({
-                ...l,
-                box: l.box && [...l.box.slice(0, 5), String(orders.indexOf(l.box[5]))],
-            })),
-        };
-    });
+    // A line whose cells came together is one run of the packed cells; another is gathered.
+    const lineHash = (l) => {
+        if (l.whole) return hex(packed.subarray(l.cells[0], l.cells[0] + l.cells.length * 72));
+        const data = new Uint8Array(l.cells.length * 72);
+        l.cells.forEach((from, c) => data.set(packed.subarray(from, from + 72), c * 72));
+        return hex(data);
+    };
+    return Promise.all(
+        stories.map(async (s) => {
+            const lines = [...s.lines.entries()].sort((a, b) => a[0] - b[0]).map(([, l]) => l);
+            // Complete-scene assembly prefixes reading order by preceding story line
+            // counts. Compare the relative order of observed lines, not that global base.
+            const order = new Map(
+                [...new Set(lines.filter((l) => l.box).map((l) => l.box[5]))]
+                    .map((o) => [BigInt(o), o])
+                    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+                    .map(([, o], k) => [o, k]),
+            );
+            return {
+                id: s.id,
+                text: await hex(new TextEncoder().encode(s.text)),
+                paragraphs: s.paragraphs,
+                observedCells: s.cells,
+                lines: await Promise.all(
+                    lines.map(async (l) => ({
+                        box: l.box && [...l.box.slice(0, 5), String(order.get(l.box[5]))],
+                        cells: l.cells.length,
+                        hash: await lineHash(l),
+                    })),
+                ),
+            };
+        }),
+    );
+}
+
+// The run's visual keystrokes summarized: the usable caret's median and p95 (nearest rank) and each
+// partition stage's median, in ms, over the partitioned samples.
+export function visualSummary(samples) {
+    const median = (v) => {
+            const s = [...v].sort((a, b) => a - b);
+            return s.length % 2
+                ? s[(s.length - 1) / 2]
+                : (s[s.length / 2 - 1] + s[s.length / 2]) / 2;
+        },
+        p95 = (v) => [...v].sort((a, b) => a - b)[Math.max(0, Math.ceil(0.95 * v.length) - 1)];
+    const caret = samples.map((s) => s.usableAt - s.start),
+        stages = {};
+    for (const s of samples)
+        for (const { name, ms } of s.frameEndpoints?.partition?.intervals ?? [])
+            (stages[name] ??= []).push(ms);
+    return {
+        kind: 'summary',
+        operation: 'visual',
+        samples: samples.length,
+        caret: caret.length ? { medianMs: median(caret), p95Ms: p95(caret) } : null,
+        stages: Object.fromEntries(Object.entries(stages).map(([k, v]) => [k, median(v)])),
+    };
 }

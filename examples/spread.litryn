@@ -19,7 +19,7 @@
   }
   \group(x: 0.75in, y: 0.75in, width: 10.5in, height: 5.5in, fit: stretch){
     \image("resources/river.png", sha256: "29a7018abc5f0e74408871edfd56a50325dddab82f8aea8471f01075f64a87f7",
-      x: 0in, y: 0in, width: 10.5in)
+      width: 10.5in)
   }
   \group(layer: notes){
     \rectangle(x: 4.5in, y: 5.85in, width: 3in, height: 0.5in, fill: (r: 40, g: 52, b: 66))

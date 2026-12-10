@@ -31,10 +31,10 @@
       <path d="M0 -70 L-10 -10 L0 0 Z" fill="#5d6d7e"/></g>
   </g>
   <g transform="rotate(45)" fill="#b7950b">
-    <path d="M0 -50 L6 -6 L0 0 L-6 -6 Z"/>
-    <path d="M0 -50 L6 -6 L0 0 L-6 -6 Z" transform="rotate(90)"/>
-    <path d="M0 -50 L6 -6 L0 0 L-6 -6 Z" transform="rotate(180)"/>
-    <path d="M0 -50 L6 -6 L0 0 L-6 -6 Z" transform="rotate(270)"/>
+    <path id="point" d="M0 -50 L6 -6 L0 0 L-6 -6 Z"/>
+    <use href="#point" transform="rotate(90)"/>
+    <use href="#point" transform="rotate(180)"/>
+    <use href="#point" transform="rotate(270)"/>
   </g>
   <circle r="6" fill="#fdf6e3" stroke="#3b0f0f" stroke-width="1.5"/>
   <path d="M-5 -78 h10 l-10 -12 h10" fill="none" stroke="#3b0f0f" stroke-width="1.6"

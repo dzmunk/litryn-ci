@@ -6,7 +6,7 @@
  * changed value (an Apply that took, an Undo, an edit in Source), replaces it; clearDrafts drops
  * the memory so the next render writes whatever it has. */
 
-export type DraftField = {
+type DraftField = {
     value: string;
     type?: string;
     checked?: boolean;
@@ -81,7 +81,7 @@ export function formFields(root: ParentNode): DraftField[] {
 
 /* A form whose fields are rebuilt on each render (one row per item) carries its drafts across:
  * carryDrafts reads the old fields by key before they go, writeRebuilt fills a new one. */
-export type CarriedDraft = Written & { text: string; focused: boolean; start: number; end: number };
+type CarriedDraft = Written & { text: string; focused: boolean; start: number; end: number };
 
 type TextField = DraftField & {
     selectionStart?: number | null;

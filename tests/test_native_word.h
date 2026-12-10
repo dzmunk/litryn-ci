@@ -469,7 +469,7 @@ static int word_oracle(const char *filename, const char *answers)
     const litryn_inspection_component component = {SIZE_MAX, 1};
     const litryn_inspection_descriptors desc = {
         id, 2, 7, 9, &component, 1, regions, nr, contributors, nr, 6, .page_boxes = d.page_boxes};
-    const litryn_inspection_limits il = {100, 1000000, 100, 100000, 100, 100, false, false};
+    const litryn_inspection_limits il = {100, 1000000, 100, 100000, 100, 100, false, false, 0};
     litryn_native_inspection *inspection = NULL;
     litryn_native_inspection *decoded = NULL;
     litryn_native_edit *edit = NULL;

@@ -38,8 +38,9 @@ typedef enum litryn_authored_wrapper_kind
     LITRYN_AUTHORED_WRAPPER_STRONG = 0,
     LITRYN_AUTHORED_WRAPPER_EMPHASIS,
     LITRYN_AUTHORED_WRAPPER_STRIKE,
-    LITRYN_AUTHORED_WRAPPER_SUPERSCRIPT, /* `^{…}`, LANGUAGE_12 §12. */
-    LITRYN_AUTHORED_WRAPPER_SUBSCRIPT    /* `_{…}`. */
+    LITRYN_AUTHORED_WRAPPER_SUPERSCRIPT, /* `^{…}`, LANGUAGE §12. */
+    LITRYN_AUTHORED_WRAPPER_SUBSCRIPT,   /* `_{…}`. */
+    LITRYN_AUTHORED_WRAPPER_UNDERLINE    /* `\\underline{…}`, LANGUAGE "Prose and formatting". */
 } litryn_authored_wrapper_kind;
 
 typedef enum litryn_authored_edit_wrapper_state
@@ -47,20 +48,6 @@ typedef enum litryn_authored_edit_wrapper_state
     LITRYN_AUTHORED_EDIT_WRAPPER_OFF = 0,
     LITRYN_AUTHORED_EDIT_WRAPPER_ON
 } litryn_authored_edit_wrapper_state;
-
-typedef enum litryn_authored_edit_join_separator
-{
-    LITRYN_AUTHORED_EDIT_JOIN_NONE = 0,
-    LITRYN_AUTHORED_EDIT_JOIN_ONE_ASCII_SPACE
-} litryn_authored_edit_join_separator;
-
-typedef enum litryn_authored_paragraph_break_route
-{
-    LITRYN_AUTHORED_PARAGRAPH_BREAK_NONE = 0,
-    LITRYN_AUTHORED_PARAGRAPH_BREAK_START,
-    LITRYN_AUTHORED_PARAGRAPH_BREAK_MIDDLE,
-    LITRYN_AUTHORED_PARAGRAPH_BREAK_END
-} litryn_authored_paragraph_break_route;
 
 typedef struct litryn_authored_edit_measurement
 {
@@ -88,13 +75,11 @@ typedef struct litryn_authored_edit_measurement
     size_t profile_events_inspected;
     size_t profile_allocation_calls;
     size_t profile_allocated_bytes;
-    litryn_authored_paragraph_break_route paragraph_break_route;
 } litryn_authored_edit_measurement;
 
 typedef struct litryn_authored_text_edit_plan litryn_authored_text_edit_plan;
 
-/* Private finalizer test seam: raw byte batches without semantic admission or
- * operation proof. Production commands must use their owning planners. */
+/* Raw byte batches handed to the finalizer without semantic admission or operation proof. */
 typedef struct litryn_authored_edit_test_batch
 {
     const litryn_source *source;
@@ -108,142 +93,21 @@ typedef struct litryn_authored_edit_test_batch
     litryn_authored_selection_role roles[2];
 } litryn_authored_edit_test_batch;
 
+/* Test hook: a batch's plan, as no production command makes one (commands use their owning
+ * planners, and plan construction is private to them). */
 litryn_result litryn_authored_text_edit_plan_test_batch(
     litryn_allocator allocator, const litryn_authored_edit_test_batch *request,
     litryn_authored_text_edit_plan **out_plan, litryn_authored_edit_disposition *out_disposition,
     litryn_authored_edit_capability *out_capability,
     litryn_authored_edit_measurement *out_measurement);
 
-/* Private operation evidence, set only by validated collapsed ordinary Text insertion. No spelling
- * inference; result is a comparison token. Used only while the exact source/result/transition are
- * alive. */
-litryn_result litryn_authored_text_edit_plan_literal_proof(
-    const litryn_authored_text_edit_plan *plan, const litryn_authored_result *result,
-    const litryn_source *source, const litryn_text_transition *transition, bool *out_literal);
-
-/* Finalized semantic deletion: authentic collapsed discovery or checked range
- * validation, followed by complete survivor validation, share this proof. It
- * proves actual committed bytes and finalized post-selection, not cluster count
- * or source shrinkage. Fixed-format/HardBreak content uses the same structural
- * proof once its complete semantic source stage succeeds.
- * Generic replacement is never marked. Borrows
- * the live original result/source association. Compares emitted payload against
- * current source without copying it. Missing proof publishes false/zero outputs;
- * operational errors preserve all outputs. No Unicode state is retained. */
-litryn_result litryn_authored_text_edit_plan_deletion_proof(
-    const litryn_authored_text_edit_plan *plan, const litryn_authored_result *result,
-    const litryn_source *source, const litryn_text_transition *transition, bool *out_deletion,
-    litryn_authored_handle *out_owner, size_t *out_payload_bytes, size_t *out_payload_spans);
-
-/* Finalized ordinary single-run literal replacement. Payload remains owned once by
- * the edit plan; certification compares every committed byte before copying these
- * compact facts. No certificate borrows the plan or its payload. */
-typedef struct litryn_authored_replacement_proof
-{
-    const litryn_syntax_tree *syntax_identity;
-    litryn_u64 publication;
-    litryn_authored_handle text, body;
-
-    litryn_authored_origin paragraph, body_origin, literal;
-    litryn_authored_edit_selection selection;
-    litryn_authored_edit_post_selection post;
-    litryn_text_change change;
-    size_t fragment_index;
-    size_t retained_prefix, retained_suffix;
-    size_t inserted_prefix, inserted_replacement;
-} litryn_authored_replacement_proof;
-
-bool litryn_authored_replacement_proof_valid(const litryn_authored_replacement_proof *proof,
-                                             litryn_authored_source_entry old_source,
-                                             litryn_authored_source_entry new_source);
-litryn_result litryn_authored_text_edit_plan_replacement_proof(
-    const litryn_authored_text_edit_plan *plan, const litryn_authored_result *result,
-    const litryn_source *source, const litryn_text_transition *transition, bool *out_present,
-    litryn_authored_replacement_proof *out_proof, size_t *out_bytes, size_t *out_spans);
-
-/* Bounded formatting transaction, issued only by the restricted known-wrapper planner.
- * The envelope is placement metadata, never a replacement source edit. Payload
- * bytes and both changes are copied; no pointer borrows planner storage. */
-typedef struct litryn_authored_wrapper_proof
-{
-    const litryn_syntax_tree *syntax_identity;
-    litryn_u64 publication;
-    litryn_authored_handle text;
-    litryn_authored_origin paragraph;
-    litryn_authored_edit_wrapper_state state;
-    litryn_authored_wrapper_kind kind;
-    litryn_authored_edit_selection selection;
-    litryn_authored_edit_post_selection post;
-    litryn_text_change changes[2], envelope;
-    size_t payload_length;
-    unsigned char payload[10];
-    /* Exact planner-validated opening, copied before source commit. */
-    unsigned char opening[8];
-} litryn_authored_wrapper_proof;
-
-bool litryn_authored_wrapper_proof_valid(const litryn_authored_wrapper_proof *proof,
-                                         litryn_authored_source_entry old_source,
-                                         litryn_authored_source_entry new_source);
-
-litryn_result litryn_authored_text_edit_plan_wrapper_proof(
-    const litryn_authored_text_edit_plan *plan, const litryn_authored_result *result,
-    const litryn_source *source, const litryn_text_transition *transition, bool *out_present,
-    litryn_authored_wrapper_proof *out_proof, size_t *out_bytes, size_t *out_spans);
-
-/* Candidate bounded Paragraph topology, independent of command and post-target.
- * Counts admit only 1->1, 1->2 and 2->1. The publisher must prove the exact
- * canonical body region and complement; these handles alone authorize nothing. */
-typedef struct litryn_authored_paragraph_region
-{
-    const litryn_syntax_tree *syntax_identity;
-    litryn_u64 publication;
-    litryn_authored_handle owners[2];
-    size_t old_count, new_count;
-    litryn_text_change envelope;
-} litryn_authored_paragraph_region;
-
-litryn_result litryn_authored_text_edit_plan_region_proof(
-    const litryn_authored_text_edit_plan *plan, const litryn_authored_result *result,
-    const litryn_source *source, const litryn_text_transition *transition, bool *out_present,
-    litryn_authored_paragraph_region *out_region, size_t *out_bytes, size_t *out_spans);
-
-/* Toggle candidate evidence only; finalized source semantics remain untouched. */
-litryn_result litryn_authored_text_edit_plan_test_region(litryn_authored_text_edit_plan *plan,
-                                                         size_t field);
-
-/* Deliberate private finalization corruption control, never used by commands. */
-litryn_result
-litryn_authored_text_edit_plan_test_deletion_finalization(litryn_authored_text_edit_plan *plan,
-                                                          bool corrupt);
-
-/* Only finalized ordinary MIDDLE ParagraphBreak router plans carry this proof;
- * direct split plans do not. Optional counters measure committed
- * payload verification (zero before source application). */
-litryn_result litryn_authored_text_edit_plan_paragraph_break_proof(
-    const litryn_authored_text_edit_plan *plan, const litryn_authored_result *result,
-    const litryn_source *source, const litryn_text_transition *transition,
-    litryn_authored_paragraph_break_route *out_route, litryn_authored_handle *out_paragraph,
-    size_t *out_payload_bytes, size_t *out_payload_spans);
-
-/* Deliberate private route/finalization corruption control, never used by commands. */
-litryn_result
-litryn_authored_text_edit_plan_test_break_facts(litryn_authored_text_edit_plan *plan,
-                                                litryn_authored_paragraph_break_route route,
-                                                size_t post_length);
-
 void litryn_authored_text_edit_plan_destroy(litryn_authored_text_edit_plan *plan);
 
-litryn_authored_edit_disposition
-litryn_authored_text_edit_plan_disposition(const litryn_authored_text_edit_plan *plan);
 size_t litryn_authored_text_edit_plan_edit_count(const litryn_authored_text_edit_plan *plan);
 litryn_result litryn_authored_text_edit_plan_edit(const litryn_authored_text_edit_plan *plan,
                                                   size_t index, litryn_source_edit *out_edit);
-litryn_result litryn_authored_text_edit_plan_transition(const litryn_authored_text_edit_plan *plan,
-                                                        litryn_text_transition *out_transition);
 litryn_result litryn_authored_text_edit_plan_footprint(const litryn_authored_text_edit_plan *plan,
                                                        size_t *out_start, size_t *out_length);
-litryn_result litryn_authored_text_edit_plan_caret(const litryn_authored_text_edit_plan *plan,
-                                                   litryn_authored_edit_caret *out_caret);
 litryn_result
 litryn_authored_text_edit_plan_post_selection(const litryn_authored_text_edit_plan *plan,
                                               litryn_authored_edit_post_selection *out_selection);

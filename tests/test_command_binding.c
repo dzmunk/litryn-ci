@@ -5,7 +5,7 @@
 
 static bool binding_cases(void)
 {
-    /* One ordered Content input is the body; a call takes at most one body (LANGUAGE_12 §12). */
+    /* One ordered Content input is the body; a call takes at most one body (LANGUAGE §12). */
     litryn_command_field fields[] = {
         {.name = bytes("body"), .type = LITRYN_COMMAND_CONTENT, .ordered = true},
         {.name = bytes("separator"),
@@ -205,7 +205,7 @@ static bool signatures(void)
         CHECK(o == LITRYN_COMMAND_INVALID_SCHEMA &&
               out == (litryn_command_signature *)(uintptr_t)1);
     }
-    /* Letters, digits and hyphens, a hyphen only before a letter or digit (LANGUAGE_12 §12). */
+    /* Letters, digits and hyphens, a hyphen only before a letter or digit (LANGUAGE §12). */
     CHECK(!litryn_name_valid((const unsigned char *)"_font-size", 10, false));
     CHECK(!litryn_name_valid((const unsigned char *)"font_size", 9, false));
     CHECK(!litryn_name_valid((const unsigned char *)"font-", 5, false));
@@ -213,10 +213,11 @@ static bool signatures(void)
     CHECK(litryn_name_valid((const unsigned char *)"col-1", 5, false));
     CHECK(litryn_command_reserved((const unsigned char *)"lua", 3) &&
           litryn_command_reserved((const unsigned char *)"heading", 7) &&
-          litryn_command_reserved((const unsigned char *)"include", 7));
+          litryn_command_reserved((const unsigned char *)"include", 7) &&
+          litryn_command_reserved((const unsigned char *)"cite", 4)); /* Set aside: planned. */
     CHECK(!litryn_command_reserved((const unsigned char *)"component", 9) &&
           !litryn_command_reserved((const unsigned char *)"scope", 5));
-    const char *generic_names[] = {"tokens", "namespace", "chapter", "field", "cite"};
+    const char *generic_names[] = {"tokens", "namespace", "chapter", "field"};
     for (size_t i = 0; i < sizeof(generic_names) / sizeof(generic_names[0]); ++i)
         CHECK(!litryn_command_reserved((const unsigned char *)generic_names[i],
                                        strlen(generic_names[i])));

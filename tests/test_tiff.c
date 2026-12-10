@@ -502,7 +502,7 @@ static void corruptions(void)
             {
                 seed = seed * 1103515245u + 12345u;
                 const size_t at = (seed >> 8) % f->size;
-                copy[at] = round % 3 == 0 ? 0 : (unsigned char)(copy[at] ^ (1u << (seed % 8)));
+                copy[at] = (unsigned char)(round % 3 == 0 ? 0u : copy[at] ^ (1u << (seed % 8)));
             }
             /* A copy on the heap of exactly its size, so a read past it is caught. */
             unsigned char *exact = malloc(f->size);

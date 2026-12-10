@@ -7,10 +7,9 @@ import { EditorWorker } from '../apps/editor/host/worker.mjs';
 const executable = path.resolve(process.argv[2]);
 const make = () =>
     new EditorWorker(executable, [
-        '--evaluate',
         'Tinos',
         ...['Regular', 'Bold', 'Italic', 'BoldItalic'].map((n) =>
-            path.resolve(`tests/fonts/tinos/Tinos-${n}.ttf`),
+            path.resolve(`dependencies/fonts/tinos/Tinos-${n}.ttf`),
         ),
     ]);
 const number = (n) => {
@@ -18,10 +17,10 @@ const number = (n) => {
     b.writeBigUInt64BE(BigInt(n));
     return b;
 };
+// A name: its u64 byte length, then its bytes zero padded to a multiple of eight.
 const object = (name) => {
-    const b = Buffer.alloc(64);
-    b.write(name);
-    return b;
+    const bytes = Buffer.from(name);
+    return Buffer.concat([number(bytes.length), bytes, Buffer.alloc((8 - (bytes.length % 8)) % 8)]);
 };
 // A project file at the path an image names, as the host supplies it after Open.
 const supplied = (file, bytes) => {
@@ -54,7 +53,7 @@ for (const name of ['publishing-stories', 'field-notes']) {
             r = await w.request(24, 1, 0, 1);
             assert.equal(r.publishing.outcome, 0);
             assert(!r.trusted);
-            // Untrusted, the page renders with each Lua call a Needs trust block (LANGUAGE_12 §9a).
+            // Untrusted, the page renders with each Lua call a Needs trust block (LANGUAGE §9).
             r = await w.request(6, 1, 0, 1);
             assert.equal(r.renderStatus, 0);
             assert(r.html.includes(Buffer.from('Needs trust').toString('hex')));
@@ -66,7 +65,7 @@ for (const name of ['publishing-stories', 'field-notes']) {
             assert(r.html.length);
             const token = number(r.publication),
                 facts = await w.request(44, 1, 0, 1, token),
-                proof = await w.request(46, 1, 0, 1, token);
+                proof = await w.request(46, 1, 0, 1, Buffer.concat([token, number(0)]));
             assert.equal(facts.status, 0);
             assert.equal(proof.status, 0);
             assert(facts.facts);
@@ -98,20 +97,24 @@ for (const name of ['publishing-stories', 'field-notes']) {
         const lengths = Buffer.concat([
             number(3),
             number(2),
-            ...Array.from({ length: 5 }, () => [number(0), number(1)]).flat(),
+            number(0),
+            ...Array.from({ length: 5 }, () => [number(0), number(1), number(0)]).flat(),
         ]);
-        const payload = Buffer.concat([object('frame'), number(1), lengths]);
+        // x, typed in inches (the unit in bits 8 to 15).
+        const payload = Buffer.concat([object('frame'), number(0x101), lengths]);
         r = await w.request(26, 1, 2, 1, payload);
         assert.equal(r.status, 0);
         assert(r.committed);
         assert.equal(r.steps, 1);
-        const expected = Buffer.from(source.toString().replace('x:1in,y:1in', 'x:1.5in,y:1in'));
+        const expected = Buffer.from(
+            source.toString().replace('x: 1in, y: 1in', 'x: 1.5in, y: 1in'),
+        );
         assert.equal(r.source, expected.toString('base64'));
         r = await w.request(26, 1, 2, 1, payload);
         assert(r.replayed);
         assert.equal(r.steps, 1);
         const changed = Buffer.from(payload);
-        changed.writeBigUInt64BE(4n, 72);
+        changed.writeBigUInt64BE(4n, 24); // x's numerator, after the name and the mask
         r = await w.request(26, 1, 2, 1, changed);
         assert.notEqual(r.status, 0);
         assert.equal(r.source, expected.toString('base64'));
@@ -146,7 +149,9 @@ for (const name of ['publishing-stories', 'field-notes']) {
     try {
         let r = await w.request(1, 1, 0, 0, source);
         assert.equal(r.status, 0);
-        const geometry = Buffer.concat([1, 2, 3, 2, 0, 0].flatMap((n) => [number(n), number(1)]));
+        const geometry = Buffer.concat(
+            [1, 2, 3, 2, 0, 0].flatMap((n) => [number(n), number(1), number(0)]),
+        );
         const draw = Buffer.concat([
             object(''),
             object('page'),
@@ -161,10 +166,11 @@ for (const name of ['publishing-stories', 'field-notes']) {
         assert.equal(r.steps, 1);
         assert(!r.trusted);
         const added = Buffer.from(r.source, 'base64');
-        // The frame is the last child of its page's body; the story follows the last story.
+        // The frame is the last child of its page's body; the story follows the last story. Drawn,
+        // not typed, its lengths are written in points.
         const drawn =
             '  \\frame(\r\n    frame1,\r\n' +
-            '    x: 1in, y: 2in, width: 3in, height: 2in\r\n  )\r\n';
+            '    x: 72pt, y: 144pt, width: 216pt, height: 144pt\r\n  )\r\n';
         assert.equal(
             added.toString(),
             source.toString().replace('\r\n}\r\n', '\r\n' + drawn + '}\r\n') +
@@ -175,7 +181,7 @@ for (const name of ['publishing-stories', 'field-notes']) {
         assert.equal(r.steps, 1);
         assert.equal(r.source, added.toString('base64'));
         const other = Buffer.from(draw);
-        other.writeBigUInt64BE(2n, 256);
+        other.writeBigUInt64BE(2n, 40); // x's numerator, after the four names
         r = await w.request(48, 1, 1, 1, other);
         assert.notEqual(r.status, 0);
         assert.equal(r.source, added.toString('base64'));
@@ -262,13 +268,13 @@ for (const name of ['publishing-stories', 'field-notes']) {
     const source = Buffer.from(stacked('a', 'b', 'c'));
     // Action word, two exact deltas, three empty names, the 160-byte extension, one subject.
     const stackMove = (action, id) => {
-        const p = Buffer.alloc(8 + 48 + 3 * 64 + 160 + 64);
-        p.writeBigUInt64BE(action === 'front' ? 6n : 7n);
-        p.writeBigUInt64BE(1n, 16);
-        p.writeBigUInt64BE(1n, 40);
-        for (const at of [24, 48, 72, 96]) p.writeBigUInt64BE(1n, 8 + 48 + 3 * 64 + at);
-        p.write(id, 8 + 48 + 3 * 64 + 160);
-        return p;
+        const head = Buffer.alloc(56);
+        head.writeBigUInt64BE(action === 'front' ? 6n : 7n);
+        head.writeBigUInt64BE(1n, 16);
+        head.writeBigUInt64BE(1n, 40);
+        const extension = Buffer.alloc(160);
+        for (const at of [24, 48, 72, 96]) extension.writeBigUInt64BE(1n, at);
+        return Buffer.concat([head, object(''), object(''), object(''), extension, object(id)]);
     };
     const w = make();
     try {

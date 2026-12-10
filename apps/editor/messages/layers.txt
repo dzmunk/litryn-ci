@@ -1,0 +1,39 @@
+# Pages › Layers: arranging, grouping and naming the selected layers.
+layers.locked A selected layer is locked: unlock it first.
+layers.select-own Select an object or group first: a paginate's text and decorations are changed where they are made.
+layers.select-one Select one object or group.
+layers.reveal-needs-layer Select a layer to show it in Source.
+layers.isolate-needs-layer Select the layers to isolate.
+layers.rename-unnamed This object has no id, so it has no name to change.
+
+# A row's title, when a change to it reaches further than the row.
+layers.row-shared Declared for every page of its paginate: a change applies to all of them.
+layers.row-derived Made by its paginate or artwork: change it there.
+
+# What releasing a dragged row, shape or artwork here would do, or why it would do nothing.
+layers.drop-none No drop here.
+layers.drop-clip Clip {target} with {shape}
+layers.drop-mask Mask {target} with {artwork}
+layers.drop-into Move into {group}, at its front
+layers.drop-restack-front Restack in front of {layer}
+layers.drop-restack-behind Restack behind {layer}
+layers.drop-move-front Move into {parent}, in front of {layer}
+layers.drop-move-behind Move into {parent}, behind {layer}
+layers.drop-clip-image A clip goes on a group: group this image, then drop the shape on the group.
+layers.drop-clip-group A clip goes on a group.
+layers.drop-mask-group A mask goes on a group.
+layers.drop-derived {layer} is made by its paginate or artwork, so it takes no drop.
+layers.drop-onto-itself A layer cannot move onto itself or into its own group.
+layers.drop-on-line Over {layer}: drop on the line above or below it to restack.
+
+# A group's fields, and a use's inputs.
+layers.both-x-y Give both x and y, or neither.
+layers.both-width-height Give both width and height, or neither.
+layers.grid-count Write a whole number of columns or rows, from 1.
+layers.input-refused {input} takes a value of its kind, and a required input cannot be left empty.
+layers.natural-size natural size
+layers.place-refused {artwork} is placed on the page chosen in Pages, one written in Source, with a value of its kind for each input that has no default.
+layers.size-refused A use's size is one positive length such as 30mm or 2in, and its artwork must draw something right of and below its origin.
+layers.use-scope Use of artwork {artwork}: edit the artwork in Source to change every use. This use's own text is its body.
+layers.use-scope-inputs Use of artwork {artwork}: edit the artwork in Source to change every use. This use's own text is its body, and its inputs are below.
+layers.decoration-scope Decoration of artwork {artwork}: edit the artwork in Source to change it on every page. Its inputs are given in its decorations entry, in Source.

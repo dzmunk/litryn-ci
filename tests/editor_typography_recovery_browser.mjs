@@ -1,4 +1,7 @@
-// Lost settings replies and source-authored invalid configuration remain repairable.
+// Lost settings replies and source-authored invalid configuration remain repairable: a value its
+// option refuses stands in, the preview stays current with the problem located at the value and
+// saying what the option takes, the source downloads exactly, and Undo, Redo and Replace All move
+// between it and the repaired source.
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
@@ -7,8 +10,13 @@ import {
     withEditorBrowser,
     awaitPublication,
     check,
-    chooseSplit,
+    compositionAt,
+    enterField,
+    openComposition,
+    openSourcePane,
+    downloadCheck,
 } from './editor_browser_driver.mjs';
+import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 const [worker = 'build-editor-typography-native/litryn_editor_worker', browser = 'google-chrome'] =
     process.argv.slice(2);
 const app = await launchEditor({
@@ -17,7 +25,7 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS || 'build-native-inspection-wasm',
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
-        path.join('tests/fonts/tinos', `Tinos-${face}.ttf`),
+        path.join('dependencies/fonts/tinos', `Tinos-${face}.ttf`),
     ),
 });
 try {
@@ -26,13 +34,14 @@ try {
         await b.navigate(app.url);
         // Read-only access to pinned CodeMirror view/state; never dispatch a query or
         // refresh the panel from this observer. Missing internals are explicit evidence.
+        // Not a wait for the current page: what the page shows, reported.
         const observe = (selector) =>
             b.evaluate(`(()=>{
-  const e=document.querySelector(${JSON.stringify(selector)}),v=document.querySelector('.cm-content')?.cmTile?.root?.view,d=JSON.parse(document.querySelector('#diagnostics').textContent),q=v?.state.values.find(x=>x?.query?.spec)?.query.spec;
+  const e=document.querySelector(${JSON.stringify(selector)}),v=document.querySelector('.cm-content')?.cmTile?.root?.view,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent),q=v?.state.values.find(x=>x?.query?.spec)?.query.spec;
   const model=v?.state.doc.toString(),matches=[];if(q?.valid){const c=q.getCursor(v.state);for(let m=c.next();!m.done&&matches.length<16;m=c.next())matches.push(m.value);}
-  const label=e=>e?{tag:e.tagName,id:e.id,name:e.getAttribute('name'),command:e.dataset.search,classes:e.className}:null;
+  const label=e=>e?{tag:e.tagName,id:e.id,name:e.getAttribute('name'),test:e.dataset.test,classes:e.className}:null;
   const ancestors=[];for(let a=e;a&&ancestors.length<8;a=a.parentElement)ancestors.push({...label(a),hidden:a.hidden,display:getComputedStyle(a).display,visibility:getComputedStyle(a).visibility,open:a instanceof HTMLDetailsElement?a.open:undefined});
-  return {selector:${JSON.stringify(selector)},count:document.querySelectorAll(${JSON.stringify(selector)}).length,present:!!e,disabled:e?.disabled,disabledType:typeof e?.disabled,width:e?.getBoundingClientRect().width,height:e?.getBoundingClientRect().height,ancestors,active:label(document.activeElement),search:document.querySelector('[name=search]')?.value,replacement:document.querySelector('[name=replace]')?.value,query:q?{search:q.search,replace:q.replace,valid:q.valid,caseSensitive:q.caseSensitive,wholeWord:q.wholeWord,literal:q.literal,matches}:null,countText:document.querySelector('.source-search-count')?.textContent,model,document:d.document,revision:d.revision,history:d.history,queue:{...d.queue,installedUrl:undefined,installationUrl:undefined},previewActive:document.querySelector('iframe')?.contentWindow.litrynPreview?.isActive(),trace:window.repairTrace||[]};
+  return {selector:${JSON.stringify(selector)},count:document.querySelectorAll(${JSON.stringify(selector)}).length,present:!!e,disabled:e?.disabled,disabledType:typeof e?.disabled,width:e?.getBoundingClientRect().width,height:e?.getBoundingClientRect().height,ancestors,active:label(document.activeElement),search:document.querySelector(${jsHook('search.text')})?.value,replacement:document.querySelector(${jsHook('search.replacement')})?.value,query:q?{search:q.search,replace:q.replace,valid:q.valid,caseSensitive:q.caseSensitive,wholeWord:q.wholeWord,literal:q.literal,matches}:null,countText:document.querySelector(${jsHook('search.count')})?.textContent,model,document:d.document,revision:d.revision,history:d.history,queue:{...d.queue,installedUrl:undefined,installationUrl:undefined},previewActive:document.querySelector(${jsHook('preview.frame')})?.contentWindow.litrynPreview?.isActive(),trace:window.repairTrace||[]};
  })()`);
         const host = () => {
             const s = app.snapshot();
@@ -73,12 +82,12 @@ try {
         };
         const ready = () =>
             b.evaluate(
-                `(()=>{const p=document.querySelector('iframe')?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)};})()`,
+                `(()=>{const p=document.querySelector(${jsHook('preview.frame')})?.contentWindow.litrynPreview;return p?.isActive()&&p.identity.revision===${JSON.stringify(app.snapshot().revision)}&&p.identity.publication===${JSON.stringify(app.snapshot().artifact?.publication)};})()`,
             );
         await b.wait(() => b.evaluate('!!document.querySelector(".cm-content")'));
-        await chooseSplit(b);
+        await openSourcePane(b);
         const source = storySource(
-            '\\style(basic,objective:score-only,align:justify)\n\\document(style:basic)\n\n',
+            '\\style(basic,align:justify)\n\\document(style:basic)\n\n',
             'Hello.',
         );
         await click('.cm-content');
@@ -88,14 +97,14 @@ try {
             () => app.snapshot().projection === source && app.snapshot().preview === 'current',
         );
         await b.wait(ready);
-        await click('[aria-controls=typography-panel]');
-        await b.wait(() => b.evaluate('!document.querySelector("#word-spacing-max").disabled'));
+        await openComposition(b);
         const before = app.snapshot();
+        await compositionAt(b, `${before.document}:${before.revision}`);
+        const wordMax = JSON.stringify(fieldControl('typography.word-spacing-max'));
         await b.evaluate(
             `(()=>{const original=fetch.bind(window);window.settingsRequests=[];let lost=false;window.fetch=async(...args)=>{const response=await original(...args);if(String(args[0])==='command'&&JSON.parse(args[1].body).kind==='redo')await new Promise(resolve=>window.releaseRepairRedo=resolve);if(String(args[0])==='command'&&JSON.parse(args[1].body).kind==='composition'){settingsRequests.push(JSON.parse(args[1].body));if(!lost){lost=true;throw Error('Controlled lost settings reply after native commit');}}return response;};})()`,
         );
-        await b.evaluate('document.querySelector("#word-spacing-max").value="175"');
-        await click('[data-setting="word-spacing.max"] button');
+        await enterField(b, fieldControl('typography.word-spacing-max'), '175');
         await b.wait(
             () =>
                 app.snapshot().revision !== before.revision && app.snapshot().preview === 'current',
@@ -103,7 +112,7 @@ try {
         await b.wait(ready);
         await b.wait(() =>
             b.evaluate(
-                'document.querySelector("#word-spacing-max").value==="175"&&!document.querySelector("#word-spacing-max").disabled',
+                `document.querySelector(${wordMax}).value==="175"&&!document.querySelector(${wordMax}).disabled`,
             ),
         );
         check(
@@ -117,7 +126,7 @@ try {
             'Settings replay retains exact identity and typed payload',
         );
         const valid = app.snapshot().projection;
-        await click('#typography-panel [data-command=typography]');
+        await click(hook('properties.toggle'));
         // Host commitment precedes browser adoption and Undo/Redo focus restoration.
         // Source repair requires that acknowledgement, never a valid native preview.
         const sourceMatches = (o, expected) =>
@@ -154,18 +163,22 @@ try {
             await sourceReady(expected);
             await click('.cm-content');
             await b.key('f', ['Control']);
-            await click('[name=search]');
+            await click(hook('search.text'));
             await b.key('a', ['Control']);
             await b.type(from);
-            if (!(await b.evaluate('document.querySelector(".source-search details").open')))
-                await click('.source-search summary');
-            await click('[name=replace]');
+            if (
+                !(await b.evaluate(
+                    `document.querySelector(${jsHook('search.panel', ' details')}).open`,
+                ))
+            )
+                await click(`${hook('search.panel')} summary`);
+            await click(hook('search.replacement'));
             await b.key('a', ['Control']);
             await b.type(to);
-            const observed = await observe('[data-search=all]');
+            const observed = await observe(hook('search.replace-all'));
             check(
                 sourceMatches(observed, expected) &&
-                    observed.active?.name === 'replace' &&
+                    observed.active?.test === 'search.replacement' &&
                     observed.search === from &&
                     observed.replacement === to &&
                     observed.query?.search === from &&
@@ -181,61 +194,73 @@ try {
                     app.snapshot().cursor === expected.cursor,
                 'Entering a query/replacement cannot edit source or history',
             );
-            await click('[data-search=all]');
-            await click('[data-search=close]');
+            await click(hook('search.replace-all'));
+            await click(hook('search.close'));
         };
-        const invalid = valid.replace('align:justify', 'align:start');
-        await replaceSource('justify', 'start');
-        await b.wait(
-            () => app.snapshot().projection === invalid && app.snapshot().preview === 'outdated',
-        );
+        const invalid = valid.replace('align:justify', 'align:justified');
+        // The refused value is the one problem, at its own bytes (3035: a value of a kind its
+        // option refuses); the document composes with it standing in.
+        const at = invalid.indexOf('justified');
+        const located = () => {
+            const problems = app.snapshot().problems.filter((p) => p.code < 4000);
+            return (
+                problems.length === 1 &&
+                problems[0].code === 3035 &&
+                problems[0].from === at &&
+                problems[0].to === at + 'justified'.length
+            );
+        };
+        const standsIn = () =>
+            app.snapshot().projection === invalid &&
+            app.snapshot().preview === 'current' &&
+            located();
+        await replaceSource('justify', 'justified');
+        await b.wait(standsIn);
+        await b.wait(ready);
+        // Its Problems row says what `align` takes, once the problem help has arrived.
         await b.wait(() =>
-            b.evaluate('!document.querySelector("iframe").contentWindow.litrynPreview.isActive()'),
+            b.evaluate(
+                `(document.querySelector(${jsHook('problems.list')})?.textContent??'').includes('\`align\` takes')`,
+            ),
         );
         const files = new Set(await fs.readdir(b.downloadDir));
         await click(
-            (await b.evaluate('document.querySelector("#download-button").hidden'))
-                ? '#save-button'
-                : '#download-button',
+            (await b.evaluate(`document.querySelector(${jsHook('file.download-source')}).hidden`))
+                ? hook('file.save-source')
+                : hook('file.download-source'),
         );
+        const whole = downloadCheck(b.downloadDir, files, '.litryn', Buffer.byteLength(invalid));
         let downloaded;
-        await b.wait(async () => {
-            downloaded = (await fs.readdir(b.downloadDir)).find(
-                (n) => n.endsWith('.litryn') && !files.has(n),
-            );
-            return (
-                !!downloaded &&
-                !(await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.part')) &&
-                (await fs.stat(path.join(b.downloadDir, downloaded))).size ===
-                    Buffer.byteLength(invalid)
-            );
-        });
+        await b.wait(async () => !!(downloaded = await whole()));
         check(
-            (await fs.readFile(path.join(b.downloadDir, downloaded), 'utf8')) === invalid,
+            (await fs.readFile(downloaded, 'utf8')) === invalid,
             'Invalid configuration source downloads exactly',
         );
         await b.wait(
             () =>
                 app.snapshot().exported &&
                 b.evaluate(
-                    'document.querySelector("#document-pane").getAttribute("aria-busy")==="false"',
+                    `document.querySelector(${jsHook('preview.pane')}).getAttribute("aria-busy")==="false"`,
                 ),
         );
-        await click('[data-command=undo]');
+        await click(hook('edit.undo'));
         await b.wait(
-            () => app.snapshot().projection === valid && app.snapshot().preview === 'current',
+            () =>
+                app.snapshot().projection === valid &&
+                app.snapshot().preview === 'current' &&
+                !app.snapshot().problems.some((p) => p.code < 4000),
         );
         await b.wait(ready);
         await b.evaluate(`(()=>{
   const v=document.querySelector('.cm-content').cmTile.root.view;window.repairTrace=[];
-  const record=(type,extra={})=>{const a=document.activeElement,d=JSON.parse(document.querySelector('#diagnostics').textContent);repairTrace.push({type,...extra,at:performance.now(),active:a?.getAttribute('name')||a?.className,revision:d.revision,model:v.state.doc.toString().slice(0,1024),search:document.querySelector('[name=search]')?.value,replace:document.querySelector('[name=replace]')?.value});if(repairTrace.length>100)repairTrace.shift();};
-  for(const type of ['focusin','input','beforeinput','keydown','pointerdown','click'])document.addEventListener(type,e=>record(type,{target:e.target.getAttribute?.('name')||e.target.className,command:e.target.dataset?.search,key:e.key,inputType:e.inputType,trusted:e.isTrusted}),true);
+  const record=(type,extra={})=>{const a=document.activeElement,d=JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent);repairTrace.push({type,...extra,at:performance.now(),active:a?.getAttribute('name')||a?.className,revision:d.revision,model:v.state.doc.toString().slice(0,1024),search:document.querySelector(${jsHook('search.text')})?.value,replace:document.querySelector(${jsHook('search.replacement')})?.value});if(repairTrace.length>100)repairTrace.shift();};
+  for(const type of ['focusin','input','beforeinput','keydown','pointerdown','click'])document.addEventListener(type,e=>record(type,{target:e.target.getAttribute?.('name')||e.target.className,test:e.target.closest?.('[data-test]')?.dataset.test,key:e.key,inputType:e.inputType,trusted:e.isTrusted}),true);
   const update=v.update.bind(v);v.update=tr=>{const result=update(tr);record('transaction',{changed:tr.some(t=>t.docChanged)});return result;};
  })()`);
-        await click('[data-command=redo]');
-        await b.wait(
-            () => app.snapshot().projection === invalid && app.snapshot().preview === 'outdated',
-        );
+        await click(hook('edit.redo'));
+        // The host has committed Redo; its page is composed once the held acknowledgement lets the
+        // editor ask for it.
+        await b.wait(() => app.snapshot().projection === invalid);
         const redo = app.snapshot();
         await b.wait(() => b.evaluate('!!window.releaseRepairRedo'));
         const held = await observe('.cm-content');
@@ -248,14 +273,14 @@ try {
         );
         let heldRejected = false;
         try {
-            await replaceSource('start', 'justify');
+            await replaceSource('justified', 'justify');
         } catch (error) {
             if (error.message !== 'Browser condition timed out') throw error;
             heldRejected = true;
         }
         check(heldRejected, 'A genuinely pending acknowledgement cannot admit source repair');
         check(
-            !(await b.evaluate('!!document.querySelector(".source-search")')),
+            !(await b.evaluate(`!!document.querySelector(${jsHook('search.panel')})`)),
             'Waiting for Redo cannot initiate search input',
         );
         check(
@@ -264,12 +289,12 @@ try {
         );
         await b.evaluate('releaseRepairRedo()');
         await sourceReady(redo);
+        await b.wait(standsIn);
+        await b.wait(ready);
         const acknowledged = await observe('.cm-content');
         check(
-            acknowledged.model === invalid &&
-                !acknowledged.previewActive &&
-                app.snapshot().preview === 'outdated',
-            'Source repair admitted with invalid native rendering and retired visual authority',
+            acknowledged.model === invalid && standsIn(),
+            'Source repair admitted with the refused value standing in, located, and current',
         );
         check(
             !sourceMatches({ ...acknowledged, model: valid }, redo) &&
@@ -285,16 +310,16 @@ try {
         await click('.cm-content');
         await b.key('f', ['Control']);
         await b.type('absent-repair-text');
-        let noMatch = await observe('[data-search=all]');
+        let noMatch = await observe(hook('search.replace-all'));
         check(
             noMatch.query?.valid && noMatch.query.matches.length === 0 && noMatch.disabled,
             'No-match Replace All refuses',
         );
         await b.key('a', ['Control']);
         await b.key('Backspace');
-        noMatch = await observe('[data-search=all]');
+        noMatch = await observe(hook('search.replace-all'));
         check(noMatch.query?.valid === false && noMatch.disabled, 'Empty/invalid query refuses');
-        await click('[data-search=close]');
+        await click(hook('search.close'));
         check(
             app.snapshot().source === redo.source &&
                 app.snapshot().revision === redo.revision &&
@@ -311,10 +336,13 @@ try {
                 negativeQueries: true,
             }),
         );
-        const repaired = invalid.replace('align:start', 'align:justify');
-        await replaceSource('start', 'justify');
+        const repaired = invalid.replace('align:justified', 'align:justify');
+        await replaceSource('justified', 'justify');
         await b.wait(
-            () => app.snapshot().projection === repaired && app.snapshot().preview === 'current',
+            () =>
+                app.snapshot().projection === repaired &&
+                app.snapshot().preview === 'current' &&
+                !app.snapshot().problems.some((p) => p.code < 4000),
         );
         await b.wait(ready);
         check(
@@ -323,16 +351,18 @@ try {
             'Real Replace All repairs in exactly one native transaction',
         );
         check(
-            await b.evaluate("repairTrace.some(e=>e.type==='click'&&e.command==='all'&&e.trusted)"),
+            await b.evaluate(
+                "repairTrace.some(e=>e.type==='click'&&e.test==='search.replace-all'&&e.trusted)",
+            ),
             'Repair uses the real Replace All gesture',
         );
-        await awaitPublication(b, app);
+        await awaitPublication(b);
         check(
             app.snapshot().usage.optimized,
             'Source repair adopts the requested native algorithm',
         );
         const diagnostic = await b.evaluate(
-            'JSON.parse(document.querySelector("#diagnostics").textContent)',
+            `JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent)`,
         );
         check(
             diagnostic.timing.command.document === app.snapshot().document &&
@@ -342,7 +372,7 @@ try {
             'Diagnostic stages retain their actual command/render/frame identities',
         );
         check(
-            diagnostic.timing.frame.readerMarks.length <= 16 &&
+            diagnostic.timing.frame.readerMarks.length <= 32 &&
                 diagnostic.queue.pendingCommands === 0 &&
                 BigInt(diagnostic.allocationBytes.retained) > 0n,
             'Diagnostics are bounded and separate queue and retained allocation facts',

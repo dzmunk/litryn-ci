@@ -19,7 +19,7 @@ litryn_result litryn_native_inspection_decode(litryn_allocator, const void *, si
                                               litryn_inspection_limits, litryn_native_inspection **,
                                               litryn_native_edit **);
 
-/* Publication wire form (packet v16, NATIVE_INSPECTION): the flat v14 records grouped by page
+/* Publication wire form (packet v18, OUTPUT): the flat v16 records grouped by page
  * and line. Each page has a head unit (its box and, per line, its line box, the extent of its
  * records, the bases its numbers are relative to and its counts), then a unit per line holding
  * that line's regions, contributors and cells relative to its extent and bases, so a line keeps
@@ -51,15 +51,17 @@ litryn_result litryn_native_inspection_segments(litryn_allocator, const litryn_n
                                                 const size_t *kept_lines, size_t cap,
                                                 litryn_vector *out, litryn_vector *ends);
 bool litryn_native_inspection_is_segmented(const void *, size_t);
+/* Oracle: the flat packet a segmented one stands for, rebuilt whole without the kept pages and
+ * lines a decode reuses; it equals litryn_native_inspection_encode's packet. */
 litryn_result litryn_native_inspection_flatten(litryn_allocator, const void *, size_t, size_t cap,
                                                litryn_vector *flat);
 
 /* What a reader keeps of a publication packet it decoded, to decode the next packet's changed
- * lines only (NATIVE_INSPECTION, incremental reader): each page's and line's place, each line's
+ * lines only (OUTPUT, changed-page loads): each page's and line's place, each line's
  * head and the segments each page's records became. */
 typedef struct litryn_native_inspection_pages litryn_native_inspection_pages;
 void litryn_native_inspection_pages_destroy(litryn_native_inspection_pages *);
-/* A publication packet (v16) decoded as flatten then decode would, and its pages recorded. */
+/* A publication packet (v18) decoded as flatten then decode would, and its pages recorded. */
 litryn_result litryn_native_inspection_decode_publication(litryn_allocator, const void *, size_t,
                                                           size_t cap, litryn_inspection_limits,
                                                           litryn_native_inspection **,

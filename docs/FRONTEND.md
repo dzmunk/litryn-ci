@@ -1,99 +1,739 @@
-# Frontend ownership and implementation
+# Frontend
 
-[GRAMMAR](GRAMMAR.md) defines the source language. This document owns parsing and
-lowering mechanics; [AUTHORED_SEMANTICS](AUTHORED_SEMANTICS.md) owns the resulting
-model. None of these operations evaluates Lua or consults a command registry.
+The frontend turns the exact bytes of a [Source](EDITING.md#source-and-journal) into a token ledger, a concrete
+syntax tree and the authored model, in full and incrementally. [LANGUAGE](LANGUAGE.md) says what
+the language means; this document owns its exact tokens, the grammar, the syntax tree, the
+authored model and its storage, and their incremental replacement. Lexing, parsing and lowering
+never execute Lua, never consult a command registry, never migrate or sniff a version and never
+rewrite Source: malformed bytes stay available for source editing and exact export. Full lexing,
+full parsing and full lowering are the independent oracles of every incremental path.
 
-## Source, tokens and syntax
+## Lexer
 
-The Source owns exact bytes. The streaming lexer survives fragmented spans using
-bounded scalar state and emits a byte-covering candidate ledger. The contextual
-parser cursor reads source spans and can split candidates: a quoted lexical
-candidate is not an opaque string in prose. No flattening or preprocessing is
-required. Document comments share an exact-level streaming scanner between lexing,
-parsing and prospective command-gap checks. Lua owns a separate non-executing
-scanner matched to the pinned LuaJIT lexer.
+### Scope and coverage
 
-Punctuation ledger tokens are single bytes for `()[]{},:.*-%` and the command
-backslash. Equals, backticks and dollars are ordinary Text candidates; repeated
-stars are separate punctuation candidates. Numeric, comment, string and escape
-candidates retain their own byte ownership. The parser assigns context and meaning.
+The lexer classifies byte forms over `litryn_source`. Tokens are source ranges with lexical
+metadata, not document nodes, identities, graphemes or anchors; the lexer assigns no heading,
+emphasis, list, maths, argument-list or code meaning and executes nothing.
 
-Syntax uses indexed records, ordered children, source ranges, token slices and
-zero-width missing nodes. Source revision and length must match input associations.
-CST indexes are revision-local, never persistent identities or editing permission.
-The public syntax queries, source accessor and dump tools inspect this same tree.
+For a source of length N every token has positive length, the first starts at zero, each ends
+where the next starts and the last ends at N. Empty input has zero tokens; there is no synthetic
+EOF token. Whitespace, newlines, malformed forms, comments and spelling are all retained, and the
+matching source's bytes over the token ranges reproduce the original exactly: no byte is lost,
+duplicated, inserted, repaired, normalised or decoded. Storage and lexing accept arbitrary bytes;
+ASCII syntax is recognised without validating UTF-8, and otherwise unclassified bytes (BOM, NUL,
+invalid or high bytes, incomplete UTF-8) remain text. Ranges are `size_t` byte offsets and
+lengths, matching the source API and wasm32's limits; they are not scalar, UTF-16, grapheme or
+caret indices.
 
-Content frames own braces. Ordinary calls iteratively collect ordered Content
-arguments, so sibling count does not consume recursive depth. Presentation wrappers
-preserve paragraph flow; blank lines can split flow inside a wrapper. Surplus inputs
-are retained under the invalid command with diagnostics. Lua's first body is opaque;
-extra groups use ordinary Content recovery.
+### Public API and ownership
 
-## Recovery and publication
+`include/litryn/lexer.h` declares an opaque `litryn_token_stream` and a plain C `litryn_token`
+value. The stream owns immutable token blocks and snapshot-local views through its explicit
+allocator, whose context is borrowed until destruction. Callers cannot reach capacities, backing
+pointers, block identity or scanner state.
 
-Malformed input returns an error-bearing tree. Missing values, commas and closers
-retain owner/context and insertion locations; invalid regions retain original bytes.
-The parser has a checked 64-entry recursion safety bound. At exhaustion a diagnosed
-region owns the remaining bytes through EOF, then frames unwind. Iterative binary
-chains do not consume additional parser recursion. Consumers should also traverse
-large trees iteratively.
+| API | Behaviour |
+| --- | --- |
+| `litryn_token_stream_create` | Create an unlexed stream with an explicit allocator; failure preserves output. |
+| `litryn_token_stream_destroy` | Release ownership; NULL is safe. |
+| `litryn_token_stream_lex` | Lex the whole source at an explicit expected revision, then atomically replace the previous stream. |
+| `litryn_token_stream_update` | Replace a stream at revision R from an exact committed R to R+1 transition ([incremental lexing](#incremental-lexing)). |
+| `litryn_token_stream_count` | Number of tokens; zero for NULL. |
+| `litryn_token_stream_get` | Copy one token by index; an invalid request preserves output. |
+| `litryn_token_stream_source_revision` | Revision represented; zero for NULL or unlexed. |
+| `litryn_token_stream_source_length` | Byte length represented; zero for NULL, unlexed or empty. |
+| `litryn_token_kind_name` | Immutable static diagnostic name, including for unknown kinds. |
 
-Parsing stages replacement records and block sequences before swapping a complete
-tree. Allocation/overflow failure preserves published syntax. Syntax diagnostics
-are separate from operational failure and never rewrite Source.
+A token reports its kind, absolute byte start, byte length and a punctuation byte (zero for other
+kinds), so a delimiter is identified without rereading source. Private immutable blocks store
+kind, width and punctuation without absolute starts; view prefix sums recover positions without
+rewriting an unchanged suffix. There are no flags, pointers, per-token allocations, decoded copies
+or numeric values; the C layout is target-native, not a disk format.
 
-### Structural value recovery
+The stream keeps only metadata, including the exact source revision and length, never source
+ownership or a borrowed buffer pointer. Destroying the source leaves token metadata valid, but
+token bytes are read only from the matching revision. A byte-changing edit leaves the stream
+stale at its old revision until it is updated or relexed; a no-op edit keeps the revision and the
+stream current. Revisions are source-local, so callers keep the stream/source association
+themselves.
 
-A Lua value takes precedence over line-start recovery only where a new value is
-permitted. Existing arguments/sequence items still require commas; numeric operands
-remain numeric-only. An enclosing closer is not consumed by an incomplete child.
-Unknown commands remain safe restart points outside owned comments and Lua islands.
+### Streaming and failure
 
-### Header lookahead dependencies
+Lexing calls `litryn_source_visit` once per revision; a private streaming state machine consumes
+the spans directly, carrying only position, pending token start, mode, punctuation byte and small
+state for a command opener and string escapes. It stores no span pointer, builds no span table
+and needs no full-source copy or per-token seek. Ambiguous prefixes stay pending across a span
+boundary: CR may acquire LF, a hyphen its comment partner, a string backslash the quote it
+shields. Text, identifier and digit runs continue across callbacks. Each byte is consumed once,
+with no retry loop or backtracking; EOF flushes the pending form, giving unterminated kinds where
+they apply. Work is O(N + P + T) for N bytes, P spans and T tokens, with constant scanner state
+and checked positions and growth.
 
-The command-gap scanner commits only a found suffix. Checkpoints retain positive
-and negative lookahead dependencies, including through comments. Editing a later
-opener/barrier can restart the earlier owner whose decision depended on it. During
-an incremental batch, incoming relative dependency distances are translated through
-the complete old/new source mapping before reuse. Invalid mapping falls back to
-full parsing. This does not recursively invalidate unrelated chains of commands.
+The full path stages tokens, freezes them into immutable blocks and publishes revision and length
+together only after success. Allocation failure (including during final emission), overflow,
+invalid arguments and revision mismatch leave the previous stream unchanged; allocator side
+effects such as consumed arena space are not rolled back. Empty input allocates nothing. The
+source stays alive and unchanged throughout, allocator callbacks must not reenter the source or
+stream, and the expected revision is a stale-request check, not synchronisation. Malformed source
+is data, not a failure.
 
-Neutral interior prose insertions/deletions use scanner-certified facts, never a
-node kind alone. Owners carrying lookahead dependencies cannot use neutral splicing.
-[INLINE_INCREMENTAL](INLINE_INCREMENTAL.md) specifies bounds and counters. Full
-parsing and forced-conservative updates remain independent oracles.
+### Lexical forms
 
-## Authored lowering
+| Kind | Lexical boundary |
+| --- | --- |
+| TEXT | Runs of otherwise unclassified bytes; slashes are text. |
+| HORIZONTAL_WHITESPACE | Maximal ASCII space/tab runs. |
+| NEWLINE | One LF, CRLF or isolated CR outside a larger candidate. |
+| IDENTIFIER | ASCII name (letter start; letters, digits, hyphens) after a command opener; case-sensitive. |
+| NUMERIC_CANDIDATE | Maximal ASCII digit run, not a complete numeric grammar. |
+| PUNCTUATION | One byte of `()[]{},:.*-%`, or the backslash opening a command. Equals, backticks, dollars and greater-than signs are text. |
+| STRING_CANDIDATE | Opening double quote through an unescaped closing quote. |
+| UNTERMINATED_STRING | Opening double quote through EOF when no unescaped closer exists. |
+| ESCAPE_CANDIDATE | Backslash plus the next byte, or a backslash at EOF. |
+| LINE_COMMENT_CANDIDATE | `--` at a line prefix (only spaces/tabs, or the complete BOM, since the source start or the last line ending) through the bytes before the next CR/LF or EOF, whatever follows it. A mid-line hyphen is PUNCTUATION. |
 
-`litryn_authored_lower_full` takes one matching Source/CST association and a caller
-SourceId. It traverses ownership in order, classifying each child as semantic
-meaning, origin-only syntax, trivia or diagnosed recovery. It never reparses,
-executes, resolves symbols or applies schema defaults. The complete result is
-staged with caller-owned allocation and published only after validation.
+A backslash followed by an ASCII letter emits a one-byte PUNCTUATION opener and primes an
+IDENTIFIER; other backslash pairs are ESCAPE_CANDIDATE, even where the pair splits CRLF or a UTF-8
+sequence. `@` and `#` are text. Numeric candidates stop at non-digits: decimals, signs and units
+are [values](#values), and several tokens may form one value without losing their spelling.
+Strings consume newlines and comment-looking text; a backslash shields exactly one byte from
+termination, and escape names are neither validated nor decoded. The ledger is context-free: the
+parser decides code and text, splits candidates (a quoted candidate in prose is not a string) and
+owns braced Content, quantity arithmetic and Lua boundaries, with no lexer Lua mode.
 
-Text retains ordered literal, escaped-punctuation, horizontal/soft whitespace,
-explicit-space and hard-break fragments. Bindings retain independently typed value
-nodes. Groups preserve grouping origins; unary/binary nodes preserve numeric
-operand order. Lua retains a source-backed payload and completeness. The root
-Document owns Content independently of optional configuration validity.
+### Tests and tools
 
-Missing syntax and diagnostic summaries are separate: an invalid value within
-closed Content does not falsely mark its delimiters missing. Origins retain exact
-whole/name/value/body/payload/delimiter locations and source associations. No source
-snapshot or borrowed piece pointer is kept in the authored result.
+`test_lexer` checks every stream for positive contiguous ranges, exact end coverage and
+reconstruction through `litryn_source_copy`, over ASCII, UTF-8, malformed and every possible
+byte, BOM, NUL, every newline form, identifiers, punctuation, strings, escapes, comments, URLs,
+numeric spellings, incomplete input and unchanged publication on failure. Fragmentation tests
+compare every split of a mixed corpus, byte-at-a-time pieces, 24 chunk-size policies and every
+truncated prefix, and confirm that the pieces really are separate spans; fixed-seed properties
+apply 32 edits to each of 128 arbitrary-byte inputs, comparing fragmented with flat lexing and
+exact reconstruction after each edit. Allocator-failure sweeps cover creation, every growth
+allocation and EOF-only emission, checking leaks and retention of the previous stream.
 
-[AUTHORED_STORAGE](AUTHORED_STORAGE.md) defines physical ownership;
-[INCREMENTAL_AUTHORED](INCREMENTAL_AUTHORED.md) defines selected replacement/reuse.
-Incremental construction is compared with independent full lowering, including
-malformed input, fragmented source, compaction, allocation failure and unchanged
-sibling identity. Header dependency tests preserve both correctness and bounded work.
+| Build option (default OFF) | Builds |
+| --- | --- |
+| `LITRYN_BUILD_LEX_DUMP` | `litryn_lex_dump FILE`: reads binary input with host stdio and prints each range, kind and escaped bytes; smoke test `litryn.lex_dump`. |
+| `LITRYN_BUILD_PARSE_DUMP` | `litryn_parse_dump`: prints the syntax tree through the public queries; smoke test `litryn.parse_dump`. |
+| `LITRYN_BUILD_BENCHMARKS` | Among the benchmarks, `litryn_lexer_bench` (five full lexes of 1 MiB and 4 MiB prose, 1 MiB syntax-heavy text, and the 4 MiB prose in 32,768 spans), `litryn_parser_bench`, `litryn_inline_incremental_bench`, `litryn_lowering_bench`, `litryn_authored_reuse_bench` and `litryn_authored_update_bench`. Each reports the counts that interpret its timings, which are observations, not guarantees. |
 
-## Validation
+## Grammar
 
-`test_lexer`, `test_parser`, `test_syntax_revision` and `test_incremental` exercise
-byte coverage, recovery, contextual slices and fresh-versus-incremental equality.
-`test_authored`, `test_lowering`, `test_authored_reuse` and `test_authored_update`
-cover the current kind inventory, detached lifetime, origins, contract mismatch,
-allocation failure and full reconstruction. Native evaluation and editor tests
-separately establish that admitted language has working semantic consumers.
+The grammar is normative. Its productions and token rules are complete here; [LANGUAGE](LANGUAGE.md)
+gives each construct's meaning, and is linked rather than restated.
+
+### The root
+
+The file root holds declarations, definitions, imports, one `\lua` setup, whitespace, comments
+and the preamble ([PUBLISHING](PUBLISHING.md#the-root)). The grammar parses any bytes losslessly
+into one internal root Content node, with the prose rules below applying there too, so nothing is
+lost and an unsupported document stays editable. Admission decides afterwards: root text, a bare
+Content group or a call with no receiver is refused at its own bytes, from the node alone,
+without running anything.
+
+### Prose and Content
+
+Braces delimit a command's body (Content, or the brace-literal body of `\verb` and `\verbatim`)
+and a prose script's text; inside maths they are TeX groups. In text a `{` that none of these
+takes opens no group (LANGUAGE §2): `a {b} c` is the located syntax problem `BARE_GROUP` at the
+whole group, which stays parsed for recovery with its bytes kept; `\{` and `\}` write braces.
+Code (the root and visual bodies) admits no text, and its readers locate a group there
+([the root](#the-root)). Blank physical lines separate paragraphs; soft line endings and
+horizontal whitespace normalise for presentation without changing source. LF, CRLF and CR are
+preserved. An initial UTF-8 BOM is preamble, not content; an interior U+FEFF is data.
+
+A backslash followed by an ASCII letter starts a command; `\(` opens inline maths. A backslash
+followed by other ASCII punctuation is a literal punctuation escape, including `\\`, `\{`, `\}`,
+`\_` and `\$`, except `\-`, a discretionary hyphen (U+00AD: a break the line breaker offers
+whether or not the paragraph hyphenates, shown as a hyphen only where a line ends there; a word
+holding one breaks only there). `\--` writes two hyphens: the escape `\-` and a hyphen, which
+never open a comment, so a line of text may begin `\-- `. Other pairs and a trailing backslash
+are diagnosed.
+
+**Inline maths.** `\(` … `\)` holds TeX maths notation as exact bytes: `\(a^2 + b^2 = c^2\)`. The
+payload is read in backslash pairs, so `\\` never closes it, and braces nest; it ends at the first
+unpaired `\)` and may span soft line endings. Unterminated maths stops before a blank line, end of
+input or an unmatched `}`, so it never swallows its enclosing body, and receives
+`UNTERMINATED_MATH`. Comments and commands are data inside it. Lowering makes it one MATH leaf
+read as notation where it is set ([LANGUAGE](LANGUAGE.md#maths)).
+
+**Unclosed inline bodies.** The body of `\strong`, `\emph`, `\strike`, `\underline`, `\color`,
+`\format`, `\nobreak`, `\link`, `\heading`, `\caption` and a prose script is inline text, one
+paragraph, decided from the built-in name only. Left unclosed, it ends before the blank line that
+ends its paragraph: its closer is MISSING there and the following paragraphs keep their own
+structure, so a half-written `\strong{` never takes the rest of the document. A blank line inside
+such a body that is closed later is the same recovery: the later `}` closes the enclosing body.
+
+**Table cells.** Directly in a `\row`'s one braced body (decided from the built-in name and
+position only, never from declarations), `|` is a `CELL_SEPARATOR` node that ends the cell's
+paragraph: `\row{a | b | c}` holds three cells. The rest of a row's line after its opening brace
+or a `|` is trivia, not a blank line, so a row may spread over lines; a real blank line in a row's
+body is a lowering error (a cell of paragraphs is written `\cell{…}`). Inside `\cell{…}`, nested
+braces, formatting bodies, option lists and every other body, `|` is text; `\|` writes a `|`
+anywhere. Parser checkpoints hold this state, as they hold whether text is code.
+
+**Scripts.** `^{…}` and `_{…}` make a superscript or subscript of their braced text (`1^{st}`,
+`H_{2}O`). Each is a fixed wrapper like `\strong{…}`: one header token `^{` or `_{`, inline
+children and `}`. A `^` or `_` not directly followed by `{` is text, so `field_notes.txt` and
+`H_2O` stay as written; `\^` and `\_` escape the marker. A `{` after a script's `}` is a bare
+group (`BARE_GROUP`). Setting is in [LANGUAGE](LANGUAGE.md#scripts-in-prose).
+
+Equals, list-like prefixes, greater-than signs, stars, tildes, backticks and dollars have no
+structural, formatting, code or maths meaning. Besides inline maths, the only opaque literal form
+is a [literal group](#literal-groups) at a command input or value; around it, commands, braces,
+escapes and comments obey this grammar, and quotes in prose protect nothing. `\space` is an
+explicit space, `\newline` a forced line break and `\blankline` a persistent empty paragraph
+([EDITING](EDITING.md#whitespace-and-line-breaks) owns their display and editing). Options are omitted, never written
+empty: `\name()` is diagnosed (`EMPTY_OPTIONS`); `{}` ends a name before text.
+
+### Commands and attachment
+
+Names are case-sensitive ASCII letters, digits and hyphens beginning with a letter; a hyphen
+continues a name only when a letter or digit follows it (LANGUAGE §12, "Tokens"). Qualified names
+join segments with adjacent dots. So `\a--b` is `\a` followed by prose `--b`, `\a-` is `\a`
+followed by a hyphen, and `\my_note` is `\my` followed by the text `_note`; an underscore is never
+part of a name. `\house.note` is one qualified generic call; [a `\use`
+declaration](LANGUAGE.md#project-local-libraries) gives two segments their meaning.
+
+```ebnf
+command = "\\", qualified-name, arguments?, input? ;  (* parts directly adjacent *)
+input = content | literal ;
+content = "{", authored-body, "}" ;
+literal = "[", level, "[", payload, "]", level, "]" ;  (* both levels equal *)
+level = "="* ;
+authored-body = (prose | command | script | maths | escape | comment | whitespace)* ;
+script = ("^" | "_"), content ;
+maths = "\\(", payload, "\\)" ;  (* payload read in backslash pairs, braces nested *)
+arguments = "(", T, (argument, (T, ",", T, argument)*, (T, ",")?)?, T, ")" ;
+argument = binding | value ;
+binding = name, T, ":", T, value ;
+```
+
+`T` is spaces, tabs, physical newlines and comments; opened arguments may hold blank lines, so
+long declarations wrap inside `(...)`. Arguments and the input attach only when directly
+adjacent: `\name(`, `)` to `{` or a literal opener. Whitespace, a newline or a comment ends the
+command and what follows belongs to the surrounding flow: `A\newline (Aside)` and
+`A\newline{}(Aside)` keep the parenthesised text as prose, and in `\strong{A} {B}` the second group
+is a bare group. A compact command needs its input, so `\strong {x}` is diagnosed as missing `{`
+and `{x}` as a bare group.
+
+One options list precedes at most one body, braced or a literal group (LANGUAGE §12); anything
+after the body is text, so in `\pair{A}{B}` the `{B}` is a bare group. An option value is never
+text in braces: `\pair(label: {Caption}){A}` is diagnosed (`CONTENT_VALUE`), and `[[…]]` writes
+literal text. No unbraced word attaches, parentheses after Content are prose, and the registry
+never changes parsing or attachment. Fixed presentation commands require exactly one Content
+input; Lua's first body is opaque and extra groups use ordinary Content recovery.
+
+A command that takes no body may be followed by an empty `{}`, which only ends its name
+(`\newline{}word`, `\ref(wall){}s`; LANGUAGE §12). The parser reads it so after the reserved text
+commands that take none, the spacing atoms, `\document`, `\page-number`, `\page-count`, `\ref`,
+`\contents` and `\endnotes`; a nonempty body after one stays in the invalid owner, diagnosed
+`CONTENT_COUNT`. A declaration or page-tree call that takes no body (`\style`, `\let`, `\font`,
+`\include`, `\image`, `\rectangle`, `\line`, `\move`, a drawn declared outline) and a `\command`
+that takes none drop an empty `{}` where they are read, since a declaration may reuse those names.
+A call written as an option value takes no body from an empty `{}`, which stays a token of the
+call: `fill: \tint(rust, amount: 40%){}`, `for: \heading(level: 2){}` and
+`decorations: [\folio{}]` read as without it (an artwork's `\body` then shows nothing), decided
+where the parser reads the value. The exceptions are the value calls whose body is what they
+describe, `\group`, `\path`, `\union`, `\intersect` and `\subtract`, for which `{}` is an empty
+body their reader judges (`mask: \group{}` is an empty mask), and `\lua`, whose body is Lua.
+Anything else after a call (`\tint(rust){x}`) is its body, refused where it is read. A declared
+string or number written as a command (`\edition{}`) is not built, with or without the `{}`.
+
+The context-independent native catalog (`src/command_names.h`) is `document`, `strong`, `emph`,
+`strike`, `underline`, `color`, `nobreak`, `format`, `block`, `quote`, `heading`, `verb`,
+`verbatim`, `equation`, `link`, `ref`, `page-number`, `page-count`, `list`, `item`, `figure`,
+`table`, `row`, `cell`, `caption`, `contents`, `footnote`, `endnote`, `endnotes`, `newline`,
+`space`, `blankline`, `command`, `use`, `include` and `lua`. `document` and `blankline` have block
+placement; presentation wrappers preserve paragraph flow through their braces. `footnote` and
+`endnote` stand inside their paragraph like a presentation wrapper, but their body is parsed as an
+item's, with paragraphs of its own: a blank line inside separates the note's paragraphs, never the
+paragraph around its mark. `heading` parses like `format` (one options list, one Content body);
+lowering requires it to stand alone on its physical lines in story Content
+([LANGUAGE](LANGUAGE.md#heading)). `verb` and `verbatim` take one literal body, braced or
+a literal group. `verbatim`, `list`, `figure` and `table` may stand anywhere in a paragraph's
+text: on lines of their own the parser reads a standalone construct between paragraphs, within a
+line a construct of its paragraph, and lowering admits both, so a line break never decides what a
+block means (LANGUAGE §1 P9; [LANGUAGE](LANGUAGE.md#blocks-inside-a-paragraph)). Inside a
+formatting command none of them is admitted. Generic calls, `command` and Lua have contextual
+placement; the body of `command`, like that of `lua`, is Lua read with Lua's rules. An
+unregistered name has no native meaning and reaches the ordinary unresolved-command outcome;
+reserved names cannot be declared or implemented.
+
+At the root the native collector admits only the declarations in
+[PUBLISHING](PUBLISHING.md#the-root), written with the same syntax; no token or attachment rule
+depends on them. The [page tree](PUBLISHING.md#the-page-tree) bodies of `page`, `spread`, `group`
+and `artwork` admit only `frame`, `image`, the drawn shapes, `group` and artwork uses, per the
+owner's rules; a `paginate` body is its text, ordinary Content; in an `artwork` body a `frame`
+holds its own text; sibling order is paint order. These are collector rules, not syntax: the
+bodies parse as ordinary Content, including the inline paragraph envelope and whitespace between
+siblings, and prose inside a visual body refuses at its own bytes. Paginate and story Content
+keeps normal formatting and registered calls.
+
+### Literal groups
+
+A literal group is `[` + N `=` + `[` … `]` + N `=` + `]` with N ≥ 0. It is recognised only where
+a Content input may attach (directly adjacent, including the compact formatting commands:
+`\strong[[x]]`) and where a value may start; bare `[[` in prose and a lone `[` anywhere are text,
+and recognition never depends on registration. The payload is the exact bytes before the first
+closer of the same level; commands, comments (including line-start `--`), braces, backslashes,
+quotes and other-level brackets are data: `\x[=[a ]] b]=]` has payload `a ]] b`. When a line ending
+immediately follows the opener, that line ending and one immediately before the closer belong to
+the delimiters, so
+
+```text
+\x[[
+line one
+
+line two
+]]
+```
+
+has the payload `line one`, LF, LF, `line two`. An unterminated group owns through EOF and
+receives `UNTERMINATED_LITERAL` at its opener.
+
+**Literal braced bodies.** After `\verb`, `\verbatim` and `\equation` (and their options), `{`
+opens a literal body instead of Content: braces only nest, and commands, comments, backslashes
+and quotes inside are data. It closes at the matching `}`, with the same line-ending rule; an
+unterminated body owns through EOF with `UNTERMINATED_LITERAL`. Recognition depends only on these
+built-in names; text whose braces do not balance uses a literal group: `\verb[[a } b]]`.
+
+As a command input a group is Content holding one Text with one verbatim fragment; as a value it
+is a String with no escape processing. `\lua` takes only a braced chunk. The receiving command
+decides how the payload's whitespace displays ([LANGUAGE](LANGUAGE.md#literal-text)); the
+bytes never change.
+
+### Values
+
+```ebnf
+value = string | boolean | sentinel | symbol | content | literal | record | list
+      | quantity-expression | command ;
+boolean = "true" | "false" ;
+sentinel = "none" ;
+symbol = qualified-name ;
+record = "(", T, ")"
+       | "(", T, binding, (T, ",", T, binding)*, (T, ",")?, T, ")" ;
+list = "[", T, (value, (T, ",", T, value)*, (T, ",")?)?, T, "]" ;  (* not "[[" or "[=" *)
+sum = product, (T, ("+" | "-"), T, product)* ;
+product = unary, (T, ("*" | "/"), T, unary)* ;
+unary = ("+" | "-"), T, unary | number | symbol | command | "(", T, sum, T, ")" ;
+quantity-expression = sum ;
+```
+
+Numbers are plain decimals: leading digits, an optional fraction with digits and an optional
+contiguous unit or `%` suffix. There are no exponents: `1e3` is the number 1 in the unknown unit
+`e3`. `.5` and `1.` are invalid; write `0.5` and `1.0`. Adjacent signs are literal spelling and
+separated signs unary operations; arithmetic has conventional precedence. A name in arithmetic is
+an operand a [shared value](PUBLISHING.md#shared-values) must supply; a lone name stays a Symbol,
+read as its receiving field's schema says. A call is an operand too: in `\gutter(2) + 1mm` a
+[value function](SCRIPTING.md#declarations) supplies it, and a lone call stays a call value. A
+binary `+` or `-` needs a space or line break on each side (LANGUAGE §2 and §12, "Values"): `1+2`,
+`a -b`, `5mm-2mm` and `a- 2` are each the located syntax problem `OPERATOR_SPACING` at the
+operator, bytes kept; a leading sign is written against its number (`-5mm`, `3 - -2`). Names hold
+`-`, so `width-margin` is one name. Option lists are code, so `3 -- note` is 3 followed by a
+comment. The exact runtime and units are in [PUBLISHING](PUBLISHING.md#exact-values).
+
+`[a, b]` is a list (a Sequence value), `[one]` a one-element list and `[]` the empty list. `()`
+is the empty Record and `(1 + 2)` grouping; a parenthesised value list such as `(a, b)` or `(one)`
+is invalid. `[[` and `[=` at a value start always open a literal group, so a list whose first
+element is a list is written with a space: `[ [1, 2], [3] ]`. Complete qualified names are
+recognised before keywords: `true.value` is a Symbol. Bindings use one colon; `:=` has an invalid
+value start. Duplicate names and ordering mistakes are kept for consumer diagnostics. A command
+call may stand where a value goes (`fill: \linear-gradient([a, b], angle: 90deg)`,
+`for: \heading(level: 2)`); each receiving option decides which calls it admits. A bare name
+followed by arguments, such as `asset("x")`, is invalid value syntax.
+
+Quoted values use double quotes and cannot hold unescaped physical newlines, ASCII controls or
+invalid UTF-8. Escapes are `\"`, `\\`, `\n`, `\t` and `\u{HEX}` with one to six digits naming a
+Unicode scalar; any other character is written with `\u{…}`. Invalid spelling is kept with
+diagnostics; there is no interpolation. Syntax does not certify admission: each native schema
+validates type, range and context ([VALUE_MATRIX](VALUE_MATRIX.md)).
+
+### Comments and Lua
+
+Where a comment may open depends on whether the bytes are code or text. **Code** is the file
+root, every option list `(…)`, and the bodies of `\page`, `\spread`, `\group`, `\artwork`,
+`\list` (between its items) and `\table`. Every other body, including a `\paginate`'s text and
+formatting bodies such as `\strong{…}`, is **text**. The choice depends only on these built-in
+names and position, never on declarations. In code `--` opens a comment anywhere on a line, so a
+declaration can carry a note: `\let(ink: …)   -- CMYK black`. In text `--` opens a comment only
+as the first text of a physical line after optional spaces/tabs (at the source start, after the
+BOM preamble, or after LF, CR or CRLF) and only when a space, tab, line ending or end of input
+follows; `--note` at the start of a text line, `Run tool --help` and `A -- B` are prose. Every
+comment ends with its line, excluding the line ending; there are no long comments (LANGUAGE §2).
+So in code `--[[` opens a line comment like any other `--`, and in text a line beginning `--[[`
+is prose. Comments contribute no guessed space. Quoted values and Lua islands own their bytes
+(Lua `--` comments are Lua's); slash spellings are prose. An edit never changes whether retained
+text opens a comment: a planner that would move a `--` to or from a line prefix refuses. One
+reader (`litryn_parser_comment_opens`) decides where a comment opens for parsing, the command-gap
+checks and the planners; the lexer's LINE_COMMENT_CANDIDATE is only its context-free candidate.
+
+Exact `\lua{...}` owns an opaque Lua chunk; other argument shapes are diagnosed, and qualified
+`\package.lua` is generic. A separate non-executing boundary scanner, matched to the pinned LuaJIT
+lexer, keeps Lua-owned bytes conservatively: normal-state table braces nest; single and double
+strings, escaped physical newlines, `\z`, short comments and exact-level long strings and comments
+protect their contents. Only a normal-state zero-depth `}` closes the island. A BOM and an initial
+`#` line are recognised only at payload start. Function/end keywords do not balance braces; `//`
+is not a Lua comment. Unclosed long regions and tables own through EOF; an unescaped newline in a
+short string diagnoses the string and resumes scanning. Balanced boundaries are not evaluation
+admission: the [Lua 5.1 contract](SCRIPTING.md#admitted-subset) refuses extensions and script preambles without
+rewriting their source.
+
+### Recovery
+
+Malformed input returns an error-bearing tree, lowered and published like any other: each problem
+composes as its stand-in ([LANGUAGE](LANGUAGE.md) "Problems and their stand-ins"). Frames keep
+their actual delimiters and context. A missing value, comma or closer becomes zero-width metadata
+with owner, context and insertion location, without consuming the synchroniser; invalid regions
+keep their original bytes. Ancestor closers unwind incomplete frames; unrelated closers become
+error leaves. Safe line-start commands and sibling bindings recover unfinished structural values,
+and valid values may span blank lines. A Lua value takes precedence over line-start recovery only
+where a new value is permitted; existing arguments and sequence items still need commas, numeric
+operands stay numeric-only, and an incomplete child never consumes an enclosing closer. Unknown
+commands are safe restart points outside comments and Lua islands. Recovery stays local (an
+unclosed inline body ends before its paragraph's blank line), never escapes a comment, literal or
+Lua payload, and at EOF creates missing metadata, never bytes. Each step consumes input, ends a
+frame or changes recovery state.
+
+## Concrete syntax tree
+
+### Records and queries
+
+`include/litryn/syntax.h` declares the tree: `litryn_syntax_tree_parse` builds it in full and
+`litryn_syntax_tree_update` incrementally; node, child, sibling, slice, ledger-token and
+diagnostic queries read it. Syntax uses indexed records, ordered children, source ranges, token
+slices and zero-width missing nodes. The parser cursor reads source spans and may split ledger
+candidates; no flattening or preprocessing is needed. Source revision and length must match every
+input association. Node indexes are revision-local: never persistent identities or edit
+permission, and invalidated by every successful replacement, even where records were reused. The
+public queries, the source accessor and the dump tools inspect this one tree; canonical leaves
+cover every source byte once, and the tree's own ledger keeps independent byte coverage.
+
+Tokens and syntax live in private immutable fixed-capacity payload blocks. A published snapshot
+indexes views of those blocks with an immutable AVL sequence: dense leaves hold up to 16 view
+descriptors and internal nodes keep checked record-count, metric-sum, minimum-depth, view, leaf,
+node and height summaries. Descriptors hold only block-local ranges and metrics; absolute ordinals
+and byte prefixes accumulate from the root. Full construction builds the balanced index once from
+a temporary descriptor vector, which is released, not kept as a flat directory. Token records
+store widths; syntax is frozen into preorder records with relative subtree counts, leaf widths,
+local diagnostic offsets and restart checkpoints. An absolute query descends the index and scans
+at most one descriptor leaf and one 128-record block; sequential copy and export use an ordered
+cursor, and parent lookup searches backward by minimum-depth summaries. Block addresses, view
+indexes and reuse are private cache details, not identities. A payload block is never treated as
+mutable because its reference count is one; an append tail is always separate staging. An update
+retains complete index subtrees, which keeps their payloads alive without walking descendants, and
+copies only boundary leaves and join paths; the checked, non-atomic reference counts rely on the
+host's serialised calls.
+
+### Standalone constructs
+
+Content frames own braces, and Content children are collected iteratively, so sibling count does
+not consume recursion. A line that may hold a standalone construct is parsed once: the construct
+is kept when nothing but trivia follows it on its line; otherwise its nodes, diagnostics and
+checkpoints are rolled back and the line is a paragraph. A paragraph decides whether its next
+line starts a standalone construct by parsing that construct on a copy; the verdict is remembered
+for its position and parser state for the rest of the parse, across roll backs, so constructs
+nested under prose `d` deep take about `d^2/2` construct parses, never `2^d`. A private control
+that parses every look ahead afresh is the memo's oracle. Presentation wrappers preserve
+paragraph flow; blank lines can split flow inside a wrapper.
+
+The command-gap scanner commits only a found suffix. Checkpoints keep positive and negative
+lookahead dependencies, including through comments, so editing a later opener or barrier
+restarts the earlier owner whose decision depended on it.
+
+### Publication and limits
+
+The parser builds nodes, diagnostics and checkpoints in blocks of 128 at stable addresses (no
+doubling or copy; a roll back cuts the length and keeps its blocks), then freezes a region in two
+preorder walks: the first counts each subtree's records and nodes, the second appends every record
+complete, in order, into the tree's block sequence. The tree keeps its own token ledger, which
+outlives the stream's replacement; where stream and tree share one allocator it shares the
+stream's token blocks instead of copying them. A complete tree is swapped in only after staging
+succeeds: allocation or overflow failure preserves the published syntax, and syntax diagnostics
+are separate from operational failure.
+
+The parser has a checked recursion bound of 64 (`PARSER_DEPTH_LIMIT`). At exhaustion a diagnosed
+region owns the remaining bytes through EOF and frames unwind. Binary chains are iterative and
+consume no further depth. Consumers traverse large trees iteratively; lowering reads the frozen
+tree in one walk over its records in id order (`litryn_syntax_walk`).
+
+`test_parser` and `test_syntax_revision` cover byte coverage, recovery, contextual slices,
+standalone constructs nested 28 deep, and allocation failure with the previous tree kept.
+
+## Authored model and storage
+
+### Contract and meaning
+
+The public inspection contract is **26** (`LITRYN_AUTHORED_CONTRACT_VERSION` in
+[authored.h](../include/litryn/authored.h)). It describes the current model, not a serialised
+compatibility format: clients rebuild against the current declarations, and result checks
+(`litryn_authored_result_contract_version`) reject another contract. Source revision says nothing
+about grammar or ABI compatibility.
+
+`litryn_authored_lower_full` takes one matching Source/CST association and a caller SourceId. It
+walks ownership in order, classifying each child as meaning, origin-only syntax, trivia or
+diagnosed recovery. It never reparses, executes, resolves symbols or applies schema defaults; the
+complete result is staged with caller-owned allocation and published only after validation.
+
+A result has one Document with root Content, Paragraphs and paragraph separators, Text, the fixed
+wrappers (Strong, Emphasis, Strike, Underline, Superscript, Subscript), MATH leaves, ordinary
+invocations, values and diagnosed recovery. The native core forms, each an ordinary invocation
+with a core tag, are root document configuration, Style, Block (`\block` and `\quote`), Heading,
+Code, Listing, Equation, Link, Ref, Page-number, Page-count, Contents, List, Item, Figure, the
+figure's picture, Caption, Table, Row, Cell, Blankline, Note (`\footnote` and `\endnote`, told
+apart by name), Endnotes and Anchored. An `\image`, `\group` or drawn shape (`\rectangle`,
+`\ellipse`, `\line`, `\path`, `\union`, `\intersect`, `\subtract`) written directly in a figure's
+body is that figure's picture: the figure reads it, and nothing calls it or places it in a page
+tree. Anchored is one of those written in a story's text outside a figure, or in the body of an
+artwork's use or decoration written in a page tree or a `decorations:` list; written
+`anchor: above`, `top` or `bottom` it must stand alone on its lines, else it stands in its line.
+Any other call written so in a story's text (an artwork's use, whose name lowering cannot resolve)
+must stand alone on its lines too and stays an ordinary invocation. Unknown names remain ordinary
+invocations. There are no source-constructor or module payload families.
+
+Values are String, Number, Boolean, Sentinel, Symbol, Record, Sequence, Content, a command call,
+Unary/Binary numeric expression and Lua. Value syntax is shared; consumers admit only their
+schema's types, and a Symbol is not a context lookup. Lua inspection reports completeness and
+source origins. A literal input is Content whose single Text has one `VERBATIM` fragment over the
+exact payload; a literal value is a String with one literal-bytes fragment. Runtime operations are
+in [SCRIPTING](SCRIPTING.md).
+
+Entries keep ordered positional arguments, named bindings and Content inputs; one argument is
+never substituted for another. The Document keeps every configuration declaration and conflict
+diagnostic without replacing root Content. Strong, Emphasis and Style are transparent flow
+owners: braces create no paragraph boundary. Blankline is one explicit empty paragraph position
+in compact invocation storage, not fabricated Text. Text fragments keep literal bytes, escaped
+punctuation, horizontal and soft whitespace, explicit space and forced line breaks, so source and
+display lengths may differ ([EDITING](EDITING.md#selection-and-mapping)). Strings keep their spelling with
+independently validated escape and scalar information; a consumer decodes them.
+
+### Identity and origins
+
+SourceId is a caller-assigned nonzero identity for one logical source, not an address or offset.
+A source association records revision and length, not a content hash, so equal numbers alone
+cannot prove the caller supplied the right Source. Compaction keeps the association; an edit makes
+the result stale for source access and editing. Handles and interned-name indexes are local to a
+result; reused records grant no persistent identity. Result metadata may outlive its CST and
+Source, but reading source-backed values needs the matching live Source; no piece pointer or
+source snapshot is kept.
+
+Origins record source entry, byte range, role and optional occurrence. Whole envelopes may overlap
+descendant origins; only lexical and CST leaves partition source. Noncontiguous text uses ordered
+fragments, never invented ranges. Empty Content, empty payloads and missing syntax keep distinct
+zero-width origins. Names, operators, values, arguments, bodies, payloads, delimiters, grouping
+and insertion locations identify actual bytes. Generated content has runtime provenance, never
+fake authored origins or inverse-edit permission.
+
+### Errors and commitment
+
+Malformed source lowers successfully into a diagnosed result. Missing nodes, invalid values and
+issues keep ownership and source editability; missing syntax is distinct from an invalid but
+closed descendant, so an invalid value inside closed Content does not mark its delimiters missing.
+Lowering substitutes nothing for a problem; evaluation sets a diagnosed node in text (an invalid
+region, a construct carrying its own issue, an unknown command) as its stand-in, its exact bytes
+in a generated, read-only problem mark ([LANGUAGE](LANGUAGE.md) "Problems and their stand-ins"),
+while a node whose issues are only its descendants' is read as written. Operational failure
+(allocation, overflow, stale association, internal bounds) publishes no partial result; the caller
+allocator stays valid through destruction.
+
+Inspection grants no permission to edit. Source planning validates exact current ownership,
+schema and Unicode boundaries ([EDITING](EDITING.md#the-edit-contract)); the native session
+reserves history and projection before an atomic source commit, and rendering may fail
+independently.
+
+### Storage
+
+A result owns its SourceSet, contract version, Document root, records, relations, origins, issues,
+names and fragments, and keeps no source-piece, token, CST, builder or caller-descriptor pointer.
+Source-backed queries need matching SourceId, revision and length; same-revision compaction is
+valid. Common node headers hold kind and flags, a payload-family index and ordered ranges for
+children, entries, references, origins and issues. Dense tables store Document, Text, String, Lua,
+invocation, binding, number, scalar, named-value, expression, Missing and Invalid payloads; plain
+structural nodes need none. Text and String use fragment ranges, qualified names segment ranges;
+there is no maximum-sized union or allocation per node.
+
+Children and labelled entries are ownership edges; references, including the Document's body
+projection, are not. Content values own one Content child, and root configuration never replaces
+root Content. The invariant checker proves one-parent ownership, acyclicity, valid references,
+payload consistency and complete bounds, in time linear in records and edges.
+
+The private builder uses checked staging vectors and postorder targets; failure is sticky and
+safely destructible. Finalisation validates the root and SourceSet, allocates 128-entry table
+blocks, copies the staged records, checks the result and assigns the output only on success. This
+flat backend is the full-lowering oracle: fixed-block directories answer handle and ordinal
+queries, and byte copies use Source's range accessor. Logical comparison maps ownership
+correspondences and compares payloads, references, expanded origins and issues, ignoring handle
+numbering, table order, allocation history and block placement, so a reusable result never
+validates itself by its own representation.
+
+An origin group names a SourceSet entry, base offset and bounded extent; origin records store
+relative offset, length, role and occurrence, and queries expand them to current ranges with
+checked arithmetic. Missing nodes have explicit zero-width insertion origins. These locations are
+not persistent anchors. Flat lowering uses one source-wide group; the reusable backend groups
+origins by Content owner, keeps immutable pages and an ordered placement index, so unchanged
+records survive source shifts without rewriting suffix origins.
+
+Paragraphs own source flow. Transparent formatting bodies keep Text and actual paragraph
+separators without duplicating wrapper ownership; several derived paragraphs may share one
+authored owner, told apart by event and fragment ranges.
+
+`test_authored` checks every kind and payload, invalid descriptors, source associations, contract
+mismatch, ownership, detached lifetime and allocator failure; `test_lowering` checks the real CST
+mapping and exact origins.
+
+## Incremental parsing and lowering
+
+Each phase updates from one exact committed transition ([EDITING](EDITING.md#transitions)).
+Incremental lexing needs the stream at the old revision and the source at the new; parsing also
+needs the updated stream at the new revision and the tree at the old; lengths must match the
+transition. Invalid, stale, overflowing or allocation-failing calls publish nothing and leave the
+old object intact and stale, and each phase may be retried or replaced by its full path. Reuse is
+private: it changes no grammar, recovery, source authority or public identity, and never rests on
+equal bytes alone. A suffix is reused only after old and new parsing reach corresponding
+structural positions with equivalent state; no author-visible synchronisation construct exists.
+
+### Incremental lexing
+
+The lexer treats a batch as ordered lexical islands, validated and indexed once. For each it
+restarts at the token before the affected maximal token, reconstructs the only state that crosses
+a complete token (`\` before an identifier), and scans the final new source with the same state
+machine. It converges only after a complete neutral token whose kind, width, punctuation, mapped
+old range and old and new changed endpoints match; that token is newly emitted, the verified gap
+is shared, and scanning resumes at the next mapped restart. Neutral boundaries are completed
+newlines, strings, two-byte escapes and punctuation whose run cannot continue (a matching `\`
+reproduces the command state on both sides); runs, identifiers, numbers, text, line comments,
+unterminated candidates and ambiguous prefixes never converge, and the idle mode alone is no
+proof. Overlapping restarts, a candidate crossing a later edit, or no convergence merge islands,
+so a string, comment or run may scan through EOF; EOF finishing runs only at real EOF.
+Monotonic old/new cursors map ranges, so work is O(changes + bytes and candidates scanned +
+index paths), never scanned tokens times changes. The full lexer is never called.
+
+Each successful incremental publication owns one private latest-update descriptor: the exact
+transition, the ordered replaced old/new token intervals, byte envelopes, change coverage and
+publication serials, with no token or source pointer and no history chain. A later update replaces
+it; a full lex clears it, even at the same revision; failure preserves stream and descriptor, so
+the parser may retry against the same publication. The private `LITRYN_ERROR_LIMIT` visitor stop
+counts as convergence only when the scanner set its scoped convergence flag; parser capability
+fallback uses a separate unsupported flag, and allocation, overflow and reference limits
+propagate as errors with the old phase kept.
+
+The tree records which token publication produced its ledger. When the current descriptor matches
+it, ledger construction shares every certified unchanged prefix, gap and suffix of the old ledger
+and copies only the replaced intervals; parser and lexer allocators stay independent. Missing
+correspondence uses the conservative single-envelope copy; present but inconsistent
+correspondence is an error and never authorises reuse.
+
+### Incremental parsing
+
+Each direct Content child records physical line state, Content flow, delimiter frames and
+lookahead dependencies. The updater selects a Content-child island holding the changes plus one
+preceding sibling (blank lines, markers, indentation and standalone status depend on neighbouring
+lines), restores that checkpoint, reparses complete owners with the full grammar and requires
+equivalent flow and frame state at a mapped, structurally corresponding checkpoint. Relative
+dependency distances are translated through the complete old/new mapping, and an invalid mapping
+falls back to full parsing. A checkpoint's lookahead dependency is a relative distance, so when a
+following sibling at an ancestor level depends on lookahead reaching back over the edit, the
+island restarts at that ancestor level and those checkpoints are recomputed; a dependency owner
+without its own dependency also includes its preceding child, whose continuation decision read
+the owner's first line. Unrelated chains of commands are not invalidated. The root BOM preamble is
+kept when a reparse starts at byte zero.
+
+Presentation wrappers have no isolated child restart certificate. A star is prose punctuation
+with no ownership effect, but an edit to a formatting command's name or braces reparses the whole
+affected inline owner, and later children are reused only after the next corresponding
+checkpoint. Formatting and malformed syntax may extend the region until a later boundary.
+Deleting an opaque closer (Lua, literal group) or creating an opener may reparse through EOF;
+recovery never escapes opaque ownership, and candidate bytes inside Lua or comment payloads are
+never restart points.
+
+On convergence the replacement forest is frozen and spliced into the old preorder records: only
+ancestor summaries and ancestor-local diagnostic offsets are rewritten, and unaffected payload and
+index subtrees are shared. A multi-island batch composes prefix, verified gaps, forests and suffix
+into one index with no flat view directory. When an island or boundary cannot be proved, a nested
+body reaches an unsafe EOF boundary or an ancestor diagnostic crosses the replacement, the updater
+falls back to the full parser. The public update publishes only the replacement tree; an optional
+private transition certificate (`litryn_syntax_tree_update_evidenced`) gives authored lowering its
+evidence, which callers never construct.
+
+### Neutral paragraph updates
+
+A single paragraph may be very large, so the parser records bounded private checkpoints inside
+eligible paragraph content. A neutral checkpoint has normal scanner and parser mode, no open
+formatting or recovery frame, no pending atom or delimiter recovery, unchanged enclosing context,
+exact source association and canonical checkpoint/ledger correspondence. It is small and fixed in
+size, not a semantic cache, and grants no edit.
+
+The neutral paths run before the paragraph-island path. A scanner-certified whole-neutral raw leaf
+in a diagnostic-free, unindented, single-line direct-root paragraph admits one nonempty, strictly
+interior neutral insertion or one strictly interior pure deletion, keeping a nonempty old prefix
+and suffix and the complete optional terminal trivia; a newly formed BOM goes to conservative
+parsing. Eligibility rests on scanner-certified facts, never a node kind alone, and owners
+carrying lookahead dependencies never splice neutrally. Bounded structural and
+current-byte checks rebuild one canonical paragraph/raw record pair (plus terminal trivia) with
+the same atomic tree and ledger publication. A certified insertion inspects exactly its inserted
+bytes and a certified deletion none; each inspects 4 to 8 boundary bytes and at most 9 proof
+records, rebuilds at most 3 records and never falls back (`test_neutral_parser`). Unsupported shapes fall back; operational errors propagate with outputs
+kept. A very long unbroken token still makes lexing proportional to that token: checkpoints and
+token granularity are separate costs.
+
+### Incremental lowering
+
+An authored update is tied to the source at the exact new revision and length, the current tree
+and its transition evidence, the previous result and its private sidecar, and one SourceId; any
+wrong or stale association rejects or falls back. The updater validates the parser's certified
+regions against the old and new trees and the selected Content ownership before reusing records.
+It replaces direct-child regions of the one root Content when configuration is absent or an
+unchanged valid declaration. An edit whose parser owner is nested, such as typing inside a
+`\story` body, widens to the root declaration holding it and replaces exactly that declaration; a
+declaration is never spliced internally, so an edit to a long story lowers that whole story. A
+batch may hold several certified islands. Root issues, changed configuration and evidence that
+cannot be widened use full lowering. Fallback is correct behaviour, not an edit failure.
+
+The changed interval is lowered by the same classification and building rules as full lowering,
+never by parsing a slice; temporary staging wrappers establish Source, Document and Content
+context and are not imported. Reusable results keep nodes, fragments, origins, issues,
+definitions and indexes in persistent page sequences: untouched pages and subtrees are shared,
+and boundary pages and directory paths copied. Every published origin is an exact current
+coordinate; reused meaning never authorises a stale origin, and retired locators never become new
+authority. Definitions and issues affected by the region are rebuilt and reindexed. The private
+sidecar belongs to one result and revision; a full rebuild creates a fresh one. Known text,
+paragraph and formatting transactions carry bounded certificates (source association, exact
+changes, ownership facts) that justify only derived replacement; mappings and publication
+permissions are rebuilt even where storage is shared, and source commitment stays with the
+session coordinator. Publication is staged and failure-atomic. No resolver or evaluation result is
+cached here.
+
+### Complexity and limits
+
+Lexical scanning is proportional to the restart-to-convergence range; grammar work to the
+selected island through convergence; new records to replaced work plus the ancestor chain;
+authored work to the changed records, owner subtree, boundary pages and local definition updates.
+Unchanged suffix records are never rewritten because their positions moved, and work does not
+scale with unrelated root children. A source seek descends the piece tree and scans one leaf, and
+sequential reads visit only crossed pieces; index publication is proportional to changed
+descriptors and records, boundary leaves and logarithmic join paths. Destruction and large
+deletions reclaim storage whose last reference goes; full builds are proportional to all records.
+Fragmentation may leave unused descriptor slots in boundary leaves; no whole-document compaction
+runs during an edit. Measurements are in [EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md#source-storage).
+
+There are no public persistent semantic identities, cross-source reuse, resolver caching, reuse
+of nested Content within one root declaration, or snapshot retention here.
+
+### Oracles and tests
+
+Full lexing, full parsing and full lowering are the oracles, with forced-conservative parser
+updates as a second reference. `test_incremental` compares fresh and incremental lexing and
+parsing; `test_neutral_parser` checks neutral insertion and deletion at checkpoint boundaries and
+interiors, at the start, middle and end, over fragmented and compacted source, invalid UTF-8 and
+NUL, stale and wrong associations and recovery fallbacks, each against an independently built
+full tree and a forced-conservative update; `tests/neutral_controls.py` runs isolated mutants of
+the neutral parser as negative controls. `test_authored_reuse` and `test_authored_update` compare every
+supported update with full lowering of the same source, including malformed input, compaction,
+allocation failure and unchanged sibling identity; equality covers kinds, roles, child order,
+fragments, origins, definitions, issues and source association while allowing different physical
+sharing, and header-dependency tests check bounded work. Failure-injection sweeps cover token and
+syntax staging, sharing, ledger replacement, and retry and destruction after failure, checking
+allocation balance and byte-exact preservation of the previous publication.

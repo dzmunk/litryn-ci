@@ -1,15 +1,22 @@
-import { commitChoice } from './editor_browser_driver.mjs';
 import { snapshotExpression } from './editor_snapshot_expression.mjs';
 import path from 'node:path';
 import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
 import {
-    clickExample,
-    withEditorBrowser,
+    downloadCheck,
     awaitPublication,
     check,
-    chooseSplit,
+    clickExample,
+    commitChoice,
+    compositionAt,
+    compositionReady,
+    enterField,
+    openComposition,
+    openSourcePane,
+    settingFeedback,
+    withEditorBrowser,
 } from './editor_browser_driver.mjs';
+import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 const [
     worker = 'build-editor-typography-native/litryn_editor_worker',
     browser = 'google-chrome',
@@ -22,82 +29,93 @@ const app = await launchEditor({
     inspectionAssets,
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((face) =>
-        path.join('tests/fonts/tinos', `Tinos-${face}.ttf`),
+        path.join('dependencies/fonts/tinos', `Tinos-${face}.ttf`),
     ),
 });
 try {
     await withEditorBrowser(browser, async (b) => {
         await b.viewport(1440, 1000);
         await b.navigate(app.url);
-        await chooseSplit(b);
-        const ready = () =>
-            b.evaluate(
-                'document.querySelector("#native-frame")?.contentWindow?.litrynPreview?.isActive()',
-            );
+        await openSourcePane(b);
         const click = async (selector) => {
             await b.reveal(selector);
             await b.clickElement(selector);
         };
-        await b.wait(ready);
+        await awaitPublication(b);
         await b.evaluate('window.confirm=()=>true');
         const load = async (name) => {
             const doc = app.snapshot().document;
-            await click('[data-command=examples]');
+            await click(hook('file.examples'));
             await clickExample(b, name);
             await b.wait(
                 () => app.snapshot().document !== doc && app.snapshot().preview === 'current',
             );
-            await b.wait(ready);
-            await awaitPublication(b, app);
+            await awaitPublication(b);
+            await awaitPublication(b);
         };
+        const shown = (selector) =>
+            b.evaluate(
+                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&e.getBoundingClientRect().height>0})()`,
+            );
         const panel = async () => {
-            if (await b.evaluate('document.querySelector("#typography-panel").hidden'))
-                await click('[aria-controls=typography-panel]');
-            await b.wait(() =>
-                b.evaluate('!document.querySelector("#composition-alignment").disabled'),
-            );
+            if (!(await shown(hook('composition.form')))) await openComposition(b);
         };
+        // Properties stays docked beside the page; hiding it gives the page the width it had.
         const close = async () => {
-            if (!(await b.evaluate('document.querySelector("#typography-panel").hidden')))
-                await click('#typography-panel [data-command=typography]');
+            if (await shown(hook('properties.panel'))) await click(hook('properties.toggle'));
         };
-        // An idle control can still show the previous revision until its status-driven query.
-        const panelCurrent = () =>
-            b.wait(() =>
-                b.evaluate(
-                    `document.querySelector('#typography-panel').dataset.revision===${JSON.stringify(`${app.snapshot().document}:${app.snapshot().revision}`)}&&!document.querySelector('#composition-alignment').disabled`,
-                ),
-            );
+        // The section shows a revision's values once that revision has been read.
+        const panelCurrent = async () => {
+            await compositionReady(b, hook('composition.starting-sets'));
+            await compositionAt(b, `${app.snapshot().document}:${app.snapshot().revision}`);
+        };
+        // The composition fields this journey sets, by the field the intention names.
+        const controls = {
+            protrusion: fieldControl('typography.protrusion'),
+            'glyph-scaling.min': fieldControl('typography.glyph-scaling-min'),
+            'glyph-scaling.max': fieldControl('typography.glyph-scaling-max'),
+            'letter-spacing.min': fieldControl('typography.letter-spacing-min'),
+            'letter-spacing.max': fieldControl('typography.letter-spacing-max'),
+        };
         const set = async (field, value) => {
             await panel();
             await panelCurrent();
             const revision = app.snapshot().revision;
-            await b.evaluate(
-                `document.querySelector('[data-setting="${field}"] select, [data-setting="${field}"] input').value=${JSON.stringify(String(value))}`,
-            );
-            if (await b.evaluate(`!!document.querySelector('[data-setting="${field}"] select')`))
-                await commitChoice(b, `[data-setting="${field}"] select`);
-            else await click(`[data-setting="${field}"] button`);
-            await b.wait(
-                () => app.snapshot().revision !== revision && app.snapshot().preview === 'current',
-            );
-            await b.wait(ready);
-            await awaitPublication(b, app);
+            const control = controls[field];
+            if (field === 'protrusion') {
+                await compositionReady(b, control);
+                await b.evaluate(
+                    `document.querySelector(${JSON.stringify(control)}).value=${JSON.stringify(String(value))}`,
+                );
+                await commitChoice(b, control);
+            } else await enterField(b, control, String(value));
+            try {
+                await b.wait(
+                    () =>
+                        app.snapshot().revision !== revision &&
+                        app.snapshot().preview === 'current',
+                );
+            } catch (error) {
+                console.error(JSON.stringify({ field, feedback: await settingFeedback(b) }));
+                throw error;
+            }
+            await awaitPublication(b);
+            await awaitPublication(b);
         };
         const undo = async (source) => {
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(
                 () => app.snapshot().source === source && app.snapshot().preview === 'current',
             );
-            await b.wait(ready);
-            await awaitPublication(b, app);
+            await awaitPublication(b);
+            await awaitPublication(b);
         };
         const editFirst = async () => {
             await close();
             const original = app.snapshot().source;
             // A point from the actual native first cell, including its transformed origin.
             const point = await b.evaluate(
-                `(async()=>{const f=document.querySelector('iframe'),w=f.contentWindow,d=(await ${snapshotExpression('w')}),v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,p=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8,page=n(p+8),left=q(p+48),right=q(p+64),top=q(p+56),bottom=q(p+72),svg=w.document.querySelectorAll('svg.page')[page],pt=new w.DOMPoint(left+(right-left)*.05,(top+bottom)/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+pt.x,y:r.y+pt.y,left};})()`,
+                `(async()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,d=(await ${snapshotExpression('w')}),v=new DataView(w.litrynFlatPacket(d.native).buffer),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,p=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8,page=n(p+8),left=q(p+48),right=q(p+64),top=q(p+56),bottom=q(p+72),svg=w.document.querySelectorAll('svg.page')[page],pt=new w.DOMPoint(left+(right-left)*.05,(top+bottom)/2).matrixTransform(svg.getScreenCTM()),r=f.getBoundingClientRect();return{x:r.x+pt.x,y:r.y+pt.y,left};})()`,
             );
             await b.click(point.x, point.y);
             await b.type('Z');
@@ -128,23 +146,20 @@ try {
             const expected = JSON.stringify(facts()),
                 files = new Set(await fs.readdir(b.downloadDir));
             await click(
-                (await b.evaluate('document.querySelector("#download-button").hidden'))
-                    ? '#save-button'
-                    : '#download-button',
+                (await b.evaluate(
+                    `document.querySelector(${jsHook('file.download-source')}).hidden`,
+                ))
+                    ? hook('file.save-source')
+                    : hook('file.download-source'),
+            );
+            const whole = downloadCheck(
+                b.downloadDir,
+                files,
+                '.litryn',
+                Buffer.from(source, 'base64').length,
             );
             let file;
-            await b.wait(async () => {
-                file = (await fs.readdir(b.downloadDir)).find(
-                    (n) => n.endsWith('.litryn') && !files.has(n),
-                );
-                return (
-                    !!file &&
-                    !(await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.part')) &&
-                    (await fs.stat(path.join(b.downloadDir, file))).size ===
-                        Buffer.from(source, 'base64').length
-                );
-            });
-            file = path.join(b.downloadDir, file);
+            await b.wait(async () => !!(file = await whole()));
             check(
                 (await fs.readFile(file)).toString('base64') === source,
                 'Profile download preserves exact source',
@@ -152,9 +167,9 @@ try {
             await b.wait(
                 () =>
                     app.snapshot().exported &&
-                    b.evaluate('!document.querySelector("[data-command=open]").disabled'),
+                    b.evaluate(`!document.querySelector(${jsHook('file.open')}).disabled`),
             );
-            await b.files('#open-file', [file]);
+            await b.files(hook('file.open-input'), [file]);
             await b.wait(() => app.snapshot().document !== document);
             check(
                 app.snapshot().source === source &&
@@ -162,10 +177,11 @@ try {
                     app.snapshot().steps === 0,
                 'Profile reopen preserves source and resets trust/history normally',
             );
-            if (!app.snapshot().authorized) await click('[data-command=trust]');
+            if (!app.snapshot().authorized) await click(hook('scripts.trust'));
+            await b.wait(() => app.snapshot().authorized);
             await b.wait(() => app.snapshot().preview === 'current');
-            await b.wait(ready);
-            await awaitPublication(b, app);
+            await awaitPublication(b);
+            await awaitPublication(b);
             check(
                 JSON.stringify(facts()) === expected,
                 'Reopened profile reproduces exact native fitting geometry and effects',
@@ -179,7 +195,7 @@ try {
         };
         const undoTwice = async (source) => {
             const middle = app.snapshot().cursor - 1;
-            await click('[data-command=undo]');
+            await click(hook('edit.undo'));
             await b.wait(
                 () => app.snapshot().cursor === middle && app.snapshot().preview === 'current',
             );
@@ -249,29 +265,36 @@ try {
         );
         await undo(original);
         await panel();
+        // Undo gave Source the keyboard. The window losing it and coming back (another window
+        // took it) is no caret the person placed: Properties keeps the document's composition.
+        await b.evaluate(
+            `(()=>{window.dispatchEvent(new FocusEvent('blur'));document.querySelector('.cm-content').dispatchEvent(new FocusEvent('focusin',{bubbles:true}));return true})()`,
+        );
+        await b.evaluate('new Promise((done)=>setTimeout(()=>done(true),100))');
+        check(
+            await shown(hook('composition.form')),
+            "a window's return gives Source the keyboard, not the subject",
+        );
         await b.screenshot(`/tmp/litryn-profiles-${b.firefox ? 'firefox' : 'chrome'}-optical.png`);
-        const details = '#typography-panel details:last-of-type';
-        await click(details + ' summary');
         const revision = app.snapshot().revision;
-        await click('[data-composition-preset="0"]');
+        await click(hook('composition.starting-sets'));
+        await click(hook('typography.preset-none'));
         await b.wait(
             () => app.snapshot().revision !== revision && app.snapshot().preview === 'current',
         );
         check(
-            !app.snapshot().usage.configured && !app.snapshot().projection.includes('objective:'),
+            !app.snapshot().usage.configured && !app.snapshot().projection.includes('protrusion:'),
             'Remove restores genuine no-composition source',
         );
         await undo(original);
-        await b.wait(() =>
-            b.evaluate('!document.querySelector("#composition-alignment").disabled'),
-        );
         const history = app.snapshot().cursor;
         await panelCurrent();
-        await click('[data-composition-preset="2"]');
+        await click(hook('composition.starting-sets'));
+        await click(hook('typography.preset-glyph-scaling'));
         await b.wait(
             () => app.snapshot().source !== original && app.snapshot().preview === 'current',
         );
-        await awaitPublication(b, app);
+        await awaitPublication(b);
         check(
             app.snapshot().steps === history + 1 &&
                 app.snapshot().cursor === history + 1 &&

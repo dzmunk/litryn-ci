@@ -9,8 +9,15 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser } from './editor_browser_driver.mjs';
+import {
+    withEditorBrowser,
+    openSourcePane,
+    closeSourcePane,
+    downloadCheck,
+} from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
+import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome', cli] = process.argv.slice(2);
 const app = await launchEditor({
@@ -19,10 +26,10 @@ const app = await launchEditor({
     inspectionAssets: process.env.LITRYN_INSPECTION_ASSETS,
     family: 'Tinos',
     fonts: ['Regular', 'Bold', 'Italic', 'BoldItalic'].map((f) =>
-        path.resolve(`tests/fonts/tinos/Tinos-${f}.ttf`),
+        path.resolve(`dependencies/fonts/tinos/Tinos-${f}.ttf`),
     ),
 });
-const directory = await fs.mkdtemp(path.join(os.tmpdir(), 'litryn-editorial-'));
+const directory = temporaryDirectory('litryn-editorial-');
 const original = await fs.readFile('examples/editorial-publication/publication.litryn');
 const library = await fs.readFile('examples/editorial-publication/styles/press.litryn');
 let saved = 0;
@@ -39,7 +46,7 @@ const compile = async (source, extension) => {
     const output = path.join(at, 'out.' + extension);
     const done = spawnSync(
         path.resolve(cli),
-        ['compile', input, '-o', output, '--font-dir', path.resolve('tests/fonts/tinos')],
+        ['compile', input, '-o', output, '--font-dir', path.resolve('dependencies/fonts/tinos')],
         { encoding: 'utf8' },
     );
     assert.equal(done.status, 0, done.stderr);
@@ -56,7 +63,7 @@ try {
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
-                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector('#native-frame')?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector('#document-pane').getAttribute('aria-busy')==='false'})()`,
+                    `(async()=>{const s=await(await fetch('state')).json(),p=document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview;return s.preview==='current'&&p?.isActive()&&p.identity.revision===s.revision&&p.identity.publication===s.artifact?.publication&&document.querySelector(${jsHook('preview.pane')}).getAttribute('aria-busy')==='false'})()`,
                 ),
             );
         const click = async (selector, inset) => {
@@ -87,7 +94,7 @@ try {
         };
         const pages = () =>
             b.evaluate(
-                `(()=>{const f=document.querySelector('#native-frame');return f.contentDocument.querySelectorAll('svg.page').length})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')});return f.contentDocument.querySelectorAll('svg.page').length})()`,
             );
         // One Undo at a time back to `expected`: Firefox types each key on its own, one history
         // step a key, where Chrome inserts typed text as one.
@@ -95,7 +102,7 @@ try {
             let left = (await state()).cursor;
             do {
                 const before = (await state()).cursor;
-                await click('[data-command=undo]');
+                await click(hook('edit.undo'));
                 await b.wait(async () => (await state()).cursor !== before);
             } while (--left > 0 && !(await source()).equals(expected));
             await b.wait(async () => (await source()).equals(expected));
@@ -114,11 +121,11 @@ try {
 
         stage = 'the gallery opens it with its library and images';
         const before = (await state()).document;
-        await click('details.app-menu:first-of-type summary');
-        await click('[data-command=examples]');
-        await b.wait(() => b.evaluate('document.querySelector("#examples").open'));
+        await click(hook('menu.file'));
+        await click(hook('file.examples'));
+        await b.wait(() => b.evaluate(`document.querySelector(${jsHook('examples.dialog')}).open`));
         await b.evaluate(
-            `[...document.querySelectorAll('#example-list button')].find((e)=>e.textContent==='Editorial publication').click()`,
+            `[...document.querySelectorAll(${jsHook('examples.list', ' button')})].find((e)=>e.textContent==='Editorial publication').click()`,
         );
         await b.wait(async () => (await state()).document !== before);
         await ready();
@@ -135,13 +142,13 @@ try {
         );
         assert.deepEqual(
             await b.evaluate(
-                `[...document.querySelectorAll('#page-list button[data-generated=true]')].map(e=>e.querySelector('.page-generated').textContent)`,
+                `[...document.querySelectorAll(${jsHook('pages.list', ' button[data-generated=true]')})].map(e=>e.querySelector(${jsHook('pages.generated')}).textContent)`,
             ),
             ['feature · 1', 'feature · 2', 'feature · 3', 'dispatch · 1'],
         );
 
         stage = 'a source edit stays one exact step';
-        await click('[data-mode=source]');
+        await openSourcePane(b);
         // The whole document is longer than the viewport: its center may be out of reach.
         await b.evaluate(`document.querySelector('.cm-content').focus()`);
         const edited = original.toString();
@@ -152,18 +159,18 @@ try {
         await b.wait(async () => (await source()).equals(typed));
         await agrees('after a source edit');
         await undoTo(original);
-        await click('[data-mode=document]');
+        await closeSourcePane(b);
         await ready();
 
         stage = 'typing on the canvas edits its own story';
         // A glyph of the dispatch, on the page its flow generated: the place a reader would click.
         const glyph = await b.evaluate(
-            `(()=>{const f=document.querySelector('#native-frame'),w=f.contentWindow,svg=[...w.document.querySelectorAll('svg.page')][5];svg.scrollIntoView({block:'center'});const inked=w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).filter(g=>g.page===5&&g.ink),g=inked[Math.floor(inked.length/3)],p=svg.createSVGPoint();p.x=(g.ink[0]+g.ink[2])/2;p.y=(g.ink[1]+g.ink[3])/2;const s=p.matrixTransform(svg.getScreenCTM()),q=f.getBoundingClientRect();return{x:q.x+s.x,y:q.y+s.y}})()`,
+            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,svg=[...w.document.querySelectorAll('svg.page')][5];svg.scrollIntoView({block:'center'});const inked=w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).filter(g=>g.page===5&&g.ink),g=inked[Math.floor(inked.length/3)],p=svg.createSVGPoint();p.x=(g.ink[0]+g.ink[2])/2;p.y=(g.ink[1]+g.ink[3])/2;const s=p.matrixTransform(svg.getScreenCTM()),q=f.getBoundingClientRect();return{x:q.x+s.x,y:q.y+s.y}})()`,
         );
         await b.click(glyph.x, glyph.y);
         await b.wait(() =>
             b.evaluate(
-                `document.querySelector('#native-frame').contentWindow.litrynPreview.selectionState().story==='dispatch'`,
+                `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.selectionState().story==='dispatch'`,
             ),
         );
         await b.type('Z');
@@ -178,10 +185,14 @@ try {
         await undoTo(original);
 
         stage = 'Layers restacks the page written in the feature and nothing else';
-        await b.evaluate(`document.querySelector('#pages-panel').hidden=false`);
-        await click('#page-list li:nth-child(3) button');
+        await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
+        // Layers loads when its tab first shows.
+        await click(hook('left.layers'));
+        await click(`${hook('pages.list')} li:nth-child(3) button`);
         const rows = () =>
-            b.evaluate(`[...document.querySelectorAll('#layers-list li')].map(e=>e.dataset.layer)`);
+            b.evaluate(
+                `[...document.querySelectorAll(${jsHook('layers.list', ' li')})].map(e=>e.dataset.layer)`,
+            );
         // `#` stands for an id-less object's row, keyed by its node number, which restacking
         // renumbers.
         const hasRows = (...expected) =>
@@ -209,12 +220,15 @@ try {
         ).catch(async (error) => {
             throw Error(`${error.message}: rows ${JSON.stringify(await rows())}`);
         });
-        const row = (key) => `#layers-list [data-layer=${JSON.stringify(key)}]`;
-        const cursor = (await state()).cursor;
+        const row = (key) => `${hook('layers.list')} [data-layer=${JSON.stringify(key)}]`;
+        const { cursor, revision } = await state();
         // The panel is the backmost of the page's own objects.
         const panel = (await rows())[3];
-        await click(`${row(panel)} .layer-name`);
-        await click('#layers-forward');
+        await click(`${row(panel)} ${hook('layers.select')}`);
+        await click(hook('arrange.forward'));
+        // The rows read the same before and after the step (`#` matches any unnamed row), so
+        // they cannot tell that it landed: the new revision does.
+        await b.wait(async () => (await state()).revision !== revision);
         await hasRows(
             'sidebar-frame',
             '#',
@@ -244,10 +258,10 @@ try {
         const held = await state();
         const glyphs = () =>
             b.evaluate(
-                `(()=>{const w=document.querySelector('#native-frame').contentWindow;return w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).filter(g=>g.page===2).length})()`,
+                `(()=>{const w=document.querySelector(${jsHook('preview.frame')}).contentWindow;return w.litrynPreviewInstallation.glyphs(w.litrynPreview.publication).filter(g=>g.page===2).length})()`,
             );
         const all = await glyphs();
-        await click(`${row('sidebar-frame')} .layer-eye`);
+        await click(`${row('sidebar-frame')} ${hook('layers.visibility')}`);
         await b.wait(async () => (await glyphs()) < all);
         const hiddenCount = await glyphs();
         assert(hiddenCount > 0, 'the folio on this page stays');
@@ -255,11 +269,11 @@ try {
         assert.equal(during.revision, held.revision);
         assert.equal(during.artifact.publication, held.artifact.publication, 'nothing recomposed');
         assert((await facts()).equals(await compile(original, 'ltf')), 'output ignores Hide');
-        await click(`${row('sidebar-frame')} .layer-eye`);
+        await click(`${row('sidebar-frame')} ${hook('layers.visibility')}`);
         await b.wait(async () => (await glyphs()) === all);
 
         stage = 'a repeated reading-order name refuses, and the document stays open and exact';
-        await click('[data-mode=source]');
+        await openSourcePane(b);
         // The source is wider than the window: click its visible part, past the gutter.
         await click('.cm-content', { x: 120 });
         const orderAt = edited.indexOf('feature, sidebar, dispatch');
@@ -270,32 +284,38 @@ try {
         const refused = await source();
         assert.equal(refused.toString().indexOf('dispatch, feature'), orderAt);
         await undoTo(original);
-        await click('[data-mode=document]');
+        await closeSourcePane(b);
         await ready();
 
         stage = 'export uses the composed publication';
-        await click('#export-open');
-        await click('#publishing-preflight');
-        await b.wait(() =>
-            b.evaluate(
-                `document.querySelector('#publishing-proof-result').textContent.includes('7 pages')`,
-            ),
-        );
-        await click('#publishing-proof-pdf');
-        await b.wait(async () => (await fs.readdir(b.downloadDir)).some((n) => n.endsWith('.pdf')));
-        const pdfName = (await fs.readdir(b.downloadDir)).find((n) => n.endsWith('.pdf'));
-        await b.wait(async () => {
-            const a = (await fs.stat(path.join(b.downloadDir, pdfName))).size;
-            await new Promise((resolve) => setTimeout(resolve, 150));
-            return a > 0 && a === (await fs.stat(path.join(b.downloadDir, pdfName))).size;
-        });
-        const exported = await fs.readFile(path.join(b.downloadDir, pdfName));
+        await click(hook('export.open'));
+        await click(hook('export.preflight'));
+        await b
+            .wait(() =>
+                b.evaluate(
+                    `document.querySelector(${jsHook('export.result')}).textContent.includes('7 pages')`,
+                ),
+            )
+            .catch(async (error) => {
+                // What Preflight showed instead, the session queue and the page's pending pages.
+                const seen = await b.evaluate(
+                    `JSON.stringify({result:document.querySelector(${jsHook('export.result')})?.textContent,error:document.querySelector(${jsHook('export.error')})?.textContent,controls:document.querySelector(${jsHook('export.controls')})?.disabled,active:document.activeElement?.id,queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null,pending:document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview?.pendingPages?.()??null})`,
+                );
+                throw Error(`Preflight never said 7 pages: ${seen}`, { cause: error });
+            });
+        const expected = await compile(original, 'pdf');
+        const downloads = new Set(await fs.readdir(b.downloadDir));
+        await click(hook('export.pdf-proof'));
+        const whole = downloadCheck(b.downloadDir, downloads, '.pdf', expected.length);
+        let pdf;
+        await b.wait(async () => !!(pdf = await whole()));
+        const exported = await fs.readFile(pdf);
         assert.equal(exported.subarray(0, 5).toString(), '%PDF-');
-        assert(exported.equals(await compile(original, 'pdf')), 'the same document as compile');
-        await click('#export-close');
+        assert(exported.equals(expected), 'the same document as compile');
+        await click(hook('export.close'));
 
         stage = 'a saved project reopens with its closure and is the same document';
-        await click('[data-command=save-project]');
+        await click(hook('file.save-project'));
         let projectName;
         await b.wait(async () => {
             projectName = (await fs.readdir(b.downloadDir)).find((n) =>
@@ -310,7 +330,7 @@ try {
             return a > 0 && a === (await fs.stat(projectPath)).size;
         });
         const document_ = (await state()).document;
-        await b.files('#open-file', [projectPath]);
+        await b.files(hook('file.open-input'), [projectPath]);
         await b.wait(async () => (await state()).document !== document_);
         await ready();
         assert((await source()).equals(original), 'the project holds the exact source');

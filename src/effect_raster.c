@@ -1,5 +1,8 @@
 #include "effect_raster.h"
+#include "deflate.h"
 #include "litryn/vector.h"
+#include "pdf.h"
+#include "png_header.h"
 #include <string.h>
 
 #define TRY(x) \
@@ -73,11 +76,6 @@ litryn_result litryn_effect_plan(const int64_t bounds[4], int64_t blur, litryn_e
             return LITRYN_ERROR_LIMIT;
         }
     }
-    const litryn_u64 pixels = (litryn_u64)(hi[0] - lo[0]) * (litryn_u64)(hi[1] - lo[1]);
-    if (pixels > LITRYN_EFFECT_PIXELS)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
     *out = (litryn_effect_grid){.origin = {lo[0], lo[1]},
                                 .step = (unsigned)step,
                                 .box = (unsigned)box,
@@ -90,11 +88,9 @@ static bool grid_valid(const litryn_effect_grid *g)
 {
     return g && g->step >= LITRYN_EFFECT_STEP_MIN && g->step <= LITRYN_EFFECT_STEP_MAX &&
            g->width && g->height && g->width <= LITRYN_EFFECT_SIDE &&
-           g->height <= LITRYN_EFFECT_SIDE &&
-           (litryn_u64)g->width * g->height <= LITRYN_EFFECT_PIXELS && g->box &&
-           g->box <= LITRYN_EFFECT_SIDE && g->origin[0] >= -(INT64_C(1) << 24) &&
-           g->origin[0] <= (INT64_C(1) << 24) && g->origin[1] >= -(INT64_C(1) << 24) &&
-           g->origin[1] <= (INT64_C(1) << 24);
+           g->height <= LITRYN_EFFECT_SIDE && g->box && g->box <= LITRYN_EFFECT_SIDE &&
+           g->origin[0] >= -(INT64_C(1) << 24) && g->origin[0] <= (INT64_C(1) << 24) &&
+           g->origin[1] >= -(INT64_C(1) << 24) && g->origin[1] <= (INT64_C(1) << 24);
 }
 
 litryn_result litryn_effect_place(const litryn_effect_grid *g, int64_t box[4])
@@ -211,10 +207,6 @@ static litryn_result put_edge(content *c, const litryn_effect_grid *g, const int
     {
         return LITRYN_OK;
     }
-    if (c->edges.length >= LITRYN_EFFECT_EDGES)
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
     const int dir = (y0 < y1) != flip ? 1 : -1;
     const raster_edge e =
         y0 < y1 ? (raster_edge){x0, y0, x1, y1, dir} : (raster_edge){x1, y1, x0, y0, dir};
@@ -251,8 +243,7 @@ static litryn_result item_outline(content *c, const litryn_effect_item *it,
 {
     litryn_vector_clear(flat);
     TRY(map_path(it, mapped));
-    const size_t room = LITRYN_EFFECT_EDGES - c->edges.length;
-    TRY(litryn_path_flatten(mapped->data, mapped->length, room, flat));
+    TRY(litryn_path_flatten(mapped->data, mapped->length, SIZE_MAX, flat));
     edges_begin(c, out);
     TRY(litryn_vector_reserve(&c->edges, c->edges.length + flat->length));
     const litryn_path_edge *f = flat->data;
@@ -493,7 +484,7 @@ static litryn_result disc(stroker *k, const int64_t at[2])
     litryn_path_segment e[6];
     TRY(litryn_path_ellipse_segments(x - k->half, y - k->half, x + k->half, y + k->half, e));
     litryn_vector_clear(k->disc);
-    TRY(litryn_path_flatten(e, 6, LITRYN_EFFECT_EDGES - k->c->edges.length, k->disc));
+    TRY(litryn_path_flatten(e, 6, SIZE_MAX, k->disc));
     /* In pen space each edge mapped, the disc then the pen's ellipse; its area about its centre. */
     litryn_path_edge *f = k->disc->data;
     int64_t centre[2];
@@ -644,8 +635,8 @@ static litryn_result run(stroker *k, const int64_t (*p)[2], size_t n, bool close
 /* The points of a dash being gathered, and where the dash pattern stands. */
 typedef struct dasher
 {
-    litryn_vector *points;              /* int64_t[2] */
-    int64_t dash[LITRYN_EFFECT_DASHES]; /* Mapped, Q31.32. */
+    litryn_vector *points; /* int64_t[2] */
+    const int64_t *dash;   /* Mapped, Q31.32. */
     size_t count, at;
     int64_t left; /* Of dash[at], Q31.32. */
     size_t cuts;  /* Every cut of the item: bounded as its edges are, however short its dashes. */
@@ -689,7 +680,7 @@ static litryn_result dashes(stroker *k, dasher *d, const litryn_path_edge *f, si
         }
         while (length - done >= d->left)
         {
-            if (++d->cuts > LITRYN_EFFECT_EDGES)
+            if (++d->cuts > LITRYN_EFFECT_CUTS)
             {
                 return LITRYN_ERROR_LIMIT;
             }
@@ -727,8 +718,7 @@ static litryn_result stroke_outline(content *c, const litryn_effect_item *it,
                                     litryn_vector *flat, item_edges *out)
 {
     if (it->width <= 0 || it->miter < LITRYN_AFFINE_ONE || it->miter > (INT64_C(1000) << 32) ||
-        it->cap > 2 || it->join > 2 || it->dash_count > LITRYN_EFFECT_DASHES ||
-        (it->dash_count & 1u))
+        it->cap > 2 || it->join > 2 || (it->dash_count && !it->dash) || (it->dash_count & 1u))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -768,24 +758,30 @@ static litryn_result stroke_outline(content *c, const litryn_effect_item *it,
     int64_t width;
     TRY(mapped_length(m, it->width, &width));
     k.half = width / 2;
-    dasher d = {.count = it->dash_count};
     for (size_t i = 0; i < it->dash_count; ++i)
     {
         if (it->dash[i] <= 0)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        TRY(mapped_length(m, it->dash[i], &d.dash[i]));
-        if (d.dash[i] <= 0)
-        {
-            return LITRYN_ERROR_LIMIT; /* Too short to follow. */
-        }
     }
     TRY(map_path(&pen_item, mapped));
     edges_begin(c, out);
-    litryn_vector disc_edges = {0}, points = {0}, sub = {0};
-    litryn_result r =
-        litryn_vector_init(&disc_edges, c->a, sizeof(litryn_path_edge), _Alignof(litryn_path_edge));
+    litryn_vector disc_edges = {0}, points = {0}, sub = {0}, dash = {0};
+    litryn_result r = litryn_vector_init(&dash, c->a, sizeof(int64_t), _Alignof(int64_t));
+    r = r == LITRYN_OK ? litryn_vector_reserve(&dash, it->dash_count) : r;
+    for (size_t i = 0; r == LITRYN_OK && i < it->dash_count; ++i)
+    {
+        int64_t length = 0;
+        r = mapped_length(m, it->dash[i], &length);
+        /* One too short to follow is refused. */
+        r = r == LITRYN_OK && length <= 0 ? LITRYN_ERROR_LIMIT : r;
+        r = r == LITRYN_OK ? litryn_vector_append(&dash, &length, 1) : r;
+    }
+    dasher d = {.count = it->dash_count, .dash = dash.data};
+    r = r == LITRYN_OK ? litryn_vector_init(&disc_edges, c->a, sizeof(litryn_path_edge),
+                                            _Alignof(litryn_path_edge))
+                       : r;
     r = r == LITRYN_OK ? litryn_vector_init(&points, c->a, 2 * sizeof(int64_t), _Alignof(int64_t))
                        : r;
     r = r == LITRYN_OK ? litryn_vector_init(&sub, c->a, sizeof(litryn_path_segment),
@@ -819,10 +815,8 @@ static litryn_result stroke_outline(content *c, const litryn_effect_item *it,
         }
         bool closed = false;
         litryn_vector_clear(flat);
-        r = r == LITRYN_OK
-                ? litryn_path_flatten_open(sub.data, sub.length,
-                                           LITRYN_EFFECT_EDGES - c->edges.length, flat, &closed)
-                : r;
+        r = r == LITRYN_OK ? litryn_path_flatten_open(sub.data, sub.length, SIZE_MAX, flat, &closed)
+                           : r;
         const litryn_path_edge *f = flat->data;
         const size_t edges = r == LITRYN_OK ? flat->length : 0;
         if (!edges)
@@ -852,6 +846,7 @@ static litryn_result stroke_outline(content *c, const litryn_effect_item *it,
     litryn_vector_destroy(&disc_edges);
     litryn_vector_destroy(&points);
     litryn_vector_destroy(&sub);
+    litryn_vector_destroy(&dash);
     edges_end(out);
     return r;
 }
@@ -944,15 +939,16 @@ static litryn_result content_build(litryn_allocator a, const litryn_effect_item 
     {
         const litryn_effect_item *it = &items[i];
         if ((it->op != LITRYN_EFFECT_CLOSE && it->count && !it->path) ||
-            (it->op >= LITRYN_EFFECT_STROKE && !it->count) ||
+            ((it->op == LITRYN_EFFECT_STROKE || it->op == LITRYN_EFFECT_IMAGE) && !it->count) ||
             (it->op == LITRYN_EFFECT_FILL && !it->count) ||
             (it->op == LITRYN_EFFECT_OPEN &&
              (it->opacity < 0 || it->opacity > LITRYN_AFFINE_ONE)) ||
-            (unsigned)it->op > LITRYN_EFFECT_IMAGE)
+            (it->op == LITRYN_EFFECT_MASK && (it->count || it->clipped)) ||
+            (it->masked && it->op != LITRYN_EFFECT_OPEN) || (unsigned)it->op > LITRYN_EFFECT_MASK)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        if (it->op == LITRYN_EFFECT_OPEN)
+        if (it->op == LITRYN_EFFECT_OPEN || it->op == LITRYN_EFFECT_MASK)
         {
             ++depth;
             c->depth = depth > c->depth ? depth : c->depth;
@@ -1000,12 +996,30 @@ static litryn_result content_build(litryn_allocator a, const litryn_effect_item 
             {
                 ++nested;
             }
-            else if (items[open].op == LITRYN_EFFECT_OPEN && !nested--)
+            else if ((items[open].op == LITRYN_EFFECT_OPEN ||
+                      items[open].op == LITRYN_EFFECT_MASK) &&
+                     !nested--)
             {
                 break;
             }
         }
         c->items[i].open = open;
+        /* A mask's body is the alpha of the OPEN right after it, and only a masked OPEN has one. */
+        const bool body = items[open].op == LITRYN_EFFECT_MASK;
+        const bool next = i + 1 < count && items[i + 1].masked;
+        if (body != next)
+        {
+            content_release(c);
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+    }
+    for (size_t i = 0; i < count; ++i)
+    {
+        if (items[i].masked && (!i || items[i - 1].op != LITRYN_EFFECT_CLOSE))
+        {
+            content_release(c);
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
     }
     litryn_vector mapped = {0}, flat = {0};
     r = litryn_vector_init(&mapped, a, sizeof(litryn_path_segment), _Alignof(litryn_path_segment));
@@ -1042,6 +1056,12 @@ static litryn_result content_build(litryn_allocator a, const litryn_effect_item 
 static uint32_t scoped(uint32_t child, bool inside, uint32_t opacity)
 {
     return inside ? (uint32_t)(((litryn_u64)child * opacity + Q16 / 2) >> 16) : 0;
+}
+
+/* A scope's alpha through its mask's alpha, both Q16. */
+static uint32_t masked(uint32_t child, uint32_t mask)
+{
+    return (uint32_t)(((litryn_u64)child * mask + Q16 / 2) >> 16);
 }
 
 static uint32_t over(uint32_t below, uint32_t above)
@@ -1122,8 +1142,18 @@ litryn_result litryn_effect_coverage(litryn_allocator a, const litryn_effect_ite
     TRY(content_build(a, items, count, g, &c));
     const size_t samples = (size_t)c.samples[0];
     const size_t layers = (size_t)c.depth + 1;
-    /* Rows of Q16 samples, one per open scope and the base; winding scratch; pixel sums. */
-    const size_t bytes = layers * samples * sizeof(uint32_t) + (2 * samples + 1) * sizeof(int32_t) +
+    /* Rows of Q16 samples, one per open scope and the base, and as many for masks (a mask's body
+     * closed at a depth is the alpha of the scope opened next at that depth); winding scratch;
+     * pixel sums. */
+    if (layers > SIZE_MAX / 2 / sizeof(uint32_t) / samples ||
+        2 * layers * samples * sizeof(uint32_t) >
+            SIZE_MAX - (2 * samples + 1) * sizeof(int32_t) - (size_t)g->width * sizeof(litryn_u64))
+    {
+        content_release(&c);
+        return LITRYN_ERROR_OUT_OF_MEMORY;
+    }
+    const size_t bytes = 2 * layers * samples * sizeof(uint32_t) +
+                         (2 * samples + 1) * sizeof(int32_t) +
                          (size_t)g->width * sizeof(litryn_u64);
     void *memory = NULL;
     litryn_result r = litryn_allocate(a, bytes, _Alignof(litryn_u64), &memory);
@@ -1134,7 +1164,8 @@ litryn_result litryn_effect_coverage(litryn_allocator a, const litryn_effect_ite
     }
     litryn_u64 *sums = memory;
     uint32_t *rows = (uint32_t *)(sums + g->width);
-    int32_t *wind = (int32_t *)(rows + layers * samples);
+    uint32_t *masks = rows + layers * samples;
+    int32_t *wind = (int32_t *)(masks + layers * samples);
     int32_t *diff = wind + samples;
     memset(diff, 0, (samples + 1) * sizeof(int32_t));
     for (uint32_t py = 0; py < g->height; ++py)
@@ -1148,7 +1179,7 @@ litryn_result litryn_effect_coverage(litryn_allocator a, const litryn_effect_ite
             {
                 const litryn_effect_item *it = &items[i];
                 const item_edges *e = &c.items[i];
-                if (it->op == LITRYN_EFFECT_OPEN)
+                if (it->op == LITRYN_EFFECT_OPEN || it->op == LITRYN_EFFECT_MASK)
                 {
                     ++depth;
                     memset(rows + depth * samples, 0, samples * sizeof(uint32_t));
@@ -1186,6 +1217,13 @@ litryn_result litryn_effect_coverage(litryn_allocator a, const litryn_effect_ite
                 }
                 const size_t open = e->open;
                 const litryn_effect_item *scope = &items[open];
+                if (scope->op == LITRYN_EFFECT_MASK)
+                {
+                    memcpy(masks + depth * samples, top, samples * sizeof(uint32_t));
+                    --depth;
+                    continue;
+                }
+                const uint32_t *mask = scope->masked ? masks + depth * samples : NULL;
                 const uint32_t o = opacity16(scope->opacity);
                 uint32_t *below = top - samples;
                 int64_t lo = 0, hi = (int64_t)samples;
@@ -1201,7 +1239,8 @@ litryn_result litryn_effect_coverage(litryn_allocator a, const litryn_effect_ite
                 for (int64_t s = lo; s < hi; ++s)
                 {
                     const bool in = !scope->clipped || inside_winding(wind[s], scope->even_odd);
-                    below[s] = over(below[s], scoped(top[s], in, o));
+                    const uint32_t child = mask ? masked(top[s], mask[s]) : top[s];
+                    below[s] = over(below[s], scoped(child, in, o));
                 }
                 --depth;
             }
@@ -1250,13 +1289,14 @@ litryn_result litryn_effect_coverage_reference(litryn_allocator a, const litryn_
     TRY(content_build(a, items, count, g, &c));
     const size_t layers = (size_t)c.depth + 1;
     void *memory = NULL;
-    litryn_result r = litryn_allocate(a, layers * sizeof(uint32_t), _Alignof(uint32_t), &memory);
+    litryn_result r =
+        litryn_allocate(a, 2 * layers * sizeof(uint32_t), _Alignof(uint32_t), &memory);
     if (r != LITRYN_OK)
     {
         content_release(&c);
         return r;
     }
-    uint32_t *stack = memory;
+    uint32_t *stack = memory, *mask_at = stack + layers;
     for (uint32_t py = 0; py < g->height; ++py)
     {
         for (uint32_t px = 0; px < g->width; ++px)
@@ -1273,7 +1313,7 @@ litryn_result litryn_effect_coverage_reference(litryn_allocator a, const litryn_
                     for (size_t i = 0; i < count; ++i)
                     {
                         const litryn_effect_item *it = &items[i];
-                        if (it->op == LITRYN_EFFECT_OPEN)
+                        if (it->op == LITRYN_EFFECT_OPEN || it->op == LITRYN_EFFECT_MASK)
                         {
                             stack[++depth] = 0;
                         }
@@ -1298,11 +1338,18 @@ litryn_result litryn_effect_coverage_reference(litryn_allocator a, const litryn_
                         {
                             const size_t open = c.items[i].open;
                             const litryn_effect_item *scope = &items[open];
+                            if (scope->op == LITRYN_EFFECT_MASK)
+                            {
+                                mask_at[depth] = stack[depth];
+                                --depth;
+                                continue;
+                            }
                             const bool in = !scope->clipped || sample_inside(&c, &c.items[open],
                                                                              scope->even_odd, x, y);
-                            stack[depth - 1] =
-                                over(stack[depth - 1],
-                                     scoped(stack[depth], in, opacity16(scope->opacity)));
+                            const uint32_t child =
+                                scope->masked ? masked(stack[depth], mask_at[depth]) : stack[depth];
+                            stack[depth - 1] = over(stack[depth - 1],
+                                                    scoped(child, in, opacity16(scope->opacity)));
                             --depth;
                         }
                     }
@@ -1312,7 +1359,7 @@ litryn_result litryn_effect_coverage_reference(litryn_allocator a, const litryn_
             alpha[(size_t)py * g->width + px] = pixel_alpha(sum);
         }
     }
-    litryn_deallocate(a, memory, layers * sizeof(uint32_t), _Alignof(uint32_t));
+    litryn_deallocate(a, memory, 2 * layers * sizeof(uint32_t), _Alignof(uint32_t));
     content_release(&c);
     return LITRYN_OK;
 }
@@ -1430,161 +1477,394 @@ litryn_result litryn_effect_blur_reference(litryn_allocator a, const litryn_effe
     return blur(a, g, alpha, true);
 }
 
-/* PNG: chunks with CRC-32 (ISO 3309), a zlib stream (RFC 1950) of stored blocks (RFC 1951). */
-typedef struct png_writer
+/* PNG: chunks closed by CRC-32 (ISO 3309), the rows a zlib stream (RFC 1950) by core's deflate
+ * (deflate.h). An effect is one paint at many alphas, so its PNG is indexed: palette entry i is
+ * the paint, its tRNS alpha i, for i up to the largest alpha, and each pixel's index is its alpha;
+ * each row filtered (litryn_png_filter_row). It decodes to the straight-alpha RGBA the effect
+ * paints, with a quarter of RGBA's bytes through the compressor. */
+/* Bytes appended as they are made, the room doubled as it fills. */
+typedef struct png_buffer
 {
-    unsigned char *at;
-    uint32_t table[256];
-} png_writer;
+    litryn_allocator a;
+    unsigned char *data;
+    size_t length, capacity;
+} png_buffer;
 
-static void put32(png_writer *w, uint32_t v)
+static litryn_result buffer_append(void *context, const unsigned char *bytes, size_t count)
 {
-    w->at[0] = (unsigned char)(v >> 24);
-    w->at[1] = (unsigned char)(v >> 16);
-    w->at[2] = (unsigned char)(v >> 8);
-    w->at[3] = (unsigned char)v;
-    w->at += 4;
-}
-
-static uint32_t crc(const png_writer *w, const unsigned char *bytes, size_t n)
-{
-    uint32_t c = 0xffffffffu;
-    for (size_t i = 0; i < n; ++i)
+    png_buffer *b = context;
+    if (count > b->capacity - b->length)
     {
-        c = w->table[(c ^ bytes[i]) & 0xffu] ^ (c >> 8);
+        size_t capacity = b->capacity ? b->capacity : 4096;
+        while (capacity - b->length < count)
+        {
+            if (capacity > SIZE_MAX / 2)
+            {
+                return LITRYN_ERROR_OUT_OF_MEMORY;
+            }
+            capacity *= 2;
+        }
+        void *grown = NULL;
+        TRY(litryn_allocate(b->a, capacity, 1, &grown));
+        if (b->length)
+        {
+            memcpy(grown, b->data, b->length);
+        }
+        if (b->data)
+        {
+            litryn_deallocate(b->a, b->data, b->capacity, 1);
+        }
+        b->data = grown;
+        b->capacity = capacity;
     }
-    return c ^ 0xffffffffu;
+    memcpy(b->data + b->length, bytes, count);
+    b->length += count;
+    return LITRYN_OK;
 }
 
-/* A chunk whose data the caller has written after its type, `length` bytes from `start`. */
-static void chunk_end(png_writer *w, unsigned char *start, uint32_t length)
+static void buffer_release(png_buffer *b)
 {
-    start[0] = (unsigned char)(length >> 24);
-    start[1] = (unsigned char)(length >> 16);
-    start[2] = (unsigned char)(length >> 8);
-    start[3] = (unsigned char)length;
-    put32(w, crc(w, start + 4, (size_t)length + 4));
+    if (b->data)
+    {
+        litryn_deallocate(b->a, b->data, b->capacity, 1);
+    }
+    *b = (png_buffer){.a = b->a};
 }
 
-litryn_result litryn_effect_image(litryn_allocator a, const unsigned char *alpha, uint32_t width,
+static void put32(unsigned char *at, uint32_t v)
+{
+    at[0] = (unsigned char)(v >> 24);
+    at[1] = (unsigned char)(v >> 16);
+    at[2] = (unsigned char)(v >> 8);
+    at[3] = (unsigned char)v;
+}
+
+static uint32_t get32(const unsigned char *at)
+{
+    return (uint32_t)at[0] << 24 | (uint32_t)at[1] << 16 | (uint32_t)at[2] << 8 | at[3];
+}
+
+/* One chunk at `at`: its length, type, `length` bytes of data and its CRC. Returns its end. */
+static unsigned char *chunk_put(unsigned char *at, const char type[4], const unsigned char *data,
+                                size_t length)
+{
+    put32(at, (uint32_t)length);
+    memcpy(at + 4, type, 4);
+    if (length)
+    {
+        memcpy(at + 8, data, length);
+    }
+    put32(at + 8 + length, litryn_png_crc(0, at + 4, length + 4));
+    return at + 12 + length;
+}
+
+static bool image_valid(uint32_t width, uint32_t height, const unsigned rgb[3], int64_t opacity,
+                        size_t chunk)
+{
+    return rgb && width && height && width <= LITRYN_EFFECT_SIDE && height <= LITRYN_EFFECT_SIDE &&
+           rgb[0] <= 255 && rgb[1] <= 255 && rgb[2] <= 255 && opacity >= 0 &&
+           opacity <= LITRYN_AFFINE_ONE && chunk && chunk <= LITRYN_EFFECT_IDAT;
+}
+
+/* The PNG around its zlib stream `z`: signature, IHDR, the palette of `entries` and their tRNS,
+ * the stream in IDAT chunks of at most `chunk` bytes, IEND; allocated at its exact size. */
+static litryn_result image_assemble(litryn_allocator a, const png_buffer *z, uint32_t width,
+                                    uint32_t height, const unsigned rgb[3], size_t entries,
+                                    size_t chunk, litryn_effect_pixels *out)
+{
+    const litryn_u64 chunks = ((litryn_u64)z->length + chunk - 1) / chunk;
+    const litryn_u64 size =
+        8 + 25 + 12 + 3 * (litryn_u64)entries + 12 + entries + 12 * chunks + z->length + 12;
+    if (size > SIZE_MAX)
+    {
+        return LITRYN_ERROR_OUT_OF_MEMORY;
+    }
+    unsigned char *png = NULL;
+    TRY(litryn_allocate(a, (size_t)size, 1, (void **)&png));
+    static const unsigned char signature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    memcpy(png, signature, 8);
+    /* 8 bits, indexed; deflate, adaptive filters, not interlaced. */
+    unsigned char header[13] = {0, 0, 0, 0, 0, 0, 0, 0, 8, 3, 0, 0, 0};
+    put32(header, width);
+    put32(header + 4, height);
+    unsigned char *at = chunk_put(png + 8, "IHDR", header, 13);
+    unsigned char table[3 * 256], alphas[256];
+    for (size_t i = 0; i < entries; ++i)
+    {
+        table[3 * i] = (unsigned char)rgb[0];
+        table[3 * i + 1] = (unsigned char)rgb[1];
+        table[3 * i + 2] = (unsigned char)rgb[2];
+        alphas[i] = (unsigned char)i;
+    }
+    at = chunk_put(at, "PLTE", table, 3 * entries);
+    at = chunk_put(at, "tRNS", alphas, entries);
+    for (size_t from = 0; from < z->length; from += chunk)
+    {
+        at = chunk_put(at, "IDAT", z->data + from,
+                       z->length - from < chunk ? z->length - from : chunk);
+    }
+    at = chunk_put(at, "IEND", NULL, 0);
+    *out = (litryn_effect_pixels){.png = png, .png_bytes = (size_t)size};
+    return LITRYN_OK;
+}
+
+/* The PNG of `alpha` times `opacity` in the paint `rgb`: each row's indices (alphas) filtered and
+ * compressed as it is made, then the chunks around the stream. */
+static litryn_result image_encode(litryn_allocator a, const unsigned char *alpha, uint32_t width,
                                   uint32_t height, const unsigned rgb[3], int64_t opacity,
-                                  litryn_effect_pixels *out)
+                                  size_t chunk, litryn_effect_pixels *out)
 {
-    if (!alpha || !rgb || !out || !width || !height || width > LITRYN_EFFECT_SIDE ||
-        height > LITRYN_EFFECT_SIDE || (litryn_u64)width * height > LITRYN_EFFECT_PIXELS ||
-        rgb[0] > 255 || rgb[1] > 255 || rgb[2] > 255 || opacity < 0 || opacity > LITRYN_AFFINE_ONE)
+    const size_t length = width; /* An index a pixel. */
+    const uint32_t o = opacity16(opacity);
+    png_buffer z = {.a = a};
+    void *memory = NULL;
+    TRY(litryn_allocate(a, 4 * (length + 1), 1, &memory));
+    unsigned char *above = memory, *row = above + length + 1, *trial = row + length + 1,
+                  *best = trial + length + 1;
+    memset(above, 0, length);
+    litryn_deflate *d = NULL;
+    const litryn_u64 streamed = ((litryn_u64)length + 1) * height;
+    litryn_result r = litryn_deflate_create(a, LITRYN_DEFLATE_COMPRESS,
+                                            streamed < SIZE_MAX ? (size_t)streamed : SIZE_MAX, &d);
+    unsigned most = 0;
+    for (uint32_t y = 0; r == LITRYN_OK && y < height; ++y)
+    {
+        const unsigned char *in = alpha + (size_t)y * width;
+        for (size_t x = 0; x < width; ++x)
+        {
+            const unsigned char v = (unsigned char)(((litryn_u64)in[x] * o + Q16 / 2) >> 16);
+            most = v > most ? v : most;
+            row[x] = v;
+        }
+        litryn_png_filter_row(row, above, length, 1, trial, best);
+        r = litryn_deflate_write(d, best, length + 1, y + 1 == height, buffer_append, &z);
+        unsigned char *swap = above;
+        above = row;
+        row = swap;
+    }
+    litryn_deflate_destroy(d);
+    litryn_deallocate(a, memory, 4 * (length + 1), 1);
+    r = r == LITRYN_OK ? image_assemble(a, &z, width, height, rgb, most + 1, chunk, out) : r;
+    buffer_release(&z);
+    return r;
+}
+
+litryn_result litryn_effect_image_chunked(litryn_allocator a, const unsigned char *alpha,
+                                          uint32_t width, uint32_t height, const unsigned rgb[3],
+                                          int64_t opacity, size_t chunk, litryn_effect_pixels *out)
+{
+    if (!alpha || !out || !image_valid(width, height, rgb, opacity, chunk))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    const size_t pixels = (size_t)width * height;
-    const size_t line = (size_t)width * 4 + 1;
-    const size_t raw = line * height;
-    const size_t blocks = (raw + 65534) / 65535;
-    /* Signature, IHDR, IDAT (zlib header, blocks of 5 + data, Adler-32), IEND. */
-    const size_t idat = 2 + blocks * 5 + raw + 4;
-    if (idat > UINT32_C(0x7fffffff))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
-    const size_t png = 8 + 25 + 12 + idat + 12;
-    void *rgba = NULL, *encoded = NULL;
-    TRY(litryn_allocate(a, pixels * 4, 1, &rgba));
-    const litryn_result r = litryn_allocate(a, png, 1, &encoded);
-    if (r != LITRYN_OK)
-    {
-        litryn_deallocate(a, rgba, pixels * 4, 1);
-        return r;
-    }
-    const uint32_t o = opacity16(opacity);
-    unsigned char *p = rgba;
-    for (size_t i = 0; i < pixels; ++i)
-    {
-        p[4 * i] = (unsigned char)rgb[0];
-        p[4 * i + 1] = (unsigned char)rgb[1];
-        p[4 * i + 2] = (unsigned char)rgb[2];
-        p[4 * i + 3] = (unsigned char)(((litryn_u64)alpha[i] * o + Q16 / 2) >> 16);
-    }
-    png_writer w = {.at = encoded};
-    for (uint32_t n = 0; n < 256; ++n)
-    {
-        uint32_t c = n;
-        for (int k = 0; k < 8; ++k)
-        {
-            c = c & 1u ? 0xedb88320u ^ (c >> 1) : c >> 1;
-        }
-        w.table[n] = c;
-    }
-    static const unsigned char signature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
-    memcpy(w.at, signature, 8);
-    w.at += 8;
-    unsigned char *start = w.at;
-    w.at += 4;
-    memcpy(w.at, "IHDR", 4);
-    w.at += 4;
-    put32(&w, width);
-    put32(&w, height);
-    static const unsigned char form[5] = {8, 6, 0, 0, 0}; /* 8 bits, RGBA, deflate, none, none. */
-    memcpy(w.at, form, 5);
-    w.at += 5;
-    chunk_end(&w, start, 13);
-    start = w.at;
-    w.at += 4;
-    memcpy(w.at, "IDAT", 4);
-    w.at += 4;
-    *w.at++ = 0x78; /* Deflate, a 32K window; fastest; check bits make 0x7801 a multiple of 31. */
-    *w.at++ = 0x01;
-    uint32_t s1 = 1, s2 = 0;
-    size_t written = 0, column = 0, row = 0;
-    for (size_t b = 0; b < blocks; ++b)
-    {
-        const size_t n = raw - written < 65535 ? raw - written : 65535;
-        *w.at++ = b + 1 == blocks ? 1 : 0;
-        *w.at++ = (unsigned char)n;
-        *w.at++ = (unsigned char)(n >> 8);
-        *w.at++ = (unsigned char)~n;
-        *w.at++ = (unsigned char)(~n >> 8);
-        for (size_t k = 0; k < n; ++k)
-        {
-            /* Each line: filter 0, then its pixels. */
-            const unsigned char byte = column ? p[row * width * 4 + column - 1] : 0;
-            *w.at++ = byte;
-            s1 = (s1 + byte) % 65521u;
-            s2 = (s2 + s1) % 65521u;
-            if (++column == line)
-            {
-                column = 0;
-                ++row;
-            }
-        }
-        written += n;
-    }
-    put32(&w, s2 << 16 | s1);
-    chunk_end(&w, start, (uint32_t)idat);
-    start = w.at;
-    w.at += 4;
-    memcpy(w.at, "IEND", 4);
-    w.at += 4;
-    chunk_end(&w, start, 0);
-    *out = (litryn_effect_pixels){
-        .rgba = rgba, .png = encoded, .rgba_bytes = pixels * 4, .png_bytes = png};
-    return LITRYN_OK;
+    *out = (litryn_effect_pixels){0};
+    return image_encode(a, alpha, width, height, rgb, opacity, chunk, out);
 }
 
 void litryn_effect_pixels_release(litryn_allocator a, litryn_effect_pixels *p)
 {
-    if (!p)
-    {
-        return;
-    }
-    if (p->rgba)
-    {
-        litryn_deallocate(a, p->rgba, p->rgba_bytes, 1);
-    }
-    if (p->png)
+    if (p && p->png)
     {
         litryn_deallocate(a, p->png, p->png_bytes, 1);
     }
-    *p = (litryn_effect_pixels){0};
+    if (p)
+    {
+        *p = (litryn_effect_pixels){0};
+    }
+}
+
+/* PNG's five filters undone in place over rows of `length` bytes, a byte a pixel, after their type
+ * bytes, each against the row before it, already restored. */
+static bool unfilter(unsigned char *raw, size_t length, uint32_t height)
+{
+    for (uint32_t y = 0; y < height; ++y)
+    {
+        unsigned char *row = raw + (size_t)y * (length + 1);
+        const unsigned char *above = y ? row - length : NULL;
+        const unsigned type = row[0];
+        if (type > 4)
+        {
+            return false;
+        }
+        ++row;
+        for (size_t i = 0; i < length; ++i)
+        {
+            const unsigned a = i ? row[i - 1] : 0;
+            const unsigned b = above ? above[i] : 0;
+            const unsigned c = above && i ? above[i - 1] : 0;
+            const int p = (int)a + (int)b - (int)c;
+            const int pa = p > (int)a ? p - (int)a : (int)a - p;
+            const int pb = p > (int)b ? p - (int)b : (int)b - p;
+            const int pc = p > (int)c ? p - (int)c : (int)c - p;
+            const unsigned predicted = type == 0              ? 0
+                                       : type == 1            ? a
+                                       : type == 2            ? b
+                                       : type == 3            ? (a + b) / 2
+                                       : pa <= pb && pa <= pc ? a
+                                       : pb <= pc             ? b
+                                                              : c;
+            row[i] = (unsigned char)(row[i] + predicted);
+        }
+    }
+    return true;
+}
+
+/* An effect image's chunks, read from their headers alone: IHDR (this width and height, 8 bits,
+ * indexed), the palette and its alphas, and the IDAT chunks, the first at `idat`. */
+typedef struct effect_chunks
+{
+    const unsigned char *table, *alphas, *idat;
+    size_t entries, alpha_count, idat_bytes, idats;
+} effect_chunks;
+
+static litryn_result chunks_read(const litryn_effect_pixels *p, uint32_t width, uint32_t height,
+                                 effect_chunks *c)
+{
+    static const unsigned char signature[8] = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'};
+    *c = (effect_chunks){0};
+    if (!p || !p->png || !width || !height || width > LITRYN_EFFECT_SIDE ||
+        height > LITRYN_EFFECT_SIDE || p->png_bytes < 8 || memcmp(p->png, signature, 8))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    bool header = false;
+    for (size_t at = 8; at < p->png_bytes;)
+    {
+        if (p->png_bytes - at < 12 || get32(p->png + at) > p->png_bytes - at - 12)
+        {
+            return LITRYN_ERROR_INVALID_ARGUMENT;
+        }
+        const size_t length = get32(p->png + at);
+        const unsigned char *type = p->png + at + 4, *data = p->png + at + 8;
+        if (!memcmp(type, "IHDR", 4))
+        {
+            static const unsigned char rest[3] = {0, 0, 0};
+            header = length == 13 && get32(data) == width && get32(data + 4) == height &&
+                     data[8] == 8 && data[9] == 3 && !memcmp(data + 10, rest, 3);
+        }
+        else if (!memcmp(type, "PLTE", 4))
+        {
+            c->table = data;
+            c->entries = length / 3;
+        }
+        else if (!memcmp(type, "tRNS", 4))
+        {
+            c->alphas = data;
+            c->alpha_count = length;
+        }
+        else if (!memcmp(type, "IDAT", 4))
+        {
+            c->idat = c->idats ? c->idat : data;
+            c->idat_bytes += length;
+            ++c->idats;
+        }
+        at += 12 + length;
+    }
+    return header && c->idats && c->entries && c->alpha_count <= c->entries
+               ? LITRYN_OK
+               : LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+litryn_result litryn_effect_pixels_paint(const litryn_effect_pixels *p, uint32_t width,
+                                         uint32_t height, unsigned rgb[3])
+{
+    effect_chunks c;
+    if (!rgb)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    TRY(chunks_read(p, width, height, &c));
+    bool shaped = c.entries <= 256 && c.alpha_count == c.entries;
+    for (size_t i = 0; shaped && i < c.entries; ++i)
+    {
+        shaped = !memcmp(c.table + 3 * i, c.table, 3) && c.alphas[i] == i;
+    }
+    if (!shaped)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    for (size_t k = 0; k < 3; ++k)
+    {
+        rgb[k] = c.table[k];
+    }
+    return LITRYN_OK;
+}
+
+litryn_result litryn_effect_pixels_decode(litryn_allocator a, const litryn_effect_pixels *p,
+                                          uint32_t width, uint32_t height, unsigned char **rgba)
+{
+    if (!rgba)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *rgba = NULL;
+    effect_chunks c;
+    TRY(chunks_read(p, width, height, &c));
+    const unsigned char *table = c.table, *alphas = c.alphas, *idat = c.idat;
+    const size_t entries = c.entries, alpha_count = c.alpha_count, idat_bytes = c.idat_bytes,
+                 idats = c.idats;
+    const litryn_u64 raw_bytes = ((litryn_u64)width + 1) * height;
+    const litryn_u64 pixel_bytes = (litryn_u64)width * height * 4;
+    if (raw_bytes > SIZE_MAX || pixel_bytes > SIZE_MAX)
+    {
+        return LITRYN_ERROR_OUT_OF_MEMORY;
+    }
+    /* The stream whole: in place when it is one chunk, else gathered. */
+    void *gathered = NULL;
+    if (idats > 1)
+    {
+        TRY(litryn_allocate(a, idat_bytes, 1, &gathered));
+        size_t made = 0;
+        for (size_t at = 8; at < p->png_bytes; at += 12 + get32(p->png + at))
+        {
+            if (!memcmp(p->png + at + 4, "IDAT", 4))
+            {
+                memcpy((unsigned char *)gathered + made, p->png + at + 8, get32(p->png + at));
+                made += get32(p->png + at);
+            }
+        }
+        idat = gathered;
+    }
+    void *raw = NULL, *pixels = NULL;
+    litryn_result r = litryn_allocate(a, (size_t)raw_bytes, 1, &raw);
+    size_t written = 0;
+    /* Any stream but one of exactly these rows is no effect image of this size. */
+    r = r == LITRYN_OK && (litryn_pdf_inflate(idat, idat_bytes, raw, (size_t)raw_bytes, &written) !=
+                               LITRYN_OK ||
+                           written != raw_bytes || !unfilter(raw, width, height))
+            ? LITRYN_ERROR_INVALID_ARGUMENT
+            : r;
+    r = r == LITRYN_OK ? litryn_allocate(a, (size_t)pixel_bytes, 1, &pixels) : r;
+    for (uint32_t y = 0; r == LITRYN_OK && y < height; ++y)
+    {
+        const unsigned char *in = (const unsigned char *)raw + (size_t)y * ((size_t)width + 1) + 1;
+        unsigned char *to = (unsigned char *)pixels + (size_t)y * width * 4;
+        for (size_t x = 0; x < width; ++x)
+        {
+            if (in[x] >= entries)
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+                break;
+            }
+            memcpy(to + 4 * x, table + 3 * (size_t)in[x], 3);
+            to[4 * x + 3] = in[x] < alpha_count ? alphas[in[x]] : 255;
+        }
+    }
+    if (raw)
+    {
+        litryn_deallocate(a, raw, (size_t)raw_bytes, 1);
+    }
+    if (gathered)
+    {
+        litryn_deallocate(a, gathered, idat_bytes, 1);
+    }
+    if (r != LITRYN_OK && pixels)
+    {
+        litryn_deallocate(a, pixels, (size_t)pixel_bytes, 1);
+        pixels = NULL;
+    }
+    *rgba = pixels;
+    return r;
 }
 
 litryn_result litryn_effect_render(litryn_allocator a, const litryn_effect_item *items,
@@ -1595,14 +1875,29 @@ litryn_result litryn_effect_render(litryn_allocator a, const litryn_effect_item 
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    if ((litryn_u64)g->width * g->height > SIZE_MAX)
+    {
+        return LITRYN_ERROR_OUT_OF_MEMORY;
+    }
+    if (!image_valid(g->width, g->height, rgb, opacity, LITRYN_EFFECT_IDAT))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* The alpha plane first: past the memory there is, nothing is computed. */
+    *out = (litryn_effect_pixels){0};
     const size_t pixels = (size_t)g->width * g->height;
     void *memory = NULL;
     TRY(litryn_allocate(a, pixels, 1, &memory));
     unsigned char *alpha = memory;
     litryn_result r = litryn_effect_coverage(a, items, count, g, alpha);
     r = r == LITRYN_OK ? litryn_effect_blur(a, g, alpha) : r;
-    r = r == LITRYN_OK ? litryn_effect_image(a, alpha, g->width, g->height, rgb, opacity, out) : r;
-    litryn_deallocate(a, memory, pixels, 1);
+    r = r == LITRYN_OK
+            ? image_encode(a, alpha, g->width, g->height, rgb, opacity, LITRYN_EFFECT_IDAT, out)
+            : r;
+    if (memory)
+    {
+        litryn_deallocate(a, memory, pixels, 1);
+    }
     return r;
 }
 
@@ -1614,6 +1909,17 @@ litryn_result litryn_effect_render_feather(litryn_allocator a, const litryn_effe
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
+    if ((litryn_u64)g->width * g->height > SIZE_MAX)
+    {
+        return LITRYN_ERROR_OUT_OF_MEMORY;
+    }
+    static const unsigned white[3] = {255, 255, 255};
+    if (!image_valid(g->width, g->height, white, LITRYN_AFFINE_ONE, LITRYN_EFFECT_IDAT))
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    /* The alpha plane first, as litryn_effect_render's. */
+    *out = (litryn_effect_pixels){0};
     const size_t pixels = (size_t)g->width * g->height;
     void *memory = NULL;
     TRY(litryn_allocate(a, pixels, 1, &memory));
@@ -1624,10 +1930,12 @@ litryn_result litryn_effect_render_feather(litryn_allocator a, const litryn_effe
     {
         alpha[i] = alpha[i] > 127 ? (unsigned char)(2 * alpha[i] - 255) : 0;
     }
-    static const unsigned white[3] = {255, 255, 255};
-    r = r == LITRYN_OK
-            ? litryn_effect_image(a, alpha, g->width, g->height, white, LITRYN_AFFINE_ONE, out)
-            : r;
-    litryn_deallocate(a, memory, pixels, 1);
+    r = r == LITRYN_OK ? image_encode(a, alpha, g->width, g->height, white, LITRYN_AFFINE_ONE,
+                                      LITRYN_EFFECT_IDAT, out)
+                       : r;
+    if (memory)
+    {
+        litryn_deallocate(a, memory, pixels, 1);
+    }
     return r;
 }

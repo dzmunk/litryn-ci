@@ -16,8 +16,8 @@ static bool frame_reuse_paint(const litryn_text_layout_request *input,
     q.reuse = reuse;
     litryn_vector expected_svg;
     litryn_text_svg_work work;
-    CHECK(litryn_text_svg_fragment(allocator, expected, svg_limits(), &expected_svg, &work) ==
-          LITRYN_OK);
+    CHECK(litryn_text_svg_fragment_observe(allocator, expected, svg_limits(), &expected_svg, &work,
+                                           NULL, NULL) == LITRYN_OK);
     for (unsigned warm = 0; warm < 2; ++warm)
     {
         litryn_text_layout_report r;
@@ -28,8 +28,8 @@ static bool frame_reuse_paint(const litryn_text_layout_request *input,
         litryn_text_display_view view;
         CHECK(litryn_text_display_get(r.display, &view) == LITRYN_OK);
         litryn_vector svg;
-        CHECK(litryn_text_svg_fragment(allocator, r.display, svg_limits(), &svg, &work) ==
-                  LITRYN_OK &&
+        CHECK(litryn_text_svg_fragment_observe(allocator, r.display, svg_limits(), &svg, &work,
+                                               NULL, NULL) == LITRYN_OK &&
               svg_metadata(&svg, &view) && svg.length == expected_svg.length &&
               !memcmp(svg.data, expected_svg.data, svg.length));
         litryn_vector_destroy(&svg);
@@ -70,7 +70,8 @@ static bool story_answers(void)
                  1));
     CHECK(litryn_authored_result_has_locators(f.authored));
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build(system, f.source, source_id, f.authored, &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(system, f.source, source_id, f.authored, NULL, NULL,
+                                            &graph) == LITRYN_OK &&
           graph.result);
     litryn_document_request dq = document_request(&f);
     dq.document.publishing = graph.result;
@@ -78,11 +79,11 @@ static bool story_answers(void)
     litryn_document_report document;
     CHECK(litryn_document_evaluate(system, &dq, &document) == LITRYN_OK && document.result);
     litryn_evaluated_report semantic;
-    CHECK(litryn_document_preview(
-              system, document.result, 919,
-              (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000},
-              &semantic) == LITRYN_OK &&
-          semantic.view);
+    CHECK(
+        litryn_document_preview(system, document.result, NULL, 919,
+                                (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000},
+                                &semantic) == LITRYN_OK &&
+        semantic.view);
     const litryn_forward_limits limits = {10000,  200000,  2000000, 64000000,
                                           100000, 1000000, 10000,   10000};
     litryn_visual_answers first_answers = {0};
@@ -151,7 +152,8 @@ static bool story_answers(void)
     litryn_visual_answers_destroy(&first_answers);
     litryn_evaluated_destroy(semantic.view);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     printf("PASS story Text admissions kept by locator, verified\n");
     return true;
@@ -164,11 +166,11 @@ static bool story_source_authority(fixture *f, const litryn_publishing *graph,
 {
     const litryn_allocator system = litryn_allocator_system();
     litryn_evaluated_report semantic;
-    CHECK(litryn_document_preview(
-              system, document, 919,
-              (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000},
-              &semantic) == LITRYN_OK &&
-          semantic.view);
+    CHECK(
+        litryn_document_preview(system, document, NULL, 919,
+                                (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000},
+                                &semantic) == LITRYN_OK &&
+        semantic.view);
     litryn_evaluated_snapshot view;
     CHECK(litryn_evaluated_get(semantic.view, &view) == LITRYN_OK);
     const litryn_forward_limits limits = {10000,  200000,  2000000, 64000000,
@@ -219,7 +221,8 @@ static bool story_source_authority(fixture *f, const litryn_publishing *graph,
     litryn_authored_result *other;
     CHECK(litryn_authored_lower_full(system, f->source, f->syntax, source_id, &other) == LITRYN_OK);
     litryn_publishing_report other_graph;
-    CHECK(litryn_publishing_build(system, f->source, source_id, other, &other_graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(system, f->source, source_id, other, NULL, NULL,
+                                            &other_graph) == LITRYN_OK &&
           other_graph.result);
     litryn_publishing_view other_model;
     CHECK(litryn_publishing_get(other_graph.result, &other_model) == LITRYN_OK &&
@@ -243,7 +246,7 @@ static bool story_source_authority(fixture *f, const litryn_publishing *graph,
                     LITRYN_VISUAL_FORWARD_INPUT;
     }
     CHECK(forwards == 1);
-    litryn_publishing_destroy(other_graph.result);
+    litryn_publishing_report_destroy(&other_graph);
     litryn_authored_result_destroy(other);
     const litryn_forward_target *target = targets.targets.data;
     CHECK(target->kind == LITRYN_FORWARD_TARGET_TEXT);
@@ -266,15 +269,15 @@ static bool story_source_authority(fixture *f, const litryn_publishing *graph,
               LITRYN_OK);
     litryn_source *same_bytes;
     CHECK(litryn_source_create(system, before, length, &same_bytes) == LITRYN_OK);
-    CHECK(litryn_publishing_build(system, same_bytes, source_id, f->authored, &other_graph) ==
-              LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(system, same_bytes, source_id, f->authored, NULL, NULL,
+                                            &other_graph) == LITRYN_OK &&
           other_graph.result);
     other_admission.publishing = other_graph.result;
     CHECK(litryn_visual_targets_create(system, semantic.view, same_bytes, f->syntax, f->authored,
                                        limits, other_admission,
                                        &refused) == LITRYN_ERROR_REVISION_MISMATCH &&
           !memcmp(&refused, &marker, sizeof(refused)));
-    litryn_publishing_destroy(other_graph.result);
+    litryn_publishing_report_destroy(&other_graph);
     litryn_source_destroy(same_bytes);
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
@@ -318,11 +321,11 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
     litryn_text_display_view paint;
     CHECK(litryn_text_display_get(display, &paint) == LITRYN_OK && paint.framed);
     litryn_evaluated_report semantic;
-    CHECK(litryn_document_preview(
-              a, document, paint.publication,
-              (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000, 1000000, 1000},
-              &semantic) == LITRYN_OK &&
-          semantic.view);
+    CHECK(
+        litryn_document_preview(a, document, NULL, paint.publication,
+                                (litryn_evaluated_limits){4000000, 200000, 2000000, 1000, 64000000},
+                                &semantic) == LITRYN_OK &&
+        semantic.view);
     litryn_render_frame *frame;
     CHECK(litryn_render_frame_create(
               a, display, semantic.view,
@@ -345,13 +348,14 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
     CHECK(litryn_native_gap_create(a, frame, &targets,
                                    (litryn_native_gap_limits){10000, 2000000, 96000000, 64000000},
                                    &gaps) == LITRYN_OK);
-    const litryn_inspection_limits il = {2000000, 96000000, 1000,  2000000,
-                                         1000,    200000,   false, false};
+    const litryn_inspection_limits il = {2000000, 96000000, 1000,  2000000, 1000,
+                                         200000,  false,    false, 0};
     const litryn_native_edit_limits el = {10000,    400000, 200000, 64000000, 2000000, 200000,
                                           64000000, 10000,  10000,  10000,    false,   false};
     litryn_native_inspection *inspection;
-    CHECK(litryn_inspection_capture(a, (litryn_allocator){0}, frame, bounds.data, bounds.length,
-                                    &targets, &gaps, NULL, il, &inspection, NULL) == LITRYN_OK);
+    CHECK(litryn_inspection_capture_bands(a, (litryn_allocator){0}, frame, bounds.data,
+                                          bounds.length, &targets, &gaps, NULL, NULL, 0, il,
+                                          &inspection, NULL) == LITRYN_OK);
     litryn_native_edit_capture capture;
     CHECK(litryn_native_edit_capture_create(a, (litryn_allocator){0}, frame, inspection, &targets,
                                             &gaps, f->authored, NULL, el, &capture) == LITRYN_OK);
@@ -386,9 +390,9 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
             const litryn_allocator c = test_allocator_make(&copies);
             litryn_native_inspection *again = NULL;
             litryn_native_edit_capture again_edit = {0};
-            litryn_result r =
-                litryn_inspection_capture(c, share ? a : (litryn_allocator){0}, frame, bounds.data,
-                                          bounds.length, &targets, &gaps, &reuse, il, &again, NULL);
+            litryn_result r = litryn_inspection_capture_bands(
+                c, share ? a : (litryn_allocator){0}, frame, bounds.data, bounds.length, &targets,
+                &gaps, &reuse, NULL, 0, il, &again, NULL);
             if (r == LITRYN_OK)
             {
                 r = litryn_native_edit_capture_create(c, share ? a : (litryn_allocator){0}, frame,
@@ -459,7 +463,8 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
                           test_cell(again_edit.geometry, i).logical_after_word ==
                               test_cell(capture.geometry, i).logical_after_word);
                 }
-                CHECK(litryn_native_edit_sources_equal(&capture, &again_edit));
+                CHECK(capture.stop_count == again_edit.stop_count &&
+                      litryn_native_edit_sources_equal(&capture, &again_edit, capture.stop_count));
             }
             litryn_native_edit_capture_destroy(&again_edit);
             litryn_native_inspection_destroy(again);
@@ -578,7 +583,7 @@ static bool story_frame_inspection(fixture *f, const litryn_publishing *graph,
                               native.component_count * 16 + native.region_count * 104 +
                               native.contributor_count * 8 + bridge * 96;
         unsigned char *wire = packet.data;
-        CHECK(wire[3] == 15 && wire[offset + 80] == 14);
+        CHECK(wire[3] == 16 && wire[offset + 80] == 14);
         for (size_t j = 0; j < 8; ++j)
             CHECK(wire[offset + 24 + j] == 255);
         const size_t changed[] = {0, 8, 16, 24, 32, 40, 48, 56, 64, 72, 80, 88};
@@ -681,12 +686,12 @@ static bool story_presentation(const fixture *f, const litryn_publishing *graph,
     test_allocator_state memory = {0};
     const litryn_allocator allocator = test_allocator_make(&memory);
     litryn_live_native_policy policy = {.fonts = fonts,
+                                        .hyphenation = TEST_HYPHENATION,
                                         .publishing = graph,
                                         .story = story,
                                         .direct_story = true,
                                         .update_sections = true};
-    const litryn_evaluated_limits limits = {4000000,  200000,  2000000, 1000,
-                                            64000000, 1000000, 1000};
+    const litryn_evaluated_limits limits = {4000000, 200000, 2000000, 1000, 64000000};
     litryn_native_presentation result = {0}, control = {0};
     litryn_native_report report;
     CHECK(litryn_native_presentation_create(allocator, document, f->source, f->syntax, f->authored,
@@ -695,9 +700,9 @@ static bool story_presentation(const fixture *f, const litryn_publishing *graph,
     CHECK(report.phase == LITRYN_NATIVE_READY && report.packet_bytes > 136 &&
           report.svg_bytes > 0 && report.layout.optimized && !report.layout.line_oriented &&
           report.layout.overset == (story == 0 || story == 2));
-    CHECK(presentation_contains(&result.html, story == 1   ? "\"story\":\"77686f6c65\""
+    CHECK(presentation_contains(&result.html, story == 1   ? "\"story\":\"77686f6c652d74657874\""
                                               : story == 2 ? "\"story\":\"72656164696e67\""
-                                              : story == 3 ? "\"story\":\"626c616e6b\""
+                                              : story == 3 ? "\"story\":\"626c616e6b2d74657874\""
                                                            : "\"story\":\"73\"") &&
           presentation_contains(&result.html, (story == 1 || story == 3) ? "\"overset\":false"
                                                                          : "\"overset\":true") &&
@@ -823,7 +828,7 @@ static bool story_presentation(const fixture *f, const litryn_publishing *graph,
 }
 #endif
 
-/* A paragraph box's insets in framed layout (LANGUAGE_12 §6): the left and right ones narrow the
+/* A paragraph box's insets in framed layout (LANGUAGE §6): the left and right ones narrow the
  * paragraph's measure, so its lines break again, and the left one moves them, in either direction;
  * the top and bottom ones are spacing before and after it. Plans are keyed by both insets apart:
  * equal insets reuse, a changed inset (even a swap that keeps their sum) composes afresh, and what
@@ -831,7 +836,7 @@ static bool story_presentation(const fixture *f, const litryn_publishing *graph,
 static bool frame_box_insets(void)
 {
     const char *source =
-        "\\style(basic, font-family:\"Tinos\",font-size:12pt, objective:fit-first,align:start)\n"
+        "\\style(basic, font-family:\"Tinos\",font-size:12pt, align:start)\n"
         "\\document(style: basic)\n"
         "\\page(p,width:6in,height:9in,bleed:0in){\n"
         "  \\frame(f,x:1in,y:1in,width:3in,height:7in,inset:0in,gutter:0in,columns:1)\n"
@@ -844,8 +849,8 @@ static bool frame_box_insets(void)
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
           graph.result);
     litryn_document_request dq = document_request(&f);
     dq.document.publishing = graph.result;
@@ -858,7 +863,7 @@ static bool frame_box_insets(void)
     test_allocator_state memory = {0};
     litryn_font_opentype *fonts;
     CHECK(open_fonts(&fonts_memory, &fonts, 0));
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&memory)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&memory)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     const litryn_layout_unit inch = LITRYN_LAYOUT_ONE_INCH;
@@ -945,10 +950,11 @@ static bool frame_box_insets(void)
           r.reuse_hits == 2 && r.reuse_misses == 1);
     litryn_vector warm_svg, cold_svg;
     litryn_text_svg_work work;
-    CHECK(litryn_text_svg_fragment(test_allocator_make(&memory), r.display, svg_limits(), &warm_svg,
-                                   &work) == LITRYN_OK &&
-          litryn_text_svg_fragment(test_allocator_make(&memory), boxed.display, svg_limits(),
-                                   &cold_svg, &work) == LITRYN_OK);
+    CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&memory), r.display, svg_limits(),
+                                           &warm_svg, &work, NULL, NULL) == LITRYN_OK &&
+          litryn_text_svg_fragment_observe(test_allocator_make(&memory), boxed.display,
+                                           svg_limits(), &cold_svg, &work, NULL,
+                                           NULL) == LITRYN_OK);
     CHECK(warm_svg.length == cold_svg.length &&
           !memcmp(warm_svg.data, cold_svg.data, cold_svg.length));
     litryn_vector_destroy(&warm_svg);
@@ -976,7 +982,8 @@ static bool frame_box_insets(void)
     litryn_text_display_destroy(plain.display);
     litryn_font_opentype_destroy(fonts);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     CHECK(!memory.live_count && !memory.metadata_error);
     puts("PASS box insets narrow and move a paragraph, space it, and key its plan");
@@ -999,22 +1006,22 @@ static bool indent_layout(const char *body, const litryn_layout_unit indents[3],
                           size_t *hits, size_t *misses)
 {
     char source[4096];
-    const int n = snprintf(
-        source, sizeof(source),
-        "\\style(basic, font-family:\"Tinos\",font-size:12pt, objective:fit-first,align:justify,"
-        "word-spacing:(min:75%%,max:150%%))\n"
-        "\\document(style: basic)\n"
-        "\\page(p,width:6in,height:9in,bleed:0in){\n"
-        "  \\frame(f,x:1in,y:1in,width:3in,height:7in,inset:0in,gutter:0in,columns:1)\n"
-        "}\n"
-        "\\story(s,through:[f]){%s}\n",
-        body);
+    const int n =
+        snprintf(source, sizeof(source),
+                 "\\style(basic, font-family:\"Tinos\",font-size:12pt, align:justify,"
+                 "word-spacing:(min:75%%,max:150%%))\n"
+                 "\\document(style: basic)\n"
+                 "\\page(p,width:6in,height:9in,bleed:0in){\n"
+                 "  \\frame(f,x:1in,y:1in,width:3in,height:7in,inset:0in,gutter:0in,columns:1)\n"
+                 "}\n"
+                 "\\story(s,through:[f]){%s}\n",
+                 body);
     CHECK(n > 0 && (size_t)n < sizeof(source));
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
           graph.result);
     litryn_document_request dq = document_request(&f);
     dq.document.publishing = graph.result;
@@ -1027,7 +1034,7 @@ static bool indent_layout(const char *body, const litryn_layout_unit indents[3],
     test_allocator_state memory = {0};
     litryn_font_opentype *fonts;
     CHECK(open_fonts(&fonts_memory, &fonts, 0));
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&memory)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&memory)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_block_layout_spacing spacing[3] = {{0, after}, {0}, {0}};
@@ -1070,10 +1077,10 @@ static bool indent_layout(const char *body, const litryn_layout_unit indents[3],
               reference.display);
         litryn_vector a, z;
         litryn_text_svg_work work;
-        CHECK(litryn_text_svg_fragment(test_allocator_make(&memory), report.display, svg_limits(),
-                                       &a, &work) == LITRYN_OK &&
-              litryn_text_svg_fragment(test_allocator_make(&memory), reference.display,
-                                       svg_limits(), &z, &work) == LITRYN_OK);
+        CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&memory), report.display,
+                                               svg_limits(), &a, &work, NULL, NULL) == LITRYN_OK &&
+              litryn_text_svg_fragment_observe(test_allocator_make(&memory), reference.display,
+                                               svg_limits(), &z, &work, NULL, NULL) == LITRYN_OK);
         CHECK(a.length == z.length && !memcmp(a.data, z.data, a.length));
         litryn_vector_destroy(&a);
         litryn_vector_destroy(&z);
@@ -1081,7 +1088,8 @@ static bool indent_layout(const char *body, const litryn_layout_unit indents[3],
     }
     litryn_text_display_destroy(report.display);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count &&
@@ -1089,7 +1097,7 @@ static bool indent_layout(const char *body, const litryn_layout_unit indents[3],
     return true;
 }
 
-/* First and end indents (LANGUAGE_12 §4): a paragraph's first line is narrowed by its first
+/* First and end indents (LANGUAGE §4): a paragraph's first line is narrowed by its first
  * indent and, left to right, starts that much further in, a negative one hanging it back toward
  * the start edge; an end indent narrows every line at the end edge, which right to left is the
  * left one, so there it moves the lines. Justified lines fill exactly what is left. Plans key the
@@ -1201,22 +1209,22 @@ static bool frame_lines(const char *settings, const char *width, const char *bod
                         size_t capacity, size_t *lines)
 {
     char source[1024];
-    const int n = snprintf(
-        source, sizeof(source),
-        "\\style(basic, font-family:\"Tinos\",font-size:12pt, objective:fit-first,align:start)\n"
-        "\\document(style: basic)\n"
-        "\\style(probe, %s)\n"
-        "\\page(p,width:6in,height:4in,bleed:0in){\n"
-        "  \\frame(f,x:1in,y:1in,width:%s,height:2in,inset:0in,gutter:0in,columns:1)\n"
-        "}\n"
-        "\\story(s,through:[f]){\\block(probe){%s}}\n",
-        settings, width, body);
+    const int n =
+        snprintf(source, sizeof(source),
+                 "\\style(basic, font-family:\"Tinos\",font-size:12pt, align:start)\n"
+                 "\\document(style: basic)\n"
+                 "\\style(probe, %s)\n"
+                 "\\page(p,width:6in,height:4in,bleed:0in){\n"
+                 "  \\frame(f,x:1in,y:1in,width:%s,height:2in,inset:0in,gutter:0in,columns:1)\n"
+                 "}\n"
+                 "\\story(s,through:[f]){\\block(probe){%s}}\n",
+                 settings, width, body);
     CHECK(n > 0 && (size_t)n < sizeof(source));
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
           graph.result && graph.outcome == LITRYN_PUBLISHING_READY);
     litryn_document_request dq = document_request(&f);
     dq.document.publishing = graph.result;
@@ -1229,7 +1237,7 @@ static bool frame_lines(const char *settings, const char *width, const char *bod
     test_allocator_state memory = {0};
     litryn_font_opentype *fonts;
     CHECK(open_fonts(&fonts_memory, &fonts, 0));
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&memory)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&memory)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_text_layout_frames frames = {.publishing = graph.result};
@@ -1261,7 +1269,8 @@ static bool frame_lines(const char *settings, const char *width, const char *bod
     *lines = view.line_count;
     litryn_text_display_destroy(report.display);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count &&
@@ -1288,7 +1297,7 @@ static bool path_layout(const char *along, const char *options, const char *body
     char source[1024];
     const int n = snprintf(
         source, sizeof(source),
-        "\\style(basic, font-family:\"Tinos\",font-size:12pt, objective:fit-first,align:start)\n"
+        "\\style(basic, font-family:\"Tinos\",font-size:12pt, align:start, hyphenate:false)\n"
         "\\document(style: basic)\n"
         "\\page(p,width:6in,height:4in,bleed:0in){\n"
         "  \\frame(f,x:1in,y:1in,along:%s%s)\n"
@@ -1299,8 +1308,8 @@ static bool path_layout(const char *along, const char *options, const char *body
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
           graph.result && graph.outcome == LITRYN_PUBLISHING_READY);
     litryn_document_request dq = document_request(&f);
     dq.document.publishing = graph.result;
@@ -1313,7 +1322,7 @@ static bool path_layout(const char *along, const char *options, const char *body
     test_allocator_state memory = {0};
     litryn_font_opentype *fonts;
     CHECK(open_fonts(&fonts_memory, &fonts, 0));
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&memory)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&memory)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_text_layout_frames frames = {.publishing = graph.result};
@@ -1357,7 +1366,8 @@ static bool path_layout(const char *along, const char *options, const char *body
     }
     litryn_text_display_destroy(report.display);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count &&
@@ -1463,7 +1473,7 @@ static void walk_zigzag(double at, double place[2], double turn[2])
     walk_path(zigzag_points, 4, at, place, turn);
 }
 
-/* Text on a path (STATUS "Text on a path"): every glyph of a line set along a zigzag stands where
+/* Text on a path: every glyph of a line set along a zigzag stands where
  * an independent walk of the path in binary64 puts it, from the same line set along a straight
  * path of the same reach: its cluster's middle at that distance along the path, its offset from
  * there turned to the chord, read forwards (path-side: top) and backwards (bottom); a second
@@ -1547,7 +1557,7 @@ static bool path_text_places(void)
     return true;
 }
 
-/* path-align (STATUS "Text on a path"): the line standing on the path is the baseline, the
+/* path-align: the line standing on the path is the baseline, the
  * ascender line (the face's ascender at size above it: the text hangs from the path), the
  * descender line (the text stands on it) or midway, so every glyph stands where the walk puts it
  * from its offset to that line, along a zigzag read forwards and backwards. */
@@ -1612,7 +1622,7 @@ static void walk_steep(double at, double place[2], double turn[2])
     walk_path(steep_points, 3, at, place, turn);
 }
 
-/* path-effect (STATUS "Text on a path"): each cluster's axes from the definition in binary64, t
+/* path-effect: each cluster's axes from the definition in binary64, t
  * the walk's direction (reversed backwards), n = (-ty, tx), s the sign of tx: skew (t, (0, s)),
  * ribbon ((s, 0), n), stair upright, gravity its block axis g the unit vector from its place to
  * the centre of the path's bounds, negated where g . n < 0, its inline axis (gy, -gx); every glyph
@@ -1756,22 +1766,22 @@ static bool tab_glyphs(const char *stops, const char *body, litryn_layout_unit *
                        size_t *count)
 {
     char source[1024];
-    const int n = snprintf(
-        source, sizeof(source),
-        "\\style(basic, font-family:\"Tinos\",font-size:12pt, objective:fit-first,align:start)\n"
-        "\\document(style: basic)\n"
-        "\\style(tabs, %s)\n"
-        "\\page(p,width:6in,height:4in,bleed:0in){\n"
-        "  \\frame(f,x:1in,y:1in,width:4in,height:2in,inset:0in,gutter:0in,columns:1)\n"
-        "}\n"
-        "\\story(s,through:[f]){\\block(tabs){%s}}\n",
-        stops, body);
+    const int n =
+        snprintf(source, sizeof(source),
+                 "\\style(basic, font-family:\"Tinos\",font-size:12pt, align:start)\n"
+                 "\\document(style: basic)\n"
+                 "\\style(tabs, %s)\n"
+                 "\\page(p,width:6in,height:4in,bleed:0in){\n"
+                 "  \\frame(f,x:1in,y:1in,width:4in,height:2in,inset:0in,gutter:0in,columns:1)\n"
+                 "}\n"
+                 "\\story(s,through:[f]){\\block(tabs){%s}}\n",
+                 stops, body);
     CHECK(n > 0 && (size_t)n < sizeof(source));
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
           graph.result && graph.outcome == LITRYN_PUBLISHING_READY);
     litryn_document_request dq = document_request(&f);
     dq.document.publishing = graph.result;
@@ -1784,7 +1794,7 @@ static bool tab_glyphs(const char *stops, const char *body, litryn_layout_unit *
     test_allocator_state memory = {0};
     litryn_font_opentype *fonts;
     CHECK(open_fonts(&fonts_memory, &fonts, 0));
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&memory)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&memory)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_text_layout_frames frames = {.publishing = graph.result};
@@ -1808,7 +1818,8 @@ static bool tab_glyphs(const char *stops, const char *body, litryn_layout_unit *
     *count = view.draw_count;
     litryn_text_display_destroy(report.display);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count &&
@@ -1824,7 +1835,7 @@ static bool tab_draws(const char *stops, const char *body, litryn_layout_unit *o
     return tab_glyphs(stops, body, origin, advance, glyph, capacity, count);
 }
 
-/* Tabs (LANGUAGE_12 §4): the text after a tab starts at the next stop, measured from the line's
+/* Tabs (LANGUAGE §4): the text after a tab starts at the next stop, measured from the line's
  * content start: the explicit `tab-stops` first, then every `tab-size`; at an end stop it ends
  * there, at a centre stop it is centred on it, and `at: end` is the line's end. Spaces beside a
  * tab merge into it. Each distance is this test's own arithmetic over the stops written. */
@@ -1851,6 +1862,17 @@ static bool tab_stops_place_text(void)
     CHECK(n == 7 && at[4] == 2 * inch); /* A, tab, 1 2 . 5 0. */
     CHECK(tab_draws("tab-stops: [(at: 2in, align: decimal)]", "A\\tab 125", at, width, 32, &n));
     CHECK(n == 5 && at[4] + width[4] == 2 * inch);
+    /* Any number of stops: thirteen, a quarter inch apart, each letter at its own. */
+    CHECK(tab_draws("tab-stops: [0.25in, 0.5in, 0.75in, 1in, 1.25in, 1.5in, 1.75in, 2in, 2.25in, "
+                    "2.5in, 2.75in, 3in, 3.25in]",
+                    "A\\tab B\\tab C\\tab D\\tab E\\tab F\\tab G\\tab H\\tab I\\tab J\\tab K\\tab "
+                    "L\\tab M\\tab N",
+                    at, width, 32, &n));
+    CHECK(n == 27);
+    for (size_t k = 0; k < 14; ++k)
+    {
+        CHECK(at[2 * k] == (litryn_layout_unit)k * inch / 4);
+    }
     /* A tab inside \\verbatim is a tab: B at the default stop, where \\tab puts it. */
     CHECK(tab_draws("tab-stops: []", "A\\tab B", at, width, 32, &n));
     CHECK(n == 3 && at[2] > 0);
@@ -1858,11 +1880,182 @@ static bool tab_stops_place_text(void)
     CHECK(tab_draws("tab-stops: []", "\\verbatim{A\tB}", at, width, 32, &n));
     CHECK(n == 3 && at[2] == stop);
     puts("PASS tabs: text at each stop, ending at end stops, centred on centre stops, on its "
-         "decimal point at decimal stops; verbatim tabs");
+         "decimal point at decimal stops, any number of stops; verbatim tabs");
     return true;
 }
 
-/* Leaders (LANGUAGE_12 §4): the gap a tab opens before a stop with a leader holds as many whole
+/* Whether one of the n draws shows glyph g with its left edge at `left` (or, when `right`, its
+ * right edge there). */
+static bool draw_edge(const litryn_layout_unit *at, const litryn_layout_unit *width,
+                      const litryn_u32 *glyph, size_t n, litryn_u32 g, litryn_layout_unit edge,
+                      bool right)
+{
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (glyph[i] == g && (right ? at[i] + width[i] : at[i]) == edge)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+/* Tabs in a right-to-left paragraph (LANGUAGE §4, §6): stops are measured from the line's
+ * start edge, its right one, so each stop's text starts there and runs leftward, `at: end` is the
+ * left edge, a decimal stop's full stop has its edge facing the tab at the stop whichever way the
+ * number itself runs, and a leader's grid counts from the right. In a left-to-right paragraph, a
+ * right-to-left number's full stop stands the same way. Every line here is filled by an end stop,
+ * so its content start is the frame's left edge; each place is this test's own arithmetic. */
+static bool tab_stops_mirror_right_to_left(void)
+{
+    const litryn_layout_unit inch = LITRYN_LAYOUT_ONE_INCH;
+    litryn_layout_unit at[256], width[256];
+    litryn_u32 glyph[256];
+    size_t n = 0;
+    /* The glyphs of A, B, the full stop and 2, and the full stop's width. */
+    CHECK(tab_glyphs("tab-stops: []", "AB.2", at, width, glyph, 256, &n));
+    CHECK(n == 4);
+    const litryn_u32 a = glyph[0], b = glyph[1], dot = glyph[2], two = glyph[3];
+    const litryn_layout_unit dot_width = width[2];
+    /* A at the right edge, B ending at the stop 1in from it, 12 starting at the left edge. */
+    CHECK(tab_glyphs("direction: rtl, tab-stops: [1in, (at: end, align: end)]", "A\\tab B\\tab 12",
+                     at, width, glyph, 256, &n));
+    CHECK(n == 6 && draw_edge(at, width, glyph, n, a, 4 * inch, true) &&
+          draw_edge(at, width, glyph, n, b, 3 * inch, true));
+    for (size_t i = 0; i < n; ++i)
+    {
+        CHECK(at[i] >= 0 && at[i] + width[i] <= 4 * inch);
+    }
+    CHECK(draw_edge(at, width, glyph, n, glyph[0] == two ? glyph[1] : glyph[0], 0, false));
+    /* A decimal stop 2in from the right: 12.5 runs left to right, so its full stop's right edge,
+     * the one facing the tab, stands there (two digits on one side, one on the other, so the
+     * sides differ); 12.50 in a left-to-right paragraph has its left. */
+    CHECK(tab_glyphs("direction: rtl, tab-stops: [(at: 2in, align: decimal), (at: end, "
+                     "align: end)]",
+                     "A\\tab 12.5\\tab B", at, width, glyph, 256, &n));
+    CHECK(draw_edge(at, width, glyph, n, dot, 2 * inch, true) &&
+          draw_edge(at, width, glyph, n, b, 0, false));
+    CHECK(tab_glyphs("tab-stops: [(at: 2in, align: decimal)]", "A\\tab 12.50", at, width, glyph,
+                     256, &n));
+    CHECK(draw_edge(at, width, glyph, n, dot, 2 * inch, false));
+    /* Hebrew in a left-to-right paragraph runs right to left: its full stop's left edge, facing
+     * the tab, at the stop, the letters logically before it to its right. */
+    CHECK(tab_glyphs("tab-stops: [(at: 2in, align: decimal)]", "A\\tab \xd7\x90\xd7\x91.\xd7\x92",
+                     at, width, glyph, 256, &n));
+    CHECK(draw_edge(at, width, glyph, n, dot, 2 * inch, false));
+
+    /* Several runs after a decimal tab, each measured on the page: Hebrew text with its full
+     * stop in a right-to-left paragraph (its letters before it on the tab's side); a number
+     * after Hebrew in a left-to-right paragraph (the Hebrew group shows the number first, so
+     * only 12 stands before the full stop); Hebrew whose full stop a later number follows (that
+     * number on the tab's side); Hebrew then a number in a right-to-left paragraph (the Hebrew
+     * and the 5 on the tab's side). */
+    static const struct
+    {
+        const char *stops, *body;
+        bool right;
+    } decimals[] = {
+        {"direction: rtl, tab-stops: [(at: 2in, align: decimal), (at: end, align: end)]",
+         "\xd7\x90\\tab \xd7\x90\xd7\x91.\xd7\x92\xd7\x93\xd7\x94\\tab B", true},
+        {"tab-stops: [(at: 2in, align: decimal)]", "A\\tab \xd7\x90\xd7\x91 12.5", false},
+        {"tab-stops: [(at: 2in, align: decimal)]", "A\\tab \xd7\x90\xd7\x91. 12", false},
+        {"direction: rtl, tab-stops: [(at: 2in, align: decimal), (at: end, align: end)]",
+         "\xd7\x90\\tab \xd7\x90\xd7\x91 12.5\\tab B", true},
+    };
+
+    for (size_t i = 0; i < sizeof(decimals) / sizeof(*decimals); ++i)
+    {
+        CHECK(tab_glyphs(decimals[i].stops, decimals[i].body, at, width, glyph, 256, &n));
+        CHECK(draw_edge(at, width, glyph, n, dot, 2 * inch, decimals[i].right));
+    }
+    /* With letter spacing, the full stop's box, its glyph and its own spacing (logically after
+     * it), has its edge facing the tab at the stop: in a right-to-left paragraph, 12.2's spacing
+     * after the full stop lies on its right, so the 2 after it starts at the stop; for Hebrew in
+     * a left-to-right one, the spacing lies on the full stop's left, so the gimel before it (the
+     * line's last letter, which takes none) ends at the stop. */
+    CHECK(tab_glyphs("direction: rtl, tracking: 0.05em, tab-stops: [(at: 2in, align: decimal), "
+                     "(at: end, align: end)]",
+                     "A\\tab 12.2\\tab B", at, width, glyph, 256, &n));
+    CHECK(draw_edge(at, width, glyph, n, two, 2 * inch, false) &&
+          !draw_edge(at, width, glyph, n, dot, 2 * inch, true));
+    CHECK(tab_glyphs("tab-stops: []", "\xd7\x92", at, width, glyph, 256, &n));
+    CHECK(n == 1);
+    const litryn_u32 gimel = glyph[0];
+    CHECK(tab_glyphs("tracking: 0.05em, tab-stops: [(at: 2in, align: decimal)]",
+                     "A\\tab \xd7\x90\xd7\x91.\xd7\x92", at, width, glyph, 256, &n));
+    CHECK(draw_edge(at, width, glyph, n, gimel, 2 * inch, true) &&
+          !draw_edge(at, width, glyph, n, dot, 2 * inch, false));
+
+    /* The line search measures a decimal stop's text as the composed line places it: Hebrew
+     * whose eight letters before its full stop stand after it on the page, so the line reaches
+     * past the stop by those letters, and a number in a right-to-left paragraph whose seven
+     * digits before its full stop stand beyond it. Each fits a wide frame on one line and breaks
+     * in one too narrow for the placed line, though wide enough for the logical measure, with
+     * the paragraph composer and the line-by-line one (the index's tabbed widths). */
+    static const struct
+    {
+        const char *settings, *body;
+    } fits[] = {
+        {"tab-stops: [(at: 2in, align: decimal)]",
+         "A\\tab \xd7\x90\xd7\x91\xd7\x92\xd7\x93\xd7\x94\xd7\x95\xd7\x96\xd7\x97."
+         "\xd7\x98 xxxx yy"},
+        {"direction: rtl, tab-stops: [(at: 2in, align: decimal)]",
+         "\xd7\x90\\tab 1234567.8 \xd7\x90\xd7\x91 \xd7\x92\xd7\x93"},
+        {"composer: line, tab-stops: [(at: 2in, align: decimal)]",
+         "A\\tab \xd7\x90\xd7\x91\xd7\x92\xd7\x93\xd7\x94\xd7\x95\xd7\x96\xd7\x97."
+         "\xd7\x98 xxxx yy"},
+        {"composer: line, direction: rtl, tab-stops: [(at: 2in, align: decimal)]",
+         "\xd7\x90\\tab 1234567.8 \xd7\x90\xd7\x91 \xd7\x92\xd7\x93"},
+    };
+
+    for (size_t i = 0; i < sizeof(fits) / sizeof(*fits); ++i)
+    {
+        char shown[256];
+        size_t lines = 0;
+        CHECK(frame_lines(fits[i].settings, "3.5in", fits[i].body, shown, sizeof(shown), &lines));
+        CHECK(lines == 1);
+        CHECK(frame_lines(fits[i].settings, "2.9in", fits[i].body, shown, sizeof(shown), &lines));
+        CHECK(lines == 2);
+    }
+    /* A left-to-right paragraph of Hebrew: the tab between Hebrew letters stands at the
+     * paragraph's level, so its stop is 1in from the left, the Hebrew after it starting there
+     * (its logically last letter, dalet, leftmost), and its leader's grid counts from the left. */
+    CHECK(tab_glyphs("tab-stops: []", "\xd7\x93", at, width, glyph, 256, &n));
+    CHECK(n == 1);
+    const litryn_u32 dalet = glyph[0];
+    CHECK(tab_glyphs("direction: ltr, tab-stops: [(at: 1in, leader: \".\")]",
+                     "\xd7\x90\xd7\x91\\tab \xd7\x92\xd7\x93", at, width, glyph, 256, &n));
+    CHECK(draw_edge(at, width, glyph, n, dalet, inch, false));
+    size_t grid = 0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (glyph[i] == dot)
+        {
+            CHECK(at[i] % dot_width == 0 && at[i] + dot_width <= inch);
+            ++grid;
+        }
+    }
+    CHECK(grid > 3);
+    /* A full-stop leader between A at the right and B at the left: every dot on the grid of its
+     * width counted from the right edge. */
+    CHECK(tab_glyphs("direction: rtl, tab-stops: [(at: end, align: end, leader: \".\")]",
+                     "A\\tab B", at, width, glyph, 256, &n));
+    size_t dots = 0;
+    for (size_t i = 0; i < n; ++i)
+    {
+        if (glyph[i] == dot)
+        {
+            CHECK((4 * inch - at[i]) % dot_width == 0);
+            ++dots;
+        }
+    }
+    CHECK(dots > 10 && draw_edge(at, width, glyph, n, b, 0, false));
+    puts("PASS tabs in a right-to-left paragraph: stops from the right edge, at: end the left, a "
+         "decimal stop's full stop facing the tab either way, leaders on a grid from the right");
+    return true;
+}
+
+/* Leaders (LANGUAGE §4): the gap a tab opens before a stop with a leader holds as many whole
  * repetitions of the leader, in the tab's own font and size, as fit on a grid of the leader's
  * width counted from the line's content start; the rest of the gap stays empty, and nothing else
  * on the line moves. The leader's glyphs and widths are read from the same text set as ordinary
@@ -1925,6 +2118,18 @@ static bool tab_leaders_fill_gaps(void)
     CHECK(tab_glyphs("tab-stops: [(at: 0.3in, leader: \"........\")]", "A\\tab B", at, width, glyph,
                      256, &n));
     CHECK(n == 3 && glyph[2] == b);
+    /* A leader of any length: twelve dots a repetition, each repetition on a grid of its width. */
+    CHECK(tab_glyphs("tab-stops: [(at: 3in, leader: \"............\")]", "A\\tab B", at, width,
+                     glyph, 256, &n));
+    CHECK(n > 3 + 24 && (n - 3) % 12 == 0 && at[n - 1] == 3 * inch && glyph[n - 1] == b);
+    const litryn_layout_unit repetition = at[14] - at[2];
+    CHECK(repetition > 11 * w && at[2] % repetition == 0);
+    for (k = 2; k + 1 < n; ++k)
+    {
+        CHECK(glyph[k] == dot && width[k] == 0);
+        CHECK((k - 2) % 12 != 0 ||
+              at[k] == at[2] + (litryn_layout_unit)((k - 2) / 12) * repetition);
+    }
     /* None for a tab ending its line, nor at a stop without a leader before one with it. */
     CHECK(tab_glyphs("tab-stops: [(at: 3in, leader: \".\")]", "A\\tab", at, width, glyph, 256, &n));
     for (k = 0; k < n; ++k)
@@ -1934,12 +2139,13 @@ static bool tab_leaders_fill_gaps(void)
     CHECK(tab_glyphs("tab-stops: [1in, (at: 3in, leader: \".\")]", "A\\tab B", at, width, glyph,
                      256, &n));
     CHECK(n == 3 && at[2] == inch);
-    puts("PASS tab leaders: whole repetitions in the tab's font on a grid from the line's start, "
+    puts("PASS tab leaders of any length: whole repetitions in the tab's font on a grid from the "
+         "line's start, "
          "none where none fits, at a line's end or at a stop without one");
     return true;
 }
 
-/* Drop caps (LANGUAGE_12 §4): what a frame 4in wide at x 1in sets of `body` under the styles
+/* Drop caps (LANGUAGE §4): what a frame 4in wide at x 1in sets of `body` under the styles
  * `styles` (`probe` for the paragraphs that test), its lines and draws, copied. */
 typedef struct cap_line
 {
@@ -1973,25 +2179,25 @@ static bool cap_reference;
 static bool cap_layout_with(const char *styles, const char *frame, const char *body, bool metrics,
                             cap_set *out)
 {
-    char source[2048];
-    const int n = snprintf(
-        source, sizeof(source),
-        /* The drop cap geometry below was measured with spaces from 75% to 150%. */
-        "\\style(basic, font-family:\"Tinos\",font-size:12pt, objective:fit-first,align:justify,"
-        "word-spacing:(min:75%%,max:150%%))\n"
-        "\\document(style: basic)\n"
-        "%s\n"
-        "\\page(p,width:6in,height:6in,bleed:0in){\n"
-        "  \\frame(f,x:1in,y:1in,width:4in,%s,inset:0in,gutter:0in)\n"
-        "}\n"
-        "\\story(s,through:[f]){%s}\n",
-        styles, frame, body);
+    char source[4096];
+    const int n =
+        snprintf(source, sizeof(source),
+                 /* The drop cap geometry below was measured with spaces from 75% to 150%. */
+                 "\\style(basic, font-family:\"Tinos\",font-size:12pt,align:justify,"
+                 "word-spacing:(min:75%%,max:150%%))\n"
+                 "\\document(style: basic)\n"
+                 "%s\n"
+                 "\\page(p,width:6in,height:6in,bleed:0in){\n"
+                 "  \\frame(f,x:1in,y:1in,width:4in,%s,inset:0in,gutter:0in)\n"
+                 "}\n"
+                 "\\story(s,through:[f]){%s}\n",
+                 styles, frame, body);
     CHECK(n > 0 && (size_t)n < sizeof(source));
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
           graph.result && graph.outcome == LITRYN_PUBLISHING_READY);
     litryn_document_request dq = document_request(&f);
     dq.document.publishing = graph.result;
@@ -2001,14 +2207,18 @@ static bool cap_layout_with(const char *styles, const char *frame, const char *b
     litryn_composition_spec policy;
     CHECK(litryn_document_composition(document.result, &policy) == LITRYN_OK);
     test_allocator_state fonts_memory = {0};
-    test_allocator_state memory = {0};
+    /* Bookkeeping for a story of a few hundred words, not an allowance. */
+    static test_allocation tracked[8192];
+    memset(tracked, 0, sizeof(tracked));
+    test_allocator_state memory = {.tracking = tracked,
+                                   .tracking_capacity = sizeof(tracked) / sizeof(*tracked)};
     litryn_font_opentype *fonts;
     CHECK(open_fonts(&fonts_memory, &fonts, 0));
     CHECK(litryn_font_opentype_face_metrics(fonts, (litryn_typesetting_face){1}, &out->regular) ==
               LITRYN_OK &&
           litryn_font_opentype_face_metrics(fonts, (litryn_typesetting_face){2}, &out->bold) ==
               LITRYN_OK);
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&memory)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&memory)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     q.face_metrics = metrics ? litryn_font_opentype_face_metrics : NULL;
@@ -2027,7 +2237,8 @@ static bool cap_layout_with(const char *styles, const char *frame, const char *b
     {
         CHECK(!report.display);
         litryn_document_destroy(document.result);
-        litryn_publishing_destroy(graph.result);
+        litryn_document_report_release(&document);
+        litryn_publishing_report_destroy(&graph);
         destroy(&f);
         litryn_font_opentype_destroy(fonts);
         CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count);
@@ -2071,10 +2282,12 @@ static bool cap_layout_with(const char *styles, const char *frame, const char *b
               warm.display && (pass ? warm.reuse_hits > warm.reuse_misses : !warm.reuse_hits));
         litryn_vector warm_svg, cold_svg;
         litryn_text_svg_work work;
-        CHECK(litryn_text_svg_fragment(test_allocator_make(&memory), warm.display, svg_limits(),
-                                       &warm_svg, &work) == LITRYN_OK &&
-              litryn_text_svg_fragment(test_allocator_make(&memory), report.display, svg_limits(),
-                                       &cold_svg, &work) == LITRYN_OK);
+        CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&memory), warm.display,
+                                               svg_limits(), &warm_svg, &work, NULL,
+                                               NULL) == LITRYN_OK &&
+              litryn_text_svg_fragment_observe(test_allocator_make(&memory), report.display,
+                                               svg_limits(), &cold_svg, &work, NULL,
+                                               NULL) == LITRYN_OK);
         CHECK(warm_svg.length == cold_svg.length &&
               !memcmp(warm_svg.data, cold_svg.data, cold_svg.length));
         litryn_vector_destroy(&warm_svg);
@@ -2084,7 +2297,8 @@ static bool cap_layout_with(const char *styles, const char *frame, const char *b
     litryn_paragraph_reuse_destroy(reuse);
     litryn_text_display_destroy(report.display);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count &&
@@ -2122,13 +2336,13 @@ static litryn_quantity cap_op(litryn_quantity a, litryn_quantity b, litryn_autho
     return out;
 }
 
-/* Drop caps (LANGUAGE_12 §4): the cap's letters stand at the paragraph's start edge, their cap
+/* Drop caps (LANGUAGE §4): the cap's letters stand at the paragraph's start edge, their cap
  * height running from the text's cap height on the first line to the Nth line's baseline, set on
  * that baseline; the paragraph's lines 2 to N start after the cap and are narrowed by its width,
  * line 1 holding it; no line grows; a shorter paragraph still takes N lines; the cap's lines never
  * split; with a style the letters take its face and colour. Sizes and places are this test's own
  * arithmetic over the faces' OS/2 metrics and the strut (9pt above, 3pt below). */
-/* Inline objects (LANGUAGE_12 §5): a sized \\group in a paragraph's text is one box in its line,
+/* Inline objects (LANGUAGE §5): a sized \\group in a paragraph's text is one box in its line,
  * exactly its width, never stretched, tracked or expanded; its bottom stands on the baseline and
  * its line grows to hold it, a short one changing nothing; at a line's start it stands at the start
  * edge, at its end it keeps its width. Each layout equals the optimizer's complete traversal and
@@ -2329,6 +2543,34 @@ static bool drop_caps_set_lines(void)
           litryn_layout_scale_design(r->ascent, text, r->units_per_em, &ascent) == LITRYN_OK &&
           pitch == ascent + inch / 24);
 
+    /* Protruded, lines 2 and 3 stand beside the cap and hang nothing toward it: each starts at
+     * its edge, where line 4's opening T hangs into the margin; as in the complete traversal. */
+    snprintf(body, sizeof(body), "\\block(probe){%s}",
+             "Tall Trees Tower With Yews; Tall Willows Turn Toward Valleys Where Two Tired "
+             "Travellers Wait Through Wet Years. Tall Trees Tower With Yews; Tall Willows Turn "
+             "Toward Valleys Where Two Tired Travellers Wait Through Wet Years.");
+    static cap_set reference;
+    for (int traversal = 0; traversal < 2; ++traversal)
+    {
+        cap_reference = traversal;
+        const bool laid = cap_layout("\\style(probe, drop-cap: 3, protrusion: true)",
+                                     "height:4in,columns:1", body, traversal ? &reference : &set);
+        cap_reference = false;
+        CHECK(laid);
+    }
+    CHECK(set.line_count >= 5 && reference.draw_count == set.draw_count);
+    litryn_layout_unit starts[4] = {INT64_MAX, INT64_MAX, INT64_MAX, INT64_MAX};
+    for (size_t i = 1; i < set.draw_count; ++i)
+    {
+        const cap_draw *d = &set.draws[i];
+        CHECK(d->x == reference.draws[i].x && d->y == reference.draws[i].y);
+        if (d->line < 4 && d->x < starts[d->line])
+        {
+            starts[d->line] = d->x;
+        }
+    }
+    CHECK(starts[1] == inch + set.draws[0].advance && starts[2] == starts[1] && starts[3] < inch);
+
     /* Four letters in a style's bold and colour, two lines deep: each its own draw, line 1's text
      * after the last, line 2 after them all; the cap's size from the bold face's cap height. */
     snprintf(body, sizeof(body), "\\block(probe){%s}", words);
@@ -2358,14 +2600,14 @@ static bool drop_caps_set_lines(void)
     /* A paragraph shorter than its cap takes the cap's lines: the next starts three lines down. */
     CHECK(cap_layout("\\style(probe, drop-cap: 3)\n\\style(plain, align: start)",
                      "height:4in,columns:1",
-                     "\\block(probe){A short one.}\\block(plain){After it.}", &set));
+                     "\\block(probe){A short one.}\n\\block(plain){After it.}", &set));
     CHECK(set.line_count == 2 && set.lines[1].paragraph == 1 &&
           set.lines[1].block_start == set.lines[0].block_start + 3 * pitch &&
           set.draws[0].y == set.lines[0].baseline + 2 * pitch);
 
     /* Its lines never split: two lines' room left in the first column, a three-line cap starts
      * the second. */
-    snprintf(body, sizeof(body), "\\block(plain){One. Two.}\\block(probe){%s}", words);
+    snprintf(body, sizeof(body), "\\block(plain){One. Two.}\n\\block(probe){%s}", words);
     CHECK(cap_layout("\\style(probe, drop-cap: 3)\n\\style(plain, align: start)",
                      "height:0.64in,columns:2", body, &set));
     l = set.lines;
@@ -2398,16 +2640,131 @@ static bool drop_caps_set_lines(void)
               (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = set.draws[0].size},
               &equal) == LITRYN_OK &&
           equal && set.draws[0].y == set.lines[0].baseline + 2 * strut);
-    /* Right to left, a cap is refused where its letter stands (Hebrew alef, two bytes, after the
-     * block's opening: the story's text starts there). */
-    CHECK(cap_layout_with("\\style(probe, drop-cap: 2)", "height:4in,columns:1",
+    /* Right to left (LANGUAGE §4, §6): the cap at the start edge, now the right one, its end
+     * at the frame's right; lines 2 and 3 end its width short of it and, justified, fill the
+     * measure less its width from the left edge; line 1 holds it (its other glyphs left of it)
+     * and fills the whole; line 4 is back at the edge. Hebrew, a cap of one letter. */
+    static const char hebrew[] =
+        "\xd7\xa9\xd7\x9c\xd7\x95\xd7\x9d \xd7\xa2\xd7\x9c \xd7\x94\xd7\xa0\xd7\x94\xd7\xa8 "
+        "\xd7\x94\xd7\x92\xd7\x93\xd7\x95\xd7\x9c \xd7\x95\xd7\x94\xd7\xa9\xd7\xa7\xd7\x98 "
+        "\xd7\x91\xd7\x91\xd7\x95\xd7\xa7\xd7\xa8 \xd7\x94\xd7\x9e\xd7\x95\xd7\xa7\xd7\x93\xd7\x9d "
+        "\xd7\x9b\xd7\xa9\xd7\x94\xd7\xa2\xd7\xa8\xd7\xa4\xd7\x9c \xd7\xa2\xd7\x95\xd7\x9c\xd7\x94 "
+        "\xd7\x9e\xd7\x9f \xd7\x94\xd7\x9e\xd7\x99\xd7\x9d "
+        "\xd7\x95\xd7\x94\xd7\xa0\xd7\x94\xd7\xa8 "
+        "\xd7\x9e\xd7\xa8\xd7\x90\xd7\x94 \xd7\x90\xd7\xaa \xd7\x9b\xd7\x9c "
+        "\xd7\x90\xd7\xa8\xd7\x9b"
+        "\xd7\x95 \xd7\x9e\xd7\x9f \xd7\x94\xd7\xa1\xd7\x9b\xd7\xa8 \xd7\xa2\xd7\x93 "
+        "\xd7\x97\xd7\x95"
+        "\xd7\x9e\xd7\xaa \xd7\x94\xd7\x99\xd7\x9d \xd7\x94\xd7\xa7\xd7\xa0\xd7\x99\xd7\x9d "
+        "\xd7\xa2"
+        "\xd7\x9c \xd7\x94\xd7\x92\xd7\x93\xd7\x94 "
+        "\xd7\x94\xd7\xa7\xd7\xa8\xd7\x95\xd7\x91\xd7\x94 "
+        "\xd7\x95\xd7\x94\xd7\xa2\xd7\xa8\xd7\x91\xd7\x95\xd7\xaa \xd7\x9e\xd7\xa2\xd7\x9c "
+        "\xd7\x94\xd7\x9e\xd7\xa2\xd7\x91\xd7\xa8 \xd7\x95\xd7\x94\xd7\xa8\xd7\x97\xd7\x95\xd7\xa7 "
+        "\xd7\x94\xd7\xa7\xd7\x95 \xd7\x94\xd7\x90\xd7\xa4\xd7\x95\xd7\xa8 \xd7\xa9\xd7\x9c "
+        "\xd7\x94\xd7\xa9\xd7\xa4\xd7\x9a \xd7\xa9\xd7\x91\xd7\x95 \xd7\x94\xd7\x92\xd7\x90\xd7\x95"
+        "\xd7\xaa \xd7\xa9\xd7\x91 \xd7\xa9\xd7\x95\xd7\x91 \xd7\x91\xd7\xa2\xd7\xa8\xd7\x91.";
+    static char rtl_body[2048];
+    /* The cap: line 1's one draw on another line's baseline. */
+    const cap_draw *rtl_cap = NULL;
+#define FIND_RTL_CAP() \
+    do \
+    { \
+        rtl_cap = NULL; \
+        for (size_t i = 0; i < set.draw_count; ++i) \
+        { \
+            if (set.draws[i].line == 0 && set.draws[i].y != set.lines[0].baseline) \
+            { \
+                CHECK(!rtl_cap); \
+                rtl_cap = &set.draws[i]; \
+            } \
+        } \
+        CHECK(rtl_cap); \
+    } while (0)
+    static const char *const rtl_styles[] = {
+        "\\style(probe, direction: rtl, drop-cap: 3)",
+        "\\style(probe, direction: rtl, drop-cap: 3, protrusion: true)",
+    };
+    for (size_t k = 0; k < 2; ++k)
+    {
+        snprintf(rtl_body, sizeof(rtl_body), "\\block(probe){%s %s}", hebrew, hebrew);
+        CHECK(cap_layout(rtl_styles[k], "height:4in,columns:1", rtl_body, &set));
+        CHECK(set.line_count >= 5);
+        l = set.lines;
+        FIND_RTL_CAP();
+        const litryn_layout_unit wr = rtl_cap->advance;
+        CHECK(rtl_cap->y == l[2].baseline && wr > inch / 4 && rtl_cap->x + wr == 5 * inch);
+        CHECK(l[0].advance == 4 * inch && l[1].advance == 4 * inch - wr &&
+              l[2].advance == 4 * inch - wr && l[3].advance == 4 * inch);
+        if (!k)
+        {
+            CHECK(l[0].origin == inch && l[1].origin == inch && l[2].origin == inch &&
+                  l[3].origin == inch);
+        }
+        for (size_t i = 0; i < set.draw_count; ++i)
+        {
+            const cap_draw *d = &set.draws[i];
+            CHECK(d == rtl_cap || d->line > 2 || d->x + d->advance <= 5 * inch - wr);
+        }
+        /* Equal to the complete traversal, on the text once (which that search's allowance
+         * holds). */
+        snprintf(rtl_body, sizeof(rtl_body), "\\block(probe){%s}", hebrew);
+        CHECK(cap_layout(rtl_styles[k], "height:4in,columns:1", rtl_body, &set));
+        static cap_set rtl_reference;
+        cap_reference = true;
+        const bool same =
+            cap_layout(rtl_styles[k], "height:4in,columns:1", rtl_body, &rtl_reference);
+        cap_reference = false;
+        CHECK(same && rtl_reference.draw_count == set.draw_count);
+        for (size_t i = 0; i < set.draw_count; ++i)
+        {
+            CHECK(set.draws[i].x == rtl_reference.draws[i].x &&
+                  set.draws[i].y == rtl_reference.draws[i].y &&
+                  set.draws[i].advance == rtl_reference.draws[i].advance);
+        }
+    }
+    /* With optical fitting, a quotation mark opening the cap hangs nowhere: its line ends at the
+     * right edge. (The fitting's mirrored rule, a cap at a right-to-left line's right end taking
+     * no allowance, is not shown reached: only Latin and Common clusters hang, and a cap at a
+     * right-to-left level takes its letters' script, Hebrew here.) */
+    snprintf(rtl_body, sizeof(rtl_body), "\\block(probe){\"!!! %s}", hebrew);
+    CHECK(cap_layout("\\style(probe, direction: rtl, drop-cap: 2, protrusion: true)",
+                     "height:4in,columns:1", rtl_body, &set));
+    l = set.lines;
+    CHECK(l[0].origin + l[0].advance == 5 * inch);
+    /* Centred: the cap stays at the right edge; its lines centre in what it leaves. */
+    snprintf(body, sizeof(body), "\\block(probe){%s}", hebrew);
+    CHECK(cap_layout("\\style(probe, direction: rtl, drop-cap: 2, align: center)",
+                     "height:4in,columns:1", body, &set));
+    l = set.lines;
+    FIND_RTL_CAP();
+    CHECK(rtl_cap->y == l[1].baseline && rtl_cap->x + rtl_cap->advance == 5 * inch &&
+          l[1].origin == inch + (4 * inch - rtl_cap->advance - l[1].advance) / 2);
+    /* Started from its text (no `direction`), a Hebrew paragraph's cap stands there too. */
+    CHECK(cap_layout("\\style(probe, drop-cap: 2, align: start)", "height:4in,columns:1", body,
+                     &set));
+    l = set.lines;
+    FIND_RTL_CAP();
+    CHECK(rtl_cap->x + rtl_cap->advance == 5 * inch &&
+          l[1].origin + l[1].advance == 5 * inch - rtl_cap->advance &&
+          l[2].origin + l[2].advance == 5 * inch);
+#undef FIND_RTL_CAP
+    /* A cap against its paragraph's direction is refused where its letter stands (after the
+     * block's opening: the story's text starts there): Latin opening a right-to-left paragraph,
+     * Hebrew (alef, two bytes) a left-to-right one. */
+    CHECK(cap_layout_with("\\style(probe, direction: rtl, drop-cap: 2)", "height:4in,columns:1",
+                          "\\block(probe){Ab \xd7\x92}", true, &set));
+    CHECK(set.refused == LITRYN_TYPESETTING_UNSUPPORTED_CLUSTER_BOUNDARY &&
+          set.refused_start == 0 && set.refused_length == 1);
+    CHECK(cap_layout_with("\\style(probe, direction: ltr, drop-cap: 2)", "height:4in,columns:1",
                           "\\block(probe){\xd7\x90\xd7\x91 \xd7\x92}", true, &set));
     CHECK(set.refused == LITRYN_TYPESETTING_UNSUPPORTED_CLUSTER_BOUNDARY &&
           set.refused_start == 0 && set.refused_length == 2);
     puts("PASS drop caps: size from the faces' cap heights and the line pitch (0.7 em and the "
-         "strut without metrics), on line N's baseline at the start edge, lines 2 to N after it "
-         "and narrowed, short paragraphs take N lines, cap lines never split, styled letters, "
-         "right to left refused at the cap");
+         "strut without metrics), on line N's baseline at the start edge, lines 2 to N after it, "
+         "narrowed and hanging nothing toward it, short paragraphs take N lines, cap lines never "
+         "split, styled letters, "
+         "right to left at the right edge, a cap against its paragraph's direction refused");
     return true;
 }
 
@@ -2428,7 +2785,7 @@ typedef struct styled_draw
 
 typedef struct styled_set
 {
-    styled_line lines[16];
+    styled_line lines[48];
     styled_draw draws[1024];
     size_t line_count, draw_count;
     litryn_typesetting_outcome refused;
@@ -2442,21 +2799,20 @@ static bool styled_layout(const char *styles, const char *frames, const char *th
                           const char *body, styled_set *out)
 {
     char source[4096];
-    const int n = snprintf(
-        source, sizeof(source),
-        "\\style(basic, font-family:\"Tinos\",font-size:12pt, objective:fit-first,align:justify,"
-        "word-spacing:(min:75%%,max:150%%))\n"
-        "\\document(style: basic)\n"
-        "%s\n"
-        "\\page(p,width:8in,height:8in,bleed:0in){\n%s\n}\n"
-        "\\story(s,through:[%s]){%s}\n",
-        styles, frames, through, body);
+    const int n = snprintf(source, sizeof(source),
+                           "\\style(basic, font-family:\"Tinos\",font-size:12pt, align:justify,"
+                           "word-spacing:(min:75%%,max:150%%))\n"
+                           "\\document(style: basic)\n"
+                           "%s\n"
+                           "\\page(p,width:8in,height:8in,bleed:0in){\n%s\n}\n"
+                           "\\story(s,through:[%s]){%s}\n",
+                           styles, frames, through, body);
     CHECK(n > 0 && (size_t)n < sizeof(source));
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
           graph.result && graph.outcome == LITRYN_PUBLISHING_READY);
     litryn_document_request dq = document_request(&f);
     dq.document.publishing = graph.result;
@@ -2469,12 +2825,24 @@ static bool styled_layout(const char *styles, const char *frames, const char *th
     test_allocator_state memory = {0};
     litryn_font_opentype *fonts;
     CHECK(open_fonts(&fonts_memory, &fonts, 0));
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&memory)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&memory)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     q.face_metrics = litryn_font_opentype_face_metrics;
     q.face_metrics_user = fonts;
     litryn_text_layout_frames frame_input = {.publishing = graph.result};
+    /* Each paragraph's composer is the product's per-paragraph choice (native_presentation): a
+     * style naming the line composer sets every paragraph's. */
+    bool line_composer[16] = {false};
+    if (strstr(styles, "composer: line"))
+    {
+        litryn_text_itemization_view iv;
+        CHECK(litryn_text_itemization_get(q.items, &iv) == LITRYN_OK && iv.paragraph_count <= 16);
+        for (size_t i = 0; i < iv.paragraph_count; ++i)
+            line_composer[i] = true;
+        frame_input.line_oriented = line_composer;
+        frame_input.composer_count = iv.paragraph_count;
+    }
     q.frames = &frame_input;
     q.composition = &policy;
     q.page_extent = 0;
@@ -2493,7 +2861,7 @@ static bool styled_layout(const char *styles, const char *frames, const char *th
         CHECK(report.display && report.phase == LITRYN_TEXT_LAYOUT_READY);
         litryn_text_display_view view;
         CHECK(litryn_text_display_get(report.display, &view) == LITRYN_OK &&
-              view.line_count <= 16 && view.draw_count <= 1024);
+              view.line_count <= 48 && view.draw_count <= 1024);
         for (size_t i = 0; i < view.line_count; ++i)
         {
             const litryn_glyph_geometry_line *l = &view.lines[i];
@@ -2535,10 +2903,12 @@ static bool styled_layout(const char *styles, const char *frames, const char *th
             out->reuse_hits = warm.reuse_hits;
             litryn_vector warm_svg, cold_svg;
             litryn_text_svg_work work;
-            CHECK(litryn_text_svg_fragment(test_allocator_make(&memory), warm.display, svg_limits(),
-                                           &warm_svg, &work) == LITRYN_OK &&
-                  litryn_text_svg_fragment(test_allocator_make(&memory), report.display,
-                                           svg_limits(), &cold_svg, &work) == LITRYN_OK);
+            CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&memory), warm.display,
+                                                   svg_limits(), &warm_svg, &work, NULL,
+                                                   NULL) == LITRYN_OK &&
+                  litryn_text_svg_fragment_observe(test_allocator_make(&memory), report.display,
+                                                   svg_limits(), &cold_svg, &work, NULL,
+                                                   NULL) == LITRYN_OK);
             CHECK(warm_svg.length == cold_svg.length &&
                   !memcmp(warm_svg.data, cold_svg.data, cold_svg.length));
             litryn_vector_destroy(&warm_svg);
@@ -2553,7 +2923,8 @@ static bool styled_layout(const char *styles, const char *frames, const char *th
         CHECK(!report.display);
     }
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(!memory.live_count && !memory.metadata_error && !fonts_memory.live_count &&
@@ -2578,12 +2949,370 @@ static size_t styled_draws(const styled_set *s, size_t line, bool red, litryn_u3
     return count;
 }
 
-/* First-line styles (LANGUAGE_12 §4): the paragraph's first line, as composition breaks it, takes
+/* Lines stretched past their range (LANGUAGE §6, PARAGRAPH_OPTIMIZATION "Saturated lines"): once
+ * badness saturated at 10000 alone, a paragraph whose every layout left a line underfull took the
+ * earliest break among equals ("The hyphenated style" alone above a full last line in Source Serif
+ * 4; here, text 1's short second-last line, under either composer). Over frame widths in
+ * sixteenths of an inch, so each word in turn stands where a line could end, justified under either
+ * composer, hyphenated or not: no justified line before the last is left short by more than the
+ * last line's first word and a space, with a word to spare after it there (moving it up would fill
+ * the shorter line, and the last line is free), read from the composed widths, not the scorer.
+ * Every layout equals cold through a plan store, its SVG byte for byte (styled_layout); ragged
+ * alignments are ragged_lines_fill's. */
+static bool saturated_lines_fill(void)
+{
+    static const char *const texts[] = {
+        "The hyphenated style hyphenates: its first line, in small capitals, ends inside a word.",
+        "A b c d extraordinarily comprehensive, unaccountably e f g h considerations."};
+    static const char *const styles[] = {
+        "\\style(p, align: justify)", "\\style(p, align: justify, composer: line)",
+        "\\style(p, align: justify, hyphenate: true, language: \"en-us\")",
+        "\\style(p, align: justify, composer: line, hyphenate: true, language: \"en-us\")"};
+    static styled_set set, word;
+    const litryn_layout_unit space = LITRYN_LAYOUT_ONE_INCH / 24; /* Tinos 12pt: 3pt. */
+    size_t checked = 0, short_lines = 0;
+    for (size_t t = 0; t < sizeof(texts) / sizeof(*texts); ++t)
+        for (size_t k = 0; k < sizeof(styles) / sizeof(*styles); ++k)
+            for (unsigned sixteenths = 24; sixteenths <= 72; ++sixteenths)
+            {
+                char frame[160], body[512];
+                snprintf(frame, sizeof(frame),
+                         "\\frame(f,x:1in,y:1in,width:%u.%04uin,height:5in,inset:0in,gutter:0in)",
+                         sixteenths / 16, sixteenths % 16 * 625);
+                snprintf(body, sizeof(body), "\\block(p){%s}", texts[t]);
+                CHECK(styled_layout(styles[k], frame, "f", body, &set) &&
+                      set.refused == LITRYN_TYPESETTING_SHAPED);
+                const litryn_layout_unit measure =
+                    (litryn_layout_unit)sixteenths * LITRYN_LAYOUT_ONE_INCH / 16;
+                if (set.line_count < 2)
+                    continue;
+                ++checked;
+                const styled_line *before = &set.lines[set.line_count - 2];
+                const styled_line *last = &set.lines[set.line_count - 1];
+                const char *text = texts[t];
+                const size_t at = last->logical_start;
+                if (!at || text[at - 1] != ' ' || before->advance >= measure)
+                    continue;
+                ++short_lines;
+                size_t end = at;
+                while (text[end] && text[end] != ' ')
+                    ++end;
+                if (!text[end])
+                    continue; /* The last line's only word. */
+                char alone[128];
+                snprintf(alone, sizeof(alone), "\\block(p){%.*s}", (int)(end - at), text + at);
+                CHECK(styled_layout("\\style(p, align: start)",
+                                    "\\frame(f,x:1in,y:1in,width:6in,height:5in,inset:0in,"
+                                    "gutter:0in)",
+                                    "f", alone, &word) &&
+                      word.line_count == 1);
+                if (measure - before->advance >= word.lines[0].advance + space)
+                {
+                    fprintf(stderr,
+                            "text %zu style %zu width %u/16in: a line %lld short of %lld beside "
+                            "\"%.*s\" (%lld)\n",
+                            t, k, sixteenths, (long long)before->advance, (long long)measure,
+                            (int)(end - at), text + at, (long long)word.lines[0].advance);
+                    CHECK(false);
+                }
+            }
+    CHECK(checked && short_lines);
+    printf("PASS saturated lines: %zu justified layouts, %zu with a short line before the last, "
+           "none it could fill\n",
+           checked, short_lines);
+    return true;
+}
+
+/* Lines stretched past saturation spread a shortfall (PARAGRAPH_OPTIMIZATION "Integer scoring"):
+ * badness rises steeply from 10000 with the demand beyond saturation, so a justified paragraph no
+ * layout sets within its tolerance never leaves a line before its last holding one word or
+ * fragment in less than half its measure. Over measures of 19/32in (15mm) to 1.5in in 32nds, 8pt
+ * Tinos, hyphenated, with and without glyph scaling (the paragraph composer; the line composer
+ * chooses each line alone). With the saturated band 10000 to 10999 this failed: "under-" alone
+ * at 19/32in, as "wa-" alone in a note's 33mm lanes. Every layout equals cold through a plan
+ * store. */
+static bool saturated_lines_spread(void)
+{
+    static const char text[] =
+        "The wheel is undershot: the water strikes its lowest blades. On open days the sluice "
+        "follows the tide: Spring tide: the pond full, four hours of grinding. Neap tide: half "
+        "full, one hour. Flood: the gates shut. Ebb: the sluice open and the wheel turning.";
+    static const char *const styles[] = {
+        "\\style(p, align: justify, font-size: 8pt, hyphenate: true, language: \"en-us\")",
+        "\\style(p, align: justify, font-size: 8pt, hyphenate: true, language: \"en-us\", "
+        "glyph-scaling: (min: 98%, max: 102%))"};
+    static styled_set set;
+    size_t checked = 0, single = 0;
+    for (size_t k = 0; k < sizeof(styles) / sizeof(*styles); ++k)
+        for (unsigned thirtyseconds = 19; thirtyseconds <= 48; ++thirtyseconds)
+        {
+            char frame[160], body[512];
+            snprintf(frame, sizeof(frame),
+                     "\\frame(f,x:1in,y:1in,width:%u.%05uin,height:6in,inset:0in,gutter:0in)",
+                     thirtyseconds / 32, thirtyseconds % 32 * 3125);
+            snprintf(body, sizeof(body), "\\block(p){%s}", text);
+            CHECK(styled_layout(styles[k], frame, "f", body, &set) &&
+                  set.refused == LITRYN_TYPESETTING_SHAPED && set.line_count > 1);
+            const litryn_layout_unit measure =
+                (litryn_layout_unit)thirtyseconds * LITRYN_LAYOUT_ONE_INCH / 32;
+            for (size_t i = 0; i + 1 < set.line_count; ++i)
+            {
+                const styled_line *l = &set.lines[i];
+                size_t end = l->logical_start + l->logical_length;
+                while (end > l->logical_start && text[end - 1] == ' ')
+                    --end;
+                bool spaced = false;
+                for (size_t at = l->logical_start; at < end; ++at)
+                    spaced |= text[at] == ' ';
+                ++checked;
+                if (spaced)
+                    continue;
+                ++single;
+                if (2 * l->advance < measure)
+                {
+                    fprintf(stderr, "style %zu width %u/32in: line %zu \"%.*s\" stands alone\n", k,
+                            thirtyseconds, i, (int)(end - l->logical_start),
+                            text + l->logical_start);
+                    CHECK(false);
+                }
+            }
+        }
+    CHECK(checked);
+    printf("PASS saturated lines spread: %zu lines before the last, %zu of one word, none short\n",
+           checked, single);
+    return true;
+}
+
+/* A ragged line's demerits from its composed width, in floating point apart from the scorer's
+ * fixed point: (line penalty 10 + 100 (shortfall/measure)^3)^2, the last line 100. */
+/* A layout's cost from its composed widths: (10 + b)^2 a line, and the default automatic hyphen
+ * penalty 5 squared at each line ending inside a word of `text`. */
+static double ragged_cost(const styled_set *set, litryn_layout_unit measure, const char *text)
+{
+    /* A hyphen costs 5 squared, a hyphen after a hyphenated line four times that and a
+     * hyphenated second-last line twice it (TEXT_COMPOSITION "Scoring"). */
+    double cost = 0;
+    bool hyphenated = false;
+    for (size_t i = 0; i < set->line_count; ++i)
+    {
+        const double shortfall = (double)(measure - set->lines[i].advance) / (double)measure;
+        const double bad =
+            i + 1 < set->line_count && shortfall > 0 ? 100 * shortfall * shortfall * shortfall : 0;
+        cost += (10 + bad) * (10 + bad);
+        cost += hyphenated && i + 1 == set->line_count ? 50 : 0;
+        const size_t next = i + 1 < set->line_count ? set->lines[i + 1].logical_start : 0;
+        const bool hyphen = next && text[next - 1] != ' ';
+        cost += hyphen ? 25 + (hyphenated ? 100 : 0) : 0;
+        hyphenated = hyphen;
+    }
+    return cost;
+}
+
+/* Ragged lines are filled (LANGUAGE §6, PARAGRAPH_OPTIMIZATION "Ragged lines"): over frame
+ * widths in sixteenths of an inch, at start, end and center alignment, hyphenated or not, and at
+ * start in a right-to-left paragraph, read from the composed widths, not the scorer:
+ * - the line composer leaves no line before the last ending at a space short by more than the
+ *   next line's first word and a space (it would fit there);
+ * - the paragraph composer's layout costs no more than the line composer's, each costed from its
+ *   composed widths (ragged_cost), wherever neither holds an overfull line: so where it leaves
+ *   such a line, that is the recorded reason, a fuller line there costing a worse rag later.
+ * The exemptions are counted. Every layout equals cold through a plan store (styled_layout). */
+static bool ragged_lines_fill(void)
+{
+    static const char *const texts[] = {
+        "The hyphenated style hyphenates: its first line, in small capitals, ends inside a word.",
+        "A b c d extraordinarily comprehensive, unaccountably e f g h considerations.",
+        ("Ragged text fills each line with the words that fit, and leaves a line short only where "
+         "a fuller one would make a worse rag below it.")};
+    static const char *const styles[] = {
+        "\\style(p, align: start)", "\\style(p, align: end)", "\\style(p, align: center)",
+        "\\style(p, align: start, hyphenate: true, language: \"en-us\")",
+        "\\style(p, align: start, direction: rtl)"};
+    static styled_set paragraph, line, word;
+    const litryn_layout_unit space = LITRYN_LAYOUT_ONE_INCH / 24; /* Tinos 12pt: 3pt. */
+    size_t layouts = 0, short_lines = 0, exempt = 0, compared = 0;
+    for (size_t t = 0; t < sizeof(texts) / sizeof(*texts); ++t)
+        for (size_t k = 0; k < sizeof(styles) / sizeof(*styles); ++k)
+            for (unsigned sixteenths = 24; sixteenths <= 72; ++sixteenths)
+            {
+                char frame[160], body[512], local[192];
+                snprintf(frame, sizeof(frame),
+                         "\\frame(f,x:1in,y:1in,width:%u.%04uin,height:5in,inset:0in,gutter:0in)",
+                         sixteenths / 16, sixteenths % 16 * 625);
+                snprintf(body, sizeof(body), "\\block(p){%s}", texts[t]);
+                snprintf(local, sizeof(local), "%.*s, composer: line)",
+                         (int)(strlen(styles[k]) - 1), styles[k]);
+                CHECK(styled_layout(styles[k], frame, "f", body, &paragraph) &&
+                      paragraph.refused == LITRYN_TYPESETTING_SHAPED &&
+                      styled_layout(local, frame, "f", body, &line) &&
+                      line.refused == LITRYN_TYPESETTING_SHAPED);
+                layouts += 2;
+                const litryn_layout_unit measure =
+                    (litryn_layout_unit)sixteenths * LITRYN_LAYOUT_ONE_INCH / 16;
+                const char *text = texts[t];
+                /* The line composer's layout is one the paragraph composer could take: with no
+                 * overfull line in either, it costs no more. */
+                bool overfull = false;
+                for (size_t i = 0; i < paragraph.line_count; ++i)
+                    overfull |= paragraph.lines[i].advance > measure;
+                for (size_t i = 0; i < line.line_count; ++i)
+                    overfull |= line.lines[i].advance > measure;
+                /* Nor where the line composer leaves a line short by more than the rag zone (a
+                 * quarter of the measure), which the paragraph composer's first tolerance pass
+                 * refuses ("Tolerance passes"). */
+                for (size_t i = 0; i + 1 < line.line_count; ++i)
+                    overfull |= measure - line.lines[i].advance > measure / 4;
+                if (!overfull && ragged_cost(&paragraph, measure, text) >
+                                     ragged_cost(&line, measure, text) + 1e-6)
+                {
+                    fprintf(stderr, "text %zu style %zu width %u/16in: rag %.6f, filled %.6f\n", t,
+                            k, sixteenths, ragged_cost(&paragraph, measure, text),
+                            ragged_cost(&line, measure, text));
+                    CHECK(false);
+                }
+                compared += !overfull;
+                for (int composer = 0; composer < 2; ++composer)
+                {
+                    const styled_set *set = composer ? &line : &paragraph;
+                    for (size_t i = 0; i + 1 < set->line_count; ++i)
+                    {
+                        const size_t at = set->lines[i + 1].logical_start;
+                        if (!at || text[at - 1] != ' ' || set->lines[i].advance >= measure)
+                            continue;
+                        size_t end = at;
+                        while (text[end] && text[end] != ' ')
+                            ++end;
+                        char alone[160];
+                        snprintf(alone, sizeof(alone), "\\block(p){%.*s}", (int)(end - at),
+                                 text + at);
+                        CHECK(styled_layout("\\style(p, align: start)",
+                                            "\\frame(f,x:1in,y:1in,width:6in,height:5in,inset:0in,"
+                                            "gutter:0in)",
+                                            "f", alone, &word) &&
+                              word.line_count == 1);
+                        if (measure - set->lines[i].advance < word.lines[0].advance + space)
+                            continue;
+                        ++short_lines;
+                        const double kept = ragged_cost(&paragraph, measure, text);
+                        const double filled = ragged_cost(&line, measure, text);
+                        if (composer || kept > filled + 1e-6)
+                        {
+                            fprintf(stderr,
+                                    "text %zu style %zu composer %d width %u/16in: line %zu %lld "
+                                    "short of %lld beside \"%.*s\" (%lld); cost %.6f, filled "
+                                    "%.6f\n",
+                                    t, k, composer, sixteenths, i, (long long)set->lines[i].advance,
+                                    (long long)measure, (int)(end - at), text + at,
+                                    (long long)word.lines[0].advance, kept, filled);
+                            CHECK(false);
+                        }
+                        ++exempt;
+                    }
+                }
+            }
+    CHECK(layouts && compared);
+    printf("PASS ragged lines: %zu layouts, the paragraph composer's rag no worse than the line "
+           "composer's in %zu pairs; %zu lines short where the next word fits, each the paragraph "
+           "composer's, its rag no worse than the filled one (%zu exempt)\n",
+           layouts, compared, short_lines, exempt);
+    return true;
+}
+
+/* A soft hyphen's shown hyphen (LANGUAGE §6) takes the face of the text before it, the word's
+ * left part, wherever the U+00AD stands: after a bold left part outside its \\strong, bold; after a
+ * plain one before a \\strong right part, plain. Written `\\-` or as U+00AD alike. */
+static bool soft_hyphen_faces(void)
+{
+    static const char *const bodies[] = {"\\strong{Long words: incompre}\\-hensibilities",
+                                         "\\strong{Long words: incompre}\xc2\xad"
+                                         "hensibilities",
+                                         "Long words: incompre\\-\\strong{hensibilities}",
+                                         "Long words: incompre\xc2\xad\\strong{"
+                                         "hensibilities}"};
+    static styled_set set;
+    for (size_t i = 0; i < sizeof(bodies) / sizeof(*bodies); ++i)
+    {
+        const bool left_bold = i < 2;
+        /* A width whose first line ends at the soft hyphen: "Long words: incompre" is 20 bytes,
+         * the soft hyphen 2 more. */
+        bool found = false;
+        for (unsigned tenths = 16; tenths <= 20 && !found; ++tenths)
+        {
+            char frame[128];
+            snprintf(frame, sizeof(frame),
+                     "\\frame(f,x:1in,y:1in,width:%u.%uin,height:5in,inset:0in,gutter:0in)",
+                     tenths / 10, tenths % 10);
+            CHECK(styled_layout("\\style(unused, color: (r: 0, g: 0, b: 0))", frame, "f", bodies[i],
+                                &set) &&
+                  set.refused == LITRYN_TYPESETTING_SHAPED);
+            if (set.line_count != 2 || set.lines[1].logical_start != 22)
+                continue;
+            found = true;
+            if (styled_draws(&set, 0, false, left_bold ? 2 : 1) == SIZE_MAX ||
+                styled_draws(&set, 1, false, left_bold ? 1 : 2) == SIZE_MAX)
+            {
+                for (size_t d = 0; d < set.draw_count; ++d)
+                    fprintf(stderr, "soft hyphen body %zu draw %zu line %zu face %u\n", i, d,
+                            set.draws[d].line, (unsigned)set.draws[d].face.value);
+                CHECK(false);
+            }
+        }
+        CHECK(found);
+    }
+    /* After a script or raised text, bold too, the hyphen keeps its own style: plain, at the
+     * text's size, on the line's baseline. */
+    static const char *const kept[] = {
+        "Long words: \\strong{incompre^{ss}}\\-hensibilities",
+        "Long words: \\strong{incompre_{ss}}\\-hensibilities",
+        "Long words: \\format(baseline-shift: 3pt, font-weight: 700){incompress}\\-hensibilities"};
+    for (size_t i = 0; i < sizeof(kept) / sizeof(*kept); ++i)
+    {
+        bool found = false;
+        for (unsigned tenths = 16; tenths <= 22 && !found; ++tenths)
+        {
+            char frame[128];
+            snprintf(frame, sizeof(frame),
+                     "\\frame(f,x:1in,y:1in,width:%u.%uin,height:5in,inset:0in,gutter:0in)",
+                     tenths / 10, tenths % 10);
+            CHECK(styled_layout("\\style(unused, color: (r: 0, g: 0, b: 0))", frame, "f", kept[i],
+                                &set) &&
+                  set.refused == LITRYN_TYPESETTING_SHAPED);
+            /* "Long words: incompress" is 22 bytes, the soft hyphen 2 more. */
+            if (set.line_count != 2 || set.lines[1].logical_start != 24)
+                continue;
+            found = true;
+            size_t hyphen = SIZE_MAX, after = SIZE_MAX;
+            for (size_t d = 0; d < set.draw_count; ++d)
+            {
+                hyphen = set.draws[d].line == 0 ? d : hyphen;
+                after = set.draws[d].line == 1 && after == SIZE_MAX ? d : after;
+            }
+            CHECK(hyphen != SIZE_MAX && after != SIZE_MAX);
+            const styled_draw *h = &set.draws[hyphen], *a = &set.draws[after];
+            if (h->face.value != 1 || h->size.absolute.numerator != a->size.absolute.numerator ||
+                h->size.absolute.denominator != a->size.absolute.denominator ||
+                h->size.em.numerator != a->size.em.numerator)
+            {
+                fprintf(stderr, "soft hyphen kept body %zu: face %u size %llu/%llu\n", i,
+                        (unsigned)h->face.value, (unsigned long long)h->size.absolute.numerator,
+                        (unsigned long long)h->size.absolute.denominator);
+                CHECK(false);
+            }
+        }
+        CHECK(found);
+    }
+    puts("PASS soft hyphens: the shown hyphen in the face of the word's left part, its own after "
+         "a script or raised text");
+    return true;
+}
+
+/* First-line styles (LANGUAGE §4): the paragraph's first line, as composition breaks it, takes
  * the named style's text properties, and only it: every draw of line 1 in the style's colour and
  * bold face, none of line 2's; the first line fits its measure and, set larger, is taller. Wider
  * frames never end it earlier. Inline formatting inside it keeps its own (an \emph word is bold
- * italic, an em size takes the first line's); automatic hyphenation never ends it, an authored
- * \- does, its hyphen styled and the word's rest not; with a drop cap the cap takes its own style
+ * italic, an em size takes the first line's); automatic hyphenation ends it only where the style
+ * keeps the face (a colour does, a weight does not), an authored \- either way, its hyphen styled
+ * and the word's rest not; with a drop cap the cap takes its own style
  * and the rest of line 1 the first line's; right to left works the same; a \newline ends it.
  * A list's item takes its list's first-line style, its marker not. Ragged, over widths finer than a
  * word, for a style wider and one narrower than the text and one with negative tracking over
@@ -2608,7 +3337,7 @@ static bool first_line_styles(void)
         snprintf(frame, sizeof(frame),
                  "\\frame(f,x:1in,y:1in,width:%u.%03uin,height:5in,inset:0in,gutter:0in)",
                  eighths / 8, eighths % 8 * 125);
-        snprintf(body, sizeof(body), "\\block(opening){%s}After it.", words);
+        snprintf(body, sizeof(body), "\\block(opening){%s}\nAfter it.", words);
         CHECK(styled_layout(lead, frame, "f", body, &set) &&
               set.refused == LITRYN_TYPESETTING_SHAPED && set.line_count >= 3);
         const styled_line *l = set.lines;
@@ -2635,15 +3364,19 @@ static bool first_line_styles(void)
         italic |= set.draws[i].line > 0 && set.draws[i].face.value == 3;
     }
     CHECK(bold_italic && italic && styled_draws(&set, 0, true, 0) != SIZE_MAX);
-    /* Hyphenated automatically, line 1 still ends at a word's end (the prose policy hyphenates
-     * within one face, and the word's rest takes the text's); at an authored \\- it ends in a
-     * hyphen, which takes the style while the word's rest, on line 2, does not. */
-    for (unsigned authored = 0; authored < 2; ++authored)
+    /* Hyphenated automatically, a bold line 1 still ends at a word's end (the prose policy
+     * hyphenates within one face, and the word's rest takes the text's); a red or a larger one, in
+     * the text's face, may end inside a word; at an authored \\- it ends in a hyphen, which takes
+     * the style while the word's rest, on line 2, does not. */
+    for (unsigned authored = 0; authored < 4; ++authored)
     {
-        const char *words_in = authored ? "Extra\\-ordinarily compre\\-hensive environ\\-mental "
-                                          "considerations notwith\\-standing, responsi\\-bilities"
-                                        : "Extraordinarily comprehensive environmental "
-                                          "considerations notwithstanding, responsibilities";
+        /* 2: a red first line, 3: a larger one, each in the text's face. */
+        const bool kept = authored >= 2, red = authored != 3;
+        const char *words_in = authored == 1
+                                   ? "Extra\\-ordinarily compre\\-hensive environ\\-mental "
+                                     "considerations notwith\\-standing, responsi\\-bilities"
+                                   : "Extraordinarily comprehensive environmental "
+                                     "considerations notwithstanding, responsibilities";
         /* The logical text: each \\- is one soft hyphen, two bytes. */
         char logical[256];
         size_t n = 0;
@@ -2666,12 +3399,19 @@ static bool first_line_styles(void)
             snprintf(frame, sizeof(frame),
                      "\\frame(f,x:1in,y:1in,width:%u.%04uin,height:5in,inset:0in,gutter:0in)",
                      sixteenths / 16, sixteenths % 16 * 625);
-            CHECK(styled_layout("\\style(lead, font-weight: 700, color: (r: 150, g: 40, b: 30))\n"
-                                "\\style(opening, first-line-style: lead, hyphenate: true, "
-                                "language: \"en-us\")",
-                                frame, "f", body, &set) &&
+            CHECK(styled_layout(
+                      !red   ? "\\style(lead, font-size: 14pt)\n"
+                               "\\style(opening, first-line-style: lead, hyphenate: true, "
+                               "language: \"en-us\")"
+                      : kept ? "\\style(lead, color: (r: 150, g: 40, b: 30))\n"
+                               "\\style(opening, first-line-style: lead, hyphenate: true, "
+                               "language: \"en-us\")"
+                             : "\\style(lead, font-weight: 700, color: (r: 150, g: 40, b: 30))\n"
+                               "\\style(opening, first-line-style: lead, hyphenate: true, "
+                               "language: \"en-us\")",
+                      frame, "f", body, &set) &&
                   set.refused == LITRYN_TYPESETTING_SHAPED && set.line_count >= 2);
-            CHECK(styled_draws(&set, 0, true, 2) != SIZE_MAX &&
+            CHECK(styled_draws(&set, 0, red, kept ? 1 : 2) != SIZE_MAX &&
                   styled_draws(&set, 1, false, 1) != SIZE_MAX && !(set.lines[0].flags & 8u));
             const size_t next = set.lines[1].logical_start;
             CHECK(next > 0 && next < n);
@@ -2808,7 +3548,7 @@ static bool first_line_styles(void)
           styled_draws(&set, item_line, true, 2) != SIZE_MAX);
     /* Frames of unequal widths: the first line is chosen at the narrowest, so that it fits
      * wherever it lands; here it stands in the wider. */
-    snprintf(body, sizeof(body), "Before.\\block(opening){%s}", words);
+    snprintf(body, sizeof(body), "Before.\n\n\\block(opening){%s}", words);
     CHECK(styled_layout("\\style(lead, font-weight: 700, color: (r: 150, g: 40, b: 30))\n"
                         "\\style(opening, first-line-style: lead, align: start)",
                         "\\frame(f,x:1in,y:1in,width:4in,height:0.5in,inset:0in,gutter:0in)\n"
@@ -2819,8 +3559,9 @@ static bool first_line_styles(void)
           set.lines[1].advance <= 3 * LITRYN_LAYOUT_ONE_INCH &&
           styled_draws(&set, 2, false, 1) != SIZE_MAX);
     puts("PASS first-line styles: line 1 alone styled as broken, fitting, never earlier in wider "
-         "frames, inline formatting kept, a hyphen at an authored break styled and none "
-         "automatic, a drop cap, right to left, a \\newline, em sizes, a list item and not its "
+         "frames, inline formatting kept, a hyphen at an authored break styled, an "
+         "automatic one only in the text's face, a drop cap, right to left, a \\newline, em sizes, "
+         "a list item and not its "
          "marker; ragged, the last fitting word end over 65 widths for a wider, a "
          "narrower and "
          "a negatively tracked kerned style; unequal frames at the narrowest; reuse equal to cold, "
@@ -2832,7 +3573,7 @@ static bool first_line_styles(void)
 static bool frame_composition_pipeline(void)
 {
     const char *source =
-        "\\style(basic, font-family:\"Tinos\",font-size:12pt, objective:fit-first,align:justify)\n"
+        "\\style(basic, font-family:\"Tinos\",font-size:12pt, align:justify)\n"
         "\\document(style: basic)\n"
         "\\page(p1,width:6in,height:8in,bleed:0in){\n"
         "  \\frame(last,x:2in,y:2in,width:3in,height:1in/4,inset:0in,gutter:0in,columns:1)\n"
@@ -2846,11 +3587,11 @@ static bool frame_composition_pipeline(void)
         "}\n"
         "\\story(s,through:[first,last]){A\\newline{}B\\newline{}\\letter\\newline{}D\\newline{}"
         "E}\n"
-        "\\story(whole,through:[whole]){\\block(composer:line){\\strong{Whole} "
+        "\\story(whole-text,through:[whole]){\\block(composer:line){\\strong{Whole} "
         "\\emph{story.} \\letter \\echo{forwarded}}}\n"
         "\\story(reading,through:[rfirst,rlast]){One two three four five six seven eight nine "
         "ten.}\n"
-        "\\story(blank,through:[blank]){\\blankline{}}\n"
+        "\\story(blank-text,through:[blank]){\\blankline{}}\n"
         "\n"
         "\n"
         "\n"
@@ -2862,8 +3603,8 @@ static bool frame_composition_pipeline(void)
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
           graph.result);
     litryn_document_request dq = document_request(&f);
     dq.document.publishing = graph.result;
@@ -2876,7 +3617,7 @@ static bool frame_composition_pipeline(void)
     test_allocator_state memory = {0};
     litryn_font_opentype *fonts;
     CHECK(open_fonts(&fonts_memory, &fonts, 0));
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&memory)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&memory)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_text_layout_frames frames = {.publishing = graph.result};
@@ -2906,8 +3647,8 @@ static bool frame_composition_pipeline(void)
     /* The same owned native display drives the existing independent SVG tuple oracle. */
     litryn_vector svg;
     litryn_text_svg_work work;
-    CHECK(litryn_text_svg_fragment(litryn_allocator_system(), report.display, svg_limits(), &svg,
-                                   &work) == LITRYN_OK &&
+    CHECK(litryn_text_svg_fragment_observe(litryn_allocator_system(), report.display, svg_limits(),
+                                           &svg, &work, NULL, NULL) == LITRYN_OK &&
           work.glyphs == 2 && svg_metadata(&svg, &view));
     litryn_vector_destroy(&svg);
     CHECK(frame_reuse_paint(&q, report.display));
@@ -2916,7 +3657,7 @@ static bool frame_composition_pipeline(void)
         frames.break_before = &transition;
         frames.break_count = 1;
         litryn_text_layout_report moved;
-        /* A break the position already satisfies does nothing (LANGUAGE_12 §7): at the start of
+        /* A break the position already satisfies does nothing (LANGUAGE §7): at the start of
          * the thread, the first frame begins its frame and page, so the layout is the unbroken
          * one. The optimizer's transitions move from a region that begins neither. */
         CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &moved) == LITRYN_OK &&
@@ -2954,9 +3695,9 @@ static bool frame_composition_pipeline(void)
     }
     frames.break_before = NULL;
     frames.break_count = 0;
-    /* Each frame fits one actual native line. Two-line split minima must
-     * leave the complete five-line paragraph honestly overset, under either
-     * composer; no stale glyphs or invented geometry survive the retries. */
+    /* Each frame fits one actual native line. Two-line split minima ask more than a frame holds,
+     * so they stand aside (LANGUAGE §6): each frame takes its line and the rest is overset, under
+     * either composer, never moved off the frames. */
     litryn_publishing_flow_keep keep = {.minimum_before = 2, .minimum_after = 2};
     frames.keeps = &keep;
     frames.keep_count = 1;
@@ -2967,10 +3708,11 @@ static bool frame_composition_pipeline(void)
         frames.composer_count = 1;
         litryn_text_layout_report kept;
         CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &kept) == LITRYN_OK &&
-              kept.display && kept.overset && kept.placed_lines == 0 && kept.selected_lines == 5);
+              kept.display && kept.overset && kept.placed_lines == 2 && kept.selected_lines == 5);
         litryn_text_display_view kv;
         CHECK(litryn_text_display_get(kept.display, &kv) == LITRYN_OK && kv.framed && kv.overset &&
-              kv.line_count == 0 && kv.draw_count == 0 && kv.page_count == 2);
+              kv.line_count == 2 && kv.page_count == 2 && kv.lines[0].page == 0 &&
+              kv.lines[1].page == 1);
         litryn_text_display_destroy(kept.display);
     }
     frames.line_oriented = NULL;
@@ -3032,11 +3774,6 @@ static bool frame_composition_pipeline(void)
           LITRYN_ERROR_INVALID_ARGUMENT);
     frames.spacing = NULL;
     frames.spacing_count = 0;
-    litryn_paragraph_work_budget budget = {.remaining = {0},
-                                           .exhausted = LITRYN_PARAGRAPH_WORK_COUNT};
-    q.search_budget = &budget;
-    CHECK(litryn_text_layout(test_allocator_make(&memory), &q, &second) == LITRYN_ERROR_LIMIT);
-    q.search_budget = NULL;
     const bool paragraph_choice = true;
     frames.line_oriented = &paragraph_choice;
     frames.composer_count = 1;
@@ -3058,7 +3795,7 @@ static bool frame_composition_pipeline(void)
     CHECK(memory.live_count == live && !memory.metadata_error);
     /* A complete selected story, with mixed native formatting and generated Content,
      * remains fully paintable; its declared before-space is dropped at its frame's top except
-     * after an explicit page break, and a kept part stays (LANGUAGE_12 §7). */
+     * after an explicit page break, and a kept part stays (LANGUAGE §7). */
     dq.document.story = 1;
     litryn_document_report complete;
     CHECK(litryn_document_evaluate(litryn_allocator_system(), &dq, &complete) == LITRYN_OK &&
@@ -3107,8 +3844,8 @@ static bool frame_composition_pipeline(void)
         italic |= litryn_text_display_draw_at(&whole, i).geometry.face.value == 3;
     }
     CHECK(bold && italic && frame_reuse_paint(&q, second.display));
-    CHECK(litryn_text_svg_fragment(litryn_allocator_system(), second.display, svg_limits(), &svg,
-                                   &work) == LITRYN_OK &&
+    CHECK(litryn_text_svg_fragment_observe(litryn_allocator_system(), second.display, svg_limits(),
+                                           &svg, &work, NULL, NULL) == LITRYN_OK &&
           svg_metadata(&svg, &whole));
     litryn_vector_destroy(&svg);
     CHECK(story_frame_inspection(&f, graph.result, complete.result, second.display, 1, true));
@@ -3134,6 +3871,7 @@ static bool frame_composition_pipeline(void)
           threaded.display && threaded.placed_lines == 2 && threaded.overset);
     CHECK(story_frame_inspection(&f, graph.result, reading.result, threaded.display, 2, true));
     policy.justify = false;
+    litryn_composition_settle(&policy);
     for (unsigned composer = 0; composer < 2; ++composer)
     {
         const bool line = composer != 0;
@@ -3148,6 +3886,7 @@ static bool frame_composition_pipeline(void)
     frames.line_oriented = NULL;
     frames.composer_count = 0;
     policy.justify = true;
+    litryn_composition_settle(&policy);
 
 #ifdef LITRYN_TEST_EDITOR
     CHECK(story_presentation(&f, graph.result, document.result, fonts, 0, true));
@@ -3159,6 +3898,7 @@ static bool frame_composition_pipeline(void)
           blank.result);
     CHECK(story_presentation(&f, graph.result, blank.result, fonts, 3, true));
     litryn_document_destroy(blank.result);
+    litryn_document_report_release(&blank);
     {
         /* A frame's own text is a story of its own, `@` and the frame's id, edited in place. */
         fixture own;
@@ -3170,8 +3910,9 @@ static bool frame_composition_pipeline(void)
                      "}\n",
                      0));
         litryn_publishing_report own_graph;
-        CHECK(litryn_publishing_build(litryn_allocator_system(), own.source, source_id,
-                                      own.authored, &own_graph) == LITRYN_OK &&
+        CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), own.source, source_id,
+                                                own.authored, NULL, NULL,
+                                                &own_graph) == LITRYN_OK &&
               own_graph.result);
         litryn_publishing_view v;
         CHECK(litryn_publishing_get(own_graph.result, &v) == LITRYN_OK);
@@ -3185,11 +3926,11 @@ static bool frame_composition_pipeline(void)
               own_document.result);
         test_allocator_state own_memory = {0};
         litryn_live_native_policy own_policy = {.fonts = fonts,
+                                                .hyphenation = TEST_HYPHENATION,
                                                 .publishing = own_graph.result,
                                                 .direct_story = true,
                                                 .update_sections = true};
-        const litryn_evaluated_limits own_limits = {4000000,  200000,  2000000, 1000,
-                                                    64000000, 1000000, 1000};
+        const litryn_evaluated_limits own_limits = {4000000, 200000, 2000000, 1000, 64000000};
         litryn_native_presentation shown = {0};
         litryn_native_report own_report;
         CHECK(litryn_native_presentation_create(test_allocator_make(&own_memory),
@@ -3223,16 +3964,20 @@ static bool frame_composition_pipeline(void)
         litryn_native_presentation_destroy(&shown);
         CHECK(!own_memory.live_count);
         litryn_document_destroy(own_document.result);
-        litryn_publishing_destroy(own_graph.result);
+        litryn_document_report_release(&own_document);
+        litryn_publishing_report_destroy(&own_graph);
         destroy(&own);
     }
 #endif
     litryn_document_destroy(reading.result);
+    litryn_document_report_release(&reading);
     CHECK(story_source_authority(&f, graph.result, complete.result, 1));
     CHECK(story_answers());
     litryn_document_destroy(complete.result);
+    litryn_document_report_release(&complete);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     CHECK(litryn_text_display_get(report.display, &view) == LITRYN_OK && view.overset &&
@@ -3262,8 +4007,8 @@ static litryn_result no_candidates(void *u, const litryn_hyphenation_provider_re
 static bool composition_pipeline(void)
 {
     const char *text =
-        "\\style(basic, font-family:\"Tinos\",font-size:12pt,objective:score-only,"
-        "align:justify)\n\\document(style: basic)\n\n"
+        "\\style(basic, font-family:\"Tinos\",font-size:12pt,"
+        "align:justify,hyphenate:false)\n\\document(style: basic)\n\n"
         "Typography begins with words and spaces. A paragraph can choose its lines together "
         "so that a short word on one line leaves more room for the next sentence. "
         "The native engine measures every glyph from the supplied font.";
@@ -3277,7 +4022,7 @@ static bool composition_pipeline(void)
     test_allocator_state a = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fa, &fonts, 0));
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&a)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&a)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     q.composition = &policy;
@@ -3317,11 +4062,14 @@ static bool composition_pipeline(void)
                                            NULL,
                                            NULL,
                                            NULL,
+                                           0,
+                                           NULL,
                                            0};
     CHECK(litryn_typesetting_shape(litryn_allocator_system(), &sq, &shape) == LITRYN_OK &&
           shape.result);
     litryn_linebreak_report breaks;
-    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), shape.result, &breaks) == LITRYN_OK);
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), shape.result, NULL, &breaks) ==
+          LITRYN_OK);
     litryn_hyphenation_report hyphens;
     CHECK(litryn_hyphenation_discover(
               litryn_allocator_system(),
@@ -3375,20 +4123,10 @@ static bool composition_pipeline(void)
     litryn_linebreak_destroy(breaks.result);
     litryn_typesetting_destroy(shape.result);
     CHECK(a.live_count == retained);
-    litryn_paragraph_work_budget budget;
-    litryn_text_layout_search_budget_init(&budget, 0);
-    budget.remaining[LITRYN_PARAGRAPH_WORK_STATES] = 0;
-    q.search_budget = &budget;
-    litryn_text_layout_report marker = {.display = actual.display, .selected_lines = 937};
-    CHECK(litryn_text_layout(test_allocator_make(&a), &q, &marker) == LITRYN_ERROR_LIMIT);
-    CHECK(marker.display == actual.display && marker.selected_lines == 937 &&
-          a.live_count == retained);
-    CHECK(budget.exhausted == LITRYN_PARAGRAPH_WORK_STATES && budget.remaining[0] < 16384);
-    q.search_budget = NULL;
     for (size_t i = 1; i <= allocations; ++i)
     {
         a.fail_on_attempt = a.attempts + i;
-        marker = (litryn_text_layout_report){.display = actual.display, .selected_lines = 937};
+        litryn_text_layout_report marker = {.display = actual.display, .selected_lines = 937};
         CHECK(litryn_text_layout(test_allocator_make(&a), &q, &marker) ==
               LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(marker.display == actual.display && marker.selected_lines == 937 &&
@@ -3406,12 +4144,13 @@ static bool composition_pipeline(void)
 #endif
     litryn_font_opentype_destroy(fonts);
     litryn_document_destroy(document.result);
+    litryn_document_report_release(&document);
     destroy(&f);
     CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
     return true;
 }
 #ifdef LITRYN_TEXT_LIANG
-#include "hyphenation_liang.h"
+#include "hyphenation_packs.h"
 #ifdef LITRYN_TEST_EDITOR
 #include "story_fixture.h"
 
@@ -3421,7 +4160,7 @@ static bool composition_publication(void)
     char source[512];
     CHECK(story_source(source, sizeof(source),
                        "\\style(basic, font-family:\"Tinos\",font-size:12pt,"
-                       "language:\"en-us\", objective:score-only,"
+                       "language:\"en-us\", "
                        "align:justify,hyphenate:true,"
                        "glyph-scaling:(min:99%,max:101%),letter-spacing:(min:-0.4%,max:0.8%),"
                        "protrusion:true)\n\\document(style: basic)"
@@ -3438,16 +4177,15 @@ static bool composition_publication(void)
     litryn_font_opentype *fonts;
     CHECK(open_fonts(&fonts_allocator, &fonts, 0));
     const litryn_live_native_policy policy = story_policy(fonts, graph.result, 0);
-    const litryn_evaluated_limits limits = {4000000,  200000,  2000000, 1000,
-                                            64000000, 1000000, 1000};
+    const litryn_evaluated_limits limits = {4000000, 200000, 2000000, 1000, 64000000};
     litryn_native_presentation prior = {0};
     litryn_native_report report;
     CHECK(litryn_native_presentation_create(test_allocator_make(&a), document.result, f.source,
                                             f.syntax, f.authored, 1, &policy, limits, 16000000,
                                             NULL, &prior, &report) == LITRYN_OK);
     CHECK(report.phase == LITRYN_NATIVE_READY && report.layout.selected_lines == 3 &&
-          report.layout.automatic_breaks == 1 && report.layout.expanded_fragments == 2 &&
-          report.layout.tracked_pairs == 8 && report.layout.optical_edges == 1 &&
+          report.layout.automatic_breaks == 1 && report.layout.expanded_fragments == 1 &&
+          report.layout.tracked_pairs == 8 && report.layout.optical_edges == 2 &&
           report.layout.overfull_lines == 0);
     const size_t sites = a.attempts;
     const size_t live = a.live_count;
@@ -3466,7 +4204,8 @@ static bool composition_publication(void)
         a.fail_on_attempt = 0;
     }
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     destroy(&f);
     litryn_font_opentype_destroy(fonts);
     litryn_native_edit_view edit;
@@ -3477,8 +4216,8 @@ static bool composition_publication(void)
     litryn_native_presentation_destroy(&prior);
     CHECK(!a.live_count && !fonts_allocator.live_count && !a.metadata_error &&
           !fonts_allocator.metadata_error);
-    printf("composition publication: all six active, 3 lines, 1 automatic mark, 2 expansion "
-           "fragments, "
+    printf("composition publication: all six active, 3 lines, 1 automatic mark, 1 expansion "
+           "fragment (one group, \"Some hy-\"), "
            "8 tracking pairs, 1 aligned optical edge, no overfull lines; %zu allocation failures\n",
            sites);
     return true;
@@ -3511,12 +4250,14 @@ static bool hyphenation_reference(const litryn_text_layout_request *q,
                                            NULL,
                                            NULL,
                                            NULL,
+                                           0,
+                                           NULL,
                                            0};
     CHECK(litryn_typesetting_shape(allocator, &sq, &shape) == LITRYN_OK && shape.result);
     litryn_linebreak_report breaks;
-    CHECK(litryn_linebreak_analyze(allocator, shape.result, &breaks) == LITRYN_OK);
+    CHECK(litryn_linebreak_analyze(allocator, shape.result, NULL, &breaks) == LITRYN_OK);
     litryn_hyphenation_liang_context liang = {.allocator = allocator,
-                                              .registry = litryn_hyphenation_liang_builtin()};
+                                              .registry = test_hyphenation()};
     litryn_hyphenation_report hyphens;
     CHECK(litryn_hyphenation_discover(
               allocator,
@@ -3525,6 +4266,7 @@ static bool hyphenation_reference(const litryn_text_layout_request *q,
                                             .provider_user = &liang},
               &hyphens) == LITRYN_OK &&
           hyphens.result);
+    litryn_prose_margins margins = {.spec = policy};
     const litryn_paragraph_optimizer_request request = {
         .hyphenation = hyphens.result,
         .linebreak = breaks.result,
@@ -3537,16 +4279,14 @@ static bool hyphenation_reference(const litryn_text_layout_request *q,
         .spacing_policy = litryn_prose_spacing,
         .spacing_user = (void *)policy,
         .fitting = policy->protrusion ? litryn_prose_fitting : NULL,
-        .fitting_user = (void *)policy,
-        .selection = policy->objective == 2 ? LITRYN_PARAGRAPH_SELECTION_FIT_FIRST
-                                            : LITRYN_PARAGRAPH_SELECTION_SCORE_ONLY,
+        .fitting_user = &margins,
         .scoring = {.line_penalty = 10}};
     const litryn_paragraph_interactive_options options = {
         .spacing_intrinsic = litryn_prose_spacing_intrinsic,
         .spacing_intrinsic_user = (void *)policy,
         .discretionary_intrinsic = litryn_prose_hyphen_intrinsic,
         .fitting_intrinsic = policy->protrusion ? litryn_prose_fitting_intrinsic : NULL,
-        .fitting_intrinsic_user = (void *)policy};
+        .fitting_intrinsic_user = &margins};
     litryn_paragraph_optimizer_report exact;
     litryn_paragraph_optimizer_report fast;
     CHECK(litryn_paragraph_optimizer_build(allocator, &request, &exact) == LITRYN_OK &&
@@ -3589,8 +4329,8 @@ static bool hyphenation_reference(const litryn_text_layout_request *q,
 static bool hyphenation_pipeline(void)
 {
     const char *text = "\\style(basic, "
-                       "font-family:\"Tinos\",font-size:12pt,language:\"en-us\",objective:score-"
-                       "only,align:justify,hyphenate:"
+                       "font-family:\"Tinos\",font-size:12pt,language:\"en-us\","
+                       "align:justify,hyphenate:"
                        "true)\n\\document(style: basic)"
                        "\n\n"
                        "Some hyphenation";
@@ -3604,7 +4344,7 @@ static bool hyphenation_pipeline(void)
     test_allocator_state a = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fa, &fonts, 0));
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&a)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&a)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     q.composition = &policy;
@@ -3646,19 +4386,18 @@ static bool hyphenation_pipeline(void)
         a.fail_on_attempt = 0;
     }
     CHECK(hyphenation_reference(&q, &policy, &display));
-    policy.objective = 2;
     policy.protrusion = true;
     litryn_text_layout_report fit_first;
     CHECK(litryn_text_layout(test_allocator_make(&a), &q, &fit_first) == LITRYN_OK &&
           fit_first.display);
     litryn_text_display_view fit_display;
     CHECK(litryn_text_display_get(fit_first.display, &fit_display) == LITRYN_OK);
-    /* U+2010 is deliberately absent from the optical punctuation table. */
-    CHECK(fit_first.automatic_breaks == 1 && fit_first.optical_edges == 0 &&
+    /* The hyphen added at the break protrudes by half its advance (TEXT_COMPOSITION "Optical
+     * margin alignment"). */
+    CHECK(fit_first.automatic_breaks == 1 && fit_first.optical_edges == 1 &&
           fit_first.search_details[3] > 0);
     CHECK(hyphenation_reference(&q, &policy, &fit_display));
     litryn_text_display_destroy(fit_first.display);
-    policy.objective = 1;
     policy.protrusion = false;
     q.measure = LITRYN_LAYOUT_ONE_INCH * 2;
     litryn_text_layout_report wide;
@@ -3677,8 +4416,7 @@ static bool hyphenation_pipeline(void)
     CHECK(story_document(&owned, 0, &graph, &story_result));
     litryn_native_presentation frame = {0};
     litryn_native_report report;
-    const litryn_evaluated_limits limits = {4000000,  200000,  2000000, 1000,
-                                            64000000, 1000000, 1000};
+    const litryn_evaluated_limits limits = {4000000, 200000, 2000000, 1000, 64000000};
     const litryn_live_native_policy native = story_policy(fonts, graph.result, 0);
     CHECK(litryn_native_presentation_create(test_allocator_make(&a), story_result.result,
                                             owned.source, owned.syntax, owned.authored, 1, &native,
@@ -3728,7 +4466,8 @@ static bool hyphenation_pipeline(void)
           !memcmp(frame.source.data, story_text, strlen(story_text)));
     litryn_native_presentation_destroy(&frame);
     litryn_document_destroy(story_result.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&story_result);
+    litryn_publishing_report_destroy(&graph);
     destroy(&owned);
 #endif
     printf("automatic hyphenation: 2 audited candidates, selected hyphen|ation, 1 display-only "
@@ -3736,6 +4475,7 @@ static bool hyphenation_pipeline(void)
            allocations);
     litryn_font_opentype_destroy(fonts);
     litryn_document_destroy(document.result);
+    litryn_document_report_release(&document);
     destroy(&f);
     CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
     return true;
@@ -3762,7 +4502,8 @@ static litryn_result probe_fitting(void *user, const litryn_fitting_intrinsic_re
         *out = (litryn_fitting_intrinsic_certificate){0};
         return LITRYN_OK;
     }
-    litryn_result status = litryn_prose_fitting_intrinsic((void *)probe->policy, q, out);
+    litryn_prose_margins margins = {.spec = probe->policy};
+    litryn_result status = litryn_prose_fitting_intrinsic(&margins, q, out);
     if (probe->mode == 3)
         ++out->allowance.left;
     return status;
@@ -3786,7 +4527,7 @@ static bool reconstruction_space_metrics(void)
     test_allocator_state a = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fa, &fonts, 0));
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&a)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&a)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     litryn_typesetting_report shape;
@@ -3810,25 +4551,31 @@ static bool reconstruction_space_metrics(void)
                                            NULL,
                                            NULL,
                                            NULL,
+                                           0,
+                                           NULL,
                                            0};
     CHECK(litryn_typesetting_shape(test_allocator_make(&a), &sq, &shape) == LITRYN_OK &&
           shape.result);
     litryn_typesetting_view original;
     CHECK(litryn_typesetting_get(shape.result, &original) == LITRYN_OK);
     litryn_linebreak_report breaks;
-    CHECK(litryn_linebreak_analyze(test_allocator_make(&a), shape.result, &breaks) == LITRYN_OK);
+    CHECK(litryn_linebreak_analyze(test_allocator_make(&a), shape.result, NULL, &breaks) ==
+          LITRYN_OK);
     const size_t boundaries[] = {41, 156};
     const int original_advances[] = {399, 475};
     for (size_t i = 0; i < 2; ++i)
     {
         size_t ci = 0;
         while (ci < original.cluster_count &&
-               original.clusters[ci].logical_start < boundaries[i] - 1)
+               litryn_typesetting_cluster_at(&original, ci).logical_start < boundaries[i] - 1)
             ++ci;
         CHECK(ci < original.cluster_count &&
-              original.clusters[ci].logical_start == boundaries[i] - 1 &&
-              original.clusters[ci].logical_length == 1 && original.clusters[ci].glyph_count == 1);
-        const int before = original.glyphs[original.clusters[ci].first_glyph].x_advance;
+              litryn_typesetting_cluster_at(&original, ci).logical_start == boundaries[i] - 1 &&
+              litryn_typesetting_cluster_at(&original, ci).logical_length == 1 &&
+              litryn_typesetting_cluster_at(&original, ci).glyph_count == 1);
+        const int before = litryn_typesetting_glyph_at(
+                               &original, litryn_typesetting_cluster_at(&original, ci).first_glyph)
+                               .x_advance;
         CHECK(before == original_advances[i]);
         litryn_line_reconstruct_request rq = {
             .linebreak = breaks.result,
@@ -3850,9 +4597,11 @@ static bool reconstruction_space_metrics(void)
         litryn_line_reconstruct_view view;
         CHECK(litryn_line_reconstruct_get(rr.result, &view) == LITRYN_OK);
         const litryn_line_reconstruct_patch *left = &view.patches[0];
-        CHECK(left->logical_start == boundaries[i] - 2 && left->logical_length == 2 &&
-              left->cluster_count == 2);
-        const litryn_typesetting_cluster *space = &view.clusters[left->first_cluster + 1];
+        /* Tinos kerns by pair positioning alone, so the boundary before the space is safe to
+         * concatenate (typesetting_harfbuzz.c pair_kerning): the space alone is reshaped. */
+        CHECK(left->logical_start == boundaries[i] - 1 && left->logical_length == 1 &&
+              left->cluster_count == 1);
+        const litryn_typesetting_cluster *space = &view.clusters[left->first_cluster];
         CHECK(space->logical_start == boundaries[i] - 1 && space->glyph_count == 1);
         CHECK(view.glyphs[space->first_glyph].x_advance == 512);
         printf("reconstructed trailing space at %zu: original=%d reconstructed=512; original "
@@ -3904,6 +4653,7 @@ static bool reconstruction_space_metrics(void)
     litryn_typesetting_destroy(shape.result);
     litryn_font_opentype_destroy(fonts);
     litryn_document_destroy(document.result);
+    litryn_document_report_release(&document);
     destroy(&f);
     CHECK(!a.live_count && !fa.live_count && !a.metadata_error && !fa.metadata_error);
     return true;
@@ -3930,12 +4680,13 @@ static bool profiles_pipeline(bool automatic)
     test_allocator_state a = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fa, &fonts, 0));
-    litryn_typesetting_harfbuzz_context hb = {test_allocator_make(&a)};
+    litryn_typesetting_harfbuzz_context hb = {.allocator = test_allocator_make(&a)};
     litryn_text_layout_request q = layout_input(
         litryn_content_realization_items(litryn_document_realization(document.result)), fonts, &hb);
     q.measure = LITRYN_LAYOUT_ONE_INCH * 5 / 2;
     litryn_composition_spec policy = litryn_composition_defaults();
     policy.present = policy.justify = policy.optimized = true;
+    litryn_composition_settle(&policy);
     policy.hyphenation = automatic;
     q.composition = &policy;
     litryn_typesetting_report shape;
@@ -3959,6 +4710,8 @@ static bool profiles_pipeline(bool automatic)
                                            NULL,
                                            NULL,
                                            NULL,
+                                           0,
+                                           NULL,
                                            0};
     CHECK(litryn_typesetting_shape(test_allocator_make(&a), &sq, &shape) == LITRYN_OK &&
           shape.result);
@@ -3974,9 +4727,10 @@ static bool profiles_pipeline(bool automatic)
         {shaped.runs[0].face, face.units_per_em, face.space_advance}};
     litryn_prose_letter_spacing letters = {&policy, spaces, 1};
     litryn_linebreak_report breaks;
-    CHECK(litryn_linebreak_analyze(test_allocator_make(&a), shape.result, &breaks) == LITRYN_OK);
+    CHECK(litryn_linebreak_analyze(test_allocator_make(&a), shape.result, NULL, &breaks) ==
+          LITRYN_OK);
     litryn_hyphenation_liang_context liang = {.allocator = test_allocator_make(&a),
-                                              .registry = litryn_hyphenation_liang_builtin()};
+                                              .registry = test_hyphenation()};
     litryn_hyphenation_report hyphens;
     CHECK(litryn_hyphenation_discover(
               test_allocator_make(&a),
@@ -3986,12 +4740,19 @@ static bool profiles_pipeline(bool automatic)
                                             .provider_user = &liang},
               &hyphens) == LITRYN_OK &&
           hyphens.result);
-    for (unsigned mask = 1; mask <= 20; ++mask)
+    /* Masks 21 to 35 repeat the justified masks 1 to 15 under `full-justify`: the last line is
+     * justified too, and the index's facts of it (optical justification, glyph scaling and letter
+     * spacing) equal the exact composition's. */
+    for (unsigned profile = 1; profile <= 35; ++profile)
     {
-        if (mask > 16 && mask < 20)
+        if (profile > 16 && profile < 20)
             continue;
+        const bool last = profile > 20;
+        const unsigned mask = last ? profile - 20 : profile;
         policy.justify = mask < 16;
-        policy.objective = (mask & 24) ? 2 : 1;
+        policy.placement =
+            last ? LITRYN_COMPOSITION_PLACE_JUSTIFIED : LITRYN_COMPOSITION_PLACE_START;
+        litryn_composition_settle(&policy);
         /* Glyph scaling 99% to 101%; letter spacing -0.4% to 0.8% of Tinos's quarter-em space,
          * exactly 0.001em and 0.002em. */
         policy.glyph_scaling[LITRYN_RANGE_MAX] = (mask & 1) ? 1010000 : 1000000;
@@ -4001,6 +4762,7 @@ static bool profiles_pipeline(bool automatic)
         policy.protrusion = (mask & 4) != 0;
         const bool scales = litryn_composition_scales_glyphs(&policy);
         const bool spaces_letters = litryn_composition_spaces_letters(&policy);
+        litryn_prose_margins margins = {.spec = &policy};
         const litryn_paragraph_optimizer_request request = {
             .hyphenation = hyphens.result,
             .linebreak = breaks.result,
@@ -4011,6 +4773,7 @@ static bool profiles_pipeline(bool automatic)
             .shape_user = q.shape_user,
             .discretionary_policy = automatic ? litryn_prose_hyphen : NULL,
             .start_aligned = !policy.justify,
+            .justify_last = last,
             .spacing_policy = policy.justify ? litryn_prose_spacing : NULL,
             .spacing_user = &policy,
             .expansion_policy = scales ? litryn_prose_expansion : NULL,
@@ -4018,10 +4781,15 @@ static bool profiles_pipeline(bool automatic)
             .tracking_policy = spaces_letters ? litryn_prose_tracking : NULL,
             .tracking_user = &letters,
             .fitting = policy.protrusion ? litryn_prose_fitting : NULL,
-            .fitting_user = &policy,
-            .selection = policy.objective == 2 ? LITRYN_PARAGRAPH_SELECTION_FIT_FIRST
-                                               : LITRYN_PARAGRAPH_SELECTION_SCORE_ONLY,
-            .scoring = {.line_penalty = 10}};
+            .fitting_user = &margins,
+            /* The document policy's scoring, as text_layout.c reads it. */
+            .scoring = {.line_penalty = policy.scoring[0],
+                        .authored_discretionary_penalty = policy.scoring[1],
+                        .automatic_hyphenation_penalty = policy.scoring[1],
+                        .double_discretionary_demerits =
+                            4 * (litryn_u64)policy.scoring[1] * policy.scoring[1],
+                        .final_discretionary_demerits =
+                            2 * (litryn_u64)policy.scoring[1] * policy.scoring[1]}};
         const litryn_paragraph_interactive_options options = {
             .discretionary_intrinsic = automatic ? litryn_prose_hyphen_intrinsic : NULL,
             .spacing_intrinsic = policy.justify ? litryn_prose_spacing_intrinsic : NULL,
@@ -4030,7 +4798,7 @@ static bool profiles_pipeline(bool automatic)
                 policy.justify ? litryn_prose_spacing_intrinsic : NULL,
             .reconstructed_spacing_intrinsic_user = &policy,
             .fitting_intrinsic = policy.protrusion ? litryn_prose_fitting_intrinsic : NULL,
-            .fitting_intrinsic_user = &policy,
+            .fitting_intrinsic_user = &margins,
             .expansion_intrinsic = scales ? litryn_prose_expansion_intrinsic : NULL,
             .expansion_intrinsic_user = &policy,
             .tracking_intrinsic = spaces_letters ? litryn_prose_tracking_intrinsic : NULL,
@@ -4084,6 +4852,7 @@ static bool profiles_pipeline(bool automatic)
                   x.fitting_target == y.fitting_target && x.optical_left == y.optical_left &&
                   x.optical_right == y.optical_right && x.optical_justify == y.optical_justify);
             CHECK(ej.lines[i].final_advance == fj.lines[i].final_advance);
+            CHECK(!last || ej.lines[i].justified);
             if (!policy.justify)
                 CHECK(!ej.lines[i].justified && !x.residual && !ej.lines[i].applied_adjustment &&
                       !x.optical_justify && x.final_advance == x.effective_natural_advance);
@@ -4098,12 +4867,12 @@ static bool profiles_pipeline(bool automatic)
                   q.measure + x.optical_left + (x.optical_justify ? x.optical_right : 0));
             CHECK(composition.lines[i].max_inline_advance == q.measure);
         }
-        printf("profiles mask=%u: %zu lines, %zu expansions, %zu pairs, %zu optical edges; "
+        printf("profiles mask=%u%s: %zu lines, %zu expansions, %zu pairs, %zu optical edges; "
                "%zu exact / %zu interactive materializations, %zu fitting certificates; "
                "exact/interactive/replay agree\n",
-               mask, actual.selected_lines, actual.expanded_fragments, actual.tracked_pairs,
-               actual.optical_edges, exact.work.materialized_edges, fast.work.materialized_edges,
-               fast.interactive.fitting_certified);
+               mask, last ? " full-justify" : "", actual.selected_lines, actual.expanded_fragments,
+               actual.tracked_pairs, actual.optical_edges, exact.work.materialized_edges,
+               fast.work.materialized_edges, fast.interactive.fitting_certified);
         if (automatic)
             printf("prefix identity: %zu reuses, %zu visits, %zu patch space visits\n",
                    fast.interactive.prefix_identity_reuses, fast.interactive.prefix_identity_visits,
@@ -4174,10 +4943,10 @@ static bool profiles_pipeline(bool automatic)
         litryn_text_svg_work work;
         litryn_vector x = {0};
         litryn_vector y = {0};
-        CHECK(litryn_text_svg_fragment(test_allocator_make(&a), plain.display, svg_limits(), &x,
-                                       &work) == LITRYN_OK &&
-              litryn_text_svg_fragment(test_allocator_make(&a), ranged.display, svg_limits(), &y,
-                                       &work) == LITRYN_OK);
+        CHECK(litryn_text_svg_fragment_observe(test_allocator_make(&a), plain.display, svg_limits(),
+                                               &x, &work, NULL, NULL) == LITRYN_OK &&
+              litryn_text_svg_fragment_observe(test_allocator_make(&a), ranged.display,
+                                               svg_limits(), &y, &work, NULL, NULL) == LITRYN_OK);
         CHECK(x.length == y.length && !memcmp(x.data, y.data, x.length));
         litryn_vector_destroy(&x);
         litryn_vector_destroy(&y);
@@ -4185,6 +4954,7 @@ static bool profiles_pipeline(bool automatic)
         litryn_text_display_destroy(ranged.display);
     }
     policy.justify = policy.protrusion = true;
+    litryn_composition_settle(&policy);
     policy.glyph_scaling[LITRYN_RANGE_MAX] = 1010000;
     policy.glyph_scaling[LITRYN_RANGE_MIN] = 990000;
     policy.letter_spacing[LITRYN_RANGE_MAX] = 80;
@@ -4218,6 +4988,7 @@ static bool profiles_pipeline(bool automatic)
     litryn_typesetting_destroy(shape.result);
     litryn_font_opentype_destroy(fonts);
     litryn_document_destroy(document.result);
+    litryn_document_report_release(&document);
     destroy(&f);
     CHECK(!a.live_count && !a.metadata_error && !fa.live_count && !fa.metadata_error);
     return true;

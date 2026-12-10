@@ -14,8 +14,8 @@ static bool sizing_capture_layout(void)
     fixture f;
     CHECK(create(&f, text, 0));
     litryn_publishing_report graph;
-    CHECK(litryn_publishing_build(litryn_allocator_system(), f.source, source_id, f.authored,
-                                  &graph) == LITRYN_OK &&
+    CHECK(litryn_publishing_build_libraries(litryn_allocator_system(), f.source, source_id,
+                                            f.authored, NULL, NULL, &graph) == LITRYN_OK &&
           graph.result);
     litryn_publishing_view view;
     CHECK(litryn_publishing_get(graph.result, &view) == LITRYN_OK);
@@ -38,16 +38,14 @@ static bool sizing_capture_layout(void)
     litryn_text_layout_report layouts[2];
     for (size_t sizing = 0; sizing < 2; ++sizing)
     {
-        litryn_paragraph_work_budget budget;
-        litryn_text_layout_search_budget_init(&budget, 0);
         const litryn_native_capture_limits capture = litryn_native_capture_default_limits();
         const litryn_live_native_policy policy = {.fonts = fonts,
+                                                  .hyphenation = TEST_HYPHENATION,
                                                   .publishing = graph.result,
                                                   .story = story,
                                                   .direct_story = true,
                                                   .layout_only = sizing != 0,
-                                                  .capture_limits = &capture,
-                                                  .search_budget = &budget};
+                                                  .capture_limits = &capture};
         litryn_native_presentation child = {0};
         litryn_native_report report = {0};
         CHECK(litryn_native_presentation_capture(litryn_allocator_system(), document.result,
@@ -65,11 +63,10 @@ static bool sizing_capture_layout(void)
           a->overset == b->overset && a->total_overflow == b->total_overflow);
     CHECK(a->adjusted_spaces == b->adjusted_spaces && a->optimized == b->optimized &&
           a->unavailable_policy == b->unavailable_policy);
-    CHECK(a->optimizer_states == b->optimizer_states && a->optimizer_edges == b->optimizer_edges &&
-          a->search_exhausted == b->search_exhausted);
-    CHECK(!memcmp(a->search_used, b->search_used, sizeof(a->search_used)));
+    CHECK(a->optimizer_states == b->optimizer_states && a->optimizer_edges == b->optimizer_edges);
     litryn_document_destroy(document.result);
-    litryn_publishing_destroy(graph.result);
+    litryn_document_report_release(&document);
+    litryn_publishing_report_destroy(&graph);
     litryn_font_opentype_destroy(fonts);
     destroy(&f);
     litryn_deallocate(litryn_allocator_system(), text, capacity, 1);

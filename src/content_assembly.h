@@ -67,8 +67,10 @@ typedef struct litryn_assembly_event
 {
     litryn_assembly_event_kind kind;
     bool authored, invocation, has_reference;
-    /* An \\endnote's second ENTER, where \\endnotes collects it: its body, after its number. */
+    /* A note's second ENTER, where \\endnotes collects it or after its text: its body, after its
+     * number. A generated note's names its first ENTER's occurrence, its mark, in `mark`. */
     bool collected;
+    size_t mark;
     size_t reference_call; /* Namespace introducing the carried reference. */
     litryn_authored_handle node;
     litryn_content_handle native;
@@ -80,6 +82,12 @@ typedef struct litryn_assembly_event
 litryn_result litryn_content_assembly_create(litryn_allocator allocator,
                                              const litryn_assembly_request *request,
                                              litryn_content_assembly **out);
+/* Whether a node met in text is a problem that stands in for itself (LANGUAGE "Problems and their
+ * stand-ins"): an invalid region, a missing node, a node carrying an issue of its own, or a call
+ * the document's `stand_in` names. The assembly asks for it as a call, as it asks for a declared
+ * command's. */
+bool litryn_content_assembly_problem(const litryn_content_document_context *document,
+                                     litryn_authored_handle node, litryn_authored_node_info info);
 litryn_result litryn_content_assembly_next(litryn_content_assembly *assembly,
                                            litryn_assembly_report *out);
 litryn_result litryn_content_assembly_supply(litryn_content_assembly *assembly,

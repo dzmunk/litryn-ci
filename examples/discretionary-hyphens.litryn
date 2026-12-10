@@ -1,13 +1,13 @@
 -- Discretionary hyphens: \- marks where a word may break. It shows nothing unless a line ends
 -- there, and then a hyphen. These narrow columns do not hyphenate on their own
 -- (hyphenate: false), so long words break only where \- allows. A word holding \- breaks only
--- there, even in a paragraph that hyphenates.
-\style(basic, font-family: "Tinos", font-size: 10pt, hyphenate: false)
-\document(style: basic)
+-- there, even in a paragraph that hyphenates. The hyphen takes the face of the word's part before
+-- the mark: after a bold part, bold.
+\document(font-size: 10pt, hyphenate: false)
 \style(hyphenating, hyphenate: true)
 
 \paginate(notes, size: a6, margin: 12mm, columns: 2, gutter: 5mm){
-\heading(level: 1){Harbour\-master's notes}
+\heading{Harbour\-master's notes}
 
 The harbour\-master keeps the tide\-tables, the moor\-ings register and the counter\-signed
 lease\-hold enfranchise\-ment papers in the office above the slip\-way.
@@ -17,6 +17,9 @@ tidetables, countersigned, slipway.
 
 \block(hyphenating){This paragraph hyphenates, but marked words still break only where marked:
 coast\-guard\-station, light\-house\-keeper, quarter\-master\-sergeant.}
+
+The hyphen at a mark takes the face of the word's first part: \strong{harbour}\-master,
+\strong{light}\-house, \strong{quarter}\-master.
 
 \-- A line of text may begin with two hyphens, written \--. They are text, never a comment.
 }

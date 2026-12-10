@@ -30,7 +30,7 @@ static bool cross_native_ranges(bool direct_story)
     {
         setup = "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style:basic)\n\n";
     }
-    const char *flow = direct_story ? "width:2in,height:1in,margin:(top:0.25in,right:0in,"
+    const char *flow = direct_story ? "width:2in,height:1.5in,margin:(top:0.25in,right:0in,"
                                       "bottom:0in,left:0.5in)"
                                     : STORY_FLOW_BODY("1in", "6in");
     test_allocator_state fm = {0};
@@ -52,7 +52,7 @@ static bool cross_native_ranges(bool direct_story)
             snprintf(text, sizeof(text), "%s%s%s", setup, left, suffix);
             CHECK(story_source(expected, sizeof(expected), text, flow));
             test_allocator_state memory = {0};
-            litryn_live_native_policy native = {.fonts = fonts};
+            litryn_live_native_policy native = {.fonts = fonts, .hyphenation = TEST_HYPHENATION};
             litryn_live_policy policy = litryn_live_default_policy();
             policy.native = &native;
             policy.editable = true;
@@ -61,7 +61,7 @@ static bool cross_native_ranges(bool direct_story)
             litryn_live_session *session = NULL;
             CHECK(litryn_live_create(test_allocator_make(&memory), 181, &policy, source,
                                      strlen(source), &session) == LITRYN_OK);
-            CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE_12 §9a). */
+            CHECK(litryn_live_trust(session) == LITRYN_OK); /* Its calls run (LANGUAGE §9). */
             litryn_live_report report;
             CHECK(litryn_live_prepare_story(session, 181, 1, 1, "s", &report) == LITRYN_OK &&
                   report.phase == LITRYN_LIVE_READY);

@@ -1,13 +1,20 @@
 #include "authored_reuse.h"
+#include "line_dictionary.h"
 #include "linebreak.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
+#include "resource_digest.h"
 #include "test.h"
 #include "text_itemize.h"
 #include "utf8.h"
 
 #include <stdint.h>
 #include <string.h>
+
+/* The release's word lists (cmake/HyphenationPacks.cmake), and their reference segmentations
+ * (tools/compile_line_dictionary.py, which reads the lists, never a pack). */
+#include "line_dictionary_cases.h"
+#include "test_hyphenation_packs.inc"
 
 typedef struct fixture
 {
@@ -236,7 +243,7 @@ static bool semantics(void)
             size_t fonts = b.fonts;
             size_t shapes = b.shapes;
             litryn_linebreak_report r;
-            CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &r) ==
+            CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL, &r) ==
                   LITRYN_OK);
             litryn_linebreak_view v;
             CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK);
@@ -256,8 +263,10 @@ static bool semantics(void)
                 CHECK(o->separator_length == (o->hard_break ? 1U : 0U));
                 CHECK(o->separator_start + o->separator_length == o->logical_boundary);
                 for (size_t j = 1; j < s.view.scalar_count; ++j)
-                    CHECK(s.view.scalars[j].logical_start != o->logical_boundary ||
-                          s.view.scalars[j].grapheme != s.view.scalars[j - 1].grapheme);
+                    CHECK(litryn_typesetting_scalar_at(&s.view, j).logical_start !=
+                              o->logical_boundary ||
+                          litryn_typesetting_scalar_at(&s.view, j).grapheme !=
+                              litryn_typesetting_scalar_at(&s.view, j - 1).grapheme);
             }
             for (size_t i = 0; i < v.paragraph_count; ++i)
             {
@@ -272,6 +281,20 @@ static bool semantics(void)
                       end->logical_boundary == p->logical_start + p->logical_length);
                 for (size_t j = 0; j < p->opportunity_count; ++j)
                     CHECK(v.opportunities[p->first_opportunity + j].paragraph == i);
+                /* The admission offsets equal a scan of the paragraph's opportunities. */
+                for (size_t j = 0; j < p->opportunity_count; ++j)
+                {
+                    size_t through = 0, from = p->opportunity_count;
+                    for (size_t m = 0; m <= j; ++m)
+                        if (v.opportunities[p->first_opportunity + m].kind ==
+                            LITRYN_LINEBREAK_MANDATORY)
+                            through = m + 1;
+                    for (size_t m = p->opportunity_count; m-- > j;)
+                        if (v.opportunities[p->first_opportunity + m].separator_length)
+                            from = m;
+                    CHECK(v.opportunities[p->first_opportunity + j].mandatory_through == through &&
+                          v.opportunities[p->first_opportunity + j].separator_from == from);
+                }
             }
             CHECK(r.work.paragraphs == v.paragraph_count && r.work.scalars == s.view.scalar_count);
             CHECK(r.work.dependency_boundaries == s.view.scalar_count);
@@ -291,7 +314,7 @@ static bool safety_mapping(void)
         CHECK(prepare(&s, "a \\format{ b}", 0, &b));
         CHECK(b.shapes == 1); /* Provenance-only Style do not split shaping. */
         litryn_linebreak_report r;
-        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &r) ==
+        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL, &r) ==
               LITRYN_OK);
         litryn_linebreak_view v;
         CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK);
@@ -316,8 +339,9 @@ static bool safety_mapping(void)
         }
         CHECK(pieces == 2);
         if (mode == 1 || mode == 3)
-            CHECK(s.view.cluster_count == 1 && s.view.clusters[0].logical_start == 0 &&
-                  s.view.clusters[0].logical_length == 3);
+            CHECK(s.view.cluster_count == 1 &&
+                  litryn_typesetting_cluster_at(&s.view, 0).logical_start == 0 &&
+                  litryn_typesetting_cluster_at(&s.view, 0).logical_length == 3);
         printf("linebreak safety mode=%u boundary=2 requires_reshape=%zu\n", mode,
                r.work.requires_reshape);
         litryn_linebreak_destroy(r.result);
@@ -328,7 +352,8 @@ static bool safety_mapping(void)
     backend b = {.unsafe = true};
     CHECK(prepare(&s, "a \\strong{b}\\newline{}c", 0, &b));
     litryn_linebreak_report r;
-    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &r) == LITRYN_OK);
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL, &r) ==
+          LITRYN_OK);
     litryn_linebreak_view v;
     CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK);
     CHECK(v.opportunity_count == 3 && v.opportunities[0].logical_boundary == 2);
@@ -348,7 +373,8 @@ static bool egc_restriction(void)
     backend b = {0};
     CHECK(prepare(&s, "a ́b", 0, &b));
     litryn_linebreak_report r;
-    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &r) == LITRYN_OK);
+    CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL, &r) ==
+          LITRYN_OK);
     litryn_linebreak_view v;
     CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK);
     CHECK(r.work.egc_restricted == 1 && v.opportunity_count == 1 && v.opportunities[0].terminal);
@@ -360,7 +386,7 @@ static bool egc_restriction(void)
     {
         CHECK(prepare(&s, conjuncts[i], 0, &b));
         CHECK(s.view.grapheme_count == 1);
-        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &r) ==
+        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL, &r) ==
               LITRYN_OK);
         CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK);
         CHECK(v.opportunity_count == 1 && v.opportunities[0].terminal);
@@ -370,8 +396,10 @@ static bool egc_restriction(void)
     return true;
 }
 
-/* \\nobreak{…} drops every optional break after its text's scalars: `\\nobreak{10 mm}` stays
- * together, and `10\\nobreak{ }mm` is a non-breaking space. Breaks before and after remain. */
+/* \\nobreak{…} removes the optional breaks strictly inside its body (LANGUAGE "its edges stay as
+ * they are"): one between two of its characters, or at one of its spaces. `\\nobreak{10 mm}` stays
+ * together and `10\\nobreak{ }mm` is a non-breaking space. Its edges are free, each alike: a break
+ * before or after it at a space, a dash, a slash or a note's mark stays. */
 static bool nobreak_runs(void)
 {
     static const struct
@@ -383,6 +411,19 @@ static bool nobreak_runs(void)
         {"a \\nobreak{10 mm} b", 3, {2, 8, 9}},
         {"10 mm", 2, {3, 5}},
         {"10\\nobreak{ }mm", 1, {5}},
+        /* Spaces: at its own space, inside; at one beside it, outside. */
+        {"\\nobreak{a b} c", 2, {4, 5}},
+        {"a \\nobreak{b c}", 2, {2, 5}},
+        /* A dash: the breaks before and after it stay at either edge. */
+        {"abc\u2014def", 3, {3, 6, 9}},
+        {"\\nobreak{abc}\u2014def", 3, {3, 6, 9}},
+        {"abc\u2014\\nobreak{def}", 3, {3, 6, 9}},
+        {"\\nobreak{abc\u2014def}", 1, {9}},
+        /* A slash: the break after it stays at either edge, and goes inside. */
+        {"and/or", 2, {4, 6}},
+        {"\\nobreak{and/}or", 2, {4, 6}},
+        {"and/\\nobreak{or}", 2, {4, 6}},
+        {"\\nobreak{and/or}", 1, {6}},
     };
 
     for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c)
@@ -391,19 +432,30 @@ static bool nobreak_runs(void)
         backend b = {0};
         CHECK(prepare(&s, cases[c].text, 0, &b));
         litryn_linebreak_report r;
-        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &r) ==
+        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL, &r) ==
               LITRYN_OK);
         litryn_linebreak_view v;
         CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK);
-        CHECK(v.opportunity_count == cases[c].count);
-        for (size_t i = 0; i < v.opportunity_count; ++i)
+        bool same = v.opportunity_count == cases[c].count;
+        for (size_t i = 0; same && i < v.opportunity_count; ++i)
         {
-            CHECK(v.opportunities[i].logical_boundary == cases[c].boundaries[i]);
+            same = v.opportunities[i].logical_boundary == cases[c].boundaries[i];
         }
+        if (!same)
+        {
+            fprintf(stderr, "%s:", cases[c].text);
+            for (size_t i = 0; i < v.opportunity_count; ++i)
+            {
+                fprintf(stderr, " %zu", v.opportunities[i].logical_boundary);
+            }
+            fputc('\n', stderr);
+        }
+        CHECK(same);
         litryn_linebreak_destroy(r.result);
         cleanup(&s);
     }
-    puts("PASS \\nobreak keeps its text on one line and writes the non-breaking space");
+    puts("PASS \\nobreak keeps its text on one line and writes the non-breaking space; its edges "
+         "are free alike");
     return true;
 }
 
@@ -421,7 +473,8 @@ static bool failures_lifetime(void)
     s.f.tokens = NULL;
     test_allocator_state a = {0};
     litryn_linebreak_report r;
-    CHECK(litryn_linebreak_analyze(test_allocator_make(&a), s.shaped.result, &r) == LITRYN_OK);
+    CHECK(litryn_linebreak_analyze(test_allocator_make(&a), s.shaped.result, NULL, &r) ==
+          LITRYN_OK);
     size_t attempts = a.attempts;
     litryn_linebreak_work work = r.work;
     litryn_linebreak_destroy(r.result);
@@ -432,11 +485,12 @@ static bool failures_lifetime(void)
         litryn_linebreak_report sentinel;
         memset(&sentinel, 0x5a, sizeof sentinel);
         memcpy(&r, &sentinel, sizeof r);
-        CHECK(litryn_linebreak_analyze(test_allocator_make(&a), s.shaped.result, &r) ==
+        CHECK(litryn_linebreak_analyze(test_allocator_make(&a), s.shaped.result, NULL, &r) ==
               LITRYN_ERROR_OUT_OF_MEMORY);
         CHECK(memcmp(&r, &sentinel, sizeof r) == 0 && a.live_count == 0 && !a.metadata_error);
         a.fail_on_attempt = 0;
-        CHECK(litryn_linebreak_analyze(test_allocator_make(&a), s.shaped.result, &r) == LITRYN_OK);
+        CHECK(litryn_linebreak_analyze(test_allocator_make(&a), s.shaped.result, NULL, &r) ==
+              LITRYN_OK);
         CHECK(memcmp(&r.work, &work, sizeof work) == 0);
         litryn_linebreak_destroy(r.result);
         CHECK(a.live_count == 0 && !a.metadata_error);
@@ -483,7 +537,8 @@ static bool locality(void)
         CHECK(finish(&s, &b));
         test_allocator_state a = {0};
         litryn_linebreak_report r;
-        CHECK(litryn_linebreak_analyze(test_allocator_make(&a), s.shaped.result, &r) == LITRYN_OK);
+        CHECK(litryn_linebreak_analyze(test_allocator_make(&a), s.shaped.result, NULL, &r) ==
+              LITRYN_OK);
         if (n == 0)
         {
             expected = r.work;
@@ -512,7 +567,7 @@ static bool forced_metadata(void)
         CHECK(prepare(&s, texts[i], 0, &b));
         litryn_linebreak_report r;
         litryn_linebreak_view v;
-        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &r) ==
+        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, NULL, &r) ==
               LITRYN_OK);
         CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK);
         const litryn_linebreak_opportunity *o = &v.opportunities[0];
@@ -588,7 +643,7 @@ static bool kept_analysis(void)
             CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &kept) == LITRYN_OK &&
                   kept.result);
             litryn_linebreak_report first;
-            CHECK(litryn_linebreak_analyze(litryn_allocator_system(), kept.result, &first) ==
+            CHECK(litryn_linebreak_analyze(litryn_allocator_system(), kept.result, NULL, &first) ==
                   LITRYN_OK);
             q.itemization = after.input.result;
             q.previous = kept.result;
@@ -597,16 +652,16 @@ static bool kept_analysis(void)
                   patched.result == kept.result && patched.work.kept_paragraphs != 0);
             litryn_linebreak_report partial;
             litryn_linebreak_report full;
-            CHECK(litryn_linebreak_analyze_kept(litryn_allocator_system(), patched.result, &patched,
-                                                first.result, &partial) == LITRYN_OK);
-            CHECK(litryn_linebreak_analyze(litryn_allocator_system(), patched.result, &full) ==
-                  LITRYN_OK);
+            CHECK(litryn_linebreak_analyze_kept(litryn_allocator_system(), patched.result, NULL,
+                                                &patched, first.result, &partial) == LITRYN_OK);
+            CHECK(litryn_linebreak_analyze(litryn_allocator_system(), patched.result, NULL,
+                                           &full) == LITRYN_OK);
             CHECK(partial.work.kept_paragraphs == patched.work.kept_paragraphs);
             CHECK(litryn_linebreak_equal(partial.result, full.result));
             /* A stale analysis (not of the generation patched) is not kept from. */
             litryn_linebreak_report stale;
-            CHECK(litryn_linebreak_analyze_kept(litryn_allocator_system(), patched.result, &patched,
-                                                partial.result, &stale) == LITRYN_OK &&
+            CHECK(litryn_linebreak_analyze_kept(litryn_allocator_system(), patched.result, NULL,
+                                                &patched, partial.result, &stale) == LITRYN_OK &&
                   stale.work.kept_paragraphs == 0 &&
                   litryn_linebreak_equal(stale.result, full.result));
             litryn_linebreak_destroy(stale.result);
@@ -623,10 +678,304 @@ static bool kept_analysis(void)
     return true;
 }
 
+/* The release's word lists, read once each, as a host's registry gives them; or none. */
+typedef struct word_lists
+{
+    litryn_line_dictionary *read[4];
+    size_t asked;
+    bool none, refuse;
+} word_lists;
+
+static litryn_result word_list(void *user, const char *pack, const litryn_line_dictionary **out)
+{
+    word_lists *w = user;
+    ++w->asked;
+    *out = NULL;
+    if (w->refuse)
+    {
+        return LITRYN_ERROR_OUT_OF_MEMORY;
+    }
+    const size_t length = strlen(pack);
+    for (size_t i = 0; !w->none && test_words[i].file && i < 4; ++i)
+    {
+        if (!strncmp(test_words[i].file, pack, length) && test_words[i].file[length] == '.')
+        {
+            if (!w->read[i])
+            {
+                CHECK(litryn_line_dictionary_read(litryn_allocator_system(), test_words[i].bytes,
+                                                  test_words[i].length, pack, length,
+                                                  &w->read[i]) == LITRYN_OK &&
+                      w->read[i]);
+            }
+            *out = w->read[i];
+        }
+    }
+    return LITRYN_OK;
+}
+
+static void word_lists_close(word_lists *w)
+{
+    for (size_t i = 0; i < 4; ++i)
+    {
+        litryn_line_dictionary_destroy(w->read[i]);
+    }
+}
+
+/* The optional opportunities inside the paragraph (not its end), as byte offsets. */
+static size_t inner_breaks(const litryn_linebreak_result *result, size_t *out, size_t capacity)
+{
+    litryn_linebreak_view v;
+    if (litryn_linebreak_get(result, &v) != LITRYN_OK)
+        return SIZE_MAX;
+    size_t count = 0;
+    for (size_t i = 0; i < v.opportunity_count; ++i)
+    {
+        if (!v.opportunities[i].terminal && v.opportunities[i].kind == LITRYN_LINEBREAK_OPTIONAL)
+        {
+            if (count == capacity)
+                return SIZE_MAX;
+            out[count++] = v.opportunities[i].logical_boundary;
+        }
+    }
+    return count;
+}
+
+/* TEXT_COMPOSITION "Dictionary line breaking": a run of Thai, Lao, Khmer or Myanmar breaks between
+ * the words its list finds, exactly where the reference segmenter over the word list puts them;
+ * without the list it breaks only where UAX #14 says, and is recorded undivided. */
+static bool dictionary_breaks(void)
+{
+    word_lists w = {0};
+    const litryn_linebreak_dictionaries dictionaries = {.get = word_list, .user = &w};
+    for (size_t k = 0; k < sizeof(line_dictionary_cases) / sizeof(*line_dictionary_cases); ++k)
+    {
+        const struct line_dictionary_case *c = &line_dictionary_cases[k];
+        setup s;
+        backend b = {0};
+        CHECK(prepare(&s, c->text, 0, &b));
+        litryn_linebreak_report r;
+        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &dictionaries,
+                                       &r) == LITRYN_OK);
+        size_t found[64];
+        const size_t count = inner_breaks(r.result, found, 64);
+        if (count != c->count || memcmp(found, c->breaks, count * sizeof(size_t)))
+            fprintf(stderr, "dictionary case %zu (%s): %zu breaks, expected %zu\n", k, c->script,
+                    count, c->count);
+        CHECK(count == c->count && !memcmp(found, c->breaks, count * sizeof(size_t)));
+        CHECK(r.work.dictionary_breaks == c->count && r.work.dictionary.runs == 1);
+        litryn_linebreak_view v;
+        CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK && v.undivided_count == 0);
+        litryn_linebreak_destroy(r.result);
+
+        /* No list: UAX #14 alone, the run recorded undivided with its script's pack. */
+        for (int none = 0; none < 2; ++none)
+        {
+            word_lists empty = {.none = true};
+            const litryn_linebreak_dictionaries absent = {.get = word_list, .user = &empty};
+            CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result,
+                                           none ? NULL : &absent, &r) == LITRYN_OK);
+            CHECK(inner_breaks(r.result, found, 64) == 0 && r.work.dictionary_breaks == 0);
+            CHECK(litryn_linebreak_get(r.result, &v) == LITRYN_OK && v.undivided_count == 1 &&
+                  !strcmp(v.undivided[0].pack, c->script) && v.undivided[0].logical_start == 0 &&
+                  v.undivided[0].logical_end == strlen(c->text));
+            litryn_linebreak_destroy(r.result);
+        }
+        cleanup(&s);
+    }
+
+    /* A run ends at what is not SA in its script (spaces, digits, other scripts), whose
+     * boundaries keep UAX #14's answer; the list is asked for once per run. */
+    {
+        setup s;
+        backend b = {0};
+        CHECK(prepare(&s, "ab ภาษาไทย cd ภาษา๑๒ไทย", 0, &b));
+        const size_t asked = w.asked;
+        litryn_linebreak_report r;
+        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &dictionaries,
+                                       &r) == LITRYN_OK);
+        size_t found[16];
+        /* After "ab ", inside ภาษาไทย, after its space and "cd "; the digits join ภาษา and ไทย
+         * (UAX #14 LB23), each a run of one word. */
+        const size_t expected[] = {3, 15, 25, 28};
+        const size_t count = inner_breaks(r.result, found, 16);
+        CHECK(count == 4 && !memcmp(found, expected, sizeof expected));
+        CHECK(w.asked - asked == 3 && r.work.dictionary_breaks == 1);
+        litryn_linebreak_destroy(r.result);
+        cleanup(&s);
+    }
+
+    /* A paragraph a shaping patch kept is analyzed again when a run of it went undivided: its
+     * list may have come since (a host back online). */
+    {
+        story before;
+        story after;
+        CHECK(story_open(&before, "ab\n\nภาษาไทยเป็นภาษา") &&
+              story_open(&after, "abc\n\nภาษาไทยเป็นภาษา"));
+        backend b = {0};
+        litryn_typesetting_request q = {.itemization = before.input.result,
+                                        .resolve_font = font,
+                                        .font_user = &b,
+                                        .shape = shape,
+                                        .shape_user = &b,
+                                        .retain = true};
+        litryn_typesetting_report kept;
+        CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &kept) == LITRYN_OK &&
+              kept.result);
+        word_lists empty = {.none = true};
+        const litryn_linebreak_dictionaries absent = {.get = word_list, .user = &empty};
+        litryn_linebreak_report first;
+        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), kept.result, &absent, &first) ==
+              LITRYN_OK);
+        litryn_linebreak_view v;
+        CHECK(litryn_linebreak_get(first.result, &v) == LITRYN_OK && v.undivided_count == 1);
+        q.itemization = after.input.result;
+        q.previous = kept.result;
+        litryn_typesetting_report patched;
+        CHECK(litryn_typesetting_shape(litryn_allocator_system(), &q, &patched) == LITRYN_OK &&
+              patched.work.kept_paragraphs == 1);
+        litryn_linebreak_report partial;
+        litryn_linebreak_report full;
+        CHECK(litryn_linebreak_analyze_kept(litryn_allocator_system(), patched.result,
+                                            &dictionaries, &patched, first.result,
+                                            &partial) == LITRYN_OK);
+        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), patched.result, &dictionaries,
+                                       &full) == LITRYN_OK);
+        CHECK(partial.work.kept_paragraphs == 0 && partial.work.dictionary_breaks != 0 &&
+              litryn_linebreak_equal(partial.result, full.result));
+        CHECK(litryn_linebreak_get(partial.result, &v) == LITRYN_OK && v.undivided_count == 0);
+        litryn_linebreak_destroy(partial.result);
+        litryn_linebreak_destroy(full.result);
+        litryn_linebreak_destroy(first.result);
+        litryn_typesetting_destroy(patched.result);
+        story_close(&before);
+        story_close(&after);
+    }
+
+    /* A refusal from the source fails the analysis whole; every allocation failure too. */
+    {
+        setup s;
+        backend b = {0};
+        CHECK(prepare(&s, line_dictionary_cases[0].text, 0, &b));
+        word_lists refusing = {.refuse = true};
+        const litryn_linebreak_dictionaries refused = {.get = word_list, .user = &refusing};
+        litryn_linebreak_report r;
+        CHECK(litryn_linebreak_analyze(litryn_allocator_system(), s.shaped.result, &refused, &r) ==
+              LITRYN_ERROR_OUT_OF_MEMORY);
+        test_allocator_state a = {0};
+        CHECK(litryn_linebreak_analyze(test_allocator_make(&a), s.shaped.result, &dictionaries,
+                                       &r) == LITRYN_OK);
+        const size_t attempts = a.attempts;
+        const litryn_linebreak_work work = r.work;
+        litryn_linebreak_destroy(r.result);
+        CHECK(a.live_count == 0 && !a.metadata_error);
+        for (size_t fail = 1; fail <= attempts; ++fail)
+        {
+            a = (test_allocator_state){.fail_on_attempt = fail};
+            CHECK(litryn_linebreak_analyze(test_allocator_make(&a), s.shaped.result, &dictionaries,
+                                           &r) == LITRYN_ERROR_OUT_OF_MEMORY);
+            CHECK(a.live_count == 0 && !a.metadata_error);
+        }
+        a = (test_allocator_state){0};
+        CHECK(litryn_linebreak_analyze(test_allocator_make(&a), s.shaped.result, &dictionaries,
+                                       &r) == LITRYN_OK &&
+              !memcmp(&r.work, &work, sizeof work));
+        litryn_linebreak_destroy(r.result);
+        cleanup(&s);
+    }
+    word_lists_close(&w);
+    return true;
+}
+
+/* A pack is read whole and undamaged for its own script, or not at all: every negative control
+ * reads as no pack, never part of one. */
+static bool dictionary_packs(void)
+{
+    const unsigned char *thai = NULL;
+    size_t length = 0;
+    for (size_t i = 0; test_words[i].file; ++i)
+    {
+        if (!strcmp(test_words[i].file, "thai.words"))
+        {
+            thai = test_words[i].bytes;
+            length = test_words[i].length;
+        }
+    }
+    CHECK(thai);
+    const litryn_allocator system = litryn_allocator_system();
+    litryn_line_dictionary *d = NULL;
+    CHECK(litryn_line_dictionary_read(system, thai, length, "thai", 4, &d) == LITRYN_OK && d);
+    litryn_line_dictionary_destroy(d);
+    const unsigned char script[4] = {'T', 'h', 'a', 'i'}, latin[4] = {'L', 'a', 't', 'n'};
+    CHECK(!strcmp(litryn_line_dictionary_pack(script), "thai") &&
+          !litryn_line_dictionary_pack(latin));
+    /* Another script's name, a truncation, a damaged digest. */
+    CHECK(litryn_line_dictionary_read(system, thai, length, "laoo", 4, &d) == LITRYN_OK && !d);
+    CHECK(litryn_line_dictionary_read(system, thai, length - 1, "thai", 4, &d) == LITRYN_OK && !d);
+    unsigned char *copy = NULL;
+    CHECK(litryn_allocate(system, length, 1, (void **)&copy) == LITRYN_OK);
+    memcpy(copy, thai, length);
+    copy[length - 1] ^= 1;
+    CHECK(litryn_line_dictionary_read(system, copy, length, "thai", 4, &d) == LITRYN_OK && !d);
+    /* Each byte of the sections changed, its digest made right again: never a pack whose trie,
+     * alphabet or header breaks a rule. A change that keeps every rule is a different, valid
+     * pack; each is checked to segment without fault. */
+    size_t refused = 0, valid = 0;
+    for (size_t at = 8; at < length - 32; at += at < 64 ? 1 : 997)
+    {
+        memcpy(copy, thai, length);
+        copy[at] ^= 0x41;
+        CHECK(litryn_resource_digest(copy, length - 32, copy + length - 32) == LITRYN_OK);
+        CHECK(litryn_line_dictionary_read(system, copy, length, "thai", 4, &d) == LITRYN_OK);
+        if (!d)
+        {
+            ++refused;
+            continue;
+        }
+        ++valid;
+        const litryn_u32 run[] = {0x0e20, 0x0e32, 0x0e29, 0x0e32, 0x0e44, 0x0e17, 0x0e22};
+        const size_t starts[] = {0, 1, 2, 3, 4, 5, 6};
+        unsigned char marks[7];
+        litryn_line_dictionary_work work = {0};
+        CHECK(litryn_line_dictionary_segment(d, system, run, 7, starts, 7, marks, &work) ==
+              LITRYN_OK);
+        litryn_line_dictionary_destroy(d);
+    }
+    litryn_deallocate(system, copy, length, 1);
+    CHECK(refused > 0);
+    printf("line dictionary packs: %zu damaged copies refused, %zu still well formed\n", refused,
+           valid);
+
+    /* Segmentation alone: an empty run, a lone mark, unknown text merged, the longest word
+     * first, a repetition mark kept with its word, and bad arguments refused. */
+    CHECK(litryn_line_dictionary_read(system, thai, length, "thai", 4, &d) == LITRYN_OK && d);
+    litryn_line_dictionary_work work = {0};
+    CHECK(litryn_line_dictionary_segment(d, system, NULL, 0, NULL, 0, NULL, &work) == LITRYN_OK &&
+          work.runs == 0);
+    const litryn_u32 mark[] = {0x0e31};
+    const size_t zero[] = {0};
+    unsigned char marks[16];
+    CHECK(litryn_line_dictionary_segment(d, system, mark, 1, zero, 1, marks, &work) == LITRYN_OK &&
+          !marks[0] && work.unknown == 1);
+    /* ฎฎ unknown, then ไทย, then ๆ after it. */
+    const litryn_u32 mixed[] = {0x0e0e, 0x0e0e, 0x0e44, 0x0e17, 0x0e22, 0x0e46};
+    const size_t each[] = {0, 1, 2, 3, 4, 5};
+    CHECK(litryn_line_dictionary_segment(d, system, mixed, 6, each, 6, marks, &work) == LITRYN_OK);
+    CHECK(!marks[0] && !marks[1] && marks[2] && !marks[3] && !marks[4] && !marks[5]);
+    const size_t bad[] = {0, 3, 2};
+    CHECK(litryn_line_dictionary_segment(d, system, mixed, 6, bad, 3, marks, &work) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    const size_t late[] = {1, 2};
+    CHECK(litryn_line_dictionary_segment(d, system, mixed, 6, late, 2, marks, &work) ==
+          LITRYN_ERROR_INVALID_ARGUMENT);
+    litryn_line_dictionary_destroy(d);
+    return true;
+}
+
 int main(void)
 {
     if (!semantics() || !forced_metadata() || !safety_mapping() || !egc_restriction() ||
-        !nobreak_runs() || !failures_lifetime() || !locality() || !kept_analysis())
+        !nobreak_runs() || !failures_lifetime() || !locality() || !kept_analysis() ||
+        !dictionary_packs() || !dictionary_breaks())
         return 1;
     puts("PASS: logical line-break opportunities, EGC restriction and independent shape safety");
     return 0;
