@@ -1,10 +1,16 @@
-// The commands Properties' page fields run (LANGUAGE §7): a paginate's page box, and a page
-// producer's numbering. Each committed field is one checked source edit and one Undo step,
-// refused with a reason the field shows under itself.
+// The commands Properties' page fields run (LANGUAGE §7): a paginate's page box, a page
+// producer's numbering, and the page's decorations. Each committed field is one checked source
+// edit and one Undo step, refused with a reason the field shows under itself.
+import {
+    type DecorationAction,
+    type DecorationField,
+    decorationChange,
+    decorationFieldChange,
+} from '../edits/decorations';
 import { MOST_COLUMNS, parseLength, typedUnit } from '../edits/pages';
-import { refusal, say } from '../messages/say';
+import { Refusal, refusal, say } from '../messages/say';
 import type { FlowField, PublishingChange } from '../protocol';
-import { change, refused } from './property_commands';
+import { change, currentGraph, refused } from './property_commands';
 import type { CommandContext, CommandSpec } from './registry';
 
 /** A paginate field as Properties writes it: a length spelled with its unit, the named paper
@@ -71,7 +77,31 @@ function setNumbering(context: CommandContext, arg: unknown) {
     );
 }
 
+/** A page's decorations as Properties asks them changed: planned on the graph of the document
+ * the page was read in. */
+type DecorationAsk = { document: string; page: string; artwork: string } & (
+    | { action: DecorationAction }
+    | { action: 'field'; field: DecorationField }
+);
+
+function decorate(context: CommandContext, arg: unknown) {
+    const asked = arg as DecorationAsk;
+    const { session } = context.services;
+    return change(context, async () => {
+        // A list is rewritten whole: planned on what the source now says.
+        const graph = await currentGraph(context, asked.document);
+        const planned =
+            asked.action === 'field'
+                ? decorationFieldChange(graph, asked.field)
+                : decorationChange(graph, asked.page, asked.action, asked.artwork);
+        if (typeof planned === 'string') throw new Refusal(planned);
+        const live = session.current!;
+        await session.changePublishing(planned, live.document, live.revision);
+    });
+}
+
 export const pagePropertySpecs: readonly CommandSpec[] = [
+    { id: 'page.decorate', label: 'Change Decorations', scope: 'application', run: decorate },
     { id: 'paginate.set', label: 'Set Paginate Property', scope: 'application', run: setPaginate },
     {
         id: 'page.set-numbering',

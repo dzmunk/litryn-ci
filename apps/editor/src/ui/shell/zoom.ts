@@ -38,6 +38,7 @@ export function createZoom(ui: UiContext) {
     const width = button({
         label: 'Fit width',
         icon: 'move-horizontal',
+        iconOnly: true,
         variant: 'quiet',
         test: 'view.fit-width',
         onClick: () => runCommand(ui, 'view.fit-width'),

@@ -4,6 +4,7 @@ import { createStore } from '../../state/store';
 import { assert, test } from '../../testing/browser_harness';
 import type { UiContext } from '../shell/context';
 import { createPageProperties } from './page_properties';
+import type { KitChoice } from '../kit/dropdown';
 
 const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
 const inches = (numerator: string, denominator = '1') => ({ numerator, denominator });
@@ -76,10 +77,10 @@ test("a paginate's page shows its page box; a designed page its numbering alone"
         control<HTMLInputElement>(paginate, `[data-test-key="${key}"] input`).value;
     assert.equal(length('width'), '8.5in', 'its width in inches');
     assert.equal(length('bleed.right'), '0.125in', 'a bleed edge');
-    assert.equal(control<HTMLSelectElement>(paginate, 'select').value, '6', 'Letter');
-    const style = control<HTMLSelectElement>(
+    assert.equal(control<KitChoice>(paginate, '.kit-dropdown__trigger').value, '6', 'Letter');
+    const style = control<KitChoice>(
         numbering,
-        '[data-test="page-numbering.style"] select',
+        '[data-test="page-numbering.style"] .kit-dropdown__trigger',
     );
     assert.equal(style.value, 'roman', 'its numbering');
     show('cover');
@@ -118,9 +119,9 @@ test('a length commits as typed; a refusal shows under its field', async (root) 
     const error = control(properties.root, '[data-test="paginate.error"]');
     assert.equal(error.textContent, 'No.', 'the reason');
     assert.equal(field('gutter').closest('.kit-field')!.nextElementSibling, error, 'under it');
-    const style = control<HTMLSelectElement>(
+    const style = control<KitChoice>(
         properties.root,
-        '[data-test="page-numbering.style"] select',
+        '[data-test="page-numbering.style"] .kit-dropdown__trigger',
     );
     style.value = 'alpha';
     style.dispatchEvent(new Event('change'));
@@ -143,6 +144,27 @@ test('a length commits as typed; a refusal shows under its field', async (root) 
             arg: { owner: 'guide', field: 'numbering', value: '' },
         }),
         'As before it removes the numbering',
+    );
+    properties.destroy();
+});
+
+test('the page box stands while the page selected is not yet in the graph read', async (root) => {
+    const { ui, show } = setup();
+    const properties = createPageProperties(ui);
+    root.append(properties.root);
+    const paginate = control(properties.root, '[data-test="properties.paginate"]');
+    show('@guide/1');
+    await settle();
+    const width = control<HTMLInputElement>(paginate, '[data-test-key="width"] input');
+    // A page the next publication names before its graph is read.
+    show('@guide/2');
+    await settle();
+    assert.ok(!paginate.hidden, 'still shown');
+    assert.equal(width.value, '8.5in', 'as last read');
+    assert.equal(
+        control<HTMLInputElement>(paginate, '[data-test-key="width"] input'),
+        width,
+        'the same field',
     );
     properties.destroy();
 });

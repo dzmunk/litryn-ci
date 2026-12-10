@@ -11,14 +11,17 @@ import { decodeProject, writeProjectEntries, encodeProject } from '../apps/edito
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
-    withEditorBrowser,
-    pause,
-    openSourcePane,
+    chooseValue,
+    closeEditStyle,
     closeSourcePane,
     examplesShown,
+    openAdvanced,
     openEditStyle,
+    openSourcePane,
+    pause,
+    selectObject,
     setStyleField,
-    closeEditStyle,
+    withEditorBrowser,
 } from './editor_browser_driver.mjs';
 import { documentSource, fixtures, paragraph } from './editor_prose_fixtures.mjs';
 import {
@@ -38,7 +41,7 @@ import {
     validateFrameEndpoints,
     visualSummary,
 } from './editor_responsiveness_observation.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [
@@ -370,13 +373,7 @@ try {
             if (!(await b.evaluate(`document.querySelector(${jsHook('properties.panel')}).hidden`)))
                 await click(hook('properties.toggle'));
             await click(hook('properties.toggle'));
-            // Reveal would open this disclosure first and the click would close it again.
-            if (
-                !(await b.evaluate(`document.querySelector(${jsHook('properties.advanced')}).open`))
-            ) {
-                const p = await point(`${hook('properties.advanced')}>summary`);
-                await b.click(p.x, p.y);
-            }
+            await openAdvanced(b);
         };
         // The whole state and the frame's observation are read only once the preview is current.
         const ready = timed('ready', async () => {
@@ -1187,25 +1184,7 @@ try {
                 await b.key('a', ['Control']);
                 await b.type(text);
             };
-            const choose = async (selector, value) => {
-                await b.reveal(selector);
-                await b.wait(() =>
-                    b.evaluate(
-                        `!document.querySelector(${JSON.stringify(selector)}).matches(':disabled')`,
-                    ),
-                );
-                const index = await b.evaluate(
-                    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].findIndex(o=>o.value===${JSON.stringify(value)});})()`,
-                );
-                assert(index >= 0);
-                await b.key('Home');
-                for (let i = 0; i < index; i++) await b.key('ArrowDown');
-                await b.key('Tab');
-                assert.equal(
-                    await b.evaluate(`document.querySelector(${JSON.stringify(selector)}).value`),
-                    value,
-                );
-            };
+            const choose = (selector, value) => chooseValue(b, selector, value);
             const action = async (name, expectedSource, delta, gesture) => {
                 stage = name;
                 const before = await state(),
@@ -1268,14 +1247,14 @@ try {
             // directions are timed separately and retain their exact byte witnesses.
             await openProperties();
             await choose(hook('story.choice'), 'article');
-            await choose(hook('frame.choice'), 'article-open');
-            await fill(hook('frame.width'), '6.5');
+            await selectObject(b, 'article-open');
+            await fill(fieldControl('frame.width'), '6.5in');
             const narrowed = row.source.replace(
                 'width: 6.7in, height: 3.6in',
                 'width: 6.5in, height: 3.6in',
             );
             assert.notEqual(narrowed, row.source);
-            await action('frame-width', narrowed, 1, () => click(hook('frame.apply')));
+            await action('frame-width', narrowed, 1, () => b.key('Enter'));
             await click(hook('properties.toggle'));
             await action('width-undo', row.source, -1, () => click(hook('edit.undo')));
             await action('width-redo', narrowed, 1, () => click(hook('edit.redo')));
@@ -1307,19 +1286,14 @@ try {
             await action('frame-drag', moved, 1, () => b.drag(gesture.start, gesture.end));
             await action('drag-undo', row.source, -1, () => click(hook('edit.undo')));
             await click(hook('tool.text'));
-            // Resource replacement is a real File acquisition and explicit image form
-            // action, with exact source restoration; selecting the file alone is inert.
-            await openProperties();
-            // The river image has no id: it is the cover's image, the first listed, keyed `#N`.
-            await b.wait(() =>
-                b.evaluate(`document.querySelector(${jsHook('image.choice')}).options.length>0`),
-            );
+            // Resource replacement is a real File acquisition through Properties' Replace…, with
+            // exact source restoration. The river image has no id: it is the cover's image, the
+            // first on the page, keyed `#N`.
             const river = await b.evaluate(
-                `document.querySelector(${jsHook('image.choice')}).options[0].value`,
+                `document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector('[data-publishing-object^="#"][aria-label^="Image"]').dataset.publishingObject`,
             );
             assert.match(river, /^#[0-9]+$/);
-            await choose(hook('image.choice'), river);
-            await b.files(hook('image.file'), [path.resolve('examples/resources/gradient.png')]);
+            await selectObject(b, river);
             assert.equal((await state()).projection, row.source);
             // The planner names the path it gives the new bytes, and keeps the image's pin, of
             // them. A crop is the image's placement in its group's box, so there is no
@@ -1330,7 +1304,11 @@ try {
                 '"images/27f45f710ae1d156.png", sha256: "27f45f710ae1d156a4710b694c25f2774f8475b8817d9d690afe2716a81ab019"',
             );
             assert.notEqual(replaced, row.source);
-            await action('image-resource', replaced, 1, () => click(hook('image.apply')));
+            await action('image-resource', replaced, 1, () =>
+                b.files(hook('image.replace-file'), [
+                    path.resolve('examples/resources/gradient.png'),
+                ]),
+            );
             await click(hook('properties.toggle'));
             await action('image-undo', row.source, -1, () => click(hook('edit.undo')));
             await position(0, true);
