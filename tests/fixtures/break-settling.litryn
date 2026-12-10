@@ -1,0 +1,13 @@
+-- A page break after a page written in a paginate's text, with a binding (LANGUAGE §4, §7): the
+-- pass that settles the written page's place fits all the text, and sizing keeps the pages it uses.
+-- test_composition_output.c and editor_publication_reuse.mjs.
+\document(size: a5, binding: left)
+\style(chapter, for: \heading(level: 1), break-before: page)
+\paginate(book){
+\heading{One}
+First paragraph.
+\page{\frame(x: 15mm, y: 20mm, width: 60mm, height: 10mm){Inserted}}
+Second paragraph.
+\heading{Two}
+Third.
+}

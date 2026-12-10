@@ -8000,13 +8000,16 @@ static litryn_result collect_table(builder *b, litryn_authored_handle node, shap
                 return LITRYN_OK;
             }
         }
-        /* A library's list is read in its own bytes; the document's here. */
-        if (!library && (l.kind != LITRYN_AUTHORED_SEQUENCE || own_issue(l)))
+        /* A library's list is read in its own bytes; the document's here, one width written
+         * without brackets the list of it alone. */
+        litryn_authored_list listed;
+        TRY(litryn_authored_list_read(b->request->authored, list, &listed));
+        if (!library && !listed.bare && own_issue(l))
         {
             return refuse(b, LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, list,
                           LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
         }
-        if (!library && l.entry_count != table.columns)
+        if (!library && listed.count != table.columns)
         {
             /* One width a column. */
             return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, list,
@@ -8017,11 +8020,11 @@ static litryn_result collect_table(builder *b, litryn_authored_handle node, shap
         {
             TRY(table_widths(b, &table, &widths));
         }
-        for (size_t k = 0; !library && k < l.entry_count; ++k)
+        for (size_t k = 0; !library && k < listed.count; ++k)
         {
-            litryn_authored_entry e;
-            TRY(litryn_authored_result_entry(b->request->authored, list, k, &e));
-            TRY(table_width(b, e.target, true, &widths[k]));
+            litryn_authored_handle item = litryn_authored_handle_null();
+            TRY(litryn_authored_list_item(b->request->authored, &listed, k, &item));
+            TRY(table_width(b, item, true, &widths[k]));
         }
     }
     /* Its own box: fill, the outer stroke and corner, its options over its style's. */
@@ -9731,14 +9734,16 @@ static litryn_result resolve_opentype(builder *b, candidate item, litryn_typogra
     bool valid = false;
     if (item.property == LITRYN_TYPOGRAPHY_STYLISTIC_SETS)
     {
-        /* A list of set numbers, 1 to 20: [1, 3]; [] asks for none. */
-        valid = v.kind == LITRYN_AUTHORED_SEQUENCE;
-        for (size_t i = 0; valid && i < v.entry_count; ++i)
+        /* A list of set numbers, 1 to 20: [1, 3], or one, 3; [] asks for none. */
+        litryn_authored_list sets;
+        TRY(litryn_authored_list_read(b->request->authored, item.value, &sets));
+        valid = true;
+        for (size_t i = 0; valid && i < sets.count; ++i)
         {
-            litryn_authored_entry e;
-            TRY(litryn_authored_result_entry(b->request->authored, item.value, i, &e));
+            litryn_authored_handle set = litryn_authored_handle_null();
+            TRY(litryn_authored_list_item(b->request->authored, &sets, i, &set));
             litryn_quantity_evaluation q;
-            TRY(evaluate_named(b, e.target, &q));
+            TRY(evaluate_named(b, set, &q));
             const litryn_quantity_rational *r = &q.value.as.scalar;
             valid = q.outcome == LITRYN_QUANTITY_EVALUATED &&
                     q.value.kind == LITRYN_QUANTITY_SCALAR && !r->negative && r->denominator == 1 &&
@@ -9787,7 +9792,8 @@ static litryn_result resolve_opentype(builder *b, candidate item, litryn_typogra
     return LITRYN_OK;
 }
 
-/* `features: ["zero", "-calt"]` (LANGUAGE §6): a list of strings, each a tag no other property
+/* `features: ["zero", "-calt"]` (LANGUAGE §6): a list of strings, one written alone without
+ * brackets, each a tag no other property
  * sets, on, or off written `-tag`, kept as a canonical list in the pool
  * (litryn_presentation_features_canonical) that replaces any the text inherits; `[]` is none. A
  * value not a list is a type error, an entry not a string a type error at the entry, an entry not
@@ -9795,18 +9801,14 @@ static litryn_result resolve_opentype(builder *b, candidate item, litryn_typogra
  * LITRYN_TYPOGRAPHY_OWNED_FEATURE at it. */
 static litryn_result resolve_features(builder *b, candidate item, litryn_typography_values *values)
 {
-    litryn_authored_node_info v;
-    TRY(litryn_authored_result_node(b->request->authored, item.value, &v));
-    if (v.kind != LITRYN_AUTHORED_SEQUENCE)
-    {
-        return refuse(b, LITRYN_TYPOGRAPHY_PROPERTY_TYPE_ERROR, item.value, item.property);
-    }
+    litryn_authored_list tags;
+    TRY(litryn_authored_list_read(b->request->authored, item.value, &tags));
     litryn_vector *pool = &b->result->store->text;
     const size_t start = pool->length;
-    for (size_t i = 0; i < v.entry_count; ++i)
+    for (size_t i = 0; i < tags.count; ++i)
     {
-        litryn_authored_entry e;
-        TRY(litryn_authored_result_entry(b->request->authored, item.value, i, &e));
+        litryn_authored_entry e = {0};
+        TRY(litryn_authored_list_item(b->request->authored, &tags, i, &e.target));
         if (litryn_publishing_omits(b->request->publishing, e.target))
         {
             continue; /* Left out by the graph: as if not written. */
@@ -9844,7 +9846,7 @@ static litryn_result resolve_features(builder *b, candidate item, litryn_typogra
         }
         TRY(litryn_vector_append(pool, entry, sizeof(entry)));
     }
-    if (!litryn_presentation_features_sort((unsigned char *)pool->data + start, v.entry_count))
+    if (!litryn_presentation_features_sort((unsigned char *)pool->data + start, tags.count))
     {
         pool->length = start;
         return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, item.value, item.property);

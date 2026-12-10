@@ -174,7 +174,7 @@ for (const name of ['publishing-stories', 'field-notes']) {
         assert.equal(
             added.toString(),
             source.toString().replace('\r\n}\r\n', '\r\n' + drawn + '}\r\n') +
-                '\\story(story1, through: [frame1]){}\r\n',
+                '\\story(story1, through: frame1){}\r\n',
         );
         r = await w.request(48, 1, 1, 1, draw);
         assert(r.replayed);
