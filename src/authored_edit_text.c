@@ -1571,12 +1571,6 @@ bool litryn_edit_encode_literal(unsigned char *destination, size_t *at, const un
     return true;
 }
 
-bool litryn_authored_edit_encode_typed(unsigned char *destination, size_t *at, const void *text,
-                                       size_t length, bool left, bool right, bool pipe)
-{
-    return litryn_edit_encode_literal(destination, at, text, length, left, right, pipe);
-}
-
 /* Only buffers produced by the literal encoder/retained-source shielding enter
  * here. A literal backslash is escaped, so this exact suffix preceded by an even
  * backslash run can only be an emitted command, never command-looking user text. Check the

@@ -19,8 +19,7 @@ bool litryn_edit_format_joined_punctuation(unsigned char left, unsigned char rig
 }
 
 bool litryn_edit_format_split_supported(const litryn_edit_format_scope *scopes, size_t count,
-                                        litryn_authored_wrapper_kind kind, size_t position,
-                                        bool left)
+                                        litryn_authored_wrapper_kind kind)
 {
     size_t affected = 0;
     for (size_t i = 0; i < count; ++i)
@@ -30,15 +29,7 @@ bool litryn_edit_format_split_supported(const litryn_edit_format_scope *scopes, 
             affected = i + 1;
         }
     }
-    /* As litryn_edit_format_split_boundary: the scopes ending at the range's end, innermost
-     * first, are not reopened after it. */
-    size_t empty = 0;
-    for (size_t edge = position; !left && empty < affected && scopes[empty].close == edge;)
-    {
-        edge = scopes[empty].end;
-        ++empty;
-    }
-    for (size_t i = empty; i < affected; ++i)
+    for (size_t i = 0; i < affected; ++i)
     {
         if (scopes[i].spelling.opening == NULL)
         {
@@ -154,7 +145,7 @@ bool litryn_edit_format_effective(litryn_authored_profile_context context,
 litryn_result
 litryn_edit_format_projection_scopes(const litryn_authored_paragraph_text_request *r,
                                      const litryn_authored_profile_projection *projection,
-                                     bool spans, bool crossing, litryn_edit_format_scope *scopes,
+                                     bool spans, litryn_edit_format_scope *scopes,
                                      litryn_authored_edit_measurement *work,
                                      litryn_authored_edit_capability *capability)
 {
@@ -210,19 +201,6 @@ litryn_edit_format_projection_scopes(const litryn_authored_paragraph_text_reques
                  from >= scope.close_origin.start + scope.close_origin.length))
             {
                 scopes[i] = (litryn_edit_format_scope){0};
-                continue;
-            }
-            /* One the range crosses, where the planner may cross it: its delimiters' places, no
-             * spelling, so a boundary that would write it again refuses and one at its own edge
-             * keeps it (litryn_edit_format_split_supported). */
-            if (crossing && scope.has_open_origin && scope.has_close_origin &&
-                !scope.open_origin.source_entry && !scope.close_origin.source_entry)
-            {
-                scopes[i] = (litryn_edit_format_scope){
-                    .start = scope.whole_origin.start,
-                    .open_end = scope.open_origin.start + scope.open_origin.length,
-                    .close = scope.close_origin.start,
-                    .end = scope.close_origin.start + scope.close_origin.length};
                 continue;
             }
             if (!scope.has_open_origin || !scope.has_close_origin ||

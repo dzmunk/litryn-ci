@@ -495,12 +495,11 @@ static bool paragraph_join_in_block(void)
 
 /* Text in a heading, a list item, a caption and a table's cells takes Backspace, Delete and a
  * selection's Delete in place, in a block or in root text, each equal to a cold compile (random
- * edits too, with their braces kept). Deleting a heading's last text leaves an empty paragraph
- * (the language has no empty heading), a caption's leaves `\caption{}` and its label; an item's
- * leaves `\item{}`, as Word keeps an emptied bullet; a written \cell(…){…} is emptied to `{}`, a
- * bare cell's text written `\cell{}` (an empty bare cell is a generated, read-only no-break
- * space); a range from one item into the next joins them, one across a `|` clears each cell's part
- * (EDITING "The general edit"). */
+ * edits too, with their braces kept). Deleting a heading's or caption's last text refuses (the
+ * language has no empty heading); an item's leaves `\item{}`, as Word keeps an emptied bullet; a
+ * written \cell(…){…} is emptied to `{}`, a bare cell's text written `\cell{}` (an empty bare
+ * cell is a generated, read-only no-break space); a range across a `|` or out of an item still
+ * refuses. */
 static bool deletion_in_structure_text(void)
 {
 #define DT "\\style(b,leading:15pt)\n\\paginate(s){"
@@ -518,7 +517,7 @@ static bool deletion_in_structure_text(void)
         /* Heading text: "Head" 0-3. */
         {DT "\\heading{Head}\n\nab}\n", 1, 2, DT "\\heading{Had}\n\nab}\n"},
         {DT "\\block(b){\\heading{Head}\n\nab}}\n", 1, 3, DT "\\block(b){\\heading{Hd}\n\nab}}\n"},
-        {DT "\\heading{H}\n\nab}\n", 0, 1, DT "\\blankline{}\n\nab}\n"},
+        {DT "\\heading{H}\n\nab}\n", 0, 1, NULL},
         {DT "\\heading{Head}\n\nab}\n", 3, 4, DT "\\heading{Hea}\n\nab}\n"},
         {DT "\\block(b){\\heading{Head}\n\nab}}\n", 0, 1, DT "\\block(b){\\heading{ead}\n\nab}}\n"},
         /* List items: the marker takes three logical bytes, "ab cd" 3-7, "ef" 11-12. */
@@ -527,7 +526,7 @@ static bool deletion_in_structure_text(void)
          DT "\\block(b){x\n\n\\list{\\item{a cd}\\item{ef}}}}\n"},
         {DT "\\list{\\item{ab cd}\\item{ef}}}\n", 11, 13, DT "\\list{\\item{ab cd}\\item{}}}\n"},
         {DT "\\list{\\item{ab\n\ncd}}}\n", 4, 5, DT "\\list{\\item{a\n\ncd}}}\n"},
-        {DT "\\list{\\item{ab cd}\\item{ef}}}\n", 6, 12, DT "\\list{\\item{ab f}}}\n"},
+        {DT "\\list{\\item{ab cd}\\item{ef}}}\n", 6, 12, NULL},
         /* Table cells: "ab" 0-1, "cd" 2-3, the written cell's "e" 4, "f" 5. */
         {DT "\\table{\\row{ab | cd}\n\\row{\\cell{e} | f}}}\n", 0, 1,
          DT "\\table{\\row{b | cd}\n\\row{\\cell{e} | f}}}\n"},
@@ -537,11 +536,10 @@ static bool deletion_in_structure_text(void)
          DT "\\table{\\row{ab | cd}\n\\row{\\cell{} | f}}}\n"},
         {DT "\\table{\\row{ab | cd}\n\\row{\\cell{e} | f}}}\n", 5, 6,
          DT "\\table{\\row{ab | cd}\n\\row{\\cell{e} | \\cell{}}}}\n"},
-        {DT "\\table{\\row{ab | cd}\n\\row{\\cell{e} | f}}}\n", 1, 3,
-         DT "\\table{\\row{a | d}\n\\row{\\cell{e} | f}}}\n"},
+        {DT "\\table{\\row{ab | cd}\n\\row{\\cell{e} | f}}}\n", 1, 3, NULL},
         /* A caption's text: "ab" 0-1, the caption 12 on. */
         {DTF("cap tion"), 13, 14, DTF("cp tion")},
-        {DTF("c"), 12, 13, DTF("")},
+        {DTF("c"), 12, 13, NULL},
     };
 
     test_allocator_state memory = {0};
@@ -608,9 +606,9 @@ static bool deletion_in_structure_text(void)
 
 /* Deleting beside structure: in a \block body, the paragraphs beside a heading, a list
  * and a table take Backspace, Delete and a selection's Delete, each equal to a cold compile, the
- * structure an opaque neighbour the range never projects; a range into the heading or over the
- * list is the general edit's; random deletions anywhere either commit equal to cold or refuse
- * unchanged. */
+ * structure an opaque neighbour the range never projects; a range into the heading, over the
+ * list or into an item's or a cell's text refuses with the bytes kept; random deletions anywhere
+ * either commit equal to cold or refuse unchanged. */
 static bool deletion_beside_structure(void)
 {
 #define DS_HEAD "\\style(b,leading:15pt)\n\\paginate(s){\\block(b){\\heading{Head}\n\n"
@@ -666,14 +664,12 @@ static bool deletion_beside_structure(void)
                  "\\table{\\row{kl | mn}}\n\n\\blankline{}}}\n"},
         /* Enter over a selection beside the heading (enter_beside_structure has the rest). */
         {5, false, 8, true, NULL, DS_HEAD "a\n\nd\n\nef gh" DS_TAIL},
-        /* Refused, the bytes kept: Backspace at "ab cd"'s start reaches the heading. The general
-         * edit (EDITING "The general edit"): a range whose two kept sides are spaces keeps one;
-         * from the heading's text the rest joins the heading; over the list it goes. */
+        /* Refused, the bytes kept: Backspace at "ab cd"'s start reaches the heading; a range
+         * whose two kept sides are spaces; from the heading's text; over the list. */
         {4, false, 4, true, "", NULL},
-        {7, false, 11, true, "", DS_HEAD "ab gh" DS_TAIL},
-        {2, false, 6, true, "",
-         "\\style(b,leading:15pt)\n\\paginate(s){\\block(b){\\heading{He cd}\n\nef gh" DS_TAIL},
-        {11, false, 21, true, "", DS_HEAD "ab cd\n\nefj\n\n\\table{\\row{kl | mn}}\n\nop}}\n"},
+        {7, false, 11, true, "", NULL},
+        {2, false, 6, true, "", NULL},
+        {11, false, 21, true, "", NULL},
         /* In the item's and a cell's own text, in place. */
         {17, false, 18, true, "",
          DS_HEAD "ab cd\n\nef gh\n\n\\list{\\item{ne}}\n\nij\n\n"
@@ -834,15 +830,13 @@ static bool line_edges_beside_pictures(void)
         int key;
         const char *keyed;  /* The bytes after that key. */
         const char *ranged; /* After deleting the line's whole range (Shift+Home or End, then
-                             * Backspace): a story's only text leaves its braces empty, a
-                             * paragraph's among others its empty paragraph (EDITING "The general
-                             * edit"); NULL where that refuses with the bytes kept. */
+                             * Backspace); NULL where that refuses with the bytes kept. */
     } rows[] = {
         /* Last in its paragraph, after a space and directly after the text. */
         {LP_HEAD "Lead tail " LP_PICTURE "}\n", 0, 0, 13, LP_BACKSPACE, LP_HEAD "Lead tail}\n",
-         LP_HEAD "}\n"},
+         NULL},
         {LP_HEAD "Lead tail" LP_PICTURE "\n\nNext}\n", 0, 0, 12, LP_BACKSPACE,
-         LP_HEAD "Lead tail\n\nNext}\n", LP_HEAD "\\blankline{}\n\nNext}\n"},
+         LP_HEAD "Lead tail\n\nNext}\n", NULL},
         /* Last on its line by a written line break. */
         {LP_HEAD "Lead " LP_PICTURE "\\newline{}Next}\n", 0, 0, 8, LP_BACKSPACE,
          LP_HEAD "Lead \\newline{}Next}\n", LP_HEAD "\\newline{}Next}\n"},
@@ -850,10 +844,10 @@ static bool line_edges_beside_pictures(void)
         {LP_HEAD LP_PICTURE " Lead " LP_PICTURE "\\newline{}Next}\n", 0, 0, 12, LP_DELETE,
          LP_HEAD "Lead " LP_PICTURE "\\newline{}Next}\n", LP_HEAD "\\newline{}Next}\n"},
         /* First in its paragraph. */
-        {LP_HEAD LP_PICTURE " Lead}\n", 0, 0, 8, LP_DELETE, LP_HEAD "Lead}\n", LP_HEAD "}\n"},
+        {LP_HEAD LP_PICTURE " Lead}\n", 0, 0, 8, LP_DELETE, LP_HEAD "Lead}\n", NULL},
         /* In the middle of the line: three line records, one line. */
         {LP_HEAD "Lead " LP_PICTURE " tail}\n", 0, 0, 13, LP_BACKSPACE,
-         LP_HEAD "Lead " LP_PICTURE " tai}\n", LP_HEAD "}\n"},
+         LP_HEAD "Lead " LP_PICTURE " tai}\n", NULL},
         /* Last on its line by a soft wrap, the text going on after it: End lands after it (the
          * space after it is the wrap's) and typing there writes after its construct. */
         {LP_HEAD "Lead tail words over the " LP_PICTURE " extraordinarily long words follow}\n", 0,
@@ -869,9 +863,8 @@ static bool line_edges_beside_pictures(void)
                  "line}\n",
          LP_HEAD "Lead tail words over the measure onto the next line}\n"},
         /* Inline maths, its own target too: last and first in its paragraph. */
-        {LP_HEAD "Lead tail \\(x+y\\)}\n", 0, 0, 19, LP_BACKSPACE, LP_HEAD "Lead tail}\n",
-         LP_HEAD "}\n"},
-        {LP_HEAD "\\(x+y\\) Lead}\n", 0, 0, 14, LP_DELETE, LP_HEAD "Lead}\n", LP_HEAD "}\n"},
+        {LP_HEAD "Lead tail \\(x+y\\)}\n", 0, 0, 19, LP_BACKSPACE, LP_HEAD "Lead tail}\n", NULL},
+        {LP_HEAD "\\(x+y\\) Lead}\n", 0, 0, 14, LP_DELETE, LP_HEAD "Lead}\n", NULL},
         /* Last on a cell's line turned a quarter, first on one turned three quarters: Home and
          * End only, each cell's line its own. */
         {LP_TURNED, 0, 0, 8, LP_NONE, NULL, NULL},
@@ -1253,12 +1246,8 @@ static bool typing_beside_edge_objects(void)
             CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
             const bool committed = receipt.status == LITRYN_OK && receipt.update.committed;
             if (committed != (rows[row].expected != NULL))
-            {
-                size_t written = 0;
-                const unsigned char *bytes = litryn_editor_session_bytes(session, &written);
-                fprintf(stderr, "typing beside edge objects: row %zu %s: %.*s\n", row,
-                        committed ? "committed" : "refused", (int)written, (const char *)bytes);
-            }
+                fprintf(stderr, "typing beside edge objects: row %zu %s\n", row,
+                        committed ? "committed" : "refused");
             CHECK(committed == (rows[row].expected != NULL));
             CHECK(bytes_are(session, rows[row].expected ? rows[row].expected : rows[row].source));
             if (!committed)
@@ -2061,10 +2050,8 @@ static bool join_after_split(void)
          EJ "Prev.\n\n\\quote{A.\n\nB.Next.}}\n", 9},
         {EJ "Prev.\n\n\\block{A.}\n\nNext.}\n", 7, true, true, EJ "Prev.\n\n\\block{A.Next.}}\n",
          7},
-        /* A list after a heading: its first item's text joins the heading and the emptied list
-         * goes (EDITING "The general edit"). */
-        {EJ "\\heading{Hel}\n\n\\list{\\item{lo}}\n\nab}\n", 3, true, true,
-         EJ "\\heading{Hello}\n\nab}\n", 3},
+        /* Nothing to join: a list after a heading. */
+        {EJ "\\heading{Hel}\n\n\\list{\\item{lo}}\n\nab}\n", 3, true, true, NULL, 0},
     };
 
     bool passed = true;
@@ -2312,29 +2299,27 @@ static bool enter_over_note_mark(void)
         {"\\paginate(text){ab\\footnote{N} cd\r\n\r\nef}\r\n", 1, false, 4, true,
          "\\paginate(text){a\r\n\r\ncd\r\n\r\nef}\r\n", 1},
         {EO("\\block{\n  ab\\footnote{N} cd}"), 1, false, 4, true, EO("\\block{\n  a\n\n  cd}"), 1},
-        /* An end inside a scope's text (the rest starting at the scope): the general edit opens
-         * the scope again (EDITING "The general edit"). A range's end is a text's stop, so a rest
-         * cannot start at a mark; two marks selected go together. */
-        {EO("ab\\footnote{N}\\strong{cd} ef"), 1, false, 3, false, EO("a\n\n\\strong{cd} ef"), 1},
+        /* An end inside a scope's text (the rest would start at the scope): refused. A range's
+         * end is a text's stop, so a rest cannot start at a mark; two marks selected go
+         * together. */
+        {EO("ab\\footnote{N}\\strong{cd} ef"), 1, false, 3, false, NULL, 0},
         {EO("ab\\footnote{N}\\footnote{M} cd"), 1, false, 4, false, EO("a\n\n cd"), 1},
-        /* Both ends in a paragraph's \strong: it closes and opens again. */
-        {EO("\\strong{ab\\footnote{N} cd}"), 1, false, 4, true, EO("\\strong{a}\n\n\\strong{cd}"),
-         1},
+        /* Both ends in a paragraph's \strong: no paragraph is broken inside one. */
+        {EO("\\strong{ab\\footnote{N} cd}"), 1, false, 4, true, NULL, 0},
         /* A heading's text: the range goes, then the heading's rule (EDITING "Enter in a
          * heading or a list item"): the rest the next heading, an empty paragraph after the heading
-         * at its end and before it at its start; all of its text, two empty paragraphs. */
+         * at its end and before it at its start; all of its text refuses. */
         {EH(""), 1, false, 4, true, EO("\\heading{a}\n\n\\heading{cd}"), 1},
         {EH(""), 2, true, 3, false, EO("\\heading{ab}\n\n\\heading{ cd}"), 2},
         {EH(""), 0, false, 4, true, EO("\\blankline{}\n\n\\heading{cd}"), 0},
         {EH(""), 2, true, 6, true, EO("\\heading{ab}\n\n\\blankline{}"), 2},
-        {EH(""), 0, false, 6, true, EO("\\blankline{}\n\n\\blankline{}"), 0},
+        {EH(""), 0, false, 6, true, NULL, 0},
         {"\\paginate(text){\\heading{ab\\footnote{N} cd}\r\n\r\nef}\r\n", 1, false, 4, true,
          "\\paginate(text){\\heading{a}\r\n\r\n\\heading{cd}\r\n\r\nef}\r\n", 1},
-        /* Within one span the span closes and reopens; ends in two scopes alike. */
+        /* Within one span the span closes and reopens; ends in two scopes refuse. */
         {EO("\\heading{\\strong{ab\\footnote{N} cd}}"), 1, false, 4, true,
          EO("\\heading{\\strong{a}}\n\n\\heading{\\strong{cd}}"), 1},
-        {EO("\\heading{ab\\footnote{N}\\strong{cd}}"), 1, false, 3, false,
-         EO("\\heading{a}\n\n\\heading{\\strong{cd}}"), 1},
+        {EO("\\heading{ab\\footnote{N}\\strong{cd}}"), 1, false, 3, false, NULL, 0},
         /* An item's text: the rest the next item (the item's marker stands at 0 to 2). */
         {EO("\\list{\\item{ab\\footnote{N} cd}}"), 4, false, 7, true,
          EO("\\list{\\item{a}\n\\item{cd}}"), 7},
@@ -2404,7 +2389,7 @@ static bool enter_over_note_mark(void)
 #undef EN
     puts("PASS Enter over a selection holding a note's mark or an inline picture breaks its "
          "paragraph there, and in a heading's or an item's text applies that text's rule after "
-         "deleting it, equal to cold");
+         "deleting it, equal to cold; a rest with no text first refuses");
     return true;
 }
 
@@ -2445,20 +2430,16 @@ static bool enter_in_container(void)
         {EC "\\block{\n  \\heading(level: 2){Hello}\n\n  ab}}\n", 2, 2, false,
          EC "\\block{\n  \\heading(level: 2){He}\n\n  \\heading(level: 2){llo}\n\n  ab}}\n", 2},
         /* A caption holds one paragraph: at its text's end an empty paragraph follows the figure
-         * and takes the caret; inside it Enter ends the figure there, the caption's rest a
-         * paragraph after it (the general edit). "Cap." 10-13, "ab" 14-15. */
+         * and takes the caret; inside it Enter refuses. "Cap." 10-13, "ab" 14-15. */
         {EC "\\figure{\\rectangle(width: 1in, height: 1in)\n\\caption{Cap.}}\n\nab}\n", 14, 14,
          true,
          EC "\\figure{\\rectangle(width: 1in, height: "
             "1in)\n\\caption{Cap.}}\n\n\\blankline{}\n\nab}\n",
          14},
         {EC "\\figure{\\rectangle(width: 1in, height: 1in)\n\\caption{Cap.}}\n\nab}\n", 12, 12,
-         false, EC "\\figure{\\rectangle(width: 1in, height: 1in)\n\\caption{Ca}}\n\np.\n\nab}\n",
-         12},
-        /* A selection from the heading's text into a span: the general edit splits the heading
-         * and its span (EDITING "The general edit"). */
-        {EC "\\heading{He\\strong{llo} x}\n\nab}\n", 1, 3, false,
-         EC "\\heading{H}\n\n\\heading{\\strong{lo} x}\n\nab}\n", 1},
+         false, NULL, 0},
+        /* A selection from the heading's text into a span: refused. */
+        {EC "\\heading{He\\strong{llo} x}\n\nab}\n", 1, 3, false, NULL, 0},
         /* The item's marker and "Abcd" 0-?, probed. */
         {EC "\\list{\\item{Abcd}}\n\nef}\n", 4, 4, false,
          EC "\\list{\\item{A}\n\\item{bcd}}\n\nef}\n", 7},
@@ -2479,10 +2460,9 @@ static bool enter_in_container(void)
          EC "\\heading{He }\n\n\\heading{\\emph{\\strong{llo}} x}\n\nab}\n", 2},
         {EC "\\heading{He \\strong{llo} x}\n\nab}\n", 6, 6, true,
          EC "\\heading{He \\strong{llo}}\n\n\\heading{ x}\n\nab}\n", 6},
-        /* The rest starting at a call holding no text: the general edit's, the rest the next
-         * item. */
-        {EC "\\list{\\item{One\\footnote{N} two}}\n\nef}\n", 6, 6, true,
-         EC "\\list{\\item{One}\n\\item{\\footnote{N} two}}\n\nef}\n", 9},
+        /* The rest starting at a call holding no text: refused, the caret having no text to stand
+         * in (pending). */
+        {EC "\\list{\\item{One\\footnote{N} two}}\n\nef}\n", 6, 6, true, NULL, 0},
         /* An item of two paragraphs splits like any: the rest, its later paragraph with it, is
          * the next item; at a paragraph's edge the blank line goes. */
         {EC "\\list{\\item{One.\n\n\\block{In.}}}\n\nef}\n", 7, 7, true,
@@ -2978,8 +2958,7 @@ static bool enter_in_blocks_at_every_stop(void)
 /* Every refusal of Enter, Backspace or Delete at a stop of the current publication reaches the
  * receipt named, with the source bytes it would have changed (EDITING "Planners and admission"):
  * none is the bare "cannot be made here". Enter in a caption, which holds one paragraph, is
- * `profile`; Enter where the rest would start at a note's mark is the general edit's and commits
- * (EDITING "The general edit"). The bytes stay. */
+ * `profile`; Enter where the rest would start at a note's mark is `structure`. The bytes stay. */
 static bool refusals_named(void)
 {
     static const char *const sources[] = {
@@ -2991,7 +2970,7 @@ static bool refusals_named(void)
     static const litryn_live_edit_action actions[] = {LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
                                                       LITRYN_LIVE_EDIT_DELETE_BACKWARD,
                                                       LITRYN_LIVE_EDIT_DELETE_FORWARD};
-    size_t refused = 0, profile = 0, generally = 0;
+    size_t refused = 0, profile = 0, structure = 0;
     for (size_t k = 0; k < sizeof(sources) / sizeof(*sources); ++k)
     {
         case_line = (int)k;
@@ -3051,7 +3030,6 @@ static bool refusals_named(void)
                 {
                     if (receipt.update.committed)
                     {
-                        generally += k == 1 && a == 0;
                         CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
                               report.phase == LITRYN_LIVE_READY);
                         CHECK(undo_step(session, (size_t)sequence++, false, &report) &&
@@ -3070,11 +3048,13 @@ static bool refusals_named(void)
                 ++refused;
                 profile +=
                     k == 0 && a == 0 && receipt.edit_refusal == LITRYN_LIVE_EDIT_REFUSAL_PROFILE;
+                structure +=
+                    k == 1 && a == 0 && receipt.edit_refusal == LITRYN_LIVE_EDIT_REFUSAL_STRUCTURE;
             }
         }
         litryn_editor_session_destroy(session);
     }
-    CHECK(refused && profile && generally);
+    CHECK(refused && profile && structure);
     printf(
         "PASS each of %zu refusals of Enter, Backspace and Delete at every stop beside a caption, "
         "a note's mark, a colour scope, a comment line and a non-breaking space is named and "

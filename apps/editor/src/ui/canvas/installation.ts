@@ -20,9 +20,6 @@ export type CanvasContext = {
     cropTarget?: string;
     /** The workspace's selected object, by its key. */
     selected?: string;
-    /** Each object in text read on this publication, its command by its `story figure` (EDITOR_APP
-     * "Objects in text"); none while unread. */
-    inText?: ReadonlyMap<string, string>;
 };
 
 export interface CanvasPorts {
@@ -46,9 +43,8 @@ export interface CanvasPorts {
     refusedText?: (frame: CanvasFrame, context: CanvasContext) => void;
     create?: (page: number, bounds: number[], context: CanvasContext) => void;
     /** Whether the pages installed on paint an object written in text (EDITOR_APP "Objects in
-     * text"): only then are their options read; `wanted` reads them whether or not they were wanted
-     * before, as the handles of free ones are drawn by their commands. */
-    readInText?: (painted: boolean, wanted?: boolean) => void;
+     * text"): only then are their options read. */
+    readInText?: (painted: boolean) => void;
     /** Selects the object in text `story figure`, '' none. */
     selectInText?: (key: string) => void;
     action?: (

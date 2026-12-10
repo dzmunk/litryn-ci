@@ -759,8 +759,6 @@ DISPLAY_CONSUMERS = {
     "font_catalogue.c",
     "font_catalogue.h",
     "live_session.c",
-    "live_session_format.c",
-    "live_session_internal.h",
     "editor_worker.c",
     "forward_targets.c",
     "forward_targets.h",
