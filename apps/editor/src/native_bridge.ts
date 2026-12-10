@@ -160,9 +160,9 @@ declare global {
         /** Pages left pending stay so until the next turn of the session's queue: no completion
          * is asked for meanwhile (core/session_queue.ts), so a check can see them. */
         litrynCompletionHeld?: boolean;
-        /** The preview's viewport: its first page and its last plus one, 0 before a page is
-         * shown (app/evaluated_preview.js). */
-        litrynViewport?: () => readonly [number, number];
+        /** The last page in the preview's viewport plus one, 0 before a page is shown
+         * (app/evaluated_preview.js). */
+        litrynViewportEnd?: () => number;
         /** The page's caret layer (app/native_caret.js). */
         litrynCaret?: {
             typed(kind: TypedKind): void;

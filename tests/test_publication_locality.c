@@ -36,10 +36,6 @@ static size_t build_source(size_t unrelated_stories, size_t paragraphs, size_t *
     return n;
 }
 
-/* Allocation records: [0] and [1] a test's sessions (two side by side), [2] the cold session
- * equals_cold opens beside them, so clearing its records leaves theirs whole. */
-static test_allocation session_tracking[4][1 << 18];
-
 static double now_ms(void)
 {
     struct timespec t;
@@ -74,10 +70,7 @@ static bool profile(size_t stories, size_t paragraphs, size_t edits, size_t rete
         CHECK(word && length < CAP);
         at = (size_t)(word - source);
     }
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    test_allocator_state memory = {.tracking = session_tracking[0],
-                                   .tracking_capacity = sizeof(session_tracking[0]) /
-                                                        sizeof(session_tracking[0][0])};
+    test_allocator_state memory = {0};
     litryn_editor_session *s = NULL;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 8, &policy, source,
                                                   length, NULL, 0, NULL, &s) == LITRYN_OK);
@@ -234,10 +227,7 @@ static bool equals_cold(litryn_editor_session *s, const litryn_live_report *warm
 {
     size_t length = 0;
     const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
-    memset(session_tracking[2], 0, sizeof(session_tracking[2]));
-    test_allocator_state memory = {.tracking = session_tracking[2],
-                                   .tracking_capacity = sizeof(session_tracking[2]) /
-                                                        sizeof(session_tracking[2][0])};
+    test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *cold = NULL;
     litryn_live_report report;
@@ -339,9 +329,6 @@ typedef struct session
 static bool session_open(session *t, const char *text, size_t length, bool reuse, size_t retention)
 {
     *t = (session){0};
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t->memory.tracking = session_tracking[0];
-    t->memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t->native = session_native;
     t->native.reuse_plans = reuse;
     t->native.story_retention_bytes = retention;
@@ -533,7 +520,7 @@ static bool dependencies_invalidate(void)
 static bool repeated_text_and_transforms(void)
 {
     static const char text[] =
-        "\\artwork(p){\\frame(folio,x:1in,y:8in,width:2in,height:0.3in){\\page-number{}}}\n"
+        "\\artwork(p){\\frame(folio,x:1in,y:8in,width:2in,height:0.3in){\\page-number()}}\n"
         "\\story(a,through:[fa]){Alpha words.}\n"
         "\\story(b,through:[fb]){Beta words.}\n"
         "\\page(q,width:6in,height:9in,decorations:[p]){\n"
@@ -608,15 +595,16 @@ static const char shared_values[] =
 
 /* Change a shared definition and count who recomputes: its real readers, proved cold-equal. */
 static bool shared_value_invalidates(const char *name, const char *from, const char *to,
-                                     size_t evaluated, size_t retained, session *s)
+                                     size_t evaluated, size_t retained, session *t)
 {
-    session t = *s;
     char spelled[96];
     snprintf(spelled, sizeof(spelled), "\\let(%s:%s)", name, from);
-    const size_t at = offset_of(t.s, spelled) + strlen(spelled) - strlen(from) - 1;
-    CHECK(session_edit(&t, at, at + strlen(from), to));
-    WORK(evaluated, retained);
-    *s = t;
+    const size_t at = offset_of(t->s, spelled) + strlen(spelled) - strlen(from) - 1;
+    CHECK(session_edit(t, at, at + strlen(from), to));
+    if (t->report.stories_evaluated != evaluated || t->report.stories_retained != retained)
+        fprintf(stderr, "evaluated %zu retained %zu\n", t->report.stories_evaluated,
+                t->report.stories_retained);
+    CHECK(t->report.stories_evaluated == evaluated && t->report.stories_retained == retained);
     return true;
 }
 
@@ -692,9 +680,6 @@ static const char lua_arguments[] =
 static bool lua_arguments_read_values(void)
 {
     session t = {0};
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t.memory.tracking = session_tracking[0];
-    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.policy = session_policy();
@@ -781,9 +766,6 @@ static bool resources_invalidate(void)
         read_file("examples/resources/gradient.png", gradient, sizeof(gradient), &gradient_length));
     session t;
     t = (session){0};
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t.memory.tracking = session_tracking[0];
-    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.policy = session_policy();
@@ -891,10 +873,6 @@ static bool sections_refer_to_retained_units(void)
     n += (size_t)snprintf(source + n, CAP - n, "Middle of it.}\n");
     for (size_t i = 0; i < 2; ++i)
     {
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        t[i].memory.tracking = session_tracking[i];
-        t[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = true;
         t[i].native.update_sections = true;
@@ -1001,9 +979,6 @@ static bool inserted_paragraph_keeps_other_context_units(void)
                                   "Paragraph %zu has a \\strong{few} words.\n\n", p);
         }
         n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
-        memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-        t.memory.tracking = session_tracking[0];
-        t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
         t.native = session_native;
         t.native.reuse_plans = true;
         t.native.update_sections = true;
@@ -1080,9 +1055,6 @@ static bool moved_lines_keep_their_paint_units(void)
                               p);
     }
     n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t.memory.tracking = session_tracking[0];
-    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.native.update_sections = true;
@@ -1218,7 +1190,7 @@ static bool page_paint(const litryn_vector *whole, size_t p, const unsigned char
 }
 
 /* Each page's state word in a whole sections output's page table (PUBLISHING "Update
- * transport"): 1 exact, 0 pending, 4 pending and blank. */
+ * transport"): 1 exact, 0 pending. */
 static bool page_states(const litryn_vector *whole, size_t pages, unsigned char *states)
 {
     const unsigned char *b = whole->data;
@@ -1262,10 +1234,6 @@ static bool pending_pages_keep_their_paint(void)
     n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
     for (size_t i = 0; i < 2; ++i)
     {
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        t[i].memory.tracking = session_tracking[i];
-        t[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = true;
         t[i].native.update_sections = true;
@@ -1379,10 +1347,6 @@ static bool pending_pages_copy_no_line(void)
     session t[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        t[i].memory.tracking = session_tracking[i];
-        t[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = true;
         t[i].native.update_sections = true;
@@ -1494,9 +1458,6 @@ static bool pending_pages_keep_their_pictures(void)
     }
     n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
     session t = {0};
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t.memory.tracking = session_tracking[0];
-    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.native.update_sections = true;
@@ -1674,9 +1635,6 @@ static bool elsewhere_pages(void)
     }
     n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
     session t = {0};
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t.memory.tracking = session_tracking[0];
-    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.native.queries_elsewhere = true;
@@ -1787,9 +1745,6 @@ static bool splice_allocation_failures(void)
     }
     n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
     session t = {0};
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t.memory.tracking = session_tracking[0];
-    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.native.queries_elsewhere = true;
@@ -1878,9 +1833,6 @@ static bool several_stories_pages(void)
     }
     n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
     session t = {0};
-    memset(session_tracking[0], 0, sizeof(session_tracking[0]));
-    t.memory.tracking = session_tracking[0];
-    t.memory.tracking_capacity = sizeof(session_tracking[0]) / sizeof(session_tracking[0][0]);
     t.native = session_native;
     t.native.reuse_plans = true;
     t.native.queries_elsewhere = true;
@@ -2595,7 +2547,7 @@ static bool running_heads_follow_edits(void)
         "\\style(for: \\heading(level: 1), numbering: \"Chapter {n}\", break-before: page)\n"
         "\\style(for: \\heading(level: 2), numbering: \"{1}.{n}\")\n"
         "\\artwork(head){\\frame(h,x:0.5in,y:0.1in,width:5in,height:0.4in){"
-        "\\page-number{}/\\page-count{}:\\ref(\\heading(level: 1), show: title)|"
+        "\\page-number()/\\page-count():\\ref(\\heading(level: 1), show: title)|"
         "\\ref(\\heading(level: 2), which: first, show: title)|\\ref(\\heading(level: 1))|"
         "\\ref(\\heading(level: 2), which: last, show: number)}}\n"
         "\\paginate(book){Opening words before any heading.\n\n"
@@ -2644,7 +2596,7 @@ static bool running_heads_by_owner(void)
     static const char text[] =
         "\\document(width:6in,height:5in)\n"
         "\\style(new-page, break-before: page)\n"
-        "\\artwork(head){\\frame(h,x:0.5in,y:0.1in,width:5in,height:0.4in){\\page-number{}:"
+        "\\artwork(head){\\frame(h,x:0.5in,y:0.1in,width:5in,height:0.4in){\\page-number():"
         "\\ref(\\heading(level: 1), show: title)|\\ref(\\heading, which: first, show: title)|"
         "\\ref(\\heading(level: 1), from: notes, show: title)}}\n"
         "\\artwork(title-head){\\frame(h,x:0.5in,y:0.1in,width:5in,height:0.4in){\\body}}\n"
@@ -2839,10 +2791,6 @@ static bool page_references_settle(void)
     session pair[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        pair[i].memory.tracking = session_tracking[i];
-        pair[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         pair[i].native = session_native;
         pair[i].native.reuse_plans = true;
         pair[i].native.update_sections = true;
@@ -2989,10 +2937,6 @@ static bool pair_equal(const char *text, size_t n, const pair_edit *edits, size_
     session pair[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        pair[i].memory.tracking = session_tracking[i];
-        pair[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         pair[i].native = session_native;
         pair[i].native.reuse_plans = true;
         pair[i].native.update_sections = true;
@@ -3224,10 +3168,6 @@ static bool paragraph_boxes_invalidate(void)
     session pair[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        pair[i].memory.tracking = session_tracking[i];
-        pair[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         pair[i].native = session_native;
         pair[i].native.reuse_plans = true;
         pair[i].native.update_sections = true;
@@ -3490,7 +3430,7 @@ static bool paginate_opening_tops(void)
             snprintf(text, sizeof(text),
                      "\\style(base,leading:26pt,space-before:3pt,space-after:0pt,composer:line)\n"
                      "\\paginate(t,width:8in,height:2.5in,margin:0.5in,columns:%u,gutter:0.5in){"
-                     "\\block(base){A\\newline{}A\\newline{}A\\newline{}A}\n"
+                     "\\block(base){A\\newline()A\\newline()A\\newline()A}\n"
                      "\n"
                      "\\block(base){E}}\n",
                      columns);
@@ -3578,19 +3518,19 @@ static bool balanced_columns_follow_edits(void)
         "\\style(base,leading:18pt,space-before:0pt,space-after:0pt,composer:line)\n"
         "\\paginate(a,width:3in,height:2.1in,margin:0.25in,columns:2,gutter:0.2in,"
         "column-balance:true){"
-        "\\block(base){A\\newline{}B\\newline{}C\\newline{}D\\newline{}E\\newline{}F\\newline{}"
-        "G\\newline{}H\\newline{}I\\newline{}J\\newline{}K\\newline{}L\\newline{}"
-        "M\\newline{}N\\newline{}O\\newline{}P}}\n";
+        "\\block(base){A\\newline()B\\newline()C\\newline()D\\newline()E\\newline()F\\newline()"
+        "G\\newline()H\\newline()I\\newline()J\\newline()K\\newline()L\\newline()"
+        "M\\newline()N\\newline()O\\newline()P}}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
     CHECK(proof_equals_cold(t.s, &t.report));
 
-    static const char twelve[] = "\\newline{}X\\newline{}X\\newline{}X\\newline{}X\\newline{}X"
-                                 "\\newline{}X\\newline{}X\\newline{}X\\newline{}X\\newline{}X"
-                                 "\\newline{}X\\newline{}X";
+    static const char twelve[] = "\\newline()X\\newline()X\\newline()X\\newline()X\\newline()X"
+                                 "\\newline()X\\newline()X\\newline()X\\newline()X\\newline()X"
+                                 "\\newline()X\\newline()X";
     char grown[256];
-    snprintf(grown, sizeof(grown), "\\newline{}Q%s", twelve);
+    snprintf(grown, sizeof(grown), "\\newline()Q%s", twelve);
 
     static const struct
     {
@@ -3599,9 +3539,9 @@ static bool balanced_columns_follow_edits(void)
     } steps[] = {{NULL, NULL, 2, 2, 2},
                  {"column-balance:true", "column-balance:false", 4, 0, 2},
                  {"column-balance:false", "column-balance:true", 2, 2, 2},
-                 {"\\newline{}P", "\\newline{}P\\newline{}Q", 3, 2, 2},
-                 {"\\newline{}Q", NULL, 3, 2, 3},
-                 {NULL, "\\newline{}Q", 3, 2, 2},
+                 {"\\newline()P", "\\newline()P\\newline()Q", 3, 2, 2},
+                 {"\\newline()Q", NULL, 3, 2, 3},
+                 {NULL, "\\newline()Q", 3, 2, 2},
                  {",column-balance:true", "", 5, 0, 2}};
 
     for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
@@ -3736,17 +3676,17 @@ static bool split_lanes_follow_edits(void)
         "split-gutter:0.2in,orphans:0,widows:0)\n"
         "\\style(lead,leading:18pt,space-before:0pt,space-after:0pt,composer:line)\n"
         "\\paginate(a,width:3in,height:2.1in,margin:0.25in){\\block(lead){Lead}\n\n"
-        "\\block(base){A\\newline{}B\\newline{}C\\newline{}D\\newline{}E}}\n";
+        "\\block(base){A\\newline()B\\newline()C\\newline()D\\newline()E}}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
     CHECK(proof_equals_cold(t.s, &t.report));
     CHECK(lane_points(&t));
-    static const char twelve[] = "\\newline{}X\\newline{}X\\newline{}X\\newline{}X\\newline{}X"
-                                 "\\newline{}X\\newline{}X\\newline{}X\\newline{}X\\newline{}X"
-                                 "\\newline{}X\\newline{}X";
+    static const char twelve[] = "\\newline()X\\newline()X\\newline()X\\newline()X\\newline()X"
+                                 "\\newline()X\\newline()X\\newline()X\\newline()X\\newline()X"
+                                 "\\newline()X\\newline()X";
     char grown[256];
-    snprintf(grown, sizeof(grown), "\\newline{}F%s\\newline{}X\\newline{}X\\newline{}X", twelve);
+    snprintf(grown, sizeof(grown), "\\newline()F%s\\newline()X\\newline()X\\newline()X", twelve);
 
     static const struct
     {
@@ -3754,16 +3694,16 @@ static bool split_lanes_follow_edits(void)
         size_t first, later, pages, page_first, page_later;
     } steps[] = {{NULL, NULL, 4, 2, 1, 0, 0},
                  /* The lead grows a line: the kept band moves down a line. */
-                 {"{Lead}", "{Lead\\newline{}More}", 5, 2, 1, 0, 0},
+                 {"{Lead}", "{Lead\\newline()More}", 5, 2, 1, 0, 0},
                  /* Two more: the band no longer fits and fills the page's foot, two rows. */
-                 {"More}", "More\\newline{}M\\newline{}M}", 1, 0, 2, 6, 2},
-                 {"{Lead\\newline{}More\\newline{}M\\newline{}M}", "{Lead}", 4, 2, 1, 0, 0},
-                 {"D\\newline{}E", "D\\newline{}DE\\newline{}F", 4, 3, 1, 0, 0},
+                 {"More}", "More\\newline()M\\newline()M}", 1, 0, 2, 6, 2},
+                 {"{Lead\\newline()More\\newline()M\\newline()M}", "{Lead}", 4, 2, 1, 0, 0},
+                 {"D\\newline()E", "D\\newline()DE\\newline()F", 4, 3, 1, 0, 0},
                  {"split:2", "split:3", 5, 2, 1, 0, 0},
-                 {"\\newline{}F", NULL, 4, 2, 2, 11, 5},
-                 {NULL, "\\newline{}F", 5, 2, 1, 0, 0},
+                 {"\\newline()F", NULL, 4, 2, 2, 11, 5},
+                 {NULL, "\\newline()F", 5, 2, 1, 0, 0},
                  {",split:3", "", 1, 0, 2, 6, 0},
-                 {"\\newline{}F", "\\newline{}F\\newline{}G", 2, 0, 2, 6, 0}};
+                 {"\\newline()F", "\\newline()F\\newline()G", 2, 0, 2, 6, 0}};
 
     for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
     {
@@ -3831,12 +3771,12 @@ static bool many_columns(void)
     static const char text[] =
         "\\style(base,leading:12pt,space-before:0pt,space-after:0pt,composer:line)\n"
         "\\paginate(a,width:44in,height:3in,margin:0.25in,columns:40,gutter:0.1in){"
-        "\\block(base,span:20){Wide}\n\n\\block(base){A\\newline{}B}}\n"
+        "\\block(base,span:20){Wide}\n\n\\block(base){A\\newline()B}}\n"
         "\\paginate(b,width:20in,height:3in,margin:0.25in){"
-        "\\block(base,split:20,split-gutter:0.05in){1\\newline{}2\\newline{}3\\newline{}"
-        "4\\newline{}5\\newline{}6\\newline{}7\\newline{}8\\newline{}9\\newline{}10\\newline{}"
-        "11\\newline{}12\\newline{}13\\newline{}14\\newline{}15\\newline{}16\\newline{}"
-        "17\\newline{}18\\newline{}19\\newline{}20}}\n";
+        "\\block(base,split:20,split-gutter:0.05in){1\\newline()2\\newline()3\\newline()"
+        "4\\newline()5\\newline()6\\newline()7\\newline()8\\newline()9\\newline()10\\newline()"
+        "11\\newline()12\\newline()13\\newline()14\\newline()15\\newline()16\\newline()"
+        "17\\newline()18\\newline()19\\newline()20}}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
@@ -3917,8 +3857,8 @@ static bool span_bands_follow_edits(void)
         "widows:0)\n"
         "\\style(wide,base:base,span:all)\n"
         "\\paginate(a,width:3in,height:2.1in,margin:0.25in,columns:2,gutter:0.2in){"
-        "\\block(base){L\\newline{}L\\newline{}L\\newline{}L}\n\n\\block(wide){Span}\n\n"
-        "\\block(base){M\\newline{}M\\newline{}M\\newline{}M}}\n";
+        "\\block(base){L\\newline()L\\newline()L\\newline()L}\n\n\\block(wide){Span}\n\n"
+        "\\block(base){M\\newline()M\\newline()M\\newline()M}}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
@@ -3930,9 +3870,9 @@ static bool span_bands_follow_edits(void)
         const char *from, *to;
         size_t first, later, pages, page_first, page_later;
     } steps[] = {{NULL, NULL, 6, 3, 1, 0, 0},
-                 {"L}", "L\\newline{}L}", 6, 4, 1, 0, 0},
-                 {"{Span}", "{Span\\newline{}Two}", 2, 0, 2, 6, 3},
-                 {"{Span\\newline{}Two}", "{Span}", 6, 4, 1, 0, 0},
+                 {"L}", "L\\newline()L}", 6, 4, 1, 0, 0},
+                 {"{Span}", "{Span\\newline()Two}", 2, 0, 2, 6, 3},
+                 {"{Span\\newline()Two}", "{Span}", 6, 4, 1, 0, 0},
                  {"\\block(wide){Span}", "\\block(base){Span}", 6, 4, 1, 0, 0},
                  {"\\block(base){Span}", "\\block(wide){Span}", 6, 4, 1, 0, 0}};
 
@@ -3975,8 +3915,8 @@ static bool span_chapters_follow_edits(void)
         "\\style(chapter,base:base,span:all,break-before:page,leading:24pt,space-before:12pt,"
         "space-after:6pt)\n"
         "\\paginate(a,width:3in,height:2.1in,margin:0.25in,columns:2,gutter:0.2in){"
-        "\\block(chapter){One}\n\n\\block(base){L\\newline{}L\\newline{}L}\n\n"
-        "\\block(chapter){Two}\n\n\\block(base){M\\newline{}M\\newline{}M}}\n";
+        "\\block(chapter){One}\n\n\\block(base){L\\newline()L\\newline()L}\n\n"
+        "\\block(chapter){Two}\n\n\\block(base){M\\newline()M\\newline()M}}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
@@ -3987,11 +3927,11 @@ static bool span_chapters_follow_edits(void)
         const char *from, *to;
         size_t first, later, pages; /* On the first page. */
     } steps[] = {{NULL, NULL, 3, 1, 2},
-                 {"L}", "L\\newline{}L\\newline{}L}", 4, 2, 2},
-                 {"{Two}", "{Two\\newline{}Again}", 4, 2, 2},
+                 {"L}", "L\\newline()L\\newline()L}", 4, 2, 2},
+                 {"{Two}", "{Two\\newline()Again}", 4, 2, 2},
                  {"break-before:page,", "", 4, 2, 2},
                  {"space-before:12pt,", "break-before:page,space-before:12pt,", 4, 2, 2},
-                 {"{Two\\newline{}Again}", "{Two}", 4, 2, 2}};
+                 {"{Two\\newline()Again}", "{Two}", 4, 2, 2}};
 
     for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
     {
@@ -4507,8 +4447,8 @@ static bool grid_follows_edits(void)
         "\\style(plain,leading:15pt,space-before:0pt,space-after:0pt,composer:line)\n"
         "\\document(baseline-grid: 18pt)\n"
         "\\paginate(a,width:3in,height:3in,margin:0.25in,columns:2,gutter:0.2in){"
-        "\\block(base){L\\newline{}L\\newline{}L}\n\n\\block(plain){P\\newline{}P}\n\n"
-        "\\block(base){M\\newline{}M\\newline{}M\\newline{}M}}\n";
+        "\\block(base){L\\newline()L\\newline()L}\n\n\\block(plain){P\\newline()P}\n\n"
+        "\\block(base){M\\newline()M\\newline()M\\newline()M}}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
@@ -4517,7 +4457,7 @@ static bool grid_follows_edits(void)
     static const struct
     {
         const char *from, *to;
-    } steps[] = {{"L}", "L\\newline{}L}"},
+    } steps[] = {{"L}", "L\\newline()L}"},
                  {"\\style(plain,leading:15pt,space-before:0pt",
                   "\\style(plain,leading:15pt,space-before:5pt"},
                  {"\\block(plain){P", "\\block(base){P"},
@@ -4526,7 +4466,7 @@ static bool grid_follows_edits(void)
                  {"\\block(base){P", "\\block(plain){P"},
                  {"\\style(plain,leading:15pt,space-before:5pt",
                   "\\style(plain,leading:15pt,space-before:0pt"},
-                 {"L\\newline{}L}", "L}"}};
+                 {"L\\newline()L}", "L}"}};
 
     for (size_t k = 0; k < sizeof(steps) / sizeof(*steps); ++k)
     {
@@ -4578,7 +4518,7 @@ static bool repeated_rows_never_fit(void)
         "\\document(style:basic)\n"
         "\\paginate(s,width:4in,height:1.5in,margin:0.25in){"
         "\\table(cell-inset:0in,header-rows:1,footer-rows:1){\\row{H | h}\n\\row{A | B}\n"
-        "\\row{C\\newline{}c\\newline{}c | D}\n\\row{E | F}\n\\row{G | g}}\n\nAfter.}\n";
+        "\\row{C\\newline()c\\newline()c | D}\n\\row{E | F}\n\\row{G | g}}\n\nAfter.}\n";
     session t;
     CHECK(session_open(&t, text, sizeof(text) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
@@ -4611,10 +4551,6 @@ static bool repeated_rows_follow_edits(void)
     session t[2] = {0};
     for (size_t i = 0; i < 2; ++i)
     {
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        t[i].memory.tracking = session_tracking[i];
-        t[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = true;
         t[i].native.update_sections = true;
@@ -4787,12 +4723,7 @@ static bool open_three(session *t, const char *text, size_t n)
 {
     for (size_t i = 0; i < 3; ++i)
     {
-        const size_t slot = i == 2 ? 3 : i; /* equals_cold's is 2. */
-        memset(session_tracking[slot], 0, sizeof(session_tracking[slot]));
         t[i] = (session){0};
-        t[i].memory.tracking = session_tracking[slot];
-        t[i].memory.tracking_capacity =
-            sizeof(session_tracking[slot]) / sizeof(session_tracking[slot][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = i != 2;
         t[i].native.update_sections = true;
@@ -5102,11 +5033,11 @@ static bool footnotes_follow_edits(void)
         "\\style(two, split: 2, split-gutter: 6pt)\n"
         "\\paginate(a,footnote-space:4pt,width:4in,height:2.6in,margin:0.25in,columns:2,gutter:0."
         "2in){Before the "
-        "list.\n\n\\block(two){one\\newline{}two\\footnote{On two.}\\newline{}three\\newline{}"
-        "four\\newline{}five\\newline{}six\\newline{}seven\\newline{}eight\\footnote{On "
-        "eight.}\\newline{}nine\\newline{}ten\\newline{}eleven\\newline{}twelve\\newline{}"
-        "thirteen\\newline{}fourteen\\newline{}fifteen\\newline{}sixteen\\newline{}seventeen"
-        "\\newline{}eighteen\\footnote{On eighteen.}}\n\nAfter.\n}\n";
+        "list.\n\n\\block(two){one\\newline()two\\footnote{On two.}\\newline()three\\newline()"
+        "four\\newline()five\\newline()six\\newline()seven\\newline()eight\\footnote{On "
+        "eight.}\\newline()nine\\newline()ten\\newline()eleven\\newline()twelve\\newline()"
+        "thirteen\\newline()fourteen\\newline()fifteen\\newline()sixteen\\newline()seventeen"
+        "\\newline()eighteen\\footnote{On eighteen.}}\n\nAfter.\n}\n";
     CHECK(session_open(&t, lanes, sizeof(lanes) - 1, true, 0));
     CHECK(equals_cold(t.s, &t.report));
 
@@ -5252,10 +5183,6 @@ static bool texts_compare(const char *a, const char *b, bool same, unsigned pass
     {
         /* Opened as session_open does, with the files the cold route reads. */
         t[i] = (session){0};
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        t[i].memory.tracking = session_tracking[i];
-        t[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].policy = session_policy();
         t[i].policy.native = &t[i].native;
@@ -5464,10 +5391,7 @@ static bool equals_reference_search(litryn_editor_session *s, const litryn_live_
 {
     size_t length = 0;
     const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
-    memset(session_tracking[2], 0, sizeof(session_tracking[2]));
-    test_allocator_state memory = {.tracking = session_tracking[2],
-                                   .tracking_capacity = sizeof(session_tracking[2]) /
-                                                        sizeof(session_tracking[2][0])};
+    test_allocator_state memory = {0};
     litryn_live_native_policy native = session_native;
     native.reference_search = true;
     litryn_live_policy policy = session_policy();
@@ -5608,10 +5532,6 @@ static bool open_stopping(session t[2], const char *text, size_t n, size_t exact
     for (size_t i = 0; i < 2; ++i)
     {
         t[i] = (session){0};
-        memset(session_tracking[i], 0, sizeof(session_tracking[i]));
-        t[i].memory.tracking = session_tracking[i];
-        t[i].memory.tracking_capacity =
-            sizeof(session_tracking[i]) / sizeof(session_tracking[i][0]);
         t[i].native = session_native;
         t[i].native.reuse_plans = true;
         t[i].native.update_sections = true;
@@ -5685,7 +5605,7 @@ static bool stopped_at(const litryn_vector whole[2], const litryn_vector *was, s
     CHECK(pages && pages <= sizeof(states) && sections_pages(&whole[1]) == pages &&
           page_states(&whole[1], pages, states));
     *stop = 0;
-    while (*stop < pages && states[*stop] & 1)
+    while (*stop < pages && states[*stop])
     {
         ++*stop;
     }
@@ -5693,7 +5613,7 @@ static bool stopped_at(const litryn_vector whole[2], const litryn_vector *was, s
     const char *from[3] = {0};
     for (size_t p = 0; p < pages; ++p)
     {
-        CHECK((states[p] & 1) == (p < *stop));
+        CHECK(states[p] == (p < *stop));
         const unsigned char *a, *b, *c;
         size_t an, bn, cn;
         CHECK(page_paint_from(&whole[0], &from[0], p, &a, &an) &&
@@ -5788,8 +5708,8 @@ static bool completions_continue_the_stopped_layout(void)
 }
 
 /* A burst of keys after one that left later pages pending (PUBLISHING "Pending pages"), at about
- * `pages` pages: each key's capture reads the story's last whole one, and its lines past the stop
- * are left unbuilt as the first key's are, and the completion continues the
+ * `pages` pages: each key's capture reads the story's last whole one, so its lines past the stop
+ * are taken from there as the first key's are, not built again, and the completion continues the
  * last key's layout, carrying the lines the burst moved by the patch composed across it. It equals
  * the whole session's, and a cold build. */
 static bool burst_then_completion(size_t pages, size_t keys)
@@ -5823,8 +5743,7 @@ static bool burst_then_completion(size_t pages, size_t keys)
         size_t stops[5] = {0}, reuse[8] = {0};
         CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 5) == 5 && stops[0] > pages / 2);
         CHECK(reuse_tuple(t[1].s, "pageReuse", reuse, 8) == 8 && !reuse[7]);
-        /* The pending pages' lines are left unbuilt by glyph geometry, as many as the first
-         * key's. */
+        /* The pending pages' lines are taken from the whole capture, as many as the first key's. */
         taken = k ? taken : stops[4];
         CHECK(taken > 20 * pages && stops[4] + 2 * pages >= taken);
         snprintf(from, sizeof(from), "%s", to);
@@ -5844,119 +5763,6 @@ static bool burst_then_completion(size_t pages, size_t keys)
         "PASS a burst of %zu keys, then a completion, at %zu pages: each key takes its lines past "
         "the stop from the whole capture and the completion continues the last\n",
         keys, pages);
-    return true;
-}
-
-/* The stopping session's page states after a publication of the same revision exact on the window
- * [from, end) and pages [0, prefix): `exact` lists the pages that are, ended by SIZE_MAX; every
- * other is pending and blank, and each exact one paints as the whole session's. */
-static bool set_states(session t[2], size_t from, size_t end, size_t prefix, const size_t *exact)
-{
-    t[1].native.exact_pages = end;
-    t[1].native.exact_from = from;
-    t[1].native.exact_prefix = prefix;
-    CHECK(litryn_editor_session_prepare(t[1].s, &t[1].report) == LITRYN_OK &&
-          t[1].report.phase == LITRYN_LIVE_READY && t[1].report.status == LITRYN_OK);
-    t[1].native.exact_pages = t[1].native.exact_from = t[1].native.exact_prefix = 0;
-    litryn_vector whole[2] = {0};
-    for (size_t i = 0; i < 2; ++i)
-    {
-        litryn_live_snapshot snap;
-        CHECK(litryn_editor_session_snapshot(t[i].s, &snap) == LITRYN_OK &&
-              snapshot_whole(&snap, &whole[i]));
-    }
-    const size_t pages = sections_pages(&whole[0]);
-    unsigned char states[512];
-    CHECK(pages <= sizeof(states) && sections_pages(&whole[1]) == pages &&
-          page_states(&whole[1], pages, states));
-    const char *at[2] = {0};
-    for (size_t p = 0, k = 0; p < pages; ++p)
-    {
-        const unsigned char *a, *b;
-        size_t an, bn;
-        CHECK(page_paint_from(&whole[0], &at[0], p, &a, &an) &&
-              page_paint_from(&whole[1], &at[1], p, &b, &bn));
-        const bool listed = exact[k] == p;
-        k += listed;
-        CHECK(states[p] == (listed ? 1 : 4) && (!listed || (an == bn && !memcmp(a, b, an))));
-    }
-    litryn_vector_destroy(&whole[0]);
-    litryn_vector_destroy(&whole[1]);
-    return true;
-}
-
-/* Exact pages as a set (PUBLISHING "Pending pages"): an edit far from the window makes exact the
- * window, the edit's page and the one after it, and the pages taken whole from the last
- * publication's exact ones, and no other page; the pages between stay pending, those never painted
- * blank. The exact pages paint as the whole session's; a second key there makes no more pages
- * exact; a window moved further on makes its own pages exact besides, and a completion's batch its
- * first pages; the completion equals the whole session's, and a cold build. */
-static bool exact_pages_are_a_set(void)
-{
-    size_t n = (size_t)snprintf(source, CAP, "\\paginate(body){");
-    for (size_t p = 0; p < 420; ++p)
-    {
-        n += (size_t)snprintf(source + n, CAP - n,
-                              "Paragraph %zu of the body has enough words to wrap across several "
-                              "lines of its generated page, and then a few more words.\n\n",
-                              p);
-    }
-    n += (size_t)snprintf(source + n, CAP - n, "Last of it.}\n");
-    session t[2];
-    CHECK(open_stopping(t, source, n, 2));
-    t[1].native.exact_set = true;
-    const char *edits[2][2] = {{"Paragraph 300 of", "Paragraph 300 Z of"},
-                               {"Paragraph 300 Z of", "Paragraph 300 ZZ of"}};
-    size_t edited = SIZE_MAX;
-    for (size_t k = 0; k < 2; ++k)
-    {
-        litryn_vector whole[2] = {0};
-        CHECK(stopping_edit(t, 2, edits[k][0], edits[k][1], whole));
-        const size_t pages = sections_pages(&whole[0]);
-        unsigned char states[512];
-        CHECK(pages > 12 && pages <= sizeof(states) && sections_pages(&whole[1]) == pages &&
-              page_states(&whole[1], pages, states));
-        size_t exact = 0;
-        edited = SIZE_MAX;
-        const char *from[2] = {0};
-        for (size_t p = 0; p < pages; ++p)
-        {
-            const unsigned char *a, *b;
-            size_t an, bn;
-            CHECK(page_paint_from(&whole[0], &from[0], p, &a, &an) &&
-                  page_paint_from(&whole[1], &from[1], p, &b, &bn));
-            if (states[p] & 1)
-            {
-                CHECK(an == bn && !memcmp(a, b, an));
-                ++exact;
-                edited = p >= 2 && edited == SIZE_MAX ? p : edited;
-                continue;
-            }
-            /* Pending: never painted before the window's, so blank. */
-            CHECK(states[p] == 4);
-        }
-        /* The window, then the edit's page and the next, and nothing else. */
-        CHECK(states[0] == 1 && states[1] == 1 && edited != SIZE_MAX && edited > 3 &&
-              edited + 1 < pages && states[edited + 1] == 1 && exact == 4);
-        litryn_vector_destroy(&whole[0]);
-        litryn_vector_destroy(&whole[1]);
-    }
-    CHECK(edited > 10);
-    const size_t moved[] = {0, 1, 8, 9, edited, edited + 1, SIZE_MAX};
-    CHECK(set_states(t, 8, 10, 0, moved));
-    const size_t batch[] = {0, 1, 2, 3, 4, 5, 8, 9, edited, edited + 1, SIZE_MAX};
-    CHECK(set_states(t, 8, 10, 6, batch));
-    t[1].native.exact_set = false;
-    litryn_vector whole[2] = {0};
-    CHECK(completed_alike(t, whole, false));
-    litryn_vector_destroy(&whole[0]);
-    litryn_vector_destroy(&whole[1]);
-    CHECK(equals_cold(t[1].s, &t[1].report));
-    session_close(&t[0]);
-    session_close(&t[1]);
-    puts(
-        "PASS exact pages are the window, the edit's page and the next, a batch's first pages, and "
-        "pages taken whole");
     return true;
 }
 
@@ -6295,10 +6101,8 @@ static bool stops_refused_by_cause(void)
     litryn_vector_destroy(&whole[1]);
     session_close(&t[0]);
     session_close(&t[1]);
-    /* No page is shown yet, so none has a last paint to keep: the first publication stops at its
-     * first page all the same, every later page pending and blank, an empty page of its paper's
-     * size. Then the text runs to more pages than it did: the stop stands, and every pending page,
-     * the new ones too, is blank. */
+    /* No page is shown yet, so none has a last paint to keep; then the text runs to one page more
+     * than it last did. */
     n = (size_t)snprintf(text, sizeof(text), "\\paginate(a,width:3in,height:2.4in,margin:0.25in){");
     for (size_t k = 0; k < 12; ++k)
     {
@@ -6309,29 +6113,8 @@ static bool stops_refused_by_cause(void)
     n += (size_t)snprintf(text + n, sizeof(text) - n, "The end.}\n");
     CHECK(n < sizeof(text));
     CHECK(open_stopping(t, text, n, 1));
-    CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && stops[0] >= 2 && !stops[1] &&
-          !stops[2] && stops[3] == stops[0]);
-    {
-        litryn_live_snapshot snap;
-        litryn_vector opened = {0};
-        unsigned char states[64];
-        CHECK(litryn_editor_session_snapshot(t[1].s, &snap) == LITRYN_OK &&
-              snapshot_whole(&snap, &opened));
-        const size_t opened_pages = sections_pages(&opened);
-        CHECK(opened_pages == stops[0] + 1 && opened_pages <= sizeof(states) &&
-              page_states(&opened, opened_pages, states) && states[0] == 1);
-        const char *from = NULL;
-        for (size_t p = 1; p < opened_pages; ++p)
-        {
-            const unsigned char *paint;
-            size_t length;
-            CHECK(states[p] == 4 && page_paint_from(&opened, &from, p, &paint, &length));
-            /* Its svg's opening alone. */
-            CHECK(length > 5 && !memcmp(paint, "<svg ", 5) &&
-                  memchr(paint, '>', length) == (const void *)(paint + length - 1));
-        }
-        litryn_vector_destroy(&opened);
-    }
+    CHECK(reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && !stops[0] && !stops[1] &&
+          !stops[2] && stops[3] == 1);
     char added[2048];
     size_t a = (size_t)snprintf(added, sizeof(added), "The end.");
     for (size_t k = 0; k < 12; ++k)
@@ -6341,18 +6124,14 @@ static bool stops_refused_by_cause(void)
     }
     CHECK(a < sizeof(added));
     CHECK(stopping_edit(t, 1, "The end.", added, whole));
-    CHECK(stopped_at(whole, &whole[0], &stop, &changed) && stop == 1);
-    reuse_tuple(t[1].s, "pendingPages", stops, 4);
-    fprintf(stderr, "ST %zu %zu %zu %zu pages %zu\n", stops[0], stops[1], stops[2], stops[3],
-            sections_pages(&whole[0]));
-    CHECK(sections_pages(&whole[0]) >= 4 && reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 &&
-          stops[0] == sections_pages(&whole[0]) - 1 && stops[3] == stops[0]);
+    CHECK(stopped_at(whole, &whole[0], &stop, &changed) && stop == sections_pages(&whole[0]));
+    CHECK(stop >= 3 && reuse_tuple(t[1].s, "pendingPages", stops, 4) == 4 && !stops[0] &&
+          stops[3] == 1);
     litryn_vector_destroy(&whole[0]);
     litryn_vector_destroy(&whole[1]);
     session_close(&t[0]);
     session_close(&t[1]);
-    puts("PASS a stop refused where an exact page reads past it: counted by cause; a page with no "
-         "last paint pending and blank");
+    puts("PASS a stop refused where an exact page reads past it: counted by cause");
     return true;
 }
 
@@ -6362,11 +6141,7 @@ int main(int argc, char **argv)
     if (!session_fonts(&fonts))
         return 1;
     int result = 0;
-    if (argc == 2 && !strcmp(argv[1], "--exact-set"))
-    {
-        result = exact_pages_are_a_set() ? 0 : 1;
-    }
-    else if (argc == 2 && !strcmp(argv[1], "--burst-capacity"))
+    if (argc == 2 && !strcmp(argv[1], "--burst-capacity"))
     {
         /* A sanitizer tree's reduced size: the main suite's 100 pages reach the same code. */
         result = burst_then_completion(test_size_reduced() ? 100 : 400, 8) ? 0 : 1;
@@ -6388,8 +6163,7 @@ int main(int argc, char **argv)
                     pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&
                     pending_pages_keep_their_pictures() &&
                     completions_continue_the_stopped_layout() && burst_then_completion(100, 6) &&
-                    exact_pages_follow_the_edit() && exact_pages_are_a_set() &&
-                    taken_pages_stay_exact() &&
+                    exact_pages_follow_the_edit() && taken_pages_stay_exact() &&
                     plans_found_elsewhere_are_placed_without_their_search() &&
                     a_paragraph_over_two_pages_leaves_none_pending() && stops_refused_by_cause() &&
                     allocation_failures() && elsewhere_pages() && splice_allocation_failures() &&

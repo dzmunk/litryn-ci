@@ -468,7 +468,7 @@ static bool boundaries(void)
 {
     const char *texts[] = {"(hyphenation),hyphenation!",
                            "hyphenation á hyphenation 👩‍👩‍👧‍👦 hyphenation",
-                           "hyphenation\\newline{}hyphenation",
+                           "hyphenation\\newline()hyphenation",
                            "hyphenation\n\nhyphenation",
                            "hyphenation\\format(language: \"da\"){københavn}\\format(language: "
                            "\"xx\"){hyphenation}hyphenation",

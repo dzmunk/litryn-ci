@@ -668,7 +668,7 @@ try {
         const input = await file(
             'shared-text.litryn',
             '\\let(edition: "Third edition", year: 2026, card: (width: 30mm, height: 20mm))\n' +
-                '\\paginate(p){The \\edition{} of \\year, \\year{} copies.}\n' +
+                '\\paginate(p){The \\edition of \\year, \\year copies.}\n' +
                 '\\page(q, width: 4in, height: 4in){\\rectangle(x: 1in, y: 1in, width: card.width, ' +
                 'height: card.height / 2, fill: black)}\n',
         );
@@ -679,7 +679,7 @@ try {
     }
     await refuses(
         'length-as-text',
-        '\\let(gap: 2mm)\n\\paginate(p){A \\gap{} here.}\n',
+        '\\let(gap: 2mm)\n\\paginate(p){A \\gap here.}\n',
         3,
         located(2, 16, 'does not take this value'),
     );
@@ -859,8 +859,43 @@ try {
             'Text.',
         ),
         5,
-        /:4:1: missing font/,
+        /:4:1: missing font: the text needs a family or face this document does not provide: declare it with \\font, or name a family of the catalogue/,
     );
+    // Problems the catalogue names apart, each with its own words at the bytes it judges.
+    for (const [name, bytes, at, words] of [
+        [
+            'styles-conflict',
+            '\\style(for: \\heading, font-size: 20pt)\n\\style(for: \\heading, font-size: 30pt)\n\\paginate(a){\\heading{Hi} text}\n',
+            [3, 14],
+            'two for: styles, neither built on the other, set this property on this element',
+        ],
+        [
+            'command-declaration',
+            '\\command(x, inputs: (body: 1), value: body)\n\\paginate(a){y}\n',
+            [1, 22],
+            'this \\\\command cannot be declared as written',
+        ],
+        [
+            'page-place',
+            '\\paginate(a){\\list{\\item{x \\page{}}}}\n',
+            [1, 28],
+            'a page cannot stand here: write \\\\page or \\\\spread at the root',
+        ],
+        [
+            'row-columns',
+            '\\paginate(a){\\table{\\row{a | b}\\row{c}}}\n',
+            [1, 32],
+            "this row's cells, spans counted with the cells spanning into it, make another number of columns",
+        ],
+        [
+            'matrix-form',
+            '\\page(p, size: a5){\\group(matrix: 1){\\rectangle(width: 1in, height: 1in, fill: black)}}\n',
+            [1, 35],
+            'matrix: is a list of six numbers, \\[a, b, c, d, e, f\\]',
+        ],
+    ]) {
+        await refuses(name, bytes, 3, located(at[0], at[1], words));
+    }
     // An image's file is read from the project: missing, it is a problem at the image, which
     // stands in, written only with --allow-problems.
     const figure = await fs.readFile('examples/field-notes.litryn', 'utf8');

@@ -78,6 +78,9 @@ struct litryn_general_edit
     size_t header_count;
     /* The kept comments' bytes in `bytes`, written at a line's start by design. */
     size_t comment_start, comment_end;
+    /* size_t: where in `bytes` the name end of each atom the plan writes stands, dropped where
+     * nothing would continue the name (end_atoms); retained source is never among them. */
+    litryn_vector atoms;
 };
 
 static litryn_result node(const general_context *c, size_t id, litryn_syntax_node_info *out)
@@ -517,6 +520,74 @@ static litryn_result encode_typed(litryn_vector *bytes, const void *text, size_t
     return r;
 }
 
+/* The atoms the plan writes, each ended by LITRYN_EDIT_NAME_END until end_atoms drops it. */
+static const char *const written_atoms[] = {"\\newline", "\\blankline", "\\space", "\\tab"};
+
+/* Keeps the name end of each atom in g->bytes [from, to), the plan's own bytes: typed text as
+ * typing writes it, or literal text written as text. */
+static litryn_result written(litryn_general_edit *g, size_t from, size_t to)
+{
+    const unsigned char *bytes = g->bytes.data;
+    const size_t end = sizeof(LITRYN_EDIT_NAME_END) - 1;
+    litryn_result r = LITRYN_OK;
+    for (size_t i = from; r == LITRYN_OK && i < to;)
+    {
+        if (bytes[i] != '\\')
+        {
+            ++i;
+            continue;
+        }
+        size_t width = 0;
+        for (size_t a = 0; a < sizeof(written_atoms) / sizeof(*written_atoms) && !width; ++a)
+        {
+            const size_t n = strlen(written_atoms[a]);
+            width = to - i >= n + end && !memcmp(bytes + i, written_atoms[a], n) &&
+                            !memcmp(bytes + i + n, LITRYN_EDIT_NAME_END, end)
+                        ? n
+                        : 0;
+        }
+        if (!width)
+        {
+            i += 2; /* An escape, or another command the plan writes, holding no backslash. */
+            continue;
+        }
+        const size_t at = i + width;
+        r = litryn_vector_push(&g->atoms, &at, sizeof(at));
+        i = at + end;
+    }
+    return r;
+}
+
+/* Appends the atom `name` (`\\newline`, `\\blankline`), ended where end_atoms decides. */
+static litryn_result atom(litryn_general_edit *g, const char *name)
+{
+    const size_t from = g->bytes.length;
+    litryn_result r = append(&g->bytes, name, strlen(name));
+    r = r == LITRYN_OK ? append(&g->bytes, LITRYN_EDIT_NAME_END, sizeof(LITRYN_EDIT_NAME_END) - 1)
+                       : r;
+    return r == LITRYN_OK ? written(g, from, g->bytes.length) : r;
+}
+
+/* Typed text appended to the plan's bytes as typing writes it. */
+static litryn_result append_typed(litryn_general_edit *g, const void *text, size_t length,
+                                  bool left, bool right, bool pipe)
+{
+    const size_t from = g->bytes.length;
+    const litryn_result r = encode_typed(&g->bytes, text, length, left, right, pipe);
+    return r == LITRYN_OK ? written(g, from, g->bytes.length) : r;
+}
+
+/* Moves the kept atoms at or after `from` in g->bytes by `delta` (modulo, so a negative one too).
+ */
+static void move_atoms(litryn_general_edit *g, size_t from, size_t to, size_t delta)
+{
+    size_t *at = g->atoms.data;
+    for (size_t i = 0; i < g->atoms.length; ++i)
+    {
+        at[i] += at[i] >= from && at[i] < to ? delta : 0;
+    }
+}
+
 /* Whether the bytes just before `at` end a bare command's name, which a following name
  * character, option list, body or literal group would extend or attach to. */
 static bool bare_command_before(const general_context *c, size_t at)
@@ -542,12 +613,6 @@ static bool bare_command_before(const general_context *c, size_t at)
         ++slashes;
     }
     return slashes % 2 == 1;
-}
-
-static bool name_continues(unsigned char b)
-{
-    return ((b | 32) >= 'a' && (b | 32) <= 'z') || (b >= '0' && b <= '9') || b == '-' || b == '(' ||
-           b == '{' || b == '[';
 }
 
 /* The header of a heading's second half after Enter splits it (EDITING "Enter in a heading or a
@@ -760,9 +825,10 @@ static size_t verbatim_indent(const general_context *c, size_t from, size_t to, 
 
 /* Literal text [from, to) of the literal body of `owner` written as text shows it. Of a
  * `\\verbatim` (its lines' shared indentation left out): escaped as typing writes it, a line
- * ending `\\newline{}`, a tab `\\tab{}`, two hyphens starting a line `\\--`. Of a literal group in
- * text, where spaces and line endings show as text's whitespace: each run of them one space.
- * `left` and `right`: a space stands beside it; `line_start`: it starts a source line. */
+ * ending `\\newline`, a tab `\\tab` (each ended by `()` where what follows needs it), two hyphens
+ * starting a line `\\--`. Of a literal group in text, where spaces and line endings show as text's
+ * whitespace: each run of them one space. `left` and `right`: a space stands beside it;
+ * `line_start`: it starts a source line. */
 static litryn_result literal_to_text(const general_context *c, const scope *owner, size_t from,
                                      size_t to, bool left, bool right, bool line_start,
                                      litryn_vector *out)
@@ -833,7 +899,7 @@ static litryn_result literal_to_text(const general_context *c, const scope *owne
         }
         if (r == LITRYN_OK && i < n)
         {
-            r = append(out, "\\tab{}", 6);
+            r = append(out, "\\tab" LITRYN_EDIT_NAME_END, 4 + sizeof(LITRYN_EDIT_NAME_END) - 1);
         }
         piece = i + 1;
     }
@@ -1125,6 +1191,108 @@ static litryn_result table_spans(const general_context *c, size_t body, size_t a
     return LITRYN_OK;
 }
 
+/* The byte at offset `at` of edits[i]'s insert in g->bytes, or past its end what the document the
+ * edits make holds there: later inserts and the source between them; -1 past its end. */
+static int planned_byte(const general_context *c, const litryn_general_edit *g, size_t i, size_t at)
+{
+    const litryn_source_edit *e = g->edits.data;
+    const size_t *offsets = g->offsets.data;
+    const unsigned char *bytes = g->bytes.data;
+    if (at < offsets[i] + e[i].insert_length)
+    {
+        return bytes[at];
+    }
+    size_t ahead = at - offsets[i] - e[i].insert_length;
+    size_t position = e[i].start + e[i].delete_length;
+    for (size_t j = i + 1;;)
+    {
+        if (j < g->edits.length && e[j].start < position)
+        {
+            return -1; /* Not disjoint: not planned. */
+        }
+        if (j < g->edits.length && e[j].start == position)
+        {
+            if (ahead < e[j].insert_length)
+            {
+                return bytes[offsets[j] + ahead];
+            }
+            ahead -= e[j].insert_length;
+            position += e[j].delete_length;
+            ++j;
+            continue;
+        }
+        const size_t limit = j < g->edits.length ? e[j].start : c->length;
+        unsigned char byte = 0;
+        if (ahead < limit - position)
+        {
+            return byte_at(c, position + ahead, &byte) ? byte : -1;
+        }
+        if (j >= g->edits.length)
+        {
+            return -1;
+        }
+        ahead -= limit - position;
+        position = limit;
+    }
+}
+
+/* Drops the name end of each atom the plan wrote where what follows it in the document the edits
+ * make would not continue its name (litryn_edit_name_needs_end), the last first so each reads
+ * what follows it as written; the bytes after it, the comments' and *caret (in that document)
+ * move with it. */
+static void end_atoms(const general_context *c, litryn_general_edit *g, size_t *caret)
+{
+    size_t *atoms = g->atoms.data;
+    for (size_t k = 1; k < g->atoms.length; ++k)
+    {
+        for (size_t m = k; m > 0 && atoms[m] > atoms[m - 1]; --m)
+        {
+            const size_t swap = atoms[m];
+            atoms[m] = atoms[m - 1];
+            atoms[m - 1] = swap;
+        }
+    }
+    litryn_source_edit *e = g->edits.data;
+    size_t *offsets = g->offsets.data;
+    unsigned char *bytes = g->bytes.data;
+    const size_t end = sizeof(LITRYN_EDIT_NAME_END) - 1;
+    for (size_t k = 0; k < g->atoms.length; ++k)
+    {
+        const size_t q = atoms[k];
+        size_t i = 0;
+        while (i < g->edits.length && !(e[i].insert_length && offsets[i] <= q &&
+                                        q - offsets[i] + end <= e[i].insert_length))
+        {
+            ++i;
+        }
+        if ((k && q == atoms[k - 1]) || i == g->edits.length ||
+            memcmp(bytes + q, LITRYN_EDIT_NAME_END, end) != 0)
+        {
+            continue; /* Its bytes went (a plan written again), or are no edit's. */
+        }
+        const int next = planned_byte(c, g, i, q + end);
+        if (litryn_edit_name_needs_end(next, next != '.' ? -1 : planned_byte(c, g, i, q + end + 1)))
+        {
+            continue;
+        }
+        size_t at = e[i].start + (q - offsets[i]);
+        for (size_t j = 0; j < i; ++j)
+        {
+            at += e[j].insert_length - e[j].delete_length;
+        }
+        memmove(bytes + q, bytes + q + end, g->bytes.length - q - end);
+        g->bytes.length -= end;
+        e[i].insert_length -= end;
+        for (size_t j = 0; j < g->edits.length; ++j)
+        {
+            offsets[j] -= offsets[j] > q ? end : 0;
+        }
+        g->comment_start -= g->comment_start > q ? end : 0;
+        g->comment_end -= g->comment_end > q ? end : 0;
+        *caret = *caret >= at + end ? *caret - end : *caret > at ? at : *caret;
+    }
+}
+
 /* Delete, Backspace, typing or Enter over a range from one table cell to another of one table
  * (EDITING "Clearing cells"): the cells' text goes and the table stays; what is typed (Enter: a
  * line break) goes into the first cell, where the range starts. */
@@ -1154,16 +1322,17 @@ static litryn_result plan_clear(const general_context *c, const scope *table, si
             return LITRYN_ERROR_OVERFLOW;
         }
         r = litryn_vector_reserve(bytes, width);
-        size_t written = 0;
-        if (r == LITRYN_OK && litryn_authored_edit_encode_typed(bytes->data, &written, text, length,
+        size_t encoded = 0;
+        if (r == LITRYN_OK && litryn_authored_edit_encode_typed(bytes->data, &encoded, text, length,
                                                                 false, false, pipe))
         {
-            bytes->length = written;
+            bytes->length = encoded;
+            r = written(g, 0, encoded);
         }
     }
     else if (line_break)
     {
-        r = append(bytes, "\\newline{}", 10);
+        r = atom(g, "\\newline");
     }
     const size_t inserted = bytes->length - inserted_at;
     /* Where the range starts, or the start of a wrapper it empties there. */
@@ -1187,6 +1356,8 @@ static litryn_result plan_clear(const general_context *c, const scope *table, si
     {
         return r;
     }
+    size_t caret = at + inserted;
+    end_atoms(c, g, &caret);
     litryn_source_edit *edits = g->edits.data;
     for (size_t i = 0; i < g->edits.length; ++i)
     {
@@ -1197,7 +1368,7 @@ static litryn_result plan_clear(const general_context *c, const scope *table, si
     g->post =
         (litryn_authored_edit_post_selection){.source_id = {11103},
                                               .revision = c->revision + 1,
-                                              .start = at + inserted,
+                                              .start = caret,
                                               .length = 0,
                                               .start_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
                                               .end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
@@ -1320,6 +1491,7 @@ static litryn_result commit_plan(const general_context *c, const scope_path *pa,
             return r;
         }
     }
+    end_atoms(c, g, &caret);
     const litryn_vector *bytes = &g->bytes;
     litryn_source_edit *all = g->edits.data;
     const size_t *offsets = g->offsets.data;
@@ -1409,11 +1581,11 @@ static litryn_result plan_across(const general_context *c, const scope_path *pa,
     /* What is typed into a cell where the range starts: [0, typed). */
     if (r == LITRYN_OK && in_a && length)
     {
-        r = encode_typed(bytes, text, length, false, false, pipe);
+        r = append_typed(g, text, length, false, false, pipe);
     }
     else if (r == LITRYN_OK && in_a && split)
     {
-        r = append(bytes, "\\newline{}", 10);
+        r = atom(g, "\\newline");
     }
     const size_t typed = bytes->length;
     /* The bytes outside the tables: what is typed there, the start's scopes closed, the kept
@@ -1434,7 +1606,7 @@ static litryn_result plan_across(const general_context *c, const scope_path *pa,
     if (r == LITRYN_OK && !in_a && length)
     {
         const bool left = a && byte_at(c, a - 1, &byte) && (byte == ' ' || byte == '\t');
-        r = encode_typed(bytes, text, length, left, false, false);
+        r = append_typed(g, text, length, left, false, false);
     }
     caret = x + (bytes->length - outer);
     for (size_t i = ta; r == LITRYN_OK && i > common; --i)
@@ -1449,7 +1621,7 @@ static litryn_result plan_across(const general_context *c, const scope_path *pa,
             r = append(bytes, le, le_length);
         }
         caret = x + (bytes->length - outer);
-        r = r == LITRYN_OK ? append(bytes, "\\blankline{}", 12) : r;
+        r = r == LITRYN_OK ? atom(g, "\\blankline") : r;
         affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
         post_kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
     }
@@ -1522,7 +1694,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
 {
     *planned = false;
     const size_t a0 = a, b0 = b;
-    /* A typed line feed is a line break, written `\newline{}` (Shift+Enter); a carriage return
+    /* A typed line feed is a line break, written `\newline` (Shift+Enter); a carriage return
      * is no typed text. */
     for (size_t i = 0; i < length; ++i)
     {
@@ -1834,7 +2006,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             const size_t rest = bytes->length - e.offset;
             if (r == LITRYN_OK && empty_end)
             {
-                r = append(bytes, "\\blankline{}", 12);
+                r = atom(g, "\\blankline");
             }
             for (size_t i = k + 1; r == LITRYN_OK && !empty_end && i < pb.depth; ++i)
             {
@@ -1887,13 +2059,13 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             planned_edit e = {empty_start ? from : a, empty_end ? to : b, bytes->length, 0};
             if (empty_start)
             {
-                r = append(bytes, "\\blankline{}", 12);
+                r = atom(g, "\\blankline");
             }
             if (apart && length)
             {
                 r = literal_landing
                         ? append(bytes, text, length)
-                        : encode_typed(bytes, text, length, false, false, landing == SCOPE_ROW);
+                        : append_typed(g, text, length, false, false, landing == SCOPE_ROW);
             }
             const size_t typed = bytes->length - e.offset;
             for (size_t i = pa.depth; r == LITRYN_OK && !empty_start && i > level; --i)
@@ -1915,7 +2087,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             const size_t rest = bytes->length - e.offset;
             if (empty_end && r == LITRYN_OK)
             {
-                r = append(bytes, "\\blankline{}", 12);
+                r = atom(g, "\\blankline");
             }
             for (size_t i = level; r == LITRYN_OK && !empty_end && i < pb.depth; ++i)
             {
@@ -1954,24 +2126,22 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             end = pb.at[--b_inline].end;
         }
         planned_edit e = {start, end, bytes->length, 0};
-        unsigned char next = 0;
+        /* What follows the typed text: a closer, an opener or the source. */
+        unsigned char next = 0, follow = 0;
         const bool more = a_inline > a_blocks || b_inline > b_blocks;
-        if (length)
+        if (a_inline > a_blocks)
         {
-            next = text[0];
-        }
-        else if (a_inline > a_blocks)
-        {
-            next = '}';
+            follow = '}';
         }
         else if (b_inline > b_blocks)
         {
-            next = '\\';
+            follow = '\\';
         }
-        else if (!byte_at(c, end, &next))
+        else
         {
-            next = 0;
+            (void)byte_at(c, end, &follow);
         }
+        next = length ? text[0] : follow;
         unsigned char previous = 0;
         if (!literal_landing && length && text[0] == '[' && start &&
             byte_at(c, start - 1, &previous) &&
@@ -1979,9 +2149,26 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
         {
             return LITRYN_OK; /* A construct before would take a literal opener as its body. */
         }
-        if (!literal_landing && bare_command_before(c, start) && name_continues(next))
+        /* What follows the first byte: the typed text's second, or what follows it. */
+        unsigned char second = 0;
+        const int beyond = length > 1                     ? text[1]
+                           : length == 1                  ? follow
+                           : more                         ? -1
+                           : byte_at(c, end + 1, &second) ? second
+                                                          : -1;
+        unsigned char dot = 0;
+        if (!literal_landing && bare_command_before(c, start) &&
+            litryn_edit_name_needs_end(next, beyond))
         {
-            r = append(bytes, "{}", 2);
+            r = append(bytes, LITRYN_EDIT_NAME_END, sizeof(LITRYN_EDIT_NAME_END) - 1);
+        }
+        else if (!literal_landing && start > 1 && byte_at(c, start - 1, &dot) && dot == '.' &&
+                 bare_command_before(c, start - 1) && ((next | 32) >= 'a' && (next | 32) <= 'z'))
+        {
+            /* A letter after a dot after a bare name would make one qualified name of them
+             * (`\\tab.x`): the name ends before the dot, which the edit takes in. */
+            r = append(bytes, LITRYN_EDIT_NAME_END ".", sizeof(LITRYN_EDIT_NAME_END));
+            e.start = start - 1;
         }
         if (r == LITRYN_OK && length)
         {
@@ -1996,7 +2183,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
             else
             {
                 /* Spaces written beside a typed line break would end or start a line, where
-                 * they show nothing: written `\space{}`, as typing writes them. */
+                 * they show nothing: written `\space`, as typing writes them. */
                 unsigned char x = 0;
                 size_t lead = 0, trail = 0;
                 while (text[0] == '\n' && start - lead > 0 && byte_at(c, start - lead - 1, &x) &&
@@ -2016,21 +2203,21 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                 e.end += trail;
                 for (size_t i = 0; r == LITRYN_OK && i < lead; ++i)
                 {
-                    r = encode_typed(bytes, " ", 1, false, true, false);
+                    r = append_typed(g, " ", 1, false, true, false);
                 }
-                r = r == LITRYN_OK ? encode_typed(bytes, text, length, left && !lead,
-                                                  right && !trail, landing == SCOPE_ROW)
+                r = r == LITRYN_OK ? append_typed(g, text, length, left && !lead, right && !trail,
+                                                  landing == SCOPE_ROW)
                                    : r;
                 caret = e.start + (bytes->length - e.offset);
                 for (size_t i = 0; r == LITRYN_OK && i < trail; ++i)
                 {
-                    r = encode_typed(bytes, " ", 1, true, false, false);
+                    r = append_typed(g, " ", 1, true, false, false);
                 }
             }
         }
         if (!length || literal_landing)
         {
-            caret = start + (bytes->length - e.offset);
+            caret = e.start + (bytes->length - e.offset);
         }
         const bool kept_start = length || (start > 0 && byte_at(c, start - 1, &next) &&
                                            next != '{' && next != '\n' && next != '\r');
@@ -2074,7 +2261,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                 e.end = holder->end;
                 level = common - 1; /* Checked in the block's parent body. */
                 caret = e.start;
-                r = append(bytes, "\\blankline{}", 12);
+                r = atom(g, "\\blankline");
                 e.length = bytes->length - e.offset;
                 affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
                 post_kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
@@ -2094,7 +2281,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                      whole_paragraph(c, holder->open_end, holder->close_start, start, end))
             {
                 caret = start;
-                r = append(bytes, "\\blankline{}", 12);
+                r = atom(g, "\\blankline");
                 e.length = bytes->length - e.offset;
                 affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
                 post_kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
@@ -2204,6 +2391,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                 }
                 /* Literal text cannot take it: the two paragraphs stay apart. */
                 bytes->length = 0;
+                g->atoms.length = 0;
                 g->comment_start = g->comment_end = 0;
                 return plan_edits(c, a0, b0, text, length, kind, ending, true, g, planned);
             }
@@ -2221,6 +2409,7 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                         : append_source(c, bytes, pa.at[i - 1].close_start, pa.at[i - 1].end);
             }
             g->comment_start = bytes->length;
+            move_atoms(g, at_offset, SIZE_MAX, g->comment_start - at_offset);
             r = r == LITRYN_OK ? append(bytes, tail.data, tail.length) : r;
             g->comment_end = bytes->length;
             litryn_vector_destroy(&tail);
@@ -2264,16 +2453,26 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                 r = r == LITRYN_OK ? append(&whole, (const unsigned char *)bytes->data + e.offset,
                                             at_offset - e.offset)
                                    : r;
+                const size_t middle = whole.length;
                 r = r != LITRYN_OK ? r
                     : convert      ? append(&whole, converted.data, converted.length)
                                    : append_source(c, &whole, moved, joined);
+                const size_t middle_end = whole.length;
                 r = r == LITRYN_OK ? append(&whole, (const unsigned char *)bytes->data + at_offset,
                                             bytes->length - at_offset)
                                    : r;
                 const size_t shift = whole.length - (bytes->length - e.offset);
+                /* The atoms written before move with their bytes; literal text written as text
+                 * holds new ones. */
+                move_atoms(g, at_offset, SIZE_MAX, middle_end - middle);
+                move_atoms(g, e.offset, SIZE_MAX, prefix);
                 bytes->length = e.offset;
                 r = r == LITRYN_OK ? append(bytes, whole.data, whole.length) : r;
                 litryn_vector_destroy(&whole);
+                r = r == LITRYN_OK && promote ? written(g, e.offset + 1, e.offset + prefix) : r;
+                r = r == LITRYN_OK && convert && !into_literal
+                        ? written(g, e.offset + middle, e.offset + middle_end)
+                        : r;
                 g->comment_start += shift;
                 g->comment_end += shift;
                 caret = caret - e.start + opener + prefix;
@@ -2335,6 +2534,8 @@ litryn_result litryn_general_edit_plan(litryn_allocator allocator, const litryn_
             ? litryn_vector_init(&g->offsets, allocator, sizeof(size_t), _Alignof(size_t))
             : r;
     r = r == LITRYN_OK ? litryn_vector_init(&g->bytes, allocator, 1, 1) : r;
+    r = r == LITRYN_OK ? litryn_vector_init(&g->atoms, allocator, sizeof(size_t), _Alignof(size_t))
+                       : r;
     const general_context c = {allocator, source, revision, syntax, litryn_source_length(source)};
     bool planned = false;
     if (r == LITRYN_OK)
@@ -2619,5 +2820,6 @@ void litryn_general_edit_destroy(litryn_general_edit *g)
     litryn_vector_destroy(&g->edits);
     litryn_vector_destroy(&g->offsets);
     litryn_vector_destroy(&g->bytes);
+    litryn_vector_destroy(&g->atoms);
     litryn_deallocate(g->allocator, g, sizeof(*g), _Alignof(litryn_general_edit));
 }

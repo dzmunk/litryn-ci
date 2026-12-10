@@ -241,7 +241,7 @@ litryn_result litryn_publish_field_edit(const litryn_source *source, litryn_u64 
     if (!record.length && record.start && !value.length)
     {
         /* A declaration without options, `\\document`, takes its first in a new list right
-         * after its name (options are omitted, never written empty). */
+         * after its name. */
         const int whole = snprintf(NULL, 0, "(%s: %s)", name, spelling);
         if (whole < 0 || (size_t)whole >= capacity)
         {
@@ -1081,9 +1081,8 @@ litryn_result litryn_publishing_record_plan(
                 }
                 if (!others && flat)
                 {
-                    /* Options are omitted, never written empty (LANGUAGE): the list goes
-                     * whole, `\\block(hyphenate: false){…}` becoming `\\block{…}`. A comment in
-                     * it would go with it, so that refuses. */
+                    /* A list left empty goes whole, `\\block(hyphenate: false){…}` becoming
+                     * `\\block{…}`. A comment in it would go with it, so that refuses. */
                     if (comment)
                     {
                         return LITRYN_ERROR_INVALID_ARGUMENT;

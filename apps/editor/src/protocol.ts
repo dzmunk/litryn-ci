@@ -81,7 +81,8 @@ export type CompositionState = {
     scoring: number[];
     optimized: boolean;
     justify: boolean;
-    alignment: number; // 0 start, 1 justify, 2 center, 3 end, 4 center-justify, 5 full-justify.
+    // 0 start, 1 justify, 2 center, 3 end, 4 center-justify, 5 full-justify, 6 end-justify.
+    alignment: number;
     hyphenation: boolean;
     // Each justification range as exact source values: '75%', '99.9999%', '-0.4%'.
     wordSpacing: CompositionRange;
@@ -1131,6 +1132,9 @@ export type Snapshot = {
     ackRevision: string;
     projection: string;
     source: string;
+    /** Each atom of the projection (EDITOR_APP "Source projection"): its unit, shown as U+FFFD,
+     * the first of its exact source bytes and how many, three numbers each, in order. */
+    atoms: number[];
     // Changes whenever the project's files do; recovery reads them again then.
     filesGeneration?: number;
     recoveryFiles?: { path: string; bytes: string }[] | null;
@@ -1194,6 +1198,26 @@ function base64Text(value: string) {
           ? value.slice(0, -1)
           : value;
     return value.length % 4 === 0 && !/[^A-Za-z0-9+/]/.test(body);
+}
+
+/** Atoms in order, each on a unit of the projection and its U+FFFD, a run of at least one byte. */
+function validAtoms(atoms: unknown, units: number): atoms is number[] {
+    if (!Array.isArray(atoms) || atoms.length % 3) return false;
+    for (let i = 0; i < atoms.length; i += 3) {
+        const [unit, byte, length] = atoms.slice(i, i + 3) as number[];
+        if (
+            !Number.isSafeInteger(unit) ||
+            !Number.isSafeInteger(byte) ||
+            !Number.isSafeInteger(length) ||
+            unit < 0 ||
+            unit >= units ||
+            byte < 0 ||
+            length < 1 ||
+            (i && (unit <= atoms[i - 3] || byte < atoms[i - 2] + atoms[i - 1]))
+        )
+            return false;
+    }
+    return true;
 }
 
 export function parseSnapshot(value: unknown): Snapshot {
@@ -1262,6 +1286,8 @@ export function parseSnapshot(value: unknown): Snapshot {
     for (const key of ['projection', 'source', 'name', 'preview']) {
         if (typeof item[key] !== 'string') throw Error(`Invalid snapshot text: ${key}`);
     }
+    if (!validAtoms(item.atoms, (item.projection as string).length))
+        throw Error('Invalid snapshot atoms');
     if (
         item.clipboard !== undefined &&
         item.clipboard !== null &&

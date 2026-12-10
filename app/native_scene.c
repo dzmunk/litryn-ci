@@ -533,7 +533,7 @@ bool litryn_native_scene_stopped(const litryn_native_scene *s)
     for (size_t i = 0; i < s->children.length; ++i)
     {
         const child *c = &((const child *)s->children.data)[i];
-        if (c->display.exact_pages < c->display.page_count || c->display.pending)
+        if (c->display.exact_pages < c->display.page_count)
         {
             return true;
         }

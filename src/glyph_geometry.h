@@ -6,7 +6,6 @@
  * No drawing, clipping, ink bounds, resource tokens or policy callbacks. */
 typedef struct litryn_glyph_geometry_line litryn_glyph_geometry_line;
 typedef struct litryn_glyph_geometry_page litryn_glyph_geometry_page;
-typedef struct litryn_glyph_geometry_view litryn_glyph_geometry_view;
 /* Called for each page once its lines are placed, before its clusters: the page record has its
  * lines and cluster counts, and the lines all but their glyphs. Naming a page of an earlier
  * result whose records are equal to this one's (previous_lines, its lines) leaves this page's
@@ -23,14 +22,6 @@ typedef litryn_result (*litryn_glyph_geometry_reuse_fn)(
 typedef litryn_result (*litryn_glyph_geometry_line_reuse_fn)(
     void *user, size_t line, const litryn_glyph_geometry_line *, size_t *previous_line,
     const litryn_glyph_geometry_line **previous);
-
-/* Called once every page is decided (its lines placed, its reuse named), before any page's
- * clusters and glyphs are written: pages [0, *pages) are built but those it marks in `pending`
- * (page_count flags, all clear on entry), and every later one is left pending
- * (litryn_glyph_geometry_view.built_pages). */
-typedef litryn_result (*litryn_glyph_geometry_stop_fn)(void *user,
-                                                       const litryn_glyph_geometry_view *decided,
-                                                       size_t *pages, bool *pending);
 
 typedef struct litryn_glyph_geometry_request
 {
@@ -94,9 +85,6 @@ typedef struct litryn_glyph_geometry_request
     litryn_glyph_geometry_reuse_fn reuse;           /* Optional. */
     litryn_glyph_geometry_line_reuse_fn reuse_line; /* Optional, with reuse. */
     void *reuse_user;
-    /* Optional: where pages stop being built. */
-    litryn_glyph_geometry_stop_fn stop;
-    void *stop_user;
 } litryn_glyph_geometry_request;
 
 struct litryn_glyph_geometry_page
@@ -192,7 +180,7 @@ typedef struct litryn_glyph_turn
     litryn_layout_unit axes[4], place[2], anchor[2];
 } litryn_glyph_turn;
 
-struct litryn_glyph_geometry_view
+typedef struct litryn_glyph_geometry_view
 {
     const litryn_pagination_result *pagination;
     const litryn_publishing_flow_result *flow;
@@ -221,20 +209,7 @@ struct litryn_glyph_geometry_view
      * (litryn_glyph_turn, beside glyphs), zero for an upright glyph; NULL when no line is turned. A
      * turned glyph's origin is already where it stands. */
     const litryn_glyph_turn *turns;
-    /* The pages built (litryn_glyph_geometry_request.stop): those before built_pages that
-     * `pending` does not mark (NULL: none is marked). Every other page is pending: its lines are
-     * placed and its clusters numbered, but it holds no records, its lines have no glyphs
-     * (glyph_count 0), and it names no earlier page or line; litryn_glyph_geometry_complete builds
-     * it, taking what it was decided to take from an earlier result. */
-    size_t built_pages;
-    const bool *pending;
-};
-
-/* Whether page p of a geometry view is built (litryn_glyph_geometry_view.built_pages). */
-static inline bool litryn_glyph_geometry_built(const litryn_glyph_geometry_view *v, size_t p)
-{
-    return p < v->built_pages && (!v->pending || !v->pending[p]);
-}
+} litryn_glyph_geometry_view;
 
 /* Where a built line's cluster numbered `cluster` (of the line) is held in clusters: at its number
  * in a view with no line_clusters, which holds every line's. */
@@ -263,14 +238,6 @@ static inline size_t litryn_glyph_geometry_glyph_index(const litryn_glyph_geomet
  * No callback or lower-result mutation occurs. */
 litryn_result litryn_glyph_geometry_build(litryn_allocator, const litryn_glyph_geometry_request *,
                                           litryn_glyph_geometry_report *);
-/* Builds the pending pages of a result before `pages` but those `kept` marks (optional,
- * page_count flags), which stay pending (built_pages becomes the larger of the two, at most
- * page_count), as its build would have, taking what it decided to take, and numbers the later
- * built pages' glyphs after them: the request is the build's, its inputs the same ones, its
- * callbacks unread. A failure leaves the result as it was. */
-litryn_result litryn_glyph_geometry_complete(const litryn_glyph_geometry_request *,
-                                             litryn_glyph_geometry_result *, size_t pages,
-                                             const bool *kept);
 void litryn_glyph_geometry_destroy(litryn_glyph_geometry_result *);
 litryn_result litryn_glyph_geometry_get(const litryn_glyph_geometry_result *,
                                         litryn_glyph_geometry_view *);

@@ -84,8 +84,8 @@ function linesOf(source: string, from: number, to: number) {
     return paragraphBounds(source, from);
 }
 
-/** Whether `text` is an empty paragraph as the page shows it: its `\\blankline{}` marker alone. */
-export const emptyParagraph = (text: string) => /^\s*\\blankline\{\}\s*$/.test(text);
+/** Whether `text` is an empty paragraph as the page shows it: its `\\blankline` marker alone. */
+export const emptyParagraph = (text: string) => /^\s*\\blankline(\(\))?\s*$/.test(text);
 
 export function checkRange(source: string, from: number, to: number) {
     if (from < 0 || to < from || to > source.length) throw Error('Invalid source selection.');
@@ -303,11 +303,30 @@ export function linkChanges(source: string, from: number, to: number, url: strin
     return [{ from, to, insert: `\\link("${quoted}"){${body}}` }];
 }
 
+/** The empty option list that ends a command name where the text after it would continue or
+ * attach to it (LANGUAGE "Tokens"); the native planners write the same (`LITRYN_EDIT_NAME_END`). */
+const NAME_END = '()';
+
+/**
+ * The atom `\\name` written before `source[at]`, ended by NAME_END only where what follows would
+ * continue its name (a letter or digit, or a hyphen, which a letter typed after it would join),
+ * make it qualified (a dot with a letter after it) or attach to it (`(`, `{` or `[`). Before a
+ * space, a line end, a dot ending a sentence, other punctuation, a closing brace or the end the name
+ * ends by itself; a letter later typed after such a dot ends it before the dot in the same edit (the
+ * native planners). The one rule for every atom the editor writes.
+ */
+export function atomSource(name: string, source: string, at: number) {
+    const next = source.charAt(at);
+    const needed =
+        /[A-Za-z0-9({[-]/.test(next) || (next === '.' && /[A-Za-z]/.test(source.charAt(at + 1)));
+    return `\\${name}${needed ? NAME_END : ''}`;
+}
+
 /** `\\tab` at the caret: a tab character aligned by its paragraph's stops (LANGUAGE §4). */
 export function tabChanges(source: string, from: number, to: number) {
     checkRange(source, from, to);
     if (from !== to) throw refusal('edits.no-selection');
-    return [{ from, to, insert: '\\tab ' }];
+    return [{ from, to, insert: atomSource('tab', source, to) }];
 }
 
 /** `\\-` at the caret: a discretionary hyphen, where the word may break (LANGUAGE §4). A hyphen

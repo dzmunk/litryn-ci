@@ -127,8 +127,7 @@ typedef enum litryn_syntax_diagnostic_code
     LITRYN_SYNTAX_DIAG_CONTENT_COUNT = 16,
     LITRYN_SYNTAX_DIAG_UNTERMINATED_LITERAL = 17,
     LITRYN_SYNTAX_DIAG_UNTERMINATED_MATH = 18,
-    LITRYN_SYNTAX_DIAG_SPACE_KIND = 19,    /* \space(kind) names thin, hair, em, en or figure. */
-    LITRYN_SYNTAX_DIAG_EMPTY_OPTIONS = 20, /* `\name()`: options are omitted, not written empty. */
+    LITRYN_SYNTAX_DIAG_SPACE_KIND = 19, /* \space(kind) names thin, hair, em, en or figure. */
     LITRYN_SYNTAX_DIAG_CONTENT_VALUE =
         21,                             /* `name: {…}`: an option value is never text in braces. */
     LITRYN_SYNTAX_DIAG_BARE_GROUP = 22, /* `a {b} c`: a `{` opening no body; `\{` writes one. */

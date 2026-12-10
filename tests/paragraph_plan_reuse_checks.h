@@ -187,7 +187,7 @@ static bool plan_reuse_pipeline(void)
     litryn_text_display_destroy(warm.display);
     litryn_document_destroy(document.result);
     destroy(&f);
-    CHECK(create(&f, "\\blankline{}", 0));
+    CHECK(create(&f, "\\blankline()", 0));
     CHECK(document_success(&f, &document));
     q.items = litryn_content_realization_items(litryn_document_realization(document.result));
     CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display &&

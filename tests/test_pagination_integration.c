@@ -78,11 +78,11 @@ static bool physical_lines(void)
         "",
         "\\strong{}",
         "\\strong{}\n\n\\strong{}",
-        "\\newline{}\\newline{}",
+        "\\newline()\\newline()",
         "ab­",
         "a b c",
         "אבג דהו\n\nabc אבג",
-        "a \\format(font-family: \"Other\", font-size: 2em){b}\\newline{}c\n\nd"};
+        "a \\format(font-family: \"Other\", font-size: 2em){b}\\newline()c\n\nd"};
     for (size_t i = 0; i < sizeof(texts) / sizeof(*texts); ++i)
     {
         setup s = {0};
@@ -254,7 +254,7 @@ static bool frame_thread(void)
     destroy(&f); /* Placement does not dereference the former source/authored owners. */
     setup s = {0};
     backend b = {0};
-    CHECK(prepare(&s, "a\\newline{}b\\newline{}c\\newline{}d\\newline{}e\\newline{}f\\newline{}g",
+    CHECK(prepare(&s, "a\\newline()b\\newline()c\\newline()d\\newline()e\\newline()f\\newline()g",
                   0, &b, LITRYN_TYPESETTING_LTR));
     litryn_line_compose_report cr;
     litryn_line_compose_view cv;
@@ -517,7 +517,7 @@ static bool frame_thread(void)
      * short line after an unplaceable line must not jump ahead of the story. */
     s = (setup){0};
     b = (backend){0};
-    CHECK(prepare(&s, "a\\newline{}\\format(font-size:4em){b}\\newline{}c", 0, &b,
+    CHECK(prepare(&s, "a\\newline()\\format(font-size:4em){b}\\newline()c", 0, &b,
                   LITRYN_TYPESETTING_LTR));
     CHECK(compose(&s, &b, 100, &cr, &cv) && cv.line_count == 3);
     chain c = {0};
@@ -963,7 +963,7 @@ static bool split_plans(void)
     destroy(&f);
     setup s = {0};
     backend b = {0};
-    CHECK(prepare(&s, "a\\newline{}b\\newline{}c\\newline{}d", 0, &b, LITRYN_TYPESETTING_LTR));
+    CHECK(prepare(&s, "a\\newline()b\\newline()c\\newline()d", 0, &b, LITRYN_TYPESETTING_LTR));
     for (unsigned measure = 45; measure <= 50; measure += 5)
     {
         litryn_line_compose_report cr;
@@ -1106,7 +1106,7 @@ static bool span_plans(void)
     destroy(&f);
     setup s = {0};
     backend b = {0};
-    CHECK(prepare(&s, "a\\newline{}b\n\nc", 0, &b, LITRYN_TYPESETTING_LTR));
+    CHECK(prepare(&s, "a\\newline()b\n\nc", 0, &b, LITRYN_TYPESETTING_LTR));
     litryn_line_compose_report cr;
     litryn_line_compose_view cv;
     CHECK(compose(&s, &b, 50, &cr, &cv) && cv.line_count == 3 && cv.paragraph_count == 2);
@@ -1245,7 +1245,7 @@ static bool grid_plans(void)
         destroy(&f);
         setup s = {0};
         backend b = {0};
-        CHECK(prepare(&s, "a\\newline{}b\n\nc\\newline{}d", 0, &b, LITRYN_TYPESETTING_LTR));
+        CHECK(prepare(&s, "a\\newline()b\n\nc\\newline()d", 0, &b, LITRYN_TYPESETTING_LTR));
         litryn_line_compose_report cr;
         litryn_line_compose_view cv;
         CHECK(compose(&s, &b, 50, &cr, &cv) && cv.line_count == 4 && cv.paragraph_count == 2);
@@ -1627,7 +1627,7 @@ static bool footnote_plans(void)
 {
     setup s = {0};
     backend b = {0};
-    CHECK(prepare(&s, "a\n\nb\n\nc\n\nn\\newline{}o\n\nm", 0, &b, LITRYN_TYPESETTING_LTR));
+    CHECK(prepare(&s, "a\n\nb\n\nc\n\nn\\newline()o\n\nm", 0, &b, LITRYN_TYPESETTING_LTR));
     litryn_line_compose_report cr;
     litryn_line_compose_view cv;
     CHECK(compose(&s, &b, 100, &cr, &cv) && cv.line_count == 6 && cv.paragraph_count == 5);
@@ -1809,7 +1809,7 @@ static bool table_row_span_plans(void)
     destroy(&f);
     setup s = {0};
     backend b = {0};
-    CHECK(prepare(&s, "a\\newline{}b\n\nc\n\nd", 0, &b, LITRYN_TYPESETTING_LTR));
+    CHECK(prepare(&s, "a\\newline()b\n\nc\n\nd", 0, &b, LITRYN_TYPESETTING_LTR));
     litryn_line_compose_report cr;
     litryn_line_compose_view cv;
     CHECK(compose(&s, &b, 50, &cr, &cv) && cv.line_count == 4 && cv.paragraph_count == 3);

@@ -786,7 +786,8 @@ static const document_exception *document_exception_of(matcher *m, litryn_vector
     return NULL;
 }
 
-/* A capital: a scalar the case map folds to another letter of the alphabet. */
+/* A capital (Unicode Lu or Lt): a scalar the case map folds to another letter of the alphabet,
+ * which tools/compile_hyphenation.py checks are exactly the alphabet's letters' capitals. */
 static bool capital(const liang_pack *p, const word_symbol *letter)
 {
     return ((const litryn_u32 *)p->alphabet.data)[letter->value - 1] != letter->scalar;
