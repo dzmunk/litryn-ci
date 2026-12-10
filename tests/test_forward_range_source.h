@@ -216,13 +216,13 @@ static bool cross_range_sources(void)
             litryn_authored_edit_line_ending ending = (litryn_authored_edit_line_ending)e;
             const char *sep = e == 0 ? "\n\n" : e == 1 ? "\r\n\r\n" : "\r\r";
             char result[256];
-            CHECK(range_source_case("A|bc\n\n\\blankline{}\n\nde|F", "AXF", 0, "X", mode, ending));
+            CHECK(range_source_case("A|bc\n\n\\blankline()\n\nde|F", "AXF", 0, "X", mode, ending));
             CHECK(range_source_case("A|bc\n\nMiddle\n\nde|F", "AF", 0, "", mode, ending));
             snprintf(result, sizeof(result), "A%sF", sep);
             CHECK(range_source_case("A|bc\n\nMiddle\n\nde|F", result, 1, "", mode, ending));
-            snprintf(result, sizeof(result), "\\blankline{}%s\\blankline{}", sep);
+            snprintf(result, sizeof(result), "\\blankline%s\\blankline", sep);
             CHECK(range_source_case("|Abc\n\nMiddle\n\ndeF|", result, 1, "", mode, ending));
-            CHECK(range_source_case("|Abc\n\n\\blankline{}\n\ndeF|", "\\blankline{}", 0, "", mode,
+            CHECK(range_source_case("|Abc\n\n\\blankline()\n\ndeF|", "\\blankline", 0, "", mode,
                                     ending));
             CHECK(range_source_case("A| \\strong{B} |C", "AXC", 0, "X", mode, ending));
             CHECK(range_source_case("é|中\n\nΩ|Z", "éXZ", 0, "X", mode, ending));
@@ -232,7 +232,7 @@ static bool cross_range_sources(void)
     CHECK(range_source_case("A|bc\n-- [hidden] \n\nde|F", NULL, 0, "X", 0,
                             LITRYN_AUTHORED_EDIT_LINE_LF));
     CHECK(
-        range_source_case("A|b\\newline{}c\n\nde|F", NULL, 1, "", 0, LITRYN_AUTHORED_EDIT_LINE_LF));
+        range_source_case("A|b\\newline()c\n\nde|F", NULL, 1, "", 0, LITRYN_AUTHORED_EDIT_LINE_LF));
     /* Removing a separator would fuse regional indicators into one flag grapheme. */
     CHECK(range_source_case("🇩|x\n\ny|🇰", NULL, 0, "", 0, LITRYN_AUTHORED_EDIT_LINE_LF));
     CHECK(range_source_case("A|\\strong{B}|A", NULL, 1, "", 0, LITRYN_AUTHORED_EDIT_LINE_LF));

@@ -22,16 +22,6 @@ static bool exact_bytes(const litryn_source *source, const unsigned char *expect
     return true;
 }
 
-static size_t tracked_live_bytes(const test_allocator_state *state)
-{
-    size_t result = 0;
-    for (size_t i = 0; i < sizeof(state->live) / sizeof(state->live[0]); ++i)
-    {
-        result += state->live[i].size;
-    }
-    return result;
-}
-
 static bool coalescing_and_append_only(void)
 {
     test_allocator_state state = {0};
@@ -358,7 +348,7 @@ static bool compaction_reclamation(void)
         CHECK(litryn_source_apply(source, source->revision, &remove, 1) == LITRYN_OK);
     }
     before = litryn_source_measure(source);
-    before_live_bytes = tracked_live_bytes(&state);
+    before_live_bytes = test_allocator_live_bytes(&state);
     revision = source->revision;
     CHECK(before.add_bytes == CYCLES * PASTE_LENGTH);
     CHECK(before.add_live_bytes == 0 && before.add_dead_bytes == before.add_bytes);
@@ -369,7 +359,7 @@ static bool compaction_reclamation(void)
     CHECK(after.add_bytes == 0 && after.add_capacity == 0);
     CHECK(after.piece_count == 1 && after.tree_height == 1);
     CHECK(after.live_node_slots == 1 && after.slab_count == 1);
-    CHECK(tracked_live_bytes(&state) < before_live_bytes);
+    CHECK(test_allocator_live_bytes(&state) < before_live_bytes);
     CHECK(state.live_count == 4);
     {
         const size_t attempts = state.attempts;

@@ -299,6 +299,8 @@ typedef struct collector
     /* \\document(footnote-rule:, footnote-space:), null without them: read once the shared values
      * are known. */
     litryn_authored_handle document_note_rule, document_note_space;
+    /* \\document(baseline-grid:, baseline-grid-start:), null without them: read likewise. */
+    litryn_authored_handle document_grid[2];
     /* \\document(style:), what the document's style builds on; null without one. */
     litryn_authored_handle document_base;
     /* Each artwork's instances (artwork_instance), what their inputs are bound to, and each
@@ -661,8 +663,6 @@ litryn_result litryn_publish_declaration_origins(collector *c, litryn_authored_h
 litryn_result litryn_publish_declaration_body(collector *c, litryn_authored_handle h,
                                               litryn_authored_handle *body);
 
-bool litryn_publish_empty_group(collector *c, litryn_authored_handle h);
-
 litryn_result litryn_publish_fields(collector *c, litryn_authored_handle h,
                                     const char *const *names, size_t count, size_t required,
                                     litryn_authored_handle *values);
@@ -913,6 +913,7 @@ litryn_publishing_note_area litryn_publish_note_area_of(const litryn_publishing 
 litryn_result litryn_publish_note_area_field(collector *c, litryn_authored_handle rule,
                                              litryn_authored_handle space,
                                              litryn_publishing_note_area *out);
+litryn_result litryn_publish_baseline_grid(collector *c, bool start, litryn_authored_handle value);
 
 litryn_result litryn_publish_story(collector *c, litryn_authored_handle h);
 
@@ -1499,6 +1500,18 @@ static inline litryn_result hinted(collector *c, litryn_authored_origin origin,
     c->report.hint = hint;
     c->report.outcome = LITRYN_PUBLISHING_UNSUPPORTED;
     return LITRYN_ERROR_INVALID_ARGUMENT;
+}
+
+/* A String value holding bytes no UTF-8 holds is a value in error at its first such run
+ * (LANGUAGE "Problems and their stand-ins", 3380), its option left out as any other's. LITRYN_OK
+ * when it holds none: the reader then names its own problem. */
+static inline litryn_result malformed_value(collector *c, litryn_authored_handle h)
+{
+    bool found = false;
+    litryn_authored_origin run = {0};
+    TRY(litryn_authored_string_malformed(c->model->source, c->model->id, c->authored, h, &found,
+                                         &run));
+    return found ? hinted(c, run, LITRYN_PUBLISHING_HINT_MALFORMED_TEXT) : LITRYN_OK;
 }
 
 /* `length` bytes held once in the graph's names, whole however long (DEVELOPMENT "No artificial

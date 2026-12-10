@@ -260,7 +260,8 @@ static bool refusals(void)
         .content = body.reference.content, .records = 10000, .bytes = 1000000};
     litryn_result malformed_status = litryn_authored_content_text_query(
         litryn_allocator_system(), &r, scope, &selection, &cap, NULL);
-    CHECK(malformed_status == LITRYN_OK && cap == LITRYN_AUTHORED_EDIT_UNSUPPORTED_MALFORMED_TEXT);
+    /* A run of bytes no UTF-8 holds is one step of the forwarded text, which stays editable. */
+    CHECK(malformed_status == LITRYN_OK && cap == LITRYN_AUTHORED_EDIT_CAPABLE);
     litryn_command_binding_destroy(bound.result);
     destroy(&f);
     CHECK(bind_body(&f, "\\identity{A\n-- [hidden]\nB}", 0, &bound, &body, &leaf));
@@ -384,6 +385,11 @@ static bool partial(const char *original, size_t start, size_t length, const cha
     CHECK(litryn_authored_text_edit_plan_apply(plan, f.source, &changed) == LITRYN_OK);
     unsigned char bytes[512];
     CHECK(strlen(expected) < sizeof(bytes));
+    if (litryn_source_length(f.source) != strlen(expected) &&
+        litryn_source_length(f.source) < sizeof(bytes) &&
+        litryn_source_copy(f.source, litryn_source_revision(f.source), 0,
+                           litryn_source_length(f.source), bytes) == LITRYN_OK)
+        fprintf(stderr, "actual source: %.*s\n", (int)litryn_source_length(f.source), bytes);
     CHECK(litryn_source_length(f.source) == strlen(expected));
     CHECK(litryn_source_copy(f.source, litryn_source_revision(f.source), 0, strlen(expected),
                              bytes) == LITRYN_OK &&
@@ -821,7 +827,7 @@ static bool structure(const char *marked, const char *expected,
             CHECK(expected_post == SIZE_MAX || post.start == expected_post);
             CHECK(post.length == 0 && post.start_affinity == LITRYN_AUTHORED_EDIT_BEFORE_NEXT);
             CHECK(expected_post == SIZE_MAX ||
-                  post.kind == (!strncmp(expected + expected_post, "\\blankline{}", 12)
+                  post.kind == (!strncmp(expected + expected_post, "\\blankline", 10)
                                     ? LITRYN_AUTHORED_EDIT_POST_BLANKLINE
                                     : LITRYN_AUTHORED_EDIT_POST_TEXT));
             printf("scoped selected break: allocations=%zu bytes=%zu authored=%zu syntax=%zu "
@@ -999,57 +1005,58 @@ static bool structures(void)
             const char *separator = ending == 0 ? "\n\n" : ending == 1 ? "\r\n\r\n" : "\r\r";
             char expected[256];
             snprintf(expected, sizeof(expected),
-                     "\xef\xbb\xbf\\identity{A%s\\blankline{}}\r\n-- outside", separator);
+                     "\xef\xbb\xbf\\identity{A%s\\blankline}\r\n-- outside", separator);
             CHECK(structure("\xef\xbb\xbf\\identity{A|}\r\n-- outside", expected,
                             LITRYN_AUTHORED_CONTENT_BREAK, (litryn_authored_edit_line_ending)ending,
                             mode));
             snprintf(expected, sizeof(expected),
-                     "\xef\xbb\xbf\\identity{\\blankline{}%s\\blankline{}}\r\n-- outside",
-                     separator);
-            CHECK(structure("\xef\xbb\xbf\\identity{|\\blankline{}}\r\n-- outside", expected,
+                     "\xef\xbb\xbf\\identity{\\blankline()%s\\blankline}\r\n-- outside", separator);
+            CHECK(structure("\xef\xbb\xbf\\identity{|\\blankline()}\r\n-- outside", expected,
                             LITRYN_AUTHORED_CONTENT_BREAK, (litryn_authored_edit_line_ending)ending,
                             mode));
-            CHECK(structure("\xef\xbb\xbf\\identity{|\\blankline{}}\r\n-- outside",
+            CHECK(structure("\xef\xbb\xbf\\identity{|\\blankline()}\r\n-- outside",
                             "\xef\xbb\xbf\\identity{Hello * world}\r\n-- outside",
                             LITRYN_AUTHORED_CONTENT_REPLACE,
                             (litryn_authored_edit_line_ending)ending, mode));
             for (unsigned direction = LITRYN_AUTHORED_CONTENT_DELETE_BACKWARD;
                  direction <= LITRYN_AUTHORED_CONTENT_DELETE_FORWARD; ++direction)
-                CHECK(structure("\xef\xbb\xbf\\identity{|\\blankline{}}\r\n-- outside",
+                CHECK(structure("\xef\xbb\xbf\\identity{|\\blankline()}\r\n-- outside",
                                 "\xef\xbb\xbf\\identity{}\r\n-- outside",
                                 (litryn_authored_content_action)direction,
                                 (litryn_authored_edit_line_ending)ending, mode));
-            snprintf(expected, sizeof(expected), "\\identity{\\blankline{}%s\\blankline{}}",
+            snprintf(expected, sizeof(expected), "\\identity{\\blankline()%s\\blankline}",
                      separator);
-            CHECK(structure("\\identity{|\\blankline{}}", expected, LITRYN_AUTHORED_CONTENT_BREAK,
+            CHECK(structure("\\identity{|\\blankline()}", expected, LITRYN_AUTHORED_CONTENT_BREAK,
                             (litryn_authored_edit_line_ending)ending, mode));
-            CHECK(structure("\\identity{|\\blankline{}}", "\\identity{Hello * world}",
+            CHECK(structure("\\identity{|\\blankline()}", "\\identity{Hello * world}",
                             LITRYN_AUTHORED_CONTENT_REPLACE,
                             (litryn_authored_edit_line_ending)ending, mode));
-            CHECK(structure("\\identity{|\\blankline{}}", "\\identity{}",
+            CHECK(structure("\\identity{|\\blankline()}", "\\identity{}",
                             LITRYN_AUTHORED_CONTENT_DELETE_BACKWARD,
                             (litryn_authored_edit_line_ending)ending, mode));
-            CHECK(structure("\\identity{|\\blankline{}}", "\\identity{}",
+            CHECK(structure("\\identity{|\\blankline()}", "\\identity{}",
                             LITRYN_AUTHORED_CONTENT_DELETE_FORWARD,
                             (litryn_authored_edit_line_ending)ending, mode));
             /* The marker goes with one side's line endings, the other's staying as written. */
             snprintf(expected, sizeof(expected), "\\identity{A\n\nB}");
-            CHECK(structure("\\identity{A\n\n|\\blankline{}\n\nB}", expected,
+            CHECK(structure("\\identity{A\n\n|\\blankline()\n\nB}", expected,
                             LITRYN_AUTHORED_CONTENT_DELETE_BACKWARD,
                             (litryn_authored_edit_line_ending)ending, mode));
-            CHECK(structure("\\identity{A\n\n|\\blankline{}\n\nB}", expected,
+            CHECK(structure("\\identity{A\n\n|\\blankline()\n\nB}", expected,
                             LITRYN_AUTHORED_CONTENT_DELETE_FORWARD,
                             (litryn_authored_edit_line_ending)ending, mode));
         }
-    CHECK(structure("\xef\xbb\xbf\\identity{|\\blankline{}}\r\n-- outside",
+    CHECK(structure("\xef\xbb\xbf\\identity{|\\blankline()}\r\n-- outside",
                     "\xef\xbb\xbf\\identity{Hello * world}\r\n-- outside",
                     LITRYN_AUTHORED_CONTENT_REPLACE, LITRYN_AUTHORED_EDIT_LINE_CRLF, 2));
-    CHECK(structure("\\identity{|\\blankline(\n-- [ owned ]\n )}", NULL,
+    /* Empty options mean nothing, a comment in them too: the marker stays as written. */
+    CHECK(structure("\\identity{|\\blankline(\n-- [ owned ]\n )}",
+                    "\\identity{\\blankline(\n-- [ owned ]\n )\n\n\\blankline}",
                     LITRYN_AUTHORED_CONTENT_BREAK, 0, 0));
     CHECK(structure("\\identity{|\\blankline(x:1)}", NULL, LITRYN_AUTHORED_CONTENT_BREAK, 0, 0));
-    CHECK(structure("\\identity{|First.}", "\\identity{\\blankline{}\n\nFirst.}",
+    CHECK(structure("\\identity{|First.}", "\\identity{\\blankline\n\nFirst.}",
                     LITRYN_AUTHORED_CONTENT_BREAK, 0, 0));
-    CHECK(structure("\\identity{First.|}", "\\identity{First.\n\n\\blankline{}}",
+    CHECK(structure("\\identity{First.|}", "\\identity{First.\n\n\\blankline}",
                     LITRYN_AUTHORED_CONTENT_BREAK, 0, 0));
     /* Nothing before a Content's first paragraph or after its last: the key changes nothing. */
     CHECK(structure("Before.\n\n\\identity{|First.}\n\nAfter.", no_change,
@@ -1073,9 +1080,9 @@ static bool structures(void)
     CHECK(structure("\\identity{First.|\n-- comment\n\nSecond.}",
                     "\\identity{First.\n-- comment\nSecond.}",
                     LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
-    CHECK(structure("\\identity{First.|\n\n\\blankline{}\n\nSecond.}",
+    CHECK(structure("\\identity{First.|\n\n\\blankline()\n\nSecond.}",
                     "\\identity{First.\n\nSecond.}", LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
-    CHECK(structure("\\identity{First.|\n\n\\newline{}}", NULL,
+    CHECK(structure("\\identity{First.|\n\n\\newline()}", NULL,
                     LITRYN_AUTHORED_CONTENT_DELETE_FORWARD, 0, 0));
     /* A span's body is inline text (LANGUAGE §12): Enter closes it and reopens its header. */
     CHECK(structure("\\identity{\\format(font-size: 15pt){mid|dle}}",
@@ -1203,7 +1210,7 @@ static bool vacant_scope(void)
                               changed);
                     }
                     const char *insert = action == LITRYN_AUTHORED_CONTENT_REPLACE ? "Hello * world"
-                                         : action == LITRYN_AUTHORED_CONTENT_BREAK ? "\\blankline{}"
+                                         : action == LITRYN_AUTHORED_CONTENT_BREAK ? "\\blankline"
                                                                                    : "";
                     snprintf(expected, sizeof(expected),
                              "\xef\xbb\xbf\\identity{%s%s}\r\n-- outside", trivia[ti], insert);
@@ -1223,7 +1230,7 @@ static bool vacant_scope(void)
 
 static bool selected_breaks(void)
 {
-    CHECK(structure("\\identity{ab |cd| ef}", "\\identity{ab\\space{}\n\n^\\space{}ef}",
+    CHECK(structure("\\identity{ab |cd| ef}", "\\identity{ab\\space\n\n^\\space()ef}",
                     LITRYN_AUTHORED_CONTENT_BREAK, LITRYN_AUTHORED_EDIT_LINE_LF, 0));
     CHECK(structure("\\identity{a\xc3|\xa9|b}", NULL, LITRYN_AUTHORED_CONTENT_BREAK,
                     LITRYN_AUTHORED_EDIT_LINE_LF, 0));
@@ -1232,8 +1239,8 @@ static bool selected_breaks(void)
 
     const char *separators[] = {"\n\n", "\r\n\r\n", "\r\r"};
     const char *selected[] = {"ab|cd|ef", "|ab|cdef", "abcd|ef|", "|abcdef|"};
-    const char *left[] = {"ab", "\\blankline{}", "abcd", "\\blankline{}"};
-    const char *right[] = {"ef", "cdef", "\\blankline{}", "\\blankline{}"};
+    const char *left[] = {"ab", "\\blankline", "abcd", "\\blankline"};
+    const char *right[] = {"ef", "cdef", "\\blankline", "\\blankline"};
     for (unsigned mode = 0; mode < 4; ++mode)
         for (size_t policy = 0; policy < 3; ++policy)
             for (size_t shape = 0; shape < 4; ++shape)
@@ -1257,17 +1264,15 @@ static bool selected_breaks(void)
         CHECK(structure(original, expected, LITRYN_AUTHORED_CONTENT_BREAK,
                         LITRYN_AUTHORED_EDIT_LINE_LF, 0));
         snprintf(original, sizeof(original), "\\identity{\\%s{|ab|cdef}}", formats[i]);
-        snprintf(expected, sizeof(expected), "\\identity{\\blankline{}\n\n\\%s{^cdef}}",
-                 formats[i]);
+        snprintf(expected, sizeof(expected), "\\identity{\\blankline\n\n\\%s{^cdef}}", formats[i]);
         CHECK(structure(original, expected, LITRYN_AUTHORED_CONTENT_BREAK,
                         LITRYN_AUTHORED_EDIT_LINE_LF, 0));
         snprintf(original, sizeof(original), "\\identity{\\%s{abcd|ef|}}", formats[i]);
-        snprintf(expected, sizeof(expected), "\\identity{\\%s{abcd}\n\n^\\blankline{}}",
-                 formats[i]);
+        snprintf(expected, sizeof(expected), "\\identity{\\%s{abcd}\n\n^\\blankline}", formats[i]);
         CHECK(structure(original, expected, LITRYN_AUTHORED_CONTENT_BREAK,
                         LITRYN_AUTHORED_EDIT_LINE_LF, 0));
         snprintf(original, sizeof(original), "\\identity{\\%s{|abcdef|}}", formats[i]);
-        CHECK(structure(original, "\\identity{\\blankline{}\n\n^\\blankline{}}",
+        CHECK(structure(original, "\\identity{\\blankline\n\n^\\blankline}",
                         LITRYN_AUTHORED_CONTENT_BREAK, LITRYN_AUTHORED_EDIT_LINE_LF, 0));
     }
     CHECK(structure("\\identity{a|é😀|b}", "\\identity{a\n\n^b}", LITRYN_AUTHORED_CONTENT_BREAK,
@@ -1279,7 +1284,7 @@ static bool selected_breaks(void)
                     LITRYN_AUTHORED_CONTENT_BREAK, LITRYN_AUTHORED_EDIT_LINE_CRLF, 2));
     CHECK(structure("\\identity{a|b\\strong{c}d|e}", NULL, LITRYN_AUTHORED_CONTENT_BREAK,
                     LITRYN_AUTHORED_EDIT_LINE_LF, 0));
-    CHECK(structure("\\identity{a|b\\newline{}c|d}", NULL, LITRYN_AUTHORED_CONTENT_BREAK,
+    CHECK(structure("\\identity{a|b\\newline()c|d}", NULL, LITRYN_AUTHORED_CONTENT_BREAK,
                     LITRYN_AUTHORED_EDIT_LINE_LF, 0));
     CHECK(structure("\\identity{\\format(font-size:12pt){ab|cd|ef}}", NULL,
                     LITRYN_AUTHORED_CONTENT_BREAK, LITRYN_AUTHORED_EDIT_LINE_LF, 0));
@@ -1294,7 +1299,7 @@ static bool selected_breaks(void)
  * a UTF-8 scalar. Unsupported attempts leave source and plan ownership unchanged. */
 static bool scoped_hard_break_boundaries(void)
 {
-    const char *source = "\\identity{é\\newline{}😀}";
+    const char *source = "\\identity{é\\newline()😀}";
     fixture f;
     litryn_command_report bound;
     litryn_content_binding body;
@@ -1773,7 +1778,7 @@ static bool structure_neighbours(void)
          "\\identity{\\block(b){\\heading{Head}\n\nab c\n\nef gh}}"},
         /* A word after a space before the blank line: the space kept, the blank line too. */
         {SN_SOURCE, "ab ", "\n\nef", true, LITRYN_AUTHORED_EDIT_CAPABLE,
-         "\\identity{\\block(b){\\heading{Head}\n\nab\\space{}\n\nef gh}}"},
+         "\\identity{\\block(b){\\heading{Head}\n\nab\\space\n\nef gh}}"},
         {SN_SOURCE, "ef g", "}}", true, LITRYN_AUTHORED_EDIT_CAPABLE,
          "\\identity{\\block(b){\\heading{Head}\n\nab cd\n\nef g}}"},
         /* Across a separator in a block, a range refuses as it does with no heading there. */
@@ -1891,11 +1896,11 @@ int main(int argc, char **argv)
 #endif
     /* Multiline literal payloads preserve actual line breaks without allowing
      * the clipboard text to become source commands or comments. */
-    if (!scoped("\\identity{Old}", "A\nB", "\\identity{A\\newline{}B}", 0) ||
-        !scoped("\\identity{Old}", "é\n 😀", "\\identity{é\\newline{}\\space{}😀}", 0) ||
-        !partial("\\identity{AB}", 1, 0, "x\n\ny", "\\identity{Ax\\newline{}\\newline{}yB}") ||
-        !partial("\\identity{A B}", 2, 0, "\nX", "\\identity{A\\space{}\\newline{}XB}") ||
-        !partial("\\identity{A B}", 1, 0, "X\n", "\\identity{AX\\newline{}\\space{}B}"))
+    if (!scoped("\\identity{Old}", "A\nB", "\\identity{A\\newline()B}", 0) ||
+        !scoped("\\identity{Old}", "é\n 😀", "\\identity{é\\newline\\space😀}", 0) ||
+        !partial("\\identity{AB}", 1, 0, "x\n\ny", "\\identity{Ax\\newline\\newline()yB}") ||
+        !partial("\\identity{A B}", 2, 0, "\nX", "\\identity{A\\space\\newline()XB}") ||
+        !partial("\\identity{A B}", 1, 0, "X\n", "\\identity{AX\\newline\\space()B}"))
         return 1;
     if (!partial("\\identity{\\strong{A}B}", 1, 0, "\n", NULL))
         return 1;
@@ -1911,7 +1916,7 @@ int main(int argc, char **argv)
             return 1;
 
     if (!scoped("\\identity{Old}", "é 😀", "\\identity{é 😀}", 0) ||
-        !scoped("\\identity{Old}", "A\t B", "\\identity{A \\space{}B}", 0) ||
+        !scoped("\\identity{Old}", "A\t B", "\\identity{A \\space()B}", 0) ||
         !scoped("\\identity{Old}", "\\strong{not a command}",
                 "\\identity{\\\\strong\\{not a command\\}}", 0) ||
         !scoped("\\identity{Old}", "-- {x}", "\\identity{-- \\{x\\}}", 0) ||
@@ -1944,17 +1949,17 @@ int main(int argc, char **argv)
         return 1;
     /* Existing hard breaks stay native source atoms; ordinary edits on either
      * side and whole-atom removal remain inside the exact supplied Content. */
-    if (!scoped("Before.\n\n\\identity{A\\newline{}B}\n\nAfter.", "Changed",
+    if (!scoped("Before.\n\n\\identity{A\\newline()B}\n\nAfter.", "Changed",
                 "Before.\n\n\\identity{Changed}\n\nAfter.", 0) ||
-        !partial("\\identity{A\\newline{}B}", 0, 1, "X", "\\identity{X\\newline{}B}") ||
-        !partial("\\identity{A\\newline{}B}", 11, 1, "Y", "\\identity{A\\newline{}Y}") ||
-        !partial("\\identity{A\\newline{}B}", 1, 10, "", "\\identity{AB}") ||
-        !partial("\\identity{A\\newline{}B}", 1, 10, " ", "\\identity{A B}") ||
-        !partial("\\identity{A\\newline{}\\newline{}B}", 21, 1, "Z",
-                 "\\identity{A\\newline{}\\newline{}Z}") ||
-        !partial("\\identity{é\\newline{}😀}", 12, 4, "X", "\\identity{é\\newline{}X}") ||
-        !partial("\\identity{\\strong{A\\newline{}B}}", 11, 1, "Y",
-                 "\\identity{\\strong{A\\newline{}Y}}"))
+        !partial("\\identity{A\\newline()B}", 0, 1, "X", "\\identity{X\\newline()B}") ||
+        !partial("\\identity{A\\newline()B}", 11, 1, "Y", "\\identity{A\\newline()Y}") ||
+        !partial("\\identity{A\\newline()B}", 1, 10, "", "\\identity{AB}") ||
+        !partial("\\identity{A\\newline()B}", 1, 10, " ", "\\identity{A B}") ||
+        !partial("\\identity{A\\newline()\\newline()B}", 21, 1, "Z",
+                 "\\identity{A\\newline()\\newline()Z}") ||
+        !partial("\\identity{é\\newline()😀}", 12, 4, "X", "\\identity{é\\newline()X}") ||
+        !partial("\\identity{\\strong{A\\newline()B}}", 11, 1, "Y",
+                 "\\identity{\\strong{A\\newline()Y}}"))
         return 1;
     puts("PASS: direct supplied Content forwarding and scoped whole-Text source planning");
     return 0;

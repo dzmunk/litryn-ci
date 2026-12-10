@@ -107,8 +107,8 @@ static bool empty_line_caret_alignment(void)
         litryn_native_edit_cell_kind kind;
     } shapes[] = {
         {"empty story", "", LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH},
-        {"blank paragraph", "One.\n\n\\blankline{}\n\nTwo.", LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH},
-        {"empty hard line", "One.\\newline{}\\newline{}Two.", LITRYN_NATIVE_EDIT_HARDLINE}};
+        {"blank paragraph", "One.\n\n\\blankline()\n\nTwo.", LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH},
+        {"empty hard line", "One.\\newline()\\newline()Two.", LITRYN_NATIVE_EDIT_HARDLINE}};
 
     static const struct
     {
@@ -622,11 +622,7 @@ static bool kerned_ragged_case(const char *sentence, const char *align, bool hyp
 
     session_native.reuse_plans = reuse;
     session_native.verify_pages = reuse;
-    /* Each prepared boundary is held for the search: more live allocations than the default
-     * bookkeeping holds. */
-    static test_allocation tracking[65536];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 65536};
+    test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *session;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2311 + reuse,
@@ -809,10 +805,10 @@ static bool crossing_paragraph_editing(void)
     return true;
 }
 
-/* `center-justify` and `full-justify` (LANGUAGE §6) as Source edits: a justified paragraph's
- * last line moves to the centre and back, the justified lines unchanged, and is justified with the
- * paragraph's breaks searched again; each layout, with and without plan reuse and its
- * verification, equals composing the same bytes cold. */
+/* `center-justify`, `end-justify` and `full-justify` (LANGUAGE §6) as Source edits: a justified
+ * paragraph's last line moves to the centre or the end and back, the justified lines unchanged, and
+ * is justified with the paragraph's breaks searched again; each layout, with and without plan reuse
+ * and its verification, equals composing the same bytes cold. */
 static bool center_justify_editing(void)
 {
     static const char source[] =
@@ -842,10 +838,12 @@ static bool center_justify_editing(void)
             const char *from, *to;
             bool moves;
         } edits[] = {{"align:justify", "align:center-justify", true},
-                     {"align:center-justify", "align:start-justify", true},
-                     {"align:start-justify", "align:justify", false},
+                     {"align:center-justify", "align:justify", true},
                      {"align:justify", "align:full-justify", true},
-                     {"align:full-justify", "align:justify", true}};
+                     {"align:full-justify", "align:justify", true},
+                     {"align:justify", "align:end-justify", true},
+                     {"align:end-justify", "align:center-justify", true},
+                     {"align:center-justify", "align:justify", true}};
 
         for (size_t i = 0; i < sizeof(edits) / sizeof(*edits); ++i)
         {
@@ -883,8 +881,8 @@ static bool center_justify_editing(void)
         CHECK(!memory.live_count);
     }
     session_native = saved;
-    puts("PASS center-justify centres a justified paragraph's last line and full-justify "
-         "justifies it, equal to cold");
+    puts("PASS center-justify centres a justified paragraph's last line, end-justify ends it and "
+         "full-justify justifies it, equal to cold");
     return true;
 }
 

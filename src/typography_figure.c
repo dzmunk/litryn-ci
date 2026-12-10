@@ -881,8 +881,8 @@ litryn_result litryn_typography_collect_figure_visual(builder *b, litryn_authore
     {
         values[k] = litryn_authored_handle_null();
     }
-    /* A use may end in an empty body, `\\name{}`, as the editor ends one that text follows; text
-     * for its `\\body` is not shown yet. */
+    /* Text written for a use's `\\body` is not shown yet: a body after a use, `{}` included, is
+     * refused (below). */
     bool ended = false;
     for (size_t i = 0; direct && !called && i < own.info.entry_count; ++i)
     {
@@ -922,6 +922,20 @@ litryn_result litryn_typography_collect_figure_visual(builder *b, litryn_authore
         b->inputs_of = 0;
         TRY(read);
     }
+    if (litryn_authored_handle_is_valid(values[2]) &&
+        b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED)
+    {
+        /* Alternative text holding bytes no UTF-8 holds is a value in error (3380). */
+        bool malformed = false;
+        litryn_authored_origin run;
+        TRY(litryn_authored_string_malformed(b->request->source, b->request->source_id,
+                                             b->request->authored, values[2], &malformed, &run));
+        if (malformed)
+        {
+            return refuse(b, LITRYN_TYPOGRAPHY_INVALID_PROPERTY_VALUE, values[2],
+                          LITRYN_TYPOGRAPHY_PROPERTY_COUNT);
+        }
+    }
     if (drawn && b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED)
     {
         /* In text its `x` and `y` nudge it, as any anchored object's; in a figure they are
@@ -930,12 +944,7 @@ litryn_result litryn_typography_collect_figure_visual(builder *b, litryn_authore
     }
     if (ended && b->resolution.outcome == LITRYN_TYPOGRAPHY_RESOLVED)
     {
-        litryn_authored_node_info content;
-        TRY(litryn_authored_result_node(b->request->authored, own.body, &content));
-        if (content.child_count)
-        {
-            return structure_error(b, own.body);
-        }
+        return structure_error(b, own.body);
     }
     TRY(object_style_named(b, values[12]));
     if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)

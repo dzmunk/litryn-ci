@@ -135,7 +135,7 @@ Open: **File → New…**, **Create document**.
 
 1. Type `Hej med dig! Hvordan går det.` with no click: a document that opens has its caret at
    its first text, as Word's has, and the keyboard with it. Open Source (Ctrl+`): the text
-   stands inside `\paginate(text){…}`, a space typed last written `\space{}` until a word follows.
+   stands inside `\paginate(text){…}`, a space typed last written `\space` until a word follows.
    A document this tab had open before opens where its caret last rested, reloaded too.
 2. Click to the right of the text or below it: the caret goes to the nearest place in the text.
    Hold Backspace until the paragraph is empty: the caret stays in it, and one **Edit → Undo**
@@ -276,7 +276,7 @@ Open **Balanced columns**.
    text goes into the first cell.
 4. Open **Counters**, click in the caption `Depths at the weir.` after `Depths ` and press Enter:
    the figure ends there and `at the weir.` follows it as a paragraph. Undo and press Shift+Enter
-   instead: the caption keeps one paragraph, `\newline{}` breaking its line.
+   instead: the caption keeps one paragraph, `\newline` breaking its line.
 5. Open **Text in a frame**, click in the headline and Shift+click in the article: the selection
    stays in the headline, reaching its end toward the article, as a selection never spans two
    stories, and nothing is refused.
@@ -750,6 +750,9 @@ Open **Hyphenation rules**: two paragraphs hyphenate the same text, the second n
    Undo.
 5. In Source add `language: "en-GB"` to `\document`: the paragraphs break at British hyphenation
    points. Undo.
+6. In **Type → Edit Style…** pick **closing** and set **Paragraph › Alignment** to **Justify, last
+   line at the end**: the closing paragraph's last line moves to the right edge
+   (`align: end-justify`). Undo.
 
 Rules: [Hyphenation](LANGUAGE.md#hyphenation),
 [language packs](TEXT_COMPOSITION.md#packs-on-first-use).
@@ -2287,6 +2290,30 @@ At the command line, `litryn compile problems.litryn` names both problems and wr
 `--allow-problems` writes the document as it composes.
 
 Rules: [Problems and their stand-ins](LANGUAGE.md#problems-and-their-stand-ins).
+
+#### Kept bytes walkthrough
+
+Open **Kept bytes**: the menu was saved by an older program in Latin-1, so each `é` of "café" is
+the one byte E9, which is not UTF-8, and a NUL byte follows the price. The editor opens it as it
+is: on the page each E9 shows as a replacement character boxed in red, and the status bar counts
+2 problems.
+
+1. Open Source (Ctrl+`): each E9 is a small box reading `E9`, and the NUL one reading `00`. Point
+   at one: its tooltip says the file keeps these bytes exactly. Move the caret across a box with
+   the arrow keys: it is one stop.
+2. On the page, put the caret after the replacement character in the heading and press
+   Backspace: the byte goes, one Undo step. Type `é`: the heading reads "Harbour café", and one
+   problem goes.
+3. In Source, put the caret after the box in "caf" of the first paragraph, press Backspace and
+   type `é`: the last problem goes. The box after `6.50` is still there.
+4. **File → Save** (or **Download Source**): the NUL byte is saved as it was, and so is every
+   byte you did not change.
+
+At the command line, `litryn compile kept-bytes.litryn` names both bytes at their line and column
+and suggests `é`.
+
+Rules: [Bytes are authority](EDITING.md#bytes-are-authority),
+[Source projection](EDITOR_APP.md#source-projection).
 
 #### Warnings walkthrough
 

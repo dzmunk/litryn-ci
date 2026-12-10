@@ -259,6 +259,25 @@ static bool atom_fuzz(void)
         total_atoms += info.atoms;
         test_atom table[sizeof(bytes)];
         CHECK(table_atoms(p, 1, bytes, table, sizeof(bytes)) == info.atoms);
+        /* Reading the atoms in order, from any one on, gives the table's. */
+        for (size_t first = 0; first <= info.atoms; ++first)
+        {
+            litryn_source_projection_atom read[sizeof(bytes)];
+            CHECK(litryn_source_projection_atoms(p, 1, first, info.atoms - first, read) ==
+                  LITRYN_OK);
+            for (size_t i = first; i < info.atoms; ++i)
+            {
+                const litryn_source_projection_atom a = read[i - first];
+                CHECK(a.utf16 == table[i].utf16 && a.byte == table[i].byte &&
+                      a.length == table[i].length);
+            }
+        }
+        litryn_source_projection_atom unread = {.utf16 = 7};
+        CHECK(litryn_source_projection_atoms(p, 2, 0, 0, &unread) ==
+                  LITRYN_ERROR_REVISION_MISMATCH &&
+              litryn_source_projection_atoms(p, 1, info.atoms, 1, &unread) ==
+                  LITRYN_ERROR_INVALID_ARGUMENT &&
+              unread.utf16 == 7);
         size_t at = info.bom ? 3 : 0;
         size_t next_atom = 0;
         for (size_t unit = 0; unit < info.utf16_length;)

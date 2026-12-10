@@ -484,8 +484,8 @@ static bool root_configuration(void)
         {"-- note", 0, 0, false},
         {"Plain", 0, 1, false},
         {"\\document", 1, 1, true},
-        {"\\document()", 1, 1, false},
-        {"\\document(\n)", 1, 1, false},
+        {"\\document()", 1, 1, true},
+        {"\\document(\n)", 1, 1, true},
         {"\\document\n(\n)", 1, 2, true},
         {"\\style(basic, font-size: 11pt)\n\\document(style: basic, title: "
          "\"Report\")\n\nFirst.\n\nSecond.",
@@ -505,13 +505,13 @@ static bool root_configuration(void)
         {"\\document(title:)", 1, 1, false},
         {"\\document(title: 1, title: 2)", 1, 1, false},
         {"\\document(", 1, 1, false},
-        {"\\document{}", 1, 1, true}, /* Empty braces only end the name. */
+        {"\\document()", 1, 1, true}, /* Empty options mean nothing. */
         {"\\document{A}", 1, 1, false},
         {"Before.\n\n\\document(title: \"R\"){A}{B}\n\nAfter.", 1, 3, false},
         {"\\document(){", 1, 1, false},
-        {"\\document()\n{", 1, 2, false},
-        {"\\document() {Independent}", 1, 2, false},
-        {"\\document()\n\n{Independent}", 1, 2, false},
+        {"\\document()\n{", 1, 2, true},
+        {"\\document() {Independent}", 1, 2, true},
+        {"\\document()\n\n{Independent}", 1, 2, true},
         {"\\document\n\\document()", 2, 2, false},
         {"\\document(1)\n\\document()", 2, 2, false},
         {"\\x{\\document()}", 0, 1, false},
@@ -1158,11 +1158,11 @@ static bool explicit_space_fragments(void)
         size_t lengths[5];
         unsigned int explicit_mask;
     } rows[] = {
-        {"a\\space{}\\space{}b", 4, {0, 1, 9, 17}, {1, 8, 8, 1}, 6},
-        {"a \\space{} b", 3, {0, 2, 10}, {2, 8, 2}, 2},
-        {"\\space{}", 1, {0}, {8}, 1},
+        {"a\\space()\\space()b", 4, {0, 1, 9, 17}, {1, 8, 8, 1}, 6},
+        {"a \\space() b", 3, {0, 2, 10}, {2, 8, 2}, 2},
+        {"\\space()", 1, {0}, {8}, 1},
         {"\\space", 1, {0}, {6}, 1},
-        {"\\space{}a\\space{}", 3, {0, 8, 9}, {8, 1, 8}, 5},
+        {"\\space()a\\space()", 3, {0, 8, 9}, {8, 1, 8}, 5},
     };
 
     for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); ++r)
@@ -1266,7 +1266,8 @@ static bool subject_written_by_name(void)
          "\\page(width: 1in, id: p){\\frame(x: 0in, id: f){x}}"},
         {"\\story(s, through: [f]){x}", "\\story(through: [f], id: s){x}"},
         {"\\paginate{\\heading(h, level: 2){H}\n\nSee \\ref(h, show: page) \\link(h){x}.}",
-         "\\paginate{\\heading(level: 2, id: h){H}\n\nSee \\ref(show: page, to: h) \\link(to: "
+         "\\paginate{\\heading(level: 2, id: h){H}\n\nSee \\ref(show: page, target: h) "
+         "\\link(target: "
          "h){x}.}"},
         {"\\paginate{\\contents(\\heading, depth: 2)}",
          "\\paginate{\\contents(depth: 2, of: \\heading)}"},
@@ -1415,15 +1416,15 @@ static bool hard_break_fragments(void)
         size_t lengths[5];
         unsigned int explicit_mask;
     } rows[] = {
-        {"a\\newline{}\\newline{}b", 4, {0, 1, 11, 21}, {1, 10, 10, 1}, 6},
-        {"a \\newline{} b", 3, {0, 2, 12}, {2, 10, 2}, 2},
-        {"a\\newline{}b", 3, {0, 1, 11}, {1, 10, 1}, 2},
+        {"a\\newline()\\newline()b", 4, {0, 1, 11, 21}, {1, 10, 10, 1}, 6},
+        {"a \\newline() b", 3, {0, 2, 12}, {2, 10, 2}, 2},
+        {"a\\newline()b", 3, {0, 1, 11}, {1, 10, 1}, 2},
         {"a\\newline b", 3, {0, 1, 9}, {1, 8, 2}, 2},
         {"A\\newline (Aside)", 3, {0, 1, 9}, {1, 8, 8}, 2},
-        {"A\\newline{}(Aside)", 3, {0, 1, 11}, {1, 10, 7}, 2},
-        {"\\newline{}", 1, {0}, {10}, 1},
+        {"A\\newline()(Aside)", 3, {0, 1, 11}, {1, 10, 7}, 2},
+        {"\\newline()", 1, {0}, {10}, 1},
         {"\\newline", 1, {0}, {8}, 1},
-        {"\\newline{}a\\newline{}", 3, {0, 10, 11}, {10, 1, 10}, 5},
+        {"\\newline()a\\newline()", 3, {0, 10, 11}, {10, 1, 10}, 5},
     };
 
     for (size_t r = 0; r < sizeof(rows) / sizeof(rows[0]); ++r)
@@ -1478,11 +1479,11 @@ static bool hard_break_fragments(void)
     const char *opaque[] = {"\\vendor.newline",
                             "\\newlines",
                             "\\NEWLINE",
-                            "\\lua{return '\\newline{}'}",
-                            "--[[\\newline{}]]",
+                            "\\lua{return '\\newline()'}",
+                            "--[[\\newline()]]",
                             "\\x(value: \"\\\\newline()\")",
                             "\\br",
-                            "a\\br{}b",
+                            "a\\br()b",
                             "`\\br`",
                             "$ \\br $",
                             "\\lua{return \"\\\\br\"}",
@@ -1515,7 +1516,7 @@ static bool exhaustive_syntax_inventory(void)
     static const char *const inputs[] = {
         "\n-- comment\nParagraph\ncontinued \\@ \\emph{em} \\strong{strong} "
         "\\strong{marked} \\strike{struck} \\underline{lined} {nested} \\inline(x: 1)\n"
-        "\\space{}\\newline{}\n\\standalone\n",
+        "\\space()\\newline()\n\\standalone\n",
         ("\\thing(\"s\", +1, 2.0, 3cm, 70%, true, false, none, auto, ns.symbol, "
          "(a: 1), [], (), d: -(1 + 2) * 3, g: \\lua{return {a=1}})"),
         "\\call(x: 1)\n",
@@ -1653,7 +1654,7 @@ static bool malformed_corpus(void)
 static bool fragmented_source(void)
 {
     const unsigned char text[] =
-        "\\figure(width: \\lua{return page.width / 2}){Caption  \t\\space{}\\space{}}";
+        "\\figure(width: \\lua{return page.width / 2}){Caption  \t\\space()\\space()}";
     lowering_fixture fixture = {0};
     litryn_authored_result *before = NULL;
     litryn_authored_result *after = NULL;
@@ -1714,7 +1715,7 @@ static bool allocation_failures(void)
 {
     const char text[] =
         "\\pair{}{B}\\strong{A}{B}\\lua{return 1}{Extra}"
-        "\\figure(width: \\lua{return page.width / 2}){Caption  \t\\space{}\\space{}}"
+        "\\figure(width: \\lua{return page.width / 2}){Caption  \t\\space()\\space()}"
         "\\strong(bad: 1){before \\paragraph{kept} after}"
         "\\pair(label: {T}){A}{B}\\call(body)"
         "\\call(value: 1)\\format(italic: true, italic: false){Text}\n\n"
@@ -2051,7 +2052,7 @@ static bool local_style_contract(void)
         bool valid;
     } cases[] = {
         {"\\format{Text}", 1, true},
-        {"\\format(){Text}", 1, false}, /* Empty options are diagnosed. */
+        {"\\format(){Text}", 1, true}, /* Empty options mean nothing. */
         {"\\format(font-size: 9pt){}", 1, true},
         {"\\format\n(font-size: 9pt)\n-- note\n{Text}", 0, false},
         {"\\format\r\n(font-size: 9pt)\r\n{Text}", 0, false},
@@ -2066,7 +2067,7 @@ static bool local_style_contract(void)
          * no style, located (litryn.document_evaluate). */
         {"\\format(9pt){Text}", 1, true},
         {"\\format(italic: true, italic: true){Text}", 1, false},
-        {"\\format(){A}{B}{}", 1, false}, /* One body; later groups are text. */
+        {"\\format(){A}{B}{}", 1, true}, /* One body; later groups are text. */
         {"\\format(font-size: 9pt){", 1, false},
         {"\\format()\n\n{Independent}", 0, false},
         /* Unclosed, its body ends before a blank line (FRONTEND "Unclosed inline bodies"). */
