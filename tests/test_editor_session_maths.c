@@ -1144,9 +1144,7 @@ static bool boxes_resume_search(bool verify)
 
     size_t edges[sizeof(edits) / sizeof(*edits) + 1] = {0};
     session_native.verify_pages = verify;
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
     policy.editable = true;
     litryn_editor_session *session;

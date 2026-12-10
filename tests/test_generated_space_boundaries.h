@@ -379,13 +379,13 @@ static bool generated_space_boundary_failures(void)
             unsafe ? LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS : LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
         const litryn_authored_text_edit_request request = planner_request(
             &f, LITRYN_AUTHORED_EDIT_TEXT, text, unsafe ? 7 : 1, 0, affinity, affinity, payload, 1);
-        failing_allocator baseline = {0};
+        test_allocator_state baseline = {0};
         litryn_authored_text_edit_plan *plan = NULL;
         litryn_authored_edit_disposition disposition;
         litryn_authored_edit_capability capability;
         litryn_authored_edit_measurement work;
-        CHECK(test_text_plan_create(failing_allocator_make(&baseline), &request, &plan,
-                                    &disposition, &capability, &work) == LITRYN_OK);
+        CHECK(test_text_plan_create(test_allocator_make(&baseline), &request, &plan, &disposition,
+                                    &capability, &work) == LITRYN_OK);
         /* Safe: suffix 1+8 and the next byte, and the bytes beside the edit that the `\\-` and
          * comment checks read. Unsafe: refused before generating. */
         CHECK(work.generated_boundary_bytes_inspected == (unsafe ? 0u : 10u));
@@ -399,15 +399,14 @@ static bool generated_space_boundary_failures(void)
         CHECK(allocator_balanced(&baseline));
         for (size_t ordinal = 1; ordinal <= attempts; ++ordinal)
         {
-            failing_allocator state = {.fail_on_attempt = ordinal};
+            test_allocator_state state = {.fail_on_attempt = ordinal};
             plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
             disposition = LITRYN_AUTHORED_EDIT_NOOP;
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
             work =
                 (litryn_authored_edit_measurement){.generated_boundary_bytes_inspected = SIZE_MAX};
-            CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan,
-                                        &disposition, &capability,
-                                        &work) == LITRYN_ERROR_OUT_OF_MEMORY);
+            CHECK(test_text_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
+                                        &capability, &work) == LITRYN_ERROR_OUT_OF_MEMORY);
             CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
                   disposition == LITRYN_AUTHORED_EDIT_NOOP &&
                   capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY &&
@@ -416,8 +415,8 @@ static bool generated_space_boundary_failures(void)
             CHECK(litryn_source_revision(f.source) == 2 &&
                   source_is(f.source, source, strlen(source)));
             state.fail_on_attempt = 0;
-            CHECK(test_text_plan_create(failing_allocator_make(&state), &request, &plan,
-                                        &disposition, &capability, NULL) == LITRYN_OK);
+            CHECK(test_text_plan_create(test_allocator_make(&state), &request, &plan, &disposition,
+                                        &capability, NULL) == LITRYN_OK);
             litryn_authored_text_edit_plan_destroy(plan);
             CHECK(allocator_balanced(&state));
         }

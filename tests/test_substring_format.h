@@ -33,12 +33,12 @@ static bool substring_deep_plan_failures(void)
      * attempts are the sweep's ordinals. */
     size_t attempts = 0;
     {
-        failing_allocator state = {0};
+        test_allocator_state state = {0};
         litryn_authored_text_edit_plan *plan = NULL;
         litryn_authored_edit_disposition disposition;
         litryn_authored_edit_capability capability;
         litryn_authored_edit_measurement work = {0};
-        CHECK(test_inline_format_plan_create_strong(failing_allocator_make(&state), &request, &plan,
+        CHECK(test_inline_format_plan_create_strong(test_allocator_make(&state), &request, &plan,
                                                     &disposition, &capability, &work) == LITRYN_OK);
         /* The range acquires the paragraph's projection and the twenty scopes' contexts. */
         CHECK(state.attempts == 68 && work.allocation_calls == state.attempts);
@@ -47,14 +47,14 @@ static bool substring_deep_plan_failures(void)
     }
     for (size_t fail = 0; fail <= attempts; ++fail)
     {
-        failing_allocator state = {.fail_on_attempt = fail};
+        test_allocator_state state = {.fail_on_attempt = fail};
         litryn_authored_text_edit_plan *plan = (void *)(uintptr_t)1;
         litryn_authored_edit_disposition disposition = LITRYN_AUTHORED_EDIT_NOOP;
         litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
         litryn_authored_edit_measurement work = {.source_bytes_copied = 987};
         const litryn_authored_edit_measurement sentinel = work;
         litryn_result status = test_inline_format_plan_create_strong(
-            failing_allocator_make(&state), &request, &plan, &disposition, &capability, &work);
+            test_allocator_make(&state), &request, &plan, &disposition, &capability, &work);
         if (fail)
         {
             CHECK(status == LITRYN_ERROR_OUT_OF_MEMORY && plan == (void *)(uintptr_t)1 &&
@@ -62,7 +62,7 @@ static bool substring_deep_plan_failures(void)
                   capability == LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY &&
                   memcmp(&work, &sentinel, sizeof(work)) == 0 && state.live_count == 0);
             state.fail_on_attempt = 0;
-            CHECK(test_inline_format_plan_create_strong(failing_allocator_make(&state), &request,
+            CHECK(test_inline_format_plan_create_strong(test_allocator_make(&state), &request,
                                                         &plan, &disposition, &capability,
                                                         &work) == LITRYN_OK);
         }

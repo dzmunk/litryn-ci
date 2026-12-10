@@ -22,10 +22,7 @@ static bool heading_composition_editing(void)
         session_native = saved;
         session_native.reuse_plans = reuse;
         session_native.verify_pages = reuse;
-        /* Undo history and both owners outgrow the default bookkeeping table. */
-        static test_allocation tracking[4096];
-        memset(tracking, 0, sizeof(tracking));
-        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 4096};
+        test_allocator_state memory = {0};
         litryn_live_policy policy = session_policy();
         litryn_editor_session *session;
         CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2321 + reuse,
@@ -205,10 +202,7 @@ static bool item_caption_composition_editing(void)
         session_native = saved;
         session_native.reuse_plans = reuse;
         session_native.verify_pages = reuse;
-        /* Undo history and both owners outgrow the default bookkeeping table. */
-        static test_allocation tracking[4096];
-        memset(tracking, 0, sizeof(tracking));
-        test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 4096};
+        test_allocator_state memory = {0};
         litryn_live_policy policy = session_policy();
         litryn_editor_session *session;
         CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2361 + reuse,
@@ -909,10 +903,7 @@ static bool tables_example_cell_controls(void)
          "{\\cell(hyphenate: false, span: 2){Calm all morning} | 0.3 m at", NULL},
     };
 
-    /* The session's run counts its allocations past the test allocator's own table. */
-    static test_allocation tracking[65536];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 65536};
+    test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *session;
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2369, &policy,

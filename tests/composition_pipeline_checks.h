@@ -2207,11 +2207,7 @@ static bool cap_layout_with(const char *styles, const char *frame, const char *b
     litryn_composition_spec policy;
     CHECK(litryn_document_composition(document.result, &policy) == LITRYN_OK);
     test_allocator_state fonts_memory = {0};
-    /* Bookkeeping for a story of a few hundred words, not an allowance. */
-    static test_allocation tracked[8192];
-    memset(tracked, 0, sizeof(tracked));
-    test_allocator_state memory = {.tracking = tracked,
-                                   .tracking_capacity = sizeof(tracked) / sizeof(*tracked)};
+    test_allocator_state memory = {0};
     litryn_font_opentype *fonts;
     CHECK(open_fonts(&fonts_memory, &fonts, 0));
     CHECK(litryn_font_opentype_face_metrics(fonts, (litryn_typesetting_face){1}, &out->regular) ==

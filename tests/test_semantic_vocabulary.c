@@ -3273,7 +3273,7 @@ static bool native_looks_restyled(void)
 
 int main(void)
 {
-    test_allocator_state fonts = {0};
+    static test_allocator_state fonts;
     CHECK(session_fonts(&fonts));
     CHECK(figure_titles());
     CHECK(outline_and_rename());

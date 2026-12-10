@@ -60,9 +60,9 @@ static bool paragraph_position_validation(void)
                 litryn_authored_edit_measurement saved;
                 memset(&work, 0x37, sizeof(work));
                 memcpy(&saved, &work, sizeof(saved));
-                failing_allocator allocation = {0};
+                test_allocator_state allocation = {0};
                 CHECK(litryn_authored_paragraph_position_plan_create(
-                          failing_allocator_make(&allocation), &request, invalid == 1, &plan,
+                          test_allocator_make(&allocation), &request, invalid == 1, &plan,
                           &disposition, &capability, &work) == LITRYN_ERROR_INVALID_ARGUMENT);
                 CHECK(plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
                       disposition == LITRYN_AUTHORED_EDIT_NOOP &&
@@ -249,11 +249,11 @@ static bool paragraph_start_lifetime(void)
     litryn_authored_content_scope scope;
     CHECK(test_root_scope(&request, &scope) == LITRYN_OK);
     request.content_scope = &scope;
-    failing_allocator success = {0};
+    test_allocator_state success = {0};
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
     litryn_authored_edit_capability capability;
-    CHECK(litryn_authored_paragraph_position_plan_create(failing_allocator_make(&success), &request,
+    CHECK(litryn_authored_paragraph_position_plan_create(test_allocator_make(&success), &request,
                                                          false, &plan, &disposition, &capability,
                                                          NULL) == LITRYN_OK &&
           plan != NULL);
@@ -262,13 +262,13 @@ static bool paragraph_start_lifetime(void)
     CHECK(attempts >= 3 && allocator_balanced(&success));
     for (size_t ordinal = 1; ordinal <= attempts; ++ordinal)
     {
-        failing_allocator state = {.fail_on_attempt = ordinal};
+        test_allocator_state state = {.fail_on_attempt = ordinal};
         plan = (litryn_authored_text_edit_plan *)(uintptr_t)1;
         disposition = LITRYN_AUTHORED_EDIT_NOOP;
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_BODY;
         litryn_authored_edit_measurement measurement = {.context_bytes_inspected = SIZE_MAX};
         CHECK(litryn_authored_paragraph_position_plan_create(
-                  failing_allocator_make(&state), &request, false, &plan, &disposition, &capability,
+                  test_allocator_make(&state), &request, false, &plan, &disposition, &capability,
                   &measurement) == LITRYN_ERROR_OUT_OF_MEMORY &&
               plan == (litryn_authored_text_edit_plan *)(uintptr_t)1 &&
               disposition == LITRYN_AUTHORED_EDIT_NOOP &&
