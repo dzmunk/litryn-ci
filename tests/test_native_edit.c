@@ -546,6 +546,51 @@ static int moved_ranges(void)
     return 0;
 }
 
+/* A chunk keeps each line's top and bottom once, the first of its cells' there, and a cell whose
+ * own differ apart: every cell, and every cell of a range of them, reads back the box it was
+ * built from. */
+static int chunk_bands(void)
+{
+    const litryn_native_edit_cell base = {
+        .page = 3, .length = 1, .kind = LITRYN_NATIVE_EDIT_TEXT_CLUSTER, .cluster = SIZE_MAX};
+    litryn_native_edit_cell cells[6];
+    /* Line 4: a taller cell between two of the line's band; line 5 holds none; line 6 starts with
+     * its own band and then one apart; line 7 one cell. */
+    const litryn_i64 box[6][5] = {{4, 0, 0, 10, 20},  {4, 10, -5, 20, 25}, {4, 20, 0, 30, 20},
+                                  {6, 0, 40, 10, 60}, {6, 10, 40, 20, 61}, {7, 0, 70, 5, 90}};
+    for (size_t i = 0; i < 6; ++i)
+    {
+        cells[i] = base;
+        cells[i].line = (litryn_u32)box[i][0];
+        cells[i].start = i;
+        cells[i].left = box[i][1];
+        cells[i].top = box[i][2];
+        cells[i].right = box[i][3];
+        cells[i].bottom = box[i][4];
+    }
+    litryn_native_edit_segment g;
+    CHECK(litryn_native_edit_chunk_build(litryn_allocator_system(), cells, NULL, 6, &g) ==
+          LITRYN_OK);
+    CHECK(g.own_count == 2);
+    for (size_t first = 0; first < 6; ++first)
+    {
+        const litryn_native_edit_segment r =
+            first ? litryn_native_edit_segment_range(&g, first, 6) : g;
+        CHECK(r.count == 6 - first);
+        for (size_t i = 0; i < r.count; ++i)
+        {
+            const litryn_native_edit_cell c = litryn_native_edit_segment_cell(&r, i);
+            const litryn_native_edit_cell *k = &cells[first + i];
+            CHECK(c.line == k->line && c.left == k->left && c.top == k->top &&
+                  c.right == k->right && c.bottom == k->bottom && c.start == k->start);
+        }
+    }
+    litryn_native_edit_chunk_release(g.chunk);
+    puts("PASS chunk bands: a line's top and bottom kept once, a cell's own apart, read back "
+         "exactly from a chunk and its ranges");
+    return 0;
+}
+
 int main(int argc, char **argv)
 {
     CHECK(broken_formula_stops() == 0);
@@ -563,6 +608,7 @@ int main(int argc, char **argv)
     CHECK(gap_queries(argc == 3 && !strcmp(argv[1], "--gap-packet") ? argv[2] : NULL) == 0);
     CHECK(blank_queries(argc == 3 && !strcmp(argv[1], "--blank-packet") ? argv[2] : NULL) == 0);
     CHECK(moved_ranges() == 0);
+    CHECK(chunk_bands() == 0);
     const litryn_inspection_identity id = {1, 2, 3, 4, 5, 6};
     const litryn_native_edit_cell cells[] = {{.target = 0,
                                               .page = 0,
@@ -1288,10 +1334,12 @@ int main(int argc, char **argv)
         CHECK(litryn_native_edit_create(test_allocator_make(&allocations), &md, ml, &ov) ==
               LITRYN_OK);
         size_t before = allocations.attempts;
+        /* At most a path down the point index, whose leaves hold 16 cells each (64 at 1024
+         * pages), and the cells of one leaf. */
         CHECK(litryn_native_edit_frame_point(ov, id, 0, SIZE_MAX, pages - 1, 2, 2, &h) ==
                   LITRYN_OK &&
               h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == (pages - 1) * 2 &&
-              h.visits <= 21);
+              h.visits <= 29);
         CHECK(litryn_native_edit_range(ov, id, (pages - 1) * 2, (pages - 1) * 2 + 1,
                                        (litryn_inspection_scratch){scratch, 20}, out, 20, &count,
                                        &work) == LITRYN_OK &&

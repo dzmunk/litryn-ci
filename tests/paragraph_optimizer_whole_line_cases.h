@@ -255,8 +255,10 @@ static bool whole_line_compare(hb_font_t *parent, const litryn_line_compose_view
         for (size_t j = 0; j < run->glyph_count; ++j, ++n)
         {
             const size_t g = run->first_glyph + (rtl ? run->glyph_count - 1 - j : j);
-            const litryn_typesetting_glyph *x = &cv->glyphs[g];
-            const size_t cluster = cv->clusters[x->cluster].display_start - line->display_start;
+            const litryn_typesetting_glyph x_value = litryn_line_compose_glyph_at(cv, g),
+                                           *x = &x_value;
+            const size_t cluster =
+                litryn_line_compose_cluster_at(cv, x->cluster).display_start - line->display_start;
             const size_t k = rtl ? count - 1 - n : n;
             same &= n < count && info[k].codepoint == x->glyph && info[k].cluster == cluster &&
                     pos[k].x_advance == x->x_advance && pos[k].x_offset == x->x_offset &&
@@ -955,9 +957,12 @@ static bool extent_set(hb_font_t *font, const char *text, int64_t measure_points
     out->reshaped = 0;
     for (size_t g = 0; every && g < cv.glyph_count; ++g)
     {
-        const litryn_line_compose_cluster *c = &cv.clusters[cv.glyphs[g].cluster];
-        out->reshaped += extent_marked(&marks, c->logical_start) &&
-                         !(cv.glyphs[g].flags & LITRYN_TYPESETTING_UNSAFE_TO_CONCAT);
+        const litryn_line_compose_cluster c_value = litryn_line_compose_cluster_at(
+                                              &cv, litryn_line_compose_glyph_at(&cv, g).cluster),
+                                          *c = &c_value;
+        out->reshaped +=
+            extent_marked(&marks, c->logical_start) &&
+            !(litryn_line_compose_glyph_at(&cv, g).flags & LITRYN_TYPESETTING_UNSAFE_TO_CONCAT);
     }
     litryn_font_expansion_report er = {0};
     litryn_tracking_report trr = {0};
