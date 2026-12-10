@@ -18,8 +18,7 @@ import { make, uid } from '../kit/dom';
 import { type KitField, textField } from '../kit/field';
 import { type KitProvenance, provenance } from '../kit/provenance';
 import { panelSection } from '../kit/section';
-import type { KitChoice } from '../kit/dropdown';
-import { type KitSelectField, selectField } from '../kit/select_field';
+import { selectField } from '../kit/select_field';
 import type { UiContext } from '../shell/context';
 import {
     committer,
@@ -32,10 +31,7 @@ import { type LinkMark, linkMark } from '../properties/shared_links';
 import { amountsField } from '../properties/protrusion_amounts';
 import { type StyleFacts, type StyleView, sameStyleView, styleView } from './style_facts';
 
-type Field = KitField<HTMLInputElement | KitChoice> & {
-    value?: string;
-    setChoices?: KitSelectField['setChoices'];
-};
+type Field = KitField<HTMLInputElement | HTMLSelectElement> & { value?: string };
 interface Bound {
     readonly spec: StyleField;
     readonly field: Field;
@@ -60,6 +56,23 @@ function linkFor(spec: StyleField, field: Field, act: Act) {
     });
 }
 
+/** Gives a select these choices, unless it has them; true when it was given them. */
+function replaceOptions(
+    select: HTMLSelectElement,
+    choices: readonly { value: string; label: string }[],
+): boolean {
+    const now = [...select.options].map((o) => `${o.value}\t${o.text}`).join('\n');
+    if (now === choices.map((c) => `${c.value}\t${c.label}`).join('\n')) return false;
+    select.replaceChildren(
+        ...choices.map((c) => {
+            const option = make('option', undefined, c.label);
+            option.value = c.value;
+            return option;
+        }),
+    );
+    return true;
+}
+
 /** A field's control: a choice when chosen, any other when committed. */
 function control(spec: StyleField, commit: (value: string) => void): Field {
     if (spec.kind === 'check')
@@ -71,7 +84,6 @@ function control(spec: StyleField, commit: (value: string) => void): Field {
             label: spec.label,
             test: 'edit-style.field',
             choices: [...spec.choices],
-            placeholder: spec.placeholder,
             onChange: commit,
         });
     return textField({
@@ -138,7 +150,7 @@ function showBound(bound: Bound, facts: StyleFacts | null, style: string) {
             { value: '', label: 'None' },
             ...facts.named.map((n) => ({ value: n, label: n })),
         ];
-        field.setChoices?.(names);
+        replaceOptions(field.control as HTMLSelectElement, names);
     }
     const list = field.control instanceof HTMLInputElement ? field.control.list : null;
     if (list) {
@@ -176,8 +188,11 @@ function styleChooser(ui: UiContext) {
     });
     const show = (styles: readonly { id: string; label: string }[], style: string) => {
         const select = field.control;
-        // New choices are shown with the style chosen again, even while focused.
-        const replaced = field.setChoices(styles.map((s) => ({ value: s.id, label: s.label })));
+        // New choices select their first, so the style shown is chosen again even while focused.
+        const replaced = replaceOptions(
+            select,
+            styles.map((s) => ({ value: s.id, label: s.label })),
+        );
         if (replaced || document.activeElement !== select) select.value = style;
     };
     return { element: field.element, show };

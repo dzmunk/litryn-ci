@@ -6,10 +6,11 @@
 // own, written on it. An empty field removes the option, as Reset does.
 import { listShown } from '../../edits/list_change';
 import type { CountedReading } from '../../protocol';
-import { textField, typingIn } from '../kit/field';
+import { textField } from '../kit/field';
 import { selectField } from '../kit/select_field';
 import type { Origin } from '../kit/provenance';
 import { make } from '../kit/dom';
+import { keepOptions } from '../kit/steady';
 import { type Bound, type FieldActions, binder } from './paragraph_fields';
 
 /** The numbered element round the paragraph as Properties shows it. */
@@ -205,11 +206,8 @@ export function showCounted(
         if (b.name !== 'counted.style') continue;
         const own = counted.values['counted.style'] ?? '';
         const names = own && !styles.includes(own) ? [...styles, own] : styles;
-        const select = b.field.control;
-        b.field.setChoices?.([
-            { value: '', label: 'None' },
-            ...names.map((n) => ({ value: n, label: n })),
-        ]);
-        if (!typingIn(select) && select.value !== own) select.value = own;
+        const select = b.field.control as HTMLSelectElement;
+        keepOptions(select, [['', 'None'], ...names.map((n) => [n, n] as const)]);
+        if (document.activeElement !== select && select.value !== own) select.value = own;
     }
 }

@@ -95,7 +95,7 @@ try {
         await openEditStyle(b, '#document');
         check(
             await b.evaluate(
-                `(()=>{const o=document.querySelector(${JSON.stringify(fieldControl('edit-style.style'))}).choices[0];return o.value==='#document'&&o.label==='Document'})()`,
+                `(()=>{const o=document.querySelector(${JSON.stringify(fieldControl('edit-style.style'))}).options[0];return o.value==='#document'&&o.textContent==='Document'})()`,
             ),
             'Edit Style lists the document style first, as Document',
         );

@@ -56,10 +56,8 @@ Rules: [Application and files](EDITOR_APP.md#application-and-files),
   and its verbs: Strong, Emphasis, Underline, Strike, Superscript, Subscript, Link, Reference,
   Footnote, **Insert** (a menu), Find and **Show in Source**, which selects the selection's source.
 - **Left panel**, three tabs. **Pages**: the pages two a row, each paginate's run under its name
-  and page count and each designed page under its own (a paginate's pages are dashed). Each
-  thumbnail greeks the page's text, headings darker, over its frames' outlines and its pictures'
-  blocks; it is drawn again once typing rests, never at each keystroke. Then icons
-  for Add Page, Add Paginate, Page Settings, Decorations and Delete Page.
+  and page count and each designed page under its own (a paginate's pages are dashed), then icons
+  for Add Page, Add Paginate, Page Settings, Decorations and Delete Page, and the master page.
   **Layers**: the chosen page's paint order and document layers, its icons, and each row's context
   menu. **Outline**: the headings by level, each tagged H1 to H6, the caret's heading
   highlighted, then **Tables** and **Figures** as closed groups; a row's context menu shows it in
@@ -556,7 +554,7 @@ Open **Styles**. Every element takes its properties from its own options, then i
 4. On page 2, choose **Select objects** and click the note frame: **Object style** shows
    **boxed**, the style giving it fill, stroke and corner. Choose **None** and press **Apply
    style**: the frame turns plain. Undo.
-5. Set the frame's **Stroke width** to `2`: Source writes boxed's stroke on the frame with
+5. Set the frame's **Stroke width (pt)** to `2`: Source writes boxed's stroke on the frame with
    that width, and the style and the rectangle that also uses it stay as they were. Undo.
 6. Click the small square: it takes its fill, its wrap and its gap from `clear`, so the frame's
    text goes round it. Choose **None** under **Object style** and **Apply style**: the text runs
@@ -611,8 +609,7 @@ Rules: [\block](LANGUAGE.md#block), [breaks and sides](LANGUAGE.md#breaks-and-si
 Open **Paragraph typography**: Headline, Body and Caption are styles of one story's paragraphs.
 
 1. Click in a Body paragraph: **Properties** names its style in the style bar, and each field's
-   mark says where its value comes from; a field nothing writes shows what the paragraph comes to
-   muted, as **Space before** does. Its sections are named for the task, Character to
+   mark says where its value comes from. Its sections are named for the task, Character to
    Baseline grid; Character and Paragraph stand open, and each other opens with a click and stays
    as you leave it. Turn off the switch in the **Hyphenation** header: the mark beside it reads
    **Written on this paragraph**; **Reset** in its menu removes it. The **Drop cap** header's
@@ -1025,25 +1022,20 @@ Open: **File → New…**, **Fixed page**: one page with a title frame, a notice
 1. In **Design** (Ctrl+Shift+2), choose **Draw text frame** (T▢) and drag a rectangle below the
    notice: Source gains `\frame(frame1, …)` and `\story(story1, through: frame1){}`, one Undo
    step, and the caret is in the new frame. Type a sentence.
-2. In **Pages**, press **Add Page** (the first icon under the pages). Choose **Select objects** (↖),
-   click the new frame, press the small square at its right edge (**Draw next threaded frame**)
-   and drag on page 2: the story's list reads `through: [frame1, frame2]`, and its text runs on
-   from one frame into the other. Properties' **Story** section lists the thread's frames, with
-   ↑ and ↓ to reorder them.
-3. With the frame selected, Properties shows **Position and size**, **Columns**, **Text inset and
-   alignment**, **Story**, **Fill and stroke** and **Shape and text on a path**. Type `2` in
-   **Columns** and press Enter: Source writes `columns: 2`, one Undo step, with no Apply button.
-   A refused value says why under its field. Undo.
-4. Drag the first frame a little: only its `x` and `y` change in Source. Drag its lower-right
+2. In **Pages**, press **Add Page** (the first icon under the pages). Choose **Select objects** (↖), click the new frame, press
+   **Draw next frame →** in Properties and drag on page 2: the story's list reads
+   `through: [frame1, frame2]`, and its text runs on from one frame into the other. Properties
+   lists the thread's frames, with ↑ and ↓ to reorder them.
+3. Drag the first frame a little: only its `x` and `y` change in Source. Drag its lower-right
    square: its size changes. Undo both.
-5. Choose **Place PNG image** (▧), pick `examples/resources/gradient.png` and drag its width (a
+4. Choose **Place PNG image** (▧), pick `examples/resources/gradient.png` and drag its width (a
    click places it at its natural size): Source writes `\image("images/….png", x: …, y: …,
    width: …)`, and the height follows the picture. With it selected, choose **Cover** in **Fit**
-   under **Fitting** in Properties: a `\group(…, fit: cover){…}` holds the image, its box the
-   rectangle the picture filled, so nothing moves, and the picture stays selected.
-6. Click page 2 in Pages and choose **Page → Move Page Earlier**: the page and its frame stand
+   and press **Apply fit**: a `\group(…, fit: cover){…}` holds the image, its box the rectangle the
+   picture filled, so nothing moves.
+5. Click page 2 in Pages and choose **Page → Move Page Earlier**: the page and its frame stand
    first, and the story keeps its order. Undo.
-7. **File → Download Project**, then open the `.litryn-project` with **File → Open…**: the document
+6. **File → Download Project**, then open the `.litryn-project` with **File → Open…**: the document
    returns with its picture. **File → Export…**, **Download PDF proof** writes the pages.
 
 Rules: [\frame](LANGUAGE.md#frame), [\story](LANGUAGE.md#story), [\group](LANGUAGE.md#group),
@@ -1195,20 +1187,23 @@ dash, rule end and mark size are inputs with defaults.
 Rules: [\artwork, \body, \choice](LANGUAGE.md#artwork-body-choice),
 [reusable compositions](PUBLISHING.md#reusable-compositions).
 
-#### Detached decorations and the mask tool
+#### Master pages, detached decorations and the mask tool
 
 Open **Master pages**. These tools write a copy into Source once; nothing stays linked. What is
-shared live is a decoration, an artwork or a style. Copying a designed page's layout into another
-page has no control yet; it returns with parent pages.
+shared live is a decoration, an artwork or a style.
 
-1. Select page 1 in **Pages**, choose **Page → Decorations…**, the artwork `furniture`, and press
-   **Detach a copy**: the rule and the folio become page 1's own content, and its list is
-   `decorations: []`. The folio still reads *page 1*. Edit its text on the canvas: the artwork's
+1. Select page 2 in **Pages**, choose **Page 1** in **Master page** and press **Apply to this
+   page**: page 2 gains copies of page 1's picture, caption and `column` frame, each id made
+   unique (`caption-2`, `column-2`), and its `decorations: furniture`. The story's list becomes
+   `through: [column, column-2]`, so its text runs on into page 2. One Undo step takes it all back.
+2. With page 2 selected, choose **Page → Decorations…**, the artwork `furniture`, and press
+   **Detach a copy**: the rule and the folio (`folio-2`) become page 2's own content, and its list
+   is `decorations: []`. The folio still reads *page 2*. Edit its text on the canvas: page 1's
    folio does not change. Undo.
-2. Select the blue picture on page 1, choose **fade** in **Mask** and press **Apply mask**:
+3. Select the blue picture on page 1, choose **fade** in **Mask** and press **Apply mask**:
    `\group(mask: fade){…}` wraps it and it paints through the ellipse's alpha. **None** and **Apply
    mask** take the mask off.
-3. Right-click page 1 in Pages and choose **Delete Page**: the page goes with its picture, caption
+4. Right-click page 1 in Pages and choose **Delete Page**: the page goes with its picture, caption
    and frame, and the story keeps its text with `through:[]`, set nowhere until a frame takes it.
    Undo. A page a paginate makes offers no Delete Page.
 
@@ -1219,11 +1214,10 @@ Rules: [copies](PUBLISHING.md#source-authoring-assistance), [\group](LANGUAGE.md
 Open **Decorations**: both pages carry the `editorial` artwork, a header and a page number that
 its Lua counts, read-only on the canvas.
 
-1. Click page 2 in Pages and choose **Page → Decorations…**: Properties opens the page's
-   **Decorations**, which reads `Paints editorial before its own objects`. Choose `band` in
-   **Artwork** and press **Add**: the band paints across the top of that page, and Source reads
-   `decorations:[editorial, band]`.
-2. **Remove last** takes it off again. Undo twice restores the source.
+1. Choose **Page → Decorations…**, choose `continuation` in **Page or paginate** and `band` in
+   **Artwork**, and press **Add decoration**: the band paints across the top of that page, and
+   Source reads `decorations:[editorial, band]`.
+2. **Remove last decoration** takes it off again. Undo twice restores the source.
 3. In Source change `Litryn journal` in the `editorial` artwork: the header changes on both pages.
    Undo.
 
@@ -1239,8 +1233,8 @@ a note, each in frames of its own.
    declarations have changed places, and page 1 stays selected.
 2. Type in the caption, then Undo twice: the text and the move are taken back.
 
-On the first page **Move Page Earlier** says the page has no neighbour there, as **Move Page
-Later** does on the last. A page a paginate makes moves its whole paginate.
+**Move Page Earlier** is off on the first page, as **Move Page Later** is on the last. With nothing
+selected, **Page order** in Properties moves a page or a whole paginate the same way.
 
 Rules: [\page](LANGUAGE.md#page).
 
@@ -1258,9 +1252,9 @@ chapter on a right-hand page, and keeps automatic hyphens from carrying a word o
 Open **Fixed capacity**: the story's frame is too short, so the status bar reports it overset and
 export is blocked.
 
-1. Choose **Select objects**, click the frame and press **Fit frame to text** in Properties'
-   **Story** section: its `height` changes in Source and the overset clears. Undo.
-2. Press **Add frames for its text**: new `\page` and `\frame` declarations follow the first page, the
+1. Choose **Select objects**, click the frame and press **Fit frame to text** in Properties: its
+   `height` changes in Source and the overset clears. Undo.
+2. Press **Extend to fit**: new `\page` and `\frame` declarations follow the first page, the
    story's `through:` names the new frames, and each copies the first frame's fill and corner. The
    empty page and the rule are untouched. Undo removes it all in one step.
 3. Save the source (**File → Save**) and compile it with `litryn compile`: it needs no editor
@@ -1332,16 +1326,15 @@ frame, threading it and placing a picture are in the [Canvas walkthrough](#canva
 Open **Publication stories (development)**: an article threaded through two frames of unequal
 width, a caption and a note its Lua writes.
 
-1. From the Properties menu (≡ at the tabs' end) choose **Advanced Publication**, choose
-   `article` under **Story** and press **Show story**: the canvas shows that story alone. **Show all
-   pages** shows every page again. **Story composer** there sets the chosen story's composer, one
-   with no caret to reach included.
-2. Click in the article: **Properties › Justification › Composer** reads Paragraph. Choose
-   **Line**: the article breaks line by line, one Undo step. Undo.
-3. With **Select objects** click the `lead` frame. Type `3.5in` in **Width** and press Enter: the
-   frame widens and the article breaks again. Undo.
-4. With it selected, press **Duplicate**: a frame like it joins the thread after it. **Delete**
-   takes it away again, and the text runs on through the others.
+1. In **Properties** open **Advanced publication**, choose `article` under **Story** and press
+   **Show story**: the canvas shows that story alone. **Show all pages** shows every page again.
+2. Click in the article: **Story composer** reads Paragraph-wide. Choose **Line-oriented**: the
+   article breaks line by line, one Undo step. Undo.
+3. With **Select objects** click the `lead` frame. Type `3.5` in **Width (in)** and press **Apply
+   geometry**: the frame widens and the article breaks again. Undo.
+4. Under **Advanced object records** type `extra` in **New frame ID**, choose a page and press
+   **Create from these properties**: a frame like it joins the thread. **Delete frame, keep
+   story** takes it away again, and the text runs on through the others.
 5. The note's text comes from trusted Lua: it takes no caret.
 
 Open **Blank publication (development)** to type into a frame whose story holds only
@@ -1376,7 +1369,7 @@ top inset.
 3. Select the guide and choose **Justify**: each column's lines spread down to the frame's foot.
    Undo.
 4. With the guide selected, **First baseline** reads Cap height. Choose **Fixed** and type `24` in
-   **Fixed at**: Source writes `first-baseline: 24pt` and each first line stands 24
+   **First baseline (pt)**: Source writes `first-baseline: 24pt` and each first line stands 24
    points below the inset. Undo.
 5. The sand frame at the page's foot writes no height and `grow: up`: type a sentence into it and
    it grows up, its foot staying where it is. Undo.
@@ -1529,7 +1522,7 @@ names, and a box's `stroke:` may be a record of its edges.
 1. Select the sand box: Properties shows its **Corner (pt)**. Type `10`: Source writes
    `corner: 10pt`. Choose **Corners** Top right and type `0`: Source writes the record of the
    other three corners. Undo both.
-2. Select the note's frame: choose **Fill** sand, **Stroke** ink and **Stroke width** `2`.
+2. Select the note's frame: choose **Fill** sand, **Stroke** ink and **Stroke width (pt)** `2`.
    Each is one edit of the `\frame`, and its text keeps its lines. Undo.
 3. The two-tone card is clipped by `card`, a rounded rectangle named with `\let`: in Source change
    its `corner: 6mm` to `corner: (top-left: 6mm)` and the clip follows. Undo.
@@ -1607,8 +1600,8 @@ with opacity, a mask and a skew, and two arranged groups.
 1. On page 1 select the top picture and choose **Crop**. Drag inside the window: the picture moves
    behind it. Drag the window's edge: the group's box changes and the picture stays put. Undo.
 2. Select the covering picture of the middle row: its group fits it, `fit: cover`. Choose **Fit**
-   **Contain**: the whole picture shows. **Fit once** writes the fit as the picture's own size and
-   place, and nothing moves. Undo. **Delete** takes the picture with the group that fits it. Undo.
+   **Contain** and press **Apply fit**: the whole picture shows. **Fit once** writes the fit as the
+   picture's own size and place, and nothing moves. Undo.
 3. **Hide** the round picture's group in Layers: the page changes, Source does not, and every
    export still has it.
 4. On page 2 select the orange bar's group and type `-10` in **Skew (degrees)**: the bar leans
@@ -1631,15 +1624,13 @@ Rules: [5. Visual composition](LANGUAGE.md#5-visual-composition), [\group](LANGU
 Open `examples/publishing-graphics.litryn` with **File → Open…**: a blue rectangle behind a
 frame of text, and a line on the second page.
 
-1. With **Select objects** click the rectangle: Properties shows its **Position and size**,
-   **Colour** and **Stroke**. Type `3/4in` in **X** and press Enter: it moves, one Undo step.
-   Type `#c04020` in **Colour**, or choose a swatch from its list: the fill changes.
-2. In **Layers** right-click it and choose **Bring to Front**: it paints over the text. Undo three
-   times.
-3. Click the line: its **Width** and **Height** are its run from its start, written as its `to:`,
-   and may be negative; a line whose two ends meet is refused under the field.
-4. With the rectangle tool drag a rectangle on page 2: it is drawn there with no id. **Delete**
-   in Properties removes it. Undo.
+1. With **Select objects** click the rectangle: under **Graphics** in Properties, type `3/4` in
+   **X** and press **Apply graphic properties**: it moves.
+2. In **Layers** right-click it and choose **Bring to Front**: it paints over the text. Undo twice.
+3. Click the line: **Width / line ΔX** and **Height / line ΔY** are its run from its start,
+   written as its `to:`.
+4. Choose a page and press **Create from these properties**: a copy is drawn there. **Delete
+   graphic** removes it. Undo.
 5. Drag the rectangle past the page's left edge: its `x` is written negative, and the part off the
    page is drawn on the grey pasteboard round it, where a press still selects it and a drag brings
    it back. An exported PDF keeps only what lies within the page and its bleed. A frame drags off
@@ -1909,8 +1900,9 @@ and one in wider colours.
 3. The right one is in Adobe RGB's wider colours with that profile embedded. The screen shows it
    through the profile and the PDF carries the profile (`/ICCBased`) with the pixels, so it looks
    like the first harbour in both.
-4. Choose the image tool, pick a JPEG of your own and click on the page: it lands at its natural
-   size, upright, its file stored under `images/` with a `.jpg` name, one Undo step. A photo with any working colour profile (sRGB, Display P3, Adobe
+4. Choose the image tool, pick a JPEG of your own (Image tool or **Images → PNG, JPEG, TIFF, PDF or SVG file**) and
+   click on the page: it lands at its natural size, upright, its file stored under `images/` with
+   a `.jpg` name, one Undo step. A photo with any working colour profile (sRGB, Display P3, Adobe
    RGB), or with bytes after its image (a camera's trailer, a phone's second picture), is placed.
    One whose profile cannot be used (damaged, or a grey profile on a colour photo) is refused and
    nothing changes; the editor names why ("Image refused: This image's embedded colour profile
@@ -1943,9 +1935,10 @@ and one in wider colours.
    **Convert to PNG** opens as in step 9. **Save copy** stores the PNG under `images/` named by its
    digest and points every `\image` naming the replaced file, and its `sha256:`, at it in one
    Undo step; a missing `.png` file is supplied as the copy itself, at its own path.
-11. Convert on Replace in Properties. Select a picture and press **Replace…** under **Image**:
-   pick the BMP and **Convert to PNG** opens as in step 9; **Save copy** points the picture at the
-   PNG copy in one Undo step, keeping its place and size, and **Cancel** changes nothing.
+11. Convert in the image form. **Window → Properties → Advanced publication**, **Images**: choose
+   the BMP as the file, set X, Y and Width and press **Create from these properties**. **Convert to PNG** opens as in
+   step 9; **Save copy** creates the image from the PNG copy in one Undo step, and **Cancel**
+   changes nothing.
 
 #### PNG forms
 
@@ -1978,8 +1971,9 @@ its file and `sha256:`.
    by 300 pixels at 240 per inch and 320 by 200 at 160 per inch, each 2in by 1.25in. Browsers show
    no TIFF, so the page shows the engine's own PNG of each file, made once per file.
 2. The star is clear around its points over the blue square: its alpha channel, as a PNG's is.
-3. Choose the image tool, pick a TIFF of your own and click on the page: it lands at its natural
-   size, upright if it states an orientation, its file stored under `images/` with a `.tif` name, one Undo step. Grey, RGB and
+3. Choose the image tool, pick a TIFF of your own (Image tool or **Images → PNG, JPEG, TIFF, PDF or
+   SVG file**) and click on the page: it lands at its natural size, upright if it states an
+   orientation, its file stored under `images/` with a `.tif` name, one Undo step. Grey, RGB and
    CMYK at 8 or 16 bits, with alpha or without, uncompressed or LZW, ZIP or PackBits, in strips or
    tiles, are placed; a multi-page TIFF shows its first page.
 4. Pick a TIFF a scanner saved with JPEG compression, or a fax-coded, palette or bilevel one: it
@@ -1995,19 +1989,17 @@ its file and `sha256:`.
 #### PNG image placement
 
 Open `examples/publishing-graphics.litryn` and explicitly enable evaluation.
-Choose **Place PNG image** and pick `examples/resources/gradient.png`; choosing the file alone
-changes nothing. Drag on page 1: the image is placed with the width you dragged, and has no id,
-so the editor names it by its node, `#N`. Select it: Properties shows its **Position and size**,
-**Fitting** and **Image**. A Width or a Height scales the image and the other follows its
-proportions: typing one clears the other. With neither (both fields empty) it paints at its
-natural size, its pixels at their stored resolution (72 per inch when the PNG states none); a box
-of both is a group's. **Fit** (*Contain*, *Cover*, *Stretch*) and **Align** write the `fit` and
-`content-align` of the group holding the image, wrapping it in a new group when none does, and the
-picture stays selected; neither clips by itself, and the group's clip is in Layers. The **Crop**
-tool drags that group's box as a window with `clip: bounds`, or moves the image behind it. **Fit
-once** writes the fit as the image's own placement instead. **Replace…** places another file in
-its place and size.
-Choose a fit, press **Duplicate** in Properties, then **Delete** on the copy, and Undo.
+In **Publication → Images**, select `examples/resources/gradient.png`. Choose its page, X, Y
+and a Width or a Height, and **Create from these properties**: an image has no id, so the new one
+is listed as **Image** and its node, `#N`. Selecting a file alone changes nothing. Width or height scales the image and the
+other follows its proportions; with neither it paints at its natural size, its pixels at their
+stored resolution (72 per inch when the PNG states none). Both together refuse: a box is a
+group's. **Fit** (*Contain*, *Cover*, *Stretch*) and **Content align** with **Apply fit** write
+the `fit` and `content-align` of the group holding the image, wrapping it in a new group when
+none does; neither clips by itself, and the group's clip is in Layers. The **Crop** tool drags
+that group's box as a window with `clip: bounds`, or moves the image behind it. **Fit once**
+writes the fit as the image's own placement instead.
+Apply a fit, duplicate (Create again with no file), then Delete and Undo.
 The source text, image mutations and native typing use one journal.
 
 A PNG is read in every form (grey, palette, 16-bit, interlaced, with `tRNS`); an image has no fixed size limit. Unsupported
@@ -2030,8 +2022,9 @@ by its file and `sha256:`: a leaflet's front and back pages and its cover.
 3. In Source change the back page's `pdf-page: 2` to `pdf-page: 3`: the image is refused where it is
    named, "this PDF has fewer pages than pdf-page asks for". Undo. Add `pdf-box: media` to the cover:
    it shows its whole media box, with the 12-point margin its crop box cut away. Undo.
-4. Choose the image tool, pick a PDF of your own and click on the page: its first page lands at its
-   natural size, its file stored under `images/` with a `.pdf` name, one Undo step. A PDF that is encrypted or damaged, or whose first page has
+4. Choose the image tool, pick a PDF of your own (Image tool or **Images → PNG, JPEG, TIFF, PDF or SVG file**)
+   and click on the page: its first page lands at its natural size, its file stored under `images/`
+   with a `.pdf` name, one Undo step. A PDF that is encrypted or damaged, or whose first page has
    annotations, layers or a font it does not embed, is refused and nothing changes (the editor says
    the file was refused): flatten it or save it again with its fonts embedded. Where Source names
    such a file, or supplies it under **File → Dependencies…**, the image naming the page is refused
@@ -2091,8 +2084,9 @@ more SVGs, hold text.
    it (`text-decoration="overline"`) bends with them, one ribbon along the rope. Select the arch
    and drag a corner: the drawing scales and its words keep to their curves, as the exported PDF
    shows them. Undo.
-5. Choose the image tool, pick an SVG of your own and click on the page: it lands at its natural
-   size, its file stored under `images/` with a `.svg` name, one Undo step. An SVG whose text names a family this document does not
+5. Choose the image tool, pick an SVG of your own (Image tool or **Images → PNG, JPEG, TIFF, PDF or
+   SVG file**) and click on the page: it lands at its natural size, its file stored under `images/`
+   with a `.svg` name, one Undo step. An SVG whose text names a family this document does not
    declare (or right-to-left text, or a character its face lacks), a script, an embedded picture,
    a filter or a mask, a style sheet or animation, or one that does not read, is refused and
    nothing changes (the editor says the file was refused): declare its font with `\font` or
@@ -2474,8 +2468,8 @@ running head and folio.
 
 1. On page 2, click in the article and type: the text runs on through page 3's left column and
    page 4's two columns. Undo restores the bytes. The running head and the folio take no caret.
-2. With **Select objects**, click the article's frame on page 2, type `2.5in` in **Height** and
-   press Enter: the article composes again through its three frames. Undo.
+2. With **Select objects**, click the article's frame on page 2, type `2.5` in **Height (in)** and
+   press **Apply geometry**: the article composes again through its three frames. Undo.
 3. Choose **File → Export…** and press **Preflight**: no story blocks export. **Download PDF
    proof** writes the four pages.
 4. **File → Download Project** keeps the source with its fonts and its river image. Open it
