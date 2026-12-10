@@ -449,6 +449,13 @@ goes first, and one leaving the text empty refuses (UNSUPPORTED_EMPTY_BLOCK).
   the caret is at the rest's first text. A rest starting at a call holding no text (a mark, an
   object, a reference, a field), or a selection ending at a scope's edge, refuses
   (UNSUPPORTED_STRUCTURED_BOUNDARY).
+- A text's edges are where it stops showing. Whitespace, a `\space` of no kind and a line break
+  show nothing at a paragraph's edge, so Enter before only those is Enter at the end, and after
+  only those Enter at the start; the heading, item or caption keeps them as written
+  (`\heading{Title|\space{}}` → `\heading{Title\space{}}⏎⏎\blankline{}`). A space typed at a
+  heading's end is invisible, so Enter just before it is at the end the person sees. Word would
+  split there and leave a second heading holding only the space; a heading that shows nothing
+  has no text, and Litryn has no empty heading.
 
 Enter over a selection holding a note's whole mark or a whole inline object, in an ordinary
 paragraph of a story's or block's flow, deletes it as written and breaks there
