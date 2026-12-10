@@ -1433,12 +1433,21 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    moves down with its line, in front of the text, which takes no room for it. Choose **Select
    objects** and drag the ellipse: only its `x:` and `y:` change; drag its corner: only its width
    and height. **Draw text frame** there refuses, naming **Page › Add Page**. Undo the two drags.
+   Press Enter after the paragraph's last word, type a second paragraph, and drag the ellipse down
+   onto its first line: its whole `\ellipse(…)` goes to the start of that line, its `x:` and `y:`
+   written from there, one Undo step, and Undo puts it back.
 8. In **Layers**, **In text** lists the rectangle and the ellipse, each `· free`. Choose the
    rectangle: Properties shows its Anchor, X, Y, Width, Height, Fill and Stroke as Source writes
-   them. Type `90pt` in **Width** and press Enter: only its `width:` changes, one Undo step. Choose
+   them. Type `90pt` in **Width** and press Enter: only its `width:` changes, one Undo step.
+   Choose another row, scroll the page away and press Ctrl+Z: the width goes back, and the
+   rectangle is selected again, the page scrolled to it; Ctrl+Y does the same at `90pt`. Choose
    **Above, on lines of its own** in **Anchor**: its `x:` and `y:` go and a blank line parts it from
-   the text, one Undo step; Undo brings back every byte. Press Shift+F10 on its row and choose
-   **Show in Source**: its whole `\rectangle(…)` is selected. Undo each step.
+   the text, one Undo step; Undo brings back every byte. With the rectangle chosen, **Float** on
+   the action bar is pressed: press it, and the rectangle goes back into its line, `anchor:`, `x:`
+   and `y:` gone, one Undo step. Press **Float** again: the rectangle stays where it is painted,
+   its call moved to the start of its line with `anchor: free` and the `x:` and `y:` that keep it
+   there, one Undo step. Press Shift+F10 on its row and choose **Show in Source**: its whole
+   `\rectangle(…)` is selected. Undo each step.
 
 Rules: [\rectangle](LANGUAGE.md#rectangle), [\line](LANGUAGE.md#line),
 [\path](LANGUAGE.md#path-move-to-close), [outlines](LANGUAGE.md#union-intersect-subtract).
@@ -1769,7 +1778,10 @@ it.
    change, `fit: contain` kept. Drag the can's corner: its group writes its new `width:` and
    `height:` and `fit: stretch`, the can stretched to the box. Drag the post's corner: it writes
    one `width:`, its height following. In **Layers › In text** each is listed; choose the post and set **Anchor** to **Top of its
-   column**: it stands at the column's top, its `x:` and `y:` gone, one Undo step. Undo each.
+   column**: it stands at the column's top, its `x:` and `y:` gone, one Undo step. Undo each.   Back on the first page, with **Select objects** press the green cone in its line and drag it
+   right along that line: a blue drop caret shows the place in the text under the pointer, and on
+   release `\cone(alt: "Green cone")` is written there, the space it stood between going with it,
+   one Undo step. Release it over no text and it stays, the canvas line saying so. Undo.
 15. Objects in their line in a tagged PDF. Open **Export…**, run the preflight and press
    **Download PDF proof**. With poppler, `pdfinfo -struct-text` lists the red can, the green cone,
    the star, the beacon and the amber flag each as a `Figure` read where it stands among its
