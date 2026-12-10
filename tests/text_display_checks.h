@@ -128,7 +128,7 @@ static bool frame_display_check(const litryn_glyph_geometry_result *geometry,
               litryn_text_display_cluster_at(&v, i).geometry.inline_end ==
                   g->clusters[i].inline_end &&
               litryn_text_display_cluster_at(&v, i).first_mapping ==
-                  c->clusters[g->clusters[i].source_cluster].first_mapping);
+                  litryn_line_compose_cluster_at(c, g->clusters[i].source_cluster).first_mapping);
     }
     test_allocator_state memory = {0};
     litryn_text_display *copy;
@@ -273,7 +273,8 @@ static bool display_check(const litryn_glyph_geometry_result *geometry,
     CHECK(v.draw_count == g->glyph_count && v.page_count == g->page_count);
     for (size_t i = 0; i < v.draw_count; ++i)
     {
-        const litryn_line_compose_run *r = &c->runs[c->clusters[g->glyphs[i].source_cluster].run];
+        const litryn_line_compose_run *r =
+            &c->runs[litryn_line_compose_cluster_at(c, g->glyphs[i].source_cluster).run];
         const litryn_text_draw_style style_record =
             litryn_text_display_style_at(&v, litryn_text_display_draw_at(&v, i).style);
         const litryn_text_draw_style *style = &style_record;
