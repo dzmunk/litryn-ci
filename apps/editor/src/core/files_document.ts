@@ -40,8 +40,6 @@ export interface FilesDeps {
     };
     /** The source as the person sees it, a composition's draft included. */
     draft(): string;
-    /** Another document begins to load in place of this one (core/load_caret.ts). */
-    loadBegins(): void;
     retire(): void;
     checkpoint(snapshot: Snapshot): void;
     /** Shows a message (messages/say.ts): a refusal unless `kind` says otherwise. */
@@ -124,7 +122,6 @@ export async function replaceDocument(
         return null;
     }
     if (!mayReplace(f, current)) return null;
-    deps.loadBegins();
     session.setBusy(true);
     deps.status();
     try {

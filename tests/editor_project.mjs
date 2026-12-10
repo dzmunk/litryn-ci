@@ -367,8 +367,6 @@ const filesDeps = (fake) => ({
     },
     draft: () => fake.view.state.doc.toString(),
     retire: () => fake.retire(),
-    // A new document's caret is placed when its first page is ready (load_caret.ts).
-    loadBegins() {},
     checkpoint: (snapshot) => fake.checkpoint(snapshot),
     message: (text) => fake.message(text),
     status: () => fake.status(),

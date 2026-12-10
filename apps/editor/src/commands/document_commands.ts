@@ -60,6 +60,7 @@ export function find({ services, events }: CommandContext, replace: boolean) {
 export async function newDocument({ services, events }: CommandContext) {
     events.emit('close-dialog', 'new-publication');
     const previous = services.session.current?.document;
+    services.caretOnNewDocument();
     await services.files.replaceDocument('new', {});
     const current = services.session.current;
     if (current && current.document !== previous) services.hideSource();

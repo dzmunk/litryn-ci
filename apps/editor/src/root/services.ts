@@ -6,7 +6,6 @@ import type { Registry } from '../commands/registry';
 import { declaredIn } from '../edits/close_names';
 import { parseCommandSchema } from '../edits/completion';
 import { createFilesService, type FilesService } from '../core/files';
-import { createLoadCaret, type LoadCaret } from '../core/load_caret';
 import { createProblemMarks, type ProblemMarks } from '../core/problem_marks';
 import { createPublicationService, type PublicationService } from '../core/publication';
 import { createQueriesService, type QueriesService } from '../core/queries';
@@ -22,7 +21,6 @@ import type { Events } from '../state/events';
 import type { Formats, ModelState, SourceFormat } from '../state/slices';
 import type { Writer } from '../state/store';
 import { ConnectionLost, refusal } from '../messages/say';
-import { tabStorage } from '../state/preferences';
 import { createTransport, type Transport } from '../transport';
 import type { Ui } from '../ui';
 import { createProblemPopover } from '../ui/canvas/problem_popover';
@@ -38,7 +36,6 @@ export interface Parts {
     queries: QueriesService;
     recovery: Pick<RecoveryService, 'checkpoint'>;
     marks: ProblemMarks;
-    caret: LoadCaret;
 }
 
 /** What the root gives the services: its elements and events, and the views they report to. */
@@ -50,6 +47,8 @@ interface ServiceRoot {
     readonly model: Writer<ModelState>;
     /** The source pane's own views (`ui/source/`) the projection renders with. */
     readonly sourceViews: SourceViews;
+    /** A document New made takes its caret on its first publication, once. */
+    readonly caret: { wanted(): boolean; placed(): void };
     /** The shell's legacy owner, created before the services. */
     ui(): Ui;
     commands(): Registry;
@@ -110,7 +109,7 @@ function createPublication(root: ServiceRoot, parts: Parts) {
                 return parts.input.continuation.pending;
             },
         },
-        loadCaret: { place: (win) => parts.caret.place(win) },
+        newDocumentCaret: root.caret,
         stageTiming: root.stageTiming,
         fitWidth: () => root.ui().fitWidth,
         applyZoom: (target, keepCaret) => root.ui().applyZoom(target, keepCaret),
@@ -138,7 +137,6 @@ function createInput(root: ServiceRoot, parts: Parts) {
         rest: parts.rest,
         onPage: () => root.ui().activePane === 'document',
         takePage: () => (root.ui().activePane = 'document'),
-        moved: () => parts.caret.moved(),
         shortcut: (event) => root.ui().shortcut(event),
         history: (redo) => void root.commands().run(redo ? 'edit.redo' : 'edit.undo'),
         problem: (invocation, x, y) => parts.marks.open(invocation, x, y),
@@ -178,7 +176,6 @@ function createFiles(root: ServiceRoot, parts: Parts) {
             return parts.input.continuation;
         },
         draft: () => parts.source.draft(),
-        loadBegins: () => parts.caret.begin(),
         retire: () => parts.publication.retire(),
         checkpoint: (snapshot) => parts.recovery.checkpoint(snapshot),
         message: (text, kind) => root.ui().message(text, kind),
@@ -286,40 +283,4 @@ export function createServices(root: ServiceRoot, parts: Parts) {
         chosen: root.inText,
     });
     parts.marks = createMarks(root, parts);
-    parts.caret = createLoadCaret(loadCaretDeps(root, parts));
-}
-
-/** Where a document's caret goes when it loads: the worker maps it, Source's text measures it. */
-function loadCaretDeps(root: ServiceRoot, parts: Parts) {
-    const reveal = (body: Record<string, unknown>) =>
-        parts.session.ask(() =>
-            parts.transport.post('reveal', {
-                kind: 'format',
-                component: false,
-                wrapper: 0,
-                state: 0,
-                ...body,
-            }),
-        );
-    return {
-        current: () => parts.session.current,
-        text: () => parts.source.text(),
-        length: () => parts.source.view.state.doc.length,
-        async sourceOf(target: string[], document: string, revision: string) {
-            const reply = await parts.session.querySourceAt(target, false, document, revision);
-            return reply.status ? null : (reply.postSelection ?? null);
-        },
-        async pageOf(from: number, to: number, document: string, revision: string) {
-            const target = Array(10).fill('0') as string[];
-            const reply = await reveal({ document, revision, visual: false, target, from, to });
-            return reply.status ? null : (reply.reveal ?? null);
-        },
-        page: () => parts.publication.frame.contentWindow,
-        onRest: (listener: () => void) => void parts.rest.onRest(listener),
-        storage: tabStorage(),
-        get host() {
-            return root.hosts.root.ownerDocument;
-        },
-        dialogOpen: () => !!root.hosts.root.querySelector('dialog[open]'),
-    };
 }
