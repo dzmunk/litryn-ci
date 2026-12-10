@@ -2,14 +2,10 @@
 // (ui/shell/recovery_item.ts) and loads when first opened: the choice to keep copies in this tab,
 // its state line, and each kept copy with Restore, Download and Discard. Local recovery itself is
 // a core service the root hands over as a `RecoveryPort`.
-import recoveryCss from './recovery_panel.css?text';
+import './recovery_panel.css';
 import { fault, say, shown } from '../../messages/say';
-import { adoptSheet } from '../kit/adopt_sheet';
 import { button } from '../kit/button';
 import { make } from '../kit/dom';
-
-// The panel's stylesheet comes with this part, adopted before the panel is built.
-adoptSheet(recoveryCss);
 
 /** One kept copy as the panel lists it. */
 export interface RecoveryRow {

@@ -643,28 +643,6 @@ typedef struct litryn_live_paragraph_scope
 litryn_result litryn_live_paragraph_scopes(litryn_live_session *, litryn_live_edit_target,
                                            litryn_source_id *, litryn_vector *out);
 
-/* What the one paragraph the target selects resolves to where it starts (LANGUAGE §6), as the
- * publication composed it: its text's `font-family` (decoded UTF-8 in the publication's text,
- * valid until its next edit), size, weight, tracking and baseline shift, and its paragraph's
- * leading (`leading` false where no rule writes one: it follows the face), spaces and indents.
- * `known` false where the target selects more than one paragraph. Read-only; grants no edit
- * authority. */
-typedef struct litryn_live_paragraph_values
-{
-    bool known, leading;
-    const unsigned char *font_family;
-    size_t font_family_length;
-    litryn_quantity_length font_size, baseline_shift;
-    litryn_quantity_rational tracking;
-    unsigned weight;
-    /* By litryn_publishing_paragraph_field: leading, space before, space after. */
-    litryn_quantity_length lengths[LITRYN_PUBLISHING_PARAGRAPH_LENGTHS];
-    litryn_quantity_length start_indent, first_indent, end_indent;
-} litryn_live_paragraph_values;
-
-litryn_result litryn_live_paragraph_resolve(litryn_live_session *, litryn_live_edit_target,
-                                            litryn_live_paragraph_values *);
-
 /* The \\list nearest round the one paragraph the target selects (LANGUAGE §6 "Lists"), and the
  * source it is written in; an invalid handle when the paragraph stands in no list, the target
  * selects more than one paragraph, or a script made the list. Source-only; grants no edit
