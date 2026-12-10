@@ -1,4 +1,3 @@
-import type { CaretMove } from './core/visual_continuation';
 import type { TypedKind } from './core/typing_rest';
 import type { FrameTextState } from './edits/geometry';
 import type { ProblemMark } from './protocol';
@@ -21,27 +20,15 @@ export type NativePreview = {
         count: number,
     ) => { target: string[]; action: number; consumed: number } | null;
     positionInput: (token: string) => boolean;
-    /** Moves the caret by a caret key carried while an edit landed, or one that waited for
-     * pending pages (an arrow, Home, End, PageUp, PageDown, or Ctrl+A as `a` with `unit`); false
-     * with no caret. `completed`: every page is exact, so it never waits for them again. */
-    moveCaret?: (token: string, move: CaretMove & { completed?: boolean }) => boolean;
+    /** Moves the caret by a caret key carried while an edit landed; false with no caret. */
+    moveCaret?: (token: string, move: { key: string; shift: boolean; unit: boolean }) => boolean;
     inspectionSelection: (token: string) => string[] | null;
-    /** Moves the selection to native stops, in view; the keyboard comes too unless `take` is
-     * false. */
-    revealSelection: (
-        token: string,
-        target: string,
-        anchor: string,
-        focus: string,
-        take?: boolean,
-    ) => boolean;
+    revealSelection: (token: string, target: string, anchor: string, focus: string) => boolean;
     /** Find's matches as [anchor, focus] stops, painted under the selection; [] clears them. */
     findHighlights?: (token: string, ranges: readonly (readonly [string, string])[]) => number;
     identity: { revision: string; publication: string; resources: string; generation: string };
     focusInput: (token: string) => boolean;
-    /** The keyboard to the page's caret, or a caret placed at the first editable text when
-     * there is none; with `take` false the caret shows without the keyboard. */
-    focusOwner: (token: string, take?: boolean) => boolean;
+    focusOwner: (token: string) => boolean;
     /** The text position under client point (x, y) as a collapsed edit target of this
      * publication, with the drop caret drawn there and the selection left as it is; null (no
      * point, or no editable text there) takes the drop caret away. */
@@ -134,8 +121,6 @@ declare global {
             continuing: (frame: Window) => boolean;
             /** Input typed while an edit lands: text, a paste, an action or a cancel. */
             pending: (frame: Window, kind: string, value?: unknown) => void;
-            /** A caret key whose move reaches a page still pending: made once every page is. */
-            complete: (frame: Window, move: CaretMove) => void;
             /** The page's input field left focus. */
             blurred: (frame: Window) => void;
             ready: (frame: Window) => void;
