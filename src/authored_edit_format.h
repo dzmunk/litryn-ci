@@ -72,11 +72,13 @@ bool litryn_edit_format_effective(litryn_authored_profile_context context,
 /* With `spans`, a span the range crosses or holds is a scope of its own source header
  * (source_header), closed and reopened as a fixed scope is, a \\link too (a container: never
  * split by a break); without, it is a container the range stays within. Only a planner that
- * copies those headers from the source passes `spans`. */
+ * copies those headers from the source passes `spans`. With `crossing`, a `\\block` or
+ * `\\format` the range crosses is no boundary: a planner wrapping each selected fragment in its
+ * own context (formatting set on) writes inside and outside it alike. */
 litryn_result
 litryn_edit_format_projection_scopes(const litryn_authored_paragraph_text_request *r,
                                      const litryn_authored_profile_projection *projection,
-                                     bool spans, litryn_edit_format_scope *scopes,
+                                     bool spans, bool crossing, litryn_edit_format_scope *scopes,
                                      litryn_authored_edit_measurement *work,
                                      litryn_authored_edit_capability *capability);
 

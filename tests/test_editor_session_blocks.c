@@ -352,7 +352,7 @@ static bool quote_typing(void)
 }
 
 /* A `\space(kind)` is one character to the caret: no stop falls inside its three bytes and text
- * typed after it lands after the construct. Backspace after any explicit space is refused. */
+ * typed after it lands after the construct, and Backspace after it deletes it whole. */
 static bool space_kind_editing(void)
 {
     static const char source[] = "\\paginate(s){a\\space(thin)b}\n";
@@ -394,14 +394,22 @@ static bool space_kind_editing(void)
                                    .length = step ? 0 : 1};
         litryn_editor_receipt receipt;
         CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
-        /* Backspace after an explicit space is refused, as for \\space{}, and changes nothing. */
-        CHECK(step ? receipt.status != LITRYN_OK && !receipt.update.committed
-                   : receipt.status == LITRYN_OK && receipt.update.committed);
-        CHECK(bytes_are(session, step ? source : "\\paginate(s){a\\space(thin)Xb}\n"));
+        CHECK(receipt.status == LITRYN_OK && receipt.update.committed);
+        if (!bytes_are(session, step ? "\\paginate(s){ab}\n" : "\\paginate(s){a\\space(thin)Xb}\n"))
+        {
+            size_t length = 0;
+            const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+            fprintf(stderr, "space kind: step %u wrote %.*s\n", step, (int)length,
+                    (const char *)bytes);
+            CHECK(false);
+        }
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
         litryn_editor_session_destroy(session);
         CHECK(!memory.live_count);
     }
-    puts("PASS \\space(kind) is one character to the caret; typing after it keeps it");
+    puts("PASS \\space(kind) is one character to the caret; typing after it keeps it, Backspace "
+         "after it deletes it whole; equal to cold");
     return true;
 }
 
@@ -528,9 +536,9 @@ static bool note_stop_after(litryn_editor_session *session, size_t at, size_t *o
     return false;
 }
 
-/* Edits at the edges of a collected note's paragraphs: Backspace at its body's start, Delete at
- * its end and Backspace at its second paragraph's start refuse, leaving the bytes; Enter inside it
- * splits its paragraph between the note's braces, and is undone. */
+/* Edits at the edges of a collected note's paragraphs: Backspace at its body's start and Delete at
+ * its end do nothing, leaving the bytes; Enter inside it splits its paragraph between the note's
+ * braces, and Backspace at its second paragraph's start joins the two, each undone. */
 static bool endnote_edge_editing(void)
 {
     static const char prefix[] = "\\paginate(s){A\\endnote{";
@@ -552,10 +560,13 @@ static bool endnote_edge_editing(void)
         size_t at;
         bool after;
         litryn_live_edit_action action;
-    } cases[] = {{6, false, LITRYN_LIVE_EDIT_DELETE_BACKWARD},
-                 {10, true, LITRYN_LIVE_EDIT_DELETE_FORWARD},
-                 {7, false, LITRYN_LIVE_EDIT_PARAGRAPH_BREAK},
-                 {8, false, LITRYN_LIVE_EDIT_DELETE_BACKWARD}};
+        const char *expected; /* NULL: nothing done. */
+    } cases[] = {{6, false, LITRYN_LIVE_EDIT_DELETE_BACKWARD, NULL},
+                 {10, true, LITRYN_LIVE_EDIT_DELETE_FORWARD, NULL},
+                 {7, false, LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
+                  "\\paginate(s){A\\endnote{A\n\nb\n\nCd} b.\n\n\\endnotes\n}\n"},
+                 {8, false, LITRYN_LIVE_EDIT_DELETE_BACKWARD,
+                  "\\paginate(s){A\\endnote{AbCd} b.\n\n\\endnotes\n}\n"}};
 
     size_t sequence = 1;
     for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k)
@@ -574,11 +585,12 @@ static bool endnote_edge_editing(void)
             fprintf(stderr, "edge edit %zu wrote outside its note: [%.*s]\n", k, (int)length,
                     (const char *)bytes);
         CHECK(inside);
-        /* Only Enter commits, splitting the body's first paragraph inside the note; the others
-         * would cross the body's edge or join its paragraphs, which is refused. */
-        CHECK(committed == (cases[k].action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK));
-        CHECK(!committed ||
-              bytes_are(session, "\\paginate(s){A\\endnote{A\n\nb\n\nCd} b.\n\n\\endnotes\n}\n"));
+        /* The keys at the body's edges would cross it and do nothing. */
+        if (committed != (cases[k].expected != NULL))
+            fprintf(stderr, "edge edit %zu %s: [%.*s]\n", k, committed ? "committed" : "refused",
+                    (int)length, (const char *)bytes);
+        CHECK(committed == (cases[k].expected != NULL));
+        CHECK(!committed || bytes_are(session, cases[k].expected));
         if (committed)
         {
             litryn_editor_command undo = {.sequence = sequence++,
@@ -592,7 +604,8 @@ static bool endnote_edge_editing(void)
     }
     litryn_editor_session_destroy(session);
     CHECK(!memory.live_count);
-    puts("PASS Enter splits a collected note's paragraph in place; edits across its edges refuse");
+    puts("PASS Enter splits a collected note's paragraph in place and Backspace joins its "
+         "paragraphs; the keys at its edges do nothing");
     return true;
 }
 
@@ -991,6 +1004,13 @@ static bool one_inserted(const char *a, size_t a_length, const char *b, size_t b
  * rule), or refuse with the bytes kept, each equal to a cold compile: a caret never stands in the
  * unshown indentation, a line ending typed there takes the shared indentation, and Backspace at a
  * line's start or Delete at its end joins the lines with the indentation between. */
+static bool bytes_equal(litryn_editor_session *s, const char *expected)
+{
+    size_t length = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(s, &length);
+    return length == strlen(expected) && !memcmp(bytes, expected, length);
+}
+
 static bool verbatim_indented_editing(void)
 {
     static const char source[] = "\\paginate(s){Lead.\n\n"
@@ -1028,7 +1048,9 @@ static bool verbatim_indented_editing(void)
           litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
     const size_t stops = geometry.count * 2;
     litryn_editor_session_destroy(session);
-    size_t changed[4] = {0}, joined[2] = {0};
+    size_t changed[4] = {0}, joined[2] = {0}, edges[2] = {0};
+    static const char joined_lead[] =
+        "\\paginate(s){Lead.ab\\newline{}\\space{}\\space{}cd\\newline{}\\newline{}ef\n\nLast.}\n";
     for (size_t i = 0; i < stops; ++i)
     {
         for (int kind = 0; kind < 4; ++kind)
@@ -1070,10 +1092,26 @@ static bool verbatim_indented_editing(void)
                 if (!committed)
                     CHECK(bytes_are(session, source));
             }
-            if (committed)
+            /* Backspace at the block's start, or Delete at "Lead."'s end, joins the block to
+             * "Lead." as text, its lines kept as line breaks (EDITING "The general edit"). */
+            if (committed && kind >= 2 && bytes_equal(session, joined_lead))
+            {
+                ++edges[0];
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+            }
+            else if (committed)
             {
                 CHECK(verbatim_shown(session, after, sizeof(after), &after_length));
                 bool exact = after_length == before_length && !strcmp(after, before);
+                /* Delete at its end, or Backspace at "Last."'s start, takes "Last." into its
+                 * last line. */
+                if (!exact && kind >= 2 &&
+                    one_inserted(before, before_length, after, after_length, "Last."))
+                {
+                    exact = true;
+                    ++edges[1];
+                }
                 if (!exact && kind < 2)
                 {
                     exact =
@@ -1099,7 +1137,8 @@ static bool verbatim_indented_editing(void)
             litryn_editor_session_destroy(session);
         }
     }
-    CHECK(changed[0] && changed[1] && changed[2] && changed[3] && joined[0] && joined[1]);
+    CHECK(changed[0] && changed[1] && changed[2] && changed[3] && joined[0] && joined[1] &&
+          edges[0] == 2 && edges[1] == 2);
     CHECK(!memory.live_count && !memory.metadata_error);
     printf("PASS indented verbatim: %zu letters, %zu line breaks, %zu Backspaces (%zu joins) and "
            "%zu Deletes (%zu joins) shown exactly\n",

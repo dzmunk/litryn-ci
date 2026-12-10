@@ -1005,156 +1005,6 @@ static litryn_result free_options_move(litryn_editor_session *s, litryn_u64 revi
                           : r;
 }
 
-/* Whether object call `command` stands on lines of its own (`anchor:` above, top or bottom, as
- * written). */
-static litryn_result written_apart(litryn_editor_session *s, litryn_u64 revision,
-                                   litryn_source_id id, litryn_authored_handle command, bool *apart)
-{
-    const litryn_source *source = litryn_live_source(s->live);
-    litryn_authored_origin anchor = {0};
-    char kind[8] = {0};
-    litryn_result r = litryn_semantic_option_origin(source, id, litryn_live_authored(s->live),
-                                                    command, "anchor", &anchor);
-    if (r == LITRYN_OK && anchor.length && anchor.length < sizeof(kind))
-    {
-        r = litryn_source_copy(source, revision, anchor.start, anchor.length, kind);
-    }
-    *apart = !strcmp(kind, "above") || !strcmp(kind, "top") || !strcmp(kind, "bottom");
-    return r;
-}
-
-/* What leaves the source with an object's call [at, end) when the call moves: [*from, *until),
- * the call with a space that would stand doubled or at a line's end, or for one on lines of its
- * own the blank line after it (before it, last in its text). */
-static litryn_result call_taken(litryn_editor_session *s, litryn_u64 revision, size_t at,
-                                size_t end, bool apart, size_t *from, size_t *until)
-{
-    const litryn_source *source = litryn_live_source(s->live);
-    const size_t length = litryn_live_get(s->live).source_length;
-    char before[2] = {0}, after[2] = {0};
-    const size_t back = at < 2 ? at : 2, ahead = length - end < 2 ? length - end : 2;
-    litryn_result r =
-        back ? litryn_source_copy(source, revision, at - back, back, before + 2 - back) : LITRYN_OK;
-    r = r == LITRYN_OK && ahead ? litryn_source_copy(source, revision, end, ahead, after) : r;
-    *from = at;
-    *until = end;
-    if (apart && after[0] == '\n' && after[1] == '\n' &&
-        (before[1] == '\n' || before[1] == '{' || !back))
-    {
-        *until += 2;
-    }
-    else if (apart && before[0] == '\n' && before[1] == '\n' && (after[0] == '}' || !ahead))
-    {
-        *from -= 2;
-    }
-    else if (!apart && before[1] == ' ' &&
-             (after[0] == ' ' || after[0] == '\n' || after[0] == '}' || !ahead))
-    {
-        *from -= 1;
-    }
-    else if (!apart && after[0] == ' ' && (before[1] == '\n' || before[1] == '{' || !back))
-    {
-        *until += 1;
-    }
-    return r;
-}
-
-/* A free object's call `o` carried to the start of the line of its page's text nearest `point`,
- * paper-local on its page (litryn_live_free_anchor), its `x` and `y` written from there and
- * `changes` (`count` at most 16) besides, as edits[0..*parts) into `bytes`: the call taken from
- * its place (call_taken, `apart` its anchor as written) and written there, or, where that line
- * starts at the call, written in place of it and what leaves with it. *parts is zero, nothing
- * planned, where no line of the text stands on the page or the page is no paginate's, and for a
- * move from `was` (not NULL) where the line is in its anchor paragraph or is the line nearest
- * `was`: a nudge along the line it stands by keeps its anchor, a move to another line of another
- * paragraph anchors it there. */
-static litryn_result free_reanchor(litryn_editor_session *s, litryn_u64 revision,
-                                   litryn_source_id id, const litryn_publishing *graph,
-                                   const litryn_live_text_object *o, bool apart,
-                                   const litryn_quantity_length point[2],
-                                   const litryn_quantity_length *was,
-                                   const litryn_option_change *changes, size_t count,
-                                   litryn_vector *bytes, litryn_source_edit edits[2], size_t *parts)
-{
-    *parts = 0;
-    litryn_publishing_view view;
-    litryn_live_free_place place = {0};
-    litryn_result r =
-        count <= 16 ? litryn_publishing_get(graph, &view) : LITRYN_ERROR_INVALID_ARGUMENT;
-    if (r == LITRYN_OK && o->frame >= view.frame_count)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_live_free_place before = {.story = o->story, .paragraph = o->paragraph};
-    const size_t page = r == LITRYN_OK ? view.frames[o->frame].page : 0;
-    r = r == LITRYN_OK ? litryn_live_free_anchor(s->live, revision, graph, page, point, &place) : r;
-    r = r == LITRYN_OK && was
-            ? litryn_live_free_anchor(s->live, revision, graph, page, was, &before)
-            : r;
-    if (r == LITRYN_ERROR_INVALID_ARGUMENT || place.paragraph == SIZE_MAX ||
-        (was && place.story == o->story && place.paragraph == o->paragraph) ||
-        (was && place.story == before.story && place.at == before.at))
-    {
-        return r == LITRYN_ERROR_INVALID_ARGUMENT ? LITRYN_OK : r;
-    }
-    /* Its options there: `x` and `y` from that line, and the changes given. */
-    char spelled[2][128];
-    litryn_option_change all[18];
-    if (count)
-    {
-        memcpy(all, changes, count * sizeof(*changes));
-    }
-    for (size_t k = 0; r == LITRYN_OK && k < 2; ++k)
-    {
-        r = litryn_publishing_length_spelling(k ? place.y : place.x, spelled[k],
-                                              sizeof(spelled[k]));
-        all[count + k] = (litryn_option_change){.name = k ? "y" : "x",
-                                                .spelling = (const unsigned char *)spelled[k],
-                                                .length = strlen(spelled[k])};
-    }
-    litryn_vector planned = {0};
-    litryn_source_edit edit = {0};
-    size_t from = 0, until = 0;
-    r = r == LITRYN_OK ? litryn_vector_init(&planned, s->allocator, 1, 1) : r;
-    r = r == LITRYN_OK ? litryn_options_plan(s->allocator, litryn_live_source(s->live), id,
-                                             revision, litryn_live_authored(s->live), o->command,
-                                             NULL, all, count + 2, &planned, &edit)
-                       : r;
-    r = r == LITRYN_OK ? call_taken(s, revision, o->at, o->at + o->length, apart, &from, &until)
-                       : r;
-    const size_t end = o->at + o->length;
-    if (r == LITRYN_OK && (edit.start < o->at || edit.delete_length > end - edit.start))
-    {
-        r = LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const size_t length = o->length - edit.delete_length + edit.insert_length;
-    r = r == LITRYN_OK ? litryn_vector_reserve(bytes, length) : r;
-    if (r == LITRYN_OK)
-    {
-        /* The call as it will read, written at the line's start and taken from its place, or, where
-         * that line starts at the call, written in place of it and what leaves with it. */
-        char *call = bytes->data;
-        const size_t head = edit.start - o->at, tail = end - edit.start - edit.delete_length;
-        r = litryn_source_copy(litryn_live_source(s->live), revision, o->at, head, call);
-        memcpy(call + head, edit.insert, edit.insert_length);
-        r = r == LITRYN_OK ? litryn_source_copy(litryn_live_source(s->live), revision, end - tail,
-                                                tail, call + head + edit.insert_length)
-                           : r;
-        const bool there = place.at >= from && place.at <= until;
-        const litryn_source_edit taken = {.start = from,
-                                          .delete_length = until - from,
-                                          .insert = there ? call : NULL,
-                                          .insert_length = there ? length : 0};
-        const litryn_source_edit placed = {
-            .start = place.at, .insert = call, .insert_length = length};
-        edits[0] = place.at < from ? placed : taken;
-        edits[1] = place.at < from ? taken : placed;
-        *parts = r != LITRYN_OK ? 0 : there ? 1 : 2;
-    }
-    litryn_vector_destroy(&planned);
-    return r;
-}
-
 /* A free object moved or resized with Select (EDITOR_APP "Objects in text"): found by its story
  * and its index among the story's figures in the current publication, its values displaced
  * exactly. A drawn rectangle, ellipse or line is moved or resized as drawn
@@ -1235,42 +1085,16 @@ litryn_result litryn_editor_session_free_move_command(litryn_editor_session *s,
                                                c->to, &spelled, &edit)
                            : r;
     }
-    /* Moved out of its anchor's paragraph, it anchors at the line nearest its top left there. */
-    litryn_vector carried = {0};
-    litryn_source_edit edits[2];
-    size_t parts = 0;
-    r = r == LITRYN_OK && !c->to && o.placed ? litryn_vector_init(&carried, s->allocator, 1, 1) : r;
-    if (r == LITRYN_OK && !c->to && o.placed)
-    {
-        litryn_quantity_length point[2];
-        for (size_t k = 0; r == LITRYN_OK && k < 2; ++k)
-        {
-            litryn_quantity_outcome outcome;
-            litryn_quantity sum;
-            r = litryn_quantity_binary(
-                (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = o.top_left[k]},
-                (litryn_quantity){.kind = LITRYN_QUANTITY_LENGTH, .as.length = delta[k]},
-                LITRYN_AUTHORED_OPERATOR_ADD, &outcome, &sum);
-            r = r == LITRYN_OK && outcome != LITRYN_QUANTITY_EVALUATED ? LITRYN_ERROR_LIMIT : r;
-            point[k] = sum.as.length;
-        }
-        r = r == LITRYN_OK ? free_reanchor(s, c->revision, view.source_id, report.result, &o, false,
-                                           point, o.top_left, NULL, 0, &carried, edits, &parts)
-                           : r;
-    }
     litryn_publishing_report_destroy(&report);
     if (r == LITRYN_OK)
     {
         const litryn_live_state state = litryn_live_get(s->live);
-        r = parts
-                ? litryn_live_apply_structural(s->live, state.epoch, c->revision, edits, parts, out)
-            : drawn ? litryn_live_apply_structural(s->live, state.epoch, c->revision, plan.edits,
-                                                   plan.count, out)
-                    : litryn_live_apply_structural(s->live, state.epoch, c->revision, &edit,
-                                                   edit.delete_length || edit.insert_length ? 1 : 0,
-                                                   out);
+        r = drawn ? litryn_live_apply_structural(s->live, state.epoch, c->revision, plan.edits,
+                                                 plan.count, out)
+                  : litryn_live_apply_structural(s->live, state.epoch, c->revision, &edit,
+                                                 edit.delete_length || edit.insert_length ? 1 : 0,
+                                                 out);
     }
-    litryn_vector_destroy(&carried);
     litryn_vector_destroy(&spelled);
     return r;
 }
@@ -1347,6 +1171,7 @@ litryn_result litryn_editor_session_text_object_set_command(litryn_editor_sessio
     litryn_result r =
         text_object_find(s, c->revision, text, (size_t)(gap - text), c->from, &report, &view, &o);
     const litryn_source_id id = view.source_id;
+    litryn_publishing_report_destroy(&report);
     /* The anchor's conversion: each option it drops that is written and not changed besides. */
     const bool to_free = anchor && !strcmp(anchor, "free");
     const bool to_inline = anchor && (!*anchor || !strcmp(anchor, "inline"));
@@ -1377,40 +1202,19 @@ litryn_result litryn_editor_session_text_object_set_command(litryn_editor_sessio
             changes[count++] = (litryn_option_change){.name = dropped[d]};
         }
     }
-    /* Freed with no `x` or `y` given, it stays where it is painted: its call goes to the start of
-     * the line nearest its top left, its `x` and `y` from there (free_reanchor). */
-    bool placed = false, apart_now = false;
-    for (size_t k = 0; k < count; ++k)
-    {
-        placed = placed || !strcmp(changes[k].name, "x") || !strcmp(changes[k].name, "y");
-    }
-    litryn_vector carried = {0};
-    litryn_source_edit edits[3];
-    size_t parts = 0;
-    if (r == LITRYN_OK && to_free && !o.free && o.placed && !placed)
-    {
-        r = written_apart(s, c->revision, id, o.command, &apart_now);
-        r = r == LITRYN_OK ? litryn_vector_init(&carried, s->allocator, 1, 1) : r;
-        r = r == LITRYN_OK
-                ? free_reanchor(s, c->revision, id, report.result, &o, apart_now, o.top_left, NULL,
-                                changes, count, &carried, edits, &parts)
-                : r;
-    }
-    litryn_publishing_report_destroy(&report);
-    const bool moved = parts;
     litryn_vector bytes = {0};
     litryn_source_edit edit = {0};
     r = r == LITRYN_OK ? litryn_vector_init(&bytes, s->allocator, 1, 1) : r;
-    r = r == LITRYN_OK && !moved
-            ? litryn_options_plan(s->allocator, litryn_live_source(s->live), id, c->revision,
-                                  litryn_live_authored(s->live), o.command, NULL, changes, count,
-                                  &bytes, &edit)
-            : r;
+    r = r == LITRYN_OK ? litryn_options_plan(s->allocator, litryn_live_source(s->live), id,
+                                             c->revision, litryn_live_authored(s->live), o.command,
+                                             NULL, changes, count, &bytes, &edit)
+                       : r;
     /* On lines of its own: a blank line before it after what its paragraph holds before it, and
      * after it before what its line or the next holds after it. */
+    litryn_source_edit edits[3];
+    size_t parts = 0;
     const bool apart =
-        !moved && anchor &&
-        (!strcmp(anchor, "above") || !strcmp(anchor, "top") || !strcmp(anchor, "bottom"));
+        anchor && (!strcmp(anchor, "above") || !strcmp(anchor, "top") || !strcmp(anchor, "bottom"));
     unsigned char after[2] = {'\n', '\n'};
     const size_t end_at = o.at + o.length, source_length = litryn_live_get(s->live).source_length;
     const size_t follow = r == LITRYN_OK && source_length - end_at < 2 ? source_length - end_at : 2;
@@ -1435,7 +1239,7 @@ litryn_result litryn_editor_session_text_object_set_command(litryn_editor_sessio
     {
         edits[parts++] = (litryn_source_edit){.start = o.at, .insert = "\n", .insert_length = 1};
     }
-    if (!moved && (edit.delete_length || edit.insert_length))
+    if (edit.delete_length || edit.insert_length)
     {
         edits[parts++] = edit;
     }
@@ -1469,121 +1273,6 @@ litryn_result litryn_editor_session_text_object_set_command(litryn_editor_sessio
         const litryn_live_state state = litryn_live_get(s->live);
         r = litryn_live_apply_structural(s->live, state.epoch, c->revision, edits, parts,
                                          &receipt->update);
-    }
-    litryn_vector_destroy(&carried);
-    litryn_vector_destroy(&bytes);
-    return r;
-}
-
-/* Whether `byte` may continue a command's name (LANGUAGE §1). */
-static bool name_byte(char byte)
-{
-    return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
-           (byte >= '0' && byte <= '9') || byte == '-';
-}
-
-/* An object written in text carried to the text position a drop names (EDITOR_APP "Objects in
- * text"): `c->target` a collapsed visual target of the current publication, which the session
- * maps to its exact source byte (litryn_live_reveal), proving it this document's editable text.
- * Its whole call moves there as written, its anchor kept: from its place it takes the space that
- * would stand doubled there, or for one on lines of its own (`above`, `top`, `bottom`) the blank
- * line parting it from what follows; there it stands where the drop shows, one on lines of its own
- * parted by blank lines from the text before and after it. A drop on or beside its own place, one
- * inside its own call, or a bare call dropped against a name's letters (which would join its name)
- * refuses. One structural edit, one Undo step. */
-litryn_result litryn_editor_session_text_object_move_command(litryn_editor_session *s,
-                                                             const litryn_editor_command *c,
-                                                             litryn_live_update *out)
-{
-    litryn_publishing_report report = {0};
-    litryn_publishing_view view = {0};
-    litryn_live_text_object o = {0};
-    litryn_result r = text_object_find(s, c->revision, (const char *)c->text, c->length, c->from,
-                                       &report, &view, &o);
-    const litryn_source_id id = view.source_id;
-    litryn_publishing_report_destroy(&report);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    if (c->target.anchor != c->target.focus)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_authored_edit_selection drop = {0};
-    litryn_live_edit_target mapped;
-    r = litryn_live_reveal(s->live,
-                           (litryn_live_format_selection){.visual = true, .target = c->target},
-                           &drop, &mapped);
-    if (r != LITRYN_OK || drop.length)
-    {
-        return r != LITRYN_OK ? r : LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    /* Its anchor as written: on lines of its own or not. */
-    const litryn_source *source = litryn_live_source(s->live);
-    bool apart = false;
-    size_t from = 0, until = 0;
-    r = written_apart(s, c->revision, id, o.command, &apart);
-    const size_t length = litryn_live_get(s->live).source_length, end = o.at + o.length,
-                 to = drop.start;
-    r = r == LITRYN_OK ? call_taken(s, c->revision, o.at, end, apart, &from, &until) : r;
-    /* Two bytes either side of the drop, '\0' past the source's ends. */
-    char prior[2] = {0}, next[2] = {0};
-    const size_t drop_back = to < 2 ? to : 2, drop_ahead = length - to < 2 ? length - to : 2;
-    r = r == LITRYN_OK && drop_back ? litryn_source_copy(source, c->revision, to - drop_back,
-                                                         drop_back, prior + 2 - drop_back)
-                                    : r;
-    r = r == LITRYN_OK && drop_ahead ? litryn_source_copy(source, c->revision, to, drop_ahead, next)
-                                     : r;
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    char last = 0;
-    r = litryn_source_copy(source, c->revision, end - 1, 1, &last);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    /* What it brings: its call, parted from the text before and after when on lines of its own. */
-    const char *lead = !apart || !drop_back || prior[1] == '{'                ? ""
-                       : prior[1] != '\n'                                     ? "\n\n"
-                       : prior[0] == '\n' || prior[0] == '{' || drop_back < 2 ? ""
-                                                                              : "\n";
-    const char *trail = !apart || next[0] == '}' || !drop_ahead ? ""
-                        : next[0] != '\n'
-                            ? "\n\n"
-                            : (next[1] != '\n' && next[1] != '}' && drop_ahead == 2 ? "\n" : "");
-    /* A space the parting blank lines would leave at a line's end or start goes with them. */
-    const size_t space_before = lead[0] == '\n' && lead[1] && prior[1] == ' ',
-                 space_after = trail[0] == '\n' && trail[1] && next[0] == ' ';
-    const size_t place = to - space_before, place_end = to + space_after;
-    if ((place_end >= from && place <= until) || (name_byte(last) && name_byte(next[0])))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_vector bytes = {0};
-    r = litryn_vector_init(&bytes, s->allocator, 1, 1);
-    r = r == LITRYN_OK ? litryn_vector_reserve(&bytes, o.length + 4) : r;
-    if (r == LITRYN_OK)
-    {
-        char *spelled = bytes.data;
-        const size_t lead_length = strlen(lead), trail_length = strlen(trail);
-        memcpy(spelled, lead, lead_length);
-        r = litryn_source_copy(source, c->revision, o.at, o.length, spelled + lead_length);
-        memcpy(spelled + lead_length + o.length, trail, trail_length);
-        const litryn_source_edit taken = {.start = from, .delete_length = until - from};
-        const litryn_source_edit placed = {.start = place,
-                                           .delete_length = place_end - place,
-                                           .insert = spelled,
-                                           .insert_length = lead_length + o.length + trail_length};
-        const litryn_source_edit edits[2] = {place < from ? placed : taken,
-                                             place < from ? taken : placed};
-        if (r == LITRYN_OK)
-        {
-            const litryn_live_state state = litryn_live_get(s->live);
-            r = litryn_live_apply_structural(s->live, state.epoch, c->revision, edits, 2, out);
-        }
     }
     litryn_vector_destroy(&bytes);
     return r;

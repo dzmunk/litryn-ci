@@ -21,24 +21,16 @@ const STANDS: Readonly<Record<string, string>> = {
     inside: 'inside margin',
 };
 
-/** The rows of the chosen object's page, else of the page selected (else the first), in the order
- * the text writes them: an object chosen on another page (on the canvas, or by Undo) shows its
- * own row chosen. */
+/** The rows of the page selected (else the first), in the order the text writes them. */
 function inTextRows(state: EditorState): InTextRow[] {
     const objects = shownTextObjects(state);
     const pages = state.model.publishing?.graph.pages ?? [];
     if (!objects?.length || !pages.length) return [];
+    const page = Math.max(
+        pages.findIndex((p) => p.id === state.selection.page),
+        0,
+    );
     const subject = state.selection.subject;
-    const chosen =
-        subject.kind === 'in-text'
-            ? objects.find((o) => inTextSubject(o, '').key === subject.key)
-            : undefined;
-    const page =
-        chosen?.page ??
-        Math.max(
-            pages.findIndex((p) => p.id === state.selection.page),
-            0,
-        );
     return objects
         .filter((o) => o.page === page)
         .map((o) => {

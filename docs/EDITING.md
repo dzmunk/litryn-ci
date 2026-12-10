@@ -137,12 +137,13 @@ UNSUPPORTED_TARGET, UNSUPPORTED_BODY, UNSUPPORTED_SELECTION, UNSUPPORTED_REPLACE
 UNSUPPORTED_MALFORMED_TEXT, UNSUPPORTED_STRUCTURED_BOUNDARY, UNSUPPORTED_EMPTY_BLOCK,
 UNSUPPORTED_PARAGRAPH, UNSUPPORTED_EMPTY_SIDE, UNSUPPORTED_BOUNDARY_TRIVIA,
 UNSUPPORTED_WORD_SELECTION, UNSUPPORTED_PROFILE, UNSUPPORTED_CREATION_BOUNDARY); invalid or stale
-associations and operational failures are errors. The session names every refusal of an edit on
-a current target to the person, located at the bytes it would have changed: `structure`
-(STRUCTURED_BOUNDARY, CREATION_BOUNDARY, PARAGRAPH, TARGET, BODY), `spacing` (BOUNDARY_TRIVIA),
-`empty` (EMPTY_BLOCK, EMPTY_SIDE), `selection` (SELECTION, WORD_SELECTION, and Enter over a
-selection holding no text), `profile` (PROFILE), `source` (MALFORMED_TEXT, REPLACEMENT), and
-`cell-boundary` for a range across a table cell's edge.
+associations and operational failures are errors. An edit the planners refuse, or whose form they
+cannot read, is [the general edit's](#the-general-edit): a refusal of structure, spacing, an
+emptied side or what a selection spans is a missing edit, not a rule. The session names what
+remains to the person, located at the bytes it would have changed: `profile` (PROFILE), `source`
+(MALFORMED_TEXT, REPLACEMENT), and `cell-boundary` for a range from a table's cell to text outside
+the table. A form the general edit does not rewrite, or its check refusing, is unnamed: an
+internal error, which the edit sweep (`litryn.edit_sweep`) counts as a missing edit.
 
 ### Selection and mapping
 
@@ -222,14 +223,24 @@ header-trivia scopes, comments, malformed and opaque content refuse.
 
 Text inside a `\format` or `\block` takes the wrapper inside its body
 (`ab \format(font-size: 11pt){\strong{cd} ef}`); a scope wholly beside the selection is a
-neighbour. OFF of a wrapper holding a span reopens the span with its own header bytes
+neighbour. ON over a scope's edge (a `\format`, `\block` or `\link` the selection crosses) wraps
+the text on each side in its own context (`a[b \link(x){c]d}` gives
+`a\strong{b }\link(x){\strong{c}d}`); OFF over one refuses with UNSUPPORTED_STRUCTURED_BOUNDARY. OFF of a wrapper holding a span reopens the span with its own header bytes
 (`ab \strong{\format(font-size: 11pt){cd} ef}`, `cd` selected, becomes
 `ab \format(font-size: 11pt){cd}\strong{ ef}`); a header with a line break or comment, or a
 container inside the wrapper, refuses. Where the scope's properties set the mark (`font-weight`
 700 or more, `italic: true`), or a mark the profile does not read (a named style's, `strike`'s,
-the document's) shows on every selected character, ON is a no-op and OFF refuses with
-UNSUPPORTED_PROFILE; where it covers part of the selection, or a named style removes a wrapper's
-mark (`\strong{\format(light){…}}`), both refuse with UNSUPPORTED_PROFILE.
+the document's) shows, the session reads the mark each selected character shows from the
+evaluated text (`litryn_authored_format_override_range_plan`). ON is a no-op where it shows on
+every one, and otherwise wraps, innermost, only the text it does not show on
+(`ab \format(heavy){cd ef}`, `ab cd` selected, becomes `\strong{ab }\format(heavy){cd ef}`;
+`\strong{\format(light){cd}}` becomes `\strong{\format(light){\strong{cd}}}`). OFF is a no-op
+where it shows on none, and otherwise writes the property over the text it shows on, innermost,
+so that no scope around it wins: `\format(font-weight: 400){…}`, `\format(italic: false){…}`,
+`\format(underline: false){…}` or `\format(strike: false){…}`
+(`ab \format(heavy){cd ef}`, `cd` selected, becomes
+`ab \format(heavy){\format(font-weight: 400){cd} ef}`), as Word writes direct formatting over a
+style.
 
 ### Ranges
 
@@ -246,6 +257,87 @@ kept suffix in one state. The caret lands after the payload, AFTER_PREVIOUS. Com
 comment line held whole), configured, malformed, opaque and recovery content, Style, structural
 endpoints and block structure refuse, keeping the range and direction. Trusted plain-text paste
 uses this route.
+
+### The general edit
+
+Any typed edit over a selection that the planners refuse (Delete, Backspace, Cut, typing, Paste
+and Enter over it), and Enter or typing at a caret they refuse, is planned by `edit_general`
+(`litryn_general_edit_plan`) from the selection's source range and the syntax tree. Its ends'
+scope paths (commands and wrappers whose bodies hold them) share a common prefix; below it each
+side has blocks (a heading, `\block`, `\quote`, list, item, note, figure) and then inline scopes
+(wrappers, `\format`, `\color`, `\link`, `\verb`):
+
+- Replacing (Delete, Backspace, typing): the selection's bytes give way to the typed text, encoded
+  as typing encodes it, then the start's inline closers and the end's inline headers, so the kept
+  end's formatting opens again; a wrapper or `\verb` the selection empties goes with its header
+  (Backspace or Delete emptying a `\verb`'s payload takes the command whole). The start's
+  blocks close after the joined paragraph's end instead, which keeps the earlier paragraph's kind
+  and style (Word): `\heading{The fi[sh}⏎⏎The ma]rket opens.` → `\heading{The firket opens.}`. A
+  block of the end's that keeps text after the paragraph opens again before it with its header;
+  one keeping nothing goes. A comment the selection held is kept on its own line at the joined
+  paragraph's end, and spacing at the edges stays, except that of two spaces brought together the
+  later goes, and a line left blank between two lines of text takes its line ending with it, so
+  no blank line parts the paragraph. All of a heading's, `\block`'s or `\quote`'s text deleted
+  removes it, an empty paragraph, `\blankline{}`, in its place, as the language has no empty
+  heading; all of a paragraph's among others leaves `\blankline{}` too, and all of a story's
+  leaves its braces empty. A caption keeps text: all of
+  it deleted is not rewritten.
+- Enter: the selection goes and each end keeps its scopes, the start's closed, a blank line, the
+  end's opened again. A wrapper, link or heading holding both ends is split too, the heading's
+  second half written with its `level` and `style` and no id, as Enter in a heading writes it; an
+  item holding both ends splits into two items a line apart. A half left with no text is an empty
+  paragraph, `\blankline{}` (an item's stays an empty item), and comments the selection held stay
+  at the first half's end. A caption holds one paragraph: Enter in one standing last in its figure
+  ends the caption and the figure there, the caption's rest (its wrappers opened again) a
+  paragraph after the figure; a split leaving the caption no text is not rewritten.
+- A bare command's name the edit would extend gets `{}`; typed text opening with `[` right after a
+  call's closer, which would take it as a literal body, is not rewritten. A typed line feed is a line break,
+  `\newline{}` (Shift+Enter), as typing writes it, spaces written beside it `\space{}`; typed text holding a carriage return is not
+  rewritten, the host sending paragraph breaks as Enter. The seams the result shows are proved as
+  any join's ([displayed seams](#displayed-seams)): a combining mark brought against the text
+  before it refuses with the bytes kept.
+
+The plan is checked before it commits, never by parsing the whole document: the body's children
+the edits reach, with one neighbour on each side, are lexed, parsed and lowered alone inside the
+headers of the scopes holding them, before and after the edit
+(`litryn_general_edit_verify`). It commits, as one transaction and one Undo step through the
+journal and history, only when the edited region holds no syntax diagnostic or lowering issue more
+than it held and no retained `--` moves to or from a line's start; otherwise the edit fails as an
+internal error and nothing changes. A note's text is a story of its own: a range from it into the
+text around reaches the note's end, and one into it starts at its start.
+
+Literal text joins as text. A `\verbatim` block's or a literal group's text a join brings into an
+ordinary paragraph is written as typing writes it (escaped, its line endings `\newline{}`, its
+tabs `\tab{}`); a block with a literal group for its body (`\heading[[…]]`) that the join brings
+text into is written with an ordinary body, `\heading{…}`, so it can hold that text. A
+`\verbatim` block takes literal text alone: a paragraph joining it whose text is words, escapes,
+spaces, line breaks, tabs and `\verb` comes in as its displayed characters, and one holding
+anything else (formatting, a field, a comment) is not joined, the two staying apart as Enter
+leaves them, the selection deleted and the typed text at the first's end. Typed text a literal
+body cannot hold (a brace in a brace-literal body, `]` in a literal group, a line break outside
+`\verbatim`) is not rewritten; maths takes no text. A range from a table's cell to text outside
+that table clears the cells it holds as between two cells and deletes the text and blocks
+between, without joining a paragraph to the table: what is typed goes where the range starts,
+into its cell or its paragraph, and Enter there is a line break in a cell and a paragraph break
+outside one.
+
+Backspace at a text's start after a call standing apart from it with only spacing between (an
+anchored object, a generated block), or Delete at a text's end before one, takes that call whole
+with the spacing after it, the text moving up to its place
+(`litryn_general_edit_lone_call`). Otherwise Backspace or Delete at a caret the planners refuse
+reaches the nearest stop before (after) it in its story's reading order whose range holds source,
+and deletes that range as a selection: an object, field or note's mark beside the caret goes
+whole, and a paragraph's edge joins through the general edit. At its story's first (last) place,
+or at a table cell's edge, the key does nothing, as in Word.
+
+#### Clearing cells
+
+A range from one table cell to another of the same table clears them (Word): the text of each cell
+it reaches goes, from the range's start to its end, while every `\table`, `\row` and `\cell`
+header and closer, every `|`, and the spacing and comments between cells stay; a wrapper whose text
+the range holds whole goes with it. Typed text goes into the first cell, where the range starts
+(a `|` typed into a bare cell escaped), and Enter writes a line break, `\newline{}`, there. The
+check covers the whole table.
 
 ### Enter
 
@@ -296,7 +388,8 @@ follows (LANGUAGE "Tokens").
 A fixed scope's or span's body is inline text (LANGUAGE §12), so Enter inside one closes every
 scope and span up to the paragraph or a `\block`'s body and reopens them outer first, a span with
 its header bytes: `\strong{Lit|ryn}` becomes `\strong{Lit}⏎⏎\strong{|ryn}`. A non-canonical fixed
-header, or a span header holding a line break or comment, refuses; a `\link` never splits. Whole
+header, or a span header holding a line break or comment, refuses here; a `\link` is split by
+[the general edit](#the-general-edit), each half keeping its target. Whole
 edge scopes stay on their populated side. Enter over a selection is one batch, never deletion then
 Enter: it removes the selection, closes prefix scopes, writes the separator and reopens suffix
 scopes, each side keeping its marks. An empty side becomes `\blankline{}`, so a whole selection
@@ -323,7 +416,8 @@ goes first, and one leaving the text empty refuses (UNSUPPORTED_EMPTY_BLOCK).
 - A `\caption` holds one paragraph and a figure one caption: Enter at the caption's text's end
   writes an empty plain paragraph after the figure, in the body style, which takes the caret
   (`\figure{…\caption{Cap.|}}⏎⏎ab` → `\figure{…\caption{Cap.}}⏎⏎\blankline{}⏎⏎ab`); elsewhere in
-  a caption Enter refuses (UNSUPPORTED_PROFILE). Backspace or Delete on that empty paragraph takes
+  a caption the planner refuses (UNSUPPORTED_PROFILE) and the [general edit](#the-general-edit)
+  ends the figure there, the caption's rest a paragraph after it. Backspace or Delete on that empty paragraph takes
   it back: a paragraph holding only calls (a figure, a table, an equation) takes no caret, so the
   caret goes to the text on the other side.
 - An item's rest becomes the next item, with the item's header (`\item(…){`) and leading spaces. At
@@ -359,8 +453,9 @@ another heading, or Backspace at a heading's start after one of the same `level`
 joins the two, the first's options kept (the inverse of Enter's split); Backspace at a heading's
 start after an empty paragraph takes that paragraph, the inverse of Enter at the heading's start;
 Backspace at any other heading's start makes it a plain paragraph, with the line endings that set
-it apart from text written beside it. Deleting all of a heading's or caption's text refuses
-(UNSUPPORTED_EMPTY_BLOCK): the language has no empty heading (3301). Scopes stay as
+it apart from text written beside it. Deleting all of a heading's or caption's text refuses here
+(UNSUPPORTED_EMPTY_BLOCK), the language having no empty heading (3301); the general edit then
+removes the heading for an empty paragraph, and a caption's stays refused. Scopes stay as
 written; bytes the join would fuse refuse. The empty story's two-paragraph rewrite
 (`two_paragraphs` in `app/live_session.c`) applies only to an insertion.
 
@@ -386,7 +481,8 @@ container (row, cell, item, caption) is a boundary. This serves wrappers and nam
 and composition in a container refuse. A `\quote` is a block. A row or item on its own lines is
 transparent to the edge scan, so a line break typed there is `\newline{}`.
 
-In a cell, Enter with both ends in it is a typed line break; one into another cell refuses.
+In a cell, Enter with both ends in it is a typed line break; a range into another cell
+[clears the cells](#clearing-cells).
 Emptying a written `\cell(…){…}` leaves `{}`, a bare cell `\cell{}` taking the caret; a deletion
 leaving an item with no text leaves `\item{}`, and one leaving a heading or caption with none
 refuses (`litryn_authored_container_delete_plan`).
@@ -617,7 +713,11 @@ those indexes.
 ### Ranges across targets
 
 Drag and Shift-click extend between Text targets of one forward or story; C validates the range,
-whose target is its anchor's. A logical group index yields disconnected highlights and interior
+whose target is its anchor's. A selection never spans two stories: a focus in another story takes
+the anchor's story's last text stop when that story comes after it, its first when before
+(the host applies `litryn_native_edit_clamp` before it sends the range), so a Shift-click into
+another frame's text selects to the anchor story's end and nothing refuses; the session refuses a
+range whose ends are in two stories as an invalid argument. A logical group index yields disconnected highlights and interior
 blanks in O(log N + selected records). Both ends must be nonsuppressed Text stops. At mutation
 `forward_range` revalidates and `litryn_editor_range_certify` certifies endpoints, survivors and
 seams (core has no utf8proc); container Enter and joins are tried first.
@@ -731,8 +831,9 @@ admitted after the planner proves coverage:
 | Delete b from the same | `a   \newline{}   ` | 14/AFTER_PREVIOUS |
 | Delete X from `a\newline{}   X   \newline{}b` | `a\newline{}      \newline{}b` | 17/AFTER_PREVIOUS |
 
-Retained physical-newline seams refuse (removing X from `a\newline⏎X⏎\newline{}b` could open a blank
-line), as do cross-owner sequences and comment-bearing commands. A composed empty hard line keeps
+Retained physical-newline seams refuse here; [the general edit](#the-general-edit) removes X from
+`a\newline⏎X⏎\newline{}b` with one of its line endings, as a blank line would part the paragraph.
+Cross-owner sequences and comment-bearing commands refuse. A composed empty hard line keeps
 its box, its caret from the adjoining break.
 
 ### Empty paragraphs
@@ -975,7 +1076,9 @@ fragments stop the command. A grapheme shaped as several clusters, or lying acro
 with no stop inside, each stop's source in its own text; Backspace or Delete beside it takes it
 whole, with a span it empties. A joiner opening a paragraph and a line or paragraph separator are
 graphemes of their own; a ligature across texts keeps a stop between; a grapheme not only of texts
-(a `\verb`'s, a generated reference's) has no joining cell, and a key beside it refuses.
+(a `\verb`'s, a generated reference's) has no joining cell: a key beside a `\verb` takes one
+scalar of its payload, and the grapheme whole when it spans the text and the payload (the general
+edit's), a payload left empty going with its command.
 
 #### Displayed seams
 

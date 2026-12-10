@@ -5,16 +5,7 @@ import { Buffer } from 'buffer';
 import { base64Encode } from './project.mjs';
 import { compositionPartValue } from './composition_values.mjs';
 // litryn_live_edit_refusal, in value order.
-const EDIT_REFUSALS = [
-    null,
-    'cell-boundary',
-    'structure',
-    'spacing',
-    'empty',
-    'selection',
-    'profile',
-    'source',
-];
+const EDIT_REFUSALS = [null, 'cell-boundary', 'profile', 'source'];
 // litryn_publishing_tree_refusal, in value order.
 const TREE_REFUSALS = [
     null,
@@ -725,7 +716,6 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
                 ? {
                       from: Number(fields[FIELD.selection_from]),
                       to: Number(fields[FIELD.selection_to]),
-                      ...(fields[FIELD.history_object] === 1n ? { object: true } : {}),
                   }
                 : null,
     };
