@@ -1517,16 +1517,9 @@ static litryn_quantity_length grid_length(litryn_layout_unit value)
     const litryn_u64 step = (litryn_u64)LITRYN_LAYOUT_ONE_INCH / 64u;
     const bool negative = value < 0;
     const litryn_u64 magnitude = negative ? 0u - (litryn_u64)value : (litryn_u64)value;
-    litryn_u64 sixty_fourths = (magnitude + step / 2u) / step, denominator = 64;
-    /* In lowest terms, as every exact length is. */
-    while (sixty_fourths && !(sixty_fourths & 1u) && denominator > 1)
-    {
-        sixty_fourths >>= 1;
-        denominator >>= 1;
-    }
-    return (litryn_quantity_length){
-        .absolute = {sixty_fourths, sixty_fourths ? denominator : 1, negative && sixty_fourths},
-        .em = {0, 1, false}};
+    const litryn_u64 sixty_fourths = (magnitude + step / 2u) / step;
+    return (litryn_quantity_length){.absolute = {sixty_fourths, 64, negative && sixty_fourths},
+                                    .em = {0, 1, false}};
 }
 
 litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revision,
@@ -1629,7 +1622,6 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
             best_across = across;
         }
     }
-    const bool on_page = best != SIZE_MAX;
     if (best == SIZE_MAX && first != SIZE_MAX)
     {
         best = first;
@@ -1654,11 +1646,8 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
                 break;
             }
         }
-        *out = (litryn_live_free_place){.at = at,
-                                        .x = grid_length(x - left),
-                                        .y = grid_length(y - d.lines[best].block_start),
-                                        .story = story,
-                                        .paragraph = on_page ? d.lines[best].paragraph : SIZE_MAX};
+        *out = (litryn_live_free_place){
+            .at = at, .x = grid_length(x - left), .y = grid_length(y - d.lines[best].block_start)};
         return LITRYN_OK;
     }
     /* A text holding no line: inside its braces, at its first frame's first column there. */
@@ -1678,9 +1667,7 @@ litryn_result litryn_live_free_anchor(litryn_live_session *s, litryn_u64 revisio
             {
                 *out = (litryn_live_free_place){.at = text.start + 1,
                                                 .x = grid_length(x - column.left),
-                                                .y = grid_length(y - column.top),
-                                                .story = story,
-                                                .paragraph = SIZE_MAX};
+                                                .y = grid_length(y - column.top)};
             }
             return r;
         }
@@ -1757,21 +1744,6 @@ litryn_result litryn_live_text_object_at(litryn_live_session *s, litryn_u64 revi
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    /* A free object written before its paragraph's first word is a paragraph of its own, which
-     * stands at the first line of the text after it (litryn_native_figure.free), past any other
-     * object written there. */
-    size_t anchored = paragraph;
-    for (size_t q = paragraph + 1; f->free && !f->in_text && q < v.paragraph_count; ++q)
-    {
-        if (!v.paragraphs[q].object)
-        {
-            anchored = q;
-            break;
-        }
-    }
-    litryn_layout_unit left = 0, top = 0;
-    const bool placed =
-        litryn_native_figure_top_left(f, &display.lines[f->line], &left, &top) == LITRYN_OK;
     *out = (litryn_live_text_object){.at = origin.start,
                                      .length = origin.length,
                                      .command = owner,
@@ -1779,11 +1751,7 @@ litryn_result litryn_live_text_object_at(litryn_live_session *s, litryn_u64 revi
                                      .in_line = f->in_text,
                                      .size = {f->width, f->height},
                                      .sized = f->sized,
-                                     .frame = display.line_frames[f->line],
-                                     .story = story,
-                                     .paragraph = anchored,
-                                     .placed = placed,
-                                     .top_left = {grid_length(left), grid_length(top)}};
+                                     .frame = display.line_frames[f->line]};
     return LITRYN_OK;
 }
 

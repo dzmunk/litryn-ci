@@ -89,18 +89,6 @@ test("Layers lists the page's objects in text, each choosing itself", async (roo
         'the page selected',
     );
     assert.equal(rows()[0]!.getAttribute('aria-pressed'), 'true', 'the subject pressed');
-    writers.selection.set({
-        page: '@page1',
-        subject: { kind: 'in-text', key: 'body 2', what: 'Image', page: 2, publication: 'p' },
-    });
-    await settle();
-    assert.equal(
-        rows()
-            .map((r) => `${r.textContent} ${r.getAttribute('aria-pressed')}`)
-            .join(),
-        'Image · above true',
-        "the chosen object's page, another page selected",
-    );
     writers.publication.set({ id: 'q' });
     await settle();
     assert.ok(list.root.hidden, 'none read for the publication shown');
