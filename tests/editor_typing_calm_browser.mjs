@@ -111,7 +111,7 @@ try {
                 for(const h of hooks){watch.boxes[h].add(box(q(h)));watch.scrolls[h].add(q(h)?.scrollTop??0)}
                 const align=document.querySelector(${JSON.stringify(fieldControl('paragraph.alignment'))});
                 if(align.disabled)watch.textDisabled++;
-                if(align.value==='')watch.textEmptied++;
+                if(!align.value)watch.textEmptied++;
                 const note=q('properties.text-state');if(note&&!note.hidden&&/Reading/.test(note.textContent))watch.textNote++;
             },16);
         })()`);

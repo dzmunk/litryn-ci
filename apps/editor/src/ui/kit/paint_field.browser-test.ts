@@ -1,0 +1,29 @@
+import { assert, test } from '../../testing/browser_harness';
+import { paintField } from './paint_field';
+
+test('a paint field commits a typed paint or a chosen swatch, its well showing it', (root) => {
+    const seen: string[] = [];
+    const f = paintField({ label: 'Colour', onCommit: (v) => seen.push(v) });
+    f.setSwatches([
+        { name: 'black', colour: '#000' },
+        { name: 'tide', colour: '#1e3c5a' },
+    ]);
+    root.append(f.element);
+    assert.equal(f.element.querySelector('input'), f.control, 'the text is the first input');
+    f.control.value = 'linen';
+    f.control.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }));
+    assert.equal(seen.join(), 'linen', 'typed, committed as typed');
+    f.value = 'tide';
+    const well = f.element.querySelector<HTMLElement>('.kit-colour-well')!;
+    assert.equal(well.style.getPropertyValue('--kit-paint'), '#1e3c5a', 'the well shows it');
+    const list = f.element.querySelector<HTMLButtonElement>('.kit-paint-field__list button')!;
+    list.click();
+    const black = [
+        ...root.ownerDocument.querySelectorAll<HTMLButtonElement>('.kit-menu__item'),
+    ].find((b) => b.textContent?.includes('black'))!;
+    black.click();
+    assert.equal(seen.join(), 'linen,black', 'a swatch chosen from the list');
+    assert.equal(f.value, 'black', 'shown');
+    f.setDisabled(true);
+    assert.ok(list.disabled || !list.isConnected, 'disabled with the field');
+});
