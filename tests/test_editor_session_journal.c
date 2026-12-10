@@ -31,7 +31,7 @@ static bool lifecycle(void)
     command = (litryn_editor_command){.sequence = 2, .revision = 2, .kind = LITRYN_EDITOR_UNDO};
     CHECK(litryn_editor_session_execute(s, &command, &receipt) == LITRYN_OK &&
           receipt.status == LITRYN_OK);
-    CHECK(bytes_are(s, original) && receipt.update.revision == 3);
+    CHECK(bytes_are(s, original) && receipt.update.revision == 3 && !receipt.history_object);
     command = (litryn_editor_command){.sequence = 3, .revision = 3, .kind = LITRYN_EDITOR_REDO};
     CHECK(litryn_editor_session_execute(s, &command, &receipt) == LITRYN_OK &&
           receipt.status == LITRYN_OK);
@@ -2640,9 +2640,12 @@ static bool free_graphic_journal(unsigned operation)
 
 /* A free shape moved or resized with Select (EDITOR_APP "Objects in text"): found by
  * its story and its index among the story's figures, its x and y, or its width and height,
- * displaced exactly, one Undo step; of two spelled alike, in lines of text or written one after
- * another with no text between, the one asked for. Another figure, a stale revision or a size that
- * would vanish refuses, and each allocation failure leaves the source and history as they were. */
+ * displaced exactly, one Undo step; moved out of its paragraph (into the line above), its call goes
+ * to that line's start, its x and y from there, one Undo step too, but not when it stood nearest
+ * that line already; of two spelled alike, in lines
+ * of text or written one after another with no text between, the one asked for. Another figure, a
+ * stale revision or a size that would vanish refuses, and each allocation failure leaves the source
+ * and history as they were. */
 static bool free_move_journal(unsigned operation)
 {
 #define FREE_SHAPE(x) \
@@ -2650,29 +2653,64 @@ static bool free_move_journal(unsigned operation)
     "b: 3))"
 #define FREE_PAGE "\\paginate(text,width:5in,height:4in,margin:1in){"
 #define FREE_ELLIPSE "\\ellipse(anchor: free, x: 2in, y: 0in, width: 1in, height: 1in, fill: red)"
+    /* The anchored-objects example's quay: a can standing free 2mm above its last line's top, or
+     * moved to the start of the bollards' second line. */
+#define QUAY(moved, can) \
+    "\\artwork(can){\\rectangle(width: 3mm, height: 3mm, fill: red)}\n" \
+    "\\artwork(mooring){\\ellipse(width: 18mm, height: 18mm, fill: blue)}\n" \
+    "\\document(font-size: 10pt, leading: 13pt, space-after: 5pt, size: a5, margin: 18mm)\n" \
+    "\\paginate(quay, columns: 2, gutter: 6mm){\n\\heading(level: 2){The quay}\n\n" \
+    "\\mooring(anchor: top, align: end, wrap: bounds, wrap-gap: 2mm)\n\n" \
+    "The quay runs north from the harbour office to the old crane, and the fishing boats lie " \
+    "along it\ntwo and three deep in winter. The mooring buoy off its head is written in this " \
+    "text, anchored at\nthe top of the column, and it takes no room of its own: these lines keep " \
+    "to its left, and the\ntext goes on across the whole column once it has passed below the " \
+    "buoy.\n\nThe bollards along the edge are " moved "cast iron, painted black each spring, and " \
+    "the ladders between\nthem are numbered from the office end, so a pilot can say where a " \
+    "boat should lie by its ladder.\n\n" can "\\post(anchor: free, x: 50mm, y: 6mm)The " \
+    "harbourmaster keeps a can and a post standing free by this line.\n}\n"
     static const char *const documents[] = {
+        FREE_PAGE FREE_SHAPE("36pt") "First words.\n\nSecond\\newline " FREE_SHAPE(
+            "36pt") "words.}\n",
         FREE_PAGE FREE_SHAPE("36pt") "First words.\n\nSecond " FREE_SHAPE("36pt") "words.}\n",
+        FREE_PAGE FREE_ELLIPSE FREE_SHAPE("36pt") FREE_SHAPE("36pt") "}\n",
         FREE_PAGE FREE_SHAPE("36pt") "First words.\n\nSecond " FREE_SHAPE("36pt") "words.}\n",
-        FREE_PAGE FREE_ELLIPSE FREE_SHAPE("36pt") FREE_SHAPE("36pt") "}\n"};
-    static const char *const expected[] = {
-        FREE_PAGE FREE_SHAPE("36pt") "First words.\n\nSecond \\rectangle(anchor: free, x: 54pt, "
-                                     "y: -9pt, width: 1in, height: 0.5in, fill: (r: 1, g: 2, b: "
+        FREE_PAGE FREE_SHAPE("36pt") "First words.\n\nSecond \\rectangle(anchor: free, x: 36pt, y: "
+                                     "-12pt, width: 1in, height: 0.5in, fill: (r: 1, g: 2, b: "
                                      "3))words.}\n",
+        FREE_PAGE "First words.\n\n" FREE_SHAPE("36pt") "Second words.}\n",
+        QUAY("", "\\group(anchor: free, x: 50mm, y: -2mm){\\can}")};
+    static const char *const expected[] = {
+        FREE_PAGE FREE_SHAPE("36pt") "First words.\n\nSecond\\newline \\rectangle(anchor: free, "
+                                     "x: 54pt, y: -9pt, width: 1in, height: 0.5in, fill: (r: 1, "
+                                     "g: 2, b: 3))words.}\n",
         FREE_PAGE FREE_SHAPE("36pt") "First words.\n\nSecond \\rectangle(anchor: free, x: 36pt, "
                                      "y: 0in, width: 90pt, height: 27pt, fill: (r: 1, g: 2, b: "
                                      "3))words.}\n",
         FREE_PAGE FREE_ELLIPSE FREE_SHAPE("36pt") "\\rectangle(anchor: free, x: 54pt, y: -9pt, "
                                                   "width: 1in, height: 0.5in, fill: (r: 1, g: 2, "
-                                                  "b: 3))}\n"};
+                                                  "b: 3))}\n",
+        FREE_PAGE FREE_SHAPE("36pt") "\\rectangle(anchor: free, x: 54pt, y: 11.25pt, width: 1in, "
+                                     "height: 0.5in, fill: (r: 1, g: 2, b: 3))First "
+                                     "words.\n\nSecond words.}\n",
+        FREE_PAGE FREE_SHAPE("36pt") "First words.\n\nSecond \\rectangle(anchor: free, x: 54pt, y: "
+                                     "-21pt, width: 1in, height: 0.5in, fill: (r: 1, g: 2, b: "
+                                     "3))words.}\n",
+        FREE_PAGE "\\rectangle(anchor: free, x: 54pt, y: 11.25pt, width: 1in, height: 0.5in, fill: "
+                  "(r: 1, g: 2, b: 3))First words.\n\nSecond words.}\n",
+        QUAY("\\group(anchor: free, x: 141.75pt, y: 11.25pt){\\can}", "")};
+#undef QUAY
 #undef FREE_ELLIPSE
 #undef FREE_PAGE
 #undef FREE_SHAPE
     /* The second rectangle: the story's second figure, or its third after the ellipse. */
-    const size_t figure = operation == 2 ? 2 : 1;
+    const size_t figure = operation == 2 ? 2 : operation == 5 ? 0 : 1;
+    const bool quay = operation == 6;
     const unsigned resize = operation == 1;
     const char *const document = documents[operation];
     unsigned char text[16 + 4];
-    const int64_t delta[2] = {16, -8};
+    /* The quay's can is dragged up three quarters of an inch, into the paragraph above. */
+    const int64_t delta[2] = {quay ? 0 : 16, quay ? -48 : -8};
     for (size_t k = 0; k < 2; ++k)
     {
         const uint64_t word = (uint64_t)delta[k];
@@ -2681,7 +2719,7 @@ static bool free_move_journal(unsigned operation)
             text[8 * k + i] = (unsigned char)(word >> (56 - 8 * i));
         }
     }
-    memcpy(text + 16, "text", 4);
+    memcpy(text + 16, quay ? "quay" : "text", 4);
     size_t sites = 0;
     for (size_t failure = 0; failure <= sites; ++failure)
     {
@@ -2887,11 +2925,11 @@ static bool free_object_move_journal(unsigned operation)
 
 /* Properties' options of an object in text (EDITOR_APP "Objects in text"): each written as
  * spelled, an anchor's change converting what the new anchor reads otherwise (to free: no align or
- * span; from free: no x or y; inline: no anchor and no wrap; above, top or bottom: a blank line
- * parting it from what stands before and after it, text or another object), one Undo step; a
- * value the language
- * refuses writes nothing and names its problem. Each allocation failure leaves the source and
- * history as they were. */
+ * span, and with no x or y given its call carried to the start of the line nearest where it is
+ * painted, its x and y from there, so that it stays put; from free: no x or y; inline: no anchor
+ * and no wrap; above, top or bottom: a blank line parting it from what stands before and after it,
+ * text or another object), one Undo step; a value the language refuses writes nothing and names its
+ * problem. Each allocation failure leaves the source and history as they were. */
 static bool text_object_set_journal(unsigned operation)
 {
 #define SET_PAGE "\\paginate(text,width:5in,height:4in,margin:1in){"
@@ -2911,9 +2949,12 @@ static bool text_object_set_journal(unsigned operation)
         SET_PAGE "\\ellipse(anchor: free, x: 0in, y: 0in, width: 5pt, height: 5pt)"
                  "\\rectangle(anchor: free, x: 1in, y: 0in, width: 1in, height: 1in, " SET_RED
                  ")Words.}\n",
-        SET_PAGE "Words\n\\rectangle(width: 10pt, height: 10pt, " SET_RED ")more.}\n"};
+        SET_PAGE "Words\n\\rectangle(width: 10pt, height: 10pt, " SET_RED ")more.}\n",
+        SET_PAGE "Words \\rectangle(width: 10pt, height: 10pt, " SET_RED ") more.}\n",
+        SET_PAGE "\\rectangle(anchor: above, align: end, width: 1in, height: 1in, " SET_RED
+                 ")\n\nWords.}\n"};
     /* Which figure of the story each operation names. */
-    static const unsigned figures[] = {0, 0, 0, 0, 0, 0, 1, 0};
+    static const unsigned figures[] = {0, 0, 0, 0, 0, 0, 1, 0, 0, 0};
     /* The story's id, then each option's name and spelling, NUL after each. */
 #define SET_PAYLOAD(bytes) \
     { \
@@ -2934,7 +2975,9 @@ static bool text_object_set_journal(unsigned operation)
                                 "0in"),
                     SET_PAYLOAD("text\0anchor\0above"),
                     SET_PAYLOAD("text\0anchor\0above"),
-                    SET_PAYLOAD("text\0anchor\0top")};
+                    SET_PAYLOAD("text\0anchor\0top"),
+                    SET_PAYLOAD("text\0anchor\0free"),
+                    SET_PAYLOAD("text\0anchor\0free")};
 
 #undef SET_PAYLOAD
     static const char *const expected[] = {
@@ -2950,7 +2993,11 @@ static bool text_object_set_journal(unsigned operation)
         SET_PAGE "\\ellipse(anchor: free, x: 0in, y: 0in, width: 5pt, height: 5pt)\n\n"
                  "\\rectangle(anchor: above, width: 1in, height: 1in, " SET_RED ")\n\nWords.}\n",
         SET_PAGE "Words\n\n\\rectangle(width: 10pt, height: 10pt, " SET_RED
-                 ", anchor: top)\n\nmore.}\n"};
+                 ", anchor: top)\n\nmore.}\n",
+        SET_PAGE "\\rectangle(width: 10pt, height: 10pt, " SET_RED
+                 ", anchor: free, x: 33.75pt, y: 1.125pt)Words more.}\n",
+        SET_PAGE "\\rectangle(anchor: free, width: 1in, height: 1in, " SET_RED
+                 ", x: 144pt, y: -77.625pt)Words.}\n"};
 #undef SET_RED
 #undef SET_PAGE
     const char *const document = documents[operation];
@@ -3011,6 +3058,137 @@ static bool text_object_set_journal(unsigned operation)
         CHECK(!memory.live_count && !memory.metadata_error);
     }
     printf("text object set journal %u: %zu allocation sites, exact source/history\n", operation,
+           sites);
+    return true;
+}
+
+/* The current publication's collapsed visual target whose stop the session reveals at source byte
+ * `at`, as the page's drop caret names one. */
+static bool drop_at(litryn_editor_session *session, size_t at, litryn_live_edit_target *out)
+{
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    if (litryn_editor_session_snapshot(session, &snap) != LITRYN_OK || !snap.interaction ||
+        litryn_native_edit_get(snap.interaction, &geometry) != LITRYN_OK)
+        return false;
+    for (size_t i = 0; i < geometry.count * 2; ++i)
+    {
+        litryn_native_edit_stop stop;
+        if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) != LITRYN_OK)
+            continue;
+        const litryn_live_edit_target t = {.epoch = snap.epoch,
+                                           .generation = snap.generation,
+                                           .revision = snap.revision,
+                                           .attempt = snap.attempt,
+                                           .publication = snap.publication,
+                                           .evaluation = geometry.identity.evaluation,
+                                           .resources = geometry.identity.resources,
+                                           .target = stop.target,
+                                           .anchor = i,
+                                           .focus = i};
+        litryn_editor_command c = {.revision = snap.revision, .format_visual = true, .target = t};
+        litryn_editor_receipt r = {0};
+        if (litryn_editor_session_reveal(session, &c, &r) == LITRYN_OK && r.status == LITRYN_OK &&
+            r.selection_from == at && r.selection_to == at)
+        {
+            *out = t;
+            return true;
+        }
+    }
+    return false;
+}
+
+/* An object in text carried to the text position a drop names (EDITOR_APP "Objects in text"):
+ * its whole call moves there, its anchor kept, one Undo step. An object in its line leaves the
+ * space that would stand doubled; a free one goes into another paragraph as written; one on lines
+ * of its own takes its blank line with it and stands parted from the text where it lands, the space
+ * there going. A drop beside its own place refuses, source and history unchanged. Under each
+ * allocation failure nothing changes. */
+static bool text_object_move_journal(unsigned operation)
+{
+#define MOVE_PAGE "\\paginate(text,width:5in,height:4in,margin:1in){"
+#define MOVE_BOX "\\rectangle(width: 10pt, height: 10pt, fill: red)"
+#define MOVE_FREE "\\rectangle(anchor: free, x: 9pt, width: 10pt, height: 10pt, fill: red)"
+#define MOVE_ABOVE "\\rectangle(anchor: above, width: 10pt, height: 10pt, fill: red)"
+    static const char *const documents[] = {MOVE_PAGE "Words " MOVE_BOX " more text.}\n",
+                                            MOVE_PAGE MOVE_FREE "First words.\n\nSecond words.}\n",
+                                            MOVE_PAGE MOVE_ABOVE
+                                            "\n\nFirst words.\n\nSecond words.}\n",
+                                            MOVE_PAGE "Words " MOVE_BOX " more text.}\n"};
+    static const char *const expected[] = {
+        MOVE_PAGE "Words more " MOVE_BOX "text.}\n",
+        MOVE_PAGE "First words.\n\nSecond " MOVE_FREE "words.}\n",
+        MOVE_PAGE "First words.\n\nSecond\n\n" MOVE_ABOVE "\n\nwords.}\n", NULL};
+    /* Where each drop lands: before "text", before the second "words", or just after the box. */
+    const char *const document = documents[operation];
+    const char *const landing = operation == 0   ? strstr(document, "text.")
+                                : operation == 3 ? strstr(document, " more")
+                                                 : strstr(document, "words.}");
+    const size_t at = (size_t)(landing - document);
+#undef MOVE_ABOVE
+#undef MOVE_FREE
+#undef MOVE_BOX
+#undef MOVE_PAGE
+    size_t sites = 0;
+    for (size_t failure = 0; failure <= sites; ++failure)
+    {
+        test_allocator_state memory = {0};
+        litryn_editor_session *session = NULL;
+        litryn_live_policy policy = session_policy();
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 91, &policy,
+                                                      document, strlen(document), NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        litryn_live_edit_target drop;
+        CHECK(drop_at(session, at, &drop));
+        litryn_editor_command c = {.sequence = 1,
+                                   .revision = 1,
+                                   .kind = LITRYN_EDITOR_TEXT_OBJECT_MOVE,
+                                   .from = 0,
+                                   .target = drop,
+                                   .text = (const unsigned char *)"text",
+                                   .length = 4};
+        litryn_editor_receipt r = {0};
+        const size_t initial = memory.attempts;
+        if (failure)
+            memory.fail_on_attempt = initial + failure;
+        const litryn_result status = litryn_editor_session_execute(session, &c, &r);
+        if (!failure)
+        {
+            sites = memory.attempts - initial;
+            CHECK(status == LITRYN_OK &&
+                  (expected[operation] ? r.status == LITRYN_OK && r.update.committed
+                                       : r.status != LITRYN_OK && !r.update.committed));
+        }
+        memory.fail_on_attempt = 0;
+        if (!expected[operation] || litryn_editor_session_state(session).revision == 1)
+        {
+            CHECK(bytes_are(session, document) &&
+                  litryn_editor_session_history(session).steps == 0);
+        }
+        if (expected[operation])
+        {
+            if (litryn_editor_session_state(session).revision == 1)
+            {
+                c.sequence = 2;
+                CHECK(drop_at(session, at, &c.target));
+                CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
+                      r.status == LITRYN_OK && r.update.committed);
+            }
+            CHECK(bytes_are(session, expected[operation]) &&
+                  litryn_editor_session_history(session).steps == 1);
+            /* Undo of an object's step says so, its interval in the object's call. */
+            c = (litryn_editor_command){.sequence = 6, .revision = 2, .kind = LITRYN_EDITOR_UNDO};
+            CHECK(litryn_editor_session_execute(session, &c, &r) == LITRYN_OK &&
+                  r.status == LITRYN_OK && bytes_are(session, document) && r.history_object &&
+                  r.has_selection);
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count && !memory.metadata_error);
+    }
+    printf("text object move journal %u: %zu allocation sites, exact source/history\n", operation,
            sites);
     return true;
 }
@@ -3957,6 +4135,10 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(free_move_journal(0));
     SESSION_CASE(free_move_journal(1));
     SESSION_CASE(free_move_journal(2));
+    SESSION_CASE(free_move_journal(3));
+    SESSION_CASE(free_move_journal(4));
+    SESSION_CASE(free_move_journal(5));
+    SESSION_CASE(free_move_journal(6));
     SESSION_CASE(free_object_move_journal(0));
     SESSION_CASE(free_object_move_journal(1));
     SESSION_CASE(free_object_move_journal(2));
@@ -3972,6 +4154,12 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(text_object_set_journal(5));
     SESSION_CASE(text_object_set_journal(6));
     SESSION_CASE(text_object_set_journal(7));
+    SESSION_CASE(text_object_set_journal(8));
+    SESSION_CASE(text_object_set_journal(9));
+    SESSION_CASE(text_object_move_journal(0));
+    SESSION_CASE(text_object_move_journal(1));
+    SESSION_CASE(text_object_move_journal(2));
+    SESSION_CASE(text_object_move_journal(3));
     SESSION_CASE(text_objects_listed());
     SESSION_CASE(decorations_journal(0));
     SESSION_CASE(decorations_journal(1));

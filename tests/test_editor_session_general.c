@@ -1,0 +1,616 @@
+/* The general edit (EDITING "The general edit"): typed edits over selections across headings,
+ * blocks, quotes, lists, formatting and comments, written so the source stays well formed, each
+ * one transaction equal to a cold session over its bytes, and one Undo step. */
+#include "test_editor_session.h"
+
+/* The native target of the stop at source byte `at`, as Show on Page finds it. */
+static bool source_stop(litryn_editor_session *session, size_t at, litryn_live_edit_target *out)
+{
+    litryn_editor_receipt receipt;
+    litryn_editor_command q = {
+        .revision = litryn_editor_session_state(session).revision, .from = at, .to = at};
+    if (litryn_editor_session_reveal(session, &q, &receipt) != LITRYN_OK ||
+        receipt.status != LITRYN_OK)
+    {
+        fprintf(stderr, "no stop at byte %zu\n", at);
+        return false;
+    }
+    *out = receipt.reveal;
+    return true;
+}
+
+typedef enum general_action
+{
+    GENERAL_DELETE,
+    GENERAL_TYPE,
+    GENERAL_ENTER,
+    GENERAL_BACKSPACE, /* At the caret `[`: the join with the text before. */
+    GENERAL_FORWARD,   /* Delete at the caret `[`: the join with the text after. */
+} general_action;
+
+typedef struct general_row
+{
+    /* The source with the selection's ends marked `[` and `]` (a caret: `[` alone). */
+    const char *source;
+    general_action action;
+    const char *text;
+    const char *expected;
+} general_row;
+
+#define GE_HEAD "\\style(b,leading:16pt)\n\\paginate(s){"
+#define GE_FROM "\001"
+#define GE_TO "\002"
+#define GE_ART "\\artwork(cone){\\ellipse(width: 3mm, height: 3mm, fill: red)}\n"
+
+/* One edit of the selection [from, to) of `source`: it commits as one transaction, its bytes are
+ * `expected`, the session equals a cold one over them, and one Undo gives the bytes back. */
+static bool general_one(const char *source, size_t length, size_t from, size_t to,
+                        general_action action, const char *typed, const char *expected,
+                        const char *what, size_t row)
+{
+    {
+        case_line = (int)row;
+        litryn_live_policy policy = session_policy();
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2087, &policy,
+                                                      source, length, NULL, 0, NULL,
+                                                      &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        litryn_live_edit_target target, end;
+        CHECK(source_stop(session, from, &target) && source_stop(session, to, &end));
+        target.focus = end.anchor;
+
+        litryn_editor_command c = {
+            .sequence = 1,
+            .revision = litryn_editor_session_state(session).revision,
+            .kind = LITRYN_EDITOR_VISUAL_EDIT,
+            .typing = action == GENERAL_TYPE ? 1 : 0,
+            .target = target,
+            .action = action == GENERAL_ENTER       ? LITRYN_LIVE_EDIT_PARAGRAPH_BREAK
+                      : action == GENERAL_BACKSPACE ? LITRYN_LIVE_EDIT_DELETE_BACKWARD
+                      : action == GENERAL_FORWARD   ? LITRYN_LIVE_EDIT_DELETE_FORWARD
+                                                    : LITRYN_LIVE_EDIT_REPLACE_RANGE,
+            .text = action == GENERAL_TYPE ? typed : NULL,
+            .length = action == GENERAL_TYPE ? strlen(typed) : 0};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+        if (receipt.status != LITRYN_OK || !receipt.update.committed)
+        {
+            fprintf(stderr, "%s: row %zu refused (%s, reason %u)\n", what, row,
+                    litryn_result_string(receipt.status), receipt.edit_refusal);
+            CHECK(false);
+        }
+        size_t written = 0;
+        const unsigned char *bytes = litryn_editor_session_bytes(session, &written);
+        if (written != strlen(expected) || memcmp(bytes, expected, written))
+        {
+            fprintf(stderr, "%s: row %zu wrote %.*s\n", what, row, (int)written,
+                    (const char *)bytes);
+            CHECK(false);
+        }
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+        c = (litryn_editor_command){.sequence = 2,
+                                    .revision = litryn_editor_session_state(session).revision,
+                                    .kind = LITRYN_EDITOR_UNDO};
+        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+        CHECK(bytes_are(session, source));
+        litryn_editor_session_destroy(session);
+    }
+    return true;
+}
+
+/* Each row's edit, as general_one. */
+static bool general_rows(const general_row *rows, size_t count, const char *what)
+{
+    for (size_t row = 0; row < count; ++row)
+    {
+        case_line = (int)row;
+        static char source[65536];
+        const char *marked = rows[row].source;
+        /* Where the source holds brackets of its own, the ends are GE_FROM and GE_TO. */
+        const bool marks = strchr(marked, GE_FROM[0]) != NULL;
+        const char *open = strchr(marked, marks ? GE_FROM[0] : '[');
+        const char *close = strchr(marked, marks ? GE_TO[0] : ']');
+        CHECK(open && strlen(marked) < sizeof(source));
+        size_t length = 0;
+        size_t from = 0, to = 0;
+        for (const char *p = marked; *p; ++p)
+        {
+            if (p == open)
+            {
+                from = length;
+            }
+            else if (p == close)
+            {
+                to = length;
+            }
+            else
+            {
+                source[length++] = *p;
+            }
+        }
+        source[length] = 0;
+        if (!close)
+        {
+            to = from;
+        }
+        CHECK(general_one(source, length, from, to, rows[row].action, rows[row].text,
+                          rows[row].expected, what, row));
+    }
+    return true;
+}
+
+/* The maintainer's case and its kin: from inside a heading into the paragraph after it, Delete,
+ * Backspace (the same range), typing, Enter; the heading keeps its kind and its closing brace
+ * moves after the paragraph's kept end. */
+static bool heading_into_paragraph(void)
+{
+    static const general_row rows[] = {
+        {GE_HEAD "\\heading(level: 2){The fi[sh market}\n\nThe ma]rket opens.\n\nNext.}\n",
+         GENERAL_DELETE, NULL, GE_HEAD "\\heading(level: 2){The firket opens.}\n\nNext.}\n"},
+        {GE_HEAD "\\heading(level: 2){The fi[sh market}\n\nThe ma]rket opens.\n\nNext.}\n",
+         GENERAL_TYPE, "x", GE_HEAD "\\heading(level: 2){The fixrket opens.}\n\nNext.}\n"},
+        {GE_HEAD "\\heading(level: 2){The fi[sh market}\n\nThe ma]rket opens.\n\nNext.}\n",
+         GENERAL_TYPE, "{a}", GE_HEAD "\\heading(level: 2){The fi\\{a\\}rket opens.}\n\nNext.}\n"},
+        {GE_HEAD "\\heading(level: 2){The fi[sh market}\n\nThe ma]rket opens.\n\nNext.}\n",
+         GENERAL_ENTER, NULL, GE_HEAD "\\heading(level: 2){The fi}\n\nrket opens.\n\nNext.}\n"},
+        {GE_HEAD "Lead te[xt.\n\n\\heading{Ti]tle}\n\nNext.}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "Lead tetle\n\nNext.}\n"},
+        {GE_HEAD "\\heading{[H]}\n\nab}\n", GENERAL_DELETE, NULL, GE_HEAD "\\blankline{}\n\nab}\n"},
+        {GE_HEAD "\\heading{One [two}\n\n\\heading(level: 2){Three ]four}\n\nNext.}\n",
+         GENERAL_DELETE, NULL, GE_HEAD "\\heading{One four}\n\nNext.}\n"},
+        {GE_HEAD "\\heading(intro, level: 2){The 1^{s[t} sur]vey}\n\nNext.}\n", GENERAL_ENTER, NULL,
+         GE_HEAD "\\heading(intro, level: 2){The 1^{s}}\n\n\\heading(level: 2){vey}\n\nNext.}\n"},
+    };
+    CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "heading into paragraph"));
+    puts("PASS the general edit from a heading into a paragraph keeps the heading's kind: Delete, "
+         "typing, Enter; equal to cold, one Undo step");
+    return true;
+}
+
+/* The maintainer's case on the bundled Balanced columns example (EDITOR_GUIDE "Selections across
+ * headings, blocks and cells"): from inside the heading "The fish market" into the next column's
+ * paragraph, Delete, Backspace, Cut (its deletion), typing and Paste give one paragraph of the
+ * heading's kind made of the heading's kept start and the paragraph's kept end, and Enter keeps
+ * each end's own; each one transaction equal to cold and one Undo step. */
+static bool balanced_columns_heading_join(void)
+{
+    FILE *file = fopen(LITRYN_TEST_ROOT "/examples/column-balance.litryn", "rb");
+    CHECK(file);
+    static char example[65536];
+    const size_t length = fread(example, 1, sizeof(example) - 1, file);
+    CHECK(!ferror(file) && length < sizeof(example) - 1);
+    fclose(file);
+    example[length] = 0;
+    const char *heading = strstr(example, "\\heading(level: 2){The fish market}");
+    const char *paragraph = strstr(example, "\n\nThe market opens");
+    CHECK(heading && paragraph);
+    const size_t from = (size_t)(strstr(heading, "fish") - example) + 2;
+    const size_t to = (size_t)(paragraph - example) + 2 + 6;
+    const size_t end = (size_t)(strstr(example + to, "\n\n") - example);
+
+    static const struct
+    {
+        general_action action;
+        const char *text;
+    } edits[] = {{GENERAL_DELETE, NULL},
+                 {GENERAL_BACKSPACE, NULL},
+                 {GENERAL_TYPE, "x"},
+                 {GENERAL_TYPE, "pasted words"},
+                 {GENERAL_ENTER, NULL}};
+
+    for (size_t k = 0; k < sizeof(edits) / sizeof(*edits); ++k)
+    {
+        case_line = (int)k;
+        static char expected[65536];
+        const char *text = edits[k].text ? edits[k].text : "";
+        if (edits[k].action == GENERAL_ENTER)
+        {
+            snprintf(expected, sizeof(expected), "%.*s}\n\n%s", (int)from, example, example + to);
+        }
+        else
+        {
+            snprintf(expected, sizeof(expected), "%.*s%s%.*s}%s", (int)from, example, text,
+                     (int)(end - to), example + to, example + end);
+        }
+        CHECK(general_one(example, length, from, to, edits[k].action, edits[k].text, expected,
+                          "balanced columns", k));
+    }
+    puts("PASS on Balanced columns, a selection from the fish market heading into the next "
+         "column's paragraph deleted, backspaced, typed and pasted over is one heading of the "
+         "heading's start and the paragraph's end, and Enter keeps each end's own; equal to "
+         "cold, one Undo step each");
+    return true;
+}
+
+/* On Footnotes, a click in a note's text and a Shift+click in the story's text after it (stops
+ * 13:894 after and 14:964 after, as the editor names them), then typing: a note's text is a story
+ * of its own, so the selection reaches the note's end and typing replaces that; equal to cold, one
+ * Undo step. */
+static bool footnote_selection_typing(void)
+{
+    FILE *file = fopen(LITRYN_TEST_ROOT "/examples/footnotes.litryn", "rb");
+    CHECK(file);
+    static char example[65536];
+    const size_t length = fread(example, 1, sizeof(example) - 1, file);
+    CHECK(!ferror(file) && length < sizeof(example) - 1);
+    fclose(file);
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2088, &policy, example,
+                                                  length, NULL, 0, NULL, &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    litryn_live_snapshot snap;
+    litryn_native_edit_view geometry;
+    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
+    size_t ends[2] = {SIZE_MAX, SIZE_MAX}, target = 0;
+    static const size_t targets[2] = {13, 14}, logicals[2] = {894, 964};
+    for (size_t i = 0; i < geometry.count * 2; ++i)
+    {
+        litryn_native_edit_stop stop;
+        for (size_t k = 0; k < 2; ++k)
+        {
+            if (litryn_native_edit_stop_get(snap.interaction, geometry.identity, i, &stop) ==
+                    LITRYN_OK &&
+                stop.target == targets[k] && stop.logical == logicals[k] && stop.after)
+            {
+                ends[k] = i;
+                target = k ? target : stop.target;
+            }
+        }
+    }
+    CHECK(ends[0] != SIZE_MAX && ends[1] != SIZE_MAX);
+    const litryn_editor_command c = {.sequence = 1,
+                                     .revision = litryn_editor_session_state(session).revision,
+                                     .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                     .typing = 1,
+                                     .target = {.epoch = snap.epoch,
+                                                .generation = snap.generation,
+                                                .revision = snap.revision,
+                                                .attempt = snap.attempt,
+                                                .publication = snap.publication,
+                                                .evaluation = geometry.identity.evaluation,
+                                                .resources = geometry.identity.resources,
+                                                .target = target,
+                                                .anchor = ends[0],
+                                                .focus = ends[1]},
+                                     .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
+                                     .text = "a",
+                                     .length = 1};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+    CHECK(receipt.status == LITRYN_OK && receipt.update.committed);
+    /* "recor[d of 1617; … 1793.]}} with no other power": the note's text from the click on. */
+    const char *from = strstr(example, "record is a lease");
+    const char *to = strstr(example, "1793.}} with no other power");
+    CHECK(from && to);
+    static char expected[65536];
+    snprintf(expected, sizeof(expected), "%.*sa%s", (int)(from - example) + 5, example, to + 5);
+    size_t written = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(session, &written);
+    CHECK(written == strlen(expected) && !memcmp(bytes, expected, written));
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+    const litryn_editor_command u = {.sequence = 2,
+                                     .revision = litryn_editor_session_state(session).revision,
+                                     .kind = LITRYN_EDITOR_UNDO};
+    CHECK(litryn_editor_session_execute(session, &u, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    bytes = litryn_editor_session_bytes(session, &written);
+    CHECK(written == length && !memcmp(bytes, example, length));
+    litryn_editor_session_destroy(session);
+    puts("PASS on Footnotes, typing over a selection from a note's text into the story replaces "
+         "the note's text to its end; equal to cold, one Undo step");
+    return true;
+}
+
+/* Quotes, blocks and lists: a block the kept end stood in opens again before what it keeps, or
+ * goes when it keeps nothing; the kept start's block closes after the joined paragraph. */
+static bool blocks_and_lists(void)
+{
+    static const general_row rows[] = {
+        {GE_HEAD "Intro te[xt.\n\n\\quote{Fir]st.\n\nSecond.}\n\nEnd.}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "Intro test.\n\n\\quote{Second.}\n\nEnd.}\n"},
+        {GE_HEAD "\\quote{One.\n\nTw[o.}\n\nThr]ee.\n\nFour.}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "\\quote{One.\n\nTwee.}\n\nFour.}\n"},
+        {GE_HEAD "Intro te[xt.\n\n\\block(b){Fir]st.}\n\nEnd.}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "Intro test.\n\nEnd.}\n"},
+        {GE_HEAD "\\list{\\item{On[e} \\item{Tw]o}}\n\nEnd.}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "\\list{\\item{Ono}}\n\nEnd.}\n"},
+        {GE_HEAD "\\list{\\item{On[e} \\item{Tw]o} \\item{Three}}\n\nEnd.}\n", GENERAL_TYPE, "x",
+         GE_HEAD "\\list{\\item{Onxo} \\item{Three}}\n\nEnd.}\n"},
+        {GE_HEAD "\\heading{Ti[tle}\n\n\\quote{Fir]st.\n\nSecond.}}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "\\heading{Tist.}\n\n\\quote{Second.}}\n"},
+        {GE_HEAD "\\block(b){More.[}\n\\heading{H}}\n", GENERAL_FORWARD, NULL,
+         GE_HEAD "\\block(b){More.H}}\n"},
+        {GE_HEAD "Intro.\n\n\\quote{[Only.]}\n\nEnd.}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "Intro.\n\n\\blankline{}\n\nEnd.}\n"},
+        /* A caption holds one paragraph: Enter in it ends the figure there, the rest a paragraph
+         * after it. */
+        {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The east [bank.}}\n\nNext.}\n",
+         GENERAL_ENTER, NULL,
+         GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The east }}\n\nbank.\n\nNext.}\n"},
+        {GE_ART GE_HEAD
+         "\\figure{\\cone(alt: \"Cone\")\\caption{The \\emph{ea[st} bank.}}\n\nNext.}\n",
+         GENERAL_ENTER, NULL,
+         GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The \\emph{ea}}}\n\n\\emph{st} "
+                        "bank.\n\nNext.}\n"},
+        {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The east [bank.}}\n\nNext.}\n",
+         GENERAL_TYPE, "\n",
+         GE_ART GE_HEAD
+         "\\figure{\\cone(alt: \"Cone\")\\caption{The east\\space{}\\newline{}bank.}}\n\nNext.}\n"},
+        {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea[st bank.}}\n\nNe]xt.}\n",
+         GENERAL_TYPE, "\n",
+         GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea\\newline{}xt.}}}\n"},
+        {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{Bank.[}}\n\nNext.}\n",
+         GENERAL_ENTER, NULL,
+         GE_ART GE_HEAD
+         "\\figure{\\cone(alt: \"Cone\")\\caption{Bank.}}\n\n\\blankline{}\n\nNext.}\n"},
+        {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea[st bank.}}\n\nNe]xt.}\n",
+         GENERAL_ENTER, NULL,
+         GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea}}\n\nxt.}\n"},
+        /* A caption's text deleted whole leaves it empty, its label alone shown. */
+        {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{[The east bank.]}}\n\nNext.}\n",
+         GENERAL_DELETE, NULL,
+         GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{}}\n\nNext.}\n"},
+        {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{B[}}\n\nNext.}\n",
+         GENERAL_BACKSPACE, NULL,
+         GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{}}\n\nNext.}\n"},
+    };
+    CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "blocks and lists"));
+    puts("PASS the general edit across quotes, blocks and list items keeps the earlier one's "
+         "kind and reopens or removes the later one, an emptied quote goes, Enter in a caption "
+         "ends its figure there and a caption emptied stays; equal to cold, one Undo step");
+    return true;
+}
+
+/* Backspace and Delete beside an object or a note's mark, and Enter before a mark: the key's
+ * reach is the range to the nearest stop, an object or mark going whole, the space before an
+ * object going alone, in a note's text as in a story's. A range from a note's text into the story
+ * is kept to the note's text. */
+static bool beside_objects_and_marks(void)
+{
+    static const general_row rows[] = {
+        {GE_ART GE_HEAD "Text green cone [\\cone(alt: \"Green cone\") to port.\n}\n",
+         GENERAL_BACKSPACE, NULL,
+         GE_ART GE_HEAD "Text green cone\\cone(alt: \"Green cone\") to port.\n}\n"},
+        {GE_ART GE_HEAD
+         "Text.\\footnote{The\nlaunch green cone [\\cone(alt: \"Green cone\") to port.}\n}\n",
+         GENERAL_BACKSPACE, NULL,
+         GE_ART GE_HEAD
+         "Text.\\footnote{The\nlaunch green cone\\cone(alt: \"Green cone\") to port.}\n}\n"},
+        {GE_HEAD "Text.\\footnote{Note.}[ more.\n}\n", GENERAL_BACKSPACE, NULL,
+         GE_HEAD "Text. more.\n}\n"},
+        {GE_HEAD "Text.\\footnote{Note.[} more wo]rds.\n}\n", GENERAL_TYPE, "x",
+         GE_HEAD "Text.\\footnote{Note.x} more words.\n}\n"},
+        {GE_HEAD "Text.\\footnote{No[te.} more wo]rds.\n}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "Text.\\footnote{No} more words.\n}\n"},
+        {GE_HEAD "\\list{\\item{One[\\footnote{N} two}}\n\nef\n}\n", GENERAL_ENTER, NULL,
+         GE_HEAD "\\list{\\item{One}\n\\item{\\footnote{N} two}}\n\nef\n}\n"},
+    };
+    CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "beside objects and marks"));
+    puts("PASS Backspace beside an object or a note's mark takes the space or the mark whole, and "
+         "Enter before a mark splits there; equal to cold, one Undo step");
+    return true;
+}
+
+/* Inline formatting at either end: the kept start's wrappers close after the typed text, the
+ * kept end's open again; one emptied goes, a `\\verb` too, a line ending before a forced break
+ * kept; a comment the selection held is kept at the joined paragraph's end. */
+static bool formatting_and_comments(void)
+{
+    static const general_row rows[] = {
+        {GE_HEAD "a\\strong{[bc]}\n\\newline{}d}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "a\n\\newline{}d}\n"},
+        {GE_HEAD "x a[\\verb{y]}z}\n", GENERAL_DELETE, NULL, GE_HEAD "x az}\n"},
+        {GE_HEAD "\\heading{A \\strong{b[c}}\n\nD \\emph{e]f} g.}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "\\heading{A \\strong{b}\\emph{f} g.}}\n"},
+        {GE_HEAD "\\heading{A [bc}\n\nD \\emph{ef]} g.}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "\\heading{A  g.}}\n"},
+        {GE_HEAD "\\heading{Ti[tle}\n-- kept\n\nPara]graph.}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "\\heading{Tigraph.}\n-- kept\n}\n"},
+    };
+    CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "formatting and comments"));
+    puts("PASS the general edit closes and reopens formatting at its ends and keeps the comments "
+         "it held; equal to cold, one Undo step");
+    return true;
+}
+
+/* A range from one table cell to another clears the cells it holds and keeps the table (EDITING
+ * "Clearing cells"); typing goes into the first cell. */
+static bool clearing_cells(void)
+{
+    static const general_row rows[] = {
+        {GE_HEAD "\\table{\n  \\row{Red ca[n | P]ort}\n  \\row{Green | Starboard}\n}\n}\n",
+         GENERAL_DELETE, NULL,
+         GE_HEAD "\\table{\n  \\row{Red ca | ort}\n  \\row{Green | Starboard}\n}\n}\n"},
+        {GE_HEAD "\\table{\n  \\row{Red ca[n | Port}\n  \\row{Gre]en | Starboard}\n}\n}\n",
+         GENERAL_BACKSPACE, NULL,
+         GE_HEAD "\\table{\n  \\row{Red ca | }\n  \\row{en | Starboard}\n}\n}\n"},
+        {GE_HEAD "\\table{\n  \\row{Red ca[n | Port}\n  \\row{Gre]en | Starboard}\n}\n}\n",
+         GENERAL_TYPE, "a|b",
+         GE_HEAD "\\table{\n  \\row{Red caa\\|b | }\n  \\row{en | Starboard}\n}\n}\n"},
+        {GE_HEAD "\\table{\n  \\row{\\cell{One [\\strong{two}} | \\cell{\\emph{thr]ee}}}\n}\n}\n",
+         GENERAL_DELETE, NULL,
+         GE_HEAD "\\table{\n  \\row{\\cell{One } | \\cell{\\emph{ee}}}\n}\n}\n"},
+        {GE_HEAD "\\table{\n  \\row{Red ca[n | P]ort}\n}\n}\n", GENERAL_ENTER, NULL,
+         GE_HEAD "\\table{\n  \\row{Red ca\\newline{} | ort}\n}\n}\n"},
+    };
+    CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "clearing cells"));
+    puts("PASS a range across table cells clears their text and keeps the table; typing and "
+         "Enter go into the first cell; equal to cold, one Undo step");
+    return true;
+}
+
+/* Literal text joins as text (EDITING "The general edit"): a literal group's or `\verbatim`'s text
+ * a join brings into a paragraph is written as typing writes it, a literal-group block taking text
+ * is written with an ordinary body, and `\verbatim` takes a paragraph of text alone, staying apart
+ * from one holding anything else. */
+static bool literal_joins(void)
+{
+    static const general_row rows[] = {
+        /* A literal-group heading the join brings text into takes an ordinary body. */
+        {GE_HEAD "\\heading[[Literal te" GE_FROM "xt]]\n\nR" GE_TO
+                 "un \\verb{tool --help} to list.}\n",
+         GENERAL_DELETE, NULL,
+         GE_HEAD "\\heading{Literal teun \\verb{tool --help} to "
+                 "list.}}\n"},
+        /* `\\verbatim`'s rest joins a paragraph as text: its shared indentation left out, a line
+         * ending `\\newline{}`, a tab `\\tab{}`, braces escaped. */
+        {GE_HEAD "Spaces: \\verb{a  b   " GE_FROM "c}.\n\n\\verbatim{\n    " GE_TO
+                 "-- A line.\n  {x}\tend\n}\n\nEnd.}\n",
+         GENERAL_DELETE, NULL,
+         GE_HEAD "Spaces: \\verb{a  b   }-- A "
+                 "line.\\newline{}\\{x\\}\\tab{}end\n\nEnd.}\n"},
+        {GE_HEAD "Spaces: \\verb{a  b   c" GE_FROM "}.\n\n\\verbatim{\n    -" GE_TO
+                 "- A line.\n}\n\nEnd.}\n",
+         GENERAL_TYPE, "Z", GE_HEAD "Spaces: \\verb{a  b   cZ}- A line.\n\nEnd.}\n"},
+        /* A paragraph `\\verbatim` cannot hold (a brace, formatting) stays apart, as Enter
+         * leaves it. */
+        {GE_HEAD "Code:\n\n\\verbatim{\n  local x\n  en" GE_FROM "d\n}\n\nA" GE_TO
+                 " level \\verb[=[t[i]]=] and \\{.}\n",
+         GENERAL_DELETE, NULL,
+         GE_HEAD "Code:\n\n\\verbatim{\n  local x\n  en}\n\n level "
+                 "\\verb[=[t[i]]=] and \\{.}\n"},
+        {GE_HEAD "Code:\n\n\\verbatim{\n  lit" GE_FROM "eral\n}\n\nS" GE_TO "ee \\strong{this}.}\n",
+         GENERAL_DELETE, NULL,
+         GE_HEAD "Code:\n\n\\verbatim{\n  lit}\n\nee "
+                 "\\strong{this}.}\n"},
+        {GE_HEAD "Code:\n\n\\verbatim{\n  lit" GE_FROM "eral\n}\n\nS" GE_TO "ee \\strong{this}.}\n",
+         GENERAL_TYPE, "Q",
+         GE_HEAD "Code:\n\n\\verbatim{\n  litQ}\n\nee "
+                 "\\strong{this}.}\n"},
+        {GE_HEAD "Code:\n\n\\verbatim{\n  lit" GE_FROM "eral\n}\n\nS" GE_TO "ee \\strong{this}.}\n",
+         GENERAL_ENTER, NULL,
+         GE_HEAD "Code:\n\n\\verbatim{\n  lit}\n\nee "
+                 "\\strong{this}.}\n"},
+        /* `\\verbatim` standing in a paragraph, and one written as a literal group. */
+        {GE_HEAD "Text to" GE_FROM "o,\n\\verbatim{t" GE_TO
+                 "ool report}\nafter which it goes on.}\n",
+         GENERAL_DELETE, NULL, GE_HEAD "Text toool report\nafter which it goes on.}\n"},
+        {GE_HEAD "Own" GE_FROM ".\n\n\\verbatim[=[\n\\" GE_TO "heading{Literal}\n]=]\n\nEnd.}\n",
+         GENERAL_DELETE, NULL, GE_HEAD "Ownheading\\{Literal\\}\n\nEnd.}\n"},
+        /* Enter: `\\verbatim` opens again with its lines' indentation; a literal group stays one.
+         */
+        {GE_HEAD "Own.\n\n\\verbatim[=[\n\\heading{Lit" GE_FROM "eral}\n]=]\n\nS" GE_TO "ee.}\n",
+         GENERAL_ENTER, NULL,
+         GE_HEAD "Own.\n\n\\verbatim[=[\n\\heading{Lit]=]\n\nee.}"
+                 "\n"},
+        {GE_HEAD "Spaces: \\verb{a  b   " GE_FROM "c}.\n\n\\verbatim{\n    " GE_TO
+                 "-- A line.\n      x\n}\n\nEnd.}\n",
+         GENERAL_ENTER, NULL,
+         GE_HEAD "Spaces: \\verb{a  b   }\n\n\\verbatim{\n    -- A "
+                 "line.\n      x\n}\n\nEnd.}\n"},
+        {GE_HEAD "\\heading[[Literal te" GE_FROM "xt]]\n\nR" GE_TO "un.}\n", GENERAL_ENTER, NULL,
+         GE_HEAD "\\heading[[Literal te]]\n\nun.}\n"},
+        /* A paragraph of text alone joins `\\verbatim` as its characters. */
+        {GE_HEAD "Code:\n\n\\verbatim{\n  local x\n  en" GE_FROM "d\n}\n\nA" GE_TO
+                 " level \\verb{t  i} here.}\n",
+         GENERAL_DELETE, NULL,
+         GE_HEAD "Code:\n\n\\verbatim{\n  local x\n  en level t  i "
+                 "here.}}\n"},
+        /* Inline literal groups close and open again as wrappers do. */
+        {GE_HEAD "A \\verb[=[t[i[j]" GE_FROM "]]=].\n\n\\format(font-size: 10pt)[[" GE_TO
+                 "Any {x} here]]\n\nEnd.}\n",
+         GENERAL_DELETE, NULL,
+         GE_HEAD "A \\verb[=[t[i[j]]=]\\format(font-size: "
+                 "10pt)[[Any {x} here]]\n\nEnd.}\n"},
+    };
+    CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "literal joins"));
+    puts("PASS literal text joins as text; a literal-group block taking text is written with an "
+         "ordinary body; \\verbatim takes text alone and stays apart from anything else");
+    return true;
+}
+
+/* A range from a table's cell to text outside the table (EDITING "The general edit"): the cells'
+ * text in it is cleared, the text and blocks between go, and no paragraph joins the table. */
+static bool cells_to_text(void)
+{
+    static const general_row rows[] = {
+        {GE_HEAD
+         "Lead too[.\n\n\\table{\n  \\row{H]igh | 06:12}\n  \\row{Low | 12:30}\n}\n\nEnd.}\n",
+         GENERAL_DELETE, NULL,
+         GE_HEAD "Lead too\n\n\\table{\n  \\row{igh | 06:12}\n  "
+                 "\\row{Low | 12:30}\n}\n\nEnd.}\n"},
+        {GE_HEAD "Lead.\n\n\\table{\n  \\row{High | 06:1[2}\n}\n\nMid.\n\nT]he end.}\n",
+         GENERAL_DELETE, NULL,
+         GE_HEAD "Lead.\n\n\\table{\n  \\row{High | 06:1}\n}\n\nhe "
+                 "end.}\n"},
+        {GE_HEAD "Lead.\n\n\\table{\n  \\row{High | 06:1[2}\n}\n\nMid.\n\nT]he end.}\n",
+         GENERAL_TYPE, "x",
+         GE_HEAD "Lead.\n\n\\table{\n  \\row{High | 06:1x}\n}\n\nhe "
+                 "end.}\n"},
+        {GE_HEAD "Lead.\n\n\\table{\n  \\row{High | 06:1[2}\n}\n\nMid.\n\nT]he end.}\n",
+         GENERAL_ENTER, NULL,
+         GE_HEAD "Lead.\n\n\\table{\n  \\row{High | "
+                 "06:1\\newline{}}\n}\n\nhe end.}\n"},
+        {GE_HEAD "\\block(b){Lead[.}\n\n\\table{\n  \\row{H]igh | 06:12}\n}\n\nEnd.}\n",
+         GENERAL_DELETE, NULL,
+         GE_HEAD "\\block(b){Lead}\n\n\\table{\n  \\row{igh | "
+                 "06:12}\n}\n\nEnd.}\n"},
+        {GE_HEAD "\\table{\n  \\row{High | 06:1[2}\n}\n\n\\block(b){A] block.}\n\nEnd.}\n",
+         GENERAL_DELETE, NULL,
+         GE_HEAD "\\table{\n  \\row{High | 06:1}\n}\n\n\\block(b){ "
+                 "block.}\n\nEnd.}\n"},
+        {GE_ART GE_HEAD "\\table{\n  \\row{High | lowes[t}\n  \\caption{R]eadings.}\n}\n\nEnd.}\n",
+         GENERAL_DELETE, NULL,
+         GE_ART GE_HEAD "\\table{\n  \\row{High | lowes}\n  "
+                        "\\caption{eadings.}\n}\n\nEnd.}\n"},
+        {GE_HEAD "Lead t[oo.\n\n\\table{\n  \\row{High | 06:12}\n}\n\nMid.\n\n\\table{\n  "
+                 "\\row{L]ow | 1}\n}\n}\n",
+         GENERAL_TYPE, "y", GE_HEAD "Lead ty\n\n\\table{\n  \\row{ow | 1}\n}\n}\n"},
+    };
+    CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "cells to text"));
+    puts("PASS a range from a table's cell to text outside the table clears the cells' text in it "
+         "and deletes the text between, no paragraph joining the table; equal to cold, one Undo");
+    return true;
+}
+
+/* An escape is one character on the page, one caret stop: Backspace after it and Delete before it
+ * take its whole spelling, never half of it. */
+static bool escapes_are_atoms(void)
+{
+    static const general_row rows[] = {
+        {"\\paginate(s){ab\\{[cd\\}ef}\n", GENERAL_BACKSPACE, "", "\\paginate(s){abcd\\}ef}\n"},
+        {"\\paginate(s){ab[\\{cd\\}ef}\n", GENERAL_FORWARD, "", "\\paginate(s){abcd\\}ef}\n"},
+        {"\\paginate(s){ab\\{cd[\\}ef}\n", GENERAL_FORWARD, "", "\\paginate(s){ab\\{cdef}\n"},
+        {"\\paginate(s){ab\\{cd\\}[ef}\n", GENERAL_BACKSPACE, "", "\\paginate(s){ab\\{cdef}\n"},
+        {"\\paginate(s){a\\\\[b\\--c}\n", GENERAL_BACKSPACE, "", "\\paginate(s){ab\\--c}\n"},
+        {"\\paginate(s){a\\\\b[\\--c}\n", GENERAL_FORWARD, "", "\\paginate(s){a\\\\b-c}\n"},
+    };
+    CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "escapes"));
+    puts("PASS an escape is one caret stop: Backspace after it and Delete before it take it whole, "
+         "equal to cold, one Undo");
+    return true;
+}
+
+static bool session_cases(case_selection *selection)
+{
+    bool passed = true;
+    SESSION_CASE(heading_into_paragraph());
+    SESSION_CASE(balanced_columns_heading_join());
+    SESSION_CASE(blocks_and_lists());
+    SESSION_CASE(formatting_and_comments());
+    SESSION_CASE(beside_objects_and_marks());
+    SESSION_CASE(clearing_cells());
+    SESSION_CASE(footnote_selection_typing());
+    SESSION_CASE(literal_joins());
+    SESSION_CASE(cells_to_text());
+    SESSION_CASE(escapes_are_atoms());
+    return passed;
+}
+
+int main(int argc, char **argv)
+{
+    test_allocator_state fonts = {0};
+    if (!session_fonts(&fonts))
+        return 1;
+    return run_case_lists(argc, argv, session_cases, NULL, &fonts);
+}

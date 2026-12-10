@@ -179,7 +179,8 @@ A first document:
 1. **File → New…**, **Create document**. Type `Harbour notes`, press Enter and type a sentence.
 2. Click in `Harbour notes` and press Ctrl+Alt+1: it is a heading. Select a word of the sentence
    and press Ctrl+B: it is strong. Open Source (Ctrl+`) to see `\heading{…}` and
-   `\strong{…}`.
+   `\strong{…}`. Drag from `notes` into the sentence and press Ctrl+I: the selected words of both
+   take `\emph{…}`, the heading's inside its braces; press Ctrl+I again to take it away.
 3. Choose **Type → Edit Style…**: its first style is **Document**. Type `12pt` in **Character ›
    Size** and press Enter: Source gains `\document(font-size: 12pt)`, and all the text grows.
 4. Press Ctrl+Z: each press takes back one change, in turn, the source byte for byte.
@@ -256,6 +257,38 @@ Open **Bell Street**.
 
 Rules: [Enter](EDITING.md#enter), [joins](EDITING.md#joins),
 [refusals](EDITING.md#planners-and-admission).
+
+#### Selections across headings, blocks and cells
+
+Open **Balanced columns**.
+
+1. Drag from the middle of the heading `The fish market` into the first line of the paragraph
+   after it and press Delete: one heading holds the heading's start and the rest of the paragraph,
+   and Source shows the heading's closing brace moved after the joined text. Press Ctrl+Z: the
+   bytes come back in one step. Backspace, typing a letter, Cut and Paste over the same selection
+   join the same way.
+2. Make the same selection and press Enter: the selected text goes, the heading keeps its start
+   and the paragraph keeps its rest.
+3. Open **Tables** and drag in Table 1 from `06:12` into `High water` and press Delete: the text
+   of the cells the selection reaches goes and the table stays. Undo, select again and type: the
+   text goes into the first cell.
+4. Open **Counters**, click in the caption `Depths at the weir.` after `Depths ` and press Enter:
+   the figure ends there and `at the weir.` follows it as a paragraph. Undo and press Shift+Enter
+   instead: the caption keeps one paragraph, `\newline{}` breaking its line.
+5. Open **Text in a frame**, click in the headline and Shift+click in the article: the selection
+   stays in the headline, reaching its end toward the article, as a selection never spans two
+   stories, and nothing is refused.
+6. Open **Anchored objects** and drag from the end of the paragraph before the tide table into
+   `High water`, then press Delete: the paragraph loses its end, the cell loses `H`, and no
+   paragraph joins the table. Undo.
+7. Open **Literal text**, drag from inside the heading into `Run` on the next line and press
+   Delete: the heading takes the rest of the paragraph, Source writing it `\heading{…}` instead
+   of the literal group so it can hold `\verb`. Undo, then drag from `en` in the listing's last
+   line into the next paragraph and press Delete: its text joins the listing's last line as
+   plain characters.
+
+Rules: [the general edit](EDITING.md#the-general-edit),
+[clearing cells](EDITING.md#clearing-cells), [ranges across targets](EDITING.md#ranges-across-targets).
 
 #### Lists, links, references and figures
 
@@ -543,7 +576,10 @@ frames of its own, and a `caption` style.
    `\format(caption){A short}`, and those words alone take the style's text. Put the caret between
    “A” and “short” and press Enter: the span closes before the new paragraph and opens again
    after it; Backspace joins them back into one `\format(caption){…}`. Undo.
-3. Choose **Type → Edit Style…**, pick **caption** and set **Paragraph › Alignment** to
+3. Apply **caption** to “A short” again, select “short” and press Ctrl+I: Source writes
+   `\format(caption){A \format(italic: false){short}}`, the word upright while “A” keeps the
+   style's italic. Undo twice.
+4. Choose **Type → Edit Style…**, pick **caption** and set **Paragraph › Alignment** to
    **Start**: Source writes `align:start` in the style. **Reset** in the field's mark menu removes
    it.
 
@@ -1433,12 +1469,21 @@ named with `\let`, a ring cut from a disc, and two rectangles seen through a por
    moves down with its line, in front of the text, which takes no room for it. Choose **Select
    objects** and drag the ellipse: only its `x:` and `y:` change; drag its corner: only its width
    and height. **Draw text frame** there refuses, naming **Page › Add Page**. Undo the two drags.
+   Press Enter after the paragraph's last word, type a second paragraph, and drag the ellipse down
+   onto its first line: its whole `\ellipse(…)` goes to the start of that line, its `x:` and `y:`
+   written from there, one Undo step, and Undo puts it back.
 8. In **Layers**, **In text** lists the rectangle and the ellipse, each `· free`. Choose the
    rectangle: Properties shows its Anchor, X, Y, Width, Height, Fill and Stroke as Source writes
-   them. Type `90pt` in **Width** and press Enter: only its `width:` changes, one Undo step. Choose
+   them. Type `90pt` in **Width** and press Enter: only its `width:` changes, one Undo step.
+   Choose another row, scroll the page away and press Ctrl+Z: the width goes back, and the
+   rectangle is selected again, the page scrolled to it; Ctrl+Y does the same at `90pt`. Choose
    **Above, on lines of its own** in **Anchor**: its `x:` and `y:` go and a blank line parts it from
-   the text, one Undo step; Undo brings back every byte. Press Shift+F10 on its row and choose
-   **Show in Source**: its whole `\rectangle(…)` is selected. Undo each step.
+   the text, one Undo step; Undo brings back every byte. With the rectangle chosen, **Float** on
+   the action bar is pressed: press it, and the rectangle goes back into its line, `anchor:`, `x:`
+   and `y:` gone, one Undo step. Press **Float** again: the rectangle stays where it is painted,
+   its call moved to the start of its line with `anchor: free` and the `x:` and `y:` that keep it
+   there, one Undo step. Press Shift+F10 on its row and choose **Show in Source**: its whole
+   `\rectangle(…)` is selected. Undo each step.
 
 Rules: [\rectangle](LANGUAGE.md#rectangle), [\line](LANGUAGE.md#line),
 [\path](LANGUAGE.md#path-move-to-close), [outlines](LANGUAGE.md#union-intersect-subtract).
@@ -1769,7 +1814,10 @@ it.
    change, `fit: contain` kept. Drag the can's corner: its group writes its new `width:` and
    `height:` and `fit: stretch`, the can stretched to the box. Drag the post's corner: it writes
    one `width:`, its height following. In **Layers › In text** each is listed; choose the post and set **Anchor** to **Top of its
-   column**: it stands at the column's top, its `x:` and `y:` gone, one Undo step. Undo each.
+   column**: it stands at the column's top, its `x:` and `y:` gone, one Undo step. Undo each.   Back on the first page, with **Select objects** press the green cone in its line and drag it
+   right along that line: a blue drop caret shows the place in the text under the pointer, and on
+   release `\cone(alt: "Green cone")` is written there, the space it stood between going with it,
+   one Undo step. Release it over no text and it stays, the canvas line saying so. Undo.
 15. Objects in their line in a tagged PDF. Open **Export…**, run the preflight and press
    **Download PDF proof**. With poppler, `pdfinfo -struct-text` lists the red can, the green cone,
    the star, the beacon and the amber flag each as a `Figure` read where it stands among its

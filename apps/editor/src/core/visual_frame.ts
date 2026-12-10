@@ -142,18 +142,25 @@ function defer(v: VisualInput, win: Window, action: number) {
     }
 }
 
-/** The page's selection moved: typing in flight ends, and the format states follow. */
+/** The page's selection moved: typing in flight ends, the page takes the keyboard unless the
+ * person is in a field of the shell, and the format states follow. */
 function selection(v: VisualInput, win: Window) {
     const { deps } = v;
-    if (!shown(v, win)) return;
+    if (!shown(v, win)) return true;
     // A move the continuation carries ends the typing run, as the page's own key does, and
     // the continuation goes on.
     if (!deps.publication.adoptingFrame) deps.session.sourceBoundary++;
     if (!deps.publication.adoptingFrame && !v.state.moving) interrupt(v, 'selection-changed');
     deps.takePage();
-    deps.publication.frame.focus({ preventScroll: true });
+    // A selection the page moves by itself (its caret settling after a click, a publication
+    // restoring it) never takes the keyboard from a field or list of the shell the person has
+    // gone to since: their keys go where they put them.
+    const active = document.activeElement,
+        keyboard = !(active instanceof HTMLElement && active.matches('input, select, textarea'));
+    if (keyboard) deps.publication.frame.focus({ preventScroll: true });
     deps.status();
     queueMicrotask(() => void refreshFormats(v));
+    return keyboard;
 }
 
 export function installFrameBridge(v: VisualInput) {

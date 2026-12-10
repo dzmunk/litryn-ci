@@ -114,7 +114,11 @@ typedef enum litryn_editor_command_kind
     /* An object written in a story's text (litryn_live_text_object_at) given options: from its
      * index among its story's figures; text the story's id, then each option's name and its
      * spelling, each NUL-ended, an empty spelling removing it. One source edit. */
-    LITRYN_EDITOR_TEXT_OBJECT_SET
+    LITRYN_EDITOR_TEXT_OBJECT_SET,
+    /* An object written in a story's text carried to a text position: from its index among its
+     * story's figures; target the position, a collapsed visual target of the current publication;
+     * text the story's id. One source edit. */
+    LITRYN_EDITOR_TEXT_OBJECT_MOVE
 } litryn_editor_command_kind;
 
 typedef struct litryn_editor_command
@@ -221,6 +225,10 @@ typedef struct litryn_editor_receipt
     bool has_selection;
     size_t selection_from;
     size_t selection_to;
+    /* Undo or Redo took a step changing an object, on a page or written in text, as the canvas,
+     * Layers and Properties do: the selection's interval lies in that object's source, and the
+     * editor selects and shows the object. */
+    bool history_object;
     litryn_live_edit_target reveal;
     litryn_source_projection_patch patch;
     const litryn_editor_composition_state *composition; /* Borrowed query response only. */
