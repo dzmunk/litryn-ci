@@ -133,8 +133,10 @@ The editor's address with `#kit` shows every control in each state.
 
 Open: **File → New…**, **Create document**.
 
-1. Click in the page and type `Hej med dig! Hvordan går det.` Open Source (Ctrl+`): the text
+1. Type `Hej med dig! Hvordan går det.` with no click: a document that opens has its caret at
+   its first text, as Word's has, and the keyboard with it. Open Source (Ctrl+`): the text
    stands inside `\paginate(text){…}`, a space typed last written `\space{}` until a word follows.
+   A document this tab had open before opens where its caret last rested, reloaded too.
 2. Click to the right of the text or below it: the caret goes to the nearest place in the text.
    Hold Backspace until the paragraph is empty: the caret stays in it, and one **Edit → Undo**
    brings every character back, the caret after them on the page, which keeps the keyboard.
