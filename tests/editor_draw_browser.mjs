@@ -1,8 +1,10 @@
 // The drawing tools on the documents a person starts from. On the Blank starter's paginate, whose
 // page its text lays out, a drag with Rectangle, Ellipse or Line writes the shape into that text,
 // free (`anchor: free`), one Undo step each; Select moves one by its x and y, another step, and
-// resizes each by its corner, one step, its box stopping short of turning over and its paint its
-// own throughout (no focus ring drawn in the page's inches). On both routes. Layers lists each,
+// resizes each by its bottom right grip (a rectangle and an ellipse have eight, a line its two
+// ends), one step, its paint its own throughout (no focus ring drawn in the page's inches); dragged
+// past the opposite side its box is drawn turned over, which the session refuses on release,
+// writing nothing. On both routes. Layers lists each,
 // named; chosen there, Properties shows its options and Width writes its one, a step; Anchor: Above
 // converts it, its x and y gone, one step Undo takes back; its row's Show in Source selects its
 // whole command. A Frame there says why it draws nothing, naming Page › Add Page. On a designed
@@ -162,14 +164,25 @@ try {
         assert.equal(moved[2], rectangle[2], 'y stays');
         assert.equal(moved[3], rectangle[3], 'size stays');
         assert.equal((await state()).steps, SHAPES.length + 1, 'the move is one step');
-        // Each shape's corner resizes it, its box and paint following the corner exactly; dragged
-        // past the opposite corner, the box stops a sixty-fourth of an inch from it, never turned
-        // over. Throughout, the page shows the shape in its own paint within that box: no focus
-        // ring drawn in the page's inches, nothing black.
+        // Each shape's bottom right grip resizes it, its box and paint following the grip exactly;
+        // dragged past the opposite side, the box is drawn turned over, a positive size on the
+        // other side, and the session refuses it on release. Throughout, the page shows the shape
+        // in its own paint within its box: no focus ring drawn in the page's inches, nothing black.
         const freeHandles = () =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),r=f.getBoundingClientRect();return [...f.contentDocument.querySelectorAll('[data-publishing-free]')].map((h)=>{const c=h.querySelector('[data-publishing-resize]').getBoundingClientRect(),q=h.querySelector('rect');return {key:h.dataset.publishingFree,corner:{x:r.x+c.x+c.width/2,y:r.y+c.y+c.height/2},box:['x','y','width','height'].map((a)=>Number(q.getAttribute(a)))};}).sort((a,c)=>a.box[0]-c.box[0])})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),r=f.getBoundingClientRect();return [...f.contentDocument.querySelectorAll('[data-publishing-free]')].map((h)=>{const c=h.querySelector('[data-publishing-resize]').getBoundingClientRect(),q=h.querySelector('rect');return {key:h.dataset.publishingFree,mode:h.dataset.freeMode,grips:[...h.querySelectorAll('[data-grip]')].map((g)=>g.dataset.grip).join(' '),corner:{x:r.x+c.x+c.width/2,y:r.y+c.y+c.height/2},box:['x','y','width','height'].map((a)=>Number(q.getAttribute(a)))};}).sort((a,c)=>a.box[0]-c.box[0])})()`,
             );
+        // Once the objects in text are read, a rectangle and an ellipse take eight grips, a line
+        // its two ends.
+        stage = 'the grips of each free shape';
+        await b.wait(
+            async () => (await freeHandles()).map((h) => h.mode).join() === 'size,size,run',
+        );
+        assert.deepEqual(
+            (await freeHandles()).map((h) => h.grips),
+            ['nw n ne e se s sw w', 'nw n ne e se s sw w', 'nw se'],
+            'eight grips on a box, two on a line',
+        );
         // The object's paint on the first page: its box in the page's inches, its paint, and the
         // focused element's outline.
         const paintOf = (key) =>
@@ -190,11 +203,16 @@ try {
             ]) {
                 stage = `the ${name}'s corner dragged by (${dx}in, ${dy}in)`;
                 const before = await source();
+                const stepsBefore = (await state()).steps;
                 await queriesQuiet(b);
                 const handle = (await freeHandles())[k];
                 const painted = await paintOf(handle.key);
                 const [x, y, w, h] = painted.box;
-                const size = [Math.max(w + dx, 1 / 64), Math.max(h + dy, 1 / 64)];
+                // Each side turned over past the opposite one stands on its other side.
+                const [left, width] = w + dx < 0 ? [x + w + dx, -(w + dx)] : [x, w + dx];
+                const [top, height] = h + dy < 0 ? [y + h + dy, -(h + dy)] : [y, h + dy];
+                const size = [width, height];
+                const turned = w + dx < 0 || h + dy < 0;
                 const to = { x: handle.corner.x + dx * inch, y: handle.corner.y + dy * inch };
                 await b.hold(handle.corner);
                 await b.holdMove({
@@ -204,11 +222,24 @@ try {
                 await b.holdMove(to);
                 // Mid-drag the box follows the corner, and the shape stands as it was painted.
                 const held = (await freeHandles())[k];
-                near(held.box, [x, y, ...size], 'the dragged box');
+                near(held.box, [left, top, ...size], 'the dragged box');
                 const during = await paintOf(handle.key);
                 near(during.box, painted.box, 'the paint while the corner is dragged');
                 assert.equal(during.outline, 'none', 'the focused handle draws no outline');
                 await b.release(to);
+                if (turned) {
+                    // The session takes the bottom right grip but not a box turned over: refused,
+                    // said on the canvas line, nothing written.
+                    await b.wait(() =>
+                        b.evaluate(
+                            `!!document.querySelector(${jsHook('canvas.error')}).textContent.trim()`,
+                        ),
+                    );
+                    await ready();
+                    assert.equal(await source(), before, 'a box turned over writes nothing');
+                    assert.equal((await state()).steps, stepsBefore, 'and takes no step');
+                    continue;
+                }
                 await b.wait(async () => (await source()) !== before);
                 await ready();
                 const written =
@@ -274,6 +305,40 @@ try {
         await ready();
         const widened = await source();
         assert.equal((await state()).steps, SHAPES.length + 2, 'a field is one step');
+        // Undo and Redo of that field choose the rectangle again, the ellipse chosen meanwhile.
+        let ellipseRow = '';
+        await b.wait(
+            async () =>
+                !!(ellipseRow = await b.evaluate(
+                    `[...document.querySelectorAll(${listed})].find((e)=>e.textContent.startsWith('Ellipse'))?.dataset.object??''`,
+                )),
+        );
+        const pressed = (key) =>
+            b.evaluate(
+                `document.querySelector(${JSON.stringify(`${hook('layers.in-text-select')}[data-object=${JSON.stringify(key)}]`)})?.getAttribute('aria-pressed')==='true'`,
+            );
+        for (const [keyName, expected] of [
+            ['z', placed],
+            ['y', widened],
+        ]) {
+            await click(
+                `${hook('layers.in-text-select')}[data-object=${JSON.stringify(ellipseRow)}]`,
+            ).catch(async (error) => {
+                // What Layers lists when the ellipse's row cannot be chosen.
+                const rows = await b.evaluate(
+                    `[...document.querySelectorAll(${listed})].map((e)=>({text:e.textContent,key:e.dataset.object,disabled:e.matches(':disabled'),height:e.getBoundingClientRect().height,pressed:e.getAttribute('aria-pressed')}))`,
+                );
+                throw Error(
+                    `${error.message} (${keyName}): ${JSON.stringify({ ellipseRow, rows })}`,
+                );
+            });
+            await b.wait(() => pressed(ellipseRow));
+            await b.key(keyName, ['Control']);
+            await b.wait(async () => (await source()) === expected);
+            await ready();
+            await b.wait(() => pressed(rowKey));
+        }
+        await click(row);
         // Anchor: Above takes it out of the free place: its x and y go, one step, and Undo
         // brings them back. Properties first shows the widened object, read again.
         const anchorField = JSON.stringify(fieldControl('in-text.anchor'));
@@ -291,6 +356,55 @@ try {
         await b.wait(async () => /\\rectangle\(anchor: above, width: 90pt/.test(await source()));
         await ready();
         assert.equal((await state()).steps, SHAPES.length + 3, 'the conversion is one step');
+        await click(hook('edit.undo'));
+        await b.wait(async () => (await source()) === widened);
+        await ready();
+        // Float, pressed on the action bar for the free rectangle, puts it back in its line:
+        // its anchor, x and y go, one step Undo takes back.
+        const floating = `document.querySelector(${jsHook('object.float')})`;
+        await b.wait(() =>
+            b.evaluate(`!${floating}.hidden&&${floating}.getAttribute('aria-pressed')==='true'`),
+        );
+        await click(hook('object.float'));
+        await b.wait(async () => /\\rectangle\(width: 90pt, /.test(await source()));
+        await ready();
+        assert.equal((await state()).steps, SHAPES.length + 3, 'Float is one step');
+        // Float again frees it where it is painted in its line: its call at that line's start,
+        // `x` and `y` written to keep it there, one step more; the box does not move.
+        const boxOf = (selector) =>
+            b.evaluate(
+                `(()=>{const r=document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelector(${JSON.stringify(selector)});return r?['x','y','width','height'].map((a)=>Number(r.getAttribute(a))):null})()`,
+            );
+        let inLine = null;
+        await b.wait(
+            async () =>
+                !!(inLine = await boxOf(
+                    `[data-publishing-in-text=${JSON.stringify(rowKey)}] rect`,
+                )),
+        );
+        await b.wait(() =>
+            b.evaluate(`!${floating}.hidden&&${floating}.getAttribute('aria-pressed')==='false'`),
+        );
+        await click(hook('object.float'));
+        await b
+            .wait(async () =>
+                /\\rectangle\(width: 90pt, .*, anchor: free, x: [^,]+, y: [^,)]+\)/.test(
+                    await source(),
+                ),
+            )
+            .catch(async (error) => {
+                const said = await b.evaluate(
+                    `document.querySelector(${jsHook('status.notice')})?.textContent??''`,
+                );
+                throw Error(
+                    `${error.message}: ${JSON.stringify({ said, source: await source() })}`,
+                );
+            });
+        await ready();
+        assert.equal((await state()).steps, SHAPES.length + 4, 'Float in place is one step');
+        const stays = (a, c) => a.every((v, i) => Math.abs(v - c[i]) <= 1 / 32);
+        await b.wait(async () => (await freeHandles()).some((h) => stays(h.box, inLine)));
+        await click(hook('edit.undo'));
         await click(hook('edit.undo'));
         await b.wait(async () => (await source()) === widened);
         await ready();
