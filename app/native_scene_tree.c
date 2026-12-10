@@ -1697,18 +1697,6 @@ static litryn_result figure_origin(const litryn_native_figure *figure,
     return LITRYN_OK;
 }
 
-litryn_result litryn_native_figure_top_left(const litryn_native_figure *figure,
-                                            const litryn_glyph_geometry_line *line,
-                                            litryn_layout_unit *out_x, litryn_layout_unit *out_y)
-{
-    if (!figure || !line || !out_x || !out_y || figure->axes[0] || figure->axes[1])
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_affine turn;
-    return figure_origin(figure, line, out_x, out_y, &turn);
-}
-
 /* A figure's place for its artwork's text (litryn_publishing_text_place), when it shows a use of
  * an artwork holding text written in text (a `used` owner): in `host`'s parent's coordinates, the
  * host frame's own scope then the figure's place, as figure_paint opens them. *found false for

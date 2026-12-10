@@ -1491,8 +1491,6 @@ await control('old-document drag feedback cannot replace fresh panel state', asy
     panelPorts.frame.contentDocument = {
         addEventListener() {},
         querySelectorAll: (selector) => (selector === 'svg.page' ? [page] : []),
-        // No free object is painted: Select asks no reading of objects in text.
-        querySelector: () => null,
         createElementNS: (_, name) => new SvgElement(name),
     };
     panelPorts.upToDate = () => true;

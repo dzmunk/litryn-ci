@@ -414,13 +414,6 @@ litryn_result litryn_native_edit_cell_corners(const litryn_native_edit *, size_t
 litryn_result litryn_native_edit_frame_point(const litryn_native_edit *, litryn_inspection_identity,
                                              size_t target, size_t frame, size_t page, litryn_i64 x,
                                              litryn_i64 y, litryn_native_edit_hit *);
-/* The focus a selection from ANCHOR toward FOCUS takes: FOCUS itself in the anchor's story, and
- * otherwise, since a selection never spans two stories, the anchor's story's last text stop when
- * the focus's story comes after it in the stories' order, its first when before (the anchor
- * itself when the story holds no text). Its answer is CARET. O(log n + the story's cells)
- * visits, no allocation. */
-litryn_result litryn_native_edit_clamp(const litryn_native_edit *, litryn_inspection_identity,
-                                       size_t anchor, size_t focus, litryn_native_edit_hit *);
 /* Output is cell IDs in logical order, possibly visually disconnected. All output
  * remains unchanged on failure; scratch may change and must not alias output.
  * NULL output with zero capacity validates/counts without requiring scratch. */

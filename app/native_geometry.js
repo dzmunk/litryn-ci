@@ -788,17 +788,12 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
         };
         const editRange = (anchor, focus, paint = true) => {
             if (!active) throw Error('Retired geometry');
-            const a = stop(anchor);
-            if (pages[a.page]?.pending || pages[stop(focus).page]?.pending)
-                throw Error(stillPending);
-            // A selection stays in its anchor's story: a focus in another takes the story's end
-            // toward it (litryn_native_edit_clamp).
+            const a = stop(anchor),
+                f = stop(focus);
+            if (pages[a.page]?.pending || pages[f.page]?.pending) throw Error(stillPending);
             const r = engine._litryn_edit_range(anchor, focus);
             charged();
             if (r) throw Error(`Native range refused (${r})`);
-            focus = engine._litryn_edit_stop();
-            const f = stop(focus);
-            if (pages[f.page]?.pending) throw Error(stillPending);
             const selection = {
                 target: a.target,
                 anchor,
@@ -868,34 +863,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
         const findClear = () => {
             for (const page of findPages) pages[page].findOverlay.replaceChildren();
             findPages.clear();
-        };
-        // The drop caret (EDITOR_APP "Objects in text"): where a dragged object in text would go,
-        // drawn at stop `id` beside the caret, which it leaves as it is; null takes it away.
-        let dropLine = null;
-        const drop = (id) => {
-            dropLine?.remove();
-            dropLine = null;
-            if (id === null || !active) return;
-            const s = stop(id);
-            if (pages[s.page]?.pending) return;
-            const owner = frameOfStop(s);
-            if (owner?.state === 'refused') return;
-            const staged = new Map();
-            const [x0, y0, x1, y1] = s.ends;
-            const parent = underFrame(fragment(staged, s.page), owner);
-            const line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
-            line.setAttribute('x1', value(x0));
-            line.setAttribute('x2', value(x1));
-            line.setAttribute('y1', value(y0));
-            line.setAttribute('y2', value(y1));
-            line.setAttribute('stroke', '#2a5fcc');
-            line.setAttribute('stroke-width', '2');
-            line.setAttribute('vector-effect', 'non-scaling-stroke');
-            line.setAttribute('pointer-events', 'none');
-            line.dataset.nativeEdit = 'drop';
-            parent.append(line);
-            dropLine = parent === staged.get(s.page) ? line : parent;
-            pages[s.page].findOverlay.append(staged.get(s.page));
         };
         // Find's matches, each a range of two stops, painted under the selection; a range the
         // engine refuses, or one entering a refused frame, is left unpainted. How many it painted.
@@ -1149,7 +1116,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             editRange,
             findClear,
             findRanges,
-            drop,
             adjacent,
             move,
             stopPoint,
@@ -1171,7 +1137,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
                     for (const page of problemPages) pages[page].problemOverlay.replaceChildren();
                     problemPages.clear();
                     if (!keepEditPaint) editClear();
-                    drop(null);
                     active = false;
                     engine._litryn_inspection_retire();
                     engine = null;

@@ -2309,7 +2309,6 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     {
         encode(header + 4 + i * 8, 8, fields[i]);
     }
-    encode(header + 4 + (size_t)LITRYN_APP_FIELD_HISTORY_OBJECT * 8, 8, receipt->history_object);
     /* The kept end's units are what the kept start and the carried text leave. */
     const size_t units_start = replaces ? utf16_units(projection.text, text_start) : 0;
     const size_t units_end =

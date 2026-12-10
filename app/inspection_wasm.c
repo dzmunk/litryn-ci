@@ -631,8 +631,6 @@ EMSCRIPTEN_KEEPALIVE size_t litryn_edit_stop(unsigned generation)
     return rd && rd->edit ? rd->edit_hit.stop.id : SIZE_MAX;
 }
 
-/* The range from ANCHOR toward FOCUS, its focus kept in its anchor's story
- * (litryn_native_edit_clamp): the focus taken is litryn_edit_stop's. */
 EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_range(unsigned generation, size_t anchor,
                                                      size_t focus)
 {
@@ -641,18 +639,10 @@ EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_range(unsigned generation, size_t
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
-    litryn_result result =
-        litryn_native_edit_clamp(rd->edit, rd->identity, anchor, focus, &rd->edit_hit);
-    if (result != LITRYN_OK)
-    {
-        return result;
-    }
-    const size_t clamped = rd->edit_hit.visits;
-    result = litryn_native_edit_range(rd->edit, rd->identity, anchor, rd->edit_hit.stop.id,
-                                      (litryn_inspection_scratch){rd->scratch, rd->capacity},
-                                      rd->output, rd->capacity, &rd->count, &rd->visits);
-    rd->visits += result == LITRYN_OK ? clamped : 0;
-    return result;
+
+    return litryn_native_edit_range(rd->edit, rd->identity, anchor, focus,
+                                    (litryn_inspection_scratch){rd->scratch, rd->capacity},
+                                    rd->output, rd->capacity, &rd->count, &rd->visits);
 }
 
 EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_adjacent(unsigned generation, size_t stop,
