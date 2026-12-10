@@ -29,7 +29,7 @@ static litryn_result outgoing_intrinsic(void *user, const litryn_spacing_intrins
 static bool outgoing_matrix(void)
 {
     const char *texts[] = {"aa bb cc dd ee ff gg.",
-                           "aa bb\\space{}cc dd ee ff gg.",
+                           "aa bb\\space()cc dd ee ff gg.",
                            "aa bb \\strong{cc dd} ee ff gg.",
                            "aa ab­cdefgh zz cc dd ee ff.",
                            "aa abcdefghijklmnop zz cc dd ee.",

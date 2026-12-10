@@ -1491,9 +1491,9 @@ static bool native_headings(void)
                          "\\heading(level: 7){X}",
                          "\\heading(level: 1pt){X}",
                          "\\heading(level: 1){}",
-                         "\\heading(level: 1){\\blankline{}}",
-                         "\\heading(level: 1){\\newline{}}",
-                         "\\heading(level: 1){X\\blankline{}}",
+                         "\\heading(level: 1){\\blankline()}",
+                         "\\heading(level: 1){\\newline()}",
+                         "\\heading(level: 1){X\\blankline()}",
                          "\\heading(level: 1){A\n\nB}",
                          "\\heading(level: 1){\\heading(level: 2){Nested}}"};
     for (size_t i = 0; i < sizeof(bad) / sizeof(bad[0]); ++i)
@@ -2242,7 +2242,7 @@ static bool publishing_paragraph_styles(void)
 {
     const char *bodies[] = {"A\n\n\\block(accent){B\\emph{C}\n\nD}\nE",
                             "\\block(accent){A}\n\\block(accent){B}",
-                            "\\block(accent){\\blankline{}}\nZ",
+                            "\\block(accent){\\blankline()}\nZ",
                             "\\echo{\\block(accent){A}}B",
                             "\\block(accent){\\gen}\nB",
                             "\\block(accent){\\head{Title}}\nB",
@@ -2393,7 +2393,7 @@ static bool publishing_paragraph_styles(void)
                             "\\block(accent){B}E",
                             "A\n\\block(accent){B}\nE",
                             "\\block(accent){A}\\block(accent){B}",
-                            "\\block(accent){\\blankline{}}Z",
+                            "\\block(accent){\\blankline()}Z",
                             "\\block{A\n\\block(accent){B}}",
                             "\\emph{\\block(accent){B}}"};
     for (size_t test = 0; test < sizeof(inside) / sizeof(*inside); ++test)
@@ -4610,7 +4610,7 @@ static bool needs_trust(void)
     } shown[] = {
         {"A \\tag(n: 2) here.", {"A Needs trust \\tag(n: 2) here."}, 1},
         {"Before.\n\n\\big\n\nAfter.", {"Before.", "Needs trust", "\\big", "After."}, 4},
-        {"\\strong{\\tag} and \\tag{}.", {"Needs trust \\tag and Needs trust \\tag{}."}, 1},
+        {"\\strong{\\tag} and \\tag().", {"Needs trust \\tag and Needs trust \\tag()."}, 1},
     };
 
     for (size_t i = 0; i < sizeof(shown) / sizeof(shown[0]); ++i)
@@ -4693,7 +4693,7 @@ static bool space_kinds(void)
     litryn_document_report report;
     CHECK(story_report(&f,
                        "\\paginate(s){1\\space(thin)2\\space(hair)3\\space(em)4\\space(en)5\\space("
-                       "figure)6\\space{}7}\n",
+                       "figure)6\\space()7}\n",
                        &graph, &report));
     CHECK(report.result);
     litryn_text_itemization_view view;
@@ -4713,12 +4713,12 @@ static bool space_kinds(void)
     {
         explicit_spaces += litryn_text_item_get(&view, i).kind == LITRYN_TEXT_ITEM_EXPLICIT_SPACE;
     }
-    CHECK(explicit_spaces == 1); /* Only `\\space{}`; the kinds are text. */
+    CHECK(explicit_spaces == 1); /* Only `\\space()`; the kinds are text. */
     litryn_document_destroy(report.result);
     litryn_document_report_release(&report);
     litryn_publishing_report_destroy(&graph);
     destroy(&f);
-    puts("PASS \\space(kind) is its fixed-width character; \\space{} the explicit space");
+    puts("PASS \\space(kind) is its fixed-width character; \\space() the explicit space");
     return true;
 }
 
@@ -6017,7 +6017,7 @@ static bool generated_pictures(void)
     const char *source =
         "\\command(mark){ return doc.content{'x ', doc.rectangle{width = 4 * mm, height = 3 * mm, "
         "fill = 'black'}} }\n"
-        "\\paginate(s){A \\mark{} B}\n";
+        "\\paginate(s){A \\mark() B}\n";
     fixture f;
     CHECK(create(&f, source, 0));
     litryn_publishing_report graph = {0};
@@ -6037,7 +6037,7 @@ static bool generated_pictures(void)
               strlen("\\rectangle(fill: black, height: 3mm, width: 4mm)") &&
           !memcmp(pictures->items[0].spelling, "\\rectangle(fill: black, height: 3mm, width: 4mm)",
                   pictures->items[0].length));
-    const char *call = strstr(source, "\\mark{}");
+    const char *call = strstr(source, "\\mark()");
     CHECK(pictures->items[0].call.start == (size_t)(call - source));
     litryn_document_report report;
     CHECK(litryn_document_evaluate(litryn_allocator_system(), &request, &report) == LITRYN_OK);

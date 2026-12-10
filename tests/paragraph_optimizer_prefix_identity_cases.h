@@ -1,6 +1,6 @@
 static bool prefix_identity_reuse(bool outgoing)
 {
-    const char *texts[] = {"aa A paragraph words.", "aa A\\space{}paragraph words.",
+    const char *texts[] = {"aa A paragraph words.", "aa A\\space()paragraph words.",
                            "aa A \\strong{paragraph} words.", "aa ab­cdefgh words.",
                            "aa abcdefghijklmnop zz"};
     size_t reused = 0;
