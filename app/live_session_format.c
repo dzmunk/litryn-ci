@@ -2224,6 +2224,33 @@ litryn_result litryn_live_format(litryn_live_session *s, litryn_live_format_sele
                                  litryn_live_format_info *info, litryn_live_update *update,
                                  litryn_authored_edit_post_selection *post)
 {
+    const bool keep = s && s->keep_style;
+    if (s)
+    {
+        s->keep_style = false;
+    }
+    if (s && info && update && post && !apply && selected.visual &&
+        selected.target.anchor == selected.target.focus &&
+        kind <= LITRYN_AUTHORED_WRAPPER_UNDERLINE && s->policy.editable && s->policy.native &&
+        s->state.derived)
+    {
+        /* A caret: the mark text typed there takes, which can always be turned on or off for it
+         * (litryn_live_typing_style). */
+        native_selection proof;
+        unsigned marks = 0;
+        litryn_result r = litryn_live_selection_get(s, selected.target, &proof);
+        r = r == LITRYN_OK ? litryn_live_typing_marks(s, &proof, keep, &marks) : r;
+        if (r == LITRYN_OK)
+        {
+            *info = (litryn_live_format_info){
+                .state = marks & (1u << kind) ? LITRYN_LIVE_FORMAT_ON : LITRYN_LIVE_FORMAT_OFF,
+                .set_on = true,
+                .set_off = true};
+            *update = (litryn_live_update){.revision = s->state.revision};
+            *post = (litryn_authored_edit_post_selection){0};
+        }
+        return r;
+    }
     return format_selection(s, selected, kind, apply, state, NULL, false, NULL, info, update, post);
 }
 

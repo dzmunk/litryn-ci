@@ -91,13 +91,15 @@ struct litryn_live_session
     /* The formatting the last visual deletion took away with all of its text (EDITING "Inside
      * fixed formatting"): its headers then its closers, `kept_open` bytes of them headers, which
      * stood at byte `kept_at` of revision `kept_revision` (0: none), where its caret stays. The
-     * next edit may write them around typed text there when `keep_style`
-     * (litryn_live_keep_style); `kept_written` the header and closer bytes while that edit is
-     * applied. */
+     * next edit may write them around typed text there when `keep_style`, with the
+     * formats `toggled` at it (litryn_live_typing_style), `typing_opens` while they are to be
+     * written round its text whatever the place; `kept_written` the header and closer bytes while
+     * that edit is applied. */
     litryn_vector kept_style;
     size_t kept_open, kept_at;
     litryn_u64 kept_revision;
-    bool keep_style;
+    bool keep_style, typing_opens;
+    unsigned toggled;
     size_t kept_written[2];
     /* The current publication's recorded flow outcome, for explanation queries. */
     unsigned flow_outcome;
@@ -283,6 +285,26 @@ litryn_result litryn_live_planned_source_parses(litryn_live_session *s,
 litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit_target id,
                                         native_selection *out);
 /* The paragraph of a selection's target's text, SIZE_MAX for none. */
+/* The marks text typed at the caret `p` takes, a set of `1u << litryn_authored_wrapper_kind`: its
+ * place's, or with `keep` those of the formatting a deletion just took away there too. */
+litryn_result litryn_live_typing_marks(litryn_live_session *, const native_selection *p, bool keep,
+                                       unsigned *marks);
+/* Text typed at the caret `p` with the formats `toggled` there. *taken when it is committed here;
+ * else the edit the ordinary planner makes is written by litryn_live_kept_write. */
+litryn_result litryn_live_typing_edit(litryn_live_session *, litryn_live_edit_target id,
+                                      const native_selection *p, bool keep, unsigned toggled,
+                                      const void *text, size_t length, litryn_live_update *out,
+                                      bool *taken);
+/* Typed text `edit` at the caret a kept style's deletion left, its caret unmoved, or where
+ * litryn_live_typing_edit opened formats: rewritten into *buffer (the caller's to free) with the
+ * style's headers before and closers after it, the caret after the text inside them. *buffer stays
+ * NULL where no style applies. */
+litryn_result litryn_live_kept_write(litryn_live_session *, bool keep, litryn_u64 revision,
+                                     litryn_source_edit *edit,
+                                     litryn_authored_edit_post_selection *post,
+                                     unsigned char **buffer, size_t *buffer_size);
+litryn_result litryn_live_kept_record(litryn_live_session *, litryn_authored_edit_selection,
+                                      const litryn_source_edit *edit);
 size_t litryn_live_selection_paragraph(const native_selection *proof, size_t target);
 /* The scope `*scope` as written: a bare cell's paragraph stands in its row's. */
 litryn_result litryn_live_written_scope(litryn_live_session *s,
