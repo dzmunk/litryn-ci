@@ -7,7 +7,7 @@ import { fault, refusal, say, shown as shownText } from '../messages/say';
 import { carried, continueVisual, visualCommand } from './visual_continue';
 import { refreshFormats } from './visual_formats';
 import type { CaretMove } from './visual_continuation';
-import { type PendingKind, pendingInput } from './visual_pending';
+import { type PendingKind, pendingInput, settling } from './visual_pending';
 import { type VisualInput, interrupt, preview, shown } from './visual_input_state';
 
 /** Whether a page target names the session's current document, revision and publication. */
@@ -225,6 +225,7 @@ export function installFrameBridge(v: VisualInput) {
         },
         defer: (win, action) => defer(v, win, action),
         continuing: (win) => shown(v, win) && state.continuation.active,
+        settling: (win) => shown(v, win) && settling(v),
         pending: (win, kind, value) => {
             if (shown(v, win)) pendingInput(v, kind as PendingKind, value);
         },
