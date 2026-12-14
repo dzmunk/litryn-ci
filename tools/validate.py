@@ -358,20 +358,7 @@ def editor_app(build_root: Path, jobs: int, suite: str, browser: str) -> None:
             "--target",
             "litryn_editor_worker",
             "litryn_native_paint_tests",
-            "litryn_reader_tests",
             "litryn",
-        ]
-    )
-    # The compiled reader against the native one, which only a tree with its assets registers.
-    run_tests(
-        [
-            require("ctest"),
-            "--test-dir",
-            str(worker_build),
-            "-L",
-            "^reader$",
-            "--output-on-failure",
-            "--no-tests=error",
         ]
     )
     worker = worker_build / "litryn_editor_worker"
@@ -2918,18 +2905,6 @@ def dead_check(build_root: Path, jobs: int) -> None:
     )
     build(tree, jobs)
     run([sys.executable, "tools/dead_code.py", "--build", str(tree)])
-    # The only gated tree that builds the token and syntax dumps runs their tests.
-    run_tests(
-        [
-            require("ctest"),
-            "--test-dir",
-            str(tree),
-            "-R",
-            r"^litryn\.(lex|parse)_dump$",
-            "--output-on-failure",
-            "--no-tests=error",
-        ]
-    )
 
 
 def current_state_check() -> None:

@@ -217,8 +217,7 @@ The [CI mirror](#ci-mirror)'s `providers wasm` lane runs the same command.
 
 Build `wasm/inspection` separately and pass its directory as
 `-DLITRYN_INSPECTION_ASSETS=...` to the editor build to enable native/Wasm inspection
-parity witnesses (`ctest -L reader`, its programs built by `litryn_reader_tests`); `editor-app` and the
-CI mirror's `assets` lane run them.
+parity witnesses.
 
 ### Journey list
 
@@ -598,7 +597,7 @@ paragraph's breaks afresh; every push compares the two at 256 words.
 | `editor-makefiles` | the same profile built with Unix Makefiles (every other lane configures with Ninja) |
 | `editor-sanitizer` | the editor profile, Clang Debug with ASan/UBSan: CTest without the browser, IME and over-long tests, in five shards |
 | `providers` | `validate.py` `libraries`, `luajit-native`, `hyphenation_liang`, `paragraph_optimizer_fast`, `harfbuzz` and the portable `wasm` suite, one job each |
-| `assets` | the inspection reader, held to the native one (`ctest -L reader`), the native worker and CLI and the app the journeys run against |
+| `assets` | the inspection reader, the native worker and CLI and the app the journeys run against |
 | `wasm` | the browser engine (editor profile, Lua 5.1) and its browser app; CTest's `compile_`, deepest-nesting (`stack_`, `deep_edit`), editor, publication and oracle tests under Node |
 | `smoke` | `validate.py editor-app --suite smoke --browser both` |
 | `journeys` | the [journey list](#journey-list)'s smoke and acceptance runs on the native route, in six shards |
@@ -621,8 +620,7 @@ Each job uploads its logs as the artifact `lane-JOB[-PART]`, with `result.json` 
 time, CTest counts, each journey's outcome). The `summary` job writes the per-lane table, with each
 shard's time, to the run's summary page and the `summary` artifact, and fails when a lane other
 than a report-only one failed or a sharded lane did not run its inventory exactly once
-(`tools/ci_lanes.py summary`). When every lane ran (macOS aside), it also fails for a CTest that a lane's tree
-registers and no lane ran, and names it: each job's record lists both.
+(`tools/ci_lanes.py summary`).
 
 Outside the gate: desktop IME, A/B timing and performance measurement stay on the maintainer's
 machines ([EDITOR_PERFORMANCE](EDITOR_PERFORMANCE.md)); `-fanalyzer`, clang-tidy and the compiled

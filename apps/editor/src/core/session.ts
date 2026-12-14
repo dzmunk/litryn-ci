@@ -9,9 +9,7 @@ import { browserStorage } from '../state/preferences';
 import { licenseEmbedding, loadLicences } from '../state/embedding_licences';
 import { adopt } from './session_adopt';
 import { command } from './session_command';
-import { follow, typedOver } from './source_following';
 import { changePublishing, queryProof, selectStory } from './session_publishing';
-import type { Places } from './source_queue';
 import * as queries from './session_queries';
 import {
     type ReadAt,
@@ -43,7 +41,6 @@ type Fields = Pick<
     | 'disconnected'
     | 'pending'
     | 'pendingBytes'
-    | 'following'
     | 'wantedRender'
     | 'sourceBoundary'
     | 'inFlightSource'
@@ -58,11 +55,7 @@ export interface SessionService extends Fields {
     readonly historyWaiting: number;
     readonly trustWaiting: number;
     adopt(next: Snapshot, replaceSource?: boolean, acknowledgement?: boolean): void;
-    queueSource(changes: ChangeSet, group?: string, typing?: number, places?: Places): void;
-    /** Queues the source typed behind what was typed on the page, which has ended. */
-    follow(): void;
-    /** Whether that source touches the text at a page target. */
-    typedOver(target: string[]): Promise<boolean>;
+    queueSource(changes: ChangeSet, group?: string, typing?: number): void;
     scheduleRender(immediate?: boolean): void;
     pump(): Promise<void>;
     command(kind: string, extra?: Record<string, unknown>): Promise<Snapshot | null>;
@@ -184,7 +177,6 @@ function watchLifetime(s: Session) {
         const { current } = state;
         if (
             state.pending.length ||
-            state.following.length ||
             deps.source.composing ||
             deps.input.holding ||
             (current && !current.saved && !current.exported)
@@ -217,7 +209,6 @@ function fields(state: SessionState): Fields {
         'disconnected',
         'pending',
         'pendingBytes',
-        'following',
         'wantedRender',
         'sourceBoundary',
         'inFlightSource',
@@ -257,22 +248,15 @@ export function createSessionService(deps: SessionDeps): SessionService {
     }) as SessionService;
 }
 
-/** Source typed behind what was typed on the page (core/source_following.ts). */
-const behindPage = (s: Session): PropertyDescriptorMap => ({
-    follow: { value: () => follow(s), enumerable: true },
-    typedOver: { value: (target: string[]) => typedOver(s, target), enumerable: true },
-});
-
 function methods(s: Session): PropertyDescriptorMap {
     const value = (run: unknown) => ({ value: run, enumerable: true });
     return {
         adopt: value((next: Snapshot, replace?: boolean, ack?: boolean) =>
             adopt(s, next, replace, ack),
         ),
-        queueSource: value((changes: ChangeSet, group?: string, typing?: number, places?: Places) =>
-            queueSource(s, changes, group, typing, places),
+        queueSource: value((changes: ChangeSet, group?: string, typing?: number) =>
+            queueSource(s, changes, group, typing),
         ),
-        ...behindPage(s),
         scheduleRender: value((immediate?: boolean) => scheduleRender(s, immediate)),
         pump: value(() => pump(s)),
         command: value((kind: string, extra?: Record<string, unknown>) => command(s, kind, extra)),
