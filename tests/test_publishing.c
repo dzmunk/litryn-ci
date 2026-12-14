@@ -6480,15 +6480,24 @@ static bool edge_edit_plans(void)
         "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,stroke:(left:fine-rule))\n"
         "\\frame(g,x:1in,y:1in,width:2in,height:1in,stroke:(top:(width:2pt))){G}\n"
         "\\frame(h,x:1in,y:1in,width:2in,height:1in,stroke:fine-rule){H}\n"
+        "\\rectangle(x:1in,y:1in,width:1in,height:1in)\n"
+        "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:(left:rust))\n"
+        "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:rust)\n"
+        "\\ellipse(x:1in,y:1in,width:1in,height:1in)\n"
+        "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,stroke:rust)\n"
         "}\n";
     fixture f = {0};
     litryn_publishing_report r = {0};
     CHECK(prepare(&f, text));
     CHECK(build_named_files(&f, text, &r) && r.result);
     litryn_publishing_view v;
-    CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.graphic_count == 1);
-    char key[24]; /* `#N`. */
-    snprintf(key, sizeof(key), "%s", graphic_key(&v, 0));
+    CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK && v.graphic_count == 6);
+    char keys[6][24]; /* Each shape's `#N`, the first named `#` below and the others `1` to `5`. */
+    for (size_t i = 0; i < 6; ++i)
+    {
+        snprintf(keys[i], sizeof(keys[i]), "%s", graphic_key(&v, i));
+    }
+    const char *const key = keys[0];
     char bytes[512] = "untouched";
     litryn_publishing_graphic_plan plan = {0};
 
@@ -6538,14 +6547,22 @@ static bool edge_edit_plans(void)
         const char *box;
         unsigned field;
         const char *value;
-    } same[] = {{"b", 4, "black"}, {"b", 5, "none"}, {"a", 4, "none"},
-                {"c", 8, "1"},     {"c", 4, "rust"}, {"b", 10, "2"}};
+    } same[] = {{"b", 4, "black"},
+                {"b", 5, "none"},
+                {"a", 4, "none"},
+                {"c", 8, "1"},
+                {"c", 4, "rust"},
+                {"b", 10, "2"},
+                /* A shape's default outline is the 1pt black line. */
+                {"1", 4, "black"},
+                {"1", 9, "1"}};
 
     for (size_t i = 0; i < sizeof(same) / sizeof(same[0]); ++i)
     {
         plan.count = 99;
         const litryn_result got = litryn_publishing_box_edit(
-            r.result, f.source, (litryn_source_id){91}, 1, same[i].box, same[i].field,
+            r.result, f.source, (litryn_source_id){91}, 1,
+            same[i].box[0] < 'a' ? keys[same[i].box[0] - '0'] : same[i].box, same[i].field,
             same[i].value, bytes, sizeof(bytes), &plan, false);
         if (got != LITRYN_OK || plan.count)
         {
@@ -6617,7 +6634,23 @@ static bool edge_edit_plans(void)
         {"#", 5, 4, "black", false,
          "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust,stroke:(left:fine-rule, top: "
          "black))\n"},
-        {"#", 5, 7, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust)\n"}};
+        {"#", 5, 7, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust)\n"},
+        /* A shape's default outline (LANGUAGE §5) is a black line, written out by edge as one. */
+        {"1", 8, 4, "rust", false,
+         "\\rectangle(stroke: (top: rust, right: black, bottom: black, left: black), x:1in,y:1in,"
+         "width:1in,height:1in)\n"},
+        {"1", 8, 9, "2", true,
+         "\\rectangle(stroke:(top:black,right:(paint:black,width:2pt),bottom:black,left:black),"
+         "x:1in,y:1in,width:1in,height:1in)\n"},
+        {"1", 8, 7, "none", false,
+         "\\rectangle(stroke: (top: black, right: black, bottom: black), x:1in,y:1in,width:1in,"
+         "height:1in)\n"},
+        /* Without a fill, no stroke is written `none`: left out, the outline would be drawn. */
+        {"1", 8, 1, "none", false, "\\rectangle(stroke: none, x:1in,y:1in,width:1in,height:1in)\n"},
+        {"2", 9, 7, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:none)\n"},
+        {"3", 10, 1, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,stroke:none)\n"},
+        {"4", 11, 1, "none", true, "\\ellipse(stroke:none,x:1in,y:1in,width:1in,height:1in)\n"},
+        {"5", 12, 1, "none", false, "\\rectangle(x:1in,y:1in,width:1in,height:1in,fill:rust)\n"}};
 
     for (size_t i = 0; i < sizeof(planned) / sizeof(planned[0]); ++i)
     {
@@ -6627,8 +6660,10 @@ static bool edge_edit_plans(void)
         CHECK(build_named_files(&g, text, &built) && built.result);
         const litryn_result got = litryn_publishing_box_edit(
             built.result, g.source, (litryn_source_id){91}, 1,
-            planned[i].box[0] == '#' ? key : planned[i].box, planned[i].field, planned[i].value,
-            bytes, sizeof(bytes), &plan, planned[i].compact);
+            planned[i].box[0] == '#'  ? key
+            : planned[i].box[0] < 'a' ? keys[planned[i].box[0] - '0']
+                                      : planned[i].box,
+            planned[i].field, planned[i].value, bytes, sizeof(bytes), &plan, planned[i].compact);
         if (got != LITRYN_OK || !plan.count)
         {
             fprintf(stderr, "edge planned %zu: %d, %zu edits\n", i, (int)got, plan.count);

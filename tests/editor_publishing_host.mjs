@@ -2357,6 +2357,67 @@ try {
         assert.equal(styles.find((s) => s.id === '#document').paragraph.lengths[0].relative, true);
         assert.equal(styles.find((s) => s.id === 'notice').paragraph.keepWithNext, 0);
     }
+    {
+        // A rectangle newly drawn in the Blank starter writes no stroke, so a change to its outline
+        // has no text of its own to replace. The rest of the source stays byte for byte.
+        const blank = await fs.readFile('examples/starters/blank.litryn');
+        const text = () => Buffer.from(current.source, 'base64').toString('utf8');
+        current = await post('open', {
+            sequence: String(BigInt(current.highWater) + 1n),
+            bytes: blank.toString('base64'),
+            name: 'Blank.litryn',
+        });
+        // Blank designs no page, and only a designed page's shapes are edited here: one is typed.
+        await command('source', {
+            changes: [
+                {
+                    from: blank.length,
+                    to: blank.length,
+                    text: '\\page(sheet, width: 8in, height: 10in){\n}\n',
+                },
+            ],
+        });
+        const quantity = (numerator) => ({ numerator, denominator: '1', negative: false });
+        await command('graphic-edit', {
+            operation: 'create',
+            graphicId: '',
+            pageId: 'sheet',
+            shape: 'rectangle',
+            lengths: ['1', '1', '3', '2', '0'].map(quantity),
+            rgb: [0, 0, 0],
+        });
+        assert.equal(current.status, 0);
+        const drawn = text();
+        const [head, tail, ...more] = drawn.split('\\rectangle(');
+        assert(head.startsWith(blank.toString('utf8')) && !more.length);
+        const changed = async (change, stroke) => {
+            const state = (await post('publishing-state')).publishing;
+            const told = JSON.stringify(change);
+            const reply = await command('box-edit', {
+                box: `#${state.graphics[0].node}`,
+                ...change,
+            });
+            assert.equal(reply.status, 0, told);
+            assert.equal(text(), `${head}\\rectangle(stroke: ${stroke}, ${tail}`, told);
+            await command('undo');
+            assert.equal(text(), drawn, told);
+        };
+        const edges = ['top', 'right', 'bottom', 'left'];
+        const record = (edge, line) =>
+            `(${edges
+                .filter((e) => e !== edge || line)
+                .map((e) => `${e}: ${e === edge ? line : 'black'}`)
+                .join(', ')})`;
+        for (const edge of edges) {
+            await changed({ field: 'edge-paint', edge, value: 'white' }, record(edge, 'white'));
+            await changed(
+                { field: 'edge-width', edge, value: '2' },
+                record(edge, '(paint: black, width: 2pt)'),
+            );
+            await changed({ field: 'edge-paint', edge, value: 'none' }, record(edge, ''));
+        }
+        await changed({ field: 'stroke', value: 'none' }, 'none');
+    }
     console.log(
         'PASS portable project capture/Open: matching source/files/profile, explicit trust, no imported history, stale checkpoint refusal and invalid-render source saving',
     );

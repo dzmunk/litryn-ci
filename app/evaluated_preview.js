@@ -229,8 +229,8 @@ const litrynBuildPreview = async (
               typed: (win, kind) => {
                   if (associated()) rawEditorHost.typed?.(win, kind);
               },
-              defer: (win, action) => {
-                  if (associated()) rawEditorHost.defer(win, action);
+              defer: (...deletion) => {
+                  if (associated()) rawEditorHost.defer(...deletion);
               },
               ready: (win) => {
                   if (associated()) rawEditorHost.ready(win);
@@ -254,9 +254,9 @@ const litrynBuildPreview = async (
               complete: (win, move) => {
                   if (associated()) rawEditorHost.complete?.(win, move);
               },
-              submit: (win, target, action, text, typed) =>
+              submit: (...edit) =>
                   associated()
-                      ? rawEditorHost.submit(win, target, action, text, typed)
+                      ? rawEditorHost.submit(...edit)
                       : Promise.resolve({ committed: false }),
           })
         : null;
