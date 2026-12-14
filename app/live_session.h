@@ -564,15 +564,14 @@ typedef enum litryn_live_edit_refusal
 litryn_live_edit_refusal litryn_live_edit_refused(const litryn_live_session *, size_t *start,
                                                   size_t *length);
 
-/* The formats of the next litryn_live_edit's text, typed at a caret (EDITING "Formats at a caret"),
- * which consumes both. With `kept`, the formatting a visual deletion took away with all of its
- * text, when the text is typed at the caret it left in the revision it made: its headers and
- * closers are written round it, the caret after the text inside them. `toggled`, a set of
- * `1u << litryn_authored_wrapper_kind`, turns each mark the text would have on or off. The caller
- * says whether the caret is the one the deletion left (a move drops both). Nothing is written
- * until text is typed. */
-void litryn_live_typing_style(litryn_live_session *, bool kept, unsigned toggled);
-/* While an edit that writes a kept style is applied (litryn_live_typing_style): the bytes its
+/* The formatting a visual deletion takes away with all of its text, its caret kept where it stood
+ * (EDITING "Inside fixed formatting"): with `kept`, the next litryn_live_edit, if it types text at
+ * that caret in the revision the deletion made, writes the formatting's headers and closers around
+ * it, the caret after the text inside them. The caller says whether the caret is the one the
+ * deletion left (a move drops the style); every litryn_live_edit consumes it. A caret move never
+ * edits source: nothing is written until text is typed. */
+void litryn_live_keep_style(litryn_live_session *, bool kept);
+/* While an edit that writes a kept style is applied (litryn_live_keep_style): the bytes its
  * headers and its closers take at the edit's ends; 0 and 0 otherwise. */
 void litryn_live_kept_spelling(const litryn_live_session *, size_t *open, size_t *close);
 

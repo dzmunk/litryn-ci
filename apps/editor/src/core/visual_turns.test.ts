@@ -3,8 +3,25 @@
 // pressed, at the selection the page then shows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
+import { createRegistry, type CommandContext } from '../commands/registry';
+import { commandSpecs } from '../commands/specs';
+import { createEvents } from '../state/events';
+import { initialState } from '../state/slices';
+import { createStore } from '../state/store';
 import { completing } from '../testing/held_completion';
-import { commandsOver } from '../testing/page_commands';
+
+/** The editor's commands over the session and the page. */
+function commandsOver(services: object, message: (text: string) => void) {
+    const { store, writers } = createStore(initialState());
+    const context = {
+        services,
+        workspace: writers.workspace,
+        state: () => store.get(),
+        events: createEvents(),
+        notify: message,
+    } as unknown as CommandContext;
+    return createRegistry(commandSpecs, context, store, writers.feedback);
+}
 
 const clipboard: string[] = [];
 Object.defineProperty(globalThis, 'navigator', {

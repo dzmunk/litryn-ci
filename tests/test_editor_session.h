@@ -1199,17 +1199,4 @@ static inline int run_case_lists(int argc, char **argv, bool (*session_list)(cas
     return !passed || fonts->live_count || fonts->metadata_error;
 }
 
-/* The caret a click on source byte `at` gives, false for none. */
-static inline bool byte_stop(litryn_editor_session *session, size_t at,
-                             litryn_live_edit_target *out)
-{
-    litryn_editor_receipt receipt;
-    const litryn_editor_command q = {
-        .revision = litryn_editor_session_state(session).revision, .from = at, .to = at};
-    const bool found = litryn_editor_session_reveal(session, &q, &receipt) == LITRYN_OK &&
-                       receipt.status == LITRYN_OK;
-    *out = receipt.reveal;
-    return found;
-}
-
 #endif

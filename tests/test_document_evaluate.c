@@ -1432,7 +1432,8 @@ static bool native_headings(void)
                                  "\\heading(level: 1, level: 2){Duplicate}",
                                  "\\heading(\"x\", level: 1){String id}",
                                  "\\strong{\\heading(level: 1){Nested}}",
-                                 "\\heading(level: 1){One\n\nTwo}"};
+                                 "\\heading(level: 1){One\n\nTwo}",
+                                 "\\heading(level: 1){}"};
         for (size_t i = 0; i < sizeof(invalid) / sizeof(invalid[0]); ++i)
         {
             CHECK(create(&f, invalid[i], mode));
@@ -1490,7 +1491,9 @@ static bool native_headings(void)
     const char *bad[] = {"\\heading(level: 0){X}",
                          "\\heading(level: 7){X}",
                          "\\heading(level: 1pt){X}",
+                         "\\heading(level: 1){}",
                          "\\heading(level: 1){\\blankline()}",
+                         "\\heading(level: 1){\\newline()}",
                          "\\heading(level: 1){X\\blankline()}",
                          "\\heading(level: 1){A\n\nB}",
                          "\\heading(level: 1){\\heading(level: 2){Nested}}"};

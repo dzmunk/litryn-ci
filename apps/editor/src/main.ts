@@ -311,7 +311,6 @@ function composeServices(root: RootPorts) {
                 const { subject } = store.get().selection;
                 return subject.kind === 'text' && !subject.page;
             },
-            objectChosen: () => ['object', 'in-text'].includes(store.get().selection.subject.kind),
             inText: {
                 key: () => {
                     const { subject } = store.get().selection;

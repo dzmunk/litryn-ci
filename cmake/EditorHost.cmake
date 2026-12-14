@@ -65,7 +65,7 @@ if(LITRYN_BUILD_EDITOR)
     litryn_configure_target(litryn_platform)
     # A problem's note (app/scope_names.h) is said alike by `litryn compile` and the editor's worker.
     add_library(litryn_live_session STATIC app/live_session.c app/live_session_format.c
-        app/live_session_typing.c app/preview_policy.c app/evaluated_html.c app/scope_names.c)
+        app/preview_policy.c app/evaluated_html.c app/scope_names.c)
     target_include_directories(litryn_live_session PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_BINARY_DIR}")
     target_link_libraries(litryn_live_session PUBLIC litryn::luajit litryn_platform)
     litryn_configure_target(litryn_live_session)
@@ -159,9 +159,8 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     endif()
     # Every boundary between two texts of every bundled example, deleted, typed over, replaced by
     # Enter and joined by Backspace (EDITING "The general edit"): no missing edit, no internal
-    # error, no new problem, what evaluated still evaluating, Undo exact; every paragraph's whole
-    # text deleted, with a caret left where it stood; and Backspace at every paragraph's first
-    # stop: nothing at a text's start, else a join that keeps every character and picture.
+    # error, no new problem, Undo exact; and Backspace at every paragraph's first stop: nothing
+    # at a text's start, else a join that keeps every character and picture.
     add_executable(litryn_edit_sweep_tests tests/test_edit_sweep.c tests/test_allocator.c)
     litryn_test_hyphenation_packs(litryn_edit_sweep_tests)
     target_include_directories(litryn_edit_sweep_tests PRIVATE src app)
@@ -170,20 +169,8 @@ if(LITRYN_BUILD_EDITOR AND LITRYN_BUILD_TESTS)
     litryn_configure_target(litryn_edit_sweep_tests)
     file(GLOB litryn_sweep_examples "${CMAKE_CURRENT_SOURCE_DIR}/examples/*.litryn")
     list(SORT litryn_sweep_examples)
-    # Every other example in each of two tests, which run in parallel.
-    set(litryn_sweep_1)
-    set(litryn_sweep_2)
-    set(litryn_sweep_half 1)
-    foreach(example IN LISTS litryn_sweep_examples)
-        list(APPEND litryn_sweep_${litryn_sweep_half} "${example}")
-        math(EXPR litryn_sweep_half "3 - ${litryn_sweep_half}")
-    endforeach()
-    foreach(half 1 2)
-        add_test(NAME litryn.edit_sweep.${half}
-            COMMAND litryn_edit_sweep_tests ${litryn_sweep_${half}})
-        set_tests_properties(litryn.edit_sweep.${half} PROPERTIES
-            LABELS "editor;runtime;integration" TIMEOUT 1500)
-    endforeach()
+    add_test(NAME litryn.edit_sweep COMMAND litryn_edit_sweep_tests ${litryn_sweep_examples})
+    set_tests_properties(litryn.edit_sweep PROPERTIES LABELS "editor;runtime;integration" TIMEOUT 1500)
     add_test(NAME litryn.session_stops COMMAND litryn_session_text_edits_tests --stops)
     set_tests_properties(litryn.session_stops PROPERTIES LABELS "editor;runtime;integration")
     add_test(NAME litryn.session_text_edit_histories
