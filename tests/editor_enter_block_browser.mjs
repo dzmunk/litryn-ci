@@ -3,7 +3,8 @@
 // block and a second Enter adds an empty paragraph at the caret, still inside it; Backspace twice
 // gives back the bytes exactly. One Undo restores both Backspaces, a held key's one step (EDITOR_APP
 // "Typing and Undo"), and one each Enter. Then Enter and Backspace at once: the bytes come back
-// again.
+// again. Last, in the column-balance example, a space typed at the first heading's end, Left and
+// Enter: an empty body paragraph after the heading, as at its end.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -164,8 +165,53 @@ try {
         await changed(source);
         await b.key('Backspace');
         await until(source);
+
+        // A space typed at a heading's end is invisible, so Enter just before it is Enter at the
+        // heading's end (EDITING "Enter in a heading or a list item"): an empty body paragraph
+        // after the heading takes the caret, the heading keeps the space, and the page shows it.
+        stage = "Enter before a space typed at a heading's end";
+        const harbour = await fs.readFile(path.resolve('examples/column-balance.litryn'), 'utf8');
+        const title = 'Notes from the harbour';
+        const harbourFile = path.join(b.downloadDir, 'column-balance.litryn');
+        await fs.writeFile(harbourFile, harbour);
+        await b.files(hook('file.open-input'), [harbourFile]);
+        await until(harbour);
+        await b.evaluate(
+            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),p=f.contentWindow.litrynPreview;f.focus();return p.focusOwner(p.publication)})()`,
+        );
+        await b.wait(onPage);
+        await b.key('Home', ['Control']);
+        for (let i = 0; i < title.length; ++i) await b.key('ArrowRight');
+        await b.type(' ');
+        // The space as the editor writes it at a text's end: `\space`, its name ended or not.
+        const spaced = await changed(harbour);
+        const heading = spaced.match(
+            /\\heading\{Notes from the harbour\\space(?:\{\}|\(\))?\}/,
+        )?.[0];
+        assert(heading, `${stage}: the typed space ends the heading: ${spaced.slice(0, 700)}`);
+        await b.key('ArrowLeft');
+        await b.key('Enter');
+        const entered = await changed(spaced);
+        const added = change(spaced, entered);
+        assert(
+            entered.includes(heading) &&
+                added.at >= spaced.indexOf(heading) + heading.length &&
+                !added.taken &&
+                added.written.includes('\\blankline{}') &&
+                !added.written.replace('\\blankline{}', '').trim(),
+            `${stage}: an empty paragraph after the heading, which keeps its space: ${JSON.stringify(added)}`,
+        );
+        await b.wait(onPage);
+        await b.type('X');
+        await b.wait(async () => (await bytes()).includes(`${heading}\n\nX\n\nThe harbour wakes`));
+        await ready();
+        stage = "Undo after Enter before a heading's typed space";
+        await b.key('z', ['Control']);
+        await until(entered);
+        await b.key('z', ['Control']);
+        await until(spaced);
         console.log(
-            `PASS Enter twice in a block splits its paragraph and adds an empty one inside it; Backspace and Undo give the bytes back (${route}, ${browser})`,
+            `PASS Enter twice in a block splits its paragraph and adds an empty one inside it; Backspace and Undo give the bytes back; Enter before a space typed at a heading's end adds a body paragraph after it (${route}, ${browser})`,
         );
     });
 } catch (error) {
