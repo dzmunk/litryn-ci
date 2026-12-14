@@ -40,6 +40,62 @@ litryn_native_capture_limits litryn_native_capture_default_limits(void)
                  SIZE_MAX, SIZE_MAX, false, false}};
 }
 
+/* An edit's caret at a soft wrap (EDITING "Keyboard navigation"), where the stop after the space
+ * hanging at a line's end and the next line's first stop are one place (another text may start
+ * that line): `upstream` takes the line's end, else the next line's start, where typing appears.
+ * Any other stop stays. */
+static litryn_result soft_wrap_stop(const litryn_native_edit *v, bool upstream, size_t *stop)
+{
+    litryn_native_edit_view geometry;
+    litryn_result s = litryn_native_edit_get(v, &geometry);
+    const size_t own = *stop / 2;
+    if (s != LITRYN_OK || (upstream && !own))
+    {
+        return s;
+    }
+    const size_t space = upstream ? own - 1 : own;
+    bool hangs;
+    s = litryn_native_edit_hanging(v, space, &hangs);
+    if (s != LITRYN_OK || !hangs || (!upstream && *stop % 2 == 0))
+    {
+        return s;
+    }
+    size_t other = 2 * space + 1;
+    if (!upstream)
+    {
+        litryn_native_edit_cell next = {.suppressed = true};
+        size_t cell = space;
+        while (next.suppressed)
+        {
+            if (++cell == geometry.count)
+            {
+                return LITRYN_OK;
+            }
+            s = litryn_native_edit_read_cell(v, cell, &next);
+            if (s != LITRYN_OK)
+            {
+                return s;
+            }
+        }
+        if (!litryn_native_edit_has_stop(&next, next.rtl))
+        {
+            return LITRYN_OK;
+        }
+        other = 2 * cell + (next.rtl ? 1 : 0);
+    }
+    litryn_native_edit_stop from, to;
+    s = litryn_native_edit_stop_get(v, geometry.identity, *stop, &from);
+    if (s == LITRYN_OK)
+    {
+        s = litryn_native_edit_stop_get(v, geometry.identity, other, &to);
+    }
+    if (s == LITRYN_OK && from.logical == to.logical)
+    {
+        *stop = other;
+    }
+    return s;
+}
+
 /* The first stop after source position `at`, for a caret before text that starts inside a scope's
  * header, which has no stop (EDITING "Enter"): of the unsuppressed stops with a source position
  * after `at`, the nearest, BEFORE_NEXT over AFTER_PREVIOUS. `rank` is 1 + that order's key (2 per
@@ -277,6 +333,11 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
         {
             s = next_stop(p, &cells, &sources, positions[0], &stops[0], &parts.relocation_rank);
             matches[0] = s == LITRYN_OK && parts.relocation_rank;
+        }
+        if (s == LITRYN_OK && (post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT || restored) &&
+            sides == 1 && matches[0] == 1)
+        {
+            s = soft_wrap_stop(p->interaction.geometry, post->upstream, &stops[0]);
         }
         parts.relocated = s == LITRYN_OK && matches[0] == 1 && (sides == 1 || matches[1] == 1);
         parts.relocation_reveal = restored;

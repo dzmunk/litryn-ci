@@ -7473,9 +7473,9 @@ static litryn_result call_beside(litryn_live_session *s, litryn_live_edit_target
     return general_edit(s, id, LITRYN_LIVE_EDIT_REPLACE_RANGE, &range, "", 0, out, taken);
 }
 
-litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target id,
-                               litryn_live_edit_action action, const void *bytes, size_t length,
-                               litryn_live_update *out, litryn_authored_edit_measurement *work)
+static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
+                             litryn_live_edit_action action, const void *bytes, size_t length,
+                             litryn_live_update *out, litryn_authored_edit_measurement *work)
 {
     if (!s || !out || !work || !s->policy.editable || !s->policy.native || !s->state.derived ||
         (!bytes && length) || action < LITRYN_LIVE_EDIT_REPLACE_RANGE ||
@@ -7553,7 +7553,7 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
         /* A range holding no source (two stops at one place): Enter at its caret. */
         litryn_live_edit_target caret = id;
         caret.focus = id.anchor;
-        return litryn_live_edit(s, caret, action, bytes, length, out, work);
+        return edit_at(s, caret, action, bytes, length, out, work);
     }
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
@@ -7574,7 +7574,7 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
             caret.focus = id.anchor;
             if (length)
             {
-                return litryn_live_edit(s, caret, action, bytes, length, out, work);
+                return edit_at(s, caret, action, bytes, length, out, work);
             }
             *out = (litryn_live_update){.revision = id.revision};
             ++s->state.edit_operations;
@@ -7683,7 +7683,7 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
             }
             if (taken && !crosses)
             {
-                return litryn_live_edit(s, reach, LITRYN_LIVE_EDIT_REPLACE_RANGE, "", 0, out, work);
+                return edit_at(s, reach, LITRYN_LIVE_EDIT_REPLACE_RANGE, "", 0, out, work);
             }
             taken = false;
         }
@@ -7885,4 +7885,62 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
         *work = measured;
     }
     return r != LITRYN_OK && s->limited ? LITRYN_ERROR_LIMIT : r;
+}
+
+/* Whether the target's caret stands on its line after something there, not at the line's start: a
+ * Delete that leaves the next line's text at the caret then keeps it on this line (EDITING
+ * "Keyboard navigation"). */
+static bool caret_upstream(litryn_live_session *s, litryn_live_edit_target id)
+{
+    native_selection proved;
+    litryn_native_scene_view current;
+    if (litryn_live_selection_get(s, id, &proved) != LITRYN_OK)
+    {
+        return false;
+    }
+    const litryn_native_scene *scene = snapshot_scene(&s->good);
+    if (scene && litryn_native_scene_get(scene, &current) != LITRYN_OK)
+    {
+        return false;
+    }
+    const litryn_native_edit *geometry =
+        scene ? current.interaction : proved.owner->interaction.geometry;
+    litryn_native_edit_cell own;
+    if (litryn_native_edit_read_cell(geometry, id.anchor / 2, &own) != LITRYN_OK)
+    {
+        return false;
+    }
+    if (id.anchor % 2)
+    {
+        return true;
+    }
+    /* The cells of a line stand together, in order: the one before, past those showing nothing. */
+    litryn_native_edit_cell before;
+    for (size_t cell = id.anchor / 2; cell-- > 0;)
+    {
+        if (litryn_native_edit_read_cell(geometry, cell, &before) != LITRYN_OK ||
+            before.line != own.line)
+        {
+            break;
+        }
+        if (!before.suppressed)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target id,
+                               litryn_live_edit_action action, const void *bytes, size_t length,
+                               litryn_live_update *out, litryn_authored_edit_measurement *work)
+{
+    const bool upstream =
+        s && out && action == LITRYN_LIVE_EDIT_DELETE_FORWARD && caret_upstream(s, id);
+    const litryn_result r = edit_at(s, id, action, bytes, length, out, work);
+    if (r == LITRYN_OK && upstream && out->committed && !s->post.length)
+    {
+        s->post.upstream = true;
+    }
+    return r;
 }

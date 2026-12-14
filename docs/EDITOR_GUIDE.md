@@ -984,6 +984,9 @@ Open **Balanced columns**: `column-balance: true` ends a page's columns level, a
    last page**: page 2 fills its left column first. Undo.
 3. With **Select objects**, click the summary frame and choose `black` for **Column rule**: both
    gutters hold solid black rules. Undo.
+4. A paragraph's lines are broken together, so an edit may also move the lines before the caret:
+   choose **Edit text**, click in the text and choose **Line-oriented** for **Properties › Story
+   composer**, which breaks line by line and keeps the lines above still. Undo.
 
 Rules: [Balanced columns](LANGUAGE.md#balanced-columns), [column rules](LANGUAGE.md#column-rules).
 

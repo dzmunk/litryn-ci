@@ -259,8 +259,8 @@ Exact source carets live only in the session's capture.
 
 Flags (`src/native_inspection_packet.c`) mark RTL, suppression, kind, a GAP's right edge, word
 annotations at start and end (NONE, WORD_START, WORD_END, BOTH), `bent`, `continuation`,
-`continued`, `opening`, `joined_before`, `joined_after` and [selection units](#selection-units);
-other bits refuse. Kinds (`litryn_native_edit_cell_kind`):
+`continued`, `opening`, `joined_before`, `joined_after`, [selection units](#selection-units) and
+`paragraph_start` (the cell starts its paragraph); other bits refuse. Kinds (`litryn_native_edit_cell_kind`):
 
 - **TEXT_CLUSTER** (0).
 - **BLANK_PARAGRAPH** (1): a `\blankline` paragraph's line: no cluster, zero length, full measure,

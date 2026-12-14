@@ -2975,16 +2975,16 @@ export function createPublishing(
         if (ports.upToDate())
             displayedSelection = ports.frame.contentWindow?.litrynPreview?.selectionState() ?? null;
         const nativeSelection = frameMode ? null : displayedSelection;
-        // The story list follows the caret into another story; a story chosen from the list
-        // stays chosen while the caret stays where it is.
+        // The story list follows the caret into another story, and back into its own from an object
+        // selected; a story chosen from the list stays chosen while the caret stays where it is.
         const caret = nativeSelection?.story ?? '';
         const caretStory =
             caret && graph?.stories.some((s) => s.id === caret)
                 ? `${ports.current?.document ?? ''}:${caret}`
                 : '';
-        if (caretStory && caretStory !== followedStory) {
+        if (caretStory ? caretStory !== followedStory : frameMode) {
             followedStory = caretStory;
-            if (choice.value !== caret) {
+            if (caret && choice.value !== caret) {
                 choice.value = caret;
                 frameChoices();
             }

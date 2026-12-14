@@ -771,11 +771,31 @@ strictly changes rank. Where they stand on two lines (a soft wrap, or a word hyp
 position is the next line's start, where typing appears, as Word's caret is: Right onto it stands
 there (downstream), Left onto it from that line stays there and the next Left leaves it, Home on
 that line gives it; only End (`litryn_native_edit_line_edge`) or a click there gives the line
-end's own place (upstream), the caret staying on the line clicked. At a target's end a Text caret
-continues into the adjacent Text of its navigation group (a read-only publication-local
-partition), skipping the shared boundary;
-fallback inspects only the immediate neighbour, through a blank, or line ±1. Up/Down pick the
-nearest x on the adjacent line of the group. A line with no cell (a list marker's) is crossed
+end's own place (upstream), the caret staying on the line clicked.
+
+Where a line wraps softly at a space, its end is after the space hanging there, as in Word: the
+space is a cell of no width with a stop after it (`litryn_native_edit_hanging`). End and a click
+past the line's end (`litryn_native_edit_past_line_end`) put the caret there, drawn at the line's
+end (upstream); Home on the next line gives the same byte offset at that line's start
+(downstream). A click on the last letter's right half stands before the space. Shift+End selects
+through the space, and Right from the upstream place moves past the next line's first letter.
+Delete there takes that letter and the caret keeps its place while the line still wraps there;
+so does any Delete from within a line whose caret it leaves at that line's wrap: held, Delete takes
+word after word, and the caret leaves its line only with the letter before it
+(`litryn_authored_edit_post_selection.upstream`). A caret after text typed there stands at the next
+line's start, where the next letter appears. The paragraph composer breaks a paragraph's lines as a
+whole, so an edit may also re-break lines before the caret; `composer: line` keeps those still, and
+only the caret's own word may change lines, where the spaces after it no longer fit. A line ending in a hard break ends before the
+break and a hyphenated one after its hyphen, where Delete leaves the caret at the next line's
+start. A right-to-left or turned line's hanging space has no stop.
+
+At a target's end a Text caret continues into the adjacent Text of its navigation group (a
+read-only publication-local partition). Where two Texts of one paragraph meet (a format, a link)
+the two edges are one position, passed in one step. A paragraph's and a table cell's start and end
+are places of their own, as in Word, though the end of one and the start of the next share a
+logical offset (`paragraph_start`, `one_position` in `src/native_edit.c`): Right goes from one to
+the other and Left back, and a letter typed goes to the side the caret stands on. Fallback inspects
+only the immediate neighbour, through a blank, or line ±1. Up/Down pick the nearest x on the adjacent line of the group. A line with no cell (a list marker's) is crossed
 (`lines_adjacent` in `src/native_edit.c`). Adjacency is reading order through columns, lanes and
 bands; stretches of one row beside a wrap are one row, so a both-sides wrap in a one-line column
 steps stretch by stretch and one-line lanes of unequal heights can merge. Different meanings tied
@@ -995,7 +1015,9 @@ Style, generic, opaque or configured owners, declarations, comments, recovery an
 scopes are barriers that cannot be skipped. Two surviving sides become one Paragraph with their own
 paths (`x \underline{a[b}⏎⏎\emph{c]d} y` → `x \underline{a}\emph{d} y`), inventing no separator or
 mark; one survivor pass streams kept prefix and suffix in one state. Exterior bytes are unchanged
-(`1X⏎⏎Y. item`, X through Y, → `1. item`). A range of only separators is no native range.
+(`1X⏎⏎Y. item`, X through Y, → `1. item`). A range from one Paragraph's end to
+another's start, holding only separators and empty lines, joins the two, text typed over it going
+between them.
 
 | Source, range | Result | Caret |
 | --- | --- | --- |
