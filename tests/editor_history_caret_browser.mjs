@@ -6,9 +6,8 @@
 // and for Edit › Undo pressed while the page held the caret; the source pane's selection takes the
 // same place without the keyboard. Pressed in the source pane, Undo keeps the keyboard there with
 // the restored place selected, and the page's caret moves there too: F6 to the page and a letter
-// typed lands at that place. Enter before a text's first command, at a list item's end and at a
-// paragraph's end, undone: the caret stands where Enter was pressed. A selection typed over comes
-// back with Undo, on the page and, its moving end first, in the source pane.
+// typed lands at that place. Enter before a text's first command and at a list item's end, where the
+// restored place has no caret place of its own, undone: the caret stands in that text.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -229,23 +228,6 @@ try {
                 inSource.source[1] === at,
             `${stage}: the source pane keeps the keyboard, the restored place selected: ${JSON.stringify(inSource)}`,
         );
-        // A selection made backward in the source pane and typed over comes back as it was.
-        await b.evaluate(
-            `(()=>{const v=${view};v.dispatch({selection:{anchor:${at},head:${at - 6}}});v.focus();})()`,
-        );
-        await b.type('W');
-        await until(source.slice(0, at - 6) + 'W' + source.slice(at));
-        await undoKey();
-        await until(source);
-        const ranged = await b.evaluate(
-            `(()=>{const m=${view}.state.selection.main;return [m.anchor,m.head]})()`,
-        );
-        assert.deepEqual(ranged, [at, at - 6], `${stage}: the selection typed over comes back`);
-        await b.evaluate(`(()=>{const v=${view};v.dispatch({selection:{anchor:${at}}});})()`);
-        await b.type('W');
-        await until(typed);
-        await undoKey();
-        await until(source);
         // The page's caret moved there too: F6 gives the page the keyboard, and a letter typed
         // lands where the typing undone began.
         await b.key('F6');
@@ -262,10 +244,7 @@ try {
 
 \list{\item{One}
 \item{Two}}
-
-Plain words end here.
-
-The last ones.}
+}
 `;
         const commandsFile = path.join(b.downloadDir, 'history-commands.litryn');
         await fs.writeFile(commandsFile, commands);
@@ -284,12 +263,6 @@ The last ones.}
                 '(l)=>l[2].at(-1)',
                 ['End'],
                 ['\\item{Two}', '\\item{Two#}'],
-            ],
-            [
-                'Enter at a paragraph’s end',
-                '(l)=>l[3].at(-1)',
-                ['End'],
-                ['end here.', 'end here.#'],
             ],
         ]) {
             stage = name;
@@ -310,33 +283,8 @@ The last ones.}
             await undoKey();
             await until(commands);
         }
-        stage = 'a page selection typed over';
-        const range = () =>
-            b.evaluate(
-                `(()=>{const s=document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview.observe().nativeSelection;return s&&[String(s.anchor),String(s.focus)]})()`,
-            );
-        for (const key of ['ArrowRight', 'ArrowLeft']) {
-            await clickBefore('(l)=>l[3][6]');
-            await ready();
-            for (let i = 0; i < 3; i++) await b.key(key, ['Shift']);
-            await b.wait(async () => {
-                const r = await range();
-                return r && r[0] !== r[1];
-            });
-            const before = await range();
-            await b.type('Q');
-            await b.wait(async () => (await bytes()) !== commands);
-            await ready();
-            await undoKey();
-            await until(commands);
-            await b.wait(async () => {
-                const r = await range();
-                return r && r[0] !== r[1];
-            });
-            assert.deepEqual(await range(), before, `${stage}, ${key}: Undo selects it again`);
-        }
         console.log(
-            `PASS Undo returns the page's caret or selection to where it was before the edit and Redo to after it, in view, the keyboard where the press was (${route}, ${browser})`,
+            `PASS Undo and Redo leave the page's caret at the restored end, in view, the keyboard where the press was (${route}, ${browser})`,
         );
     });
 } catch (error) {

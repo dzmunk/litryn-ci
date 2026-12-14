@@ -3,13 +3,7 @@
 import type { Snapshot } from '../protocol';
 import { shown } from '../messages/say';
 import type { CaretMove, Intention, Turn } from './visual_continuation';
-import {
-    type VisualInput,
-    interrupt,
-    keyboardOnPage,
-    preview,
-    settling,
-} from './visual_input_state';
+import { type VisualInput, interrupt, preview, settling } from './visual_input_state';
 
 /** A visual command at `target`; typed text or a typed deletion names the typing run it extends
  * (Enter, action 1, is never typed). */
@@ -124,32 +118,18 @@ export async function continueWhenSettled(v: VisualInput) {
     if (continuation.open) await continueVisual(v);
 }
 
-/** The presses that wait stand where their text now is, on the page shown. */
-function followPresses(v: VisualInput) {
-    const { presses } = v.state.continuation,
-        p = preview(v);
-    if (presses.length) p?.carryPresses?.(p.publication, presses, v.state.anywhere);
-    v.state.anywhere = false;
-}
-
-/** A carried caret key or press moves the page's caret, as it would have had the page taken it;
- * the continuation goes on with what follows it. A press on text that has gone is dropped, and
- * what is typed after it is written nowhere else. */
+/** A carried caret key moves the page's caret, as it would have had the page taken it; the
+ * continuation goes on with what follows it. */
 function carryMove(v: VisualInput, move: CaretMove) {
     const p = preview(v);
     v.state.moving = true;
     try {
-        const moved = p?.moveCaret?.(p.publication, move);
-        if (!moved && (!move.press || v.state.continuation.pending))
-            return interrupt(v, 'no-caret');
+        if (!p?.moveCaret?.(p.publication, move)) return interrupt(v, 'no-caret');
     } finally {
         v.state.moving = false;
     }
     // It waits for a page still pending, and what follows it with it.
     if (v.state.completing) return;
-    // A press on no text took the caret away.
-    if (!v.state.continuation.pending && !p?.selectionState().nativeSelection)
-        return v.state.continuation.finish();
     v.state.continuation.moved = true;
     v.state.again = true;
 }
@@ -187,29 +167,7 @@ export async function takeTurn(v: VisualInput, turn: Turn) {
     continuation.document = current.document;
     continuation.revision = current.revision;
     continuation.moved = preview(v)?.selectionState().nativeSelection?.collapsed === false;
-    state.anywhere = true;
     await continueVisual(v);
-}
-
-/** Whether the source the person typed since leaves the text at `target` alone, and nothing
- * changed while that was asked; what is typed on the page is never written over their source: it
- * ends there, kept for recovery. */
-async function apart(v: VisualInput, target: string[]) {
-    const { session } = v.deps,
-        { continuation } = v.state,
-        { length } = session.following;
-    const over = await session.typedOver(target).catch(() => true);
-    if (!continuation.open || continuation.commanding) return false;
-    if (over) return (interrupt(v, 'source-changed'), false);
-    const now = freshTarget(v);
-    if (
-        session.querying ||
-        session.following.length !== length ||
-        !now ||
-        now.some((field, i) => field !== target[i])
-    )
-        return !(v.state.again = true);
-    return true;
 }
 
 async function continueOnce(v: VisualInput) {
@@ -226,7 +184,6 @@ async function continueOnce(v: VisualInput) {
     if (settling(v)) return void continueWhenSettled(v);
     // A command finds its own selection; it is not awaited, for it may wait for the installation
     // that asked for this.
-    if (freshTarget(v)) followPresses(v);
     const turn = continuation.takeTurn();
     if (turn) return void takeTurn(v, turn);
     const p = preview(v);
@@ -236,12 +193,10 @@ async function continueOnce(v: VisualInput) {
     if (p?.inputReady?.(p.publication) === false) return;
     let target = freshTarget(v);
     if (!target) return interrupt(v, 'no-caret');
-    const { following } = v.deps.session;
-    if (following.length && continuation.pending && !(await apart(v, target))) return;
     const intention = continuation.takeCommand();
     if (!intention) {
         continuation.finish();
-        if (keyboardOnPage(v)) p?.focusInput(p.publication);
+        p?.focusInput(p.publication);
         return;
     }
     if (intention.move) return carryMove(v, intention.move);
@@ -267,6 +222,6 @@ async function continueOnce(v: VisualInput) {
     // names none, so it is an Undo step of its own and closes the run.
     if (!carried(v, await visualCommand(v, target, action, text, !paste))) {
         interrupt(v, 'edit-refused', text);
-        if (keyboardOnPage(v)) p?.focusInput(p.publication);
+        p?.focusInput(p.publication);
     }
 }

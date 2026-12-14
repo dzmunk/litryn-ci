@@ -114,109 +114,6 @@ window.litrynReusedLines = (keys, baseKeys) => {
     }
     return reused;
 };
-// Places in a publication's text that outlast it (EDITOR_APP "One keyboard owner"): where a press
-// made while typing lands stands, as its story, its offset there and the side of the caret it lies
-// on, followed from publication to publication. An edit at the caret moves nothing before it, and
-// what is after it keeps its distance from the story's end; a press at the caret stays with it.
-window.litrynTextPlaces = (data, { stop, targetPlace }) => {
-    const { edits } = data.native;
-    const stories =
-        data.version === 3
-            ? (data.stories ?? [])
-            : [{ id: null, firstTarget: 0, targetCount: edits?.length ?? 0 }];
-    const extent = (story) => {
-        const last = edits[story.firstTarget + story.targetCount - 1];
-        return last[0] + last[1];
-    };
-    const holding = (target) =>
-        stories.find((s) => target >= s.firstTarget && target < s.firstTarget + s.targetCount);
-    // The selection's ends in a story, by offset and then owner: [start, end], or null elsewhere.
-    const ends = (story, stops) => {
-        if (!stops) return null;
-        const both = stops.map(stop);
-        if (both.some((s) => holding(s.target) !== story)) return null;
-        return both
-            .map((s) => ({ at: Number(s.logical), target: s.target - story.firstTarget }))
-            .sort((a, b) => a.at - b.at || a.target - b.target);
-    };
-    const order = (a, b) => a.at - b.at || a.target - b.target;
-    const described = (story, at, after, stops) => {
-        const caret = ends(story, stops);
-        return {
-            story: story.id,
-            revision: data.revision,
-            at: at.at,
-            target: at.target,
-            after,
-            extent: extent(story),
-            targets: story.targetCount,
-            side: !caret
-                ? null
-                : order(at, caret[1]) === 0
-                  ? 'caret'
-                  : order(at, caret[1]) > 0
-                    ? 'after'
-                    : order(at, caret[0]) <= 0
-                      ? 'before'
-                      : 'within',
-        };
-    };
-    return Object.freeze({
-        /** The place of stop `id`, beside the selection `stops` ([anchor, focus], or null). */
-        place(id, stops) {
-            const s = stop(id),
-                story = holding(s.target);
-            const at = { at: Number(s.logical), target: s.target - story.firstTarget };
-            return described(story, at, s.after, stops);
-        },
-        /** `place` here, one command later, beside the selection `stops`: null when the text it
-         * stood in has gone. `anywhere`: the command may have acted elsewhere than the caret. */
-        follow(place, stops, anywhere = false) {
-            const story = stories.find((s) => s.id === place.story);
-            if (!story?.targetCount) return null;
-            const grown = extent(story) - place.extent,
-                cut = story.targetCount - place.targets;
-            const first = { at: place.at, target: place.target },
-                last = {
-                    at: place.at + grown,
-                    target: place.target + cut,
-                };
-            const side = anywhere ? null : place.side;
-            const caret = ends(story, stops);
-            // Only the caret moved, or pages left pending were completed: the text is the same.
-            if (place.revision === data.revision)
-                return described(story, first, place.after, stops);
-            // What stood inside a range the command replaced has gone.
-            if (side === 'within') return null;
-            let at = side === 'after' ? last : first;
-            if (side === 'caret' && caret && (grown || cut)) at = caret[1];
-            else if (grown) {
-                if (!caret || side === 'caret') return null;
-                const kept = first.at <= caret[0].at,
-                    moved = last.at >= caret[1].at;
-                if (side === 'before' ? !kept : side === 'after' ? !moved : !side && kept === moved)
-                    return null;
-                if (!side) at = kept ? first : last;
-            }
-            return described(story, at, place.after, stops);
-        },
-        /** The stop at `place`, or null: in its own target, else in the one beside it that a
-         * command cut from it or joined to it. */
-        stopAt(place) {
-            const story = stories.find((s) => s.id === place.story);
-            if (!story) return null;
-            for (const by of [0, 1, -1, 2, -2]) {
-                const target = place.target + by;
-                if (target < 0 || target >= story.targetCount) continue;
-                const [start, length] = edits[story.firstTarget + target];
-                if (place.at < start || place.at > start + length) continue;
-                const id = targetPlace(story.firstTarget + target, place.at, place.after);
-                if (id !== null) return id;
-            }
-            return null;
-        },
-    });
-};
 // One generation of a reader whose module may serve other publications too (OUTPUT,
 // changed-page loads): every query names it, so once retired it answers nothing. It neither
 // loads nor names another generation; memory views are the module's, read when used.
@@ -1080,16 +977,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             if (r) throw Error(`Native target edge refused (${r})`);
             return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
         };
-        // The stop of a target at a logical position, on the side wanted where it has that one;
-        // null where no caret stands there.
-        const targetPlace = (target, logical, after) => {
-            if (!active) throw Error('Retired geometry');
-            const r = engine._litryn_edit_target_place(target, logical, after ? 1 : 0);
-            charged();
-            if (r) throw Error(`Native place refused (${r})`);
-            return engine._litryn_edit_outcome() === 1 ? engine._litryn_edit_stop() : null;
-        };
-        const places = window.litrynTextPlaces(data, { stop: (id) => stop(id), targetPlace });
         // Home (end false) and End (end true): the first or last caret position of the stop's
         // native line, by the movement index's line records.
         const lineEdge = (id, end) => {
@@ -1268,22 +1155,6 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             stopPoint,
             lineEdge,
             targetEdge,
-            places,
-            // The place in the text under a press on this publication's paint, retired or not,
-            // beside the caret it showed. Null where no text takes a caret.
-            pressed: (event, stops) => {
-                if (!engine || !data.native.edits) return null;
-                const was = active;
-                active = true;
-                try {
-                    const caret = point(event)?.caret;
-                    return caret ? places.place(caret.id, stops) : null;
-                } catch {
-                    return null;
-                } finally {
-                    active = was;
-                }
-            },
             unitRange,
             unitStep,
             wordMove,
@@ -1294,22 +1165,17 @@ window.litrynNativeGeometry = async (data, pane, unhex, lifetime) => {
             setFrames: (list) => {
                 frames = list;
             },
-            // Its paint stays with `keepPaint`. Its reader stays too, for `pressed`, until `release`:
-            // the next publication takes the window, or the window goes.
-            retire: (keepPaint = false) => {
+            retire: (keepEditPaint = false) => {
                 if (active) {
                     clear();
                     for (const page of problemPages) pages[page].problemOverlay.replaceChildren();
                     problemPages.clear();
-                    if (!keepPaint) editClear();
+                    if (!keepEditPaint) editClear();
                     drop(null);
                     active = false;
+                    engine._litryn_inspection_retire();
+                    engine = null;
                 }
-            },
-            release() {
-                this.retire();
-                engine?._litryn_inspection_retire();
-                engine = null;
             },
             storage: () => ({
                 active,
