@@ -1,0 +1,361 @@
+#ifndef LITRYN_TYPOGRAPHY_BUILD_H
+#define LITRYN_TYPOGRAPHY_BUILD_H
+#include "content_value.h"
+#include "held_text.h"
+#include "litryn/vector.h"
+#include "typography.h"
+
+/* The contexts and the strings they address (litryn_typography_store): one per result, held by
+ * the result and by each evaluated view made from it. */
+/* Records many contexts share, each distinct one once (litryn_typography_context.properties):
+ * fixed-size records in blocks that never move (chained, each twice the last's slots from 2 up
+ * to LITRYN_TYPOGRAPHY_POOL_BLOCK, so a small result holds little), each after a header holding
+ * its hash and how many contexts point at it while the result is built. `table` finds a record
+ * equal to a new one (open addressing, at most half full: NULL empty, a removed record's place
+ * marked); a record no context points at any more goes to `free`, linked through its first bytes,
+ * for reuse. */
+typedef struct litryn_typography_pool
+{
+    litryn_allocator allocator;
+    size_t size, slot;     /* A record's bytes, and its header's and its own, aligned. */
+    unsigned char *block;  /* The last block, which links to the one before. */
+    size_t capacity, used; /* Its slots, and those taken. */
+    size_t bytes;          /* Every block's. */
+    void *free;
+    const void **table;
+    size_t table_size, live, removed;
+    bool distinct; /* A control: no record found, each one made anew. */
+} litryn_typography_pool;
+
+#define LITRYN_TYPOGRAPHY_POOL_BLOCK 256u
+
+struct litryn_typography_store
+{
+    litryn_allocator allocator;
+    size_t references;
+    litryn_vector contexts, text;
+    litryn_typography_pool properties, paragraphs, values;
+    /* The tab stop lists its paragraph records name (litryn_publishing_paragraph.tab_stops): its
+     * graph's, copied, so a handle names the same list in both. */
+    litryn_tab_table tab_lists;
+    /* The dash lists its lines name (litryn_typography_line.dash), its graph's copied the same
+     * way, and those its paragraphs read. */
+    litryn_stop_table stop_lists;
+    /* The `protrusion-amounts` tables its contexts' compositions name by digest, each held as
+     * its composition is resolved (litryn_composition_amounts_intern). */
+    litryn_protrusion_tables protrusion;
+    /* The names its records hold (a paragraph's styles, a context's paragraph style, a picture's
+     * artwork), each once, held again from the graph that named them: the store outlives it. */
+    litryn_held_names names;
+    /* A context of a script in a script was made in it (litryn_typography_nested_scripts). */
+    bool nested_scripts;
+};
+
+/* Operation-local staging shared by authored and explicit Content adapters. */
+struct litryn_typography_result
+{
+    litryn_allocator allocator;
+    const litryn_authored_result *authored;
+    bool has_source;
+    litryn_authored_source_entry source;
+    litryn_typography_store *store;
+    litryn_vector fragments;
+    litryn_vector boxes;               /* litryn_paragraph_box, the block scopes' that have one. */
+    litryn_vector tables, table_parts; /* litryn_table and litryn_table_part (LANGUAGE §8). */
+    litryn_vector table_widths;        /* litryn_table_width, each table's columns in order. */
+    litryn_vector table_cells;         /* litryn_table_cell, each row's cells in order. */
+    litryn_vector gradients;           /* litryn_gradient, text colours' and lines', distinct. */
+};
+
+/* With an anchored object's `align` (shape.object_place): an anchored visual, no \\figure. Equal to
+ * LITRYN_TEXT_OBJECT_ANCHORED, which its paragraph record carries. */
+#define LITRYN_TYPOGRAPHY_OBJECT_ANCHORED 4u
+/* With an object at the top or bottom of its column (`anchor: top`, `bottom`, LANGUAGE §5):
+ * equal to LITRYN_TEXT_OBJECT_TOP and LITRYN_TEXT_OBJECT_BOTTOM. */
+#define LITRYN_TYPOGRAPHY_OBJECT_TOP 8u
+#define LITRYN_TYPOGRAPHY_OBJECT_BOTTOM 16u
+/* In a page margin beside its anchor line (`anchor: outside`, `inside`): equal to
+ * LITRYN_TEXT_OBJECT_OUTSIDE and LITRYN_TEXT_OBJECT_INSIDE. */
+#define LITRYN_TYPOGRAPHY_OBJECT_OUTSIDE 32u
+#define LITRYN_TYPOGRAPHY_OBJECT_INSIDE 64u
+#define LITRYN_TYPOGRAPHY_OBJECT_MARGIN 96u
+/* Free beside its anchor line (`anchor: free`): equal to LITRYN_TEXT_OBJECT_FREE. */
+#define LITRYN_TYPOGRAPHY_OBJECT_FREE 128u
+/* Standing beside its anchor line, taking no room there: a margin note or a free object. */
+#define LITRYN_TYPOGRAPHY_OBJECT_BESIDE 224u
+
+/* A cell spanning rows below its own while its table is read: its columns and the row its span
+ * ends before (rows counted from zero). */
+typedef struct litryn_table_spanned
+{
+    unsigned column, span, end;
+} litryn_table_spanned;
+
+typedef struct candidate
+{
+    litryn_typography_property property;
+    litryn_typography_rank rank;
+    litryn_typography_contribution kind;
+    litryn_authored_handle supplier, value;
+    bool native;
+    litryn_content_property typed;
+    /* A library's style's (with native): the style whose typed[property_index] this is, read for
+     * a colour's ink and a line. */
+    const litryn_library_style *library;
+    size_t property_index;
+} candidate;
+
+/* A call's generated page fields so far (generated_page_number). */
+typedef struct field_call
+{
+    litryn_u32 entry;
+    size_t start, length, count;
+} field_call;
+
+/* What a \\contents lists (LANGUAGE §8). */
+typedef enum litryn_typography_contents_of
+{
+    LITRYN_TYPOGRAPHY_CONTENTS_NONE,
+    LITRYN_TYPOGRAPHY_CONTENTS_HEADINGS,
+    LITRYN_TYPOGRAPHY_CONTENTS_TABLES,
+    LITRYN_TYPOGRAPHY_CONTENTS_FIGURES /* Of one kind, `contents_kind` ("" the default). */
+} litryn_typography_contents_of;
+
+typedef struct litryn_typography_shape
+{
+    litryn_authored_node_info info;
+    bool style, paragraph;
+    litryn_publishing_paragraph paragraph_defaults;
+    litryn_composition_spec paragraph_composition;
+    const char
+        *paragraph_style; /* Its style's name, the graph's or the builder's; NULL or "" none. */
+    litryn_authored_handle local_composition;
+    size_t body_entry;
+    litryn_authored_handle body;
+    unsigned heading_level; /* Native semantic heading 1-6, zero otherwise. */
+    bool heading_default;   /* A heading: the native look fills what its styles leave unset. */
+    bool heading_set[LITRYN_TYPOGRAPHY_PROPERTY_COUNT]; /* Text its styles set. */
+    litryn_authored_handle own_style;  /* The value of its `style:` option, or null. */
+    litryn_typography_literal literal; /* \verb or \verbatim whitespace display. */
+    bool nobreak;                      /* \nobreak: no line break inside its text. */
+    /* \break(kind): the next paragraph's transition (litryn_publishing_paragraph.break_before,
+     * 1 column to 5 right); zero for any other. */
+    unsigned char break_kind;
+    unsigned char position; /* A prose script: LITRYN_TYPOGRAPHY_POSITION_*. */
+    /* Generated text: a whole \ref/\page-number, or a heading/caption prefix, as many bytes as
+     * it holds at generated_at in its builder's `generated`. */
+    size_t generated_at, generated_length;
+    /* The generated text holds a title from generated_title_start on, its maths marked
+     * (semantic_flow.h): all of it for `show: title`, after the label for `label-title`. */
+    bool generated_title;
+    size_t generated_title_start;
+    litryn_typography_semantic semantic;
+    /* Its id, or a link's or reference's target, held in its builder's names; NULL or "" for
+     * none. */
+    const char *semantic_label;
+    const unsigned char *semantic_text;
+    size_t semantic_text_length;
+    bool leaf; /* \ref or \page-number: no Content at all. */
+    /* A generated `\\page-number` (doc.page_number) in a text owner's own text: its call, where
+     * its page is read and by which its line is found (context.field_call). */
+    bool field_call_set;
+    litryn_authored_origin field_call;
+    size_t field_ordinal; /* Its place among its call's fields, from zero. */
+    /* `indent-after` (LANGUAGE §4): whether it is a heading, \\block, \\quote, \\list, \\figure,
+     * \\table, \\equation, \\verbatim or \\contents, which take it, and with indent_after_set the
+     * value written on it, else its `style:` chain's, else its most specific `for:` style's. */
+    bool takes_indent_after, indent_after_set, indent_after;
+    bool list_item; /* A list item or \quote: nests block scopes, indented by its own step. */
+    bool container; /* \block: holds block scopes, which take its text by inheritance. */
+    bool list;      /* \\list: one level deeper; ordered and start count generated items. */
+    bool list_ordered;
+    /* A table's scope (LANGUAGE §8): 1 table, 2 row, 3 written cell, zero otherwise; packed
+     * here, as every realization frame holds a shape. */
+    unsigned char table_kind;
+    unsigned list_start;
+    size_t list_native; /* A generated list: one more than its node, whose `numbering:` it reads. */
+    /* \item: its generated hanging marker, `marker_length` bytes of the builder's generated
+     * bytes from `marker_at`. */
+    size_t marker_at, marker_length;
+    /* An item's label, what a list inside it reads as `{p}` (LANGUAGE §12): its number as the
+     * semantic index wrote it, or a generated item's marker, in the generated bytes as the
+     * marker is; `labelled` when it has one. */
+    bool labelled;
+    size_t label_at, label_length;
+    /* A numbered element's `label-style:` (LANGUAGE §8), held in its builder's names, NULL or ""
+     * for none; and one more than the context its label is set in, that style's text properties
+     * over its own context's, zero for none: a heading's number, a caption's "Figure 3", an
+     * equation's number, a numbered item's or a note's label. */
+    const char *label_style;
+    /* Its own `label-style:` value as written on the element (a caption's on its figure), where an
+     * unknown style is reported; null when the style comes from a style chain or `for:` style. */
+    litryn_authored_handle label_value;
+    size_t label_context;
+    /* \contents: what it lists (LANGUAGE §8), zero for no contents, else a
+     * litryn_typography_contents_of; for headings, the deepest level listed. */
+    unsigned char contents_of;
+    unsigned contents_depth;
+    const char *contents_kind;  /* Held in its builder's names; NULL or "" for the default. */
+    bool contents_page_numbers; /* Each entry with its page (LANGUAGE §12). */
+    bool figure;                /* \figure: emits its block object paragraph. */
+    bool figure_keep;           /* Keep the object with the caption written after its picture. */
+    bool figure_late;           /* The caption is written first: the object follows it. */
+    bool figure_visual;         /* A figure's \image or \group: where a late object is emitted. */
+    /* An anchored visual set in its line (`anchor: inline`, the default, LANGUAGE §5): one
+     * object item of its paragraph's text, of the object's size and picture. */
+    bool inline_object;
+    /* Inline maths `\\( ... \\)` (LANGUAGE §12): one object item of its paragraph, laid out
+     * where it is shaped from its PAYLOAD origin's notation. */
+    bool math;
+    /* An \\equation (LANGUAGE §12): a paragraph scope of its own whose one line is its maths in
+     * display style, centred, and its number (generated), if any, at the line's end. */
+    bool equation;
+    bool equation_start; /* An equation set at its measure's start: no tab before its maths. */
+    litryn_quantity_length object_width, object_height;
+    /* The picture: with object_artwork an \\artwork's name (or a drawn picture's key), held in
+     * its builder's names; else the SHA-256 of an \\image's file path. */
+    const char *object_resource;
+    unsigned char object_digest[32];
+    bool object_artwork; /* object_resource names an \\artwork. */
+    /* Its own options size the picture (LANGUAGE §5): a rectangle, ellipse or line, a bare
+     * image, an artwork's use (by one length) or a group (its box, which fit fills); not a path,
+     * whose points do, or a visual call, which takes no option. */
+    bool object_sized;
+    /* An image picture's group: its fit (a litryn_publishing_image_fit), content-align position
+     * (0 to 8, 4 the centre) and `clip: bounds`. */
+    unsigned char object_fit, object_align;
+    bool object_clip;
+    /* An anchored object's `align` in its column (LANGUAGE §5): 0 start, 1 center, 2 end, with
+     * LITRYN_TYPOGRAPHY_OBJECT_ANCHORED for an anchored visual and LITRYN_TYPOGRAPHY_OBJECT_TOP or
+     * _BOTTOM at its column's top or bottom. */
+    unsigned char object_place;
+    /* An anchored object's `span` (LANGUAGE §5): 0 none, 2 or more columns, or
+     * LITRYN_PUBLISHING_SPAN_ALL. */
+    unsigned object_span;
+    /* An anchored object's `x` and `y` (LANGUAGE §5), with object_nudged: where it is painted
+     * from the place its anchor gives it; layout places it as without them. */
+    bool object_nudged;
+    litryn_quantity_length object_nudge[2];
+    /* An anchored object's text wrap (LANGUAGE "Text wrap"): one on lines of its own or in a
+     * margin, kind none without one; its value's origin in `value`. */
+    litryn_publishing_wrap object_wrap;
+    /* A block scope's paragraph box: bit k of box_set when property k (a litryn_publishing_box_
+     * property) is found, from its own options or its styles, and `box` its value. */
+    unsigned box_set;
+    litryn_authored_handle box[LITRYN_PUBLISHING_BOX_PROPERTIES];
+    /* Bit k of box_library when box[k] is a library's style's value: a handle in
+     * box_module[k]'s own authored result, read in that module's names, and box_at[k] the
+     * document's node naming the style, where a refusal of it is located. */
+    unsigned box_library;
+    const litryn_library_module *box_module[LITRYN_PUBLISHING_BOX_PROPERTIES];
+    litryn_authored_handle box_at[LITRYN_PUBLISHING_BOX_PROPERTIES];
+    uint32_t table_part; /* A table row's or cell's scope (table_kind): 1 + its part. */
+    /* Property options written on the element (LANGUAGE §6, resolution step 1): bit k of
+     * own_classes when it admits registry class k (a litryn_property_class); the calls whose own
+     * options come before every style, nearest first: the element's, then an item's list's
+     * (own_count of them); and an item's list's `style:` (list_style_set), after the item's own. */
+    unsigned own_classes, own_count;
+    litryn_authored_handle own_nodes[2];
+    bool list_style_set;
+    litryn_authored_handle list_style;
+} litryn_typography_shape;
+
+typedef struct litryn_typography_builder
+{
+    const litryn_typography_request *request;
+    litryn_typography_result *result;
+    litryn_typography_resolution resolution;
+    litryn_vector candidates;
+    /* The `for:` styles an element matches when more than a small set in place: grown to the
+     * most any element has matched and kept for the next (matching_styles). */
+    litryn_vector matching;
+    litryn_flow_budget *budget;
+    litryn_flow_owner owner;
+    litryn_authored_handle root_content, configuration, style_binding, style_value;
+    /* The shape being collected, whose paragraph box its styles fill, and what the last named
+     * style's chain set of it, nearest first (collect_named_id_as). */
+    litryn_typography_shape *shape;
+    litryn_authored_handle chain_box[LITRYN_PUBLISHING_BOX_PROPERTIES];
+    unsigned chain_box_set, chain_box_library; /* As the shape's box_library, box_module, box_at. */
+    const litryn_library_module *chain_box_module[LITRYN_PUBLISHING_BOX_PROPERTIES];
+    litryn_authored_handle chain_box_at[LITRYN_PUBLISHING_BOX_PROPERTIES];
+    /* The styles of the element being collected, graph indices most specific first, and whether
+     * any of them sets a composition property (collect_matched): its composition's, per
+     * property. */
+    const size_t *styled;
+    size_t styled_count;
+    bool styled_composition;
+    /* The table being built (LANGUAGE §8), in source order: its index, how many of its rows
+     * have been reached, its `header-style:`, the row being built (1 + its part), that row's `|`
+     * separators and the ordinal of the cell they have reached. Tables do not nest. */
+    size_t table;
+    unsigned rows_seen;
+    litryn_authored_handle header_style;
+    const char *header_style_id; /* A generated table's `header-style`; NULL or "" none. */
+    size_t row;
+    litryn_authored_handle row_body; /* That row's body, whose paragraphs are its bare cells'. */
+    bool bare_styled;                /* A `for: \\cell` style restyles that row's bare cells. */
+    /* A generated row's cell holding no text (litryn_typography_build_cell): a no-break space line,
+     * which takes its row's bare record and no paragraph properties, as an empty bare cell of
+     * source does. */
+    bool cell_blank;
+    litryn_vector separators; /* litryn_authored_handle */
+    unsigned cell_ordinal;
+    /* The cells of the table being read that span rows below their own (litryn_table_spanned), in
+     * column order: spanned[spanned_at] for the row being read, the other holding the next's. */
+    litryn_vector spanned[2];
+    unsigned char spanned_at;
+    /* The context the node being collected stands in (litryn_typography_build_authored). */
+    size_t parent;
+    /* The node is an \\endnote where \\endnotes collects it: an item, not its mark. */
+    bool note_collected;
+    /* With note_collected, a generated note's: the occurrence of its mark, whose entry it reads. */
+    size_t note_mark;
+    /* The note key of the contexts the node being collected appends (context.note). */
+    size_t note_key;
+    /* A generated node's call (its whole origin), where a field it holds reads a page. */
+    litryn_authored_origin generated_origin;
+    /* Each call that returned generated page fields, with how many it returned so far
+     * (generated_page_number): a field's ordinal counts within its own call, whatever other
+     * calls' fields stand between. */
+    litryn_vector field_calls;
+    /* A generated figure's alternative text, decoded from its picture's spelling: the shape's
+     * semantic text until its context is appended (generated_figure). */
+    litryn_vector figure_alt;
+    /* The shapes' generated text (litryn_typography_shape), each where its shape names it. */
+    litryn_vector generated;
+    /* The names its shapes read (an id, a reference's target, a contents kind), held whole for
+     * as long as it builds. */
+    litryn_held_text names;
+    /* A generated figure's picture is being read from its spelling (generated_figure): a shape
+     * there has no drawn picture the graph knows. */
+    bool generated_picture;
+    /* An artwork's use in text giving it inputs (used_artwork) is having its options read: the
+     * graph's owner row + 1 of that artwork, whose inputs the graph reads; zero elsewhere. */
+    size_t inputs_of;
+    /* The properties record the last context interned: a paragraph's is mostly its neighbour's.
+     * The store never releases a properties record before it is destroyed. */
+    const void *last_properties;
+} litryn_typography_builder;
+
+/* `allocator` makes the result and its staging; `contexts` its store (litryn_typography_store),
+ * which may be held past the result and so must outlive every holder. */
+litryn_result litryn_typography_build_init(litryn_typography_builder *b, litryn_allocator allocator,
+                                           litryn_allocator contexts);
+litryn_result litryn_typography_build_baseline(litryn_typography_builder *b);
+litryn_result litryn_typography_build_root(litryn_typography_builder *b);
+litryn_result litryn_typography_build_authored(litryn_typography_builder *b,
+                                               litryn_authored_handle node, size_t parent,
+                                               litryn_typography_shape *shape, size_t *context);
+/* A generated row's cell begins (LANGUAGE §8): its ordinal is its edge in the row, and *blank
+ * says it holds no text, which realization sets as one read-only no-break space line, as it sets
+ * an empty bare cell of source. Called by realization before the cell is built. */
+litryn_result litryn_typography_build_cell(litryn_typography_builder *b,
+                                           const litryn_content_value *value,
+                                           litryn_content_handle node, size_t edge, bool *blank);
+/* edge is this node's ordinal among its parent's children: an item's place in its list. */
+litryn_result litryn_typography_build_native(litryn_typography_builder *b,
+                                             const litryn_content_value *value,
+                                             litryn_content_handle node, size_t parent, size_t edge,
+                                             litryn_typography_shape *shape, size_t *context);
+#endif

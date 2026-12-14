@@ -1,0 +1,4 @@
+\document(align: justify, protrusion: false, hyphenate: false)
+\paginate(text, margin: (right: 1in, left: 1in)){
+hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation hyphenation
+}
