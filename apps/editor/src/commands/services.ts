@@ -54,8 +54,6 @@ export interface CommandServices {
         | 'formatKey'
         | 'formats'
         | 'refreshFormats'
-        | 'readFormat'
-        | 'turnAtCaret'
     >;
     publication: Pick<PublicationService, 'frame' | 'upToDate'>;
     files: Pick<FilesService, 'save' | 'recovery' | 'replaceDocument'>;

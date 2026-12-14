@@ -60,7 +60,7 @@ function headingHeader(source: string, lineStart: number, text: string, from: nu
 
 /** The heading whose header line or text holds the caret given `level`: only its `level:`
  * option changes, level 1, the default, removed. */
-export function levelChanges(source: string, from: number, to: number, level: number) {
+function levelChanges(source: string, from: number, to: number, level: number) {
     const line = lineBounds(source, from, to);
     const existing = headingHeader(source, line.start, source.slice(line.start, line.end), from);
     if (!existing) throw refusal('edits.heading-caret');

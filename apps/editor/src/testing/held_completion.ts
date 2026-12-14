@@ -7,16 +7,12 @@ import { createSessionState, releaseWaits } from '../core/session_state';
 import { pump, QUIET, settled } from '../core/session_queue';
 import { createVisualInputService } from '../core/visual_input';
 
-Object.assign(globalThis, {
-    window: globalThis,
-    location: { href: 'http://editor.test/' },
-    HTMLElement: class {},
-});
+Object.assign(globalThis, { window: globalThis, location: { href: 'http://editor.test/' } });
 
 /** The page shown: its revision, its publication, whether pages are pending and whether its
  * selection is a range. */
 function shownPage() {
-    const shown = { pending: true, publication: 1, revision: 1, range: false, caret: 0 };
+    const shown = { pending: true, publication: 1, revision: 1, range: false };
     const snapshot = () => ({
         document: 'd',
         revision: String(shown.revision),
@@ -27,22 +23,7 @@ function shownPage() {
             generation: 'g',
         },
     });
-    // The caret a target names is its last two words; its sixth is free for what a test records.
-    const target = () => {
-        const at = String(shown.caret);
-        return [
-            'd',
-            'g',
-            String(shown.revision),
-            '0',
-            String(shown.publication),
-            '',
-            '',
-            '0',
-            at,
-            at,
-        ];
-    };
+    const target = () => ['d', 'g', String(shown.revision), '0', String(shown.publication)];
     const win = {
         litrynPreview: {
             // A caret key carried: Ctrl+A makes the range, another leaves a caret.
@@ -60,7 +41,7 @@ function shownPage() {
             selectionState: () => ({ nativeSelection: { collapsed: !shown.range } }),
             commandSelection: target,
             deletionSelection: (_: string, forward: boolean, count: number, word = false) => ({
-                target: target().with(5, word ? `by word at ${shown.revision}` : ''),
+                target: [...target(), word ? `by word at ${shown.revision}` : ''],
                 action: forward ? 3 : 2,
                 consumed: word ? 1 : count,
             }),
@@ -77,7 +58,7 @@ type Page = ReturnType<typeof shownPage>;
 function heldSession({ shown, snapshot, win }: Page, message: (text: string) => void) {
     const held = { reply() {}, typing: () => false };
     const publication = {
-        frame: { src: '', contentWindow: win, focus() {} },
+        frame: { src: '', contentWindow: win },
         adoptingFrame: false,
         installation: null,
         preparedFrame: null,
@@ -147,15 +128,15 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
 });
 
 /** A command answered a little later, as the worker does, the page it brings shown at once: what
- * was done, in which formats, and over a range or at a caret, is recorded in `landed`. */
+ * was done, and over a range or at a caret, is recorded in `landed`. */
 function answering({ shown, snapshot }: Page, s: Session, landed: string[], adopted: () => void) {
     return async (
         kind: string,
-        sent: { text?: string; action?: number; target?: string[]; formats?: number } = {},
+        sent: { text?: string; action?: number; target?: string[] } = {},
     ) => {
         const typed = sent.action
             ? `action ${sent.action} ${sent.target?.[5] ?? ''}`.trim()
-            : `${sent.text || 'nothing'}${sent.formats ? ` in formats ${sent.formats}` : ''}`;
+            : sent.text || 'nothing';
         const done = kind === 'visual' ? typed : kind;
         landed.push(shown.range && kind !== 'undo' ? `over the range: ${done}` : done);
         s.state.busy = true;
@@ -199,7 +180,7 @@ export async function completing(commandsOver = noCommands, quiet = false) {
     const input = createVisualInputService({
         ...shared,
         source,
-        rest: { typed() {}, typing: false, onRest: () => () => {} },
+        rest: { typed() {} },
         takePage() {},
         moved() {},
         status() {},
@@ -221,7 +202,6 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         commands,
         input,
         win,
-        target,
         bridge: window.litrynEditorFrame!,
         // An edit as the page sends it: handed over while the editor says so, else submitted.
         type(text: string, action = 0) {

@@ -130,10 +130,10 @@ typedef struct litryn_editor_command
     litryn_u64 sequence;
     litryn_u64 revision;
     litryn_editor_command_kind kind;
-    /* SOURCE_EDIT, a VISUAL_EDIT inserting text and a format query, for text typed at its caret:
-     * nonzero when it is typed, the client's name for the typing run it belongs to (a caret or
-     * selection move, a focus change, a paste or a composition starts another); 0 for anything
-     * else. Typed insertions of one run share Undo steps (EDITOR_APP "Typing and Undo"). */
+    /* SOURCE_EDIT and a VISUAL_EDIT inserting text: nonzero when it is typed, the client's name
+     * for the typing run it belongs to (a caret or selection move, a focus change, a paste or a
+     * composition starts another); 0 for anything else. Typed insertions of one run share Undo
+     * steps (EDITOR_APP "Typing and Undo"). */
     litryn_u64 typing;
     const litryn_editor_source_change *changes;
     size_t count;
@@ -141,9 +141,6 @@ typedef struct litryn_editor_command
     litryn_live_edit_action action;
     const void *text;
     size_t length;
-    /* A VISUAL_EDIT's text at a caret: the marks turned on or off from those it would have there, a
-     * set of `1u << litryn_authored_wrapper_kind` (litryn_live_typing_style). */
-    unsigned formats;
     bool format_visual;
     bool compact_source; /* Spelling of newly generated declarations only. */
     bool reveal_component;

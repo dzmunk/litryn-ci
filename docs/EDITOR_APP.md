@@ -201,10 +201,10 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 
 | Session and text | |
 | --- | --- |
-| 1 `open`; 2 `source_edit`; 3 `visual_edit` | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection; a plan against the current publication's opaque stops, committed with exact relocation (inserted text with the formats turned at its caret, `formats`, a bit for each wrapper). |
+| 1 `open`; 2 `source_edit`; 3 `visual_edit` | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection; a plan against the current publication's opaque stops, committed with exact relocation. |
 | 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot` | [History and checkpoints](#history-and-checkpoints). |
 | 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement). |
-| 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format` | Status; evaluation trust; [format](#gestures-and-commitment), at a caret that of the text typed there (`typing` its run). |
+| 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format` | Status; evaluation trust; [format](#gestures-and-commitment). |
 | 13, 14; 24 `publishing_state`; 100 | [Reveal](#exact-source-reveal); the [graph](#publishing-graph); [replacements](#source-replacements). |
 | 30 `extract_text` | A current selection's semantic UTF-8 (LF for hard breaks and paragraph ends) under editing's range proof; cross-story, generated and stale selections refuse. |
 | 60 `command_schema`; 70 `outline` | The [declared commands](SCRIPTING.md#declarations) as JSON; headings, figures, references and every reference target in logical order. Neither needs trust or evaluates. |
@@ -671,20 +671,6 @@ written over its selected text, as Word clears it. The selection stays, so the s
 the format away; each change is one Undo step. `tests/editor_select_apply_browser.mjs` drags from a
 heading into a paragraph and uses Shift+Down across three paragraphs, with Ctrl+I, Ctrl+B, Undo and
 Redo, on both routes.
-
-### Formats at a caret
-
-With the caret on the page and nothing selected, Strong, Emphasis, Strike, Underline and the scripts
-are turned on or off for the next text inserted there, as in Word
-([EDITING](EDITING.md#formats-at-a-caret)): the button shows it at once, and Source changes only
-when text comes. Typed and composed text takes it, and pasted text of one line. Typing goes on in
-it; the same key again ends it. A caret move, a deletion, Enter or any other change before the text
-drops it (`apps/editor/src/core/caret_formats.ts`). Pressed while a letter is still landing, it goes
-with the letters typed after it.
-
-The buttons show the marks text typed at the caret would have, read once the caret has stood 120 ms
-and typing rests, so a held caret key and typing ask nothing. In Source, a format needs a selection.
-`tests/editor_caret_formats_browser.mjs` proves it on both routes.
 
 ### Drawing on a paginate's page
 

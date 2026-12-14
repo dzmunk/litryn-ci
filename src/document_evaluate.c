@@ -613,17 +613,8 @@ static litryn_result located_refusal(coordinator *c, litryn_authored_handle at)
     {
         return LITRYN_OK;
     }
-    const litryn_content_realize_report *x = &c->report.realization;
-    const litryn_typography_outcome t = x->typography_outcome;
+    const litryn_typography_outcome t = c->report.realization.typography_outcome;
     litryn_publishing_hint hint = typography_hint(t);
-    if (!t && !litryn_authored_handle_is_valid(at) && x->has_occurrence &&
-        x->outcome == LITRYN_CONTENT_REALIZE_UNSUPPORTED_TEXT &&
-        x->subject.owner.domain == LITRYN_FLOW_AUTHORED)
-    {
-        /* Text whose flow refuses it where it stands (a `\\blankline` in a heading): at it. */
-        at = x->subject.authored;
-        hint = LITRYN_PUBLISHING_HINT_MISPLACED;
-    }
     if (!litryn_authored_handle_is_valid(at))
     {
         /* What a call's Lua made, refused where its spelling was read: at the call. */

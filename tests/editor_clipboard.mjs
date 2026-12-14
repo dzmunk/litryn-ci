@@ -100,7 +100,6 @@ const owner = createVisualInputService({
         selection: () => ({ from: 0, to: 0 }),
     },
     onPage: () => true,
-    rest: { typed() {}, typing: false, onRest: () => () => {} },
     takePage() {},
     moved() {},
     shortcut: () => false,

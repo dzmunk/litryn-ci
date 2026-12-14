@@ -25,7 +25,7 @@ static litryn_result geometry_strut(void *user, const litryn_line_geometry_strut
 {
     (void)user;
     (void)q;
-    *out = (litryn_line_geometry_strut){.above_baseline = 5, .below_baseline = 2};
+    *out = (litryn_line_geometry_strut){5, 2};
     return LITRYN_OK;
 }
 #endif
@@ -2265,10 +2265,8 @@ static litryn_result native_region_height(void *user, const litryn_line_compose_
                                           size_t line, litryn_paragraph_vertical *out)
 {
     (void)user;
-    litryn_line_geometry_measure_request q = {.composition = v,
-                                              .line = line,
-                                              .strut = {.above_baseline = 5, .below_baseline = 2},
-                                              .font_metrics = geometry_metrics};
+    litryn_line_geometry_measure_request q = {
+        .composition = v, .line = line, .strut = {5, 2}, .font_metrics = geometry_metrics};
     litryn_line_geometry_measurement r;
     litryn_result status = litryn_line_geometry_measure(&q, &r);
     if (status != LITRYN_OK)
