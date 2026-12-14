@@ -89,6 +89,28 @@ litryn_result litryn_source_history_replay(const litryn_source_history *, bool r
 litryn_result litryn_source_history_replay_range(const litryn_source_history *, bool redo,
                                                  size_t *start, size_t *length);
 void litryn_source_history_replay_accept(litryn_source_history *, bool redo);
+
+/* Where the caret or selection stood beside a step: [start, start + length) in the bytes then, with
+ * a tag the caller gives it (its kind and sides). */
+typedef struct litryn_source_history_place
+{
+    size_t start, length;
+    unsigned tag;
+} litryn_source_history_place;
+
+/* The places just before and just after the caller's edit (either may be NULL: not known), given to
+ * the step or steps it added, which made the history's content other than `content`, the content
+ * before it; with none added, or a redo tail, nothing. A step that joined the one before it keeps
+ * that step's place before, so a run's is where the run began; between the steps of one typed edit
+ * the caret stands at each one's end. Held in the steps themselves, whose size the byte budget
+ * counts. Allocation-free. */
+void litryn_source_history_places(litryn_source_history *, litryn_u64 content,
+                                  const litryn_source_history_place *before,
+                                  const litryn_source_history_place *after);
+/* The place replay would return to, in the bytes after it: just before the step for Undo, just
+ * after it for Redo; false when the step holds none. */
+bool litryn_source_history_replay_place(const litryn_source_history *, bool redo,
+                                        litryn_source_history_place *out);
 /* The attachment of the step replay would apply, or NULL (none, or no such step). */
 const void *litryn_source_history_replay_attachment(const litryn_source_history *, bool redo);
 
