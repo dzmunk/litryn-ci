@@ -43,24 +43,6 @@ function dispatch(v: VisualInput) {
     else void continueWhenSettled(v);
 }
 
-/** Whether the session answers work that leaves the text the page shows as it is (a render of the
- * same revision, pages left pending being completed): an edit made now would name a page about to
- * be replaced, so it waits for the next one. */
-export function settling(v: VisualInput) {
-    const { session, publication, source } = v.deps;
-    const p = preview(v),
-        current = session.current;
-    return (
-        !!p?.isActive() &&
-        !!current &&
-        current.preview === 'current' &&
-        p.identity.revision === current.revision &&
-        !session.pending.length &&
-        !source.composing &&
-        !publication.upToDate()
-    );
-}
-
 /** Takes a caret key whose place may stand on a page still pending: it moves once every page is
  * exact, what is typed after it following. */
 export function awaitPages(v: VisualInput, move: CaretMove) {

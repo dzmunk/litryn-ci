@@ -43,3 +43,30 @@ test('text typed over a range while pending pages complete replaces the range', 
     await c.end();
     assert.deepEqual([c.landed, c.messages], [['over the range: q'], []]);
 });
+
+test('an edit made during a reading lands though other work takes the session as it ends', async () => {
+    for (const [text, action, range, done] of [
+        ['', 2, false, 'action 2'],
+        ['', 1, false, 'action 1'],
+        ['q', 0, false, 'q'],
+        ['q', 0, true, 'over the range: q'],
+    ] as const) {
+        const c = await completing(undefined, true);
+        c.shown.range = range;
+        const read = c.read();
+        c.type(text, action);
+        c.type('b');
+        await read;
+        assert.deepEqual([c.landed, c.messages], [[done, 'b'], []]);
+    }
+});
+
+test('keys waiting for an edit land though a reading and other work follow it', async () => {
+    const c = await completing(undefined, true);
+    c.type('a');
+    c.type('', 2);
+    c.type('c');
+    // Files are read for recovery at one revision: refused once an edit has made another.
+    for (let i = 0; i < 6; ++i) await c.read().catch(() => {});
+    assert.deepEqual([c.landed, c.messages], [['a', 'action 2', 'c'], []]);
+});

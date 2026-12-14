@@ -2120,6 +2120,81 @@ static bool is_blank(unsigned char byte)
     return byte == ' ' || byte == '\t' || byte == '\r' || byte == '\n';
 }
 
+/* Whether text starts inside a node: a formatting command, a script, or a scope (\block, \heading,
+ * \link, \list...). */
+static litryn_result holds_text(const litryn_authored_result *authored, litryn_authored_handle node,
+                                bool *out)
+{
+    litryn_authored_node_info info;
+    litryn_result r = litryn_authored_result_node(authored, node, &info);
+    *out = r == LITRYN_OK && info.kind >= LITRYN_AUTHORED_EMPHASIS &&
+           info.kind <= LITRYN_AUTHORED_SUBSCRIPT;
+    if (r == LITRYN_OK && info.kind == LITRYN_AUTHORED_CONSTRUCT_INVOCATION)
+    {
+        litryn_authored_construct_info construct;
+        r = litryn_authored_result_construct(authored, node, &construct);
+        *out = r == LITRYN_OK && litryn_authored_core_scope(construct.core_form);
+    }
+    return r;
+}
+
+/* The outermost command starting at `at` in the document, or with `ending` the one ending there,
+ * whose text stands inside it (litryn_authored_edit_post_selection.command_end, command_start): its
+ * other edge, or `at` with none. */
+static litryn_result command_at(const litryn_authored_result *authored, size_t at, bool ending,
+                                size_t *out)
+{
+    *out = at;
+    if (ending && !at)
+    {
+        return LITRYN_OK;
+    }
+    const size_t within = at - ending; /* A byte of it. */
+    litryn_authored_handle node = litryn_authored_result_root(authored);
+    while (litryn_authored_handle_is_valid(node))
+    {
+        litryn_authored_node_info info;
+        litryn_authored_handle holder = litryn_authored_handle_null();
+        litryn_result r = litryn_authored_result_node(authored, node, &info);
+        for (size_t i = 0; r == LITRYN_OK && i < info.child_count + info.entry_count &&
+                           !litryn_authored_handle_is_valid(holder);
+             ++i)
+        {
+            litryn_authored_entry entry = {0};
+            r = i < info.child_count
+                    ? litryn_authored_result_child(authored, node, i, &entry.target)
+                    : litryn_authored_result_entry(authored, node, i - info.child_count, &entry);
+            litryn_authored_origin whole;
+            litryn_authored_source_entry source;
+            /* A node without an extent of its own holds nothing written here. */
+            if (r != LITRYN_OK || !litryn_authored_handle_is_valid(entry.target) ||
+                litryn_edit_node_whole(authored, entry.target, &whole) != LITRYN_OK ||
+                litryn_authored_result_source(authored, whole.source_entry, &source) != LITRYN_OK ||
+                source.id.value != 11103 || whole.start > within ||
+                within - whole.start >= whole.length)
+            {
+                continue;
+            }
+            holder = entry.target;
+            const size_t end = whole.start + whole.length;
+            bool holds = false;
+            r = (ending ? end : whole.start) == at ? holds_text(authored, holder, &holds)
+                                                   : LITRYN_OK;
+            if (r == LITRYN_OK && holds)
+            {
+                *out = ending ? whole.start : end;
+                return LITRYN_OK;
+            }
+        }
+        if (r != LITRYN_OK)
+        {
+            return r;
+        }
+        node = holder;
+    }
+    return LITRYN_OK;
+}
+
 void litryn_live_restored_caret(litryn_live_session *s, litryn_u64 revision, size_t start,
                                 size_t end)
 {
@@ -4108,6 +4183,20 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         litryn_native_publication_one_buffer(p->complete, s->policy.native->one_buffer);
         litryn_native_publication_glyph_runs(p->complete, s->policy.native->glyph_runs);
         litryn_native_publication_keep_retained(p->complete, s->policy.native->keep_retained);
+        if (s->post.kind == LITRYN_AUTHORED_EDIT_POST_RESTORED && document_authored(s))
+        {
+            r = command_at(document_authored(s),
+                           s->post.start + s->post.length + s->post.space_after, false,
+                           &s->post.command_end);
+            if (r == LITRYN_OK)
+            {
+                r = command_at(document_authored(s), s->post.start - s->post.space_before, true,
+                               &s->post.command_start);
+            }
+        }
+    }
+    if (r == LITRYN_OK)
+    {
         r = litryn_native_publication_serialize(p->complete, s->policy.native->update_sections,
                                                 s->policy.html_bytes, &s->post, &produced->total,
                                                 s->policy.native->serialization);

@@ -96,14 +96,14 @@ static litryn_result soft_wrap_stop(const litryn_native_edit *v, bool upstream, 
     return s;
 }
 
-/* The first stop after source position `at`, for a caret before text that starts inside a scope's
- * header, which has no stop (EDITING "Enter"): of the unsuppressed stops with a source position
- * after `at`, the nearest, BEFORE_NEXT over AFTER_PREVIOUS. `rank` is 1 + that order's key (2 per
- * byte of distance), comparable across stories, or 0 when there is none. */
+/* The first stop after source position `at` and before `limit`, for a caret before text that starts
+ * inside a scope's header, which has no stop (EDITING "Enter"): of the unsuppressed stops there,
+ * the nearest, BEFORE_NEXT over AFTER_PREVIOUS. `rank` is 1 + that order's key (2 per byte of
+ * distance), comparable across stories, or 0 when there is none. */
 static litryn_result next_stop(const litryn_native_presentation *p,
                                litryn_native_edit_reader *cells,
-                               litryn_native_edit_source_reader *sources, size_t at, size_t *stop,
-                               size_t *rank)
+                               litryn_native_edit_source_reader *sources, size_t at, size_t limit,
+                               size_t *stop, size_t *rank)
 {
     litryn_native_edit_view geometry;
     litryn_result s = litryn_native_edit_get(p->interaction.geometry, &geometry);
@@ -118,7 +118,8 @@ static litryn_result next_stop(const litryn_native_presentation *p,
             s = litryn_native_edit_source_read(sources, i, &source);
         }
         if (s != LITRYN_OK || source.position == SIZE_MAX || source.position <= at ||
-            cell.suppressed || !litryn_native_edit_has_stop(&cell, i % 2 != 0))
+            source.position >= limit || cell.suppressed ||
+            !litryn_native_edit_has_stop(&cell, i % 2 != 0))
         {
             continue;
         }
@@ -229,7 +230,10 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
         /* A restored caret (EDITING "Undo and Redo") stands at the restored text's end; else
          * past the whitespace after it, before the next paragraph's text; else at the last stop
          * inside it (`\nobreak{*}`, whose closing brace has none); else before the whitespace
-         * before it, after the last paragraph's text. Each ranks after those before it. */
+         * before it, after the last paragraph's text; else at the first text of a command starting
+         * after it (`\strong{…}`), whose header has none; else at the last text of one ending
+         * before it (a list's last `\item{…}`), past whose brace there is none. Each ranks after
+         * those before it. */
         const size_t end = post->start + post->length;
         const size_t inside = 2;
         const size_t places[4] = {end, end + post->space_after, 0,
@@ -324,6 +328,26 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
                 }
             }
         }
+        /* The command touching the restored place holds where the edit was made. */
+        const bool ending = !post->space_before && post->space_after;
+        for (size_t turn = 0; s == LITRYN_OK && restored && matches[0] != 1 && turn < 2; ++turn)
+        {
+            if (ending == !turn)
+            {
+                bool found = false;
+                s = last_stop(p, &cells, &sources, post->command_start,
+                              post->start - post->space_before, &stops[0], &found);
+                matches[0] = s == LITRYN_OK && found;
+                /* Before or after every distance below. */
+                parts.relocation_rank = turn ? SIZE_MAX - 1 : tries;
+                continue;
+            }
+            size_t nearest = 0;
+            s = next_stop(p, &cells, &sources, end + post->space_after, post->command_end,
+                          &stops[0], &nearest);
+            matches[0] = s == LITRYN_OK && nearest;
+            parts.relocation_rank = tries + nearest;
+        }
         /* A caret before the next text with no stop at its place at all, where Enter's new
          * paragraph starts with a scope (`\strong{`, `\nobreak{ }`) whose header has none, takes
          * the first stop after it: that paragraph's first displayed text. A place whose stops are
@@ -331,7 +355,8 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
         if (s == LITRYN_OK && post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT && sides == 1 &&
             post->start_affinity == LITRYN_AUTHORED_EDIT_BEFORE_NEXT && !matches[0] && !present)
         {
-            s = next_stop(p, &cells, &sources, positions[0], &stops[0], &parts.relocation_rank);
+            s = next_stop(p, &cells, &sources, positions[0], SIZE_MAX, &stops[0],
+                          &parts.relocation_rank);
             matches[0] = s == LITRYN_OK && parts.relocation_rank;
         }
         if (s == LITRYN_OK && (post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT || restored) &&
@@ -6805,6 +6830,12 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             {
                 report->hint = LITRYN_PUBLISHING_HINT_MATH_FACE;
             }
+            /* A part of it that cannot break is too large to place (3203). */
+            if (layout->phase == LITRYN_TEXT_LAYOUT_SHAPE &&
+                layout->shaping.outcome == LITRYN_TYPESETTING_MATH_EXTENT)
+            {
+                report->hint = LITRYN_PUBLISHING_HINT_MATH_EXTENT;
+            }
             /* Its `math-font` names no declared face, or one with no MATH table (3154). */
             if (layout->phase == LITRYN_TEXT_LAYOUT_SHAPE &&
                 layout->shaping.outcome == LITRYN_TYPESETTING_MATH_FONT)
@@ -6828,6 +6859,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             at = 0;
             for (size_t i = 0; i < view.mapping_count && !report->has_origin &&
                                (report->hint == LITRYN_PUBLISHING_HINT_MATH_FACE ||
+                                report->hint == LITRYN_PUBLISHING_HINT_MATH_EXTENT ||
                                 report->hint == LITRYN_PUBLISHING_HINT_MATH_FONT);
                  ++i)
             {

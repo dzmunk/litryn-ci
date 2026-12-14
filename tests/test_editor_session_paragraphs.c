@@ -4403,6 +4403,146 @@ static bool vertical_moves(void)
     return true;
 }
 
+/* Undo of `c`, then the stop it relocates to; `c` itself refused does nothing (`*done` false). */
+static bool edit_and_undo(litryn_editor_session *session, size_t *sequence, litryn_editor_command c,
+                          const char *source, bool *done, size_t *stop)
+{
+    c.sequence = (*sequence)++;
+    c.revision = litryn_editor_session_state(session).revision;
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+    *done = receipt.status == LITRYN_OK && receipt.update.committed;
+    if (!*done)
+    {
+        return true;
+    }
+    CHECK(relocated_stop(session, stop));
+    CHECK(undo_once(session, sequence) && bytes_are(session, source));
+    return relocated_stop(session, stop);
+}
+
+/* Undo of Enter and of typing at every place leaves the page a caret (EDITING "Undo and Redo"),
+ * where the edit was made: also before a text's first `\strong{...}`, `\heading{...}` or
+ * `\list{...}`, whose header has no stop. Undo of a setting, though text follows it, leaves none.
+ */
+static bool undo_leaves_a_caret(void)
+{
+#define HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style: basic)\n" \
+    "\\paginate(t,width:3in,height:4in,margin:0.5in){"
+    static const char *const sources[] = {
+        HEAD "\\strong{S}teps here.\n\nLast words.}\n",
+        HEAD "\n  \\emph{Steps} go.\n\n\\strong{\\emph{Both} of}\n\nEnd\n}\n",
+        HEAD "\\heading{Title}\n\nText.\n\n\\heading{\\emph{N}ext}\n\nMore.}\n",
+        HEAD "\\list{\\item{One}\n\\item{\\strong{T}wo}}\n\nAfter.}\n",
+        HEAD "\\block(align:end){\\strike{Ab} c}\n\n\\link(\"https://a.b\"){Go} on.}\n",
+        HEAD "\\underline{Ab} c\n\n^{1}st \\color(red){D}e.}\n",
+        HEAD "\\table{\\row{\\strong{a} | b}\n\\row{\\cell{\\emph{c}} | d}}\n\nEnd.}\n",
+        HEAD "\\strong{A}\\footnote{\\emph{N}ote.} b.\n\nEnd.}\n",
+    };
+    for (size_t row = 0; row < sizeof(sources) / sizeof(*sources); ++row)
+    {
+        case_line = (int)row;
+        test_allocator_state memory = {0};
+        litryn_live_policy policy = session_policy();
+        policy.editable = true;
+        litryn_editor_session *session;
+        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2244, &policy,
+                                                      sources[row], strlen(sources[row]), NULL, 0,
+                                                      NULL, &session) == LITRYN_OK);
+        litryn_live_report report;
+        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+              report.phase == LITRYN_LIVE_READY);
+        size_t sequence = 1, undone[2] = {0, 0}, refused[2] = {0, 0}, moved[2] = {0, 0};
+        for (size_t i = 0;; ++i)
+        {
+            litryn_native_edit_stop from = {0}, to;
+            bool more = true;
+            for (size_t kind = 0; kind < 2; ++kind)
+            {
+                litryn_live_snapshot snap;
+                litryn_native_edit_view g;
+                CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+                      litryn_native_edit_get(snap.interaction, &g) == LITRYN_OK);
+                more = i < 2 * g.count;
+                if (!more || litryn_native_edit_stop_get(snap.interaction, g.identity, i, &from) !=
+                                 LITRYN_OK)
+                {
+                    break;
+                }
+                const litryn_editor_command c = {.kind = LITRYN_EDITOR_VISUAL_EDIT,
+                                                 .target = {.epoch = snap.epoch,
+                                                            .generation = snap.generation,
+                                                            .revision = snap.revision,
+                                                            .attempt = snap.attempt,
+                                                            .publication = snap.publication,
+                                                            .evaluation = g.identity.evaluation,
+                                                            .resources = g.identity.resources,
+                                                            .target = from.target,
+                                                            .anchor = i,
+                                                            .focus = i},
+                                                 .action = kind ? LITRYN_LIVE_EDIT_REPLACE_RANGE
+                                                                : LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
+                                                 .text = kind ? "x" : NULL,
+                                                 .length = kind};
+                bool done;
+                size_t stop;
+                CHECK(edit_and_undo(session, &sequence, c, sources[row], &done, &stop));
+                ++(done ? undone : refused)[kind];
+                if (!done)
+                {
+                    continue;
+                }
+                if (stop == SIZE_MAX)
+                {
+                    fprintf(stderr, "no caret after Undo of %s at stop %zu (logical %zu)\n",
+                            kind ? "typing" : "Enter", i, from.logical);
+                }
+                CHECK(stop != SIZE_MAX);
+                CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+                      litryn_native_edit_get(snap.interaction, &g) == LITRYN_OK &&
+                      litryn_native_edit_stop_get(snap.interaction, g.identity, stop, &to) ==
+                          LITRYN_OK);
+                /* In the list, whose items' edges have no stop: the item the edit was made in. */
+                CHECK(row != 3 || from.logical > 12 || (to.logical == from.logical));
+                if (to.logical != from.logical || to.target != from.target)
+                {
+                    ++moved[kind];
+                    printf("  text %zu, %s at %zu:%zu.%d: caret at %zu:%zu.%d\n", row,
+                           kind ? "typing" : "Enter", from.target, from.logical, from.after,
+                           to.target, to.logical, to.after);
+                }
+            }
+            if (!more)
+            {
+                break;
+            }
+        }
+        printf("undo, text %zu: Enter %zu (%zu refused, %zu elsewhere), typing %zu (%zu, %zu)\n",
+               row, undone[0], refused[0], moved[0], undone[1], refused[1], moved[1]);
+        CHECK(undone[0] && undone[1]);
+        /* Settings before text: the basic style's size and the page's margin. */
+        static const char *const settings[] = {"12pt", "0.5in"};
+        for (size_t i = 0; i < 2; ++i)
+        {
+            const size_t at = (size_t)(strstr(sources[row], settings[i]) - sources[row]);
+            const litryn_editor_source_change change = {at, at + strlen(settings[i]), "1in", 3};
+            const litryn_editor_command c = {
+                .kind = LITRYN_EDITOR_SOURCE_EDIT, .changes = &change, .count = 1};
+            bool done;
+            size_t stop;
+            CHECK(edit_and_undo(session, &sequence, c, sources[row], &done, &stop));
+            CHECK(done && stop == SIZE_MAX);
+        }
+        litryn_editor_session_destroy(session);
+        CHECK(!memory.live_count);
+    }
+#undef HEAD
+    puts("PASS Undo of Enter and of typing leaves a caret from every place, before a text's first "
+         "command too, and Undo of a setting none");
+    return true;
+}
+
 /* A soft wrap's line end is the place after the space hanging there (EDITING "Keyboard
  * navigation"): End and a click past the line's end put the caret there, after that
  * space, drawn at the line's end; Home on the next line is the same position at that line's
@@ -5138,6 +5278,98 @@ static bool column_balance_backspace(void)
     return true;
 }
 
+/* Backspace and Delete at every place of texts with an object at an edge (a `\block`'s, an item's,
+ * a cell's, a note's, the text's) edit, join or change nothing, equal to a cold open: with nothing
+ * beside the object the key changes nothing, as at a letter there. */
+static bool deletions_beside_edge_objects(void)
+{
+#define HEAD \
+    "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style: basic)\n" \
+    "\\paginate(t,width:3in,height:4in,margin:0.5in){"
+    static const char *const sources[] = {
+        HEAD "\\(a\\) lead.\n\nIt ends \\(b\\)}\n",
+        HEAD "\\block(align:end){\\(a\\) Go \\(b\\)}\n\nMid.\n\n\\(c\\)}\n",
+        HEAD "\\list{\\item{\\(a\\) one \\(b\\)}\n\\item{\\(c\\)}}\n\nEnd\\footnote{\\(d\\) n "
+             "\\(e\\)}}\n",
+        HEAD "\\table{\\row{\\(a\\) | b \\(c\\)}\n\\row{\\(d\\) e | f}}\n\n\\quote{\\(g\\)}}\n",
+    };
+#undef HEAD
+    litryn_vector stix;
+    CHECK(read_fixture(LITRYN_TEST_ROOT "/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf",
+                       &stix));
+    const litryn_live_native_policy saved = session_native;
+    session_native.math_font = (litryn_font_resource){.bytes = stix.data, .length = stix.length};
+    size_t committed = 0, unchanged = 0;
+    for (size_t row = 0; row < sizeof(sources) / sizeof(*sources); ++row)
+    {
+        bool more = true;
+        for (size_t i = 0; more; ++i)
+        {
+            for (size_t forward = 0; more && forward < 2; ++forward)
+            {
+                case_line = (int)(row * 1000 + 2 * i + forward);
+                test_allocator_state memory = {0};
+                litryn_live_policy policy = session_policy();
+                policy.editable = true;
+                litryn_editor_session *session;
+                CHECK(litryn_editor_session_create_with_files(
+                          test_allocator_make(&memory), 2246, &policy, sources[row],
+                          strlen(sources[row]), NULL, 0, NULL, &session) == LITRYN_OK);
+                litryn_live_report report;
+                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                      report.phase == LITRYN_LIVE_READY);
+                litryn_live_snapshot snap;
+                litryn_native_edit_view g;
+                litryn_native_edit_stop from;
+                CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
+                      litryn_native_edit_get(snap.interaction, &g) == LITRYN_OK);
+                more = i < 2 * g.count;
+                if (more && litryn_native_edit_stop_get(snap.interaction, g.identity, i, &from) ==
+                                LITRYN_OK)
+                {
+                    litryn_native_edit_hit next;
+                    CHECK(litryn_native_edit_adjacent(snap.interaction, g.identity, i, forward != 0,
+                                                      &next) == LITRYN_OK);
+                    const litryn_editor_command c = {
+                        .sequence = 1,
+                        .revision = snap.revision,
+                        .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                        .target = {.epoch = snap.epoch,
+                                   .generation = snap.generation,
+                                   .revision = snap.revision,
+                                   .attempt = snap.attempt,
+                                   .publication = snap.publication,
+                                   .evaluation = g.identity.evaluation,
+                                   .resources = g.identity.resources,
+                                   .target = from.target,
+                                   .anchor = i,
+                                   .focus =
+                                       next.outcome == LITRYN_NATIVE_EDIT_CARET ? next.stop.id : i},
+                        .action = forward ? LITRYN_LIVE_EDIT_DELETE_FORWARD
+                                          : LITRYN_LIVE_EDIT_DELETE_BACKWARD};
+                    litryn_editor_receipt receipt;
+                    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
+                    const bool edited = receipt.status == LITRYN_OK && receipt.update.committed;
+                    CHECK(edited || bytes_are(session, sources[row]));
+                    /* At the text's two ends the key is taken, and changes nothing. */
+                    CHECK(next.outcome == LITRYN_NATIVE_EDIT_CARET || receipt.status == LITRYN_OK);
+                    ++*(edited ? &committed : &unchanged);
+                    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+                          report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+                }
+                litryn_editor_session_destroy(session);
+                CHECK(!memory.live_count);
+            }
+        }
+    }
+    session_native = saved;
+    litryn_vector_destroy(&stix);
+    printf("PASS Backspace and Delete beside objects at a text's edges: %zu edits equal cold, %zu "
+           "changed nothing\n",
+           committed, unchanged);
+    return true;
+}
+
 /* The publication session's cases (ctest's litryn.publication_session.<subject>.K), in order:
  * editing composed with the native publication stack, each against a cold open. */
 static bool publication_cases(case_selection *selection)
@@ -5168,6 +5400,8 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(crossing_paragraph_editing());
     SESSION_CASE(first_line_spans_and_cells());
     SESSION_CASE(zero_width_space_editing());
+    SESSION_CASE(undo_leaves_a_caret());
+    SESSION_CASE(deletions_beside_edge_objects());
     SESSION_CASE(wrapped_line_end());
     SESSION_CASE(vertical_moves());
     SESSION_CASE(wrapped_line_ends_in_the_page());
@@ -5187,6 +5421,18 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--vertical-moves"))
     {
         const bool passed = vertical_moves();
+        litryn_font_opentype_destroy(session_native.fonts);
+        return passed ? 0 : 1;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--edge-objects"))
+    {
+        const bool passed = deletions_beside_edge_objects();
+        litryn_font_opentype_destroy(session_native.fonts);
+        return passed ? 0 : 1;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--undo-caret"))
+    {
+        const bool passed = undo_leaves_a_caret();
         litryn_font_opentype_destroy(session_native.fonts);
         return passed ? 0 : 1;
     }

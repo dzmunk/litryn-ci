@@ -52,6 +52,12 @@ try {
             b.evaluate(
                 `document.querySelector(${jsHook('preview.frame')}).contentWindow.litrynPreview${expression}`,
             );
+        const previewOf = `document.querySelector(${jsHook('preview.frame')})?.contentWindow?.litrynPreview`;
+        // Where the keyboard and the page's caret are, and what the editor last said.
+        const standing = () =>
+            b.evaluate(
+                `(()=>{const p=${previewOf},o=p?.observe(),f=document.activeElement,s=o?.nativeSelection;return JSON.stringify({focus:f?.id||f?.className||f?.tagName,inner:f?.contentDocument?.activeElement?.getAttribute('aria-label'),active:p?.isActive(),revision:p?.identity.revision,publication:p?.identity.publication,selection:s&&[String(s.target),String(s.anchor),String(s.focus)],input:o?.input?.hasIntent,notice:document.querySelector(${jsHook('status.notice')})?.textContent})})()`,
+            );
         const ready = () =>
             b.wait(() =>
                 b.evaluate(
@@ -63,7 +69,7 @@ try {
                 await b.wait(async () => (await source()) === expected);
             } catch (error) {
                 throw Error(
-                    `${error.message}: expected ${JSON.stringify(expected)}, have ${JSON.stringify(await source())}`,
+                    `${error.message}: expected ${JSON.stringify(expected)}, have ${JSON.stringify(await source())}, ${await standing()}`,
                 );
             }
             await ready();
@@ -95,9 +101,16 @@ try {
             }
             await until(expected);
         };
+        // Another document, also where it holds the bytes shown already: the page is its own once
+        // the one shown before has left the frame.
         const open = async (name, bytes) => {
+            const { document } = await state();
+            await b.evaluate(`void(window.pageBefore=${previewOf})`);
             await b.files(hook('file.open-input'), [await file(name, bytes)]);
-            await b.wait(async () => (await source()) === bytes);
+            await b.wait(
+                async () => (await state()).document !== document && (await source()) === bytes,
+            );
+            await b.wait(() => b.evaluate(`!!${previewOf}&&${previewOf}!==window.pageBefore`));
         };
 
         await b.viewport(1400, 1000);

@@ -311,6 +311,8 @@ typedef enum litryn_publishing_hint
     /* Maths whose groups, scripts or arguments nest past LITRYN_MATH_DEPTH, at the one that
      * opens past it (3202). */
     LITRYN_PUBLISHING_HINT_MATH_DEPTH = 202,
+    /* Maths with a part that cannot break wider or taller than LITRYN_MATH_EXTENT (3203). */
+    LITRYN_PUBLISHING_HINT_MATH_EXTENT,
     /* `break-before: left` or `right` in a document with no binding, where pages have no sides
      * (LANGUAGE §4 rule 7) (3175). */
     LITRYN_PUBLISHING_HINT_SIDE_BREAK = 175,
