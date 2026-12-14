@@ -187,10 +187,15 @@ static litryn_result last_stop(const litryn_native_presentation *p,
     return s;
 }
 
-static litryn_result relocate(const litryn_native_presentation *p,
-                              const litryn_authored_edit_post_selection *post, bool initial_marker,
-                              litryn_native_html_parts *out)
+litryn_result litryn_native_presentation_relocation(const litryn_native_presentation *p,
+                                                    const litryn_authored_edit_post_selection *post,
+                                                    bool initial_marker,
+                                                    litryn_native_html_parts *out)
 {
+    if (!p || !p->frame || !out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
     litryn_evaluated_snapshot view;
     litryn_result s = litryn_evaluated_get(litryn_render_frame_semantics(p->frame), &view);
     if (s != LITRYN_OK)
@@ -282,11 +287,10 @@ static litryn_result relocate(const litryn_native_presentation *p,
                         source.position != SIZE_MAX &&
                         ((const litryn_forward_target *)p->edits.targets.data)[cell.target].kind ==
                             LITRYN_FORWARD_TARGET_EMPTY_STORY;
-                    /* Undo's and Redo's place, which may stand anywhere, takes no side without a
-                     * stop (an inline formula's inside). */
+                    /* A restored caret, which may stand anywhere, takes no side without a stop
+                     * (an inline formula's inside). */
                     if (source.position == SIZE_MAX ||
-                        ((restored || post->selected) &&
-                         !litryn_native_edit_has_stop(&cell, i % 2 != 0)) ||
+                        (restored && !litryn_native_edit_has_stop(&cell, i % 2 != 0)) ||
                         (post->kind == LITRYN_AUTHORED_EDIT_POST_BLANKLINE) !=
                             (!empty_story && cell.kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH) ||
                         (post->kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START) !=
@@ -335,7 +339,7 @@ static litryn_result relocate(const litryn_native_presentation *p,
                               post->start - post->space_before, &stops[0], &found);
                 matches[0] = s == LITRYN_OK && found;
                 /* Before or after every distance below. */
-                parts.relocation_rank = turn ? SIZE_MAX - 2 : tries;
+                parts.relocation_rank = turn ? SIZE_MAX - 1 : tries;
                 continue;
             }
             size_t nearest = 0;
@@ -361,15 +365,9 @@ static litryn_result relocate(const litryn_native_presentation *p,
             s = soft_wrap_stop(p->interaction.geometry, post->upstream, &stops[0]);
         }
         parts.relocated = s == LITRYN_OK && matches[0] == 1 && (sides == 1 || matches[1] == 1);
-        parts.relocation_reveal = restored || post->selected;
+        parts.relocation_reveal = restored;
         if (parts.relocated)
         {
-            if (sides == 2 && post->backward)
-            {
-                const size_t first_stop = stops[0];
-                stops[0] = stops[1];
-                stops[1] = first_stop;
-            }
             parts.relocation_stop = stops[0];
             litryn_native_edit_cell first = {0};
             s = litryn_native_edit_read(&cells, stops[0] / 2, &first);
@@ -426,35 +424,6 @@ static litryn_result relocate(const litryn_native_presentation *p,
     if (s == LITRYN_OK)
     {
         *out = parts;
-    }
-    return s;
-}
-
-litryn_result litryn_native_presentation_relocation(const litryn_native_presentation *p,
-                                                    const litryn_authored_edit_post_selection *post,
-                                                    bool initial_marker,
-                                                    litryn_native_html_parts *out)
-{
-    if (!p || !p->frame || !out)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_result s = relocate(p, post, initial_marker, out);
-    if (s != LITRYN_OK || out->relocated || !post || !post->selected)
-    {
-        return s;
-    }
-    /* No stop at the place beside the step: the restored text's caret, after every story's. */
-    litryn_authored_edit_post_selection text = *post;
-    text.kind = LITRYN_AUTHORED_EDIT_POST_RESTORED;
-    text.start = post->restored_start;
-    text.length = post->restored_length;
-    text.start_affinity = text.end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS;
-    text.selected = text.backward = text.upstream = false;
-    s = relocate(p, &text, initial_marker, out);
-    if (s == LITRYN_OK && out->relocated)
-    {
-        ++out->relocation_rank;
     }
     return s;
 }

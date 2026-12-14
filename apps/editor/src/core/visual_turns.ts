@@ -5,8 +5,11 @@
 import { say } from '../messages/say';
 import { takeTurn } from './visual_continue';
 import type { Turn } from './visual_continuation';
-import { type VisualInput, interrupt, keyboardOnPage } from './visual_input_state';
+import { type VisualInput, interrupt } from './visual_input_state';
 import { beginHere } from './visual_pending';
+
+/** Whether the keyboard is on the page. */
+const keyboardOnPage = ({ deps }: VisualInput) => document.activeElement === deps.publication.frame;
 
 /** Runs `run` in its turn; null when what is typed before it did not land, so it was not run. A
  * command pressed elsewhere than on the page, or while input is kept for recovery, runs at
@@ -15,11 +18,6 @@ export function inTurn<T>(v: VisualInput, run: () => Promise<T>, joins = false):
     const { state } = v,
         { continuation } = state;
     const waits = continuation.open;
-    // Pressed in Source after source typed there that still waits: it follows both.
-    if (waits && !keyboardOnPage(v) && v.deps.session.following.length)
-        return new Promise((resolve, reject) => {
-            state.after.push(() => void run().then(resolve, reject));
-        });
     if (!waits && !(keyboardOnPage(v) && beginHere(v))) return run();
     return new Promise((resolve, reject) => {
         const turn: Turn = {

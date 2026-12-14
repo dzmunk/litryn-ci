@@ -17,15 +17,14 @@ import {
 import { say } from '../messages/say';
 import { sourceAtoms } from './source_atoms';
 import { sourceProblems } from './source_problems';
-import { atCaret, placesOf, remote, type Projection } from './source_projection';
+import { remote, type Projection } from './source_projection';
 import { litrynSyntax } from './source_syntax';
 
 /** Only the queue's depth backs input off; its bytes and the source's length have no ceiling
  * (DEVELOPMENT "No artificial limits"). */
 function admitted(p: Projection, transaction: Transaction) {
     if (!transaction.docChanged || transaction.annotation(remote)) return transaction;
-    const { pending, following } = p.deps.session;
-    if (pending.length + following.length < 256) return transaction;
+    if (p.deps.session.pending.length < 256) return transaction;
     p.deps.message(say('session.typing-backlog'));
     return [];
 }
@@ -51,6 +50,7 @@ function moved(p: Projection, update: ViewUpdate) {
         deps.session.sourceBoundary++;
     if (update.focusChanged && p.view?.hasFocus) {
         deps.focused();
+        deps.input.interrupt('source-focus');
     }
     // The person's own caret move or edit in Source, never a reveal (Show in Source).
     if (
@@ -94,15 +94,7 @@ function edited(p: Projection, transaction: Transaction) {
         ? `${session.sourceBoundary}:${event}`
         : '';
     // Typed text and typed deletions name their typing run: their Undo steps are the session's.
-    // An edit a command makes elsewhere than Source's caret, the person working on the page, has no
-    // place here.
-    const placed = p.view?.hasFocus || transaction.annotation(atCaret);
-    session.queueSource(
-        transaction.changes,
-        group,
-        group ? session.sourceBoundary + 1 : 0,
-        placed ? placesOf(transaction.startState, transaction.state) : undefined,
-    );
+    session.queueSource(transaction.changes, group, group ? session.sourceBoundary + 1 : 0);
 }
 
 /** A key typed in Source, or a move of its caret, for the editor's typing rest. */

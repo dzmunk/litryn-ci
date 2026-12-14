@@ -2371,7 +2371,7 @@ export async function createEditorHost({
             } else if (route === 'format-state') throw Error('Invalid command query');
             else if (body.kind === 'source') {
                 op = 2;
-                payload = encodeChanges(body.changes, body.places);
+                payload = encodeChanges(body.changes);
                 count = body.changes.length;
             } else if (body.kind === 'undo') op = 4;
             else if (body.kind === 'redo') op = 5;
