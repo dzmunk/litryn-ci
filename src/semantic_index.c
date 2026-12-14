@@ -2,6 +2,7 @@
 #include "authored_value.h"
 #include "command_names.h"
 #include "litryn/source.h"
+#include "utf8.h"
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -160,7 +161,7 @@ static litryn_result option(const walker *w, litryn_authored_handle node, const 
     litryn_authored_node_info info;
     TRY(litryn_authored_result_node(w->authored, node, &info));
     const size_t length = strlen(key);
-    const bool subject = !strcmp(key, "id") || !strcmp(key, "to") || !strcmp(key, "file");
+    const bool subject = !strcmp(key, "id") || !strcmp(key, "target") || !strcmp(key, "file");
     for (size_t i = 0; !subject && i < info.entry_count; ++i)
     {
         litryn_authored_entry entry;
@@ -523,6 +524,37 @@ static char title_last(const litryn_vector *title)
     return title->length ? ((const char *)title->data)[title->length - 1] : '\0';
 }
 
+/* A title's bytes from `at` on as the text they show: each run no UTF-8 holds one U+FFFD, as the
+ * heading's own text shows it (LANGUAGE "Problems and their stand-ins"). */
+static litryn_result title_shown(litryn_vector *title, size_t at)
+{
+    const unsigned char *bytes = (const unsigned char *)title->data;
+    size_t first = at;
+    while (first < title->length && litryn_utf8_scalar_at(bytes + first, title->length - first))
+    {
+        first += litryn_utf8_scalar_at(bytes + first, title->length - first);
+    }
+    if (first == title->length)
+    {
+        return LITRYN_OK;
+    }
+    litryn_vector rest;
+    TRY(litryn_vector_init(&rest, title->allocator, 1, 1));
+    litryn_result r = litryn_vector_append(&rest, bytes + first, title->length - first);
+    title->length = first;
+    const unsigned char *from = rest.data;
+    for (size_t i = 0; r == LITRYN_OK && i < rest.length;)
+    {
+        const size_t scalar = litryn_utf8_scalar_at(from + i, rest.length - i);
+        static const unsigned char replacement[3] = {0xefu, 0xbfu, 0xbdu};
+        r = scalar ? litryn_vector_append(title, from + i, scalar)
+                   : litryn_vector_append(title, replacement, sizeof(replacement));
+        i += scalar ? scalar : litryn_utf8_malformed_at(from + i, rest.length - i);
+    }
+    litryn_vector_destroy(&rest);
+    return r;
+}
+
 /* Appends `origin`'s bytes to a title, any maths mark among them made control text as
  * litryn_semantic_title_append makes it; *blank whether they are space alone, which is not
  * appended. */
@@ -550,6 +582,7 @@ static litryn_result title_origin(const walker *w, litryn_authored_origin origin
     if (!*blank)
     {
         title->length = at + origin.length;
+        TRY(title_shown(title, at));
     }
     return LITRYN_OK;
 }
@@ -922,12 +955,12 @@ static litryn_result read_reference(const walker *w, litryn_authored_handle node
                                     bool *present, litryn_semantic_reference *out)
 {
     litryn_semantic_reference r = {.link = link, .story = w->story};
-    TRY(symbol_option(w, node, "to", &r.label, &r.target));
+    TRY(symbol_option(w, node, "target", &r.label, &r.target));
     if (!r.label[0] && r.link)
     {
         /* A link's target written as a string is an address: \\link("https://…"). */
         litryn_authored_handle url;
-        TRY(option(w, node, "to", &url));
+        TRY(option(w, node, "target", &url));
         litryn_authored_node_info info;
         if (litryn_authored_handle_is_valid(url))
         {
@@ -2041,7 +2074,7 @@ static litryn_result rename_visit(rename_scan *r, litryn_authored_handle node, u
             construct.core_form == LITRYN_AUTHORED_CORE_LINK)
         {
             litryn_authored_origin where;
-            TRY(symbol_at(&r->walk, node, declares ? "id" : "to", &where));
+            TRY(symbol_at(&r->walk, node, declares ? "id" : "target", &where));
             bool from = false, clash = false;
             TRY(symbol_spells(&r->walk, where, r->from, &from));
             TRY(symbol_spells(&r->walk, where, r->to, &clash));
@@ -2141,7 +2174,7 @@ litryn_result litryn_semantic_target_label(const litryn_source *source, litryn_s
     const walker w = {.source = source, .source_id = id, .authored = authored};
     litryn_authored_origin where;
     *label = "";
-    TRY(symbol_at(&w, node, "to", &where));
+    TRY(symbol_at(&w, node, "target", &where));
     if (!where.length)
     {
         return LITRYN_OK;

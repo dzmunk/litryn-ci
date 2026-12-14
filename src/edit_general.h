@@ -27,7 +27,7 @@ typedef enum litryn_general_edit_kind
  * into. *out is NULL when the source holds no form the general edit rewrites (the selection's ends
  * in different root declarations, a range into a declaration's header, both ends in one literal
  * body, maths, typed text holding a carriage return or what its literal body cannot hold, all of
- * a caption's text deleted); a typed line feed is written `\newline{}`.
+ * a caption's text deleted); a typed line feed is written `\newline`.
  * The edits are ascending and disjoint, and the plan owns their bytes; there are none when a
  * deletion's range, kept to a note's text, holds nothing. */
 litryn_result litryn_general_edit_plan(litryn_allocator, const litryn_source *source,

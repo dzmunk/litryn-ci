@@ -413,7 +413,7 @@ litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h
                 {
                     litryn_authored_origin at;
                     TRY(litryn_publish_whole(c, h, &at));
-                    return hinted(c, at, LITRYN_PUBLISHING_HINT_OBJECT_STYLE);
+                    return hinted(c, at, LITRYN_PUBLISHING_HINT_STYLES_CONFLICT);
                 }
             }
         }
@@ -2310,6 +2310,7 @@ litryn_result litryn_publish_resource_identity(collector *c, litryn_authored_han
     size_t copied = 0;
     litryn_result status = litryn_authored_decode_string(
         c->model->source, c->model->id, c->authored, h, &c->budget, &decoded, &copied, &valid);
+    status = status == LITRYN_OK && !valid ? malformed_value(c, h) : status;
     if (status == LITRYN_OK)
     {
         if (!valid || decoded.length != 64)
@@ -2796,11 +2797,17 @@ litryn_result litryn_publish_use_declaration(collector *c, litryn_authored_handl
         litryn_result status =
             litryn_authored_decode_string(c->model->source, c->model->id, c->authored, v[1],
                                           &c->budget, &decoded, &copied, &valid);
-        if (status == LITRYN_OK && valid && litryn_library_path_valid(decoded.data, decoded.length))
+        const bool admitted =
+            status == LITRYN_OK && valid && litryn_library_path_valid(decoded.data, decoded.length);
+        if (admitted)
         {
             status = held_name(c->model, decoded.data, decoded.length, &use.path);
         }
-        else if (status == LITRYN_OK)
+        else if (status == LITRYN_OK && !valid)
+        {
+            status = malformed_value(c, v[1]);
+        }
+        if (status == LITRYN_OK && !admitted)
         {
             c->report.origin = located;
             status = dependency_refusal(c, LITRYN_PUBLISHING_DEPENDENCY_PATH, "");

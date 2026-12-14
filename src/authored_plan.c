@@ -1,3 +1,4 @@
+#include "authored_edit.h"
 #include "authored_plan_build.h"
 #include "authored_wrapper.h"
 #include <stdalign.h>
@@ -574,26 +575,64 @@ static litryn_result line_start(const litryn_authored_plan_basis *basis, size_t 
     return LITRYN_OK;
 }
 
+/* The bytes an atom `name` the planners write takes at `at`: its name, ended by
+ * LITRYN_EDIT_NAME_END or not; 0 when none stands there. */
+static size_t written_atom(const unsigned char *bytes, size_t length, size_t at, const char *name)
+{
+    const size_t n = strlen(name), end = sizeof(LITRYN_EDIT_NAME_END) - 1;
+    if (length - at < n || memcmp(bytes + at, name, n) != 0)
+    {
+        return 0;
+    }
+    return length - at - n >= end && memcmp(bytes + at + n, LITRYN_EDIT_NAME_END, end) == 0
+               ? n + end
+               : n;
+}
+
 /* Whether an insert is only the explicit whitespace atoms planners write in place of soft
- * whitespace. */
+ * whitespace: `\\space` and `\\newline`, each ended by LITRYN_EDIT_NAME_END or by what follows
+ * it. */
 static bool explicit_whitespace(const unsigned char *bytes, size_t length)
 {
     for (size_t at = 0; at < length;)
     {
-        if (length - at >= 8 && memcmp(bytes + at, "\\space{}", 8) == 0)
-        {
-            at += 8;
-        }
-        else if (length - at >= 10 && memcmp(bytes + at, "\\newline{}", 10) == 0)
-        {
-            at += 10;
-        }
-        else
+        size_t width = written_atom(bytes, length, at, "\\space");
+        width = width ? width : written_atom(bytes, length, at, "\\newline");
+        if (width == 0 || (at + width < length && bytes[at + width] != '\\'))
         {
             return false;
         }
+        at += width;
     }
     return true;
+}
+
+/* Whether an insert ends in a forced line break the planners write, `\\newline` ended by
+ * LITRYN_EDIT_NAME_END or not. */
+static bool ends_in_break(const unsigned char *bytes, size_t length)
+{
+    static const char ended[] = "\\newline" LITRYN_EDIT_NAME_END;
+    size_t at;
+    if (length >= sizeof(ended) - 1 &&
+        memcmp(bytes + length - (sizeof(ended) - 1), ended, sizeof(ended) - 1) == 0)
+    {
+        at = length - (sizeof(ended) - 1);
+    }
+    else if (length >= 8 && memcmp(bytes + length - 8, "\\newline", 8) == 0)
+    {
+        at = length - 8;
+    }
+    else
+    {
+        return false;
+    }
+    /* An escaped backslash before it makes it text. */
+    size_t slashes = 0;
+    while (slashes < at && bytes[at - slashes - 1] == '\\')
+    {
+        ++slashes;
+    }
+    return slashes % 2 == 0;
 }
 
 /* Where the text after the comment lines opening at old `line` starts (after its indentation),
@@ -855,8 +894,7 @@ static litryn_result keep_comment_lines(const litryn_authored_plan_basis *basis,
                 /* A caret after an insert ending in a forced break stands at the next line's
                  * start: the text after the comment lines, their line endings reading nothing
                  * after the break. */
-                const bool breaks =
-                    moved >= 10 && memcmp(e.insert + moved - 10, "\\newline{}", 10) == 0;
+                const bool breaks = ends_in_break(e.insert, moved);
                 for (size_t k = 0; k < 2; ++k)
                 {
                     size_t *x = k == 0 ? post_start : post_end;

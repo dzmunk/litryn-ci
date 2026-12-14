@@ -150,7 +150,8 @@ def ui_text(root=ROOT):
                 if source[a] in "'\"`"
             ]
         elif path.suffix in {".html", ".json", ".litryn"}:
-            text = (root / name).read_text()
+            # An example may hold bytes that are not UTF-8 (examples/kept-bytes.litryn).
+            text = (root / name).read_bytes().decode("utf-8", "replace")
             text = re.sub(r"(?s)<!--.*?-->", " ", text)
             documents.append(re.sub(r"(?m)^[ \t]*-- .*$", " ", text))
     documents.append((root / "protocol/problems.txt").read_text())

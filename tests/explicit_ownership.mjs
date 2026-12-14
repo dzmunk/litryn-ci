@@ -74,7 +74,7 @@ const refusals = [
     { source: '{Hello}\n', code: 3006, at: 0, where: '1:1', text: hint },
     { source: '\\registered{x}\n', code: 3007, at: 0, where: '1:1', text: 'did not run' },
     { source: '\\heading(level:1){T}\n', code: 3007, at: 0, where: '1:1', text: hint },
-    { source: '\\blankline{}\n', code: 3007, at: 0, where: '1:1', text: hint },
+    { source: '\\blankline\n', code: 3007, at: 0, where: '1:1', text: hint },
     { source: '\\strong{T}\n', code: 3007, at: 0, where: '1:1', text: hint },
     {
         source: '\\page(a,width:1in,height:1in)\n\nProse\n',
@@ -223,7 +223,7 @@ const receivers = {
         '\n' +
         'A \\strong{b} \\format(font-weight:700){c}.}\n' +
         '\n' +
-        '\\artwork(folio){\\frame(n,x:0in,y:3in,width:1in,height:1in){\\page-number{}}}\n' +
+        '\\artwork(folio){\\frame(n,x:0in,y:3in,width:1in,height:1in){\\page-number}}\n' +
         '\\page(q,width:4in,height:4in,decorations:[folio])\n',
     lazy:
         "\\command(skip, takes: inline){ return doc.text('kept') }\n" +

@@ -129,7 +129,7 @@ try {
 
         stage = 'Enter makes a real empty paragraph';
         await b.key('Enter');
-        await until(inStory('Hello world.\n\n\\blankline{}'));
+        await until(inStory('Hello world.\n\n\\blankline'));
         await b.type('Second');
         await until(inStory('Hello world.\n\nSecond'));
 
@@ -185,9 +185,9 @@ try {
         await clickPage(0, 2, 0.85);
         await b.wait(() => preview(`.selectionState().story==='text'`));
         await b.key('Enter');
-        await until(inStory('\\blankline{}\n\n\\blankline{}'));
+        await until(inStory('\\blankline\n\n\\blankline'));
         await b.type('Below');
-        await until(inStory('\\blankline{}\n\nBelow'));
+        await until(inStory('\\blankline\n\nBelow'));
         await undoTo(blank);
 
         stage = 'Enter on a split empty story keeps its closing brace on its line';
@@ -197,9 +197,9 @@ try {
         await clickPage(0, 2, 0.85);
         await b.wait(() => preview(`.selectionState().story==='text'`));
         await b.key('Enter');
-        await b.wait(async () => (await source()).includes('\\blankline{}'));
+        await b.wait(async () => (await source()).includes('\\blankline'));
         await ready();
-        assert((await source()).includes('\\blankline{}\n}'), await source());
+        assert((await source()).includes('\\blankline\n}'), await source());
         await undoTo(split);
 
         stage = 'Enter at the end of a story keeps the line ending before its brace';
@@ -209,7 +209,7 @@ try {
         await clickPage(0, 2, 0.85);
         await b.key('End');
         await b.key('Enter');
-        await until(inStory('\nHello.\n\n\\blankline{}\n'));
+        await until(inStory('\nHello.\n\n\\blankline\n'));
         await b.type('Next');
         await until(inStory('\nHello.\n\nNext\n'));
         await undoTo(lined);
@@ -376,7 +376,7 @@ try {
         await b.key('Enter');
         const textStart = headings.replace(
             heading,
-            '\\heading(intro){Recoverable writing}\n\\blankline{}\n\nA native heading',
+            '\\heading(intro){Recoverable writing}\n\\blankline\n\nA native heading',
         );
         await until(textStart);
         await undoTo(headings);
@@ -397,7 +397,7 @@ try {
         await until(
             listed.replace(
                 '\\item{Oars}\n\\item{Rope}',
-                '\\item{Oars}}\n\n\\blankline{}\n\n\\list{\\item{Rope}',
+                '\\item{Oars}}\n\n\\blankline\n\n\\list{\\item{Rope}',
             ),
         );
         await ready();
@@ -429,7 +429,7 @@ try {
         await until(opened);
         await ready();
         await b.key('Backspace');
-        await until(parted('Oars', '\\blankline{}'));
+        await until(parted('Oars', '\\blankline'));
         await ready();
         await b.key('Backspace');
         await until(listed);
@@ -485,7 +485,7 @@ try {
         const pictured = blank.replace(
             '\\paginate(text){}',
             '\\artwork(dot){\\rectangle(x: 0in, y: 0in, width: 0.15in, height: 0.15in)}\n' +
-                `\\paginate(text){${picture} Lead ${picture}\\newline{}Next}`,
+                `\\paginate(text){${picture} Lead ${picture}\\newline()Next}`,
         );
         await open('picture.litryn', pictured);
         await ready();
@@ -558,14 +558,14 @@ try {
         await clickPage(0, 1.6, 0.85);
         await b.key('End');
         await b.type('Z');
-        await until(numbered.replace('\\page-number}', '\\page-number{}Z}'));
+        await until(numbered.replace('\\page-number}', '\\page-number()Z}'));
         await ready();
         await undoTo(numbered);
         await ready();
         await clickPage(0, 1.6, 0.85);
         await b.key('End');
         await b.key('Enter');
-        await until(numbered.replace('\\page-number}', '\\page-number\n\n\\blankline{}}'));
+        await until(numbered.replace('\\page-number}', '\\page-number\n\n\\blankline}'));
         await ready();
         await undoTo(numbered);
         await ready();
@@ -589,12 +589,10 @@ try {
         stage = "Enter at a paragraph's start keeps the caret at its text";
         await b.key('Home');
         await b.key('Enter');
-        await until(numbered.replace('Page \\page-number', '\\blankline{}\n\nPage X\\page-number'));
+        await until(numbered.replace('Page \\page-number', '\\blankline\n\nPage X\\page-number'));
         await ready();
         await b.type('Y');
-        await until(
-            numbered.replace('Page \\page-number', '\\blankline{}\n\nYPage X\\page-number'),
-        );
+        await until(numbered.replace('Page \\page-number', '\\blankline\n\nYPage X\\page-number'));
         await ready();
         await undoTo(numbered);
         await ready();
@@ -616,7 +614,7 @@ try {
             ),
         );
         await b.key('Enter');
-        await until(noted.replace('Oars and\\footnote{Wet.} rope.', 'Oars\n\n\\blankline{}'));
+        await until(noted.replace('Oars and\\footnote{Wet.} rope.', 'Oars\n\n\\blankline'));
         await ready();
         await undoTo(noted);
         await ready();

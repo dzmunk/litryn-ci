@@ -78,3 +78,13 @@ export function browserStorage(): Storage | null {
         return null;
     }
 }
+
+/** This tab's own storage, which a reload keeps and another tab never reads, or null where the
+ * page may not use it. */
+export function tabStorage(): Storage | null {
+    try {
+        return globalThis.sessionStorage ?? null;
+    } catch {
+        return null;
+    }
+}

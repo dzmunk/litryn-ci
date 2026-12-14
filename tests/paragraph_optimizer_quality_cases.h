@@ -150,7 +150,7 @@ static bool quality_arithmetic(void)
  * Start alignment must select only its logical starting edge independently. */
 static bool start_fitting(void)
 {
-    const char *text = "(a b. c d e f.\\newline{}(g h. i j.)";
+    const char *text = "(a b. c d e f.\\newline()(g h. i j.)";
     for (unsigned rtl = 0; rtl < 2; ++rtl)
     {
         setup s = {0};

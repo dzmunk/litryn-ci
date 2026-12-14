@@ -267,8 +267,8 @@ typedef enum litryn_publishing_hint
      * share one namespace (LANGUAGE §12 "Names") (3168). */
     LITRYN_PUBLISHING_HINT_DECLARATION_NAME,
     /* Two `for:` styles of one specificity, neither built on the other, setting one property on
-     * one object (LANGUAGE §6 "Matching") (3169). */
-    LITRYN_PUBLISHING_HINT_OBJECT_STYLE,
+     * one element or object (LANGUAGE §6 "Matching") (3169). */
+    LITRYN_PUBLISHING_HINT_STYLES_CONFLICT,
     /* An object's `style:` naming no declared style (3170). */
     LITRYN_PUBLISHING_HINT_STYLE_UNKNOWN,
     /* `reset-at:` neither `\\heading(level: 1 to 6)` nor `none`, or `page` (3171). */
@@ -471,8 +471,8 @@ typedef enum litryn_publishing_hint
     LITRYN_PUBLISHING_HINT_THREADED_TEXT_OPTION = 368,
     /* Options that leave an object no box: empty, out of reach or flattened. */
     LITRYN_PUBLISHING_HINT_OBJECT_BOX = 369,
-    /* Text whose bytes are not UTF-8 (LANGUAGE "Problems and their stand-ins"; 3380): at the
-     * malformed bytes, from the byte their sequence starts at. */
+    /* Bytes no UTF-8 holds (LANGUAGE "Problems and their stand-ins"; 3380), at the run's first
+     * byte: in text each run stands as one U+FFFD; in a value its option is left out. */
     LITRYN_PUBLISHING_HINT_MALFORMED_TEXT = 380,
     /* Declarations that reach themselves (3400-3402): a style's `base:` chain, at the `base:`
      * closing it; an artwork using itself through its uses; an outline built from itself. */
@@ -500,6 +500,22 @@ typedef enum litryn_publishing_hint
      * one in a footnote is 3305). */
     LITRYN_PUBLISHING_HINT_FOOTNOTE_TABLE = 418,
     LITRYN_PUBLISHING_HINT_ANCHOR_CELL,
+    /* A \\command that cannot be declared as written (LANGUAGE §9; 3420), at what it names: an
+     * input named like a Lua keyword, `body`, `doc` or a unit, an input named twice, more than
+     * 128 inputs or a name no command may take (a built-in's or a reserved one); one another
+     * \\command has is 3168. */
+    LITRYN_PUBLISHING_HINT_COMMAND_DECLARATION,
+    /* Text needing a family or face the document does not have (LANGUAGE "Selection"; 3421):
+     * `litryn compile` exits 5. */
+    LITRYN_PUBLISHING_HINT_MISSING_FONT,
+    /* A \\page or \\spread where a page cannot stand (LANGUAGE "Where blocks stand"; 3422): in
+     * an item, a cell, a note, inline text, a story's or a frame's text or an artwork. */
+    LITRYN_PUBLISHING_HINT_PAGE_PLACE,
+    /* A table row whose cells, spans counted with the cells spanning into it, make another number
+     * of columns than its table's rows (LANGUAGE §8 "Tables"; 3423), at the row. */
+    LITRYN_PUBLISHING_HINT_ROW_COLUMNS,
+    /* A group's `matrix:` that is not a list of six values (LANGUAGE §5 "\\group"; 3424). */
+    LITRYN_PUBLISHING_HINT_MATRIX_FORM,
     /* A numbering format holding a placeholder its element does not take, or a brace opening or
      * closing none, located at those bytes, its default label standing in (LANGUAGE §8): in an
      * element's label (3600, LITRYN_SEMANTIC_FORMAT_CODE), a list's (3601) or a page's (3602). */
