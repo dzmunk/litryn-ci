@@ -1,0 +1,49 @@
+#ifndef LITRYN_LAYOUT_UNIT_H
+#define LITRYN_LAYOUT_UNIT_H
+
+#include "quantity.h"
+
+typedef int64_t litryn_layout_unit;
+#define LITRYN_LAYOUT_ONE_INCH INT64_C(4294967296)
+
+/* Private Q31.32 inches. Nearest, ties-even; no saturation. A valid
+ * positive absolute semantic size may round to zero. Invalid encodings return
+ * INVALID_ARGUMENT, representational overflow LIMIT; outputs are untouched. */
+litryn_result litryn_layout_from_length(litryn_quantity_length length, litryn_layout_unit *out);
+/* How far a run's glyphs stand above its baseline, positive up (litryn_typesetting_key): a
+ * synthesized prose script's `shift` (LANGUAGE §12) plus its `baseline-shift` (LANGUAGE §6),
+ * each materialized once. */
+litryn_result litryn_layout_raise(litryn_quantity_length size, litryn_quantity_rational shift,
+                                  litryn_quantity_length baseline_shift, litryn_layout_unit *out);
+/* A piece cut from an exact whole (an inline formula's, litryn_typesetting_run.math_start and
+ * math_end): *origin its start materialized once (zero for a zero length), and *advance its end's
+ * less its start's, so pieces side by side advance exactly as the whole materialized once does. */
+litryn_result litryn_layout_from_span(litryn_quantity_length start, litryn_quantity_length end,
+                                      litryn_layout_unit *origin, litryn_layout_unit *advance);
+/* Scale any signed design metric using nearest/ties-even integer arithmetic. */
+litryn_result litryn_layout_scale_design(int64_t metric, litryn_layout_unit size,
+                                         litryn_u32 units_per_em, litryn_layout_unit *out);
+/* Scale one checked signed design-advance total, not individual glyphs. Size is
+ * already materialized and nonnegative; UPEM must be positive. */
+litryn_result litryn_layout_scale_advance(int64_t advance, litryn_layout_unit size,
+                                          litryn_u32 units_per_em, litryn_layout_unit *out);
+
+/* Signed rational transform, nearest/ties-even; positive denominator. */
+litryn_result litryn_layout_scale_ratio(litryn_layout_unit value, litryn_u64 numerator,
+                                        litryn_u64 denominator, litryn_layout_unit *out);
+
+/* The baseline grid (\document(baseline-grid:, baseline-grid-start:), LANGUAGE §4): grid lines
+ * stand at start + k * increment (k >= 0) below a region's grid origin, `origin` above the region's
+ * top. A line whose top would be at `used` in the region, its baseline `above` below that, moves
+ * down until its baseline is on the first grid line at most `tolerance` above where it would
+ * stand, never above the region's top; *out is its top. The tolerance absorbs the rounding of a
+ * leading and an increment, each rounded once: a 12pt line on a 6pt grid is one unit taller than
+ * two increments. Text layout's is LITRYN_LAYOUT_GRID_TOLERANCE, 2^-16 inch. Nondecreasing in
+ * `used`. increment > 0; start, origin, used, tolerance >= 0. */
+#define LITRYN_LAYOUT_GRID_TOLERANCE INT64_C(65536)
+litryn_result litryn_layout_grid_place(litryn_layout_unit increment, litryn_layout_unit start,
+                                       litryn_layout_unit tolerance, litryn_layout_unit origin,
+                                       litryn_layout_unit used, litryn_layout_unit above,
+                                       litryn_layout_unit *out);
+
+#endif
