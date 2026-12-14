@@ -898,16 +898,16 @@ static bool own_fields(litryn_editor_session *session, size_t *sequence, size_t 
     return own_fields_refused(session, sequence, at, c, committed, &problem);
 }
 
-/* As own_fields, with the problem a refusal names. */
-static bool own_fields_refused(litryn_editor_session *session, size_t *sequence, size_t at,
-                               litryn_editor_command c, bool *committed, unsigned *problem)
+/* The paragraph's fields from the character at `at` selected, or from a caret before it. */
+static bool fields_at(litryn_editor_session *session, size_t *sequence, size_t at, bool caret,
+                      litryn_editor_command c, bool *committed, unsigned *problem)
 {
     litryn_live_report report;
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY);
     litryn_live_edit_target a, b;
     CHECK(stop_target(session, at, false, &a) && stop_target(session, at + 1, true, &b));
-    a.focus = b.anchor;
+    a.focus = caret ? a.anchor : b.anchor;
     c.sequence = (*sequence)++;
     c.revision = litryn_editor_session_state(session).revision;
     c.kind = LITRYN_EDITOR_PARAGRAPH_FIELDS;
@@ -920,6 +920,13 @@ static bool own_fields_refused(litryn_editor_session *session, size_t *sequence,
     *committed = r == LITRYN_OK && receipt.status == LITRYN_OK && receipt.update.committed;
     *problem = r == LITRYN_OK ? receipt.refusal_problem : 0;
     return true;
+}
+
+/* As own_fields, with the problem a refusal names. */
+static bool own_fields_refused(litryn_editor_session *session, size_t *sequence, size_t at,
+                               litryn_editor_command c, bool *committed, unsigned *problem)
+{
+    return fields_at(session, sequence, at, false, c, committed, problem);
 }
 
 static bool undo_once(litryn_editor_session *session, size_t *sequence)
@@ -1213,7 +1220,9 @@ static bool long_fields_editing(const litryn_live_policy *policy, test_allocator
                                .property = {.field = LITRYN_PRESENTATION_COLOR,
                                             .text = (const unsigned char *)paint,
                                             .length = sizeof(paint) - 1}};
-    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
+    /* A text property from a caret is the paragraph's; on selected text it would be a \format. */
+    unsigned problem = 0;
+    CHECK(fields_at(session, &sequence, 0, true, c, &committed, &problem) && committed);
     snprintf(expected, sizeof(expected), "%s\\block(color:%s){First.}\n\nSecond.}\n", head, paint);
     CHECK(bytes_are(session, expected));
     CHECK(proof_of(session, &page));
@@ -4084,462 +4093,6 @@ static bool zero_width_space_editing(void)
     return true;
 }
 
-/* The caret the session's last publication relocates to: its stop, SIZE_MAX for none. */
-static bool relocated_stop(litryn_editor_session *session, size_t *stop)
-{
-    litryn_live_report report;
-    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-          report.phase == LITRYN_LIVE_READY);
-    litryn_live_snapshot snap;
-    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
-    litryn_vector whole;
-    CHECK(snapshot_whole(&snap, &whole));
-    const char *text = whole.data;
-    const char *at = NULL;
-    static const char marker[] = "\"relocation\":";
-    for (size_t i = 0; !at && i + sizeof(marker) - 1 <= whole.length; ++i)
-    {
-        at = memcmp(text + i, marker, sizeof(marker) - 1) ? NULL : text + i;
-    }
-    unsigned long long target = 0, anchor = 0;
-    const bool found = at && sscanf(at, "\"relocation\":[%llu,%llu]", &target, &anchor) == 2;
-    litryn_vector_destroy(&whole);
-    *stop = found ? (size_t)anchor : SIZE_MAX;
-    return true;
-}
-
-/* The current geometry's stop of logical position `logical` on line `line`, after or before. */
-static size_t stop_at(const litryn_live_snapshot *snap, size_t line, size_t logical, bool after)
-{
-    litryn_native_edit_view geometry;
-    if (litryn_native_edit_get(snap->interaction, &geometry) != LITRYN_OK)
-    {
-        return SIZE_MAX;
-    }
-    for (size_t i = 0; i < geometry.count * 2; ++i)
-    {
-        litryn_native_edit_stop o;
-        if (litryn_native_edit_stop_get(snap->interaction, geometry.identity, i, &o) == LITRYN_OK &&
-            o.line == line && o.logical == logical && o.after == after)
-        {
-            return i;
-        }
-    }
-    return SIZE_MAX;
-}
-
-/* Home or End of line `line`: its answer's stop. */
-static bool line_edge(const litryn_live_snapshot *snap, size_t line, bool end,
-                      litryn_native_edit_stop *out)
-{
-    litryn_native_edit_view geometry;
-    CHECK(litryn_native_edit_get(snap->interaction, &geometry) == LITRYN_OK);
-    for (size_t i = 0; i < geometry.count * 2; ++i)
-    {
-        litryn_native_edit_stop o;
-        litryn_native_edit_hit h;
-        if (litryn_native_edit_stop_get(snap->interaction, geometry.identity, i, &o) == LITRYN_OK &&
-            o.line == line)
-        {
-            CHECK(litryn_native_edit_line_edge(snap->interaction, geometry.identity, i, end, &h) ==
-                      LITRYN_OK &&
-                  h.outcome == LITRYN_NATIVE_EDIT_CARET);
-            *out = h.stop;
-            return true;
-        }
-    }
-    return false;
-}
-
-/* Delete from `caret` (one grapheme after it), then the stop it relocates to. */
-static bool delete_forward(litryn_editor_session *session, size_t sequence, size_t *caret)
-{
-    litryn_live_snapshot snap;
-    litryn_native_edit_view geometry;
-    litryn_native_edit_stop at;
-    litryn_native_edit_hit next;
-    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
-          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
-          litryn_native_edit_stop_get(snap.interaction, geometry.identity, *caret, &at) ==
-              LITRYN_OK &&
-          litryn_native_edit_adjacent(snap.interaction, geometry.identity, *caret, true, &next) ==
-              LITRYN_OK &&
-          next.outcome == LITRYN_NATIVE_EDIT_CARET);
-    const litryn_editor_command c = {.sequence = sequence,
-                                     .revision = litryn_editor_session_state(session).revision,
-                                     .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                                     .target = {.epoch = snap.epoch,
-                                                .generation = snap.generation,
-                                                .revision = snap.revision,
-                                                .attempt = snap.attempt,
-                                                .publication = snap.publication,
-                                                .evaluation = geometry.identity.evaluation,
-                                                .resources = geometry.identity.resources,
-                                                .target = at.target,
-                                                .anchor = *caret,
-                                                .focus = next.stop.id},
-                                     .action = LITRYN_LIVE_EDIT_DELETE_FORWARD};
-    litryn_editor_receipt receipt;
-    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
-          receipt.status == LITRYN_OK && receipt.update.committed);
-    CHECK(relocated_stop(session, caret) && *caret != SIZE_MAX);
-    return true;
-}
-
-/* A soft wrap's line end is the place after the space hanging there (EDITING "Keyboard
- * navigation"): End and a click past the line's end put the caret there, after that
- * space, drawn at the line's end; Home on the next line is the same position at that line's
- * start. Right from it moves past the next line's first letter, Shift+End from the line's start
- * selects through the space, and Delete there takes the next line's first letter, the caret
- * keeping its place while the wrap stays. A line ending in a hard break or a hyphen keeps its
- * end before the break and after the hyphen, and Delete there its next line's start. */
-static bool wrapped_line_end(void)
-{
-    static const char source[] =
-        "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style: basic)\n"
-        "\\paginate(t,width:2.5in,height:4in,margin:0.2in){The harbour wakes before the town "
-        "does. By five the first trawlers are nosing out past the breakwater, their lights still "
-        "on.\\newline On the quay the ice plant hums.\n\nA well-to-do ship-owner's "
-        "seventy-two-year-old ex-trawlerman brother-in-law hand-paints sea-green "
-        "gold-leaf-and-blue name-boards.}\n";
-    /* "The harbour wakes before the ", the break's position, and the second paragraph's text
-     * and its start, after "On the quay the ice plant hums.". */
-    static const size_t wrap = 29, hard = 125, second = hard + 1 + 31;
-    static const char hyphens[] = "A well-to-do ship-owner's seventy-two-year-old ex-trawlerman "
-                                  "brother-in-law hand-paints sea-green gold-leaf-and-blue "
-                                  "name-boards.";
-    test_allocator_state memory = {0};
-    litryn_live_policy policy = session_policy();
-    policy.editable = true;
-    litryn_editor_session *session;
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2241, &policy,
-                                                  source, sizeof(source) - 1, NULL, 0, NULL,
-                                                  &session) == LITRYN_OK);
-    litryn_live_report report;
-    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-          report.phase == LITRYN_LIVE_READY);
-    litryn_live_snapshot snap;
-    litryn_native_edit_view geometry;
-    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
-          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
-    const litryn_native_edit *v = snap.interaction;
-    /* End and Home at the wrap. */
-    litryn_native_edit_stop end, home, start, letter;
-    CHECK(line_edge(&snap, 0, true, &end) && line_edge(&snap, 1, false, &home) &&
-          line_edge(&snap, 0, false, &start));
-    const size_t last_letter = stop_at(&snap, 0, wrap - 1, true);
-    CHECK(last_letter != SIZE_MAX &&
-          litryn_native_edit_stop_get(v, geometry.identity, last_letter, &letter) == LITRYN_OK);
-    CHECK(end.logical == wrap && end.after && end.line == 0 && end.x == letter.x);
-    CHECK(home.logical == wrap && !home.after && home.line == 1 && home.x < end.x);
-    /* A click on the last letter's right half stands before the space; one past the line's end,
-     * whose nearest place that is, after it. Elsewhere on the line the nearest place stands. */
-    CHECK(litryn_native_edit_prepare((litryn_native_edit *)v, true, true) == LITRYN_OK);
-    litryn_native_edit_hit h;
-    CHECK(litryn_native_edit_frame_point(v, geometry.identity, end.target, SIZE_MAX, end.page,
-                                         end.x - 1, end.top + (end.bottom - end.top) / 2,
-                                         &h) == LITRYN_OK &&
-          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == last_letter);
-    CHECK(litryn_native_edit_past_line_end(v, geometry.identity, last_letter, &h) == LITRYN_OK &&
-          h.outcome == LITRYN_NATIVE_EDIT_CARET && h.stop.id == end.id);
-    const size_t inside = stop_at(&snap, 0, wrap - 2, true);
-    CHECK(inside != SIZE_MAX &&
-          litryn_native_edit_past_line_end(v, geometry.identity, inside, &h) == LITRYN_OK &&
-          h.stop.id == inside);
-    /* Right from before the space stands at the next line's start, and from after it moves past
-     * that line's first letter: the line's end and the next line's start are one position. */
-    litryn_native_edit_hit moved;
-    CHECK(litryn_native_edit_move(v, geometry.identity, end.id, LITRYN_NATIVE_EDIT_RIGHT, 0,
-                                  &moved) == LITRYN_OK &&
-          moved.outcome == LITRYN_NATIVE_EDIT_CARET && moved.stop.logical == wrap + 1 &&
-          moved.stop.line == 1);
-    CHECK(litryn_native_edit_move(v, geometry.identity, last_letter, LITRYN_NATIVE_EDIT_RIGHT, 0,
-                                  &moved) == LITRYN_OK &&
-          moved.outcome == LITRYN_NATIVE_EDIT_CARET && moved.stop.id == home.id);
-    /* Shift+End from the line's start selects through the space. */
-    size_t ids[64], scratch[64], count = 0, work = 0;
-    CHECK(litryn_native_edit_range(v, geometry.identity, start.id, end.id,
-                                   (litryn_inspection_scratch){scratch, 64}, ids, 64, &count,
-                                   &work) == LITRYN_OK &&
-          count);
-    size_t reach = 0;
-    for (size_t i = 0; i < count; ++i)
-    {
-        litryn_native_edit_reader cells = {.index = v};
-        litryn_native_edit_cell cell;
-        CHECK(litryn_native_edit_read(&cells, ids[i], &cell) == LITRYN_OK);
-        reach = cell.start + cell.length > reach ? cell.start + cell.length : reach;
-    }
-    CHECK(reach == wrap);
-    /* Delete there takes the next line's first letters, the caret kept at the line's end while
-     * the wrap stays. */
-    size_t caret = end.id;
-    bool kept = false, upstream = true;
-    for (size_t press = 1; press <= 6; ++press)
-    {
-        CHECK(delete_forward(session, press, &caret));
-        litryn_native_edit_stop at, next_home;
-        CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
-              litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
-              litryn_native_edit_stop_get(snap.interaction, geometry.identity, caret, &at) ==
-                  LITRYN_OK &&
-              line_edge(&snap, 1, false, &next_home));
-        CHECK(at.logical == wrap);
-        /* Kept at the line's end while the wrap stays; once the lines recompose so that it is
-         * not, the caret is an ordinary one again. */
-        upstream = upstream && next_home.logical == wrap;
-        if (upstream)
-        {
-            CHECK(at.after && at.line == 0 && at.page == 0);
-            kept = true;
-        }
-    }
-    CHECK(kept);
-    litryn_editor_session_destroy(session);
-
-    /* The hard break's line and the hyphens' lines, in a fresh session. */
-    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2241, &policy,
-                                                  source, sizeof(source) - 1, NULL, 0, NULL,
-                                                  &session) == LITRYN_OK);
-    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-          report.phase == LITRYN_LIVE_READY);
-    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
-          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
-    size_t hard_line = SIZE_MAX, hyphen_line = SIZE_MAX, hyphen = 0;
-    for (size_t line = 0; line_edge(&snap, line, true, &end); ++line)
-    {
-        const bool next = line_edge(&snap, line + 1, false, &home);
-        if (end.logical == hard)
-        {
-            hard_line = line;
-        }
-        else if (next && hyphen_line == SIZE_MAX && end.logical > second &&
-                 end.logical - second < sizeof(hyphens) && hyphens[end.logical - second - 1] == '-')
-        {
-            hyphen_line = line;
-            hyphen = end.logical;
-        }
-    }
-    CHECK(hard_line != SIZE_MAX && hyphen_line != SIZE_MAX);
-    /* The hard break: End before it, the next line's Home after it. */
-    CHECK(line_edge(&snap, hard_line, true, &end) && line_edge(&snap, hard_line + 1, false, &home));
-    CHECK(end.after && home.logical == hard + 1 && !home.after);
-    /* The hyphen: End after it on its line, Home the same position on the next, and Delete there
-     * leaves the caret at the next line's start. */
-    CHECK(line_edge(&snap, hyphen_line, true, &end) &&
-          line_edge(&snap, hyphen_line + 1, false, &home));
-    CHECK(end.after && end.logical == hyphen && home.logical == hyphen && !home.after);
-    caret = end.id;
-    CHECK(delete_forward(session, 1, &caret));
-    litryn_native_edit_stop at;
-    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
-          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
-          litryn_native_edit_stop_get(snap.interaction, geometry.identity, caret, &at) ==
-              LITRYN_OK &&
-          line_edge(&snap, hyphen_line + 1, false, &home));
-    CHECK(at.logical == hyphen && (home.logical != hyphen || (!at.after && at.line == home.line)));
-    /* Delete at the hard break joins the lines, the caret where the break was. */
-    CHECK(line_edge(&snap, hard_line, true, &end));
-    caret = end.id;
-    CHECK(delete_forward(session, 2, &caret));
-    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
-          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK &&
-          litryn_native_edit_stop_get(snap.interaction, geometry.identity, caret, &at) ==
-              LITRYN_OK &&
-          at.logical == hard);
-    litryn_editor_session_destroy(session);
-    CHECK(!memory.live_count);
-    puts("PASS a soft wrap's line end is after the space hanging there; a break's and a "
-         "hyphen's are not");
-    return true;
-}
-
-/* Every soft wrap's line end as the browser has it: the worker builds no movement or point index,
- * and the page reads the packet. In each text every line wrapping at a space ends after it, by End
- * and by a point past the line's end, whatever stands before the space (another text, maths), and
- * Delete there keeps the caret after the space while the line still wraps there, the document as a
- * cold open's. */
-static bool wrapped_line_ends_in_the_page(void)
-{
-#define WRAP_HEAD \
-    "\\style(basic,font-family:\"Tinos\",font-size:12pt)\n\\document(style: basic)\n" \
-    "\\paginate(t,width:2.5in,height:1.4in,margin:0.2in){"
-
-    static const struct
-    {
-        const char *source;
-        size_t least; /* Hanging spaces, at least. */
-    } rows[] = {
-        {WRAP_HEAD "The harbour wakes before the town does. By five the first trawlers are nosing "
-                   "out past the breakwater, their lights still on, and the gulls that slept on "
-                   "the warehouse roofs lift off in ones and twos to follow them.}\n",
-         5},
-        /* Each wrap's space after a text of its own. */
-        {WRAP_HEAD "\\strong{Harbour} \\strong{trawlers} \\strong{nosing} \\strong{breakwater} "
-                   "\\strong{warehouse} \\strong{gulls} \\strong{lights} \\strong{harbour} "
-                   "\\strong{trawlers} \\strong{nosing}}\n",
-         2},
-        /* A written `\space` keeps its width at a line's end, which is after it already. */
-        {WRAP_HEAD "The harbour wakes before the \\space()town does, by five the first \\space()"
-                   "trawlers are nosing out.}\n",
-         0},
-        /* A line of nothing but a space. */
-        {WRAP_HEAD "\\space()Breakwaterbreakwaterbreakwaterbreakwater by five.}\n", 0},
-        /* Maths before it. */
-        {WRAP_HEAD "Harbour wakes before \\(x+y+z\\) trawlersnosing out past the \\(a+b\\) "
-                   "breakwater and the town does.}\n",
-         1},
-        {WRAP_HEAD "\\block(align:justify,tracking:0.05em){The harbour wakes before the "
-                   "town does. By five the first trawlers are nosing out past it.}}\n",
-         1},
-    };
-
-#undef WRAP_HEAD
-    litryn_vector stix;
-    CHECK(read_fixture(LITRYN_TEST_ROOT "/dependencies/fonts/stix-two-math/STIXTwoMath-Regular.otf",
-                       &stix));
-    litryn_live_native_policy worker = worker_policy(true);
-    worker.math_font = (litryn_font_resource){.bytes = stix.data, .length = stix.length};
-    const litryn_live_native_policy saved = session_native;
-    session_native.math_font = worker.math_font; /* The cold open's. */
-    for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
-    {
-        case_line = (int)row;
-        size_t hanging = 0, kept = 0;
-        for (size_t at = 0; at == 0 || at < hanging; ++at)
-        {
-            test_allocator_state memory = {0}, packed = {0};
-            litryn_live_policy policy = session_policy();
-            policy.native = &worker;
-            policy.editable = true;
-            litryn_editor_session *session;
-            CHECK(litryn_editor_session_create_with_files(
-                      test_allocator_make(&memory), 2242, &policy, rows[row].source,
-                      strlen(rows[row].source), NULL, 0, NULL, &session) == LITRYN_OK);
-            litryn_live_report report;
-            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                  report.phase == LITRYN_LIVE_READY);
-            litryn_live_snapshot snap;
-            CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK);
-            const litryn_allocator a = test_allocator_make(&packed);
-            const litryn_inspection_limits limits = {200000, 32000000, 1000,  1000000, 1000,
-                                                     10000,  false,    false, 0};
-            litryn_vector packet = {0};
-            litryn_native_inspection *decoded = NULL;
-            litryn_native_edit *page = NULL;
-            CHECK(litryn_native_inspection_encode(a, snap.inspection, snap.interaction, 16000000,
-                                                  &packet) == LITRYN_OK);
-            CHECK(litryn_native_inspection_decode(a, packet.data, packet.length, 16000000, limits,
-                                                  &decoded, &page) == LITRYN_OK);
-            litryn_native_edit_view geometry;
-            CHECK(litryn_native_edit_prepare(page, true, true) == LITRYN_OK &&
-                  litryn_native_edit_get(page, &geometry) == LITRYN_OK);
-            size_t found = 0, caret = SIZE_MAX, logical = 0, focus = SIZE_MAX, target = 0;
-            for (size_t i = 0; i < geometry.count; ++i)
-            {
-                bool hangs;
-                CHECK(litryn_native_edit_hanging(page, i, &hangs) == LITRYN_OK);
-                if (!hangs)
-                {
-                    continue;
-                }
-                litryn_native_edit_stop stop;
-                litryn_native_edit_hit end, next;
-                CHECK(litryn_native_edit_stop_get(page, geometry.identity, 2 * i + 1, &stop) ==
-                          LITRYN_OK &&
-                      stop.after);
-                CHECK(litryn_native_edit_line_edge(page, geometry.identity, 2 * i + 1, true,
-                                                   &end) == LITRYN_OK &&
-                      end.outcome == LITRYN_NATIVE_EDIT_CARET && end.stop.id == stop.id);
-                /* The nearest place to a point past the line's end: the right edge of the last
-                 * cell before the space that shows something. */
-                size_t shown = i;
-                litryn_native_edit_cell cell;
-                do
-                {
-                    CHECK(shown-- > 0 &&
-                          litryn_native_edit_read_cell(page, shown, &cell) == LITRYN_OK);
-                } while (cell.suppressed && cell.line == stop.line);
-                CHECK(cell.line != stop.line ||
-                      (litryn_native_edit_past_line_end(page, geometry.identity, 2 * shown + 1,
-                                                        &end) == LITRYN_OK &&
-                       end.stop.id == stop.id));
-                CHECK(litryn_native_edit_adjacent(page, geometry.identity, stop.id, true, &next) ==
-                      LITRYN_OK);
-                if (found++ == at)
-                {
-                    /* As the page sends it: the key, with the range to the adjacent stop where
-                     * the caret's text goes on. */
-                    caret = stop.id;
-                    logical = stop.logical;
-                    target = stop.target;
-                    focus = next.outcome == LITRYN_NATIVE_EDIT_CARET ? next.stop.id : stop.id;
-                }
-            }
-            hanging = at ? hanging : found;
-            CHECK(found >= rows[row].least);
-            litryn_native_edit_destroy(page);
-            litryn_native_inspection_destroy(decoded);
-            litryn_vector_destroy(&packet);
-            CHECK(!packed.live_count);
-            if (caret != SIZE_MAX)
-            {
-                const litryn_editor_command c = {
-                    .sequence = 1,
-                    .revision = litryn_editor_session_state(session).revision,
-                    .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                    .target = {.epoch = snap.epoch,
-                               .generation = snap.generation,
-                               .revision = snap.revision,
-                               .attempt = snap.attempt,
-                               .publication = snap.publication,
-                               .evaluation = geometry.identity.evaluation,
-                               .resources = geometry.identity.resources,
-                               .target = target,
-                               .anchor = caret,
-                               .focus = focus},
-                    .action = LITRYN_LIVE_EDIT_DELETE_FORWARD};
-                litryn_editor_receipt receipt;
-                CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
-                      receipt.status == LITRYN_OK && receipt.update.committed);
-                CHECK(relocated_stop(session, &caret) && caret != SIZE_MAX);
-                CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK &&
-                      litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
-                litryn_native_edit_stop stop;
-                CHECK(litryn_native_edit_stop_get(snap.interaction, geometry.identity, caret,
-                                                  &stop) == LITRYN_OK &&
-                      stop.logical == logical);
-                /* Where the line still wraps at the caret, it stands at that line's end. */
-                for (size_t i = 0; i < geometry.count; ++i)
-                {
-                    bool hangs;
-                    litryn_native_edit_stop o;
-                    CHECK(litryn_native_edit_hanging(snap.interaction, i, &hangs) == LITRYN_OK);
-                    if (hangs &&
-                        litryn_native_edit_stop_get(snap.interaction, geometry.identity, 2 * i + 1,
-                                                    &o) == LITRYN_OK &&
-                        o.logical == logical)
-                    {
-                        CHECK(caret == o.id);
-                        ++kept;
-                    }
-                }
-                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                      equals_cold(session, &report));
-            }
-            litryn_editor_session_destroy(session);
-            CHECK(!memory.live_count);
-        }
-        printf("wrapped line ends, text %zu: %zu hanging spaces, %zu kept\n", row, hanging, kept);
-        CHECK(!rows[row].least || kept);
-    }
-    session_native = saved;
-    litryn_vector_destroy(&stix);
-    puts(
-        "PASS every soft wrap's line end in the page, and Delete there, whatever stands before it");
-    return true;
-}
-
 /* The publication session's cases (ctest's litryn.publication_session.<subject>.K), in order:
  * editing composed with the native publication stack, each against a cold open. */
 static bool publication_cases(case_selection *selection)
@@ -4570,8 +4123,6 @@ static bool publication_cases(case_selection *selection)
     SESSION_CASE(crossing_paragraph_editing());
     SESSION_CASE(first_line_spans_and_cells());
     SESSION_CASE(zero_width_space_editing());
-    SESSION_CASE(wrapped_line_end());
-    SESSION_CASE(wrapped_line_ends_in_the_page());
     return passed;
 }
 

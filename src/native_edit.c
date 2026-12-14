@@ -465,8 +465,7 @@ static litryn_result chunk_make(litryn_allocator a, const litryn_native_edit_cel
                                   (k->continuation ? 16u : 0u) | (k->continued ? 32u : 0u) |
                                   (k->opening ? 64u : 0u) | (k->joined_before ? 128u : 0u) |
                                   (k->joined_after ? 256u : 0u) | ((k->units & 15u) << 9) |
-                                  (apart ? LITRYN_NATIVE_EDIT_OWN_BAND : 0u) |
-                                  (k->paragraph_start ? 16384u : 0u)),
+                                  (apart ? LITRYN_NATIVE_EDIT_OWN_BAND : 0u)),
             .logical_before_word = (unsigned char)k->logical_before_word,
             .logical_after_word = (unsigned char)k->logical_after_word};
         if (kept)
@@ -652,7 +651,7 @@ static bool cells_equal(const litryn_native_edit_cell *x, const litryn_native_ed
            x->singleton_right == y->singleton_right && x->bent == y->bent &&
            x->continuation == y->continuation && x->continued == y->continued &&
            x->opening == y->opening && x->joined_before == y->joined_before &&
-           x->joined_after == y->joined_after && x->paragraph_start == y->paragraph_start;
+           x->joined_after == y->joined_after;
 }
 
 static bool bends_equal(const litryn_native_edit_bend *x, const litryn_native_edit_bend *y)
@@ -3061,14 +3060,6 @@ static litryn_result point_cell(const litryn_native_edit *v, litryn_inspection_i
             return LITRYN_OK;
         }
     }
-    /* The space a soft wrap hangs has no width to point at: the letter before it, or the place
-     * past the line's end (litryn_native_edit_past_line_end), answers there. */
-    bool hangs;
-    TRY(litryn_native_edit_hanging(v, i, &hangs));
-    if (hangs)
-    {
-        return LITRYN_OK;
-    }
     if (c->target == target && !c->suppressed &&
         !(c->kind == LITRYN_NATIVE_EDIT_VACANT_GAP && c->left == c->right))
     {
@@ -3202,16 +3193,6 @@ litryn_result litryn_native_edit_frame_point(const litryn_native_edit *v,
     return LITRYN_OK;
 }
 
-/* Whether two stops of one group are the two edges of one position, where neighbouring Texts of a
- * paragraph meet (plain text and a format). A paragraph's end and the next one's start, or two
- * table cells', share their logical offset too, yet each is a caret place of its own. */
-static bool one_position(const litryn_native_edit *v, const litryn_native_edit_stop *a,
-                         const litryn_native_edit_stop *b)
-{
-    return a->logical == b->logical && a->after != b->after &&
-           !cell_at(v, (a->after ? b : a)->id / 2).paragraph_start;
-}
-
 /* Detached group geometry only. Source ownership and Unicode seams are reacquired
  * by the mutation coordinator. Prefix maxima retain overlapping/tied records. */
 static litryn_result cross_range(const litryn_native_edit *v, litryn_native_edit_stop a,
@@ -3224,10 +3205,8 @@ static litryn_result cross_range(const litryn_native_edit *v, litryn_native_edit
     const litryn_native_edit_cell *bc = &bc_cell;
     REQUIRE(ac->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER &&
             bc->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !ac->suppressed && !bc->suppressed &&
-            ac->navigation_group == bc->navigation_group && !one_position(v, &a, &b) &&
-            (a.logical != b.logical || a.after != b.after));
-    /* From one paragraph's end to the next one's start, at one offset: no cell between. */
-    if (a.logical > b.logical || (a.logical == b.logical && b.after))
+            ac->navigation_group == bc->navigation_group && a.logical != b.logical);
+    if (a.logical > b.logical)
     {
         litryn_native_edit_stop t = a;
         a = b;
@@ -3919,6 +3898,13 @@ static bool cross_eligible(const litryn_native_edit_cell *a, const litryn_native
              b->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER));
 }
 
+/* Group logical offsets are display-global, so neighboring Text targets (for
+ * example plain text and a formatting wrapper) share one boundary offset. */
+static bool group_boundary(const litryn_native_edit_stop *a, const litryn_native_edit_stop *b)
+{
+    return a->logical == b->logical && a->after != b->after;
+}
+
 /* Whether view order `to` is the next line after `from` (before it, `next` false) that holds
  * a cell: lines between that hold none, a list item's marker line, are crossed. */
 static bool lines_adjacent(const litryn_native_edit *v, size_t from, size_t to, bool next)
@@ -4046,7 +4032,7 @@ static litryn_result group_vertical(const litryn_native_edit *v, litryn_inspecti
                     h.stop = s;
                     h.outcome = LITRYN_NATIVE_EDIT_CARET;
                 }
-                else if (delta == best && one_position(v, &s, &h.stop) && s.line == h.stop.line &&
+                else if (delta == best && group_boundary(&s, &h.stop) && s.line == h.stop.line &&
                          s.x == h.stop.x)
                 {
                     h.stop = s.after ? s : h.stop;
@@ -4081,30 +4067,6 @@ static litryn_result group_vertical(const litryn_native_edit *v, litryn_inspecti
     return LITRYN_OK;
 }
 
-/* Right onto a soft line end stands at the next line's start (move_same_target) though another
- * Text starts that line: h's stop, the last placement of its line, becomes the next one's first. */
-static litryn_result downstream(const litryn_native_edit *v, litryn_inspection_identity id,
-                                litryn_native_edit_hit *h)
-{
-    const size_t at = v->group_positions[h->stop.id];
-    if (!h->stop.after || at == ORDINAL_MAX || at + 1 >= v->visual_count ||
-        cell_at(v, h->stop.id / 2).kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER)
-    {
-        return LITRYN_OK;
-    }
-    TRY(visit(v, h));
-    litryn_native_edit_stop next;
-    TRY(litryn_native_edit_stop_get(v, id, v->group_visual[at + 1].stop, &next));
-    const litryn_native_edit_cell from = cell_at(v, h->stop.id / 2);
-    const litryn_native_edit_cell to = cell_at(v, next.id / 2);
-    if (next.line != h->stop.line && from.navigation_group == to.navigation_group &&
-        to.kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && one_position(v, &h->stop, &next))
-    {
-        h->stop = next;
-    }
-    return LITRYN_OK;
-}
-
 litryn_result litryn_native_edit_move(const litryn_native_edit *v, litryn_inspection_identity id,
                                       size_t stop, litryn_native_edit_direction direction,
                                       litryn_i64 preferred_x, litryn_native_edit_hit *out)
@@ -4135,10 +4097,6 @@ litryn_result litryn_native_edit_move(const litryn_native_edit *v, litryn_inspec
     TRY(move_same_target(v, id, stop, direction, preferred_x, &h));
     if (h.outcome != LITRYN_NATIVE_EDIT_NONE || current->kind == LITRYN_NATIVE_EDIT_VACANT_GAP)
     {
-        if (h.outcome == LITRYN_NATIVE_EDIT_CARET && direction == LITRYN_NATIVE_EDIT_RIGHT)
-        {
-            TRY(downstream(v, id, &h));
-        }
         *out = h;
         return LITRYN_OK;
     }
@@ -4162,8 +4120,7 @@ litryn_result litryn_native_edit_move(const litryn_native_edit *v, litryn_inspec
                 TRY(litryn_native_edit_stop_get(v, id, dest, &s));
                 bool found = true;
                 if (candidate->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER &&
-                    current->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER &&
-                    one_position(v, &origin, &s))
+                    current->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && group_boundary(&origin, &s))
                 {
                     /* The neighboring Text's edge at this boundary is not a new
                      * position; step to its next placement in that same Text. */
@@ -4191,10 +4148,6 @@ litryn_result litryn_native_edit_move(const litryn_native_edit *v, litryn_inspec
                 {
                     h.stop = s;
                     h.outcome = LITRYN_NATIVE_EDIT_CARET;
-                    if (next)
-                    {
-                        TRY(downstream(v, id, &h));
-                    }
                 }
             }
         }
@@ -4206,43 +4159,6 @@ litryn_result litryn_native_edit_move(const litryn_native_edit *v, litryn_inspec
     if (h.outcome != LITRYN_NATIVE_EDIT_CARET)
     {
         h.stop = (litryn_native_edit_stop){0};
-    }
-    *out = h;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_native_edit_hanging(const litryn_native_edit *v, size_t cell, bool *out)
-{
-    REQUIRE(v && out && cell < v->data.count);
-    const litryn_native_edit_cell c = cell_at(v, cell);
-    *out = c.kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !c.suppressed && !c.rtl && !c.bent &&
-           c.left == c.right && cell > 0 && cell_at(v, cell - 1).line == c.line &&
-           (cell + 1 == v->data.count || cell_at(v, cell + 1).line != c.line);
-    return LITRYN_OK;
-}
-
-litryn_result litryn_native_edit_past_line_end(const litryn_native_edit *v,
-                                               litryn_inspection_identity id, size_t stop,
-                                               litryn_native_edit_hit *out)
-{
-    REQUIRE(v && out);
-    litryn_native_edit_hit h = {.outcome = LITRYN_NATIVE_EDIT_CARET};
-    TRY(litryn_native_edit_stop_get(v, id, stop, &h.stop));
-    /* Only source that shows nothing may stand between the line's last letter and the space. */
-    for (size_t i = stop / 2 + 1; stop % 2 && i < v->data.count; ++i)
-    {
-        TRY(visit(v, &h));
-        const litryn_native_edit_cell c = cell_at(v, i);
-        bool hangs;
-        TRY(litryn_native_edit_hanging(v, i, &hangs));
-        if (hangs && c.line == h.stop.line)
-        {
-            TRY(litryn_native_edit_stop_get(v, id, 2 * i + 1, &h.stop));
-        }
-        if (hangs || c.line != h.stop.line || !c.suppressed)
-        {
-            break;
-        }
     }
     *out = h;
     return LITRYN_OK;

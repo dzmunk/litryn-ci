@@ -1,5 +1,5 @@
 {
-  "payloadLayouts": "6886340ea8a55317",
+  "payloadLayouts": "2cefefe87fe0cf91",
   "identities": {
     "languageVersion": 1,
     "languageMinimum": 1,
@@ -361,7 +361,8 @@
     "free_move": 115,
     "text_object_set": 116,
     "text_objects": 117,
-    "text_object_move": 118
+    "text_object_move": 118,
+    "paragraph_kind": 119
   },
   "limits": {
     "problems": 4294967295,

@@ -7473,9 +7473,9 @@ static litryn_result call_beside(litryn_live_session *s, litryn_live_edit_target
     return general_edit(s, id, LITRYN_LIVE_EDIT_REPLACE_RANGE, &range, "", 0, out, taken);
 }
 
-static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
-                             litryn_live_edit_action action, const void *bytes, size_t length,
-                             litryn_live_update *out, litryn_authored_edit_measurement *work)
+litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target id,
+                               litryn_live_edit_action action, const void *bytes, size_t length,
+                               litryn_live_update *out, litryn_authored_edit_measurement *work)
 {
     if (!s || !out || !work || !s->policy.editable || !s->policy.native || !s->state.derived ||
         (!bytes && length) || action < LITRYN_LIVE_EDIT_REPLACE_RANGE ||
@@ -7553,7 +7553,7 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
         /* A range holding no source (two stops at one place): Enter at its caret. */
         litryn_live_edit_target caret = id;
         caret.focus = id.anchor;
-        return edit_at(s, caret, action, bytes, length, out, work);
+        return litryn_live_edit(s, caret, action, bytes, length, out, work);
     }
     litryn_authored_text_edit_plan *plan = NULL;
     litryn_authored_edit_disposition disposition;
@@ -7574,7 +7574,7 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
             caret.focus = id.anchor;
             if (length)
             {
-                return edit_at(s, caret, action, bytes, length, out, work);
+                return litryn_live_edit(s, caret, action, bytes, length, out, work);
             }
             *out = (litryn_live_update){.revision = id.revision};
             ++s->state.edit_operations;
@@ -7683,7 +7683,7 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
             }
             if (taken && !crosses)
             {
-                return edit_at(s, reach, LITRYN_LIVE_EDIT_REPLACE_RANGE, "", 0, out, work);
+                return litryn_live_edit(s, reach, LITRYN_LIVE_EDIT_REPLACE_RANGE, "", 0, out, work);
             }
             taken = false;
         }
@@ -7885,40 +7885,4 @@ static litryn_result edit_at(litryn_live_session *s, litryn_live_edit_target id,
         *work = measured;
     }
     return r != LITRYN_OK && s->limited ? LITRYN_ERROR_LIMIT : r;
-}
-
-/* Whether the target's caret stands after the space a soft wrap hangs at its line's end, as End or
- * a click past the line leaves it (EDITING "Keyboard navigation"). */
-static bool caret_upstream(litryn_live_session *s, litryn_live_edit_target id)
-{
-    native_selection proved;
-    litryn_native_scene_view current;
-    if (id.anchor % 2 == 0 || litryn_live_selection_get(s, id, &proved) != LITRYN_OK)
-    {
-        return false;
-    }
-    const litryn_native_scene *scene = snapshot_scene(&s->good);
-    if (scene && litryn_native_scene_get(scene, &current) != LITRYN_OK)
-    {
-        return false;
-    }
-    bool hangs;
-    return litryn_native_edit_hanging(scene ? current.interaction
-                                            : proved.owner->interaction.geometry,
-                                      id.anchor / 2, &hangs) == LITRYN_OK &&
-           hangs;
-}
-
-litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target id,
-                               litryn_live_edit_action action, const void *bytes, size_t length,
-                               litryn_live_update *out, litryn_authored_edit_measurement *work)
-{
-    const bool upstream =
-        s && out && action == LITRYN_LIVE_EDIT_DELETE_FORWARD && caret_upstream(s, id);
-    const litryn_result r = edit_at(s, id, action, bytes, length, out, work);
-    if (r == LITRYN_OK && upstream && out->committed && !s->post.length)
-    {
-        s->post.upstream = true;
-    }
-    return r;
 }

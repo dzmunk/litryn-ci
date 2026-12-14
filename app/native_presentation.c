@@ -40,41 +40,6 @@ litryn_native_capture_limits litryn_native_capture_default_limits(void)
                  SIZE_MAX, SIZE_MAX, false, false}};
 }
 
-/* Delete's caret at a soft wrap's line end (EDITING "Keyboard navigation"): `*stop`, at the next
- * line's start, becomes the stop after the space hanging at the line's end before it, the cell
- * before its own, where the two are one place (another text may start the next line). No other
- * stop is read. */
-static litryn_result upstream_stop(const litryn_native_edit *v, size_t *stop)
-{
-    if (*stop < 2)
-    {
-        return LITRYN_OK;
-    }
-    const size_t before = (*stop / 2 - 1) * 2 + 1;
-    litryn_native_edit_view geometry;
-    litryn_native_edit_stop line_end, line_start;
-    bool hangs;
-    litryn_result s = litryn_native_edit_hanging(v, before / 2, &hangs);
-    if (s != LITRYN_OK || !hangs)
-    {
-        return s;
-    }
-    s = litryn_native_edit_get(v, &geometry);
-    if (s == LITRYN_OK)
-    {
-        s = litryn_native_edit_stop_get(v, geometry.identity, *stop, &line_start);
-    }
-    if (s == LITRYN_OK)
-    {
-        s = litryn_native_edit_stop_get(v, geometry.identity, before, &line_end);
-    }
-    if (s == LITRYN_OK && line_end.logical == line_start.logical)
-    {
-        *stop = before;
-    }
-    return s;
-}
-
 /* The first stop after source position `at`, for a caret before text that starts inside a scope's
  * header, which has no stop (EDITING "Enter"): of the unsuppressed stops with a source position
  * after `at`, the nearest, BEFORE_NEXT over AFTER_PREVIOUS. `rank` is 1 + that order's key (2 per
@@ -312,11 +277,6 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
         {
             s = next_stop(p, &cells, &sources, positions[0], &stops[0], &parts.relocation_rank);
             matches[0] = s == LITRYN_OK && parts.relocation_rank;
-        }
-        if (s == LITRYN_OK && post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT && post->upstream &&
-            sides == 1 && matches[0] == 1)
-        {
-            s = upstream_stop(p->interaction.geometry, &stops[0]);
         }
         parts.relocated = s == LITRYN_OK && matches[0] == 1 && (sides == 1 || matches[1] == 1);
         parts.relocation_reveal = restored;

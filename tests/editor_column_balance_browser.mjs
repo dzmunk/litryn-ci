@@ -5,10 +5,8 @@
 // Balance the last page switch, turned off, removes the option from the paginate, one Undo step,
 // and the last page fills its first column; turned on again it writes `column-balance:true` back. Selecting the summary frame with the object tool, clearing
 // Balance columns and choosing Apply columns removes it from the frame, one Undo step, and the
-// frame's text stands in one column. Delete held at the start or the end of the first page's last
-// line, sampled every frame, draws the caret only where the page's current publication places it,
-// and never off the first page. Every step checks the exact
-// source bytes; read-only geometry from the installed packet counts each page's lines by column.
+// frame's text stands in one column. Every step checks the exact source bytes; read-only geometry
+// from the installed packet counts each page's lines by column.
 // argv: worker, browser, route (native or wasm).
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -257,126 +255,6 @@ try {
             assert.equal((await ruled(false)) >= 2 && (await ruled(true)) === 0, true);
             await click(hook('edit.undo'));
             await until(example);
-
-            // Delete held on the first page: sampled every frame, the caret is drawn only where
-            // the page's current publication places it, and never leaves the first page. From the
-            // start of the first page's last line the text Delete takes is always on that page,
-            // the next words flowing up into the line. That line's end is after the space hanging
-            // there (EDITING "Keyboard navigation"), as Word's is, so from it Delete takes the
-            // next page's first letters while the caret stays at the line's end.
-            const frame = `document.querySelector(${jsHook('preview.frame')})`;
-            // Each frame from now: the page the caret is drawn on, and the page its current
-            // publication's selection stands on.
-            const sample = () =>
-                b.evaluate(
-                    `(()=>{const log=[];window.__held={log,on:true};const tick=()=>{if(!window.__held.on)return;const x=${frame}.contentWindow,s=x.litrynPreview?.selectionState(),e=x.document.getElementById('litryn-caret');let drawn=null;if(e&&!e.hidden){const r=e.getBoundingClientRect(),cx=r.x+r.width/2,cy=r.y+r.height/2;x.document.querySelectorAll('svg.page').forEach((g,i)=>{const b=g.getBoundingClientRect();if(cx>=b.left&&cx<=b.right&&cy>=b.top&&cy<=b.bottom)drawn=i;});}log.push({drawn,selected:s?.nativeSelection?s.focusPage:null});requestAnimationFrame(tick);};requestAnimationFrame(tick);})()`,
-                );
-            const sampled = () => b.evaluate('(window.__held.on=false,window.__held.log)');
-            // The pages the drawn caret moved to, and the first frames that drew it on a page its
-            // publication's selection is not on (null: none). A publication lands between two
-            // frames and the caret follows at the next, so a page differing for one frame is that
-            // landing; a frame with no selection (between a publication's install and its
-            // selection) says nothing. Between moves the caret stands, as while an edit lands.
-            const moves = (log) => {
-                const pages = [];
-                let shown = null,
-                    off = 0;
-                for (const [i, f] of log.entries()) {
-                    if (f.drawn !== null && f.drawn !== shown) {
-                        if (shown !== null) pages.push(f.drawn);
-                        shown = f.drawn;
-                    }
-                    if (f.drawn === null || f.selected === null) continue;
-                    off = f.drawn === f.selected ? 0 : off + 1;
-                    if (off > 1)
-                        return {
-                            pages,
-                            stale: { frame: i, around: log.slice(Math.max(0, i - 4), i + 3) },
-                        };
-                }
-                return { pages, stale: null };
-            };
-            // `place`: the line's start (Home), its end (End), or a click past its end.
-            const holdDelete = async (place, presses) => {
-                // The first page's last line by reading order (the rightmost column's lowest line),
-                // from the installed packet's cells, in the editor's viewport.
-                const point = await b.evaluate(
-                    `(async()=>{const f=${frame},w=f.contentWindow,d=await ${snapshotExpression('w')},packet=w.litrynFlatPacket(d.native),v=new DataView(packet.buffer,packet.byteOffset,packet.byteLength),n=o=>Number(v.getBigUint64(o,true)),q=o=>Number(v.getBigInt64(o,true))/4294967296,cells=136+n(64)*64+(n(128)?n(72)*56:0)+n(88)*16+n(96)*104+n(104)*8;const lines=new Map();for(let i=0;i<n(120);i++){const p=cells+i*96;if(n(p+80)&2||n(p+8)!==0)continue;const k=n(p+16),l=lines.get(k)??{left:Infinity,right:-Infinity,top:q(p+56),bottom:q(p+72)};l.left=Math.min(l.left,q(p+48));l.right=Math.max(l.right,q(p+64));lines.set(k,l);}const last=[...lines.values()].sort((a,b)=>Math.round(a.left*4)-Math.round(b.left*4)||a.top-b.top).pop();const svg=w.document.querySelectorAll('svg.page')[0];const at=()=>new w.DOMPoint(${{ start: 'last.left+0.5', end: 'last.right-0.5', past: 'last.right+3' }[place]},(last.top+last.bottom)/2).matrixTransform(svg.getScreenCTM());let pt=at();if(pt.y<40||pt.y>w.innerHeight-40){w.scrollBy(0,pt.y-w.innerHeight/2);pt=at();}const r=f.getBoundingClientRect();return{x:r.x+pt.x,y:r.y+pt.y};})()`,
-                );
-                await b.click(point.x, point.y);
-                if (place !== 'past') await b.key(place === 'end' ? 'End' : 'Home');
-                await b.wait(() =>
-                    b.evaluate(
-                        `(()=>{const w=${frame}.contentWindow,s=w.litrynPreview?.selectionState();return s?.nativeSelection?.collapsed===true&&s.focusPage===0&&!!w.litrynCaret.state()})()`,
-                    ),
-                );
-                await sample();
-                await b.repeat('Delete', presses, 33);
-                await ready();
-                await b.wait(() => b.evaluate(`!!${frame}.contentWindow.litrynCaret.state()`));
-                const log = await sampled();
-                assert.ok(log.length > presses, `${log.length} frames sampled`);
-                // What Delete took: the example's bytes from the first that differ.
-                const left = await source();
-                let at = 0;
-                while (at < left.length && left[at] === example[at]) ++at;
-                const taken = example.slice(at, at + example.length - left.length);
-                assert.notEqual(taken, '', 'Delete took text');
-                const before = example[at - 1];
-                for (let undo = 0; undo < presses && (await source()) !== example; ++undo) {
-                    await click(hook('edit.undo'));
-                    await ready();
-                }
-                await until(example);
-                const moved = moves(log);
-                assert.equal(
-                    moved.stale,
-                    null,
-                    `a caret drawn off its layout: ${JSON.stringify(moved.stale)}`,
-                );
-                return { log, pages: moved.pages, taken, before };
-            };
-            for (const [place, presses, where] of [
-                ['start', 16, "at the start of the first page's last line"],
-                ['end', 12, "at the end of the first page's last line"],
-                ['past', 12, "from a click past the end of the first page's last line"],
-            ]) {
-                stage = `Delete held ${where} keeps the caret on that page`;
-                const { log, pages, taken, before } = await holdDelete(place, presses);
-                assert.deepEqual(pages, [], `the caret moved to ${JSON.stringify(pages)}`);
-                assert.ok(
-                    log.every((f) => f.drawn === null || f.drawn === 0),
-                    JSON.stringify(log.filter((f) => f.drawn !== null && f.drawn !== 0)),
-                );
-                // From the line's end the space hanging there stays: Delete takes what follows it.
-                if (place !== 'start')
-                    assert.ok(
-                        /\s/.test(before) && /^\S/.test(taken),
-                        `Delete takes the next line's first letter: ${JSON.stringify({ before, taken })}`,
-                    );
-                console.log(`PASS ${stage}`);
-            }
-            // Negative control: the same reading sees a caret drawn on a page its publication's
-            // selection is not on, here the caret's line copied by hand onto the summary page.
-            stage = 'the per-frame reading sees a caret drawn off its layout';
-            {
-                await sample();
-                await b.evaluate(
-                    `(()=>{const w=${frame}.contentWindow,pages=w.document.querySelectorAll('svg.page'),l=w.document.querySelector('[data-native-edit=caret]').cloneNode();delete l.dataset.nativeEdit;l.dataset.control='';pages[2].append(l);pages[2].scrollIntoView({block:'center'});w.litrynCaret.place(l);})()`,
-                );
-                await b.wait(() =>
-                    b.evaluate(
-                        `window.__held.log.some((f)=>f.drawn===2)&&window.__held.log.length>3`,
-                    ),
-                );
-                const log = await sampled();
-                const moved = moves(log);
-                assert.notEqual(moved.stale, null, JSON.stringify(log.slice(-6)));
-                await b.evaluate(
-                    `${frame}.contentDocument.querySelector('line[data-control]')?.remove()`,
-                );
-                console.log(`PASS ${stage}`);
-            }
             assert.deepEqual(b.errors, []);
             console.log(
                 'PASS balanced columns: the example opens balanced; Properties and Apply columns ' +

@@ -275,6 +275,44 @@ so that no scope around it wins: `\format(font-weight: 400){…}`, `\format(ital
 `ab \format(heavy){\format(font-weight: 400){cd} ef}`), as Word writes direct formatting over a
 style.
 
+### Paragraph kinds
+
+Heading 1 to 6, List, Numbered list and Quote act on every paragraph the selection touches, a
+caret's paragraph alone, on the page or in Source (`litryn_live_paragraph_kind_apply` in
+`live_session_format.c`, op 119 `paragraph_kind`); a Source caret on a construct's header reaches
+its body's first paragraph (`litryn_authored_header_body`). Each paragraph is proved as the
+selection's formats are, and its bytes stay exact, formatting, comments and line breaks included;
+all of the changes commit together, one transaction and one Undo step. A heading wraps each
+paragraph in its own `\heading{…}`, level 1 unwritten, `level: N` otherwise (`level:N` in compact
+source); a heading already changes only its `level:` and one already that level is left. A
+paragraph in a `\block` takes its heading inside the block, which passes it its properties; one
+among others in a `\block` or `\format` body is the bytes between its separators there. A list
+makes all of them one `\list{…}` (`\list(kind: numbered){…}`), each paragraph, or its own scope
+whole, one `\item{…}` on a line of its own; the spaces and line endings between two paragraphs
+become one line ending, and anything else there (a comment line) stays between their items. A
+quote writes one `\quote{…}` round all of them, what lies between kept. Line endings follow the
+source's, and a closer after a comment goes on a line of its own. Items already are a list's, so
+List over items writes nothing. A paragraph in a list item, a table cell or a caption keeps its
+kind (UNSUPPORTED_STRUCTURED_BOUNDARY), and a result that would not parse as cleanly as the source
+(a heading inside a `\emph` across paragraphs) refuses, nothing written. A caret on an empty line
+or in an empty paragraph takes the kind's skeleton to type over (`kindSkeleton` in
+`vocabulary_source.ts`).
+
+### Properties over a selection
+
+A field set in Properties for text acts on the selection it was set over
+(`litryn_live_paragraph_fields_apply`, op `paragraph-fields`). A text property (LANGUAGE §6's text
+class: font, size, colour, language, OpenType features, tracking) set on selected text, on the page
+or in Source, is a `\format(name: value){…}` round the selected text of each paragraph it touches
+(`litryn_authored_options_format_range_plan`), `name:value` in compact source, planned as Strong is
+over the same selection. A text property from a caret, and every paragraph field, composition field
+and box option, is written on each paragraph the selection touches, among its own scope's options or
+in a new `\block` round it, as for one paragraph. Every change is checked together: the result must
+parse as cleanly as the source and a bound value must be of the field's kind, else nothing is
+written; all of it is one transaction and one Undo step. Reset removes the field from each paragraph
+touched. The style bar's style, Clear Overrides, Update Style from Selection and New Style from
+Selection act on one paragraph, and refuse a selection of several.
+
 ### Ranges
 
 `LITRYN_LIVE_EDIT_REPLACE_RANGE` replaces a range with a literal payload; with none it is the
@@ -466,6 +504,13 @@ goes first, and one leaving the text empty refuses (UNSUPPORTED_EMPTY_BLOCK).
   the caret is at the rest's first text. A rest starting at a call holding no text (a mark, an
   object, a reference, a field), or a selection ending at a scope's edge, refuses
   (UNSUPPORTED_STRUCTURED_BOUNDARY).
+- A text's edges are where it stops showing. Whitespace, a `\space` of no kind and a line break
+  show nothing at a paragraph's edge, so Enter before only those is Enter at the end, and after
+  only those Enter at the start; the heading, item or caption keeps them as written
+  (`\heading{Title|\space}` → `\heading{Title\space}⏎⏎\blankline`). A space typed at a
+  heading's end is invisible, so Enter just before it is at the end the person sees. Word would
+  split there and leave a second heading holding only the space; a heading that shows nothing
+  has no text, and Litryn has no empty heading.
 
 Enter over a selection holding a note's whole mark or a whole inline object, in an ordinary
 paragraph of a story's or block's flow, deletes it as written and breaks there
@@ -726,26 +771,11 @@ strictly changes rank. Where they stand on two lines (a soft wrap, or a word hyp
 position is the next line's start, where typing appears, as Word's caret is: Right onto it stands
 there (downstream), Left onto it from that line stays there and the next Left leaves it, Home on
 that line gives it; only End (`litryn_native_edit_line_edge`) or a click there gives the line
-end's own place (upstream), the caret staying on the line clicked.
-
-Where a line wraps softly at a space, its end is after the space hanging there, as in Word: the
-space is a cell of no width with a stop after it (`litryn_native_edit_hanging`). End and a click
-past the line's end (`litryn_native_edit_past_line_end`) put the caret there, drawn at the line's
-end (upstream); Home on the next line gives the same byte offset at that line's start
-(downstream). A click on the last letter's right half stands before the space. Shift+End selects
-through the space, and Right from the upstream place moves past the next line's first letter.
-Delete there takes that letter and the caret keeps its place while the line still wraps there
-(`litryn_authored_edit_post_selection.upstream`). A line ending in a hard break ends before the
-break and a hyphenated one after its hyphen, where Delete leaves the caret at the next line's
-start. A right-to-left or turned line's hanging space has no stop.
-
-At a target's end a Text caret continues into the adjacent Text of its navigation group (a
-read-only publication-local partition). Where two Texts of one paragraph meet (a format, a link)
-the two edges are one position, passed in one step. A paragraph's and a table cell's start and end
-are places of their own, as in Word, though the end of one and the start of the next share a
-logical offset (`paragraph_start`, `one_position` in `src/native_edit.c`): Right goes from one to
-the other and Left back, and a letter typed goes to the side the caret stands on. Fallback inspects
-only the immediate neighbour, through a blank, or line ±1. Up/Down pick the nearest x on the adjacent line of the group. A line with no cell (a list marker's) is crossed
+end's own place (upstream), the caret staying on the line clicked. At a target's end a Text caret
+continues into the adjacent Text of its navigation group (a read-only publication-local
+partition), skipping the shared boundary;
+fallback inspects only the immediate neighbour, through a blank, or line ±1. Up/Down pick the
+nearest x on the adjacent line of the group. A line with no cell (a list marker's) is crossed
 (`lines_adjacent` in `src/native_edit.c`). Adjacency is reading order through columns, lanes and
 bands; stretches of one row beside a wrap are one row, so a both-sides wrap in a one-line column
 steps stretch by stretch and one-line lanes of unequal heights can merge. Different meanings tied
