@@ -174,7 +174,7 @@ try {
             pageId: 'a',
             shape: 'rectangle',
             lengths: [signed(1), signed(6), signed(4), signed(1), signed(0)],
-            rgb: [10, 20, 30],
+            rgb: [0, 0, 0],
         },
         // A drawn shape has no id: it is node 2, after page a's two frames.
         { kind: 'page-tree', action: 'delete', ids: ['#2'] },

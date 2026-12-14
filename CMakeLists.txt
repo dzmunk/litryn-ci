@@ -15,9 +15,11 @@ add_compile_options("$<$<COMPILE_LANG_AND_ID:C,GNU,Clang,AppleClang>:-ffp-contra
 # providers made a Field Notes render about 6% faster (median of back-to-back replays) and 9% at
 # best, for slower links.
 option(LITRYN_WASM_LTO "Link-time optimization for Emscripten release builds" ON)
+# Link-time optimization generates code at the link, so the link reports a frame past its budget
+# (docs/VALIDATION.md "Stack"), and its warnings are errors as the compiler's are.
 if(EMSCRIPTEN AND LITRYN_WASM_LTO AND CMAKE_BUILD_TYPE STREQUAL "Release")
     add_compile_options(-flto)
-    add_link_options(-flto)
+    add_link_options(-flto "LINKER:--fatal-warnings")
 endif()
 
 include(cmake/Options.cmake)
@@ -26,7 +28,9 @@ include(cmake/Options.cmake)
 # the CLI's cold compile and the native worker's typing took 4 to 6 % less CPU on x86-64 and
 # aarch64 (EDITOR_PERFORMANCE "Native builds"). Every test and benchmark program would link the
 # whole engine with ThinLTO too, a tenfold longer build, so a build with them links as before.
-# GCC's link-time optimization made the same programs slower, so GCC builds without it. ThinLTO
+# GCC's link-time optimization made the same programs slower, so GCC builds without it. Its code is
+# generated at the link, whose warnings, a frame past its budget among them, are errors with LLD and
+# the GNU linkers. ThinLTO
 # needs Clang for the vendored HarfBuzz's C++ too (CXX=clang++) and an archiver that reads LLVM
 # bitcode (llvm-ar; on macOS Apple Clang's own ar and libtool); a build without either links as
 # before and says so. Configure names the outcome.
@@ -52,9 +56,11 @@ if(LITRYN_NATIVE_LTO AND NOT EMSCRIPTEN AND CMAKE_BUILD_TYPE STREQUAL "Release" 
             if(CMAKE_C_COMPILER_LINKER_ID STREQUAL "AppleClang")
                 add_link_options("LINKER:-cache_path_lto,${litryn_lto_cache}")
             elseif(CMAKE_C_COMPILER_LINKER_ID STREQUAL "LLD")
-                add_link_options("LINKER:--thinlto-cache-dir=${litryn_lto_cache}")
+                add_link_options("LINKER:--thinlto-cache-dir=${litryn_lto_cache}"
+                                 "LINKER:--fatal-warnings")
             elseif(CMAKE_C_COMPILER_LINKER_ID MATCHES "^GNU(gold)?$")
-                add_link_options("LINKER:-plugin-opt,cache-dir=${litryn_lto_cache}")
+                add_link_options("LINKER:-plugin-opt,cache-dir=${litryn_lto_cache}"
+                                 "LINKER:--fatal-warnings")
             endif()
             message(STATUS "LITRYN_NATIVE_LTO: ThinLTO, linked by ${CMAKE_C_COMPILER_LINKER_ID}")
         else()
@@ -65,6 +71,28 @@ if(LITRYN_NATIVE_LTO AND NOT EMSCRIPTEN AND CMAKE_BUILD_TYPE STREQUAL "Release" 
 endif()
 
 include(cmake/Warnings.cmake)
+# Every native test program of an optimized build runs in the stack of the smallest supported host,
+# Windows' 1 MiB main thread (docs/VALIDATION.md "Stack"); unoptimized and sanitizer frames, which
+# are not shipped, are larger and get 4 MiB. 0 runs tests in the stack the shell gives.
+if(LITRYN_BUILD_TESTS AND NOT WIN32 AND NOT EMSCRIPTEN)
+    if(LITRYN_ENABLE_SANITIZERS OR
+       NOT CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
+        set(litryn_test_stack_default 4194304)
+    else()
+        set(litryn_test_stack_default 1048576)
+    endif()
+    set(LITRYN_TEST_STACK ${litryn_test_stack_default} CACHE STRING
+        "Bytes of stack each native test program runs in (0: the shell's)")
+    if(NOT LITRYN_TEST_STACK MATCHES "^[0-9]+$")
+        message(FATAL_ERROR "LITRYN_TEST_STACK=${LITRYN_TEST_STACK}: a number of bytes, or 0")
+    endif()
+    if(LITRYN_TEST_STACK GREATER 0)
+        add_executable(litryn_stack_limit tests/stack_limit.c)
+        target_compile_definitions(litryn_stack_limit PRIVATE _POSIX_C_SOURCE=200809L)
+        litryn_configure_target(litryn_stack_limit)
+        set(CMAKE_TEST_LAUNCHER "$<TARGET_FILE:litryn_stack_limit>;${LITRYN_TEST_STACK}")
+    endif()
+endif()
 include(cmake/HyphenationPacks.cmake)
 include(cmake/Providers.cmake)
 include(cmake/EngineTargets.cmake)

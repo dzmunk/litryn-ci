@@ -25,6 +25,7 @@ import {
     clickExample,
     queriesQuiet,
     withEditorBrowser,
+    openLayers,
     openSourcePane,
 } from './editor_browser_driver.mjs';
 import { hook, hookKey, jsHook } from './editor_hooks.mjs';
@@ -419,8 +420,11 @@ try {
             ))
         )
             await click(hook('pages.toggle'));
-        // Layers loads when its tab first shows.
-        await click(hook('left.layers'));
+        // A row of the list of the revision before refuses its click: the pasted page is listed.
+        await b.wait(() =>
+            b.evaluate(`document.querySelectorAll(${jsHook('pages.list', ' > li')}).length===6`),
+        );
+        await openLayers(b);
         await click(`${hook('pages.list')} li:nth-child(1) button`);
         await b.wait(() =>
             b.evaluate(

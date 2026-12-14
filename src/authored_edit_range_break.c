@@ -1240,10 +1240,9 @@ litryn_result litryn_edit_range_heading_separation(const litryn_authored_text_ed
  * the two options as the heading writes them, so it is the same kind of heading; the id stays
  * with the first, as ids are unique, and so do the other options. *length 0 when an option is
  * written with something beside one Symbol or number (`out` holds BREAK_HEADER bytes). */
-litryn_result litryn_edit_range_heading_header(const litryn_authored_text_edit_request *r,
-                                               litryn_authored_handle heading, unsigned char *out,
-                                               size_t *length,
-                                               litryn_authored_edit_measurement *work)
+static litryn_result heading_header(const litryn_authored_text_edit_request *r,
+                                    litryn_authored_handle heading, unsigned char *out,
+                                    size_t *length, litryn_authored_edit_measurement *work)
 {
     static const char *const keys[] = {"level", "style"};
     litryn_authored_origin values[2] = {{0}, {0}};
@@ -1964,8 +1963,7 @@ container_break(litryn_allocator allocator, const litryn_authored_text_edit_requ
     size_t rest_header_length = 0;
     if (heading && before && after)
     {
-        status = litryn_edit_range_heading_header(r, handles[container], rest_header,
-                                                  &rest_header_length, &work);
+        status = heading_header(r, handles[container], rest_header, &rest_header_length, &work);
         if (status != LITRYN_OK || !rest_header_length)
         {
             return status != LITRYN_OK

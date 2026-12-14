@@ -12,6 +12,7 @@ import { command } from './session_command';
 import { changePublishing, queryProof, selectStory } from './session_publishing';
 import * as queries from './session_queries';
 import {
+    type ReadAt,
     completePages,
     inSlot,
     pump,
@@ -72,8 +73,9 @@ export interface SessionService extends Fields {
     waitSlot(): Promise<void>;
     /** Resolves once no request is in flight: a query, a render or completion, a command. */
     turn(): Promise<void>;
-    /** Holds the host slot for `run`, a read another owner makes at the acknowledged revision. */
-    ask<T>(run: () => Promise<T>): Promise<T>;
+    /** Holds the host slot for `run`, a read another owner makes at the acknowledged revision:
+     * a read of the revision `at` refuses, unsent, once an edit it waited behind replaced it. */
+    ask<T>(run: () => Promise<T>, at?: ReadAt): Promise<T>;
     /** Takes the writer lease (from another tab with `takeover`) and shows its document. */
     connect(takeover?: boolean): Promise<void>;
     queryPublishing(): Promise<Snapshot>;
@@ -263,7 +265,7 @@ function methods(s: Session): PropertyDescriptorMap {
         settled: value(() => settled(s)),
         waitSlot: value(() => untilSlot(s)),
         turn: value(() => untilFree(s)),
-        ask: value(<T>(run: () => Promise<T>) => inSlot(s, run)),
+        ask: value(<T>(run: () => Promise<T>, at?: ReadAt) => inSlot(s, run, at)),
         connect: value((takeover = false) => connect(s, takeover)),
         queryPublishing: value(() => queries.queryPublishing(s)),
         queryCommandSchema: value(() => queries.queryCommandSchema(s)),

@@ -228,11 +228,13 @@ typedef enum litryn_authored_lowering_issue_code
      * or named twice (LANGUAGE §2). */
     LITRYN_AUTHORED_LOWERING_SUBJECT_TWICE,
     /* Maths that does not read (LANGUAGE §12 "Maths"), in a \\( … \\) or an \\equation, located
-     * where its reading stops: a name maths has not, a form that does not match, or & and \\\\
-     * outside an equation's top level or a matrix. */
+     * where its reading stops: a name maths has not, a form that does not match, & and \\\\
+     * outside an equation's top level or a matrix, or groups, scripts and arguments nested past
+     * the bound. */
     LITRYN_AUTHORED_LOWERING_MATH_NAME,
     LITRYN_AUTHORED_LOWERING_MATH_FORM,
-    LITRYN_AUTHORED_LOWERING_MATH_ALIGN
+    LITRYN_AUTHORED_LOWERING_MATH_ALIGN,
+    LITRYN_AUTHORED_LOWERING_MATH_DEPTH
 } litryn_authored_lowering_issue_code;
 
 typedef enum litryn_authored_missing_kind

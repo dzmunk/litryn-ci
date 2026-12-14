@@ -45,12 +45,25 @@ litryn_result litryn_general_edit_same_paragraph(const litryn_source *source, li
                                                  const litryn_syntax_tree *syntax, size_t a,
                                                  size_t b, bool *same);
 
-/* Whether [from, to) holds one call alone, only blank bytes besides: *found, its extent in
- * [*start, *end). Backspace or Delete beside such a call (an object standing apart) takes it
- * whole (EDITING "The general edit"). */
+/* Whether [from, to) holds one call alone, only blank bytes besides, holding no prose text of its
+ * own: *found, its extent in [*start, *end). Backspace or Delete beside such a call (an object
+ * standing apart) takes it whole (EDITING "The general edit"); one holding text (a spread, a
+ * figure with its caption) is never taken whole. */
 litryn_result litryn_general_edit_lone_call(const litryn_source *source, litryn_u64 revision,
                                             const litryn_syntax_tree *syntax, size_t from,
                                             size_t to, size_t *start, size_t *end, bool *found);
+
+/* Whether Backspace or Delete at a caret may not take [from, to), a join's or a step's range: the
+ * key does nothing (EDITING "The general edit"). It may not where the range
+ * - holds a call whole that is a thing of its own (a figure, a table, a spread or a page written
+ *   in the text, an anchored object, a block), not part of the text around it (a text atom, an
+ *   inline scope, a `\\verb`, a field or a note's mark); a call filling the range alone, spacing
+ *   aside, is the object or field beside the caret and goes whole, unless it holds text;
+ * - passes through a figure's, a table's or a spread's edge;
+ * - holds text across a blank line, or more than one character within a paragraph. */
+litryn_result litryn_general_edit_held_call(const litryn_source *source, litryn_u64 revision,
+                                            const litryn_syntax_tree *syntax, size_t from,
+                                            size_t to, bool *found);
 
 size_t litryn_general_edit_count(const litryn_general_edit *);
 const litryn_source_edit *litryn_general_edit_edits(const litryn_general_edit *);
