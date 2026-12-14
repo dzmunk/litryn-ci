@@ -2227,38 +2227,8 @@ void litryn_live_restored_caret(litryn_live_session *s, litryn_u64 revision, siz
                                               .start_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
                                               .end_affinity = LITRYN_AUTHORED_EDIT_AFTER_PREVIOUS,
                                               .kind = LITRYN_AUTHORED_EDIT_POST_RESTORED,
-                                              .restored_start = start,
-                                              .restored_length = end - start,
                                               .space_before = space[0],
                                               .space_after = space[1]};
-}
-
-litryn_authored_edit_post_selection litryn_live_post(const litryn_live_session *s)
-{
-    return s->post;
-}
-
-void litryn_live_restored_place(litryn_live_session *s, litryn_authored_edit_post_selection place)
-{
-    const litryn_authored_edit_post_selection text = s->post;
-    place.source_id = text.source_id;
-    place.revision = text.revision;
-    place.restored_start = text.restored_start;
-    place.restored_length = text.restored_length;
-    place.space_before = text.space_before;
-    place.space_after = text.space_after;
-    place.selected = true;
-    s->post = place;
-}
-
-void litryn_live_command_begin(litryn_live_session *s)
-{
-    s->before = (litryn_authored_edit_post_selection){0};
-}
-
-litryn_authored_edit_post_selection litryn_live_before(const litryn_live_session *s)
-{
-    return s->before;
 }
 
 litryn_result litryn_live_apply(litryn_live_session *s, litryn_u64 epoch, litryn_u64 revision,
@@ -4213,16 +4183,15 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         litryn_native_publication_one_buffer(p->complete, s->policy.native->one_buffer);
         litryn_native_publication_glyph_runs(p->complete, s->policy.native->glyph_runs);
         litryn_native_publication_keep_retained(p->complete, s->policy.native->keep_retained);
-        if ((s->post.kind == LITRYN_AUTHORED_EDIT_POST_RESTORED || s->post.selected) &&
-            document_authored(s))
+        if (s->post.kind == LITRYN_AUTHORED_EDIT_POST_RESTORED && document_authored(s))
         {
             r = command_at(document_authored(s),
-                           s->post.restored_start + s->post.restored_length + s->post.space_after,
-                           false, &s->post.command_end);
+                           s->post.start + s->post.length + s->post.space_after, false,
+                           &s->post.command_end);
             if (r == LITRYN_OK)
             {
-                r = command_at(document_authored(s), s->post.restored_start - s->post.space_before,
-                               true, &s->post.command_start);
+                r = command_at(document_authored(s), s->post.start - s->post.space_before, true,
+                               &s->post.command_start);
             }
         }
     }
@@ -5117,45 +5086,6 @@ void litryn_live_discard(litryn_live_session *s)
 
 /* Shared read-only proof for literal and formatting intentions. No planner may
  * accept private source endpoints before this complete current-frame check. */
-/* Where the command's caret or selection stands (litryn_live_before), by the source places of its
- * two stops, its moving end the second; `anchor` the first's stop. */
-static litryn_result record_before(litryn_live_session *s, const litryn_native_presentation *owner,
-                                   const litryn_evaluated_snapshot *view, size_t anchor,
-                                   const litryn_native_edit_source *from,
-                                   const litryn_native_edit_source *to)
-{
-    litryn_native_edit_cell cell;
-    bool hangs = false;
-    litryn_result r = litryn_native_edit_read_cell(owner->interaction.geometry, anchor / 2, &cell);
-    if (r == LITRYN_OK && anchor % 2)
-    {
-        r = litryn_native_edit_hanging(owner->interaction.geometry, anchor / 2, &hangs);
-    }
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    const litryn_forward_target_kind kind =
-        ((const litryn_forward_target *)owner->edits.targets.data)[cell.target].kind;
-    const bool backward = to->position < from->position;
-    const litryn_native_edit_source *first = backward ? to : from;
-    const litryn_native_edit_source *last = backward ? from : to;
-    s->before = (litryn_authored_edit_post_selection){
-        .source_id = view->identity.source_id,
-        .revision = view->identity.revision,
-        .start = first->position,
-        .length = last->position - first->position,
-        .start_affinity = first->affinity,
-        .end_affinity = last->affinity,
-        .kind = kind == LITRYN_FORWARD_TARGET_BLANKLINE ? LITRYN_AUTHORED_EDIT_POST_BLANKLINE
-                : kind == LITRYN_FORWARD_TARGET_GAP || kind == LITRYN_FORWARD_TARGET_EMPTY_STORY
-                    ? LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START
-                    : LITRYN_AUTHORED_EDIT_POST_TEXT,
-        .upstream = hangs,
-        .backward = backward};
-    return LITRYN_OK;
-}
-
 litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit_target id,
                                         native_selection *out)
 {
@@ -5300,14 +5230,6 @@ litryn_result litryn_live_selection_get(litryn_live_session *s, litryn_live_edit
     }
     size_t first_target = anchor.target;
     size_t last_target = focus.target;
-    if (!s->before.source_id.value && left.position != SIZE_MAX && right.position != SIZE_MAX)
-    {
-        r = record_before(s, owner, &view, id.anchor, &left, &right);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-    }
     if (left.position > right.position)
     {
         first_target = focus.target;

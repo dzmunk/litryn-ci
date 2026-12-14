@@ -3,8 +3,31 @@
 // pressed, at the selection the page then shows.
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { clipboard, commandsOver } from '../testing/page_commands';
+import { createRegistry, type CommandContext } from '../commands/registry';
+import { commandSpecs } from '../commands/specs';
+import { createEvents } from '../state/events';
+import { initialState } from '../state/slices';
+import { createStore } from '../state/store';
 import { completing } from '../testing/held_completion';
+
+/** The editor's commands over the session and the page. */
+function commandsOver(services: object, message: (text: string) => void) {
+    const { store, writers } = createStore(initialState());
+    const context = {
+        services,
+        workspace: writers.workspace,
+        state: () => store.get(),
+        events: createEvents(),
+        notify: message,
+    } as unknown as CommandContext;
+    return createRegistry(commandSpecs, context, store, writers.feedback);
+}
+
+const clipboard: string[] = [];
+Object.defineProperty(globalThis, 'navigator', {
+    value: { clipboard: { writeText: async (text: string) => void clipboard.push(text) } },
+    configurable: true,
+});
 
 test('Strong over a selection is made before the text typed after it', async () => {
     const c = await completing(commandsOver);
@@ -77,7 +100,7 @@ test('a command whose turn never comes is not run, and is said', async () => {
     const c = await completing(commandsOver);
     c.type('a');
     const made = c.commands.run('edit.undo');
-    c.input.interrupt('cancelled');
+    c.input.interrupt('pointer');
     assert.equal((await made).kind, 'refused');
     await c.end();
     assert.deepEqual(c.landed, []);

@@ -2,7 +2,7 @@
 // (EDITOR_APP "Composition and platform input"). Terminal protocols are observed independently of
 // the visual sink. No current DOM/EditContext text is read to infer the final payload.
 import { say } from '../messages/say';
-import { placesOf, remote, type Projection } from './source_projection';
+import { remote, type Projection } from './source_projection';
 
 const encoder = new TextEncoder();
 
@@ -43,8 +43,7 @@ function begin(c: Composing, event: Event) {
         cancel(c);
         return;
     }
-    const { busy, pending, following } = deps.session;
-    if (busy || pending.length || following.length || deps.input.active) {
+    if (deps.session.busy || deps.session.pending.length) {
         deps.message(say('session.typing-backlog'));
         return;
     }
@@ -81,11 +80,10 @@ function complete(c: Composing) {
         cancel(c);
         return;
     }
-    const changes = p.draft,
-        places = p.start && p.view && placesOf(p.start, p.view.state);
+    const changes = p.draft;
     p.composing = false;
     p.draft = p.start = null;
-    if (changes) p.deps.session.queueSource(changes, '', 0, places ?? undefined);
+    if (changes) p.deps.session.queueSource(changes);
     p.deps.status();
     void p.deps.session.pump();
 }

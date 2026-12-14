@@ -218,6 +218,13 @@ if(LITRYN_BUILD_EDITOR)
         set_tests_properties(litryn.editor_serialization PROPERTIES
             LABELS "text_display;editor;integration"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 120)
+        if(LITRYN_INSPECTION_ASSETS)
+            add_test(NAME litryn.editor_publication_reuse COMMAND "${LITRYN_NODE_EXECUTABLE}"
+                "${CMAKE_CURRENT_SOURCE_DIR}/tests/editor_publication_reuse.mjs"
+                "$<TARGET_FILE:litryn_editor_worker>" "${LITRYN_INSPECTION_ASSETS}")
+            set_tests_properties(litryn.editor_publication_reuse PROPERTIES LABELS "text_display;editor;integration"
+                WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 300)
+        endif()
         add_test(NAME litryn.explicit_ownership COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/explicit_ownership.mjs"
             "$<TARGET_FILE:litryn>" "$<TARGET_FILE:litryn_editor_worker>")
@@ -313,7 +320,7 @@ if(LITRYN_BUILD_EDITOR)
             add_test(NAME litryn.native_packet_replay_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet_replay_wasm.mjs"
                 "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}")
-            set_tests_properties(litryn.native_packet_replay_wasm PROPERTIES LABELS "reader;editor;runtime;text_display;integration"
+            set_tests_properties(litryn.native_packet_replay_wasm PROPERTIES LABELS "editor;runtime;text_display;integration"
                 TIMEOUT 120 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}")
         endif()
     endif()
