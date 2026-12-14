@@ -1,0 +1,9 @@
+Hyphenation patterns for Irish (ga), version 1.0 (2004-01-23:15:46:12 CST).
+Copyright (C) 2004-2015 Kevin P. Scannell
+Authors: Kevin P. Scannell.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-ga.tex is the original source, and upstream/hyph-ga.pat.txt and upstream/hyph-ga.hyp.txt its plain patterns and exceptions, copied unchanged.
+Litryn's packs/ga.hyph is generated from hyph-ga.pat.txt and hyph-ga.hyp.txt by tools/compile_hyphenation.py.
+
+Licence: MIT, chosen among those the file offers (MIT, GPL-2.0-or-later); see LICENSE.

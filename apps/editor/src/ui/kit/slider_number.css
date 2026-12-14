@@ -1,0 +1,20 @@
+.kit-slider-number__number {
+    flex: 0 0 var(--kit-slider-number-width);
+}
+.kit-slider-number__slider {
+    min-width: 0;
+    flex: 1;
+    accent-color: var(--c-accent);
+}
+.kit-slider-number__slider:focus-visible {
+    outline: var(--focus-ring);
+    outline-offset: var(--focus-inset);
+}
+.kit-slider-number__ends {
+    display: flex;
+    grid-column: 2;
+    justify-content: space-between;
+    margin-left: calc(var(--kit-slider-number-width) + var(--s-2));
+    color: var(--c-fg-3);
+    font-size: var(--fs-xs);
+}
