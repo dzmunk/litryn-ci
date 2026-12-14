@@ -50,7 +50,7 @@ static litryn_result strut(void *user, const litryn_line_geometry_strut_request 
     {
         return LITRYN_ERROR_OUT_OF_MEMORY;
     }
-    *out = (litryn_line_geometry_strut){s->above, s->below};
+    *out = (litryn_line_geometry_strut){.above_baseline = s->above, .below_baseline = s->below};
     if (s->invalid == 3)
     {
         out->above_baseline = -1;
