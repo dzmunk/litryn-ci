@@ -866,6 +866,54 @@ static void layout_many_columns(void)
     litryn_math_layout_destroy(&l);
 }
 
+/* A formula's length has no bound, only a piece's: past LITRYN_MATH_EXTENT from the formula's start
+ * each piece still stands where the one before ends, and one piece is laid out up to the extent
+ * and refused at the first character past it. */
+static void layout_extent(void)
+{
+    const litryn_math_face face = fake_face();
+
+    enum
+    {
+        TERMS = 4000
+    };
+
+    static char text[4 * TERMS + 1];
+    size_t at = 0;
+    for (int t = 0; t < TERMS; ++t)
+    {
+        at += (size_t)snprintf(text + at, sizeof(text) - at, "%sx", t ? " + " : "");
+    }
+    litryn_math_layout l = lay(text, false, &face);
+    CHECK(l.piece_count == TERMS && l.glyph_count == 2 * TERMS - 1);
+    CHECK(l.width > 4 * LITRYN_MATH_EXTENT);
+    const int64_t step = l.pieces[2].start - l.pieces[1].start;
+    for (size_t p = 2; p + 1 < l.piece_count; ++p)
+    {
+        CHECK(l.pieces[p].start - l.pieces[p - 1].start == step);
+        CHECK(l.glyphs[2 * p].x - l.pieces[p].start == l.glyphs[2].x - l.pieces[1].start);
+    }
+    litryn_math_layout_destroy(&l);
+    l = lay("xx", false, &face);
+    const int64_t advance = l.glyphs[1].x - l.glyphs[0].x;
+    litryn_math_layout_destroy(&l);
+    const size_t most = (size_t)(LITRYN_MATH_EXTENT / advance);
+    CHECK(most + 1 < sizeof(text));
+    memset(text, 'x', most + 1);
+    text[most] = 0;
+    l = lay(text, false, &face);
+    CHECK(l.piece_count == 1 && l.width <= LITRYN_MATH_EXTENT);
+    litryn_math_layout_destroy(&l);
+    text[most] = 'x';
+    text[most + 1] = 0;
+    litryn_math_tree tree = parse_ok(text, false);
+    litryn_math_layout_report report;
+    CHECK(litryn_math_layout_build(litryn_allocator_system(), &tree, (const unsigned char *)text,
+                                   &face, false, &l, &report) == LITRYN_OK);
+    CHECK(report.problem == LITRYN_MATH_LAYOUT_EXTENT && !l.glyphs && report.length == most + 1);
+    litryn_math_tree_destroy(&tree);
+}
+
 int main(void)
 {
     parse_atoms();
@@ -875,6 +923,7 @@ int main(void)
     layout_oracle();
     layout_kerns_and_wide_accents();
     layout_many_columns();
+    layout_extent();
     math_breaks();
     math_glue();
     layout_allocation_failure();

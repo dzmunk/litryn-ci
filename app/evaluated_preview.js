@@ -818,6 +818,7 @@ const litrynBuildPreview = async (
         encoded = null,
         selection = expected,
         typed = false,
+        word = false,
     ) => {
         if (!active) return;
         if (!nativeSelection || editController || nativeSelection !== expected) {
@@ -871,6 +872,7 @@ const litrynBuildPreview = async (
                     action,
                     value,
                     typed,
+                    word,
                 );
                 continuing = reply.continuing === true;
                 if (reply.committed) {
@@ -949,7 +951,7 @@ const litrynBuildPreview = async (
                 const next = deletionStop(focus, forward, word);
                 // Typed: held, its deletions are one Undo step (EDITOR_APP "Typing and Undo").
                 if (next === null) {
-                    void submit('', action, nativeSelection, null, nativeSelection, true);
+                    void submit('', action, nativeSelection, null, nativeSelection, true, word);
                     return;
                 }
                 if (refusedStop(next)) {
@@ -959,7 +961,7 @@ const litrynBuildPreview = async (
                 // The key with the range to the stop it reaches: the session moves its far end
                 // past a stop inside a grapheme (EDITING "Unicode boundaries").
                 const deletion = geometry.editRange(focus, next, false);
-                void submit('', action, nativeSelection, null, deletion, true);
+                void submit('', action, nativeSelection, null, deletion, true, word);
                 return;
             }
             void submit('');

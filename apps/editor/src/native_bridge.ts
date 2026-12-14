@@ -123,6 +123,7 @@ declare global {
                 action: number,
                 text: string,
                 typed?: boolean,
+                word?: boolean,
             ) => Promise<{ committed: boolean; continuing?: boolean }>;
             /** Copy, or Cut, of the selection, in its turn among the keys typed. */
             clipboard: (frame: Window, cut: boolean) => Promise<void>;

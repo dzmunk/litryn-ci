@@ -2942,6 +2942,7 @@ bytes while the rest composes ([Problems and their stand-ins](#problems-and-thei
 | Rows in inline maths | 3152 | `&` or `\\` in inline maths, or in an equation away from its top level |
 | Maths nested too deeply | 3202 | groups, scripts and arguments nested deeper than 48, at the one that opens past it |
 | Maths that cannot be set | 3153 | no maths face, or a character its face has no glyph for |
+| Maths too large to place | 3203 | a part that cannot break across lines past its size [limit](#limits), at the maths |
 | Not a maths face | 3154 | a `math-font` neither declared nor the release's, or whose face has no MATH table, at the maths it would set (at the `\contents` or `\ref` setting a title) |
 | Equation in inline text | 3307 | in a heading, a caption or a prose script |
 | Equation set at its end | 3345 | `align: end` on a numbered equation |
@@ -3875,6 +3876,7 @@ it (STATUS). Each is refused where written, with the problem named.
 | Heading levels | 1 to 6 (3044, 3171) | the outline's six levels |
 | Group nesting | 15 groups, what they hold the 16th level (3011) | *bound*: the page tree's group stack |
 | Maths nesting | 48 (3202) | *bound*: the maths layout's recursion |
+| The size of a part of maths that cannot break (an `\equation` whole) | 335 times its text's size, in a face of 1,000 units to the em as the release's is; 163 in one of 2,048 (3203) | *bound*: a glyph's place in its part, a 32-bit record shared with all text. Inline maths of any number of parts has no bound |
 | A boolean shape (`\union`, …) | 16 operands, depth 8 | *bound*: the outline clipper |
 | Syntax nesting | 64 levels of brackets and bodies (a call in an argument takes about four) | *bound*: the parser's recursion |
 | Calls in arguments | none of their own: as deep as the syntax lets them (fourteen) | memory: a value's evaluation is held within the graph's depth quota, 128 |

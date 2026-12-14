@@ -4,11 +4,11 @@
 // publication. The page keeps the keyboard throughout (EDITOR_APP "One keyboard owner").
 import { createInspectionEngine, discardInspectionEngine } from '../inspection_reader';
 import { fault, refusal, say, shown as shownText } from '../messages/say';
-import { carried, continueVisual, visualCommand } from './visual_continue';
+import { carried, continueVisual, continueWhenSettled, visualCommand } from './visual_continue';
 import { refreshFormats } from './visual_formats';
-import { type PendingKind, awaitPages, pendingInput, settling } from './visual_pending';
+import { type PendingKind, awaitPages, pendingInput } from './visual_pending';
 import { inTurn } from './visual_turns';
-import { type VisualInput, interrupt, preview, shown } from './visual_input_state';
+import { type VisualInput, interrupt, preview, settling, shown } from './visual_input_state';
 
 /** Whether a page target names the session's current document, revision and publication. */
 function currentTarget({ deps }: VisualInput, target: string[]) {
@@ -30,6 +30,7 @@ async function submit(
     action: number,
     text: string,
     typed = false,
+    word = false,
 ) {
     const { state, deps } = v;
     if (!shown(v, win) || !currentTarget(v, target)) {
@@ -45,7 +46,18 @@ async function submit(
     // panel refresh come after the request has left.
     if (deps.session.querying) await deps.session.waitSlot();
     if (!shown(v, win) || !deps.publication.upToDate()) {
+        // Other work on the text shown took the session as the reading ended (a file kept for
+        // recovery, pages completed): the edit waits for it, as a key typed during it does.
+        if (started && shown(v, win) && settling(v)) {
+            state.continuation.moved =
+                preview(v)?.selectionState().nativeSelection?.collapsed === false;
+            state.continuation.hold({ text, action, word, paste: !typed && !action });
+            void continueWhenSettled(v);
+            return { committed: false, continuing: true };
+        }
         if (started) interrupt(v, 'selection-changed', text);
+        // Text is kept for recovery; a key is asked for again.
+        if (!started || !text) deps.message(say('input.retype'));
         return { committed: false };
     }
     const result = await visualCommand(v, target, action, text, typed);
@@ -201,7 +213,8 @@ export function installFrameBridge(v: VisualInput) {
         report: (win, text) => {
             if (shown(v, win)) deps.message(String(text).slice(0, 512));
         },
-        submit: (win, target, action, text, typed) => submit(v, win, target, action, text, typed),
+        submit: (win, target, action, text, typed, word) =>
+            submit(v, win, target, action, text, typed, word),
         clipboard: async (win, cut) => {
             if (shown(v, win)) await inTurn(v, () => clipboard(v, cut));
         },

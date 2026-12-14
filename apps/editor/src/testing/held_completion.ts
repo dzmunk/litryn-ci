@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import type { Registry } from '../commands/registry';
 import { createSessionState, releaseWaits } from '../core/session_state';
-import { pump, QUIET, settled } from '../core/session_queue';
+import { inSlot, pump, QUIET, settled, untilSlot } from '../core/session_queue';
+import { queryRecoveryFiles } from '../core/session_queries';
 import { createVisualInputService } from '../core/visual_input';
 
 Object.assign(globalThis, { window: globalThis, location: { href: 'http://editor.test/' } });
@@ -83,6 +84,10 @@ function heldSession({ shown, snapshot, win }: Page, message: (text: string) => 
         if (route === 'format-state')
             return { status: 0, format: { state: 1, on: true, off: true, reason: 0 } };
         if (route === 'extract-text') return { status: 0, clipboard: 'cut text' };
+        if (route === 'recovery-files') {
+            await pause(5);
+            return { ...snapshot(), status: 0 };
+        }
         return new Promise((resolve) => {
             held.reply = () => {
                 shown.pending = false;
@@ -116,13 +121,15 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
     get busy() {
         return s.state.busy;
     },
-    querying: false,
+    get querying() {
+        return s.state.querying;
+    },
     disconnected: false,
     wantedRender: false,
     pending: s.state.pending,
     sourceBoundary: 0,
     settled: () => settled(s),
-    waitSlot: async () => {},
+    waitSlot: () => untilSlot(s),
     ask: (run: () => unknown) => run(),
     command,
 });
@@ -158,6 +165,14 @@ type Session = ReturnType<typeof createSessionState>;
 /** Makes the commands over the session and the page, for a test that presses them. */
 type Commands = (services: object, message: (text: string) => void) => Pick<Registry, 'run'>;
 const noCommands: Commands = () => ({ run: async () => ({ kind: 'ok' }) });
+
+/** A panel's reading of the page in flight, and behind it the files kept for recovery, which take
+ * the session as it ends; resolves once both have ended. */
+async function reading(s: Session, revision: number) {
+    const panel = inSlot(s, () => pause(5));
+    await Promise.all([panel, queryRecoveryFiles(s, 'd', String(revision))]);
+    await pause(60);
+}
 
 /** The page with its completion in flight, or with `quiet` nothing in flight. */
 export async function completing(commandsOver = noCommands, quiet = false) {
@@ -210,6 +225,7 @@ export async function completing(commandsOver = noCommands, quiet = false) {
                 bridge.pending(win, action ? 'action' : 'text', action || text);
             else void bridge.submit(win, target(), action, text, true);
         },
+        read: () => reading(s, shown.revision),
         // The completion answered, then every page that brings.
         async end() {
             held.reply();

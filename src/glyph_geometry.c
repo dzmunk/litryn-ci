@@ -802,17 +802,15 @@ static litryn_result emit_glyphs(builder *b, size_t ci, size_t output_cluster,
         }
         else if (r->object && (in->flags & LITRYN_TYPESETTING_GLYPH_MATH))
         {
-            /* A maths glyph (LANGUAGE §12): its place on the maths grid from the object's
-             * origin on the baseline, materialized once; it advances nothing. */
+            /* A maths glyph (LANGUAGE §12): its place on the maths grid from its piece's start
+             * on the baseline, materialized once, moved by the piece's spaces before it in a
+             * justified line; it advances nothing. */
             const litryn_u32 grid = r->units_per_em * (litryn_u32)LITRYN_MATH_GRID;
             REQUIRE(r->units_per_em <= UINT32_MAX / (litryn_u32)LITRYN_MATH_GRID);
             litryn_layout_unit dx;
             litryn_layout_unit dy;
             TRY(litryn_layout_scale_design(in->x_offset, f->size, grid, &dx));
             TRY(litryn_layout_scale_design(in->y_offset, f->size, grid, &dy));
-            /* A piece's glyphs stand on its whole formula's grid, from that formula's origin,
-             * moved by its spaces before them in a justified line. */
-            TRY(subtract(dx, r->math_origin, &dx));
             if (f->math_delta)
             {
                 litryn_layout_unit moved;

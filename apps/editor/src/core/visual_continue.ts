@@ -3,7 +3,7 @@
 import type { Snapshot } from '../protocol';
 import { shown } from '../messages/say';
 import type { CaretMove, Intention, Turn } from './visual_continuation';
-import { type VisualInput, interrupt, preview } from './visual_input_state';
+import { type VisualInput, interrupt, preview, settling } from './visual_input_state';
 
 /** A visual command at `target`; typed text or a typed deletion names the typing run it extends
  * (Enter, action 1, is never typed). */
@@ -175,6 +175,13 @@ async function continueOnce(v: VisualInput) {
     // A command having its turn goes on with what follows when it ends.
     if (!continuation.open || continuation.commanding || v.state.completing) return;
     if (!v.deps.session.current) return;
+    // What is typed is taken only once the session is free to land it: a reading ends first, and
+    // other work on the text shown that took the session then.
+    if (v.deps.session.querying) {
+        await v.deps.session.waitSlot();
+        if (!continuation.open || continuation.commanding || v.state.completing) return;
+    }
+    if (settling(v)) return void continueWhenSettled(v);
     // A command finds its own selection; it is not awaited, for it may wait for the installation
     // that asked for this.
     const turn = continuation.takeTurn();
@@ -210,14 +217,6 @@ async function continueOnce(v: VisualInput) {
         continuation.consumeActions(action, deletion.consumed - 1);
         target = deletion.target;
         action = deletion.action;
-    }
-    // With the host slot free the command is sent in this turn.
-    if (v.deps.session.querying) {
-        await v.deps.session.waitSlot();
-        if (!continuation.open) {
-            continuation.recovery = text + continuation.recovery;
-            return;
-        }
     }
     // Pending keys typed name the typing run (EDITOR_APP "Typing and Undo"); a pending paste
     // names none, so it is an Undo step of its own and closes the run.

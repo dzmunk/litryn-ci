@@ -746,7 +746,11 @@ source pane selects the restored range, and the publication relocates the page's
 absent. Where the end has no stop, the caret takes, in order: the stop past the whitespace after it,
 before the next paragraph's text (Undo of a join); the last stop inside the restored text (a
 `\nobreak{…}` whose closing brace has none, or a restored `\blankline`); the stop before the
-whitespace before it, after the last paragraph's text (Undo of Enter before a `\quote`). Across
+whitespace before it, after the last paragraph's text (Undo of Enter before a `\quote`); the first
+text of a command standing directly after it, whose text starts inside it (Undo of Enter or typing
+before a text's first `\strong{…}`, `\heading{…}` or `\list{…}`); the last text of a command ending
+directly before it (Undo of Enter at the end of an `\item{…}`), which comes first where only it
+touches the place, the other standing after whitespace. Across
 stories an earlier of these places wins. A step restoring two places, as a join across a block's
 edge (the seam, and the block's closing or header), ends at the later one. Restored text with none of them, as a setting, a page box
 or a declaration, moves no caret: the page keeps its selection, so Properties and Settings stay on

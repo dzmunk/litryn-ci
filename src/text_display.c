@@ -1201,7 +1201,7 @@ static litryn_result math_size(litryn_quantity_length size, litryn_u32 percent,
 }
 
 /* A maths rule (LANGUAGE §12) from its glyph pair: its edges on the maths grid from its
- * object's origin on the baseline, each materialized once, drawn as a line of that width whose
+ * piece's start on the baseline, each materialized once, drawn as a line of that width whose
  * centre the writers place exactly at its top (litryn_text_rule.line_set). */
 static litryn_result math_rule(const litryn_text_display *r, const litryn_line_compose_view *c,
                                const litryn_line_compose_run *run,
@@ -1225,8 +1225,7 @@ static litryn_result math_rule(const litryn_text_display *r, const litryn_line_c
     TRY(litryn_layout_scale_design((int64_t)at->y_offset + extent->y_offset, size, grid, &top));
     const litryn_layout_unit width = top - bottom;
     REQUIRE(right > left && width > 0);
-    /* A piece's rules stand on its whole formula's grid, from that formula's origin, moved by its
-     * spaces before them in a justified line, as its glyphs are. */
+    /* Moved by its piece's spaces before it in a justified line, as the piece's glyphs are. */
     litryn_layout_unit moved = 0;
     if (dc->geometry.math_glue_delta)
     {
@@ -1234,8 +1233,8 @@ static litryn_result math_rule(const litryn_text_display *r, const litryn_line_c
                                    size, run->units_per_em, dc->geometry.math_glue_delta,
                                    at->flags >> LITRYN_TYPESETTING_GLYPH_GLUE_SHIFT, &moved));
     }
-    left += moved - run->math_origin;
-    right += moved - run->math_origin;
+    left += moved;
+    right += moved;
     /* Maths in a prose script or shifted text stands on the shifted baseline, as its glyphs do. */
     litryn_layout_unit raised;
     TRY(litryn_layout_raise(run->key.size, run->key.shift, run->key.baseline_shift, &raised));

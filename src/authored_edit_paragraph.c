@@ -2708,7 +2708,10 @@ done:
         return litryn_edit_unsupported(capability, work, out_plan, out_disposition, out_capability,
                                        out_measurement);
     }
-    litryn_authored_plan_draft_get(plan)->measurement = work;
+    if (plan)
+    {
+        litryn_authored_plan_draft_get(plan)->measurement = work;
+    }
     *out_plan = plan;
     *out_disposition = disposition;
     *out_capability = capability;

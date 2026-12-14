@@ -60,6 +60,10 @@ typedef struct litryn_authored_edit_post_selection
     /* RESTORED: [start, start + length) is the restored text, with these whitespace bytes
      * before and after it (EDITING "Undo and Redo"). */
     size_t space_before, space_after;
+    /* RESTORED: the command whose text stands inside it (`\strong{…}`, `\list{\item{…}}`) directly
+     * after it and that whitespace, its end; and the one directly before them, its start. Each is
+     * the place itself with none there. */
+    size_t command_end, command_start;
     /* Delete's caret from within a line, left at that line's soft wrap: it keeps the line's end
      * rather than the next line's start while the wrap stays there (EDITING "Keyboard navigation").
      */

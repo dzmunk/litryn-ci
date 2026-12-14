@@ -781,9 +781,9 @@ static litryn_result math_length(litryn_quantity_length size, int64_t grid, litr
 
 /* An inline maths object's run (LANGUAGE §12): its notation laid out in its run's maths face
  * (math_layout.h), once per object, and the run's piece of it (or the space between two pieces):
- * its glyphs after its space's in its one cluster, each advancing nothing, its place on the whole
- * box's grid as its offsets and its level and size in its flags; each rule as two glyph records of
- * glyph 0 (LITRYN_TYPESETTING_GLYPH_MATH_RULE), its corner then its extent. The run's extent,
+ * its glyphs after its space's in its one cluster, each advancing nothing, its place from its
+ * piece's start as its offsets and its level and size in its flags; each rule as two glyph records
+ * of glyph 0 (LITRYN_TYPESETTING_GLYPH_MATH_RULE), its corner then its extent. The run's extent,
  * height and depth are its piece's at its text's size; one piece is the whole box. */
 static litryn_result math_run(builder *b, const litryn_text_object *box,
                               litryn_typesetting_run *run)
@@ -823,8 +823,11 @@ static litryn_result math_run(builder *b, const litryn_text_object *box,
         if (parsed.problem != LITRYN_MATH_PARSED || laid.problem != LITRYN_MATH_LAID_OUT)
         {
             litryn_math_layout_destroy(&b->math);
-            return refuse(b, LITRYN_TYPESETTING_MATH_REFUSED, box->logical_start,
-                          litryn_text_object_length(box));
+            return refuse(b,
+                          laid.problem == LITRYN_MATH_LAYOUT_EXTENT
+                              ? LITRYN_TYPESETTING_MATH_EXTENT
+                              : LITRYN_TYPESETTING_MATH_REFUSED,
+                          box->logical_start, litryn_text_object_length(box));
         }
         if (b->math.piece_count != box->math_breaks + 1)
         {
@@ -851,11 +854,18 @@ static litryn_result math_run(builder *b, const litryn_text_object *box,
     /* Its stretchable spaces (litryn_math_glue): a glyph or rule after k of them moves with them.
      */
     size_t u0 = 0;
-    while (u0 < layout->glue_count &&
-           (layout->glues[u0].piece < index ||
-            (layout->glues[u0].piece == index && !layout->glues[u0].gap && gap)))
+    for (size_t past = layout->glue_count; u0 < past;)
     {
-        ++u0;
+        const size_t mid = u0 + (past - u0) / 2;
+        const litryn_math_glue *glue = &layout->glues[mid];
+        if (glue->piece < index || (glue->piece == index && !glue->gap && gap))
+        {
+            u0 = mid + 1;
+        }
+        else
+        {
+            past = mid;
+        }
     }
     size_t u1 = u0;
     while (u1 < layout->glue_count && layout->glues[u1].piece == index &&
@@ -882,7 +892,7 @@ static litryn_result math_run(builder *b, const litryn_text_object *box,
             }
             const litryn_typesetting_glyph out = {
                 .glyph = g->glyph,
-                .x_offset = (int32_t)g->x,
+                .x_offset = (int32_t)(g->x - start),
                 .y_offset = (int32_t)g->y,
                 .flags = LITRYN_TYPESETTING_GLYPH_MATH |
                          (litryn_u32)layout->percent[level]
@@ -902,7 +912,7 @@ static litryn_result math_run(builder *b, const litryn_text_object *box,
         }
         const litryn_u32 flags =
             LITRYN_TYPESETTING_GLYPH_MATH_RULE | segment << LITRYN_TYPESETTING_GLYPH_GLUE_SHIFT;
-        const litryn_typesetting_glyph pair[2] = {{.x_offset = (int32_t)r->x,
+        const litryn_typesetting_glyph pair[2] = {{.x_offset = (int32_t)(r->x - start),
                                                    .y_offset = (int32_t)r->y,
                                                    .flags = flags,
                                                    .cluster = (litryn_u32)run->first_cluster},
