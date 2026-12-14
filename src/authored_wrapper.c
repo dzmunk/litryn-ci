@@ -43,3 +43,20 @@ bool litryn_authored_wrapper_description(litryn_authored_wrapper_kind kind,
             return false;
     }
 }
+
+const char *litryn_authored_wrapper_cleared(litryn_authored_wrapper_kind kind)
+{
+    switch (kind)
+    {
+        case LITRYN_AUTHORED_WRAPPER_STRONG:
+            return "\\format(font-weight: 400){";
+        case LITRYN_AUTHORED_WRAPPER_EMPHASIS:
+            return "\\format(italic: false){";
+        case LITRYN_AUTHORED_WRAPPER_STRIKE:
+            return "\\format(strike: false){";
+        case LITRYN_AUTHORED_WRAPPER_UNDERLINE:
+            return "\\format(underline: false){";
+        default:
+            return NULL;
+    }
+}

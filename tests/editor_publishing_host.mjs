@@ -222,6 +222,18 @@ try {
     assert.equal(current.steps, 1);
     await assert.rejects(command('undo', { typing: 5 }), /Invalid typing run/);
     await assert.rejects(command('source', { changes: [], typing: 0 }), /Invalid typing run/);
+    // Formats turned at a caret go with typed text alone, a bit for each of the six wrappers.
+    const target = Array(10).fill('1');
+    for (const extra of [
+        { action: 2, formats: 1 },
+        { action: 0, formats: 64 },
+        { action: 0, formats: -1 },
+        { action: 0, formats: 0.5 },
+    ])
+        await assert.rejects(
+            command('visual', { target, text: 'x', ...extra }),
+            /Invalid visual intention/,
+        );
     await command('undo');
     current = await post('render', { sections: true });
     assert.equal(current.preview, 'current');

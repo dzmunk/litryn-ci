@@ -275,6 +275,24 @@ so that no scope around it wins: `\format(font-weight: 400){…}`, `\format(ital
 `ab \format(heavy){\format(font-weight: 400){cd} ef}`), as Word writes direct formatting over a
 style.
 
+#### Formats at a caret
+
+With no text selected a wrapper is turned on or off for the next text inserted at the caret, as
+Word's Bold is; nothing is written until then. `litryn_live_typing_style` gives the next
+`litryn_live_edit` the marks turned, a set over the wrapper kinds, and
+`litryn_live_typing_edit` plans the text in them (`app/live_session_typing.c`,
+`litryn_general_edit_format_plan`). A mark turned on is a wrapper round the text, or the text goes
+into one of its kind ending or starting at the caret (`a\strong{bc}d`, the caret after `c`'s scope).
+One turned off in a wrapper parts it there, the scopes inside it opened again round the text and
+after it (`a\strong{\emph{b|c}}d` gives `a\strong{\emph{b}}\emph{x}\strong{\emph{c}}d`); at the
+wrapper's edge the text stands beside it and nothing is parted. Where a style, a property or a
+heading sets the mark, or a `\link` would be parted, the property is cleared round the text instead
+(`\heading{a\format(font-weight: 400){x}b}`). A script takes the other one's place. Where a deletion
+just took formatting away ([below](#inside-fixed-formatting)), the marks turned change what it
+took. The text is one insertion, one Undo step, and typing goes on in its wrappers. A format query
+at a caret answers the mark text inserted there would have; it can always be turned. The session
+test `caret_formats` holds each case to its bytes.
+
 ### Paragraph kinds
 
 Heading 1 to 6, List, Numbered list and Quote act on every paragraph the selection touches, a
@@ -295,7 +313,7 @@ source's, and a closer after a comment goes on a line of its own. Items already 
 List over items writes nothing. A paragraph in a list item, a table cell or a caption keeps its
 kind (UNSUPPORTED_STRUCTURED_BOUNDARY), and a result that would not parse as cleanly as the source
 (a heading inside a `\emph` across paragraphs) refuses, nothing written. A caret on an empty line
-or in an empty paragraph takes the kind's skeleton to type over (`kindSkeleton` in
+or in an empty paragraph makes it an [empty one](#empty-blocks), the caret in it (`emptyKind` in
 `vocabulary_source.ts`).
 
 ### Properties over a selection
@@ -348,11 +366,12 @@ side has blocks (a heading, `\block`, `\quote`, list, item, note, figure) and th
   one keeping nothing goes. A comment the selection held is kept on its own line at the joined
   paragraph's end, and spacing at the edges stays, except that of two spaces brought together the
   later goes, and a line left blank between two lines of text takes its line ending with it, so
-  no blank line parts the paragraph. All of a heading's, `\block`'s or `\quote`'s text deleted
-  removes it, an empty paragraph, `\blankline`, in its place, as the language has no empty
-  heading; all of a paragraph's among others leaves `\blankline` too, and all of a story's
-  leaves its braces empty. All of a caption's text deleted leaves `\caption{}`, its label alone
-  shown.
+  no blank line parts the paragraph. All the text of a story, heading, `\block`, quote, item,
+  caption, note or cell deleted leaves its braces empty, the caret in them
+  ([empty blocks](#empty-blocks)); all of a paragraph's among others leaves `\blankline`,
+  the caret on it, also straight after a heading or an object with no blank line between
+  (`empty_line_left` in `app/live_session.c`). A `\verbatim` or a literal group left with no text
+  goes: `\blankline` stands in its place where it was its paragraph's only text.
 - Enter: the selection goes and each end keeps its scopes, the start's closed, a blank line, the
   end's opened again. A wrapper, link or heading holding both ends is split too, the heading's
   second half written with its `level` and `style` and no id, as Enter in a heading writes it; an
@@ -515,8 +534,7 @@ goes first, and one leaving the text empty refuses (UNSUPPORTED_EMPTY_BLOCK).
   only those Enter at the start; the heading, item or caption keeps them as written
   (`\heading{Title|\space}` → `\heading{Title\space}⏎⏎\blankline`). A space typed at a
   heading's end is invisible, so Enter just before it is at the end the person sees. Word would
-  split there and leave a second heading holding only the space; a heading that shows nothing
-  has no text, and Litryn has no empty heading.
+  split there and leave a second heading holding only the space.
 
 Enter over a selection holding a note's whole mark or a whole inline object, in an ordinary
 paragraph of a story's or block's flow, deletes it as written and breaks there
@@ -545,11 +563,45 @@ paragraphs, the earlier one's kind kept: the heading goes, with the line endings
 written after it apart, and one space or tab at the seam stays (Delete at the paragraph's end gives
 the same bytes); after a block, the block's join below takes it. At the start of a heading that
 begins its text nothing is before it, and the key changes nothing. Backspace never takes a heading's
-kind away and leaves its text a paragraph of its own. Deleting all of a heading's or caption's text refuses here
-(UNSUPPORTED_EMPTY_BLOCK), the language having no empty heading (3301); the general edit then
-removes the heading for an empty paragraph, and leaves a caption `\caption{}`. Scopes stay as
-written; bytes the join would fuse refuse. The empty story's two-paragraph rewrite
-(`two_paragraphs` in `app/live_session.c`) applies only to an insertion.
+kind away and leaves its text a paragraph of its own. Deleting all of a heading's or caption's text
+leaves its braces empty. Scopes stay as written; bytes the join would fuse refuse. Keys in a block
+with no text are [empty blocks'](#empty-blocks).
+
+### Empty blocks
+
+A block that shows nothing is one empty line ([LANGUAGE](LANGUAGE.md#empty-blocks)) with one caret
+stop, an EMPTY_STORY target and a BLANK_PARAGRAPH cell whatever the kind: after its number, label or
+marker, else at the line's start. Typing writes in the braces, any spaces they hold kept after the
+text and any line endings before it. The edits that empty a block (above) leave the caret at that
+stop.
+
+| Empty | Enter | Backspace, Delete |
+| --- | --- | --- |
+| heading | an empty paragraph after it, with the caret | the heading goes |
+| `\block`, `\quote`, story | a second empty paragraph in it, with the caret | the block goes; a story keeps its line |
+| item | the list ends there, an empty paragraph | [the item's](#enter-in-a-heading-or-a-list-item) |
+| figure's caption | an empty paragraph after the figure | nothing |
+| table's caption | refused: no paragraph can follow it in its table | nothing |
+| note | a second empty paragraph in it | nothing; its mark's deletion takes the note |
+| cell | `\newline` | nothing |
+
+A heading, `\block` or quote that goes takes with it the blocks around it holding nothing else, and
+one blank line stays between the text on either side: the one after it, else the one before, else
+one is written. Backspace puts the caret at the stop before it, Delete at the stop after; with no
+such stop the key does nothing (`empty_block_delete` in `app/live_session.c`,
+`litryn_general_edit_empty_block`).
+
+A `\blankline` holds the caret in an item or a cell too; one standing first in an item or a labelled
+block is its number's or label's line. Taken away, whatever stands beside it (a break, a table, a
+figure), it puts the caret at the stop before it for Backspace, after it for Delete, else at the one
+on the other side (`landing_beside`). On any of these lines the caret is as high as the line is with
+a letter, also where the leading is less than the font's height. On a centred line, as a figure's
+caption of one line is, the caret stands in the middle, and the first letter spreads both ways from
+it.
+
+One case has no caret: a bare cell whose only text is deleted while a drawn object stands in it
+(`Mark \ellipse(anchor: free, …)` in a `\row`). The deletion commits and Undo restores the text;
+new text there is typed in Source.
 
 ### Fixed-format leaves
 
@@ -573,18 +625,18 @@ container (row, cell, item, caption) is a boundary. This serves wrappers and nam
 and composition in a container refuse. A `\quote` is a block. A row or item on its own lines is
 transparent to the edge scan, so a line break typed there is `\newline`.
 
-In a cell, Enter with both ends in it is a typed line break; a range into another cell
-[clears the cells](#clearing-cells).
-Emptying a written `\cell(…){…}` leaves `{}`, a bare cell `\cell{}` taking the caret; a deletion
-leaving an item with no text leaves `\item{}`, and one leaving a heading or caption with none
-refuses (`litryn_authored_container_delete_plan`).
-A cell turned by `rotation` (LANGUAGE §8) edits as upright; its source-break cell has no stops; the
-empty line a final break opens is bent as the nearest earlier line (`turned_cell_breaks`). An empty
-line's hard-line stop starts a deletion as a cluster's does (`litryn_native_edit_adjacent`), so
-Backspace or Delete there takes that `\newline`; on an empty first or last line they go collapsed
-(`cell_empty_line_backspace`). The session tests `quote_editing`, `container_text_editing`,
-`table_cell_deletion`, `turned_cell_deletion`, `cell_enter_and_empty` and `cell_edges_and_formats`
-hold each placement to the bytes of the construct written inside a Paragraph.
+In a cell, Enter with both ends in it is a typed line break; a range into another cell [clears the
+cells](#clearing-cells). Emptying a written `\cell(…){…}` leaves `{}`, a bare cell `\cell{}` taking
+the caret; a deletion leaving a heading, an item or a caption with no text leaves its braces empty
+(`litryn_authored_container_delete_plan`). A cell turned by `rotation` (LANGUAGE §8) edits as
+upright; its source-break cell has no stops. An empty line of a turned cell or on a path stands
+turned at the place its first letter takes (`litryn_glyph_geometry_view.empty_turns`), and holds the
+caret there. An empty line's hard-line stop starts a deletion as a cluster's does
+(`litryn_native_edit_adjacent`), so Backspace or Delete there takes that `\newline`; on an empty
+first or last line they go collapsed (`cell_empty_line_backspace`). The session tests
+`quote_editing`, `container_text_editing`, `table_cell_deletion`, `turned_cell_deletion`,
+`cell_enter_and_empty` and `cell_edges_and_formats` hold each placement to the bytes of the
+construct written inside a Paragraph.
 
 ### Publication and evidence
 
@@ -729,12 +781,12 @@ adjacent stop (`litryn_native_edit_adjacent`), or the key alone where there is n
 ### Relocation
 
 After commit only the plan's exact caret relocates: source ID, new revision, position and affinity
-must match exactly one new stop (POST_BLANKLINE a marker's start, BEFORE_NEXT; POST_PARAGRAPH_START a
-fresh GAP or caret line). No old index is reused; no or several matches publish no selection,
-except for Undo and Redo, below. Evidence survives a derived failure for a same-revision retry. The
-caret stands after typed text, at a deletion's start, at the new paragraph's text after Enter (past
-whitespace and comment lines), on the new empty paragraph after Enter at an end; a format keeps its
-selection.
+must match exactly one new stop (POST_BLANKLINE a marker's start, BEFORE_NEXT; POST_PARAGRAPH_START
+a fresh GAP or caret line; a collapsed POST_TEXT the caret line of the body it emptied). No old
+index is reused; no or several matches publish no selection, except for Undo and Redo, below.
+Evidence survives a derived failure for a same-revision retry. The caret stands after typed text, at
+a deletion's start, at the new paragraph's text after Enter (past whitespace and comment lines), on
+the new empty paragraph after Enter at an end; a format keeps its selection.
 
 ### Undo and Redo
 
@@ -1044,11 +1096,11 @@ between them.
 
 ### Clearing
 
-Deleting all visible text of a Paragraph among others writes one `\blankline` for its text and
-the scopes it empties, keeping suppressed exterior bytes; a story's only text empties its braces
-([One journal](#one-journal)). The range must be exactly the visible extent; it skips the survivor
-pass. It is one structural transaction expanding only through whole comment-free fixed scopes:
-`  \strong{Hello} \emph{world}   ` → `  \blankline   ` (marker 2); with a leading CRLF or CR the
+Deleting all visible text of a Paragraph among others writes one `\blankline` for its text and the
+scopes it empties, keeping suppressed exterior bytes; a story's or a block's only text empties its
+braces ([empty blocks](#empty-blocks)). The range must be exactly the visible extent; it skips the
+survivor pass. It is one structural transaction expanding only through whole comment-free fixed
+scopes: ` \strong{Hello} \emph{world} ` → ` \blankline ` (marker 2); with a leading CRLF or CR the
 marker follows it. Visible survivors prevent clearing (deleting X in `a X` keeps `a\space`); a
 canonical single marker may clear as a no-op.
 
@@ -1068,7 +1120,7 @@ paragraph's start). A `\link` behaves alike, deleted with its target (`a\link(in
 line end left before a forced break, or hidden trivia preventing exact envelope removal, refuses.
 
 The caret keeps the style of the wrappers such a deletion took away, a link's apart
-(`litryn_live_keep_style`): text typed at once, in the deletion's typing run with nothing between
+(`litryn_live_typing_style`): text typed at once, in the deletion's typing run with nothing between
 (EDITOR_APP "Typing and Undo"), is written in them again (`ad`, then `a\strong{x}d`), the caret
 going on inside them, and typing on there joins that Undo step. A caret move, any other change or
 typing in Source drops the style; nothing is written into the source until text is typed.
