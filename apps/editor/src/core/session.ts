@@ -1,0 +1,307 @@
+// The session service: the one owner of the current document, its queue of source intentions,
+// the host slot its queries share and the native commands made of presses (EDITOR_APP
+// "Ownership and commit boundary"). It holds the writer lease of the tab it runs in.
+import type { ChangeSet } from '@codemirror/state';
+import { ConnectionLost, fault, say } from '../messages/say';
+import type { ProofRequest, PublishingChange, Snapshot } from '../protocol';
+import type { RenderSchedule } from './render_schedule';
+import { browserStorage } from '../state/preferences';
+import { licenseEmbedding, loadLicences } from '../state/embedding_licences';
+import { adopt } from './session_adopt';
+import { command } from './session_command';
+import { changePublishing, queryProof, selectStory } from './session_publishing';
+import * as queries from './session_queries';
+import {
+    completePages,
+    inSlot,
+    pump,
+    queueSource,
+    scheduleRender,
+    settled,
+    sourceBarrier,
+    untilFree,
+    untilSlot,
+} from './session_queue';
+import {
+    type Intent,
+    type Session,
+    type SessionDeps,
+    type SessionState,
+    createSessionState,
+    disconnect,
+} from './session_state';
+
+export type { Intent, SessionDeps, SessionSource } from './session_state';
+
+type Fields = Pick<
+    SessionState,
+    | 'current'
+    | 'busy'
+    | 'disconnected'
+    | 'pending'
+    | 'pendingBytes'
+    | 'wantedRender'
+    | 'sourceBoundary'
+    | 'inFlightSource'
+    | 'querying'
+>;
+
+export interface SessionService extends Fields {
+    readonly connection: SessionState['connection'];
+    readonly renderSchedule: RenderSchedule;
+    readonly queryWaiters: (() => void)[];
+    readonly barrierWaiters: (() => void)[];
+    readonly historyWaiting: number;
+    readonly trustWaiting: number;
+    adopt(next: Snapshot, replaceSource?: boolean, acknowledgement?: boolean): void;
+    queueSource(changes: ChangeSet, group?: string, typing?: number): void;
+    scheduleRender(immediate?: boolean): void;
+    pump(): Promise<void>;
+    command(kind: string, extra?: Record<string, unknown>): Promise<Snapshot | null>;
+    sourceBarrier(): Promise<void>;
+    /** Completes the shown publication's pending pages, for what reads every page
+     * (PUBLISHING "Pending pages"); refuses when the page cannot show them. */
+    completePages(): Promise<void>;
+    /** Resolves once the session is idle with no publication on its way to the page: awaited on
+     * its transitions. Refuses as `sourceBarrier` does. */
+    settled(): Promise<void>;
+    /** What holds completion back while it is true: it is asked again once quiet. A completion
+     * answered while `gesture` is true is installed once it is false. */
+    holdCompletion(held: () => boolean, gesture: () => boolean): void;
+    /** Resolves once no query holds the host slot. */
+    waitSlot(): Promise<void>;
+    /** Resolves once no request is in flight: a query, a render or completion, a command. */
+    turn(): Promise<void>;
+    /** Holds the host slot for `run`, a read another owner makes at the acknowledged revision. */
+    ask<T>(run: () => Promise<T>): Promise<T>;
+    /** Takes the writer lease (from another tab with `takeover`) and shows its document. */
+    connect(takeover?: boolean): Promise<void>;
+    queryPublishing(): Promise<Snapshot>;
+    queryCommandSchema(): Promise<Snapshot>;
+    queryOutline(document: string, revision: string): Promise<Snapshot>;
+    queryTextObjects(document: string, revision: string): Promise<Snapshot>;
+    queryComposition(document: string, revision: string): Promise<Snapshot>;
+    queryParagraph(
+        document: string,
+        revision: string,
+        target: readonly string[],
+    ): Promise<Snapshot>;
+    queryStyle(document: string, revision: string, style: string): Promise<Snapshot>;
+    /** The value each field whose value starts at a byte of `starts` gives, as a fixed value
+     * writes it (`given`, null for none). */
+    queryGiven(document: string, revision: string, starts: readonly number[]): Promise<Snapshot>;
+    querySourceAt(
+        target: string[],
+        component: boolean,
+        document: string,
+        revision: string,
+    ): Promise<Snapshot>;
+    queryExplanation(
+        target: string[] | null,
+        document: string,
+        revision: string,
+        publication: string,
+    ): Promise<Snapshot>;
+    queryLibraries(): Promise<string>;
+    readLibrary(path: string): Promise<Uint8Array>;
+    supplyLibrary(path: string, bytes: string): Promise<void>;
+    /** Licenses embedding each restricted font file by its SHA-256 (state/embedding_licences),
+     * the whole list, kept on this computer and given to the engine. */
+    licenseEmbedding(digests: readonly string[]): Promise<void>;
+    queryTypography(
+        request: { style: string } | { target: string[] } | { story: string },
+        document: string,
+        revision: string,
+    ): Promise<Snapshot>;
+    queryProof(
+        request: ProofRequest,
+        document: string,
+        revision: string,
+        publication: string,
+    ): Promise<Snapshot>;
+    captureProject(document: string, revision: string, snapshot: string): Promise<Snapshot>;
+    queryRecoveryFiles(document: string, revision: string): Promise<Snapshot>;
+    selectStory(story: string | null, document: string, revision: string): Promise<void>;
+    changePublishing(
+        intention: PublishingChange,
+        document: string,
+        revision: string,
+    ): Promise<void>;
+}
+
+async function connect(s: Session, takeover: boolean) {
+    const { state, deps } = s;
+    try {
+        state.current = await deps.post('lease', { takeover });
+        await licenseEmbedding(s, loadLicences(browserStorage()));
+        state.disconnected = false;
+        deps.source.create(state.current.projection);
+        deps.input.watchInput();
+        // Every document opens on its canvas; a reconnection never replaces the person's view.
+        if (state.initialView) deps.showSource(false, false);
+        state.connection = 'connected';
+        deps.message('');
+        adopt(s, state.current);
+        if (!state.initialView) deps.source.focus();
+        state.initialView = false;
+    } catch (error) {
+        state.connection = 'unavailable';
+        // The host refuses a second writer in words of its own, and the browser app an engine
+        // its files could not start (apps/editor/browser/start.mjs); any other failure is the
+        // connection's.
+        const cause = error instanceof ConnectionLost ? error.cause : error;
+        const refused = cause instanceof Error && cause.name === 'EngineRefused';
+        fault(refused ? cause : error);
+        const elsewhere = /another tab/.test(`${error}`);
+        disconnect(
+            s,
+            say(
+                refused
+                    ? 'session.engine-refused'
+                    : elsewhere
+                      ? 'session.open-elsewhere'
+                      : 'session.unreachable',
+            ),
+            false,
+        );
+    }
+}
+
+/** The tab's lifetime: leaving with unsaved work asks first, a page restored from the history
+ * cache has lost its lease, and a closing page releases it. */
+function watchLifetime(s: Session) {
+    const { state, deps } = s;
+    window.addEventListener('beforeunload', (event) => {
+        const { current } = state;
+        if (
+            state.pending.length ||
+            deps.source.composing ||
+            deps.input.holding ||
+            (current && !current.saved && !current.exported)
+        )
+            event.preventDefault();
+    });
+    // The engine can now have what it could not (a hyphenation pack, back online): the current
+    // revision renders again (apps/editor/browser/start.mjs).
+    window.addEventListener('litryn-republish', () => scheduleRender(s, true));
+    window.addEventListener('pageshow', (event) => {
+        if (event.persisted) disconnect(s, say('session.lost-text-kept'));
+    });
+    window.addEventListener('pagehide', () => {
+        deps.publication.retire();
+        deps.source.dispose();
+        navigator.sendBeacon(
+            'release',
+            new Blob([JSON.stringify({ writer: deps.writer, page: deps.page })], {
+                type: 'application/json',
+            }),
+        );
+    });
+}
+
+/** The fields other owners read and write, as accessors over the state. */
+function fields(state: SessionState): Fields {
+    const names = [
+        'current',
+        'busy',
+        'disconnected',
+        'pending',
+        'pendingBytes',
+        'wantedRender',
+        'sourceBoundary',
+        'inFlightSource',
+        'querying',
+    ] as const;
+    return Object.defineProperties(
+        {},
+        Object.fromEntries(
+            names.map((name) => [
+                name,
+                {
+                    get: () => state[name],
+                    set: (value: never) => (state[name] = value),
+                    enumerable: true,
+                },
+            ]),
+        ),
+    ) as Fields;
+}
+
+export function createSessionService(deps: SessionDeps): SessionService {
+    const s = createSessionState(deps, (session) => void pump(session));
+    const { state } = s;
+    watchLifetime(s);
+    return Object.defineProperties(fields(state), {
+        connection: { get: () => state.connection, enumerable: true },
+        historyWaiting: { get: () => state.historyWaiting, enumerable: true },
+        trustWaiting: { get: () => state.trustWaiting, enumerable: true },
+        renderSchedule: { value: state.renderSchedule, enumerable: true },
+        queryWaiters: { value: state.queryWaiters, enumerable: true },
+        barrierWaiters: { value: state.barrierWaiters, enumerable: true },
+        holdCompletion: {
+            value: (held: () => boolean, gesture: () => boolean) =>
+                void Object.assign(state.completion, { held, gesture }),
+        },
+        ...methods(s),
+    }) as SessionService;
+}
+
+function methods(s: Session): PropertyDescriptorMap {
+    const value = (run: unknown) => ({ value: run, enumerable: true });
+    return {
+        adopt: value((next: Snapshot, replace?: boolean, ack?: boolean) =>
+            adopt(s, next, replace, ack),
+        ),
+        queueSource: value((changes: ChangeSet, group?: string, typing?: number) =>
+            queueSource(s, changes, group, typing),
+        ),
+        scheduleRender: value((immediate?: boolean) => scheduleRender(s, immediate)),
+        pump: value(() => pump(s)),
+        command: value((kind: string, extra?: Record<string, unknown>) => command(s, kind, extra)),
+        sourceBarrier: value(() => sourceBarrier(s)),
+        completePages: value(() => completePages(s)),
+        settled: value(() => settled(s)),
+        waitSlot: value(() => untilSlot(s)),
+        turn: value(() => untilFree(s)),
+        ask: value(<T>(run: () => Promise<T>) => inSlot(s, run)),
+        connect: value((takeover = false) => connect(s, takeover)),
+        queryPublishing: value(() => queries.queryPublishing(s)),
+        queryCommandSchema: value(() => queries.queryCommandSchema(s)),
+        queryOutline: value((d: string, r: string) => queries.queryOutline(s, d, r)),
+        queryTextObjects: value((d: string, r: string) => queries.queryTextObjects(s, d, r)),
+        queryComposition: value((d: string, r: string) => queries.queryComposition(s, d, r)),
+        queryParagraph: value((d: string, r: string, t: readonly string[]) =>
+            queries.queryParagraph(s, d, r, t),
+        ),
+        queryStyle: value((d: string, r: string, n: string) => queries.queryStyle(s, d, r, n)),
+        queryGiven: value((d: string, r: string, starts: readonly number[]) =>
+            queries.queryGiven(s, d, r, starts),
+        ),
+        querySourceAt: value((t: string[], c: boolean, d: string, r: string) =>
+            queries.querySourceAt(s, t, c, d, r),
+        ),
+        queryExplanation: value((t: string[] | null, d: string, r: string, p: string) =>
+            queries.queryExplanation(s, t, d, r, p),
+        ),
+        queryLibraries: value(() => queries.queryLibraries(s)),
+        licenseEmbedding: value((digests: readonly string[]) => licenseEmbedding(s, digests)),
+        readLibrary: value((path: string) => queries.readLibrary(s, path)),
+        supplyLibrary: value((path: string, b: string) => queries.supplyLibrary(s, path, b)),
+        queryTypography: value((request: never, d: string, r: string) =>
+            queries.queryTypography(s, request, d, r),
+        ),
+        queryProof: value((request: ProofRequest, d: string, r: string, p: string) =>
+            queryProof(s, request, d, r, p),
+        ),
+        captureProject: value((d: string, r: string, snapshot: string) =>
+            queries.captureProject(s, d, r, snapshot),
+        ),
+        queryRecoveryFiles: value((d: string, r: string) => queries.queryRecoveryFiles(s, d, r)),
+        selectStory: value((story: string | null, d: string, r: string) =>
+            selectStory(s, story, d, r),
+        ),
+        changePublishing: value((i: PublishingChange, d: string, r: string) =>
+            changePublishing(s, i, d, r),
+        ),
+    };
+}

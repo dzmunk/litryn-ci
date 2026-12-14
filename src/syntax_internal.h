@@ -1,0 +1,216 @@
+#ifndef LITRYN_SYNTAX_INTERNAL_H
+#define LITRYN_SYNTAX_INTERNAL_H
+
+#include "litryn/syntax.h"
+#include "syntax_evidence.h"
+#include "token_store.h"
+
+/* A Content-child restart checkpoint. No borrowed source pointers or absolute
+ * positions. Delimiter stack uses two bits per entry (implementation depth 64). */
+typedef struct litryn_syntax_checkpoint
+{
+    size_t column, indentation, construct_indent;
+    size_t
+        lookahead_dependency; /* Relative distance to preceding speculative header/block owner. */
+    litryn_u64 closers[2];
+    unsigned char depth, frame_count, previous, flow;
+    bool line_prefix, content_start, root, code, row;
+    /* Scanner byproduct, not part of Content restart-state equality. Occupies
+     * existing checkpoint padding on common 32/64-bit targets. */
+    bool neutral_raw;
+    unsigned char neutral_ending; /* 0 EOF, 1 LF, 2 CR, 3 CRLF. */
+} litryn_syntax_checkpoint;
+
+typedef enum litryn_syntax_record_type
+{
+    LITRYN_SYNTAX_RECORD_NODE,
+    LITRYN_SYNTAX_RECORD_DIAGNOSTIC,
+    LITRYN_SYNTAX_RECORD_CHECKPOINT
+} litryn_syntax_record_type;
+
+typedef struct litryn_syntax_record
+{
+    litryn_syntax_record_type type;
+
+    union
+    {
+        struct
+        {
+            size_t length, entries, nodes, children, metadata, depth;
+            litryn_syntax_kind kind;
+            litryn_u32 flags;
+            litryn_syntax_expected expected;
+            unsigned char expected_byte;
+            bool last_child, owns_bytes;
+        } node;
+
+        struct
+        {
+            litryn_syntax_diagnostic_code code;
+            size_t offset, length;
+        } diagnostic;
+
+        litryn_syntax_checkpoint checkpoint;
+    } as;
+} litryn_syntax_record;
+
+typedef enum litryn_syntax_neutral_reason
+{
+    LITRYN_SYNTAX_NEUTRAL_LOCAL,
+    LITRYN_SYNTAX_NEUTRAL_FORCED,
+    LITRYN_SYNTAX_NEUTRAL_SHAPE,
+    LITRYN_SYNTAX_NEUTRAL_NO_PROOF,
+    LITRYN_SYNTAX_NEUTRAL_ENDPOINT,
+    LITRYN_SYNTAX_NEUTRAL_PAYLOAD,
+    LITRYN_SYNTAX_NEUTRAL_LEDGER,
+    LITRYN_SYNTAX_NEUTRAL_PREFIX
+} litryn_syntax_neutral_reason;
+
+typedef struct litryn_syntax_neutral_work
+{
+    litryn_syntax_neutral_reason reason;
+    size_t inserted_bytes, boundary_bytes, proof_records;
+    litryn_blocks_work lookup;
+    bool local;
+} litryn_syntax_neutral_work;
+
+struct litryn_syntax_tree
+{
+    litryn_allocator allocator;
+    litryn_blocks records, ledger;
+    size_t source_length;
+    litryn_u64 source_revision;
+    litryn_u64 publication;            /* Object-local successful-publication serial, private. */
+    litryn_u64 token_publication;      /* Input token publication used by this ledger. */
+    size_t test_ledger_retain_failure; /* Test hook: the ledger retain that fails (zero: none). */
+    size_t test_neutral_retain_failure;
+    size_t root;
+    litryn_incremental_stats stats;
+    litryn_syntax_neutral_work neutral_work;
+    bool test_disable_neutral; /* Private forced-conservative comparison only. */
+    /* Private comparison only: every paragraph look ahead parsed afresh (parser.c). */
+    bool test_disable_lookahead_memo;
+};
+
+/* Mutable parse-local builder, never published/shared. Keeps the full grammar's
+ * O(1) Pratt wrapping and integer topology, then freezes a preorder region. */
+typedef struct litryn_syntax_node_record
+{
+    litryn_syntax_node_info info;
+    size_t parent, first_child, last_child, next_sibling;
+    size_t checkpoint, serial;
+} litryn_syntax_node_record;
+
+/* A standalone verdict at a position for a parser state (parser.c); `verdict` 0 for a free slot,
+ * 1 not standalone, 2 standalone. */
+typedef struct litryn_syntax_lookahead
+{
+    size_t position, depth, frames;
+    unsigned char state, verdict;
+} litryn_syntax_lookahead;
+
+/* A builder's records, in blocks of LITRYN_SYNTAX_TABLE_BLOCK at stable addresses: appended
+ * without doubling or copying, read by index, and cut back to a length on a roll back, its blocks
+ * kept for what is appended next. */
+#define LITRYN_SYNTAX_TABLE_SHIFT 7u
+#define LITRYN_SYNTAX_TABLE_BLOCK ((size_t)1 << LITRYN_SYNTAX_TABLE_SHIFT)
+
+typedef struct litryn_syntax_table
+{
+    litryn_vector blocks; /* unsigned char *, each LITRYN_SYNTAX_TABLE_BLOCK entries. */
+    litryn_allocator allocator;
+    size_t entry_size, length;
+} litryn_syntax_table;
+
+litryn_result litryn_syntax_table_append(litryn_syntax_table *table, const void *entry);
+
+/* Entry `index`, below the table's length. */
+static inline void *litryn_syntax_table_at(const litryn_syntax_table *table, size_t index)
+{
+    return ((unsigned char *const *)table->blocks.data)[index >> LITRYN_SYNTAX_TABLE_SHIFT] +
+           (index & (LITRYN_SYNTAX_TABLE_BLOCK - 1)) * table->entry_size;
+}
+
+typedef struct litryn_syntax_builder
+{
+    litryn_allocator allocator;
+    litryn_syntax_table nodes, diagnostics, checkpoints;
+    /* The parser's own memo of a paragraph's look ahead (parser.c, standalone_ahead): an open
+     * addressed table, its capacity a power of two, kept across the parser's roll backs. */
+    litryn_vector lookahead;
+    size_t lookahead_count;
+    size_t source_length, root;
+    litryn_u64 source_revision;
+} litryn_syntax_builder;
+
+litryn_result litryn_syntax_storage_init(litryn_syntax_tree *tree, litryn_allocator allocator);
+void litryn_syntax_storage_destroy(litryn_syntax_tree *tree);
+litryn_result litryn_syntax_builder_init(litryn_syntax_builder *b, litryn_allocator a);
+void litryn_syntax_builder_destroy(litryn_syntax_builder *b);
+litryn_result litryn_syntax_freeze(litryn_blocks *out, litryn_syntax_builder *builder, size_t root,
+                                   size_t depth);
+
+/* Nodes in id order from `id`, read by one cursor over the records rather than a search per
+ * node: each as litryn_syntax_tree_node, _first_child and _next_sibling give it. */
+typedef struct litryn_syntax_walk
+{
+    const litryn_syntax_tree *tree;
+    litryn_blocks_cursor records;
+    size_t id, start;
+    bool ended;
+} litryn_syntax_walk;
+
+litryn_result litryn_syntax_walk_begin(const litryn_syntax_tree *tree, size_t id,
+                                       litryn_syntax_walk *out);
+/* The next node and its first child and next sibling (LITRYN_SYNTAX_NONE where there is none);
+ * false after the last. */
+bool litryn_syntax_walk_next(litryn_syntax_walk *walk, litryn_syntax_node_info *info,
+                             size_t *first_child, size_t *next_sibling);
+size_t litryn_syntax_entry(const litryn_syntax_tree *tree, size_t id);
+size_t litryn_syntax_parent_entry(const litryn_syntax_tree *tree, size_t entry);
+const litryn_syntax_record *litryn_syntax_record_at(const litryn_syntax_tree *tree, size_t entry);
+const litryn_syntax_checkpoint *litryn_syntax_checkpoint_at(const litryn_syntax_tree *tree,
+                                                            size_t entry);
+
+typedef struct litryn_syntax_evidence_region
+{
+    size_t old_first, old_end, new_first, new_end; /* Direct Content-child intervals. */
+    size_t old_start, old_length, new_start, new_length;
+    size_t change_first, change_count;
+} litryn_syntax_evidence_region;
+
+/* Optional, owned, bounded transition evidence. No old records are borrowed.
+ * The producer copies the exact transition before any parser publication. The
+ * region array follows changes[] in the same allocation and has count capacity. */
+typedef struct litryn_syntax_evidence
+{
+    litryn_allocator allocator;
+    const litryn_syntax_tree *tree_identity; /* Comparison only; never dereferenced. */
+    litryn_u64 old_publication, new_publication;
+    litryn_text_transition transition;
+    size_t old_owner, new_owner; /* SOURCE or CONTENT record coordinates. */
+    size_t region_count, boundary_records;
+    size_t record_views_published, ledger_views_published;
+    bool full_fallback, root_issues;
+    litryn_text_change changes[];
+} litryn_syntax_evidence;
+
+static inline litryn_syntax_evidence_region *
+litryn_syntax_evidence_regions(litryn_syntax_evidence *evidence)
+{
+    return (litryn_syntax_evidence_region *)(evidence->changes + evidence->transition.count);
+}
+
+static inline const litryn_syntax_evidence_region *
+litryn_syntax_evidence_regions_const(const litryn_syntax_evidence *evidence)
+{
+    return (const litryn_syntax_evidence_region *)(evidence->changes + evidence->transition.count);
+}
+
+/* Parser implementation hook used only by evidence acquisition. Outputs remain
+ * staged until the parser's normal publication succeeds. */
+litryn_result litryn_syntax_update_staged(litryn_syntax_tree *tree, const litryn_source *source,
+                                          const litryn_token_stream *tokens,
+                                          const litryn_text_transition *transition,
+                                          litryn_syntax_evidence *evidence);
+#endif

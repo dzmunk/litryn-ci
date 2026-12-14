@@ -1,0 +1,29 @@
+# Text commands: inserts, code, headings and formats at the caret, on the page or in Source.
+
+text.no-caret Put the caret in text first.
+text.made-by-document The document makes this text itself, so nothing can go in it: put the caret in text you wrote.
+text.insert-needs-caret Put the caret in text to {made}
+text.insert-needs-document Open a document first
+text.select-to-format Select text to format first.
+text.select-for-script Select text to make it a {script}.
+text.format-needs-selection Select text in a document to format it
+format.refused This selection cannot be formatted.
+format.refused.1 The document makes this text itself, so it cannot be formatted.
+format.refused.2 This text is part of a setting, not of the text, so it cannot be formatted here.
+format.refused.3 Select text within one paragraph to format it.
+format.refused.4 This text cannot take that format here.
+format.refused.5 This text has a problem to fix first: see Problems.
+format.refused.6 The selection crosses the edge of a list, table, note or link: select text on one side of it.
+format.refused.7 Type some text first, then format it.
+format.refused.9 Select some text, not only the space between words.
+format.refused.10 The selection starts or ends at a comment or line break: select only the words.
+format.refused.11 Select whole words to format them.
+format.refused.12 This kind of text cannot be formatted here.
+format.refused.13 A format cannot start or end exactly here: select a little more or less.
+text.figure-needs-image Place a PNG, JPEG, TIFF, PDF or SVG with the image tool first, then add a figure.
+text.inline-needs-image Place a PNG, JPEG, PDF or SVG with the image tool first, then show it in text.
+text.no-artwork This document has no artwork to show: an artwork is declared in Source, with \artwork.
+text.reference-none Nothing here can be referred to yet: a heading, a figure, a table or an equation can.
+text.reference-unavailable What a reference can name shows once the problems listed under Problems are fixed.
+text.merge-needs-cells Select from one table cell into another to merge them.
+text.merge-refused These cells cannot be merged: select across cells of one table, leaving every row a cell of its own, with no comment among them.
