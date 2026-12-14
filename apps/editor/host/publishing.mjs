@@ -146,7 +146,7 @@ export function decodePublishing(bytes, sourceLength) {
                 layers * RECORD.publishing_layer +
                 shapes * 8 +
                 fonts * (RECORD.publishing_font + 8) +
-                values * (RECORD.publishing_value + 8) +
+                values * (RECORD.publishing_value + 16) +
                 bindings * (RECORD.publishing_binding + 8) +
                 (outcome === 0 ? 32 + 80 : 0) ||
         (outcome !== 0 &&
@@ -1080,7 +1080,7 @@ export function decodePublishing(bytes, sourceLength) {
     const shown = (from, size) => {
         const raw = bytes.subarray(from, from + size),
             end = raw.indexOf(0);
-        return raw.subarray(0, end < 0 ? size : end).toString('latin1');
+        return raw.subarray(0, end < 0 ? size : end).toString('utf8');
     };
     for (let i = 0; i < fonts; ++i, at += RECORD.publishing_font) {
         const family = takeName();
@@ -1090,14 +1090,16 @@ export function decodePublishing(bytes, sourceLength) {
         });
     }
     for (let i = 0; i < values; ++i, at += RECORD.publishing_value) {
-        const name = takeName();
+        // Its name and what it spells, whole.
+        const name = takeName(),
+            spelled = takeName();
         result.values.push({
             id: id(name, false, true),
             start: bounded(at, sourceLength),
             length: bounded(at + 8, sourceLength),
             readers: bounded(at + 16, bytes.length),
-            spelled: shown(at + 24, 64),
-            expression: shown(at + 88, 128),
+            spelled,
+            expression: shown(at + 24, 128),
         });
     }
     for (let i = 0; i < bindings; ++i, at += RECORD.publishing_binding) {

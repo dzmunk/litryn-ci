@@ -2133,7 +2133,7 @@ static litryn_result put_context(const builder *b, signer *out,
 /* What the line search keys a paragraph's plan by beyond its records and contexts. */
 static litryn_result sign_plan(signer *out, const litryn_text_paragraph *input)
 {
-    PUT(put_u64(out, (litryn_u64)input->kind));
+    PUT(put_u64(out, (litryn_u64)input->kind | (litryn_u64)input->lone_placement << 16));
     const litryn_composition_spec *c = &input->paragraph_composition;
     PUT(put_u64(out, c->present));
     if (c->present)
@@ -2210,10 +2210,10 @@ static litryn_result sign_cap(const builder *b, const litryn_text_paragraph *inp
 /* A paragraph's shaping inputs, exactly, in two parts. Shaping reads nothing else of the story (a
  * shaper's context ends at the paragraph; fonts are the caller's immutable resources), so equal
  * signatures give records equal but for position. The signature also holds what the line search
- * keys a paragraph's plan by beyond its shaping (litryn_paragraph_input_key: the paragraph's kind
- * and composition, each item's suppression, each mapping's place, role, typography and
- * decoration), so a paragraph kept here has the same plan inputs too: the search takes its plan
- * without keying it again. A field the plan key gains belongs here as well.
+ * keys a paragraph's plan by beyond its shaping (litryn_paragraph_input_key: the paragraph's kind,
+ * its one line's placement and its composition, each item's suppression, each mapping's place,
+ * role, typography and decoration), so a paragraph kept here has the same plan inputs too: the
+ * search takes its plan without keying it again. A field the plan key gains belongs here as well.
  *
  * First what its chunk gives: its bytes, and each of its items and mappings relative to it, a
  * mapping's supplier by the chunk's ordinal. A chunk's records never change, so this part is the

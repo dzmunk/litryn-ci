@@ -76,6 +76,86 @@ static bool memory_refusal_is_3217(void)
 }
 #endif
 
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+static bool put(const char *path, const char *text)
+{
+    (void)remove(path);
+    if (!text)
+    {
+        return true;
+    }
+    FILE *const f = fopen(path, "wb");
+    const bool written = f && fputs(text, f) >= 0;
+    return f && !fclose(f) && written;
+}
+
+/* The room of a made-up cgroup, /app/job, in a folder of this test's own. */
+static bool cgroup_tree(void)
+{
+#define CGROUP "live-limits-cgroup"
+#define JOB CGROUP "/app/job/"
+    static const char member[] = "0::/app/job\n";
+    (void)litryn_platform_make_directory(CGROUP);
+    (void)litryn_platform_make_directory(CGROUP "/app");
+    (void)litryn_platform_make_directory(CGROUP "/app/job");
+    uint64_t room = 0;
+    CHECK(put(CGROUP "/app/memory.max", "max\n") && put(CGROUP "/app/memory.current", "980\n") &&
+          put(CGROUP "/app/memory.stat", NULL) && put(JOB "memory.max", "1000\n") &&
+          put(JOB "memory.current", "950\n"));
+    /* Mostly file data: the inactive part counts as room, less what is not yet written. The
+     * active part and shared memory do not. */
+    CHECK(put(JOB "memory.stat", "anon 100\nfile 850\nshmem 100\nfile_dirty 40\nfile_writeback 20\n"
+                                 "inactive_anon 50\ninactive_file 600\nactive_file 150\n") &&
+          litryn_platform_cgroup_least_room(CGROUP, member, &room) && room == 590);
+    /* Nothing known to be droppable leaves memory.max less memory.current: no memory.stat, one
+     * without a count, a count that is no number or past 64 bits, the last line cut short, and more
+     * unwritten than inactive. */
+    static const char *const unknown[] = {
+        NULL,
+        "",
+        "inactive_file 600\nfile_dirty 0\n",
+        "xinactive_file 600\nfile_dirty 0\nfile_writeback 0\n",
+        "inactive_file x\nfile_dirty 0\nfile_writeback 0\n",
+        "inactive_file 99999999999999999999\nfile_dirty 0\nfile_writeback 0\n",
+        "file_dirty 0\nfile_writeback 0\ninactive_file 60",
+        "inactive_file 600\nfile_dirty 500\nfile_writeback 101\n",
+    };
+    for (size_t i = 0; i < sizeof(unknown) / sizeof(*unknown); ++i)
+    {
+        CHECK(put(JOB "memory.stat", unknown[i]) &&
+              litryn_platform_cgroup_least_room(CGROUP, member, &room) && room == 50);
+    }
+    /* Counts read a moment apart can disagree: never more than memory.max. */
+    CHECK(put(JOB "memory.stat", "file_dirty 0\nfile_writeback 0\ninactive_file 5000\n") &&
+          litryn_platform_cgroup_least_room(CGROUP, member, &room) && room == 1000);
+    /* An ancestor with less room binds, its own file data counted. */
+    CHECK(put(CGROUP "/app/memory.max", "1000\n") &&
+          put(CGROUP "/app/memory.stat", "file_dirty 0\nfile_writeback 0\ninactive_file 300\n") &&
+          litryn_platform_cgroup_least_room(CGROUP, member, &room) && room == 320);
+    /* No limit anywhere, a cgroup v1 membership, and a cgroup this mount has not, know nothing. */
+    CHECK(!litryn_platform_cgroup_least_room(CGROUP, "5:memory:/app/job\n", &room));
+    CHECK(!litryn_platform_cgroup_least_room(CGROUP, "0::/other\n", &room));
+    CHECK(put(CGROUP "/app/memory.max", "max\n") && put(JOB "memory.max", "max\n") &&
+          !litryn_platform_cgroup_least_room(CGROUP, member, &room) && room == 320);
+    static const char *const made[] = {JOB "memory.max",
+                                       JOB "memory.current",
+                                       JOB "memory.stat",
+                                       CGROUP "/app/memory.max",
+                                       CGROUP "/app/memory.current",
+                                       CGROUP "/app/memory.stat",
+                                       CGROUP "/app/job",
+                                       CGROUP "/app",
+                                       CGROUP};
+    for (size_t i = 0; i < sizeof(made) / sizeof(*made); ++i)
+    {
+        CHECK(!remove(made[i]));
+    }
+    return true;
+#undef JOB
+#undef CGROUP
+}
+#endif
+
 /* The hosts' memory quota (DEVELOPMENT "No artificial limits"): what the platform reports
  * available, less a headroom; no fixed number. */
 static bool host_memory_quota(void)
@@ -89,11 +169,18 @@ static bool host_memory_quota(void)
     CHECK(!litryn_platform_meminfo_available("MemAvailable: x kB\n", 19, &bytes));
     CHECK(!litryn_platform_meminfo_available("MemAvailable: 12", 16, &bytes));
     /* A cgroup's room: memory.max less memory.current; "max" is no limit. */
-    CHECK(litryn_platform_cgroup_room("2147483648\n", 11, "1073741824\n", 11, &bytes) &&
+    CHECK(litryn_platform_cgroup_room("2147483648\n", 11, "1073741824\n", 11, 0, &bytes) &&
           bytes == UINT64_C(1073741824));
-    CHECK(litryn_platform_cgroup_room("100\n", 4, "200\n", 4, &bytes) && bytes == 0);
-    CHECK(!litryn_platform_cgroup_room("max\n", 4, "200\n", 4, &bytes));
-    CHECK(!litryn_platform_cgroup_room("", 0, "200\n", 4, &bytes));
+    CHECK(litryn_platform_cgroup_room("100\n", 4, "200\n", 4, 0, &bytes) && bytes == 0);
+    CHECK(!litryn_platform_cgroup_room("max\n", 4, "200\n", 4, 50, &bytes));
+    CHECK(!litryn_platform_cgroup_room("", 0, "200\n", 4, 50, &bytes));
+    /* What it can drop is room too, up to the whole of memory.max. */
+    CHECK(litryn_platform_cgroup_room("100\n", 4, "90\n", 3, 60, &bytes) && bytes == 70);
+    CHECK(litryn_platform_cgroup_room("100\n", 4, "120\n", 4, 60, &bytes) && bytes == 40);
+    CHECK(litryn_platform_cgroup_room("100\n", 4, "90\n", 3, 900, &bytes) && bytes == 100);
+#if !defined(_WIN32) && !defined(__EMSCRIPTEN__)
+    CHECK(cgroup_tree());
+#endif
     /* An eighth of headroom, at least 64 MiB, never more than half. */
     const uint64_t mib = UINT64_C(1) << 20;
     if (SIZE_MAX > UINT32_MAX)

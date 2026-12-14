@@ -39,6 +39,7 @@ typedef struct litryn_text_flow_builder
     /* The current scope's paragraph block, held (litryn_text_paragraph.paragraph_defaults). */
     const litryn_publishing_paragraph *paragraph_defaults;
     litryn_composition_spec paragraph_composition;
+    unsigned char lone_placement; /* The current scope's (litryn_text_paragraph). */
     bool leading, after_break, after_tab, after_fixed;
     bool fixed_space; /* The next contribution is a `\\space(kind)`. */
     bool inline_only;

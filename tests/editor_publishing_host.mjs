@@ -1389,7 +1389,7 @@ try {
             denominator: '1',
             negative: false,
         })),
-        rgb: [10, 20, 30],
+        rgb: [0, 0, 0],
     };
     await command('graphic-edit', graphic);
     assert.equal(current.status, 0);
@@ -1397,7 +1397,7 @@ try {
     assert(!current.trusted);
     const graphicCreated = current.source;
     const createdText = Buffer.from(graphicCreated, 'base64').toString('utf8');
-    assert(createdText.includes('\\rectangle(') && createdText.includes('fill: (r: 10'));
+    assert(createdText.includes('\\rectangle(') && !createdText.includes('fill'), createdText);
     assert(!createdText.includes('id:'), createdText);
     const unnamed = (await post('publishing-state')).publishing.graphics[0];
     assert.equal(unnamed.id, '');
@@ -1420,6 +1420,10 @@ try {
         assert.equal(host.snapshot().source, before.source);
         assert.equal(host.snapshot().highWater, before.highWater);
     }
+    // A new shape is drawn unpainted: one asked for with a colour is refused.
+    await command('graphic-edit', { ...graphic, rgb: [10, 20, 30] });
+    assert.notEqual(current.status, 0);
+    assert.equal(current.source, graphicCreated);
     await command('graphic-edit', { ...graphic, operation: 'update', graphicId: key });
     assert.equal(current.status, 0);
     assert(!current.committed);
@@ -1461,7 +1465,11 @@ try {
     });
     assert.equal(current.status, 0);
     assert(current.committed);
-    assert(Buffer.from(current.source, 'base64').toString('utf8').includes('r: 40'));
+    assert(
+        Buffer.from(current.source, 'base64')
+            .toString('utf8')
+            .includes('fill: (r: 40, g: 50, b: 60)'),
+    );
     await command('graphic-paint', { graphic: oval, color: 'black' });
     assert.equal(current.status, 0);
     assert(current.committed);
@@ -1472,6 +1480,39 @@ try {
     assert.equal(current.source, Buffer.from(source).toString('base64'));
     for (let i = 0; i < 4; ++i) await command('undo');
     assert.equal(current.source, Buffer.from(source).toString('base64'));
+    // A line drawn at its default 1pt writes no stroke; its colour and width, set together, are
+    // one `stroke:` record, and its colour alone joins a record holding only its width.
+    const lineOf = (points) => ({
+        ...graphic,
+        shape: 'line',
+        lengths: [
+            ...graphic.lengths.slice(0, 4),
+            { numerator: '1', denominator: String(72 / points), negative: false },
+        ],
+    });
+    for (const [drawn, width, written] of [
+        [1, 2, 'stroke: (paint: (r: 40, g: 50, b: 60), width: 2pt)'],
+        [1, 1, 'stroke: (r: 40, g: 50, b: 60)'],
+        [3, 3, 'stroke: (paint: (r: 40, g: 50, b: 60), width: 3pt)'],
+    ]) {
+        await command('graphic-edit', lineOf(drawn));
+        assert.equal(current.status, 0);
+        const text = () => Buffer.from(current.source, 'base64').toString('utf8');
+        assert.equal(text().includes('stroke: (width: 3pt)'), drawn === 3, text());
+        const line = (await post('publishing-state')).publishing.graphics[0];
+        assert.deepEqual(line.rgb, [0, 0, 0]);
+        await command('graphic-edit', {
+            ...lineOf(width),
+            operation: 'update',
+            graphicId: `#${line.node}`,
+            rgb: [40, 50, 60],
+        });
+        assert.equal(current.status, 0);
+        assert(text().includes(written), text());
+        await command('undo');
+        await command('undo');
+        assert.equal(current.source, Buffer.from(source).toString('base64'));
+    }
     // A path (LANGUAGE §3): written in Source, listed as a path with its extent derived; the
     // swatch writes its fill, a list of its own where it has none, and Move its x and y, each one
     // Undo step, its segments unchanged. It is neither created nor updated by a graphic edit.
