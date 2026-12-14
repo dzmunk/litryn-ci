@@ -107,9 +107,7 @@ static inline bool equals_reference(litryn_editor_session *s, const litryn_live_
 {
     size_t length = 0;
     const unsigned char *source = litryn_editor_session_bytes(s, &length);
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     litryn_live_native_policy native = session_native;
     native.reference_search = true;
     litryn_live_policy policy = session_policy();
@@ -399,9 +397,7 @@ static inline bool equals_cold(litryn_editor_session *s, const litryn_live_repor
 {
     size_t length = 0;
     const unsigned char *source = litryn_editor_session_bytes(s, &length);
-    static test_allocation tracking[16384];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 16384};
+    test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *cold = NULL;
     litryn_live_report report;

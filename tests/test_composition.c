@@ -987,13 +987,14 @@ static bool admission_hints(void)
         doc_close(&unpainted);
     }
     {
-        /* An empty {} after a call that takes no body means nothing (LANGUAGE §12): a drawn
-         * outline, a leaf, a path segment and a declaration end their names with it. */
+        /* Options end a call's name (LANGUAGE §12 "Tokens"): a drawn outline, a leaf, a path
+         * segment and a declaration need nothing more before the next command, and `()` ends a
+         * bare one. */
         doc ended;
-        CHECK(ready_doc(&ended, "\\let(w:1in){}\n" SHAPE_R BODY(
-                                    "\\o(x:0in,y:0in," COLOR "){}" RECT "{}"
-                                    "\\path(" COLOR "){\\move(x:0in,y:0in){}\\to(x:w,y:0in){}"
-                                    "\\to(x:0in,y:w)\\close{}}")));
+        CHECK(ready_doc(&ended, "\\let(w:1in)\n" SHAPE_R BODY("\\o(x:0in,y:0in," COLOR ")" RECT
+                                                              "\\path(" COLOR
+                                                              "){\\move(x:0in,y:0in)\\to(x:w,y:0in)"
+                                                              "\\to(x:0in,y:w)\\close()}")));
         CHECK(ended.view.graphic_count == 3);
         doc_close(&ended);
     }
@@ -2456,9 +2457,11 @@ static bool reflection_and_matrix(void)
           d.view.problems[0].hint == LITRYN_PUBLISHING_HINT_TRANSFORM_TWICE &&
           group_effect_at(&d, 0)->has_translate && !group_effect_at(&d, 0)->has_matrix);
     doc_close(&d);
-    /* Six entries, no more and no fewer. */
+    /* Six entries, no more and no fewer, in a list (3424). */
     CHECK(graph_refuses(PAGE "{\\group(matrix:[1,0,0,1,0in]){" RECT "}}\n",
-                        LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_VALUE_KIND, "["));
+                        LITRYN_PUBLISHING_GEOMETRY, LITRYN_PUBLISHING_HINT_MATRIX_FORM, "["));
+    CHECK(graph_refuses(PAGE "{\\group(matrix:1){" RECT "}}\n", LITRYN_PUBLISHING_GEOMETRY,
+                        LITRYN_PUBLISHING_HINT_MATRIX_FORM, "1)"));
     /* The inverse undoes a map to within a few last places, and the singular one has none. */
     const litryn_affine m = {INCH / 2, INCH / 3, -INCH / 5, 2 * INCH, 7 * INCH, -3 * INCH};
     litryn_affine inverse, back;

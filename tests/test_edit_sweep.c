@@ -455,8 +455,8 @@ static bool sweep_document(const char *path, size_t edges_wanted)
 
 int main(int argc, char **argv)
 {
-    static test_allocation font_tracking[4096];
-    test_allocator_state fonts = {.tracking = font_tracking, .tracking_capacity = 4096};
+    /* Kept to the exit, so its live table stays reachable for the leak check. */
+    static test_allocator_state fonts;
     CHECK(session_fonts(&fonts));
     bool table = false;
     size_t edges = SWEEP_EDGES;

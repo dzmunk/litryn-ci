@@ -2,6 +2,7 @@
 #include "line_discretionary.h"
 #include "litryn/lexer.h"
 #include "litryn/syntax.h"
+#include "shaping_records.h"
 #include "test.h"
 #include "text_itemize.h"
 #include "utf8.h"
@@ -527,7 +528,8 @@ static bool policies(void)
         unsigned char original[6];
         memcpy(original, s.iv.utf8, 6);
         litryn_typesetting_glyph old[16];
-        memcpy(old, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof(*old));
+        const size_t old_bytes = shaping_copy(&s.tv, LITRYN_TYPESETTING_GLYPHS, old, sizeof old);
+        CHECK(old_bytes != SIZE_MAX);
         litryn_line_discretionary_report r;
         litryn_line_discretionary_view v;
         CHECK(execute(&s, &b, &r, &v));
@@ -560,7 +562,7 @@ static bool policies(void)
             CHECK(v.mappings[2].origin == LITRYN_LINE_DISCRETIONARY_INSERTION &&
                   v.mappings[2].logical_start == 4 && v.mappings[2].logical_length == 0);
         CHECK(memcmp(original, s.iv.utf8, 6) == 0 &&
-              memcmp(old, s.tv.pieces->glyphs, s.tv.glyph_count * sizeof(*old)) == 0);
+              shaping_same(&s.tv, LITRYN_TYPESETTING_GLYPHS, old, old_bytes));
         CHECK(b.policies == 1 && b.calls[0].bot && b.calls[0].eot && b.calls[b.shapes - 1].bot &&
               b.calls[b.shapes - 1].eot);
         printf("policy=%u fingerprint=%08x display=", k, (unsigned)fingerprint(&v));
@@ -656,7 +658,7 @@ static bool display_shapes(void)
 static bool inherited_context(void)
 {
     const char *texts[] = {"ab­\\strong{cd}", "ab­אב", "ab­\\format(font-family: \"Other\"){cd}",
-                           "x\\newline{}ab­cd"};
+                           "x\\newline()ab­cd"};
     for (size_t i = 0; i < 4; ++i)
     {
         setup s;
@@ -726,7 +728,7 @@ static bool invalid_inputs(void)
         const char *text;
         unsigned invalid;
     } cases[] = {{"ab­cd", 1},      {"ab­cd", 2},           {"ab­cd", 3},
-                 {"ab­cd", 4},      {"ab­cd", 5},           {"x\\newline{}ab­cd", 6},
+                 {"ab­cd", 4},      {"ab­cd", 5},           {"x\\newline()ab­cd", 6},
                  {"x\n\nab­cd", 6}, {"a\\strong{b­cd}", 6}, {"é­cd", 7},
                  {"ab­é", 8},       {"ab­cd", 10},          {"ab­cd", 11},
                  {"ab­cd", 12},     {"ab­cd", 13},          {"ab­c\\strong{d}", 5}};

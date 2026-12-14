@@ -314,7 +314,7 @@ litryn_result litryn_typography_page_read_at(builder *b, litryn_authored_origin 
  * preflight. With a heading kind as its subject it is a running head (running_head). */
 litryn_result litryn_typography_reference_shape(builder *b, litryn_authored_handle node, shape *out)
 {
-    static const char *const keys[] = {"to", "show", "which", "from", NULL};
+    static const char *const keys[] = {"target", "show", "which", "from", NULL};
     litryn_authored_handle values[4];
     TRY(litryn_typography_native_options(b, node, out, keys, values, false));
     if (b->resolution.outcome != LITRYN_TYPOGRAPHY_RESOLVED)
@@ -751,8 +751,8 @@ litryn_result litryn_typography_collect_endnotes(builder *b, litryn_authored_han
 /* \\page-number and \\page-count: the label of the field's page, or of the last page. In repeated
  * text, the page it is painted on; in a text owner's own text, settled (page_read). */
 /* A \\let string or number written as a command is shown as text (LANGUAGE §12, "Names in
- * use"): `\\edition`, a generated read-only leaf with no options and no body but an empty {}. A
- * value of any other kind written so is refused where it stands. */
+ * use"): `\\edition`, a generated read-only leaf with no options and no body. A value of any other
+ * kind written so is refused where it stands. */
 litryn_result litryn_typography_collect_shared_text(builder *b, litryn_authored_handle node,
                                                     const litryn_authored_construct_info *construct,
                                                     shape *out, bool *shown)
@@ -822,19 +822,10 @@ litryn_result litryn_typography_collect_shared_text(builder *b, litryn_authored_
     for (size_t i = 0; i < out->info.entry_count; ++i)
     {
         litryn_authored_entry e;
-        litryn_authored_node_info body = {0};
         TRY(litryn_authored_result_entry(b->request->authored, node, i, &e));
-        if (litryn_publishing_omits(b->request->publishing, e.target))
+        if (!litryn_publishing_omits(b->request->publishing, e.target))
         {
-            continue; /* Left out by the graph: as if not written. */
-        }
-        if (e.kind == LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT)
-        {
-            TRY(litryn_authored_result_node(b->request->authored, e.target, &body));
-        }
-        if (e.kind != LITRYN_AUTHORED_ENTRY_CONTENT_ARGUMENT || body.child_count != 0)
-        {
-            return structure_error(b, node);
+            return structure_error(b, node); /* An option or a body, `{}` included. */
         }
     }
     if (v->kind == LITRYN_PUBLISHING_VALUE_STRING)
@@ -1011,7 +1002,7 @@ litryn_result litryn_typography_generated_page_number(builder *b, shape *out)
 litryn_result litryn_typography_collect_link(builder *b, litryn_authored_handle node, shape *out)
 {
     /* The target is the subject: an id, \\link(intro), or an address, \\link("https://…"). */
-    static const char *const keys[] = {"to", "style", NULL};
+    static const char *const keys[] = {"target", "style", NULL};
     litryn_authored_handle values[2];
     out->own_classes = OWN_TEXT;
     TRY(litryn_typography_native_options(b, node, out, keys, values, true));

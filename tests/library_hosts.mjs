@@ -534,7 +534,7 @@ try {
                     `stroke-lua-${i}`,
                     values +
                         command +
-                        '\\paginate(t){A \\format(text-stroke: rust){b \\stroked{} c}}\n',
+                        '\\paginate(t){A \\format(text-stroke: rust){b \\stroked c}}\n',
                 ),
                 await evaluated(
                     `stroke-source-${i}`,

@@ -7,7 +7,7 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
         message(FATAL_ERROR "TEXT_DISPLAY requires GLYPH_GEOMETRY")
     endif()
     add_library(litryn_text_display STATIC
-        src/font_resources.c src/text_display.c src/text_layout.c src/composition_policy.c src/render_frame.c src/inspection_capture.c src/native_edit_capture.c src/native_gap.c)
+        src/font_resources.c src/text_display.c src/text_display_signature.c src/text_layout.c src/composition_policy.c src/render_frame.c src/inspection_capture.c src/native_edit_capture.c src/native_gap.c)
     add_library(litryn::text_display ALIAS litryn_text_display)
     target_link_libraries(litryn_text_display PUBLIC litryn::glyph_geometry litryn::native_inspection PRIVATE litryn_utf8proc)
     litryn_configure_target(litryn_text_display)

@@ -67,8 +67,6 @@ export interface CommandServices {
     showSource(focus?: 'source'): void;
     /** Closes the source pane: the page shows. */
     hideSource(): void;
-    /** The next document's first page takes a caret in its story. */
-    caretOnNewDocument(): void;
     sourceOpen(): boolean;
     /** Shows the selected object's declaration in the source, when an object is selected. */
     revealSubject(): boolean;

@@ -507,10 +507,7 @@ static bool capture_word_frame_page(const char *body, const char *expression, si
                                     const litryn_page_box *page)
 {
     test_allocator_state fm = {0};
-    /* One inspection chunk per page: more live allocations than the default bookkeeping. */
-    static test_allocation tracking[32768];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 32768};
+    test_allocator_state memory = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fm, &fonts, font));
     litryn_vector source;
@@ -728,8 +725,8 @@ static bool capture_word_frames(void)
                             "אבג דהו",
                             "alpha אבג beta",
                             "alpha  \\strong{ } beta",
-                            "alpha\n\n\\blankline{}\n\nbeta",
-                            "\\blankline{}"};
+                            "alpha\n\n\\blankline()\n\nbeta",
+                            "\\blankline()"};
     for (size_t i = 0; i < sizeof(bodies) / sizeof(*bodies); ++i)
         CHECK(capture_word_frame(bodies[i], "doc.forward(body)", 1, 0, i == 3 ? 1u : 0u, false,
                                  NULL, NULL));

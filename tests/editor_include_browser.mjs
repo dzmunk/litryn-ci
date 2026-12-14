@@ -800,7 +800,7 @@ try {
         assert(at3 > 0);
         await openSourcePane(b);
         await b.evaluate(
-            `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.focus();v.dispatch({changes:[{from:${at3},to:${at3 + said.length},insert:${JSON.stringify('\\tides{} a day')}},{from:${second.length},insert:${JSON.stringify(lua)}}],userEvent:'input.paste'})})()`,
+            `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view;v.focus();v.dispatch({changes:[{from:${at3},to:${at3 + said.length},insert:${JSON.stringify('\\tides a day')}},{from:${second.length},insert:${JSON.stringify(lua)}}],userEvent:'input.paste'})})()`,
         );
         await b.wait(async () => (await source()).endsWith(lua));
         await b.wait(() =>

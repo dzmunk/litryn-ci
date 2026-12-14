@@ -144,13 +144,30 @@ typedef struct litryn_native_edit_view
  * representation width the chunk refuses past. */
 typedef struct litryn_native_edit_chunk litryn_native_edit_chunk;
 
+/* A cell's top and bottom. A chunk keeps one for each of its lines, the first of its cells' there;
+ * a cell whose own differ keeps them apart (LITRYN_NATIVE_EDIT_OWN_BAND). */
+typedef struct litryn_native_edit_band
+{
+    litryn_i64 top, bottom;
+} litryn_native_edit_band;
+
+/* A cell holding its own band: its number in its chunk, and the band. */
+typedef struct litryn_native_edit_own_band
+{
+    litryn_native_edit_band band;
+    size_t cell;
+} litryn_native_edit_own_band;
+
+#define LITRYN_NATIVE_EDIT_OWN_BAND 8192u
+
 typedef struct litryn_native_edit_chunk_cell
 {
-    litryn_i64 left, top, right, bottom;
+    litryn_i64 left, right; /* Its top and bottom: its band (litryn_native_edit_segment_band). */
     litryn_u32 target, line, cluster, start, length,
         navigation_group; /* cluster UINT32_MAX: none. */
     /* flags: rtl 1, suppressed 2, singleton_right 4, bent 8, continuation 16, continued 32,
-     * opening 64, joined_before 128, joined_after 256, then the cell's units from 512 up. */
+     * opening 64, joined_before 128, joined_after 256, the cell's units from 512 up (four bits),
+     * and LITRYN_NATIVE_EDIT_OWN_BAND. */
     litryn_u16 flags;
     unsigned char kind, logical_before_word, logical_after_word;
 } litryn_native_edit_chunk_cell;
@@ -187,7 +204,39 @@ typedef struct litryn_native_edit_segment
     size_t target, line, cluster, start, navigation_group;
     litryn_i64 x, y;
     litryn_native_edit_extent extent;
+    /* Its chunk's bands: one for each line a cell names, and the cells holding their own (own,
+     * by their number in the chunk); chunk_first is the number of `cells[0]` there. */
+    const litryn_native_edit_band *bands;
+    const litryn_native_edit_own_band *own;
+    size_t own_count, chunk_first;
 } litryn_native_edit_segment;
+
+/* Cell i of a segment's top and bottom, relative to its page as the chunk holds them. */
+static inline litryn_native_edit_band
+litryn_native_edit_segment_band(const litryn_native_edit_segment *s, size_t i)
+{
+    const litryn_native_edit_chunk_cell *c = &s->cells[i];
+    if (!(c->flags & LITRYN_NATIVE_EDIT_OWN_BAND))
+    {
+        return s->bands[c->line];
+    }
+    const size_t at = s->chunk_first + i;
+    size_t lo = 0;
+    size_t hi = s->own_count;
+    while (hi - lo > 1)
+    {
+        const size_t mid = lo + (hi - lo) / 2;
+        if (s->own[mid].cell <= at)
+        {
+            lo = mid;
+        }
+        else
+        {
+            hi = mid;
+        }
+    }
+    return s->own[lo].band;
+}
 
 /* Cell i of a segment with every number made global. Inline: a caller reading two fields of it
  * pays for two. */
@@ -195,6 +244,7 @@ static inline litryn_native_edit_cell
 litryn_native_edit_segment_cell(const litryn_native_edit_segment *s, size_t i)
 {
     const litryn_native_edit_chunk_cell *c = &s->cells[i];
+    const litryn_native_edit_band band = litryn_native_edit_segment_band(s, i);
     /* Each sum is a number the chunk was built from, so each fits its field again. */
     return (litryn_native_edit_cell){
         .target = s->target + c->target,
@@ -202,9 +252,9 @@ litryn_native_edit_segment_cell(const litryn_native_edit_segment *s, size_t i)
         .start = s->start + c->start,
         .navigation_group = s->navigation_group + c->navigation_group,
         .left = c->left + s->x,
-        .top = c->top + s->y,
+        .top = band.top + s->y,
         .right = c->right + s->x,
-        .bottom = c->bottom + s->y,
+        .bottom = band.bottom + s->y,
         .page = (litryn_u32)s->page,
         .line = (litryn_u32)(s->line + c->line),
         .length = c->length,
@@ -232,8 +282,8 @@ typedef struct litryn_native_edit_limits
      * word_move refuse. Locating, ranges, adjacency and stops answer as with them. */
     bool without_movement;
     /* For a host that hit-tests elsewhere (the native worker: the inspection module answers
-     * points from the packet): the bounding tree, twice the cell count rounded up to a power of
-     * two in boxes, is not built, and point and frame_point refuse. */
+     * points from the packet): the bounding tree, a box for every 16 cells and as many above
+     * them, is not built, and point and frame_point refuse. */
     bool without_points;
 } litryn_native_edit_limits;
 

@@ -77,8 +77,8 @@ lines gain no minimum-width target; whitespace and holes in hulls are inspectabl
 claim). Overflow is not clipped: the host extends each page's viewport by its region bounds. A
 cluster's contributors are its nearest components and ordinary text; mixed-origin ligatures and
 combining clusters keep joint coverage; composition insertions are layout-generated and never borrow
-a neighbouring call. A bounding tree in producer order (never assuming monotone x) and a sorted
-(component, region) index answer in caller scratch with ascending IDs; point and coverage queries
+a neighbouring call. A bounding tree in producer order (never assuming monotone x; a leaf bounds 16
+regions, tested one by one) and a sorted (component, region) index answer in caller scratch with ascending IDs; point and coverage queries
 allocate nothing.
 
 Only the inspection module hit-tests, from the packet. The editor worker builds `without_hits`

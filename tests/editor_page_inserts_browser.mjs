@@ -61,7 +61,7 @@ const INSERTS = [
     ],
     ['maths', { item: hook('menu.math') }, /words\.Q\\\(\\\)/],
     ['equation', { item: hook('menu.equation') }, /words\.Q\n\n\\equation\{\}/],
-    ['tab', { item: hook('menu.tab') }, /words\.Q\\tab /],
+    ['tab', { item: hook('menu.tab') }, /words\.Q\\tab\n/],
     ['code', { item: hook('insert.code'), select: true }, /words\.\\verb\{Q\}/],
 ];
 let stage = 'start';

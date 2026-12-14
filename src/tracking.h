@@ -3,7 +3,8 @@
 #include "font_expansion.h"
 
 /* Intrinsic immutable cluster facts. Display bytes borrow the lower composition;
- * callback arguments are synchronous. No publication ordinal or backend token. */
+ * callback arguments are synchronous. No publication ordinal or backend token. No line's glyph
+ * scaling enters them, so a pair's capacity is the same in every line that holds the pair. */
 typedef struct litryn_tracking_cluster
 {
     const unsigned char *display_utf8;
@@ -17,8 +18,7 @@ typedef struct litryn_tracking_cluster
     unsigned char final_level;
     litryn_u32 units_per_em;
     int64_t design_advance;
-    litryn_layout_unit natural_advance, expanded_advance;
-    litryn_u64 scale_numerator, scale_denominator;
+    litryn_layout_unit natural_advance;
 } litryn_tracking_cluster;
 
 typedef struct litryn_tracking_policy_request
@@ -74,8 +74,7 @@ typedef struct litryn_tracking_work
     size_t lines, eligible_lines, visual_clusters_examined, suppression_adjustments_examined;
     size_t suppressed_clusters_skipped, opportunities, policy_calls, adjustable_opportunities;
     size_t stretch_lines, shrink_lines, adjustments, tracked_boundaries;
-    size_t expansion_adjustments_examined, glyphs_inspected, mappings_inspected, peak_opportunities;
-    size_t scale_clusters_indexed;
+    size_t glyphs_inspected, mappings_inspected, peak_opportunities;
 } litryn_tracking_work;
 
 typedef enum litryn_tracking_outcome
