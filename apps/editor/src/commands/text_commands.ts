@@ -199,15 +199,17 @@ export async function toggleScript(context: CommandContext, superscript: boolean
         return notify(
             say('text.select-for-script', { script: superscript ? 'superscript' : 'subscript' }),
         );
-    const result = await session.ask(() =>
-        services.post('format-state', {
-            document: current.document,
-            revision: current.revision,
-            kind: 'format',
-            ...selection,
-            wrapper,
-            state: 1,
-        }),
+    const result = await session.ask(
+        () =>
+            services.post('format-state', {
+                document: current.document,
+                revision: current.revision,
+                kind: 'format',
+                ...selection,
+                wrapper,
+                state: 1,
+            }),
+        current,
     );
     if (key !== input.selectionKey()) return;
     const f = result.status ? null : result.format,

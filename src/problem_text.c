@@ -298,6 +298,7 @@ static const struct
     {3422u, "a page cannot stand here: write \\page or \\spread at the root, or between the paragraphs of a paginate's text", LITRYN_PROBLEM_CLASS_TEXT},
     {3423u, "this row's cells, spans counted with the cells spanning into it, make another number of columns than the table's other rows: add a cell, or change a span", LITRYN_PROBLEM_CLASS_OPTION},
     {3424u, "matrix: is a list of six numbers, [a, b, c, d, e, f], the last two lengths: write all six", LITRYN_PROBLEM_CLASS_OPTION},
+    {3430u, "this \\command declaration is not of its form: a name, then inputs, subject, takes, returns or value, and its Lua in braces or a value:, as its section shows", LITRYN_PROBLEM_CLASS_DECLARATION},
     {3600u, "a numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers and {tab} for a tab, and {{ or }} writes a brace: write one of these", LITRYN_PROBLEM_CLASS_OPTION},
     {3601u, "a list's numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers, {p} for the parent item's label and {tab} for a tab, and {{ or }} writes a brace: write one of these", LITRYN_PROBLEM_CLASS_OPTION},
     {3602u, "a page's numbering format is its text and then {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*}, and {{ or }} writes a brace: write one of these", LITRYN_PROBLEM_CLASS_OPTION},

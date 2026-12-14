@@ -290,6 +290,7 @@ export const problemTexts: Readonly<Record<number, string>> = Object.freeze({
     3422: "A page cannot stand here: write \\page or \\spread at the root, or between the paragraphs of a paginate's text",
     3423: "This row's cells, spans counted with the cells spanning into it, make another number of columns than the table's other rows: add a cell, or change a span",
     3424: "Matrix: is a list of six numbers, [a, b, c, d, e, f], the last two lengths: write all six",
+    3430: "This \\command declaration is not of its form: a name, then inputs, subject, takes, returns or value, and its Lua in braces or a value:, as its section shows",
     3600: "A numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers and {tab} for a tab, and {{ or }} writes a brace: write one of these",
     3601: "A list's numbering format takes {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*} for this counter, {1} to {6} for the heading numbers, {p} for the parent item's label and {tab} for a tab, and {{ or }} writes a brace: write one of these",
     3602: "A page's numbering format is its text and then {n} or {n:i}, {n:I}, {n:a}, {n:A} or {n:*}, and {{ or }} writes a brace: write one of these",
