@@ -49,6 +49,22 @@ try {
         target: ['chrome120', 'firefox120'],
         external: ['*.woff2'],
         logLevel: 'warning',
+        // A lazily loaded part's own stylesheet, its text, as the app's build gives it.
+        plugins: [
+            {
+                name: 'stylesheet-text',
+                setup(builder) {
+                    builder.onResolve({ filter: /\.css\?text$/ }, (args) => ({
+                        path: path.join(args.resolveDir, args.path.slice(0, -'?text'.length)),
+                        namespace: 'stylesheet-text',
+                    }));
+                    builder.onLoad({ filter: /.*/, namespace: 'stylesheet-text' }, (args) => ({
+                        contents: fs.readFileSync(args.path, 'utf8'),
+                        loader: 'text',
+                    }));
+                },
+            },
+        ],
     });
     // The interface faces tokens.css names, beside the stylesheet as the app serves them.
     for (const face of ['inter', 'jetbrains-mono'])

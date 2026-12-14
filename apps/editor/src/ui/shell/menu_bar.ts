@@ -1,11 +1,12 @@
-// The menu bar: the brand, the menus from the registry, the document's name, and
-// the view switches: source pane, workspace and theme. Menus follow the state their commands show,
-// so an open Edit menu enables Undo as soon as the session can take it.
+// The menu bar: the brand, the menus from the registry, the document's name and save state, Undo
+// and Redo, and the view switches: source pane and workspace (the theme is View › Theme). Menus
+// and buttons follow the state their commands show, so Undo is enabled as soon as the session can
+// take it.
 import './menu_bar.css';
 import { menuBar as menuLayout } from '../../commands/menus';
-import type { EditorState, ThemeChoice, WorkspaceName } from '../../state/slices';
+import type { EditorState, WorkspaceName } from '../../state/slices';
 import { button } from '../kit/button';
-import { make } from '../kit/dom';
+import { hooked, make } from '../kit/dom';
 import { prependIcon } from '../kit/icons';
 import type { MenuItem } from '../kit/menu';
 import { menuBar, type KitMenuBar } from '../kit/menu_bar';
@@ -37,6 +38,13 @@ function menuItems(ui: UiContext, ids: readonly string[], state: EditorState): M
             onSelect: () => runCommand(ui, id),
         };
     });
+}
+
+function saveText(s: EditorState['session']) {
+    if (!s.document) return 'Connecting…';
+    if (s.pending) return 'Unsaved changes';
+    if (s.saved) return 'Saved';
+    return s.exported ? 'Exported copy · no linked file' : 'Unsaved changes';
 }
 
 function nameField() {
@@ -77,16 +85,47 @@ function sourceToggle(ui: UiContext) {
     return toggle;
 }
 
-const THEME_ICONS: Record<ThemeChoice, string> = {
-    system: 'monitor',
-    light: 'sun',
-    dark: 'moon',
-};
+/** Undo and Redo enabled as their commands are. */
+function historyShown(ui: UiContext, undo: HTMLButtonElement, redo: HTMLButtonElement) {
+    const state = ui.store.get();
+    for (const [b, id] of [
+        [undo, 'edit.undo'],
+        [redo, 'edit.redo'],
+    ] as const) {
+        const shown = ui.commands.present(id, state);
+        if (b.disabled !== !!shown.disabled) b.disabled = !!shown.disabled;
+    }
+}
+
+/** The document's name, then its save state. */
+function titleBlock() {
+    const name = nameField();
+    const saved = hooked(make('span', 'menu-bar__saved'), 'status.save-state');
+    saved.setAttribute('role', 'status');
+    const title = make('div', 'menu-bar__title');
+    title.append(name, saved);
+    return { title, name, saved };
+}
+
+/** Undo or Redo as an icon; it keeps the keyboard where it was. */
+function historyButton(ui: UiContext, id: 'edit.undo' | 'edit.redo') {
+    const b = button({
+        label: ui.commands.spec(id)!.label,
+        icon: id === 'edit.undo' ? 'undo' : 'redo',
+        iconOnly: true,
+        variant: 'quiet',
+        title: ui.commands.title(id),
+        onClick: () => runCommand(ui, id),
+    });
+    b.addEventListener('pointerdown', (event) => event.preventDefault());
+    return b;
+}
 
 export function createMenuBar(ui: UiContext): MenuBarComponent {
     const root = make('div', 'menu-bar');
     root.setAttribute('role', 'banner');
     const brand = make('a', 'menu-bar__brand', 'Litryn');
+    prependIcon(brand, 'brand');
     brand.dataset.test = 'app.home';
     brand.href = './';
     brand.setAttribute('aria-label', 'Litryn Editor');
@@ -98,25 +137,25 @@ export function createMenuBar(ui: UiContext): MenuBarComponent {
             items: () => menuItems(ui, menu.items, ui.store.get()),
         })),
     });
-    const name = nameField();
+    const { title, name, saved } = titleBlock();
     const views = make('div', 'menu-bar__views');
     const work = workspaceSwitch(ui);
+    work.classList.add('menu-bar__work');
     const source = sourceToggle(ui);
-    const theme = button({
-        label: 'Theme',
-        icon: THEME_ICONS[ui.store.get().workspace.theme],
-        iconOnly: true,
-        variant: 'quiet',
-        test: 'view.theme',
-        onClick: () => runCommand(ui, 'view.theme'),
-    });
-    views.append(source, work, theme);
-    root.append(brand, menus, name, views);
+    const undo = hooked(historyButton(ui, 'edit.undo'), 'menu-bar.undo');
+    const redo = hooked(historyButton(ui, 'edit.redo'), 'menu-bar.redo');
+    const rule = make('span', 'menu-bar__rule');
+    views.append(undo, redo, rule, source, work);
+    root.append(brand, menus, title, views);
+    const showHistory = () => historyShown(ui, undo, redo);
     const unwatch = [
         // The facts the commands' states read: not the publication, which changes most often.
         ui.store.watch(
             (s) => [s.session, s.selection, s.workspace] as const,
-            () => menus.refresh(),
+            () => {
+                menus.refresh();
+                showHistory();
+            },
             (a, b) => a.every((part, k) => part === b[k]),
         ),
         ui.store.watch(
@@ -128,13 +167,13 @@ export function createMenuBar(ui: UiContext): MenuBarComponent {
             (open) => source.setAttribute('aria-pressed', String(open)),
         ),
         ui.store.watch(
-            (s) => s.workspace.theme,
-            (value) => {
-                theme.querySelector('svg')?.remove();
-                prependIcon(theme, THEME_ICONS[value]);
-                theme.dataset.tooltip = `Theme: ${value[0]!.toUpperCase()}${value.slice(1)}`;
+            (s) => s.session,
+            (s) => {
+                const text = saveText(s);
+                if (saved.textContent !== text) saved.textContent = text;
             },
         ),
     ];
+    showHistory();
     return { root, name, menus, destroy: () => unwatch.forEach((stop) => stop()) };
 }

@@ -10,12 +10,34 @@ import { base64Encode } from '../edits/base64';
 
 export const refused = (reason: string): Outcome => ({ kind: 'refused', reason });
 
+/** The publishing graph of `document` at the session's revision, read again when the one held is
+ * older: a change that rewrites a whole list or call (a shape's lengths, a page's decorations)
+ * is planned on what the source now says. Throws when it cannot be read. */
+export async function currentGraph(context: CommandContext, document: string) {
+    const { session, queries } = context.services;
+    const at = () => {
+        const read = context.state().model.publishing;
+        const live = session.current;
+        return live?.document === document &&
+            read?.key.document === document &&
+            read.key.revision === live.revision &&
+            read.graph.outcome === 0
+            ? read.graph
+            : null;
+    };
+    if (session.current?.document !== document) throw refusal('editor.other-document');
+    if (!at()) await queries.publishing();
+    const graph = at();
+    if (!graph) throw refusal('editor.still-updating');
+    return graph;
+}
+
 /** The edit, once the document admits a command, as an outcome. A refusal that says why shows
  * itself; the session's refusal that does not shows `reason`, what the field takes. */
 export async function change(
     context: CommandContext,
     edit: () => Promise<void>,
-    reason?: () => string,
+    reason?: () => string | undefined,
 ): Promise<Outcome> {
     const blocked = await admit(context.services, true);
     if (blocked) return refused(blocked);
@@ -23,7 +45,8 @@ export async function change(
         await edit();
         return { kind: 'ok' };
     } catch (error) {
-        return refused(error instanceof ChangeRefused && reason ? reason() : shown(error));
+        const said = error instanceof ChangeRefused ? reason?.() : undefined;
+        return refused(said ?? shown(error));
     }
 }
 

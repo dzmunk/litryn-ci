@@ -211,6 +211,9 @@ export interface ParagraphReading extends ModelKey {
     /** The numbered element round the one paragraph (a heading, a caption's figure, a cell's
      * table, a note, an equation); null in none. */
     counted: CountedReading | null;
+    /** What the one paragraph resolves to, by option name, as Properties shows it where nothing
+     * round the paragraph writes the field; empty for several. */
+    effective: Readonly<Record<string, string>>;
     /** The value each field written as an expression gives, by where its value starts, as a
      * fixed value writes it; a field with none is absent. */
     given: Readonly<Record<number, Given>>;

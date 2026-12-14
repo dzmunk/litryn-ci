@@ -23,8 +23,13 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
-import { hook, jsHook } from './editor_hooks.mjs';
+import {
+    chooseValue,
+    chooseFromMenu,
+    clickExample,
+    withEditorBrowser,
+} from './editor_browser_driver.mjs';
+import { fieldControl, hook, jsFieldControl, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome'] = process.argv.slice(2);
 const app = await launchEditor({
@@ -89,22 +94,22 @@ try {
         };
         // A select changed with the keyboard, from its value to the one asked over its enabled
         // options: each key is a change, so only the keys between them are pressed.
-        const choose = async (selector, value) => {
-            await b.reveal(selector);
-            const [from, to] = await b.evaluate(
-                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();const o=[...e.options].filter(o=>!o.disabled);return [o.findIndex(o=>o.value===e.value),o.findIndex(o=>o.value===${JSON.stringify(value)})]})()`,
-            );
-            assert(from >= 0 && to >= 0, `${selector} offers ${value}`);
-            for (let i = from; i < to; i++) await b.key('ArrowDown');
-            for (let i = from; i > to; i--) await b.key('ArrowUp');
-            await b.key('Tab');
-        };
+        const choose = (selector, value) => chooseValue(b, selector, value);
         const fill = async (selector, value) => {
             await click(selector);
             await b.key('a', ['Control']);
             await b.type(value);
             await b.key('Tab');
         };
+        // A shape's field in Properties, its section opened when closed; a choice commits as it
+        // is chosen.
+        const field = async (name) => {
+            await b.reveal(fieldControl(name));
+            await b.wait(() => shown(fieldControl(name)));
+        };
+        const pick = (name, value) => chooseFromMenu(b, fieldControl(name), value);
+        const valueOf = (name) =>
+            b.evaluate(`document.querySelector(${jsFieldControl(name)}).value`);
         // A drawn shape's handle in the page, where it stands, in inches.
         const handleAt = (x, y) =>
             b.evaluate(
@@ -152,17 +157,13 @@ try {
         await b.wait(async () => (await handleAt(at.x, at.y)) !== null);
         const handle = await handleAt(at.x, at.y);
         await b.click(handle.x, handle.y);
-        await b.wait(() => shown(hook('graphic.wrap')));
-        await b.wait(
-            async () =>
-                (await b.evaluate(`document.querySelector(${jsHook('graphic.wrap')}).value`)) ===
-                'bounds',
-        );
+        await field('graphic.wrap');
+        await b.wait(async () => (await valueOf('graphic.wrap')) === 'bounds');
         console.log(`PASS ${stage}`);
 
         stage = 'Wrap: Jump over it sets the lines beside it below it, one Undo step';
         const before = (await state()).cursor;
-        await choose(hook('graphic.wrap'), 'jump');
+        await pick('graphic.wrap', 'jump');
         const jumped = example.replace(office, office.replace('wrap: bounds,', 'wrap: jump,'));
         assert.notEqual(jumped, example);
         await until(jumped);
@@ -177,9 +178,9 @@ try {
         await b.wait(async () => (await handleAt(at.x, at.y)) !== null);
         const gapHandle = await handleAt(at.x, at.y);
         await b.click(gapHandle.x, gapHandle.y);
-        await b.wait(() => shown(hook('graphic.wrap-gap')));
+        await field('graphic.wrap-gap');
         const gapped = (await state()).cursor;
-        await fill(hook('graphic.wrap-gap'), '12');
+        await fill(fieldControl('graphic.wrap-gap'), '12');
         await until(example.replace('wrap-gap: 3mm)', 'wrap-gap: 12pt)'));
         assert.equal((await state()).cursor, gapped + 1, 'one history step');
         // The room beside it: 60mm less 12pt, less the column's 18mm.
@@ -195,13 +196,13 @@ try {
         // The gap shown is the source's, in points to a hundredth: 3mm is 8.5, then 12 again.
         const gapShown = () =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('graphic.controls')}),g=document.querySelector(${jsHook('graphic.wrap-gap')});return f.disabled||g.disabled?null:g.value})()`,
+                `(()=>{const g=document.querySelector(${jsFieldControl('graphic.wrap-gap')});return g.disabled?null:g.value})()`,
             );
         const reselect = async () => {
             await b.wait(async () => (await handleAt(at.x, at.y)) !== null);
             const h = await handleAt(at.x, at.y);
             await b.click(h.x, h.y);
-            await b.wait(() => shown(hook('graphic.wrap-gap')));
+            await field('graphic.wrap-gap');
         };
         await reselect();
         await b.wait(async () => (await gapShown()) === '8.5');
@@ -221,10 +222,9 @@ try {
         await b.wait(async () => (await handleAt(at.x, at.y)) !== null);
         const again = await handleAt(at.x, at.y);
         await b.click(again.x, again.y);
-        await b.wait(() => shown(hook('graphic.x')));
+        await field('graphic.x');
         const moved = (await state()).cursor;
-        await fill(hook('graphic.x'), '4');
-        await click(hook('graphic.apply'));
+        await fill(fieldControl('graphic.x'), '4in');
         await b.wait(async () => (await source()) !== example);
         await ready();
         assert.match(await source(), /\\rectangle\(x: ?288pt, y: 40mm,/);
@@ -242,7 +242,7 @@ try {
         //, its handle where it was and the page idle.
         const jettyShown = () =>
             b.evaluate(
-                `(()=>{const w=document.querySelector(${jsHook('graphic.wrap')});return !w.disabled&&w.value==='jump'})()`,
+                `(()=>{const w=document.querySelector(${jsFieldControl('graphic.wrap')});return !!w&&!w.disabled&&w.value==='jump'})()`,
             );
         await b.wait(async () => {
             const jetty = await handleAt(18 / 25.4, 150 / 25.4);
@@ -269,15 +269,10 @@ try {
         await b.wait(async () => (await handleAt(postAt.x, postAt.y)) !== null);
         const postHandle = await handleAt(postAt.x, postAt.y);
         await b.click(postHandle.x, postHandle.y);
-        await b.wait(() => shown(hook('graphic.wrap-side')));
-        await b.wait(
-            async () =>
-                (await b.evaluate(
-                    `document.querySelector(${jsHook('graphic.wrap-side')}).value`,
-                )) === 'both',
-        );
+        await field('graphic.wrap-side');
+        await b.wait(async () => (await valueOf('graphic.wrap-side')) === 'both');
         const sided = (await state()).cursor;
-        await choose(hook('graphic.wrap-side'), 'largest');
+        await pick('graphic.wrap-side', 'largest');
         const post = 'wrap: bounds,\n           wrap-side: both, wrap-gap: 1.5mm)';
         assert(example.includes(post));
         await until(example.replace(post, 'wrap: bounds, wrap-gap: 1.5mm)'));
@@ -465,13 +460,9 @@ try {
         await b.wait(async () => (await handleAt(77 / 25.4, 103 / 25.4)) !== null);
         const breakwater = await handleAt(77 / 25.4, 103 / 25.4);
         await b.click(breakwater.x, breakwater.y);
-        await b.wait(
-            async () =>
-                (await b.evaluate(`document.querySelector(${jsHook('graphic.wrap')}).value`)) ===
-                'outline',
-        );
+        await b.wait(async () => (await valueOf('graphic.wrap')) === 'outline');
         const boxed = (await state()).cursor;
-        await choose(hook('graphic.wrap'), 'bounds');
+        await pick('graphic.wrap', 'bounds');
         const breakwaterWrap = 'y: 103mm, fill: weed, wrap: outline,';
         assert(example.includes(breakwaterWrap));
         await until(example.replace(breakwaterWrap, 'y: 103mm, fill: weed, wrap: bounds,'));
@@ -487,12 +478,8 @@ try {
         await b.wait(async () => (await handleAt(77 / 25.4, 103 / 25.4)) !== null);
         const boxedHandle = await handleAt(77 / 25.4, 103 / 25.4);
         await b.click(boxedHandle.x, boxedHandle.y);
-        await b.wait(
-            async () =>
-                (await b.evaluate(`document.querySelector(${jsHook('graphic.wrap')}).value`)) ===
-                'bounds',
-        );
-        await choose(hook('graphic.wrap'), 'outline');
+        await b.wait(async () => (await valueOf('graphic.wrap')) === 'bounds');
+        await pick('graphic.wrap', 'outline');
         await until(example);
         assert.equal((await state()).cursor, boxed + 2, 'one history step back');
         await tool(false);

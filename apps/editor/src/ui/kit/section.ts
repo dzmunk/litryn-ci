@@ -39,8 +39,13 @@ function enabledSwitch(section: KitSection, options: SectionOptions) {
         onChange: (on) => options.onEnabled?.(on),
     });
     s.classList.add('kit-section__enabled');
-    // The header names the section: its switch shows only on or off, and keeps its name.
-    s.querySelector<HTMLElement>('.kit-switch__label')!.hidden = true;
+    // The header names the section: its switch says only Enabled, before its track, and keeps
+    // its whole name for assistive technology (aria-label).
+    const label = s.querySelector<HTMLElement>('.kit-switch__label')!;
+    label.textContent = 'Enabled';
+    label.className = 'kit-section__enabled-label';
+    label.setAttribute('aria-hidden', 'true');
+    s.prepend(label);
     const checked = Object.getOwnPropertyDescriptor(s, 'checked')!;
     Object.defineProperty(s, 'checked', {
         get: checked.get,

@@ -4,7 +4,12 @@
 // focused field (one step per notch). With `onPreview`, a step only previews and Enter or leaving
 // the field commits once; without it each step commits. Escape restores the committed value and
 // ends a preview. A field with no value written here shows the value in force as its placeholder.
+// The input, its unit and its steppers (▲ ▼, a step each) stand in one box; a compact field (a
+// toolbar's) hides its label, which stays its accessible name and tooltip, and may lead with an
+// icon.
 import { type Hooked, flag, make } from './dom';
+import { prependIcon } from './icons';
+import { tooltip } from './tooltip';
 import { type KitField, fieldShell } from './field';
 import { parseQuantity, stepQuantity } from './quantity';
 import { evaluateEntry } from './quantity_entry';
@@ -20,6 +25,17 @@ type NumberOptions = Hooked & {
     onCommit?: (value: string) => void;
     /** A transient value while stepping, scrubbing or wheeling; null ends the preview. */
     onPreview?: (value: string | null) => void;
+    /** No label shown, an icon leading the box instead (a toolbar's field). */
+    compact?: boolean;
+    icon?: string;
+    /** Shown while the field is empty: the value in force. */
+    placeholder?: string;
+    /** The value is a length in `unit`: a bare number is reported with the unit's name, and a
+     * value set in the unit shows without it (the unit stands after the box). */
+    namesUnit?: boolean;
+    /** An entry that is no quantity (an expression naming a value) is reported as typed, for the
+     * engine to read, rather than refused here. */
+    anyEntry?: boolean;
 };
 export type KitNumberField = KitField<HTMLInputElement> & {
     value: string;
@@ -31,6 +47,20 @@ export type KitNumberField = KitField<HTMLInputElement> & {
     showInherited(value: string, source: string): void;
 };
 
+const NUMBER = /^[+-]?(\d+(\.\d*)?|\.\d+)$/;
+
+/** An entry as reported: a bare number in a field that names its unit takes the unit's name. */
+const named = (spelled: string, options: NumberOptions) =>
+    options.namesUnit && options.unit && NUMBER.test(spelled) ? spelled + options.unit : spelled;
+
+/** A value as shown: in a field that names its unit, a number in that unit without its name. */
+function bare(value: string, options: NumberOptions) {
+    const unit = options.namesUnit ? options.unit : undefined;
+    if (!unit || !value.endsWith(unit)) return value;
+    const number = value.slice(0, -unit.length);
+    return NUMBER.test(number) ? number : value;
+}
+
 /** Pixels of wheel travel per step when the wheel reports pixels (a notch is about 50 to 120). */
 const WHEEL_PIXELS = 40;
 
@@ -40,6 +70,7 @@ function numberInput(options: NumberOptions) {
     input.autocomplete = 'off';
     input.spellcheck = false;
     input.value = options.value ?? '';
+    input.placeholder = options.placeholder ?? '';
     return input;
 }
 
@@ -107,14 +138,15 @@ function fieldState(
         },
         commit() {
             const entry = input.value.trim();
-            const spelled = entry ? evaluateEntry(entry, committed, units, options.unit) : '';
+            const evaluated = entry ? evaluateEntry(entry, committed, units, options.unit) : '';
+            const spelled = evaluated === null && options.anyEntry ? entry : evaluated;
             if (spelled === null) {
                 field.setError(`Not a ${units.length ? 'length' : 'number'}: ${entry}`);
                 return;
             }
             const changed = spelled !== committed;
             state.set(spelled, false);
-            if (changed) options.onCommit?.(spelled);
+            if (changed) options.onCommit?.(named(spelled, options));
         },
         cancel() {
             input.value = committed;
@@ -136,13 +168,43 @@ function fieldState(
     return state;
 }
 
+/** ▲ and ▼: a step up or down each; the keyboard stays in the field. */
+function steppers(state: State, step: number) {
+    const column = make('span', 'kit-field__steppers');
+    column.setAttribute('aria-hidden', 'true');
+    for (const [glyph, direction] of [
+        ['▲', 1],
+        ['▼', -1],
+    ] as const) {
+        const b = make('button', 'kit-field__stepper', glyph);
+        b.type = 'button';
+        b.tabIndex = -1;
+        b.addEventListener('pointerdown', (event) => event.preventDefault());
+        b.addEventListener('click', () => state.stepBy(direction * step));
+        column.append(b);
+    }
+    return column;
+}
+
 export function numberField(options: NumberOptions): KitNumberField {
     const input = numberInput(options);
     const unit = options.unit ? make('span', 'kit-field__unit', options.unit) : null;
     unit?.setAttribute('aria-hidden', 'true');
-    const field = fieldShell(options.label, input, options.test, unit ? [unit] : []);
+    const field = fieldShell(options.label, input, options.test);
     if (options.unit) input.setAttribute('aria-label', `${options.label} (${options.unit})`);
     const state = fieldState(input, field, options);
+    const box = make('span', 'kit-field__box');
+    if (options.icon) {
+        const lead = make('span', 'kit-field__lead');
+        prependIcon(lead, options.icon);
+        box.append(lead);
+    }
+    box.append(input, ...(unit ? [unit] : []), steppers(state, options.step ?? 1));
+    field.row.prepend(box);
+    if (options.compact) {
+        field.element.classList.add('kit-field--compact');
+        tooltip(field.element, options.label);
+    }
     input.addEventListener('change', () => state.commit());
     // A preview the person leaves is committed, as Enter would.
     input.addEventListener('blur', () => state.changed() && state.commit());
@@ -161,6 +223,6 @@ export function numberField(options: NumberOptions): KitNumberField {
     return Object.defineProperty(extended, 'value', {
         configurable: true,
         get: state.committed,
-        set: (value: string) => state.set(value, false),
+        set: (value: string) => state.set(bare(value, options), false),
     }) as KitNumberField;
 }

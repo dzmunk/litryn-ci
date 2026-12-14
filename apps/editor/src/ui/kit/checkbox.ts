@@ -1,7 +1,11 @@
 // A checkbox; 'mixed' is indeterminate, and a click from mixed checks it.
-import './checkbox.css';
+import checkboxCss from './checkbox.css?text';
+import { adoptSheet } from './adopt_sheet';
 import type { Pressed } from './button';
 import { type Hooked, hooked, make } from './dom';
+
+// Only lazily loaded parts use this, so the shell's style.css does not carry its sheet.
+adoptSheet(checkboxCss);
 
 type KitCheckbox = HTMLLabelElement & {
     input: HTMLInputElement;
