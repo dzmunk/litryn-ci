@@ -2931,8 +2931,9 @@ bytes while the rest composes ([Problems and their stand-ins](#problems-and-thei
 | --- | --- | --- |
 | Maths not closed | 18 | `\(` with no `\)` |
 | Unknown maths name | 3150 | a name maths does not have, an environment other than `pmatrix` and `bmatrix`, or a Litryn command; the quick fix and `litryn compile` name a close one, `\sqrt` for `\sqr` |
-| Malformed maths | 3151 | a missing argument, an unbalanced brace, a lone `\left`, `\right` or `\end`, a second superscript or subscript, or nesting deeper than 48 |
+| Malformed maths | 3151 | a missing argument, an unbalanced brace, a lone `\left`, `\right` or `\end`, or a second superscript or subscript |
 | Rows in inline maths | 3152 | `&` or `\\` in inline maths, or in an equation away from its top level |
+| Maths nested too deeply | 3202 | groups, scripts and arguments nested deeper than 48, at the one that opens past it |
 | Maths that cannot be set | 3153 | no maths face, or a character its face has no glyph for |
 | Not a maths face | 3154 | a `math-font` neither declared nor the release's, or whose face has no MATH table, at the maths it would set (at the `\contents` or `\ref` setting a title) |
 | Equation in inline text | 3307 | in a heading, a caption or a prose script |
@@ -3858,7 +3859,7 @@ it (STATUS). Each is refused where written, with the problem named.
 | List nesting | eight levels (2002) | *bound*: the marker and indent records |
 | Heading levels | 1 to 6 (3044, 3171) | the outline's six levels |
 | Group nesting | 15 groups, what they hold the 16th level (3011) | *bound*: the page tree's group stack |
-| Maths nesting | 48 (3151) | *bound*: the maths layout's recursion |
+| Maths nesting | 48 (3202) | *bound*: the maths layout's recursion |
 | A boolean shape (`\union`, …) | 16 operands, depth 8 | *bound*: the outline clipper |
 | Syntax nesting | 64 levels of brackets and bodies (a call in an argument takes about four) | *bound*: the parser's recursion |
 | Calls in arguments | none of their own: as deep as the syntax lets them (fourteen) | memory: a value's evaluation is held within the graph's depth quota, 128 |

@@ -1009,13 +1009,16 @@ litryn_result litryn_live_create(litryn_allocator allocator, litryn_u64 epoch,
     {
         return r;
     }
-    *s = (litryn_live_session){.caller = allocator,
-                               .policy = *policy,
-                               .state = {.epoch = epoch,
-                                         .revision = 1,
-                                         .source_length = length,
-                                         .live_bytes = sizeof(*s),
-                                         .peak_bytes = sizeof(*s)}};
+    /* Emptied whole, then given its fields: a compound literal of the whole session with fields
+     * is built in this frame first (docs/VALIDATION.md "Stack"). */
+    *s = (litryn_live_session){0};
+    s->caller = allocator;
+    s->policy = *policy;
+    s->state = (litryn_live_state){.epoch = epoch,
+                                   .revision = 1,
+                                   .source_length = length,
+                                   .live_bytes = sizeof(*s),
+                                   .peak_bytes = sizeof(*s)};
     s->allocator = (litryn_allocator){.user = s, .allocate = allocate, .deallocate = release};
     litryn_held_text_init(&s->report_names, s->allocator);
     litryn_vector_init(&s->report_diagnostic, s->allocator, 1, 1);
@@ -3720,13 +3723,15 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         .counted = s->font_graph.result && s->font_counted ? &s->font_graph : NULL};
     expected_fields(s, &q);
     litryn_publication_compiled compiled = {0};
-    litryn_publication_compile_report c = {0};
-    litryn_result r = litryn_publication_compile(s->allocator, &q, &compiled, &c);
+    /* The session holds the compile report (about 30 KB): a frame stays within its budget. */
+    litryn_publication_compile_report *c = &s->compile_report;
+    *c = (litryn_publication_compile_report){0};
+    litryn_result r = litryn_publication_compile(s->allocator, &q, &compiled, c);
     /* Every story it evaluated is of this revision: the next edits are stated from it. */
     s->local = (litryn_document_local_edit){
         .stated = true, .since = request.revision, .revision = request.revision};
-    report->page_passes = c.page_passes;
-    report->wrap_passes = c.wrap_passes;
+    report->page_passes = c->page_passes;
+    report->wrap_passes = c->wrap_passes;
     litryn_publishing_report_destroy(&s->font_graph);
     s->font_graph = (litryn_publishing_report){0};
     s->composed_missing_revision = 0;
@@ -3741,28 +3746,29 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     }
     litryn_vector_clear(&s->composed_missing);
     litryn_publishing_dependency missed;
-    if (c.stage == LITRYN_PUBLICATION_COMPILE_GRAPH && c.graph == LITRYN_PUBLISHING_DEPENDENCY &&
-        c.dependency.asset &&
-        litryn_publishing_dependency_hold(&s->composed_text, &c.dependency, &missed) == LITRYN_OK &&
+    if (c->stage == LITRYN_PUBLICATION_COMPILE_GRAPH && c->graph == LITRYN_PUBLISHING_DEPENDENCY &&
+        c->dependency.asset &&
+        litryn_publishing_dependency_hold(&s->composed_text, &c->dependency, &missed) ==
+            LITRYN_OK &&
         litryn_vector_append(&s->composed_missing, &missed, 1) == LITRYN_OK)
     {
         s->composed_missing_revision = request.revision;
         s->composed_missing_generation =
             s->libraries ? litryn_library_bank_generation(s->libraries) : 0;
     }
-    if (c.stage == LITRYN_PUBLICATION_COMPILE_GRAPH)
+    if (c->stage == LITRYN_PUBLICATION_COMPILE_GRAPH)
     {
-        if (c.graph != LITRYN_PUBLISHING_READY)
+        if (c->graph != LITRYN_PUBLISHING_READY)
         {
-            locate_at(s, report, c.origin);
-            locate_own_library(s, report, &c.dependency);
-            if (c.graph == LITRYN_PUBLISHING_GEOMETRY)
+            locate_at(s, report, c->origin);
+            locate_own_library(s, report, &c->dependency);
+            if (c->graph == LITRYN_PUBLISHING_GEOMETRY)
             {
                 graph_geometry_diagnostic(report);
             }
-            report->publishing_hint = c.hint;
+            report->publishing_hint = c->hint;
         }
-        litryn_publication_compile_report_release(&c);
+        litryn_publication_compile_report_release(c);
         return r;
     }
     s->composed_reads_revision = 0;
@@ -3785,8 +3791,8 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
     }
     /* Its pictures, taken from the report: this revision's graphs draw them from now on. */
     litryn_publication_pictures_release(&s->pictures);
-    s->pictures = c.pictures;
-    c.pictures = (litryn_publication_pictures){0};
+    s->pictures = c->pictures;
+    c->pictures = (litryn_publication_pictures){0};
     s->pictures_revision = compiled.graph && s->pictures.count ? request.revision : 0;
     if (compiled.graph)
     {
@@ -3832,7 +3838,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             }
             /* Runs not hyphenated for want of patterns, each where it stands: none in the
              * release, or none to be had until the host retries. */
-            const litryn_text_layout_report *laid = &c.produced.total.layout;
+            const litryn_text_layout_report *laid = &c->produced.total.layout;
             for (size_t i = 0; i < laid->unpatterned_origin_count && report->warning_count < 16;
                  ++i)
             {
@@ -3884,24 +3890,24 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             }
         }
         /* Objects in text whose wraps did not settle: the last composition is shown. */
-        if (c.wraps_unsettled && c.unsettled.length && report->warning_count < 16)
+        if (c->wraps_unsettled && c->unsettled.length && report->warning_count < 16)
         {
             report->warnings[report->warning_count++] = (litryn_publishing_warning){
-                .kind = LITRYN_PUBLISHING_WARNING_WRAP_UNSETTLED, .origin = c.unsettled};
+                .kind = LITRYN_PUBLISHING_WARNING_WRAP_UNSETTLED, .origin = c->unsettled};
         }
         for (size_t i = 0; i < report->semantic_issue_count; ++i)
         {
             report->semantic_issues[i] = issues[i];
         }
-        unindexed_unknown(report, &c.produced, semantics);
+        unindexed_unknown(report, &c->produced, semantics);
         /* A page number read of a page that has none, found once references settled. */
         const size_t room = sizeof(report->semantic_issues) / sizeof(report->semantic_issues[0]);
         for (size_t i = 0;
-             i < c.unlabelled_count && i < sizeof(c.unlabelled) / sizeof(c.unlabelled[0]) &&
+             i < c->unlabelled_count && i < sizeof(c->unlabelled) / sizeof(c->unlabelled[0]) &&
              report->semantic_issue_count < room;
              ++i)
         {
-            report->semantic_issues[report->semantic_issue_count++] = c.unlabelled[i];
+            report->semantic_issues[report->semantic_issue_count++] = c->unlabelled[i];
         }
         /* Each issue's label held again in the session, which the graph and publication that
          * found them do not outlive: until its next composition. */
@@ -3918,17 +3924,17 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         s->composed_issues_revision = r == LITRYN_OK ? request.revision : 0;
     }
     /* Reset per prepare: a removed \\paginate must not leave an earlier outcome behind. */
-    s->flow_outcome = c.continuing ? c.flow.outcome : LITRYN_NATIVE_FLOW_READY;
-    s->flow_failed = c.continuing ? c.flow.failed : SIZE_MAX;
+    s->flow_outcome = c->continuing ? c->flow.outcome : LITRYN_NATIVE_FLOW_READY;
+    s->flow_failed = c->continuing ? c->flow.failed : SIZE_MAX;
     /* Sized also when only the places of an artwork's text in text, or of objects in text with a
      * wrap, were settled. */
-    if (c.continuing || c.sized)
+    if (c->continuing || c->sized)
     {
-        const litryn_native_flow_report *flow = &c.flow;
+        const litryn_native_flow_report *flow = &c->flow;
         report->flow_outcome = flow->outcome;
         report->flow_failed = flow->failed;
-        report->flow_speculation = (unsigned)c.speculation;
-        report->flow_speculation_stops = c.speculation_stops;
+        report->flow_speculation = (unsigned)c->speculation;
+        report->flow_speculation_stops = c->speculation_stops;
         report->flow_passes = flow->passes;
         if (flow->evaluation_refused)
         {
@@ -3949,7 +3955,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             locate_at(s, report, flow->policy_origin);
         }
         const size_t places = flow->count + flow->after_count;
-        if (c.sized && places > s->flow_capacity)
+        if (c->sized && places > s->flow_capacity)
         {
             /* Growing them may fail: then only the next prepare's speculation is lost. */
             unsigned *grown = NULL;
@@ -3966,7 +3972,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
                 s->flow_capacity = places;
             }
         }
-        if (c.sized && flow->grown_count > s->flow_grown_capacity)
+        if (c->sized && flow->grown_count > s->flow_grown_capacity)
         {
             /* As the counts: failing only loses the next prepare's speculation. */
             int64_t *grown = NULL;
@@ -3983,7 +3989,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
                 s->flow_grown_capacity = flow->grown_count;
             }
         }
-        if (c.sized && flow->place_count > s->flow_place_capacity)
+        if (c->sized && flow->place_count > s->flow_place_capacity)
         {
             /* As the counts: failing only loses the next prepare's speculation. */
             litryn_publishing_text_place *grown = NULL;
@@ -4002,7 +4008,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
                 s->flow_place_capacity = flow->place_count;
             }
         }
-        if (c.sized && flow->anchor_wrap_count > s->flow_wrap_capacity)
+        if (c->sized && flow->anchor_wrap_count > s->flow_wrap_capacity)
         {
             /* As the counts: failing only loses the graph the session builds again. */
             litryn_publishing_anchor_wrap *grown = NULL;
@@ -4021,7 +4027,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
                 s->flow_wrap_capacity = flow->anchor_wrap_count;
             }
         }
-        if (c.sized && places <= s->flow_capacity && flow->grown_count <= s->flow_grown_capacity &&
+        if (c->sized && places <= s->flow_capacity && flow->grown_count <= s->flow_grown_capacity &&
             flow->place_count <= s->flow_place_capacity &&
             flow->anchor_wrap_count <= s->flow_wrap_capacity &&
             litryn_native_page_marks_set(&s->flow_marks, s->allocator, flow->marks.marks,
@@ -4052,9 +4058,9 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             s->flow_revision = s->state.revision;
             s->flow_valid = true;
             s->flow_ready = flow->outcome == LITRYN_NATIVE_FLOW_READY;
-            s->flow_calls = c.semantic_calls != 0;
+            s->flow_calls = c->semantic_calls != 0;
         }
-        else if (c.sized)
+        else if (c->sized)
         {
             s->flow_valid = false;
             s->flow_ready = false;
@@ -4065,20 +4071,20 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         s->flow_valid = false;
         s->flow_ready = false;
     }
-    if (c.stage < LITRYN_PUBLICATION_COMPILE_PRODUCE)
+    if (c->stage < LITRYN_PUBLICATION_COMPILE_PRODUCE)
     {
-        litryn_publication_compile_report_release(&c);
+        litryn_publication_compile_report_release(c);
         return r;
     }
-    litryn_native_publication_report produced = c.produced;
-    report->stories_evaluated = produced.stories_captured;
-    report->stories_retained = produced.stories_retained;
+    litryn_native_publication_report *produced = &c->produced;
+    report->stories_evaluated = produced->stories_captured;
+    report->stories_retained = produced->stories_retained;
     report->phase = LITRYN_LIVE_EVALUATION;
-    const litryn_result held = report_document(s, report, &produced.document);
+    const litryn_result held = report_document(s, report, &produced->document);
     r = held != LITRYN_OK ? held : r; /* Its loss is the preparation's failure. */
-    if (r == LITRYN_OK || produced.document.outcome == LITRYN_DOCUMENT_EVALUATED)
+    if (r == LITRYN_OK || produced->document.outcome == LITRYN_DOCUMENT_EVALUATED)
     {
-        native_report_copy(s, report, r == LITRYN_OK ? &produced.total : &produced.native);
+        native_report_copy(s, report, r == LITRYN_OK ? &produced->total : &produced->native);
     }
     litryn_publishing_view graph = {0};
     if (r == LITRYN_OK)
@@ -4103,9 +4109,9 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
         litryn_native_publication_glyph_runs(p->complete, s->policy.native->glyph_runs);
         litryn_native_publication_keep_retained(p->complete, s->policy.native->keep_retained);
         r = litryn_native_publication_serialize(p->complete, s->policy.native->update_sections,
-                                                s->policy.html_bytes, &s->post, &produced.total,
+                                                s->policy.html_bytes, &s->post, &produced->total,
                                                 s->policy.native->serialization);
-        native_report_copy(s, report, &produced.total);
+        native_report_copy(s, report, &produced->total);
     }
     if (r == LITRYN_OK)
     {
@@ -4171,7 +4177,7 @@ static litryn_result prepare_complete(litryn_live_session *s, litryn_document_re
             litryn_native_publication_semantics_shared(p->complete));
         s->composed_revision = report->revision;
     }
-    litryn_publication_compile_report_release(&c);
+    litryn_publication_compile_report_release(c);
     litryn_publication_compiled_destroy(&compiled);
     return r;
 }
@@ -4205,9 +4211,9 @@ static litryn_result measure_frontend(litryn_live_session *s, const litryn_sourc
         .libraries = s->libraries,
     };
     litryn_publication_compiled compiled = {0};
-    litryn_publication_compile_report report = {0};
-    litryn_result r = litryn_publication_compile(s->allocator, &q, &compiled, &report);
-    litryn_publication_compile_report_release(&report);
+    s->compile_report = (litryn_publication_compile_report){0};
+    litryn_result r = litryn_publication_compile(s->allocator, &q, &compiled, &s->compile_report);
+    litryn_publication_compile_report_release(&s->compile_report);
     litryn_native_preflight preflight = {0};
     litryn_publishing_view view;
     if (r == LITRYN_OK)

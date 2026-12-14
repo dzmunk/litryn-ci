@@ -197,6 +197,7 @@ export const problemTexts: Readonly<Record<number, string>> = Object.freeze({
     3199: "This command's Lua stopped with an error or a limit before giving its value: correct the Lua or its arguments",
     3200: "A library's own value cannot come from Lua: the document using it may call this command in an option",
     3201: "This script is nested too deep to be sized exactly: each script is 7/12 of the size of the text holding it; write fewer scripts inside one another",
+    3202: "This maths is nested too deeply: at most 48 groups, scripts and arguments stand inside one another; nest fewer",
     3215: "This image's file ends before its picture does, as a copy or download cut short leaves it: supply the whole file again, or open it in an image program and save it again",
     3216: "This image's data is damaged: a PNG chunk's checksum or compressed data, a JPEG's coded data or markers, a TIFF's strips or tiles, or bytes after a PNG's end do not read: save it again from the program that made it",
     3217: "Decoding this image needs more memory than this computer could give it: close other work, or save a copy with fewer pixels",

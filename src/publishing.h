@@ -25,7 +25,9 @@
 /* Page numbers and flow occurrences are 32-bit: a representation width, not a page ceiling
  * (DEVELOPMENT "No artificial limits"). */
 #define LITRYN_PUBLISHING_PAGE_NUMBERS UINT32_MAX
-/* The ordered page tree: every group and leaf in one document, and its bodies. */
+/* The ordered page tree: every group and leaf in one document, and its bodies. Groups nest at
+ * most 15 deep, and so deep compile whole in under 160 KiB of stack (test litryn.stack_group-15;
+ * docs/VALIDATION.md "Stack"). */
 #define LITRYN_PUBLISHING_GROUP_DEPTH 16
 /* Outlines (geometry values), and what one boolean may spend. A `\path` holds at most
  * LITRYN_PUBLISHING_SHAPE_SEGMENTS segments too, each point within plus or minus 4096in of its
@@ -306,6 +308,9 @@ typedef enum litryn_publishing_hint
     /* A prose script in a script so deep that its size or baseline shift leaves the exact number
      * range: each level is 7/12 of the one holding it (LANGUAGE §12) (3201). */
     LITRYN_PUBLISHING_HINT_SCRIPT_SIZE = 201,
+    /* Maths whose groups, scripts or arguments nest past LITRYN_MATH_DEPTH, at the one that
+     * opens past it (3202). */
+    LITRYN_PUBLISHING_HINT_MATH_DEPTH = 202,
     /* `break-before: left` or `right` in a document with no binding, where pages have no sides
      * (LANGUAGE §4 rule 7) (3175). */
     LITRYN_PUBLISHING_HINT_SIDE_BREAK = 175,
