@@ -83,20 +83,6 @@ function freshTarget(v: VisualInput) {
     return p.commandSelection(p.publication);
 }
 
-/** Goes on with a continuation begun while the session answered other work, once that work and
- * the page it brought have ended: nothing else resumes it when no new page came. */
-export async function continueWhenSettled(v: VisualInput) {
-    const { continuation } = v.state;
-    try {
-        await v.deps.session.settled();
-    } catch {
-        // Why the session cannot go on is said where it stopped; the input is kept.
-        interrupt(v, 'unsettled');
-        return;
-    }
-    if (continuation.active) await continueVisual(v);
-}
-
 /** A carried caret key moves the page's caret, as it would have had the page taken it; the
  * continuation goes on with what follows it. */
 function carryMove(v: VisualInput, move: CaretMove) {

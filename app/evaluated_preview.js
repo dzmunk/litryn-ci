@@ -213,8 +213,6 @@ const litrynBuildPreview = async (
               },
               // Whether the editor's continuation holds input typed meanwhile.
               continuing: (win) => associated() && !!rawEditorHost.continuing?.(win),
-              // Whether the page's text stays as it is while the editor answers other work.
-              settling: (win) => associated() && !!rawEditorHost.settling?.(win),
               // Input typed while an edit lands, for the continuation: text, a paste, an
               // action (Enter 1, Backspace 2, Delete 3) or a cancel.
               pending: (win, kind, value) => {
@@ -685,9 +683,6 @@ const litrynBuildPreview = async (
     // next caret or says why it cannot: while an edit lands, or with no caret on a page being
     // replaced (EDITOR_APP "One keyboard owner").
     const handOver = () => !!editorHost && (pendingInput() || !nativeSelection);
-    // An edit is handed over too while the editor answers other work on the text shown (its
-    // pages completed): it lands at the caret the page shows next.
-    const handOverEdit = () => handOver() || (!!editorHost && editorHost.settling(window));
     // A key that no in-flight edit or caret can take is refused visibly, never dropped.
     const refuseKey = () => {
         const why =
@@ -881,7 +876,7 @@ const litrynBuildPreview = async (
     const removeAt = (forward, word = false) => {
         if (!active) return;
         const action = forward ? 3 : 2;
-        if (handOverEdit()) {
+        if (handOver()) {
             // The continuation deletes by character; a word deletion waits for its caret.
             if (word) refuseKey();
             else editorHost.pending(window, 'action', action);
@@ -955,7 +950,7 @@ const litrynBuildPreview = async (
                 submit: (value, selection, bytes, typed = false) =>
                     void submit(value, 0, selection, bytes, selection, typed),
                 report: line,
-                pending: handOverEdit,
+                pending: handOver,
                 forward: editorHost
                     ? (kind, value) => editorHost.pending(window, kind, value)
                     : null,
@@ -1076,7 +1071,7 @@ const litrynBuildPreview = async (
                     // Enter a new paragraph; Shift+Enter a line break, written `\newline` (the
                     // braces end the name before whatever follows), each an Undo step of its own.
                     const lineBreak = event.shiftKey;
-                    if (handOverEdit()) {
+                    if (handOver()) {
                         if (lineBreak) editorHost.pending(window, 'break');
                         else editorHost.pending(window, 'action', 1);
                     } else if (!nativeSelection || editController) refuseKey();

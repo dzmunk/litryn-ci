@@ -14,13 +14,11 @@ export interface VisualInputDeps {
         SessionService,
         | 'current'
         | 'busy'
-        | 'pending'
         | 'querying'
         | 'sourceBoundary'
         | 'command'
         | 'waitSlot'
         | 'ask'
-        | 'settled'
         | 'completePages'
     >;
     publication: Pick<PublicationService, 'frame' | 'adoptingFrame' | 'upToDate'>;

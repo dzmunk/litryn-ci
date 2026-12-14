@@ -4,7 +4,7 @@
 // anything it cannot keep ends it, the input it holds retained for recovery.
 import { say } from '../messages/say';
 import type { CaretMove } from './visual_continuation';
-import { continueVisual, continueWhenSettled } from './visual_continue';
+import { continueVisual } from './visual_continue';
 import { type VisualInput, interrupt, preview } from './visual_input_state';
 
 /** What the page hands over: committed text, a paste, a line break (Shift+Enter), an action (Enter
@@ -19,10 +19,9 @@ function taking(v: VisualInput) {
     const { continuation } = v.state,
         current = v.deps.session.current;
     if (continuation.active) return { began: false };
-    if (!current || !continuation.begin(current.document, current.revision)) return null;
-    // Begun at a range (an edit made while its page settles), it acts on that range.
-    continuation.moved = preview(v)?.selectionState().nativeSelection?.collapsed === false;
-    return { began: true };
+    return current && continuation.begin(current.document, current.revision)
+        ? { began: true }
+        : null;
 }
 
 /** Whether the shown page is current and idle, with no caret: no edit lands and none is on its
@@ -34,25 +33,6 @@ function settledWithoutCaret(v: VisualInput) {
 /** A continuation a key began goes on once nothing else is in flight. */
 function dispatch(v: VisualInput) {
     if (!v.deps.session.busy && v.deps.publication.upToDate()) void continueVisual(v);
-    else void continueWhenSettled(v);
-}
-
-/** Whether the session answers work that leaves the text the page shows as it is (a render of the
- * same revision, pages left pending being completed): an edit made now would name a page about to
- * be replaced, so it waits for the next one. */
-export function settling(v: VisualInput) {
-    const { session, publication, source } = v.deps;
-    const p = preview(v),
-        current = session.current;
-    return (
-        !!p?.isActive() &&
-        !!current &&
-        current.preview === 'current' &&
-        p.identity.revision === current.revision &&
-        !session.pending.length &&
-        !source.composing &&
-        !publication.upToDate()
-    );
 }
 
 /** Takes what the page handed over while an edit lands. */

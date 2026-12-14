@@ -1656,8 +1656,7 @@ fieldset work in flight disables, taking its focus), the page asks for the next 
 are pending and the session is not yet quiet, it looks again 250 ms later, since not every end of
 activity starts the wait again),
 which doubles the exact pages, the last one whole (`core/session_queue.ts`). A batch runs between
-requests, so input waits at most for the one in flight, none of it refused (EDITOR_APP "One keyboard
-owner"); a batch answered while a gesture begun after
+requests, so input waits at most for the one in flight; a batch answered while a gesture begun after
 it was asked is under way is installed when the gesture ends, so the gesture keeps its publication;
 and a completion the page no longer shows is never installed. A publication of the revision shown keeps the caret where it stands when each of
 its stops holds the same place, rather than taking the edit's relocation again, so a press waiting

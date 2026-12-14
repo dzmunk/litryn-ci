@@ -454,15 +454,10 @@ Leaving the field ends the continuation, its input kept for recovery. Only a fra
 takes its field with it, the new field taking the keyboard in the same task. While the person has
 moved the keyboard to another control (the document name, a field, a menu or a dialog), the page
 shows no caret and a publication adopted meanwhile leaves the keyboard where it is. A key handed
-over before the page its last edit brought placed its caret begins a new continuation there. So
-does one typed while the session answers work that leaves the shown text as it is, above all the
-completion of pages an edit left pending (PUBLISHING "Pending pages"), which starts by itself: text,
-a paste, Enter, Backspace and Delete, over a selection too, wait for the page that work brings and
-land at its caret, while caret keys move the caret shown meanwhile.
+over before the page its last edit brought placed its caret begins a new continuation there.
 `tests/editor_keyboard_owner_browser.mjs` proves it with replies held 500 ms in Chrome, with touch
 and mobile emulation, and in Firefox; `tests/editor_carried_keys_browser.mjs` presses caret keys
-between typing and a deletion, and `tests/editor_completion_keys_browser.mjs` types while a
-completion's reply is held, in both browsers.
+between typing and a deletion, in both browsers.
 
 ### The field's text
 
