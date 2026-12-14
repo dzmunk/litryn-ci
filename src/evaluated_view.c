@@ -739,14 +739,13 @@ static bool paragraph(const litryn_evaluated_view *v, const litryn_text_itemizat
                p->identity.occurrence < v->occurrence_count &&
                !litryn_authored_handle_is_valid(p->owner) && !p->marker_origin.length;
     }
-    if (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY || p->transient)
+    if (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
     {
-        const bool label = p->kind == LITRYN_TEXT_PARAGRAPH_TEXT; /* The caret stands after it. */
-        if (label != (p->logical_length != 0) || label != (p->item_count != 0) ||
-            label != (p->mapping_count != 0) || p->identity.domain != LITRYN_FLOW_AUTHORED ||
+        if (p->logical_length || p->item_count || p->mapping_count ||
+            p->identity.domain != LITRYN_FLOW_AUTHORED ||
             p->identity.occurrence >= v->occurrence_count ||
             !litryn_authored_handle_is_valid(p->owner) ||
-            (!label && !p->marker_origin.length != p->transient) ||
+            !p->marker_origin.length != p->transient ||
             p->marker_origin.role != LITRYN_AUTHORED_ORIGIN_WHOLE || !origin(v, p->marker_origin))
         {
             return false;

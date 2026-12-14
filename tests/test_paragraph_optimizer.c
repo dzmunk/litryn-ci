@@ -25,7 +25,7 @@ static litryn_result geometry_strut(void *user, const litryn_line_geometry_strut
 {
     (void)user;
     (void)q;
-    *out = (litryn_line_geometry_strut){.above_baseline = 5, .below_baseline = 2};
+    *out = (litryn_line_geometry_strut){5, 2};
     return LITRYN_OK;
 }
 #endif
