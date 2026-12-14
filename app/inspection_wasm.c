@@ -804,6 +804,24 @@ EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_target_edge(unsigned generation, 
     return result;
 }
 
+/* The stop of a target at a logical position, after it where it has that side. */
+EMSCRIPTEN_KEEPALIVE litryn_result litryn_edit_target_place(unsigned generation, size_t target,
+                                                            size_t logical, unsigned after)
+{
+    reader *rd = reader_of(generation);
+    if (!rd || !rd->edit || after > 1)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    litryn_result result = litryn_native_edit_target_place(rd->edit, rd->identity, target, logical,
+                                                           after != 0, &rd->edit_hit);
+    if (result == LITRYN_OK)
+    {
+        rd->visits = rd->edit_hit.visits;
+    }
+    return result;
+}
+
 EMSCRIPTEN_KEEPALIVE size_t litryn_edit_unit_end(unsigned generation)
 {
     reader *rd = reader_of(generation);

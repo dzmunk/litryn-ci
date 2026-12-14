@@ -65,22 +65,26 @@ if(LITRYN_BUILD_TEXT_DISPLAY)
             if(NOT EXISTS "${LITRYN_INSPECTION_ASSETS}/litryn_inspection.json")
                 message(FATAL_ERROR "Build the inspection asset pair before selecting parity tests")
             endif()
+            # `ctest -L reader`, its programs built by litryn_reader_tests: what a tree without the
+            # reader's assets cannot run (tools/validate.py editor-app, the CI mirror's assets lane).
+            add_custom_target(litryn_reader_tests DEPENDS litryn_native_edit_tests
+                litryn_native_navigation_tests litryn_native_inspection_tests litryn_native_paint_tests)
             add_test(NAME litryn.native_input COMMAND "${LITRYN_NODE_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_input.mjs")
-            set_tests_properties(litryn.native_input PROPERTIES LABELS "editor;integration"
+            set_tests_properties(litryn.native_input PROPERTIES LABELS "reader;editor;integration"
                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60)
             add_test(NAME litryn.native_caret COMMAND "${LITRYN_NODE_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_caret.mjs")
-            set_tests_properties(litryn.native_caret PROPERTIES LABELS "editor;integration"
+            set_tests_properties(litryn.native_caret PROPERTIES LABELS "reader;editor;integration"
                 WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60)
             add_test(NAME litryn.native_edit_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_edit_wasm.mjs"
                 "$<TARGET_FILE:litryn_native_edit_tests>" "${LITRYN_INSPECTION_ASSETS}" "$<TARGET_FILE:litryn_native_navigation_tests>")
-            set_tests_properties(litryn.native_edit_wasm PROPERTIES LABELS "text_display;editor;integration" TIMEOUT 60)
+            set_tests_properties(litryn.native_edit_wasm PROPERTIES LABELS "reader;text_display;editor;integration" TIMEOUT 60)
             add_test(NAME litryn.native_inspection_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_inspection_wasm.mjs"
                 "$<TARGET_FILE:litryn_native_inspection_tests>" "${LITRYN_INSPECTION_ASSETS}")
-            set_tests_properties(litryn.native_inspection_wasm PROPERTIES LABELS "text_display;integration" TIMEOUT 60)
+            set_tests_properties(litryn.native_inspection_wasm PROPERTIES LABELS "reader;text_display;integration" TIMEOUT 60)
         endif()
         add_executable(litryn_text_display_tests tests/test_glyph_geometry.c tests/test_allocator.c)
         target_compile_definitions(litryn_text_display_tests PRIVATE LITRYN_TEST_TEXT_DISPLAY)
@@ -212,7 +216,7 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
     if(LITRYN_BUILD_EDITOR AND LITRYN_INSPECTION_ASSETS AND NOT EMSCRIPTEN)
         add_test(NAME litryn.native_packet_wrapping COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet.mjs" "$<TARGET_FILE:litryn_native_paint_tests>")
-        set_tests_properties(litryn.native_packet_wrapping PROPERTIES LABELS "text_display;editor;integration"
+        set_tests_properties(litryn.native_packet_wrapping PROPERTIES LABELS "reader;text_display;editor;integration"
             WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}" TIMEOUT 60)
         add_test(NAME litryn.native_word_capture_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_word_capture_wasm.mjs"
@@ -220,29 +224,29 @@ if(LITRYN_BUILD_NATIVE_PUBLICATION AND LITRYN_BUILD_TESTS)
         add_test(NAME litryn.profiles_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet_replay_wasm.mjs"
             "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}" --profiles-packet)
-        set_tests_properties(litryn.profiles_wasm PROPERTIES LABELS "text_display;editor;integration" TIMEOUT 60)
+        set_tests_properties(litryn.profiles_wasm PROPERTIES LABELS "reader;text_display;editor;integration" TIMEOUT 60)
         if(TARGET litryn_hyphenation_liang AND TARGET litryn_paragraph_optimizer)
             add_test(NAME litryn.hyphenation_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet_replay_wasm.mjs"
                 "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}" --hyphenation-packet)
-            set_tests_properties(litryn.hyphenation_wasm PROPERTIES LABELS "text_display;editor;hyphenation;integration" TIMEOUT 60)
+            set_tests_properties(litryn.hyphenation_wasm PROPERTIES LABELS "reader;text_display;editor;hyphenation;integration" TIMEOUT 60)
         endif()
         add_test(NAME litryn.composition_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet_replay_wasm.mjs"
             "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}" --composition-packet)
-        set_tests_properties(litryn.composition_wasm PROPERTIES LABELS "text_display;editor;integration" TIMEOUT 60)
+        set_tests_properties(litryn.composition_wasm PROPERTIES LABELS "reader;text_display;editor;integration" TIMEOUT 60)
         if(LITRYN_BUILD_PARAGRAPH_OPTIMIZER)
             add_test(NAME litryn.optimized_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
                 "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_packet_replay_wasm.mjs"
                 "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}" --optimized-packet)
-            set_tests_properties(litryn.optimized_wasm PROPERTIES LABELS "text_display;editor;paragraph_optimizer;integration" TIMEOUT 60)
+            set_tests_properties(litryn.optimized_wasm PROPERTIES LABELS "reader;text_display;editor;paragraph_optimizer;integration" TIMEOUT 60)
         endif()
         add_test(NAME litryn.native_page_wasm COMMAND "${LITRYN_NODE_EXECUTABLE}"
             "${CMAKE_CURRENT_SOURCE_DIR}/tests/native_word_capture_wasm.mjs"
             "$<TARGET_FILE:litryn_native_paint_tests>" "${LITRYN_INSPECTION_ASSETS}" --page-packet)
-        set_tests_properties(litryn.native_page_wasm PROPERTIES LABELS "text_display;integration")
+        set_tests_properties(litryn.native_page_wasm PROPERTIES LABELS "reader;text_display;integration" TIMEOUT 60)
         set_tests_properties(litryn.native_word_capture_wasm PROPERTIES
-            LABELS "text_display;editor;integration" TIMEOUT 60)
+            LABELS "reader;text_display;editor;integration" TIMEOUT 60)
     endif()
     # The PDF writer under structured inputs (tests/test_pdf_writer_fuzz.c): every bundled example
     # replayed as a seed under every header, here and in every tree; with Clang's libFuzzer in a

@@ -9,7 +9,7 @@ import { type VisualInput, interrupt, preview } from './visual_input_state';
 
 /** What the page hands over: committed text, a paste, a line break (Shift+Enter), an action (Enter
  * 1, Backspace 2, Delete 3), a deletion by word (2 or 3), a caret key (an arrow, Home, End, PageUp
- * or PageDown) or a cancel (Escape). */
+ * or PageDown) or a press, or a cancel (Escape). */
 export type PendingKind = 'text' | 'paste' | 'break' | 'action' | 'word' | 'move' | 'cancel';
 
 /** Begins a continuation at the current revision; one that ended holding unsent input lets none
@@ -18,6 +18,8 @@ export function beginHere(v: VisualInput) {
     const { continuation } = v.state,
         current = v.deps.session.current;
     if (!current || !continuation.begin(current.document, current.revision)) return false;
+    // What lands now is not this input's own.
+    v.state.anywhere = true;
     // Begun at a range (an edit made while its page settles), it acts on that range.
     continuation.moved = preview(v)?.selectionState().nativeSelection?.collapsed === false;
     return true;
@@ -37,6 +39,13 @@ function settledWithoutCaret(v: VisualInput) {
     return v.deps.publication.upToDate() && !preview(v)?.selectionState().nativeSelection;
 }
 
+/** A press made as the page came, with nothing typed waiting: taken at once, where its text is. */
+function pressHere(v: VisualInput, move: CaretMove) {
+    const p = preview(v);
+    p?.carryPresses?.(p.publication, [move.press!], true);
+    p?.moveCaret?.(p.publication, move);
+}
+
 /** A continuation a key began goes on once nothing else is in flight. */
 function dispatch(v: VisualInput) {
     if (!v.deps.session.busy && v.deps.publication.upToDate()) void continueVisual(v);
@@ -54,12 +63,23 @@ export function awaitPages(v: VisualInput, move: CaretMove) {
 export function pendingInput(v: VisualInput, kind: PendingKind, value: unknown) {
     const { state, deps } = v;
     if (kind === 'cancel') return interrupt(v, 'cancelled');
-    // A page that is shown and settled with no caret has nowhere to carry the key to.
-    if (!state.continuation.open && settledWithoutCaret(v))
+    // A page that is shown and settled with no caret has nowhere to carry the key to; a press
+    // places it.
+    if (!state.continuation.open && settledWithoutCaret(v)) {
+        if (kind === 'move' && (value as CaretMove).press) return pressHere(v, value as CaretMove);
         return deps.message(say('input.place-caret'));
+    }
     const took = taking(v);
     if (!took) {
-        deps.message(say(kind === 'paste' ? 'input.paste-again' : 'input.retype'));
+        deps.message(
+            say(
+                kind === 'paste'
+                    ? 'input.paste-again'
+                    : kind === 'move'
+                      ? 'input.move-again'
+                      : 'input.retype',
+            ),
+        );
         return;
     }
     const { continuation } = state;
@@ -109,28 +129,16 @@ function holding(v: VisualInput) {
     );
 }
 
-/** A pointer press in the editor ends the continuation; opening a menu does not. */
+/** Opening a menu is navigation, not an edit: the page keeps the keyboard while input waits.
+ * Choosing an item is then admitted or refused as usual. */
 function onPointer(v: VisualInput, event: PointerEvent) {
     const target = event.target instanceof Element ? event.target : null;
-    // Opening a menu is navigation, not an edit: the page keeps the keyboard. Choosing an item
-    // is then admitted or refused as usual.
-    if (target?.closest('[aria-haspopup]')) {
-        if (holding(v)) event.preventDefault();
-        return;
-    }
-    interrupt(v, 'pointer');
+    if (target?.closest('[aria-haspopup]') && holding(v)) event.preventDefault();
 }
 
-/** Ends the continuation when the person acts elsewhere: a press in the editor, the editor's
- * window losing focus while it holds it, or the tab going away. The page's field leaving focus
- * ends it too (the bridge's `blurred`). */
+/** What was typed goes on landing at the page's caret when the person goes elsewhere (a press in
+ * the editor, another window): nothing there moves that caret. The tab going away ends it. */
 export function watchInput(v: VisualInput) {
-    const { publication } = v.deps;
     document.addEventListener('pointerdown', (event) => onPointer(v, event), true);
-    window.addEventListener('blur', () => {
-        // Focus moving into the page is the page's own.
-        if (!publication.adoptingFrame && document.activeElement !== publication.frame)
-            interrupt(v, 'window-focus');
-    });
     window.addEventListener('pagehide', () => interrupt(v, 'page-hidden'));
 }
