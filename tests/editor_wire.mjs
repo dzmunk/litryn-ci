@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import { decodeResponse } from '../apps/editor/host/protocol.mjs';
 import { Pieces } from '../apps/editor/host/source_pieces.mjs';
 import { decodePublishing } from '../apps/editor/host/publishing.mjs';
@@ -2566,7 +2567,7 @@ for (const [at, v] of [
     [202, 1],
     [203, 99],
     [204, 1],
-    // Field 206 is a refused change's problem: a code outside 3000-3999 is
+    // Field 206 is a refused change's problem: a code outside 3001-3999 is
     // refused.
     [206, 1],
     // Words 121-125 are reserved zero.
@@ -2579,6 +2580,27 @@ for (const [at, v] of [
         () => decodeResponse(bad, { protocol: 35, op: 57 }),
         /scope|origin|composer|tree refusal|refused file|refusal problem|optimizer usage/,
     );
+}
+{
+    // Every operation's refusal may name its problem, a code of the document's (3001 to 3999); any
+    // other code, or one beside a success, is malformed. The operations are the protocol's own.
+    const { operations } = JSON.parse(fs.readFileSync('protocol/editor_app.json', 'utf8'));
+    for (const [name, op] of Object.entries(operations)) {
+        const answered = (status, problem) => {
+            const b = fixture();
+            b.writeBigUInt64BE(BigInt(op), 8);
+            b.writeBigUInt64BE(BigInt(status), 5 * 8);
+            b.writeBigUInt64BE(BigInt(problem), 206 * 8);
+            return decodeResponse(b, { protocol: 35, op });
+        };
+        for (const problem of [3001, 3021, 3999])
+            assert.equal(answered(1, problem).refusalProblem, problem, name);
+        assert.equal(answered(1, 0).refusalProblem, null, name);
+        for (const problem of [1, 3000, 4000, 2n ** 64n - 1n])
+            assert.throws(() => answered(1, problem), /refusal problem/, `${name} ${problem}`);
+        // (A proof or a graph answered 0 without its bytes is refused for that first.)
+        assert.throws(() => answered(0, 3021), /refusal problem|Contradictory/, name);
+    }
 }
 {
     // Only a refused operation 86 names a file: one more than its index in the request.

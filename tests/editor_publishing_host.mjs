@@ -2418,6 +2418,32 @@ try {
         }
         await changed({ field: 'stroke', value: 'none' }, 'none');
     }
+    {
+        // Emptying the width a rectangle in text must have is refused for its reason, and the
+        // session goes on: a reason the host could not read would end it, with its document.
+        const text = () => Buffer.from(current.source, 'base64').toString('utf8');
+        current = await post('open', {
+            sequence: String(BigInt(current.highWater) + 1n),
+            bytes: Buffer.from(
+                '\\paginate(text){\\rectangle(anchor: free, x: 9pt, y: 0pt, width: 1in, height: 1in)Unsaved words}\n',
+            ).toString('base64'),
+            name: 'Blank.litryn',
+        });
+        await command('source', { changes: [{ from: 0, to: 0, text: '\n' }] });
+        current = await post('render', { sections: true });
+        const unsaved = text();
+        const set = (value) =>
+            command('text-object-set', { story: 'text', figure: 0, options: [['width', value]] });
+        await set('');
+        assert.notEqual(current.status, 0);
+        assert.equal(current.refusalProblem, 3014);
+        assert.equal(text(), unsaved);
+        await set('2in');
+        assert.equal(current.status, 0);
+        assert.equal(text(), unsaved.replace('width: 1in', 'width: 2in'));
+        await command('undo');
+        assert.equal(text(), unsaved);
+    }
     console.log(
         'PASS portable project capture/Open: matching source/files/profile, explicit trust, no imported history, stale checkpoint refusal and invalid-render source saving',
     );
