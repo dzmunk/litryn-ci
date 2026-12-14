@@ -6,14 +6,22 @@ const base = 'Hello world.',
 const patch = nativePatch(base, after, { from: 0, to: 0, inserted: 1, visits: 30 });
 const a = ChangeSet.of({ from: 12, insert: '!' }, 12),
     b = ChangeSet.of({ from: 13, insert: '?' }, 13);
-const carry = carrySourceTail(patch, [a, b]);
+const carry = carrySourceTail(patch, [{ set: a }, { set: b }]);
 let expected = Text.of([after]);
-for (const set of carry.mapped) expected = set.apply(expected);
+for (const { set } of carry.mapped) expected = set.apply(expected);
 assert.equal(expected.toString(), 'XHello world.!?');
 const local = b.apply(a.apply(Text.of([base])));
 assert.equal(carry.visible.apply(local).toString(), expected.toString());
+// A queued edit's places before and after it move with it.
+const [placed] = carrySourceTail(patch, [
+    { set: a, places: { before: { anchor: 2, head: 12 }, after: { anchor: 13, head: 13 } } },
+]).mapped;
+assert.deepEqual(placed.places, {
+    before: { anchor: 3, head: 13 },
+    after: { anchor: 14, head: 14 },
+});
 assert.throws(
-    () => carrySourceTail(patch, [ChangeSet.of({ from: 0, insert: 'Q' }, 12)]),
+    () => carrySourceTail(patch, [{ set: ChangeSet.of({ from: 0, insert: 'Q' }, 12) }]),
     /overlaps/,
 );
 assert.throws(

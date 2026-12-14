@@ -74,7 +74,9 @@ function createSource(root: ServiceRoot, parts: Parts) {
         },
         publication: { retire: () => parts.publication.retire() },
         input: {
-            interrupt: (reason) => parts.input.interrupt(reason),
+            get active() {
+                return parts.input.continuation.active;
+            },
             refreshFormats: () => parts.input.refreshFormats(),
         },
         views: root.sourceViews,
@@ -159,10 +161,11 @@ function createFiles(root: ServiceRoot, parts: Parts) {
             querying: () => session().querying,
             setBusy: (busy) => (session().busy = busy),
             turn: () => session().turn(),
-            pending: () => session().pending,
+            pending: () => [...session().pending, ...session().following],
             composing: () => parts.source.composing,
             discardPending() {
                 session().pending = [];
+                session().following = [];
                 session().pendingBytes = 0;
             },
             post: (route, body) => parts.transport.post(route, body),
@@ -249,7 +252,7 @@ function createMarks(root: ServiceRoot, parts: Parts) {
             text: () => parts.source.text(),
             atoms: () => parts.source.atoms(),
             selection: () => parts.source.selection(),
-            edit: (changes, caret, userEvent) => parts.source.edit(changes, caret, userEvent),
+            edit: (...edit) => parts.source.edit(...edit),
             show: (from, to) => parts.source.show(from, to),
             focus: () => parts.source.focus(),
         },

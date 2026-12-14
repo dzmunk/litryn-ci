@@ -82,6 +82,8 @@ const owner = createVisualInputService({
         sourceBoundary: 0,
         command: (kind, body) => ports.command(kind, body),
         waitSlot: async () => {},
+        following: [],
+        follow() {},
         ask: async (run) => {
             ports.querying = true;
             try {
@@ -167,7 +169,7 @@ input = false;
     const count = queries.length;
     owner.continuation.begin('1', '1');
     operation = copy();
-    owner.interrupt('pointer');
+    owner.interrupt('cancelled');
     await operation;
     assert.equal(queries.length, count);
     assert.match(messages.at(-1), /was not done/);
@@ -232,16 +234,13 @@ for (const variant of ['document', 'composition', 'invalid']) {
     ports.current = { ...ports.current, document: '2' };
     ports.sourceComposition = false;
 }
-// Escape, and the page's field leaving focus, end the continuation, its input kept.
-for (const end of ['cancel', 'blurred']) {
-    assert(q.begin('2', '1'));
-    assert(q.append('safe'));
-    if (end === 'cancel') bridge.pending(win, 'cancel');
-    else bridge.blurred(win);
-    assert(!q.active);
-    assert.equal(q.recovery, 'safe');
-    q.recovery = '';
-}
+// Escape ends the continuation, its input kept.
+assert(q.begin('2', '1'));
+assert(q.append('safe'));
+bridge.pending(win, 'cancel');
+assert(!q.active);
+assert.equal(q.recovery, 'safe');
+q.recovery = '';
 console.log(
-    'PASS real continuation input owner: the page hands typed text and a bounded, normalized paste over the bridge; no stale dispatch, another window, document or source composition refuses with earlier input retained; Escape and leaving the field end it',
+    'PASS real continuation input owner: the page hands typed text and a bounded, normalized paste over the bridge; no stale dispatch, another window, document or source composition refuses with earlier input retained; Escape ends it',
 );
