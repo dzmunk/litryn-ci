@@ -54,6 +54,19 @@ try {
             });
         }
         assert(stops.length > 2);
+        // Each place in the text finds a stop standing there, on its own side.
+        for (const s of stops) {
+            const placed = [Number(s.target), Number(s.logical), Number(s.after)];
+            assert.equal(engine._litryn_edit_target_place(...placed), 0);
+            assert.equal(engine._litryn_edit_outcome(), 1);
+            const found = engine._litryn_edit_stop();
+            assert.deepEqual(
+                [0, 7, 8].map((f) => Number(engine._litryn_edit_stop_field(found, f))),
+                placed,
+            );
+            assert.equal(engine._litryn_edit_target_place(placed[0], 2 ** 31, 0), 0);
+            assert.equal(engine._litryn_edit_outcome(), 0);
+        }
         for (const s of stops)
             for (const end of [0, 1]) {
                 const line = stops.filter((o) => o.page === s.page && o.line === s.line);
@@ -301,7 +314,9 @@ try {
     assert.equal(e._litryn_edit_stop_field(2, 8), 1n);
     assert.equal(e._litryn_edit_stop_field(6, 7), 6n);
     assert.equal(e._litryn_edit_stop_field(6, 8), 0n);
-    assert.notEqual(e._litryn_edit_range(0, 8), 0);
+    // A focus in another text takes the nearer end of the anchor's own.
+    assert.equal(e._litryn_edit_range(0, 8), 0);
+    assert.deepEqual(values(), [0, 2, 1, 3]);
     assert.notEqual(e._litryn_edit_range(0, 999), 0);
     const bad = await create(),
         b = bad._malloc(bytes.length),
@@ -542,7 +557,9 @@ try {
             );
             assert.equal(engine._litryn_edit_range(2 * i, 2 * i), 0);
             assert.equal(engine._litryn_inspection_count(), 0);
-            assert.notEqual(engine._litryn_edit_range(2 * i, 2 * ((i + 1) % 3)), 0);
+            // Another text's place is this one's only stop: an empty range.
+            assert.equal(engine._litryn_edit_range(2 * i, 2 * ((i + 1) % 3)), 0);
+            assert.equal(engine._litryn_inspection_count(), 0);
             for (let d = 0; d < 4; ++d) {
                 assert.equal(engine._litryn_edit_move(2 * i, d, 0n), 0);
                 assert.equal(engine._litryn_edit_outcome(), 0);
