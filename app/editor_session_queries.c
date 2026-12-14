@@ -422,94 +422,6 @@ static litryn_result counted_json(litryn_editor_session *s, litryn_live_edit_tar
     return r;
 }
 
-/* One resolved length as `,"name":"36pt"`; none, all zero, is `0pt`. Nothing for one with a
- * share of the line (em), which has no one absolute value. */
-static litryn_result effective_length(litryn_vector *out, size_t cap, const char *name,
-                                      litryn_quantity_length length)
-{
-    char spelled[64] = "0pt";
-    if ((length.absolute.denominator || length.absolute.numerator || length.em.numerator) &&
-        litryn_publishing_length_spelling(length, spelled, sizeof(spelled)) != LITRYN_OK)
-    {
-        return LITRYN_OK;
-    }
-    return json_put(out, cap, ",\"%s\":\"%s\"", name, spelled);
-}
-
-/* What the paragraph resolves to (litryn_live_paragraph_resolve), each field by its option's
- * name as Properties shows it where nothing round the paragraph writes it: `"effective":{…}`,
- * or null for a target across paragraphs. A family list is its families joined by ", ";
- * tracking is in ems; leading only where a rule writes it. */
-static litryn_result effective_json(litryn_editor_session *s, litryn_live_edit_target target,
-                                    litryn_vector *out, size_t cap)
-{
-    litryn_live_paragraph_values v;
-    litryn_result r = litryn_live_paragraph_resolve(s->live, target, &v);
-    if (r != LITRYN_OK || !v.known)
-    {
-        return r == LITRYN_OK ? json_put(out, cap, ",\"effective\":null") : r;
-    }
-    r = json_put(out, cap, ",\"effective\":{\"font-family\":\"");
-    for (size_t i = 0; r == LITRYN_OK && i < v.font_family_length; ++i)
-    {
-        const unsigned char c = v.font_family[i];
-        r = c == LITRYN_FONT_FAMILY_SEPARATOR ? json_put(out, cap, ", ")
-            : c == '"' || c == '\\'           ? json_put(out, cap, "\\%c", c)
-            : c < 0x20                        ? json_put(out, cap, "\\u%04x", c)
-                                              : json_put(out, cap, "%c", c);
-    }
-    if (r == LITRYN_OK)
-    {
-        r = json_put(out, cap, "\",\"weight\":\"%u\"", v.weight);
-    }
-    /* Tracking is a coefficient of the text's size: spelled as points over 72, then in ems;
-     * none, all zero, is `0em`. */
-    char tracking[64];
-    const litryn_quantity_rational t = v.tracking;
-    if (r == LITRYN_OK && !t.denominator && !t.numerator)
-    {
-        r = json_put(out, cap, ",\"tracking\":\"0em\"");
-    }
-    else if (r == LITRYN_OK && t.denominator && t.denominator <= UINT64_MAX / 72 &&
-             litryn_publishing_length_spelling(
-                 (litryn_quantity_length){
-                     .absolute = {t.numerator, t.denominator * 72, t.negative}},
-                 tracking, sizeof(tracking)) == LITRYN_OK)
-    {
-        const size_t n = strlen(tracking);
-        if (n > 2 && !strcmp(tracking + n - 2, "pt"))
-        {
-            tracking[n - 2] = '\0';
-            r = json_put(out, cap, ",\"tracking\":\"%sem\"", tracking);
-        }
-    }
-
-    const struct
-    {
-        const char *name;
-        litryn_quantity_length length;
-        bool shown;
-    } lengths[] = {
-        {"font-size", v.font_size, true},
-        {"baseline-shift", v.baseline_shift, true},
-        {"leading", v.lengths[LITRYN_PUBLISHING_LEADING], v.leading},
-        {"space-before", v.lengths[LITRYN_PUBLISHING_SPACE_BEFORE], true},
-        {"space-after", v.lengths[LITRYN_PUBLISHING_SPACE_AFTER], true},
-        {"start-indent", v.start_indent, true},
-        {"first-indent", v.first_indent, true},
-        {"end-indent", v.end_indent, true},
-    };
-
-    for (size_t i = 0; r == LITRYN_OK && i < sizeof(lengths) / sizeof(*lengths); ++i)
-    {
-        if (lengths[i].shown)
-        {
-            r = effective_length(out, cap, lengths[i].name, lengths[i].length);
-        }
-    }
-    return r == LITRYN_OK ? json_put(out, cap, "}") : r;
-}
-
 litryn_result litryn_editor_session_paragraph_fields(litryn_editor_session *s,
                                                      litryn_live_edit_target target, size_t cap,
                                                      litryn_vector *out)
@@ -594,10 +506,6 @@ litryn_result litryn_editor_session_paragraph_fields(litryn_editor_session *s,
     if (r == LITRYN_OK)
     {
         r = counted_json(s, target, counted, &options, out, cap);
-    }
-    if (r == LITRYN_OK)
-    {
-        r = effective_json(s, target, out, cap);
     }
     if (r == LITRYN_OK)
     {

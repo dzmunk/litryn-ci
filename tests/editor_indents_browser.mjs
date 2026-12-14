@@ -16,7 +16,6 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
-    chooseValue,
     clickExample,
     closeEditStyle,
     openEditStyle,
@@ -90,7 +89,25 @@ try {
             await b.clickElement(selector);
         };
         // A select changed with the keyboard, as a person does.
-        const choose = (selector, value) => chooseValue(b, selector, value);
+        const choose = async (selector, value) => {
+            await b.reveal(selector);
+            await b.wait(() =>
+                b.evaluate(
+                    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.matches(':disabled')&&[...e.options].some(o=>o.value===${JSON.stringify(value)})})()`,
+                ),
+            );
+            const index = await b.evaluate(
+                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].findIndex(o=>o.value===${JSON.stringify(value)})})()`,
+            );
+            await b.key('Home');
+            for (let i = 0; i < index; i++) await b.key('ArrowDown');
+            await b.key('Tab');
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
+                ),
+            );
+        };
         const fill = async (selector, value) => {
             await click(selector);
             await b.key('a', ['Control']);

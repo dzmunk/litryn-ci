@@ -1,12 +1,8 @@
 // Provenance: a small mark beside a field saying where its value comes from.
-import provenanceCss from './provenance.css?text';
-import { adoptSheet } from './adopt_sheet';
+import './provenance.css';
 import { type Hooked, hooked, make } from './dom';
 import { type MenuItem, contextMenu } from './menu';
 import { tooltip } from './tooltip';
-
-// Only lazily loaded parts use this, so the shell's style.css does not carry its sheet.
-adoptSheet(provenanceCss);
 
 export type Origin = 'inherited' | 'overridden' | 'default';
 export type KitProvenance = HTMLButtonElement & { set(origin: Origin, source: string): void };

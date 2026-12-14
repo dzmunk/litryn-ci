@@ -43,8 +43,3 @@ declare module '*.ttc' {
 }
 // A stylesheet import: esbuild bundles it into the one style.css the app ships.
 declare module '*.css';
-// A stylesheet's text, for a page that adopts it itself (build.mjs, stylesheet-text).
-declare module '*.css?text' {
-    const text: string;
-    export default text;
-}
