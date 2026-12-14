@@ -201,7 +201,7 @@ comment inside a span an edit would change refuses. JSON intentions name fields
 
 | Session and text                                                       |                                                                                                                                                                                                                                                                                                                                                                                             |
 | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| 1 `open`; 2 `source_edit`; 3 `visual_edit`                             | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection; a plan against the current publication's opaque stops, committed with exact relocation.                                                                                                                                                                                           |
+| 1 `open`; 2 `source_edit`; 3 `visual_edit`                             | Validated bytes with an explicit discard and trust decision; ordered UTF-16 changes against a projection, then optionally the Source pane's caret or selection before and after them (anchor and head of each, 32 bytes; [Undo and Redo](EDITING.md#undo-and-redo)); a plan against the current publication's opaque stops, committed with exact relocation.                                |
 | 4 `undo`, 5 `redo`; 11 `export_snapshot`, 12 `mark_snapshot`           | [History and checkpoints](#history-and-checkpoints).                                                                                                                                                                                                                                                                                                                                        |
 | 6 `prepare`, 19 `prepare_sections`, 101 `complete`; 23 `prepare_story` | A publication ([PUBLISHING](PUBLISHING.md#update-transport)), 101 the shown one's [pending pages](PUBLISHING.md#pending-pages) made exact through the pages its 8-byte payload states, 0 for every page (route `render` with `complete`); one selected story's, changing publication authority only (an unknown one fails with no fallback; the host keeps the choice until replacement).   |
 | 7 `status`; 8 `trust`; 9 `format_state`, 10 `set_format`               | Status; evaluation trust; [format](#gestures-and-commitment).                                                                                                                                                                                                                                                                                                                               |
@@ -452,8 +452,24 @@ with Shift, move the caret each edit's page places as
 the page's own key would, and text, Backspace or Delete after a range they made replaces or deletes
 it. A key the page refuses is said, even while its page is being replaced; one pressed on a current
 page that shows no caret asks for one.
-Leaving the field ends the continuation, its input kept for recovery. Only a frame replaced whole
-takes its field with it, the new field taking the keyboard in the same task. While the person has
+
+What is typed belongs in the document wherever the person presses next. Escape, a hidden tab, a lost
+connection or text gone from under it end the continuation, its input kept for recovery; leaving the
+page does not, for nothing outside moves its caret. What waits lands before what the person does
+next: a command of a menu or Properties takes its turn, and source typed meanwhile shows in Source at
+once and is sent after it (`core/source_following.ts`). Once that source touches the paragraph the
+page's caret stands in, or the break either side of it, what still waits is refused and kept, never
+written to another place. A press on the page takes its turn too: it goes to the same place in the
+text, not the same point of the screen, once what was typed before it has landed, and what is typed
+after it lands there. The page keeps the place (`litrynTextPlaces` in `app/native_geometry.js`) and
+follows it through each edit; only the last press counts, after the last thing typed, and one whose
+text has gone is dropped, what was typed after it kept for recovery. Between an edit's publication
+and the next, the page's last reader still answers where a press is (`core/text_places.test.ts`,
+`core/visual_press.test.ts`, `core/source_following.test.ts`; `tests/editor_press_turn_browser.mjs`
+presses at eight moments of an edit, in both browsers).
+
+Only a frame replaced whole takes its field with it, the new field taking the keyboard in the same
+task. While the person has
 moved the keyboard to another control (the document name, a field, a menu or a dialog), the page
 shows no caret and a publication adopted meanwhile leaves the keyboard where it is. So does a
 command that moves the page's caret once the worker has answered (an outline entry or a figure
@@ -465,7 +481,8 @@ completion of pages an edit left pending (PUBLISHING "Pending pages"), which sta
 a paste, Enter, Backspace and Delete, over a selection too, wait for the page that work brings and
 land at its caret, while caret keys move the caret shown meanwhile. An edit made while a panel reads
 the page waits for that reading, and for other work on the same text that takes the session as it
-ends (files read for recovery, that completion). A command pressed on the page
+ends (files read for recovery, that completion); so do Copy and Cut, at each of their steps
+(`core/visual_gap.test.ts` presses every key there). A command pressed on the page
 that edits at the selection or steps history (a format, an insert, a paragraph kind, Undo and Redo,
 as keys or as the phone's own input events, Copy and Cut; `turn` in `commands/registry.ts`) and
 Ctrl+A take their turn among the keys (`core/visual_turns.ts`): a command runs once what was typed
@@ -487,7 +504,10 @@ placed, already in the source, so a phone's keyboard can read, correct and delet
 a real edit, once: added text typed at the caret, removed text Backspace per grapheme, a correction
 Backspace for what differs and the rest typed, in the field's order. The field empties when the
 caret moves other than by this keyboard, on losing focus and after a word deletion; an update out of
-step refuses visibly and empties it. A composition the page gives up writes nothing. The Firefox
+step refuses visibly and empties it. A word being composed is written before the person goes
+elsewhere (a press, the field or the window left, Tab, a paste), as at its own end; the platform's
+end still to come writes nothing. A composition the page gives up writes nothing, and says so unless
+Escape ended it. The Firefox
 textarea empties after each commit (`tests/editor_phone_keyboard_browser.mjs`).
 
 ### Composition and platform input
@@ -495,7 +515,9 @@ textarea empties after each commit (`tests/editor_phone_keyboard_browser.mjs`).
 Preedit is transient and never mutates source; neither the field's text nor a composition end grants
 commitment. Composition captures one publication-bound selection or, begun while an edit lands or
 spanning an adoption, none, its committed word going to the continuation; stale, cancelled and
-unsupported sequences refuse. The page's frame map arriving meanwhile only paints the same selection
+unsupported sequences refuse. A word the person leaves goes through that same edit, at the selection
+it began at, which must still be the current one, or is refused with a message. A pointer passing
+over the page or a scroll ends no composition. The page's frame map arriving meanwhile only paints the same selection
 in its frame: the composition goes on, unless the map refuses that frame. Source composition while
 an acknowledgement is awaited is deferred visibly; preedit cannot attach to a superseded projection.
 Platform input is positioned by native caret geometry. Simulated composition is not proof of desktop
@@ -565,7 +587,7 @@ the view going with it. A move that reaches a page still pending (PUBLISHING "Pe
 Ctrl+Home, Ctrl+End or Ctrl+A whose story's edge may stand on one, or PageUp and PageDown whose
 view's worth of lines goes on to one, is handed to the editor, which completes every page and then
 makes it, so the caret is placed only on an exact page; what is typed after it lands after it, and
-a press of the pointer drops it.
+a press of the pointer with nothing typed between them drops it.
 Nothing else scrolls: after a wheel or scrollbar scroll the view stays where
 it was put until the caret next moves, and an edit made in Source leaves the page's view be
 (`tests/editor_caret_view_browser.mjs`). `tests/native_caret.mjs` and
@@ -827,9 +849,9 @@ Trusted visual literals, Enter, Backspace and Delete may queue outside the repla
 dispatching only through the fresh, uniquely relocated caret of the uninterrupted chain. Literals
 coalesce into replacements of about 64 KiB (a larger paste is its own); deletion keys may join
 same-target adjacency edges into one range deletion; no source offsets or future stops are kept.
-Selection, pane, source, history or document changes, or a missing relocation, break the chain,
-keeping unsent intentions for recovery apart from acknowledged bytes. Composition and navigation
-during a continuation refuse. At most 256 events await dispatch.
+A selection moved by anything else, a document change or a missing relocation breaks the chain,
+keeping unsent intentions for recovery apart from acknowledged bytes
+([One keyboard owner](#one-keyboard-owner)). Source composition during a continuation refuses. At most 256 events await dispatch.
 
 A page with transformed frames is ready once its revision's graph gives their matrices; until then a
 deletion waits for the exact caret, while typing and Enter need no frame. A key nothing can take, a

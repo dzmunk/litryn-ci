@@ -1823,6 +1823,74 @@ static bool object_step(unsigned command)
     }
 }
 
+/* A selection as a step's place and back: its kind, sides and roles in the place's tag. */
+static litryn_source_history_place selection_place(const litryn_authored_edit_post_selection *p)
+{
+    return (litryn_source_history_place){
+        p->start, p->length,
+        (unsigned)p->kind | (unsigned)p->start_affinity << 2 | (unsigned)p->end_affinity << 3 |
+            (unsigned)p->roles[0] << 4 | (unsigned)p->roles[1] << 6 | (unsigned)p->upstream << 8 |
+            (unsigned)p->backward << 9};
+}
+
+static litryn_authored_edit_post_selection place_selection(const litryn_source_history_place *p)
+{
+    const unsigned tag = p->tag;
+    return (litryn_authored_edit_post_selection){
+        .start = p->start,
+        .length = p->length,
+        .kind = (litryn_authored_edit_post_kind)(tag & 3u),
+        .start_affinity = (litryn_authored_edit_affinity)((tag >> 2) & 1u),
+        .end_affinity = (litryn_authored_edit_affinity)((tag >> 3) & 1u),
+        .roles = {(litryn_authored_selection_role)((tag >> 4) & 3u),
+                  (litryn_authored_selection_role)((tag >> 6) & 3u)},
+        .upstream = (tag >> 8) & 1u,
+        .backward = (tag >> 9) & 1u};
+}
+
+/* A caret or selection of the Source pane at `revision` as a step's place, in UTF-16 units from
+ * `anchor` to `head`: the page's caret there is that of text restored at it. False where the text
+ * has no such place. */
+static bool source_place(const litryn_editor_session *s, litryn_u64 revision, size_t anchor,
+                         size_t head, litryn_source_history_place *out)
+{
+    const bool backward = head < anchor;
+    size_t start, end;
+    if (litryn_source_projection_to_byte(s->projection, revision, backward ? head : anchor,
+                                         &start) != LITRYN_OK ||
+        litryn_source_projection_to_byte(s->projection, revision, backward ? anchor : head, &end) !=
+            LITRYN_OK)
+    {
+        return false;
+    }
+    const litryn_authored_edit_post_selection at = {.start = start,
+                                                    .length = end - start,
+                                                    .kind = LITRYN_AUTHORED_EDIT_POST_RESTORED,
+                                                    .backward = backward};
+    *out = selection_place(&at);
+    return true;
+}
+
+/* Where the Source pane's caret or selection stands as `c` is given there, false for a command
+ * given elsewhere. */
+static bool given_in_source(const litryn_editor_session *s, const litryn_editor_command *c,
+                            litryn_source_history_place *out)
+{
+    switch (c->kind)
+    {
+        case LITRYN_EDITOR_SOURCE_EDIT:
+            return c->source_places &&
+                   source_place(s, c->revision, c->places[0][0], c->places[0][1], out);
+        case LITRYN_EDITOR_SET_FORMAT:
+        case LITRYN_EDITOR_PARAGRAPH_KIND:
+            return !c->format_visual && source_place(s, c->revision, c->from, c->to, out);
+        case LITRYN_EDITOR_TABLE_JOIN:
+            return source_place(s, c->revision, c->from, c->to, out);
+        default:
+            return false;
+    }
+}
+
 litryn_result litryn_editor_session_execute(litryn_editor_session *s,
                                             const litryn_editor_command *c,
                                             litryn_editor_receipt *out)
@@ -1836,6 +1904,8 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     named.style = c->style ? c->style : "";
     named.input = c->input ? c->input : "";
     c = &named;
+    /* The history's content before this command: a step it adds changes it. */
+    const litryn_u64 history_before = litryn_source_history_get(s->history).content;
     litryn_vector key = {0};
     litryn_result r = litryn_editor_session_signature(s, c, &key);
     if (r != LITRYN_OK)
@@ -1864,6 +1934,9 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     const litryn_live_state state = litryn_live_get(s->live);
     receipt.update.revision = state.revision;
     s->command = c->kind;
+    litryn_live_command_begin(s->live);
+    litryn_source_history_place source_before;
+    const bool in_source = given_in_source(s, c, &source_before);
     /* Only a typed insertion without a line break, or a typed deletion, continues a typing run; any
      * other change to the source closes it, as a save or export does (EDITOR_APP "Typing and
      * Undo"). A command that fails or changes nothing leaves it as it was. */
@@ -2129,6 +2202,18 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
             receipt.status = litryn_source_history_replay_range(
                 s->history, c->kind == LITRYN_EDITOR_REDO, &restore_start, &restore_length);
         }
+        /* Where the caret or selection stood beside the step, which Undo and Redo return to
+         * (EDITING "Undo and Redo"); an object's step reveals its object instead. */
+        const size_t text_start = restore_start, text_length = restore_length;
+        litryn_source_history_place place;
+        const bool selected =
+            receipt.status == LITRYN_OK && !object_step(command) &&
+            litryn_source_history_replay_place(s->history, c->kind == LITRYN_EDITOR_REDO, &place);
+        if (selected)
+        {
+            restore_start = place.start;
+            restore_length = place.length;
+        }
         if (receipt.status == LITRYN_OK)
         {
             /* The exact inverse of an accepted edit: it restores bytes that were there, so a
@@ -2146,15 +2231,61 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
                                                   &receipt.selection_to) == LITRYN_OK)
             {
                 receipt.has_selection = true;
+                if (selected && place_selection(&place).backward)
+                {
+                    const size_t end = receipt.selection_to;
+                    receipt.selection_to = receipt.selection_from;
+                    receipt.selection_from = end;
+                }
             }
             if (receipt.update.committed)
             {
-                /* The page's caret too, at the restored text's end, as the Source pane's selection
-                 * covers it: both views show the same place (EDITING "Undo and Redo"). */
-                litryn_live_restored_caret(s->live, receipt.update.revision, restore_start,
-                                           restore_start + restore_length);
+                /* The page's caret too, so both views show the same place: at the restored text's
+                 * end where the step holds no place or the place has no stop now. */
+                litryn_live_restored_caret(s->live, receipt.update.revision, text_start,
+                                           text_start + text_length);
+                const litryn_authored_edit_post_selection at = place_selection(&place);
+                if (selected && at.kind == LITRYN_AUTHORED_EDIT_POST_RESTORED)
+                {
+                    litryn_live_restored_caret(s->live, receipt.update.revision, place.start,
+                                               place.start + place.length);
+                }
+                else if (selected)
+                {
+                    litryn_live_restored_place(s->live, at);
+                }
             }
         }
+    }
+    if (receipt.update.committed && c->kind != LITRYN_EDITOR_UNDO && c->kind != LITRYN_EDITOR_REDO)
+    {
+        litryn_authored_edit_post_selection from = litryn_live_before(s->live);
+        if (c->kind == LITRYN_EDITOR_VISUAL_EDIT &&
+            (c->action == LITRYN_LIVE_EDIT_DELETE_BACKWARD ||
+             c->action == LITRYN_LIVE_EDIT_DELETE_FORWARD))
+        {
+            /* Its range runs from the caret to the stop the key reaches. */
+            from.start += from.backward ? from.length : 0;
+            from.start_affinity = from.backward ? from.end_affinity : from.start_affinity;
+            from.length = 0;
+            from.backward = false;
+        }
+        const litryn_authored_edit_post_selection to = litryn_live_post(s->live);
+        litryn_source_history_place before = selection_place(&from), after = selection_place(&to);
+        bool had = from.source_id.value && from.revision == state.revision;
+        bool has = to.source_id.value && to.revision == receipt.update.revision;
+        if (in_source)
+        {
+            had = true;
+            before = source_before;
+        }
+        if (c->source_places)
+        {
+            has =
+                source_place(s, receipt.update.revision, c->places[1][0], c->places[1][1], &after);
+        }
+        litryn_source_history_places(s->history, history_before, had ? &before : NULL,
+                                     has ? &after : NULL);
     }
     if (receipt.update.committed)
     {
