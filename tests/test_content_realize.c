@@ -1264,7 +1264,7 @@ static bool headings(void)
             litryn_content_realize_report r;
             test_allocator_state memory = {0};
             CHECK(litryn_content_realize(test_allocator_make(&memory), &q, &r) == LITRYN_OK);
-            if (k == 3) /* Two paragraphs; one with no text is its kind's empty line. */
+            if (k)
                 CHECK(r.result == NULL && r.outcome != LITRYN_CONTENT_REALIZED);
             else
             {

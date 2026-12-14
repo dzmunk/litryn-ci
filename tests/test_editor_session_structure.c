@@ -495,11 +495,12 @@ static bool paragraph_join_in_block(void)
 
 /* Text in a heading, a list item, a caption and a table's cells takes Backspace, Delete and a
  * selection's Delete in place, in a block or in root text, each equal to a cold compile (random
- * edits too, with their braces kept). Deleting the last text of a heading, a caption or an item
- * leaves `\heading{}`, `\caption{}` or `\item{}` with its number, label or marker; a written
- * \cell(…){…} is emptied to `{}`, a bare cell's text written `\cell{}` (an empty bare cell is a
- * generated, read-only no-break space); a range from one item into the next joins them, one
- * across a `|` clears each cell's part (EDITING "The general edit"). */
+ * edits too, with their braces kept). Deleting a heading's last text leaves an empty paragraph
+ * (the language has no empty heading), a caption's leaves `\caption{}` and its label; an item's
+ * leaves `\item{}`, as Word keeps an emptied bullet; a written \cell(…){…} is emptied to `{}`, a
+ * bare cell's text written `\cell{}` (an empty bare cell is a generated, read-only no-break
+ * space); a range from one item into the next joins them, one across a `|` clears each cell's part
+ * (EDITING "The general edit"). */
 static bool deletion_in_structure_text(void)
 {
 #define DT "\\style(b,leading:15pt)\n\\paginate(s){"
@@ -517,7 +518,7 @@ static bool deletion_in_structure_text(void)
         /* Heading text: "Head" 0-3. */
         {DT "\\heading{Head}\n\nab}\n", 1, 2, DT "\\heading{Had}\n\nab}\n"},
         {DT "\\block(b){\\heading{Head}\n\nab}}\n", 1, 3, DT "\\block(b){\\heading{Hd}\n\nab}}\n"},
-        {DT "\\heading{H}\n\nab}\n", 0, 1, DT "\\heading{}\n\nab}\n"},
+        {DT "\\heading{H}\n\nab}\n", 0, 1, DT "\\blankline\n\nab}\n"},
         {DT "\\heading{Head}\n\nab}\n", 3, 4, DT "\\heading{Hea}\n\nab}\n"},
         {DT "\\block(b){\\heading{Head}\n\nab}}\n", 0, 1, DT "\\block(b){\\heading{ead}\n\nab}}\n"},
         /* List items: the marker takes three logical bytes, "ab cd" 3-7, "ef" 11-12. */
@@ -3201,6 +3202,34 @@ static bool refusals_named(void)
     return true;
 }
 
+static bool session_cases(case_selection *selection)
+{
+    bool passed = true;
+    SESSION_CASE(enter_over_selection_in_block());
+    SESSION_CASE(enter_in_container());
+    SESSION_CASE(enter_beside_heading_lines());
+    SESSION_CASE(enter_beside_atoms());
+    SESSION_CASE(enter_in_block_kinds_beside_atoms());
+    SESSION_CASE(enter_over_note_mark());
+    SESSION_CASE(arrows_cross_containers());
+    SESSION_CASE(typing_undo_steps());
+    SESSION_CASE(join_after_split());
+    SESSION_CASE(closure_asked_once());
+    SESSION_CASE(enter_beside_structure());
+    SESSION_CASE(line_edges_beside_pictures());
+    SESSION_CASE(typing_beside_edge_objects());
+    SESSION_CASE(enter_at_paragraph_edge_caret());
+    SESSION_CASE(object_edge_joins());
+    SESSION_CASE(paragraph_join_in_block());
+    SESSION_CASE(deletion_in_structure_text());
+    SESSION_CASE(deletion_beside_structure());
+    SESSION_CASE(refusals_named());
+    SESSION_CASE(enter_in_blocks_at_every_stop());
+    return passed;
+}
+
+#undef SESSION_CASE
+
 static litryn_u64 long_word_digest(const void *data, size_t length)
 {
     const unsigned char *p = data;
@@ -3384,434 +3413,6 @@ static bool long_word_editing(void)
     return true;
 }
 
-/* A stop's place: its page, line and box. */
-static bool stop_place(litryn_editor_session *session, const litryn_live_edit_target *caret,
-                       litryn_native_edit_stop *out)
-{
-    litryn_live_snapshot snap;
-    litryn_native_edit_view geometry;
-    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
-          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
-    return litryn_native_edit_stop_get(snap.interaction, geometry.identity, caret->focus, out) ==
-           LITRYN_OK;
-}
-
-/* Where a stop's caret stands on the page, and that a click there takes it. */
-static bool stop_ends(litryn_editor_session *session, const litryn_native_edit_stop *stop,
-                      litryn_i64 out[4])
-{
-    litryn_live_snapshot snap;
-    litryn_native_edit_view geometry;
-    litryn_native_edit_hit hit;
-    CHECK(litryn_editor_session_snapshot(session, &snap) == LITRYN_OK && snap.interaction &&
-          litryn_native_edit_get(snap.interaction, &geometry) == LITRYN_OK);
-    return litryn_native_edit_stop_ends(snap.interaction, geometry.identity, stop->id, out) ==
-               LITRYN_OK &&
-           litryn_native_edit_frame_point(snap.interaction, geometry.identity, stop->target,
-                                          SIZE_MAX, stop->page, out[0] + (out[2] - out[0]) / 2,
-                                          out[1] + (out[3] - out[1]) / 2, &hit) == LITRYN_OK &&
-           hit.outcome == LITRYN_NATIVE_EDIT_CARET && hit.stop.logical == stop->logical;
-}
-
-/* Two carets' ends equal but for what a turn's products round. */
-static bool ends_near(const litryn_i64 a[4], const litryn_i64 b[4])
-{
-    for (int i = 0; i < 4; ++i)
-    {
-        if (a[i] - b[i] > 4 || b[i] - a[i] > 4)
-        {
-            return false;
-        }
-    }
-    return true;
-}
-
-/* Enter, Backspace and Delete at a caret in an empty block (EDITING "Empty blocks"), and Backspace
- * taking a block's last text: each result's bytes, its caret placed and its cold build equal. */
-static bool empty_block_keys(void)
-{
-    static const char head[] = "\\paginate(t, width: 4in, height: 6in, margin: 0.5in){\n";
-
-    static const struct
-    {
-        /* The caret's byte marked `[`; after each key, NULL for no change, "" for not tried. */
-        const char *source, *keys[3];
-    } rows[] = {
-        {"One.\n\n\\heading{[}\n\nTwo.",
-         {"One.\n\n\\heading{}\n\n\\blankline\n\nTwo.", "One.\n\nTwo.", "One.\n\nTwo."}},
-        {"\\heading{[}\n\nTwo.", {"\\heading{}\n\n\\blankline\n\nTwo.", NULL, "Two."}},
-        {"One.\n\\heading{[}\nTwo.",
-         {"One.\n\\heading{}\n\n\\blankline\n\nTwo.", "One.\n\nTwo.", "One.\n\nTwo."}},
-        {"One.\n\n\\heading{[ }", {"One.\n\n\\heading{ }\n\n\\blankline", "One.", NULL}},
-        {"\\blankline\n\n\\heading{[}\n\n\\heading{B}",
-         {"\\blankline\n\n\\heading{}\n\n\\blankline\n\n\\heading{B}",
-          "\\blankline\n\n\\heading{B}", "\\blankline\n\n\\heading{B}"}},
-        {"\\list{\\item{A}}\n\n\\heading{[}\n\nTwo.",
-         {"\\list{\\item{A}}\n\n\\heading{}\n\n\\blankline\n\nTwo.", "\\list{\\item{A}}\n\nTwo.",
-          "\\list{\\item{A}}\n\nTwo."}},
-        {"\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)\n\\caption{[}}\n\nTwo.",
-         {"\\figure{\\rectangle(width: 1in, height: 0.5in, fill: "
-          "red)\n\\caption{}}\n\n\\blankline\n\nTwo.",
-          NULL, NULL}},
-        {"\\table{\\caption{[}\\row{A|B}}\n\nTwo.", {NULL, NULL, NULL}},
-        {"\\list{\\item{A}\n\\item{[}\n\\item{B}}",
-         {"\\list{\\item{A}}\n\n\\blankline\n\n\\list{\\item{B}}",
-          "\\list{\\item{A}}\n\n\\blankline\n\n\\list{\\item{B}}", "\\list{\\item{A}\n\\item{B}}"}},
-        {"One.\n\n\\quote{[}\n\nTwo.",
-         {"One.\n\n\\quote{\\blankline\n\n\\blankline}\n\nTwo.", "One.\n\nTwo.", "One.\n\nTwo."}},
-        {"One.\n\n\\quote{\\heading{[}}\n\nTwo.",
-         {"One.\n\n\\quote{\\heading{}\n\n\\blankline}\n\nTwo.", "One.\n\nTwo.", "One.\n\nTwo."}},
-        {"Text\\footnote{[}.\n\nTwo.",
-         {"Text\\footnote{\\blankline\n\n\\blankline}.\n\nTwo.", NULL, NULL}},
-        {"\\table{\\row{\\cell{[}|B}}", {"\\table{\\row{\\cell{\\newline}|B}}", NULL, NULL}},
-        {"One.\n\n\\heading{A[}\n\nTwo.", {"", "One.\n\n\\heading{}\n\nTwo.", ""}},
-        {"One.\n\n\\heading{\\emph{A[}}\n\nTwo.", {"", "One.\n\n\\heading{}\n\nTwo.", ""}},
-        {"One.\n\n\\heading{A[\\space}\n\nTwo.", {"", "One.\n\n\\heading{\\space}\n\nTwo.", ""}},
-        {"\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)\n\\caption{A[}}\n\nTwo.",
-         {"", "\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)\n\\caption{}}\n\nTwo.",
-          ""}},
-        {"\\figure{\\rectangle(width: 1in, height: 0.5in, fill: "
-         "red)\n\\caption{\\strong{A[}}}\n\nTwo.",
-         {"", "\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)\n\\caption{}}\n\nTwo.",
-          ""}},
-        {"One.\n\n\\quote{\nA[\n}\n\nTwo.", {"", "One.\n\n\\quote{}\n\nTwo.", ""}},
-        {"One.\n\n\\block(space-before: 6pt){A[}\n\nTwo.",
-         {"", "One.\n\n\\block(space-before: 6pt){}\n\nTwo.", ""}},
-        {"Text\\footnote{\\emph{A[}}.\n\nTwo.", {"", "Text\\footnote{}.\n\nTwo.", ""}},
-        {"\\list{\\item{\\emph{A[}}}", {"", "\\list{\\item{}}", ""}},
-        {"\\table{\\row{\\cell{\\emph{A[}}|B}}", {"", "\\table{\\row{\\cell{}|B}}", ""}},
-        {"One.\n\n\\emph{A[}\n\nTwo.", {"", "One.\n\n\\blankline\n\nTwo.", ""}},
-        {"One.\n\nA[\n\nB \\emph{C.\n\nTwo.",
-         {"", "One.\n\n\\blankline\n\nB \\emph{C.\n\nTwo.", ""}},
-        {"One.\n\n\\format(font-size: 10pt)[[A[]]\n\nTwo.",
-         {"", "One.\n\n\\blankline\n\nTwo.", ""}},
-        {"One.\n\n\\verbatim{A[}\n\nTwo.", {"", "One.\n\n\\blankline\n\nTwo.", ""}},
-        {"One.\n\n\\verbatim[=[\nA[\n]=]\n\nTwo.", {"", "One.\n\n\\blankline\n\nTwo.", ""}},
-        {"\\heading{A}\nB[\n\n\\heading{C}", {"", "\\heading{A}\n\\blankline\n\n\\heading{C}", ""}},
-        {"\\heading{A}\n\\strong{B[}", {"", "\\heading{A}\n\\blankline", ""}},
-        {"One.\n\n\\ellipse(anchor: free, width: 9mm, height: 6mm)B[\n\nTwo.",
-         {"", "One.\n\n\\ellipse(anchor: free, width: 9mm, height: 6mm)\\blankline\n\nTwo.", ""}},
-        {"\\list{\\item{\\ellipse(anchor: free, width: 9mm, height: 6mm)\n\nB[}}",
-         {"", "\\list{\\item{\\ellipse(anchor: free, width: 9mm, height: 6mm)\n\n\\blankline}}",
-          ""}},
-        {"\\list{\\item{One.\n\nB[\n\nTwo.}}",
-         {"", "\\list{\\item{One.\n\n\\blankline\n\nTwo.}}", ""}},
-        /* The empty paragraph Enter wrote after a heading, a quote or a figure, at the body's end
-         * and before text: exactly its bytes go. */
-        {"\\block{One.\n\n\\heading{A}\n\n[\\blankline}\n\nTwo.",
-         {"", "\\block{One.\n\n\\heading{A}}\n\nTwo.", "\\block{One.\n\n\\heading{A}}\n\nTwo."}},
-        {"\\block{One.\n\n\\heading{}\n\n[\\blankline}\n\nTwo.",
-         {"", "\\block{One.\n\n\\heading{}}\n\nTwo.", "\\block{One.\n\n\\heading{}}\n\nTwo."}},
-        {"\\block{\\quote{A}\n\n[\\blankline}\n\nTwo.",
-         {"", "\\block{\\quote{A}}\n\nTwo.", "\\block{\\quote{A}}\n\nTwo."}},
-        {"\\block{\\heading{A}\n\n-- c\n[\\blankline}\n\nTwo.",
-         {"", "\\block{\\heading{A}\n\n-- c\n}\n\nTwo.",
-          "\\block{\\heading{A}\n\n-- c\n}\n\nTwo."}},
-        {"One.\n\n\\heading{A}\n\n[\\blankline\n\nTwo.",
-         {"", "One.\n\n\\heading{A}\n\nTwo.", "One.\n\n\\heading{A}\n\nTwo."}},
-        {"\\block{One.\n\n\\heading{[}}\n\nTwo.",
-         {"\\block{One.\n\n\\heading{}\n\n\\blankline}\n\nTwo.", "\\block{One.}\n\nTwo.", ""}},
-        {"One.\n\n\\break(column)\n\n[\\blankline\n\n\\break(column)\n\nTwo.",
-         {"", "One.\n\n\\break(column)\n\n\\break(column)\n\nTwo.",
-          "One.\n\n\\break(column)\n\n\\break(column)\n\nTwo."}},
-        {"[\\blankline\n\n\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)}\n\nTwo.",
-         {"", "\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)}\n\nTwo.",
-          "\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)}\n\nTwo."}},
-    };
-
-    static const litryn_live_edit_action actions[] = {LITRYN_LIVE_EDIT_PARAGRAPH_BREAK,
-                                                      LITRYN_LIVE_EDIT_DELETE_BACKWARD,
-                                                      LITRYN_LIVE_EDIT_DELETE_FORWARD};
-    bool passed = true;
-    for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
-    {
-        for (size_t k = 0; k < 3; ++k)
-        {
-            const char *mark = strrchr(rows[row].source, '['), *expected = rows[row].keys[k];
-            if (expected && !*expected)
-            {
-                continue;
-            }
-            const size_t at = (size_t)(mark - rows[row].source);
-            char source[512], after[512];
-            snprintf(source, sizeof(source), "%s%.*s%s\n}\n", head, (int)at, rows[row].source,
-                     mark + 1);
-            snprintf(after, sizeof(after), "%s%s\n}\n", head, expected ? expected : "");
-            const char *wanted = expected ? after : source;
-            litryn_live_policy policy = session_policy();
-            policy.editable = true;
-            litryn_editor_session *session;
-            CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2420, &policy,
-                                                          source, strlen(source), NULL, 0, NULL,
-                                                          &session) == LITRYN_OK);
-            litryn_live_report report;
-            litryn_live_edit_target caret, settled;
-            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                  report.phase == LITRYN_LIVE_READY &&
-                  byte_stop(session, sizeof(head) - 1 + at, &caret));
-            const litryn_editor_command c = {.sequence = 1,
-                                             .revision =
-                                                 litryn_editor_session_state(session).revision,
-                                             .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                                             .target = caret,
-                                             .action = actions[k]};
-            litryn_editor_receipt receipt;
-            CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
-            size_t length;
-            const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
-            bool ok = length == strlen(wanted) && !memcmp(bytes, wanted, length) &&
-                      receipt.update.committed == (expected != NULL);
-            if (ok && expected)
-            {
-                ok = litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                     report.phase == LITRYN_LIVE_READY && relocated_caret(session, &settled) &&
-                     equals_cold(session, &report);
-            }
-            if (!ok)
-            {
-                fprintf(stderr, "empty block keys: row %zu key %zu: %.*s\n", row, k, (int)length,
-                        bytes);
-                passed = false;
-            }
-            litryn_editor_session_destroy(session);
-        }
-    }
-    CHECK(passed);
-    puts("PASS Enter, Backspace and Delete in an empty heading, caption, item, quote, note and "
-         "cell, and Backspace taking a block's last text, each keeping a caret");
-    return true;
-}
-
-/* An empty block takes the caret where its first letter appears (EDITING "Empty blocks"): after
- * its number, label or marker, on that line, and the letter moves nothing. */
-static bool empty_block_carets(void)
-{
-#define EB "\\paginate(t, width: 4in, height: 6in, margin: 0.5in){\nOne.\n\n"
-#define EN "\\style(for: \\heading(level: 1), numbering: \"{n}\")\n"
-#define EZ "\n\nTwo.\n}\n"
-#define EC "\\style(for: \\figure, numbering: \"Figure {n}\")\n"
-#define EF "\\figure{\\rectangle(width: 1in, height: 0.5in, fill: red)\n"
-#define EP \
-    "\\let(slope: \\path{\\move(x: 0mm, y: 0mm) \\to(x: 80mm, y: 30mm)})\n" \
-    "\\page(p, width: 5in, height: 5in){\n"
-#define EQ "\n\\frame(b, x: 10mm, y: 80mm, width: 60mm, height: 20mm){Two.}\n}\n"
-
-    static const struct
-    {
-        const char *name, *source; /* The caret's byte marked `[`. */
-    } rows[] = {
-        {"heading", EB "\\heading{[}" EZ},
-        {"numbered heading", EN EB "\\heading{[}" EZ},
-        {"heading, a space", EB "\\heading{[\\space}" EZ},
-        {"numbered heading, a space", EN EB "\\heading{[\\space}" EZ},
-        {"heading, a blank", EB "\\heading{[ }" EZ},
-        {"caption", EB EF "\\caption{[}}" EZ},
-        {"caption, a space", EB EF "\\caption{[\\space}}" EZ},
-        {"heading, a comment", EB "\\heading{[--a\n}" EZ},
-        {"labelled caption", EC EB EF "\\caption{[}}" EZ},
-        {"labelled caption, a blank", EC EB EF "\\caption{[ }}" EZ},
-        {"labelled caption, small label",
-         "\\style(name: tiny, size: 6pt)\n\\style(for: \\figure, numbering: \"Figure {n}\", "
-         "label-style: tiny)\n" EB EF "\\caption{[}}" EZ},
-        {"item", EB "\\list{\\item{[}}" EZ},
-        {"item, a space", EB "\\list{\\item{[\\space}}" EZ},
-        {"item, a blank", EB "\\list{\\item{[ }}" EZ},
-        {"numbered item", EB "\\list(kind: numbered){\\item{A} \\item{[}}" EZ},
-        {"quote", EB "\\quote{[}" EZ},
-        {"quote, a space", EB "\\quote{[\\space}" EZ},
-        {"quote, a blank line", EB "\\quote{[\n\n}" EZ},
-        {"quote, indented", "\\style(for: \\quote, first-indent: 12pt)\n" EB "\\quote{[}" EZ},
-        {"block", EB "\\block(space-before: 6pt){[}" EZ},
-        {"note", EB "Text\\footnote{[}." EZ},
-        {"note, a space", EB "Text\\footnote{[\\space}." EZ},
-        {"cell", EB "\\table{\\row{\\cell{[}|B}}" EZ},
-        {"cell, a space", EB "\\table{\\row{\\cell{[\\space}|B}}" EZ},
-        {"heading, tight leading",
-         "\\style(for: \\heading(level: 1), font-size: 20pt, leading: 12pt)\n" EB
-         "\\heading{[}" EZ},
-        {"quote, tight leading", "\\document(font-size: 20pt, leading: 12pt)\n" EB "\\quote{[}" EZ},
-        {"paragraph", EB "[\\blankline" EZ},
-        {"heading, line by line",
-         "\\style(for: \\heading(level: 1), font-size: 20pt, composer: line)\n" EB
-         "\\heading{[}" EZ},
-        {"numbered heading, line by line",
-         "\\style(for: \\heading(level: 1), font-size: 20pt, composer: line, numbering: "
-         "\"{n}\")\n" EB "\\heading{[}" EZ},
-        {"item's empty paragraph", EB "\\list{\\item{[\\blankline}}" EZ},
-        {"item's empty paragraph after an object",
-         EB "\\list(kind: numbered){\\item{\\ellipse(anchor: free, width: 9mm, height: "
-            "6mm)\n\n[\\blankline\n\nB}}" EZ},
-        {"cell's later empty paragraph", EB "\\table{\\row{\\cell{A\n\n[\\blankline}|B}}" EZ},
-        {"bare cell's empty paragraph", EB "\\table{\\row{[\\blankline|B}}" EZ},
-        {"item's later empty paragraph", EB "\\list{\\item{A\n\n[\\blankline}}" EZ},
-        {"paragraph, tight leading",
-         "\\document(font-size: 20pt, leading: 12pt)\n" EB "[\\blankline" EZ},
-        {"cell turned half", EB "\\table{\\row{\\cell(rotation: 180deg){[}|B}}" EZ},
-        {"cell turned a quarter", EB "\\table{\\row{\\cell(rotation: 90deg){[}|B\\newline()C}}" EZ},
-        {"cell turned three quarters",
-         EB "\\table{\\row{\\cell(rotation: 270deg){[\\space}|B\\newline()C}}" EZ},
-        {"turned numbered heading",
-         EN EB "\\table{\\row{\\cell(rotation: "
-               "270deg){\\heading{[}}|B\\newline()C\\newline()D\\newline()E}}" EZ},
-        {"path", EP "\\frame(a, x: 10mm, y: 20mm, along: slope){[}" EQ},
-        {"path, by its middle",
-         EP "\\frame(a, x: 10mm, y: 20mm, along: slope, path-align: center){[}" EQ},
-        {"path, from the ascender",
-         EP "\\frame(a, x: 10mm, y: 20mm, along: slope, path-align: ascender){[}" EQ},
-        {"path, numbered heading",
-         EN EP "\\frame(a, x: 10mm, y: 20mm, along: slope){\\heading{[}}" EQ},
-    };
-
-#undef EB
-#undef EN
-#undef EZ
-#undef EC
-#undef EF
-#undef EP
-#undef EQ
-    bool passed = true;
-    for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
-    {
-        char source[512];
-        const char *mark = strrchr(rows[row].source, '[');
-        const size_t at = (size_t)(mark - rows[row].source);
-        snprintf(source, sizeof(source), "%.*s%s", (int)at, rows[row].source, mark + 1);
-        litryn_live_policy policy = session_policy();
-        policy.editable = true;
-        litryn_editor_session *session;
-        CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2419, &policy,
-                                                      source, strlen(source), NULL, 0, NULL,
-                                                      &session) == LITRYN_OK);
-        litryn_live_report report;
-        litryn_live_edit_target caret, letter, two;
-        litryn_native_edit_stop before, after, below, below_after;
-        litryn_i64 ends[4] = {0}, ends_after[4] = {0};
-        /* A cell read upward starts as far down as its text is long. */
-        const bool turns_up = strstr(source, "rotation: 90deg") != NULL;
-        /* A figure's caption of one line stands in the middle: its letter spreads both ways. */
-        const bool centred = strstr(source, "\\caption") != NULL;
-        const char *wrong = NULL;
-        if (litryn_editor_session_prepare(session, &report) != LITRYN_OK ||
-            report.phase != LITRYN_LIVE_READY)
-        {
-            wrong = "does not evaluate";
-        }
-        else if (!byte_stop(session, at, &caret) || !stop_place(session, &caret, &before) ||
-                 !stop_ends(session, &before, ends) ||
-                 !byte_stop(session, (size_t)(strstr(source, "Two.") - source), &two) ||
-                 !stop_place(session, &two, &below))
-        {
-            wrong = "has no caret";
-        }
-        else
-        {
-            const litryn_editor_command c = {.sequence = 1,
-                                             .revision =
-                                                 litryn_editor_session_state(session).revision,
-                                             .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                                             .target = caret,
-                                             .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
-                                             .text = "H",
-                                             .length = 1};
-            litryn_editor_receipt receipt;
-            size_t length = 0;
-            if (litryn_editor_session_execute(session, &c, &receipt) != LITRYN_OK ||
-                receipt.status != LITRYN_OK || !receipt.update.committed)
-            {
-                wrong = "refuses the letter";
-            }
-            else if (litryn_editor_session_prepare(session, &report) != LITRYN_OK ||
-                     report.phase != LITRYN_LIVE_READY || !equals_cold(session, &report))
-            {
-                wrong = "differs from cold";
-            }
-            else if (litryn_editor_session_bytes(session, &length)[at] != 'H')
-            {
-                wrong = "writes the letter elsewhere";
-            }
-            else
-            {
-                const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
-                CHECK(byte_stop(session, at, &letter) && stop_place(session, &letter, &after) &&
-                      stop_ends(session, &after, ends_after) &&
-                      byte_stop(session, (size_t)(strstr(bytes, "Two.") - bytes), &two) &&
-                      stop_place(session, &two, &below_after));
-                litryn_i64 place = after.x;
-                if (centred)
-                {
-                    litryn_live_edit_target typed;
-                    litryn_native_edit_stop end;
-                    CHECK(byte_stop(session, at + 1, &typed) && stop_place(session, &typed, &end) &&
-                          end.x > after.x);
-                    place += (end.x - after.x) / 2;
-                }
-                wrong = before.page != after.page || before.line != after.line
-                            ? "stands on another line"
-                        : before.x - place > centred || place - before.x > centred
-                            ? "stands beside the letter's place"
-                        : before.top != after.top || before.bottom != after.bottom
-                            ? "has another height"
-                        : !turns_up && !centred && !ends_near(ends, ends_after)
-                            ? "stands turned otherwise"
-                        : below.page != below_after.page || below.top != below_after.top
-                            ? "moves the text below"
-                            : NULL;
-                if (wrong)
-                {
-                    fprintf(stderr,
-                            "  caret line %zu x %lld [%lld, %lld], letter line %zu x %lld "
-                            "[%lld, %lld], below %lld, %lld\n",
-                            before.line, (long long)before.x, (long long)before.top,
-                            (long long)before.bottom, after.line, (long long)after.x,
-                            (long long)after.top, (long long)after.bottom, (long long)below.top,
-                            (long long)below_after.top);
-                }
-            }
-        }
-        if (wrong)
-        {
-            fprintf(stderr, "empty block carets: %s: %s\n", rows[row].name, wrong);
-            passed = false;
-        }
-        litryn_editor_session_destroy(session);
-    }
-    CHECK(passed);
-    puts("PASS an empty heading, caption, item, quote, block, note and cell, and one holding only "
-         "spaces, take the caret where the first letter typed appears, and the letter moves "
-         "nothing");
-    return true;
-}
-
-static bool session_cases(case_selection *selection)
-{
-    bool passed = true;
-    SESSION_CASE(enter_over_selection_in_block());
-    SESSION_CASE(enter_in_container());
-    SESSION_CASE(enter_beside_heading_lines());
-    SESSION_CASE(enter_beside_atoms());
-    SESSION_CASE(enter_in_block_kinds_beside_atoms());
-    SESSION_CASE(enter_over_note_mark());
-    SESSION_CASE(arrows_cross_containers());
-    SESSION_CASE(typing_undo_steps());
-    SESSION_CASE(empty_block_carets());
-    SESSION_CASE(empty_block_keys());
-    SESSION_CASE(join_after_split());
-    SESSION_CASE(closure_asked_once());
-    SESSION_CASE(enter_beside_structure());
-    SESSION_CASE(line_edges_beside_pictures());
-    SESSION_CASE(typing_beside_edge_objects());
-    SESSION_CASE(enter_at_paragraph_edge_caret());
-    SESSION_CASE(object_edge_joins());
-    SESSION_CASE(paragraph_join_in_block());
-    SESSION_CASE(deletion_in_structure_text());
-    SESSION_CASE(deletion_beside_structure());
-    SESSION_CASE(refusals_named());
-    SESSION_CASE(enter_in_blocks_at_every_stop());
-    return passed;
-}
-
-#undef SESSION_CASE
-
 int main(int argc, char **argv)
 {
     test_allocator_state fonts = {0};
@@ -3838,12 +3439,6 @@ int main(int argc, char **argv)
     if (argc == 2 && !strcmp(argv[1], "--typing"))
     {
         const bool passed = typing_undo_steps();
-        litryn_font_opentype_destroy(session_native.fonts);
-        return passed ? 0 : 1;
-    }
-    if (argc == 2 && !strcmp(argv[1], "--empty"))
-    {
-        const bool passed = empty_block_keys() && empty_block_carets();
         litryn_font_opentype_destroy(session_native.fonts);
         return passed ? 0 : 1;
     }

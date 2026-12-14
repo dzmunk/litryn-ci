@@ -5,7 +5,6 @@ import { MESSAGES } from '../messages/catalogue';
 import type { FormatInfo } from '../protocol';
 import { type MessageKey, say, shown } from '../messages/say';
 import type { FormatFact } from '../state/slices';
-import { formatsAt, holdFormats } from './caret_formats';
 import { type VisualInput, preview } from './visual_input_state';
 
 /** The selection a format command names, or null without a current one. */
@@ -27,22 +26,12 @@ export function selectionStory(v: VisualInput) {
     return preview(v)?.selectionState().story ?? '';
 }
 
-/** Whether `selection` is the page's caret, a range of nothing. */
-const atCaret = (v: VisualInput, selection: ReturnType<typeof selectionCommand>) =>
-    !!selection?.visual && !!preview(v)?.selectionState().nativeSelection?.collapsed;
-
-/** The selection's identity: its document, revision and range, and for a caret the typing run
- * text typed there would join, whose formatting may be the one a deletion just took away. */
+/** The selection's identity: its document, revision and range. */
 export function selectionKey(v: VisualInput) {
     const selection = selectionCommand(v),
-        { current, sourceBoundary } = v.deps.session;
+        current = v.deps.session.current;
     return selection && current
-        ? JSON.stringify([
-              current.document,
-              current.revision,
-              selection,
-              ...(atCaret(v, selection) ? [sourceBoundary] : []),
-          ])
+        ? JSON.stringify([current.document, current.revision, selection])
         : '';
 }
 
@@ -65,130 +54,61 @@ const fact = (f: FormatInfo): FormatFact => {
 /** The wrappers the shell's format buttons show: Strong, Emphasis, Strike and Underline. */
 const WRAPPERS = [0, 1, 2, 5] as const;
 
-/** The state of one wrapper at the selection, as the worker answers it: at a caret, of the text
- * typed there next, the formats turned there included. Null when it refuses. */
-export async function readFormat(v: VisualInput, wrapper: number) {
-    const { deps } = v;
-    const selection = selectionCommand(v)!,
-        caret = atCaret(v, selection);
-    const result = await deps.post('format-state', {
-        document: deps.session.current!.document,
-        revision: deps.session.current!.revision,
-        kind: 'format',
-        ...selection,
-        wrapper,
-        state: 1,
-        ...(caret ? { typing: deps.session.sourceBoundary + 1 } : {}),
-    });
-    if (result.status)
-        return { state: 0, on: false, off: false, reason: result.status } as FormatInfo;
-    const turned = caret && formatsAt(v, selection.target) & (1 << wrapper);
-    return turned ? { ...result.format, state: 3 - result.format.state } : result.format;
-}
-
 /** The states of each wrapper by its number, or null once the selection has moved on. */
 async function readFormats(v: VisualInput, key: string) {
+    const { deps } = v;
+    const selection = selectionCommand(v)!;
     const values: FormatInfo[] = [];
     for (const wrapper of WRAPPERS) {
         if (key !== selectionKey(v)) return null;
-        values[wrapper] = await readFormat(v, wrapper);
+        const result = await deps.post('format-state', {
+            document: deps.session.current!.document,
+            revision: deps.session.current!.revision,
+            kind: 'format',
+            ...selection,
+            wrapper,
+            state: 1,
+        });
+        values[wrapper] = result.status
+            ? { state: 0, on: false, off: false, reason: result.status }
+            : result.format;
     }
     return key === selectionKey(v) ? values : null;
 }
 
-/** Shows the states read, or turned, at the selection. */
-function showRead(v: VisualInput) {
-    const { state, deps } = v;
-    const [strong, emphasis, strike, underline] = WRAPPERS.map((w) => fact(state.formats[w]!));
-    deps.showFormats(
-        {
-            state: 'ready',
-            caret: atCaret(v, selectionCommand(v)),
-            strong: strong!,
-            emphasis: emphasis!,
-            strike: strike!,
-            underline: underline!,
-        },
-        false,
-    );
-}
-
-const SUPERSCRIPT = 3,
-    SUBSCRIPT = 4;
-
-/** Turns `wrapper`, whose state was read as `shown`, on or off for the text typed next, and
- * whether the selection is the page's caret, where it can be turned. A script takes the other
- * one's place. */
-export function turnAtCaret(v: VisualInput, wrapper: number, shown: FormatInfo) {
-    const selection = selectionCommand(v);
-    if (!selection || !atCaret(v, selection)) return false;
-    const { state } = v,
-        bit = 1 << wrapper,
-        bits = formatsAt(v, selection.target),
-        p = preview(v);
-    if (wrapper === SUPERSCRIPT || wrapper === SUBSCRIPT) {
-        const other = 1 << (SUPERSCRIPT + SUBSCRIPT - wrapper),
-            // Turned over the other one it is on, whatever the text has.
-            own = bits & other ? (shown.state === 2 ? 0 : bit) : (bits & bit) ^ bit;
-        holdFormats(v, selection.target, (bits & ~other & ~bit) | own);
-        p?.focusInput(p.publication);
-        return true;
-    }
-    holdFormats(v, selection.target, bits ^ bit);
-    state.formats = state.formats.slice();
-    state.formats[wrapper] = { ...shown, state: 3 - shown.state };
-    showRead(v);
-    // The text goes on at the caret, though a menu or the palette was used.
-    p?.focusInput(p.publication);
-    return true;
-}
-
-/** How long a caret stands before its format states are read, in milliseconds: a caret key held
- * reads them once, where it stops. */
-const CARET_STANDS_MS = 120;
-
-/** A caret's states are read once it stands and typing rests (EDITOR_APP "The caret"): what is
- * shown meanwhile is what was read, or turned, last. */
-function readWhenStanding(v: VisualInput) {
-    const { state, deps } = v;
-    if (state.caretRead) clearTimeout(state.caretRead);
-    state.caretRead = setTimeout(() => {
-        state.caretRead = null;
-        if (!deps.rest.typing && atCaret(v, selectionCommand(v))) void readShown(v);
-    }, CARET_STANDS_MS);
-}
-
-/** Reads the selection's format states in the host slot; the store shows them. A caret's wait
- * until it stands, unless a command asks for them (`now`). */
-export async function refreshFormats(v: VisualInput, now = false) {
+/** Reads the selection's format states in the host slot; the store shows them. */
+export async function refreshFormats(v: VisualInput) {
     const { state, deps } = v;
     const selection = selectionCommand(v),
-        key = selectionKey(v),
-        caret = atCaret(v, selection);
-    if (!selection || !key || (!selection.visual && selection.from === selection.to)) {
+        key = selectionKey(v);
+    const collapsed =
+        selection &&
+        (selection.visual
+            ? preview(v)?.selectionState().nativeSelection?.collapsed
+            : selection.from === selection.to);
+    if (!selection || !key || collapsed) {
         state.formatKey = '';
         deps.showFormats({ state: 'none' }, false);
         return;
     }
-    if (caret && !now) {
-        if (key !== state.formatKey) readWhenStanding(v);
-        return;
-    }
     if (deps.session.querying || deps.session.busy || key === state.formatKey) return;
-    if (!caret) deps.showFormats({ state: 'busy' }, false);
-    await readShown(v);
-}
-
-async function readShown(v: VisualInput) {
-    const { state, deps } = v,
-        key = selectionKey(v);
-    if (deps.session.querying || deps.session.busy || key === state.formatKey) return;
+    deps.showFormats({ state: 'busy' }, false);
     try {
         const values = await deps.session.ask(() => readFormats(v, key));
         if (!values) return;
         state.formats = values;
         state.formatKey = key;
-        showRead(v);
+        const [strong, emphasis, strike, underline] = WRAPPERS.map((w) => fact(values[w]!));
+        deps.showFormats(
+            {
+                state: 'ready',
+                strong: strong!,
+                emphasis: emphasis!,
+                strike: strike!,
+                underline: underline!,
+            },
+            false,
+        );
     } catch (error) {
         deps.message(shown(error));
     } finally {

@@ -314,10 +314,9 @@ static bool wrapper_break_deletion(void)
     return true;
 }
 
-/* `text` typed in the typing run `typing` at the caret the last edit left, the marks `formats`
- * turned there. */
-static bool type_formats_at_settled(litryn_editor_session *session, const char *text,
-                                    size_t sequence, litryn_u64 typing, unsigned formats)
+/* `text` typed in the typing run `typing` at the caret the last edit left. */
+static bool type_run_at_settled(litryn_editor_session *session, const char *text, size_t sequence,
+                                litryn_u64 typing)
 {
     litryn_live_report report;
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
@@ -330,19 +329,12 @@ static bool type_formats_at_settled(litryn_editor_session *session, const char *
                                .typing = typing,
                                .target = at,
                                .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
-                               .formats = formats,
                                .text = text,
                                .length = strlen(text)};
     litryn_editor_receipt receipt;
     CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
           receipt.status == LITRYN_OK && receipt.update.committed);
     return true;
-}
-
-static bool type_run_at_settled(litryn_editor_session *session, const char *text, size_t sequence,
-                                litryn_u64 typing)
-{
-    return type_formats_at_settled(session, text, sequence, typing, 0);
 }
 
 /* The caret keeps the formatting a deletion takes away with all of its text (EDITING "Inside
@@ -456,299 +448,6 @@ static bool kept_style_typing(void)
          "plain; as the session's default and as the worker runs it, equal to cold, one Undo "
          "step");
 #undef KS_DOC
-    return true;
-}
-
-/* The marks text typed at the caret `at` in the typing run `typing` takes, as the toolbar reads
- * them: a set of `1u << litryn_authored_wrapper_kind`. */
-static bool caret_marks(litryn_editor_session *session, litryn_live_edit_target at,
-                        litryn_u64 typing, unsigned *marks)
-{
-    *marks = 0;
-    for (unsigned k = 0; k <= LITRYN_AUTHORED_WRAPPER_UNDERLINE; ++k)
-    {
-        const litryn_editor_command q = {.revision = litryn_editor_session_state(session).revision,
-                                         .kind = LITRYN_EDITOR_SET_FORMAT,
-                                         .typing = typing,
-                                         .target = at,
-                                         .format_visual = true,
-                                         .wrapper = (litryn_authored_wrapper_kind)k,
-                                         .wrapper_state = LITRYN_AUTHORED_EDIT_WRAPPER_ON};
-        litryn_editor_receipt receipt;
-        CHECK(litryn_editor_session_format_query(session, &q, &receipt) == LITRYN_OK &&
-              receipt.format.set_on && receipt.format.set_off);
-        *marks |= receipt.format.state == LITRYN_LIVE_FORMAT_ON ? 1u << k : 0;
-    }
-    return true;
-}
-
-/* Text typed at a caret where formats were turned on or off (EDITING "Formats at a caret"): `Z`
- * typed with them, then `y` in the same run, which goes on in them. The toolbar's marks at the
- * caret are read before, and after both letters are those with the formats turned; equal to cold;
- * one Undo takes both letters, Redo exact. Nothing is written until text is typed. */
-static bool caret_formats(void)
-{
-    enum
-    {
-        B = 1u << LITRYN_AUTHORED_WRAPPER_STRONG,
-        I = 1u << LITRYN_AUTHORED_WRAPPER_EMPHASIS,
-        S = 1u << LITRYN_AUTHORED_WRAPPER_STRIKE,
-        UP = 1u << LITRYN_AUTHORED_WRAPPER_SUPERSCRIPT,
-        LOW = 1u << LITRYN_AUTHORED_WRAPPER_SUBSCRIPT,
-        U = 1u << LITRYN_AUTHORED_WRAPPER_UNDERLINE
-    };
-
-    static const struct
-    {
-        unsigned toggled;
-        const char *source, *typed; /* The caret's byte marked `[`. */
-    } rows[] = {
-        {B, "a[d", "a\\strong{Zy}d"},
-        {I, "a[d", "a\\emph{Zy}d"},
-        {S, "a[d", "a\\strike{Zy}d"},
-        {U, "a[d", "a\\underline{Zy}d"},
-        {UP, "a[d", "a^{Zy}d"},
-        {LOW, "a[d", "a_{Zy}d"},
-        {B | I, "a[d", "a\\strong{\\emph{Zy}}d"},
-        /* Off inside a wrapper parts it; at its edge nothing is parted. */
-        {B, "a\\strong{b[c}d", "a\\strong{b}Zy\\strong{c}d"},
-        {B, "a\\strong{bc[}d", "a\\strong{bc}Zyd"},
-        {B, "a\\strong{[bc}d", "aZy\\strong{bc}d"},
-        {B, "a\\strong{\\emph{b[c}}d", "a\\strong{\\emph{b}}\\emph{Zy}\\strong{\\emph{c}}d"},
-        {I, "a\\strong{\\emph{b[c}}d", "a\\strong{\\emph{b}Zy\\emph{c}}d"},
-        {I, "a\\strong{b[c}d", "a\\strong{b\\emph{Zy}c}d"},
-        {LOW, "a^{b[c}d", "a^{b}_{Zy}^{c}d"},
-        /* Off where a style or a heading sets the mark. */
-        {B, "\\heading{a[b}", "\\heading{a\\format(font-weight: 400){Zy}b}"},
-        {B, "\\format(bold){a[b}", "\\format(bold){a\\format(font-weight: 400){Zy}b}"},
-        /* A link is never parted. */
-        {B, "a\\link(\"https://x.org\"){b[c}d", "a\\link(\"https://x.org\"){b\\strong{Zy}c}d"},
-        {B, "\\strong{a\\link(\"https://x.org\"){b[c}d}",
-         "\\strong{a\\link(\"https://x.org\"){b\\format(font-weight: 400){Zy}c}d}"},
-        /* Where no text stands yet. */
-        {B, "a\n\n[\\blankline\n\nb", "a\n\n\\strong{Zy}\n\nb"},
-        {B, "a\n\n\\heading{[}\n\nb", "a\n\n\\heading{\\format(font-weight: 400){Zy}}\n\nb"},
-        {I, "a\n\n\\heading{[}\n\nb", "a\n\n\\heading{\\emph{Zy}}\n\nb"},
-        {B, "\\list{\\item{[}}", "\\list{\\item{\\strong{Zy}}}"},
-        {B, "[", "\\strong{Zy}"},
-        {B, "\\table{\\row{a[|b}}", "\\table{\\row{a\\strong{Zy}|b}}"},
-        {B, "\\table{\\row{\\cell{[}|b}}", "\\table{\\row{\\cell{\\strong{Zy}}|b}}"},
-        /* At the paragraph's end, after a comment's line, and after a bare command. */
-        {B, "a\n-- c\nb[", "a\n-- c\nb\\strong{Zy}"},
-        {B, "a \\tab[ d", "a \\tab\\strong{Zy} d"},
-    };
-
-    static const char head[] = "\\style(bold, font-weight: 700)\n\\paginate(text){";
-    bool passed = true;
-    for (int mode = 0; mode < 2; ++mode)
-    {
-        for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
-        {
-            char source[512], typed[512];
-            const char *mark = strchr(rows[row].source, '[');
-            const size_t at_byte = sizeof(head) - 1 + (size_t)(mark - rows[row].source);
-            snprintf(source, sizeof(source), "%s%.*s%s}\n", head, (int)(mark - rows[row].source),
-                     rows[row].source, mark + 1);
-            snprintf(typed, sizeof(typed), "%s%s}\n", head, rows[row].typed);
-            litryn_live_native_policy worker = worker_policy(false);
-            test_allocator_state memory = {0};
-            litryn_live_policy policy = session_policy();
-            policy.editable = true;
-            if (mode)
-            {
-                policy.native = &worker;
-            }
-            litryn_editor_session *session;
-            CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2041,
-                                                          &policy, source, strlen(source), NULL, 0,
-                                                          NULL, &session) == LITRYN_OK);
-            litryn_live_report report;
-            litryn_live_edit_target at;
-            unsigned before = 0, after = 0;
-            const char *wrong = NULL;
-            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                  report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
-            if (!byte_stop(session, at_byte, &at))
-            {
-                wrong = "no caret";
-            }
-            else
-            {
-                CHECK(caret_marks(session, at, 5, &before) && bytes_are(session, source));
-                const litryn_editor_command c = {.sequence = 1,
-                                                 .revision =
-                                                     litryn_editor_session_state(session).revision,
-                                                 .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                                                 .typing = 5,
-                                                 .target = at,
-                                                 .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
-                                                 .formats = rows[row].toggled,
-                                                 .text = "Z",
-                                                 .length = 1};
-                litryn_editor_receipt receipt;
-                CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
-                if (receipt.status != LITRYN_OK || !receipt.update.committed)
-                {
-                    wrong = "refused";
-                }
-            }
-            if (!wrong)
-            {
-                CHECK(type_run_at_settled(session, "y", 2, 5));
-                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                      report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
-                CHECK(settled_caret(session, &at) && caret_marks(session, at, 5, &after));
-                unsigned expected = before ^ rows[row].toggled;
-                expected &= rows[row].toggled & LOW ? ~(unsigned)UP : ~0u;
-                wrong =
-                    !bytes_are(session, typed)       ? "other bytes"
-                    : after != expected              ? "other marks"
-                    : !equals_cold(session, &report) ? "differs from cold"
-                    : !undo_step(session, 3, false, &report) || !bytes_are(session, source) ? "Undo"
-                    : !undo_step(session, 4, true, &report) || !bytes_are(session, typed)   ? "Redo"
-                                                                                            : NULL;
-            }
-            if (wrong)
-            {
-                size_t length = 0;
-                const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
-                fprintf(stderr, "caret formats: mode %d, %s, %x: %s: marks %x then %x, %.*s\n",
-                        mode, rows[row].source, rows[row].toggled, wrong, before, after,
-                        (int)length, (const char *)bytes);
-                passed = false;
-            }
-            litryn_editor_session_destroy(session);
-            CHECK(!memory.live_count);
-        }
-    }
-
-    /* Where a deletion just took formatting away, the marks are those it took (EDITING "Inside
-     * fixed formatting"), and turning one leaves the others. */
-    static const struct
-    {
-        unsigned toggled;
-        const char *typed, *composed;
-    } kept[] = {{0, "a\\strong{\\emph{Zy}}d", "a\\strong{\\emph{Zy}}\\emph{\xc3\xa9}d"},
-                {B, "a\\emph{Zy}d", "a\\emph{Zy\\strong{\xc3\xa9}}d"},
-                {B | I, "aZyd", "aZy\\strong{\xc3\xa9}d"},
-                {U, "a\\strong{\\emph{\\underline{Zy}}}d",
-                 "a\\strong{\\emph{\\underline{Zy}}}\\emph{\\underline{\xc3\xa9}}d"}};
-
-    for (size_t row = 0; row < sizeof(kept) / sizeof(*kept); ++row)
-    {
-        static const char source[] = "\\paginate(text){a\\strong{\\emph{b}}d}\n";
-        char typed[128];
-        snprintf(typed, sizeof(typed), "\\paginate(text){%s}\n", kept[row].typed);
-        test_allocator_state memory = {0};
-        litryn_live_policy policy = session_policy();
-        policy.editable = true;
-        litryn_editor_session *session;
-        litryn_live_report report;
-        litryn_live_edit_target at;
-        bool committed = false;
-        unsigned marks = 0;
-        CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 2042, &policy,
-                                                      source, strlen(source), NULL, 0, NULL,
-                                                      &session) == LITRYN_OK);
-        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-              report.phase == LITRYN_LIVE_READY && report.status == LITRYN_OK);
-        CHECK(stop_target(session, 2, true, &at) &&
-              key_delete_run(session, at, false, 1, 5, &committed) && committed &&
-              bytes_are(session, "\\paginate(text){ad}\n"));
-        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-              settled_caret(session, &at));
-        CHECK(caret_marks(session, at, 5, &marks) && marks == (B | I));
-        CHECK(caret_marks(session, at, 6, &marks) && marks == 0);
-        CHECK(type_formats_at_settled(session, "Z", 2, 5, kept[row].toggled) &&
-              type_run_at_settled(session, "y", 3, 5));
-        if (!bytes_are(session, typed))
-        {
-            size_t length = 0;
-            const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
-            fprintf(stderr, "caret formats after a deletion, %x: %.*s\n", kept[row].toggled,
-                    (int)length, (const char *)bytes);
-            passed = false;
-        }
-        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
-        /* A composition's commit, of no typing run. */
-        snprintf(typed, sizeof(typed), "\\paginate(text){%s}\n", kept[row].composed);
-        CHECK(type_formats_at_settled(session, "\xc3\xa9", 4, 0, B) && bytes_are(session, typed));
-        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-              report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
-        litryn_editor_session_destroy(session);
-        CHECK(!memory.live_count);
-    }
-    CHECK(passed);
-    puts("PASS text typed at a caret takes the formats turned on and off there, the wrapper it "
-         "stands in parted or extended, a style's mark cleared, and typing goes on in them; as the "
-         "session's default and as the worker runs it, equal to cold, one Undo step");
-    return true;
-}
-
-/* Every allocation of text typed at a caret in a turned format fails in turn: every byte and the
- * revision stay, the same edit then commits as it would have, and nothing is left to free. */
-static bool caret_format_allocations(void)
-{
-    static const struct
-    {
-        const char *source, *typed;
-        size_t at;
-    } rows[] = {
-        {"\\paginate(text){a\\strong{\\emph{bc}}d}\n",
-         "\\paginate(text){a\\strong{\\emph{b}}\\emph{Z}\\strong{\\emph{c}}d}\n", 32},
-        {"\\paginate(text){}\n", "\\paginate(text){\\strong{Z}}\n", 16},
-    };
-
-    for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
-    {
-        size_t sites = 0;
-        for (bool failed = true; failed; ++sites)
-        {
-            test_allocator_state memory = {0};
-            litryn_live_policy policy = session_policy();
-            policy.editable = true;
-            litryn_editor_session *session;
-            litryn_live_report report;
-            litryn_live_edit_target at;
-            CHECK(litryn_editor_session_create_with_files(
-                      test_allocator_make(&memory), 2043, &policy, rows[row].source,
-                      strlen(rows[row].source), NULL, 0, NULL, &session) == LITRYN_OK);
-            CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                  report.phase == LITRYN_LIVE_READY && byte_stop(session, rows[row].at, &at));
-            const litryn_u64 revision = litryn_editor_session_state(session).revision;
-            litryn_editor_command c = {.sequence = 1,
-                                       .revision = revision,
-                                       .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                                       .typing = 5,
-                                       .target = at,
-                                       .action = LITRYN_LIVE_EDIT_REPLACE_RANGE,
-                                       .formats = 1u << LITRYN_AUTHORED_WRAPPER_STRONG,
-                                       .text = "Z",
-                                       .length = 1};
-            litryn_editor_receipt receipt = {0};
-            const size_t failing = memory.attempts + sites + 1;
-            memory.fail_on_attempt = failing;
-            litryn_result r = litryn_editor_session_execute(session, &c, &receipt);
-            failed = memory.attempts >= failing;
-            memory.fail_on_attempt = 0;
-            if (r != LITRYN_OK || receipt.status != LITRYN_OK)
-            {
-                CHECK(failed && litryn_editor_session_state(session).revision == revision &&
-                      bytes_are(session, rows[row].source));
-                c.sequence = 2;
-                r = litryn_editor_session_execute(session, &c, &receipt);
-            }
-            CHECK(r == LITRYN_OK && receipt.status == LITRYN_OK && receipt.update.committed &&
-                  bytes_are(session, rows[row].typed));
-            litryn_editor_session_destroy(session);
-            CHECK(!memory.live_count && !memory.metadata_error);
-        }
-        CHECK(sites > 4);
-        printf("PASS text typed in a turned format, case %zu: %zu allocations failing in turn, "
-               "nothing changed, then committed\n",
-               row, sites - 1);
-    }
     return true;
 }
 
@@ -3518,8 +3217,6 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(keys_edit_at_every_stop());
     SESSION_CASE(wrapper_edges_and_emptying());
     SESSION_CASE(kept_style_typing());
-    SESSION_CASE(caret_formats());
-    SESSION_CASE(caret_format_allocations());
     SESSION_CASE(link_text_editing());
     SESSION_CASE(block_wrapper_range_deletion());
     SESSION_CASE(grapheme_across_wrapper());
@@ -3546,8 +3243,8 @@ int main(int argc, char **argv)
         const bool passed = block_wrapper_range_deletion() && grapheme_across_wrapper() &&
                             grapheme_across_caret_unit() && link_text_editing() &&
                             wrapper_break_deletion() && wrapper_edges_and_emptying() &&
-                            kept_style_typing() && caret_formats() && styled_span_deletion() &&
-                            span_breaks() && flow_typing_and_seams() && marks_in_format_scope();
+                            kept_style_typing() && styled_span_deletion() && span_breaks() &&
+                            flow_typing_and_seams() && marks_in_format_scope();
         litryn_font_opentype_destroy(session_native.fonts);
         return passed ? 0 : 1;
     }

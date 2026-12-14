@@ -64,11 +64,11 @@ type Held = {
 const holdsText = (h: Held) => h.text || h.onPage || h.inSource;
 const dropText = (h: Held) => (h.text = h.onPage = h.inSource = false);
 
-/** The text selection's format state: `none` without a range or a page's caret, `busy` while a new range's is
+/** The text selection's format state: `none` without a range, `busy` while a new range's is
  * asked. A range the person chose makes text the subject; one read later (`chosen` false: once the
  * session is free, a focus given back) takes no subject chosen since. */
 function showFormats(h: Held, next: Formats, chosen: boolean) {
-    if (next.state === 'none' || (next.state === 'ready' && next.caret)) h.text = false;
+    if (next.state === 'none') h.text = false;
     else if (chosen && (next.state === 'busy' || h.formats.state === 'none')) h.text = true;
     h.formats = next;
     h.write();

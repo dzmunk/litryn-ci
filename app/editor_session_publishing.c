@@ -369,8 +369,7 @@ litryn_result litryn_editor_session_signature(litryn_editor_session *s,
                                  c->composition_value,
                                  (litryn_u64)c->composition_amount,
                                  c->compact_source,
-                                 c->typing,
-                                 c->formats};
+                                 c->typing};
     for (size_t i = 0; r == LITRYN_OK && i < sizeof(fields) / sizeof(fields[0]); ++i)
     {
         r = number(&v, fields[i]);

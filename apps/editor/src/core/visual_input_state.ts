@@ -5,7 +5,6 @@ import type { FormatInfo } from '../protocol';
 import type { Formats } from '../state/slices';
 import type { PublicationService } from './publication';
 import type { TypingRest } from './typing_rest';
-import type { CaretFormats } from './caret_formats';
 import type { SessionDeps, SessionService, SessionSource } from './session';
 import { VisualContinuation } from './visual_continuation';
 import { type MessageKind, say } from '../messages/say';
@@ -27,7 +26,7 @@ export interface VisualInputDeps {
     publication: Pick<PublicationService, 'frame' | 'adoptingFrame' | 'upToDate'>;
     source: Pick<SessionSource, 'ready' | 'composing' | 'selection'>;
     /** The editor's typing rest, told of each key typed on the page. */
-    rest: Pick<TypingRest, 'typed' | 'typing' | 'onRest'>;
+    rest: Pick<TypingRest, 'typed'>;
     /** Whether the page, not the source pane, takes the keyboard. */
     onPage(): boolean;
     /** The page takes the keyboard: the person acted there. */
@@ -63,10 +62,6 @@ interface VisualInputState {
     /** The selection the format states were read for. */
     formatKey: string;
     formats: FormatInfo[];
-    /** The formats turned on or off at the page's caret, for the next text typed there. */
-    caretFormats: CaretFormats | null;
-    /** The wait before a caret's format states are read. */
-    caretRead: ReturnType<typeof setTimeout> | null;
     /** The document a copy or cut is extracting from. */
     clipboard: { document: string | undefined } | null;
     dispatching: boolean;
@@ -93,8 +88,6 @@ export function createVisualInputState(deps: VisualInputDeps): VisualInput {
             reason: '',
             formatKey: '',
             formats: [],
-            caretFormats: null,
-            caretRead: null,
             clipboard: null,
             dispatching: false,
             again: false,

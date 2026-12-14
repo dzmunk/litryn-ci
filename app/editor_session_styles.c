@@ -2421,11 +2421,6 @@ litryn_result litryn_editor_session_format_query(litryn_editor_session *s,
         return LITRYN_ERROR_REVISION_MISMATCH;
     }
     litryn_editor_receipt receipt = {0};
-    /* At the caret a deletion left, what it took away is written again round the next text. */
-    litryn_live_typing_style(s->live,
-                             c->typing && c->typing == s->typing_run && s->typing_deleted &&
-                                 litryn_source_history_get(s->history).content == s->typing_content,
-                             0);
     litryn_result r = litryn_editor_session_format_command(s, c, false, &receipt);
     if (r == LITRYN_OK)
     {

@@ -815,16 +815,13 @@ static litryn_result visual(const unsigned char *payload, size_t length, litryn_
     {
         v[i] = decode(payload + i * 8, 8);
     }
-    if (v[7] > SIZE_MAX || v[8] > SIZE_MAX || v[9] > SIZE_MAX || (v[10] & 0xFF) > 3 ||
-        v[10] >> 8 >= 2u << LITRYN_AUTHORED_WRAPPER_UNDERLINE || (v[10] > 3 && (v[10] & 0xFF)))
+    if (v[7] > SIZE_MAX || v[8] > SIZE_MAX || v[9] > SIZE_MAX || v[10] > 3)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
     c->target = (litryn_live_edit_target){v[0], v[1], v[2],         v[3],         v[4],
                                           v[5], v[6], (size_t)v[7], (size_t)v[8], (size_t)v[9]};
-    /* The action, and for typed text the formats toggled at its caret above it. */
-    c->action = (litryn_live_edit_action)(v[10] & 0xFF);
-    c->formats = (unsigned)(v[10] >> 8);
+    c->action = (litryn_live_edit_action)v[10];
     c->text = payload + 88;
     c->length = length - 88;
     return LITRYN_OK;
@@ -965,9 +962,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
     const litryn_u64 revision = decode(frame + 8 * LITRYN_APP_REQUEST_REVISION, 8);
     const litryn_u64 count = decode(frame + 8 * LITRYN_APP_REQUEST_COUNT, 8);
     const litryn_u64 source_format = decode(frame + 8 * LITRYN_APP_REQUEST_SOURCE_FORMAT, 8);
-    /* A source or visual edit's typing run, 0 when it is not typed, and a format query's, the one
-     * text typed at its caret would have (EDITOR_APP "Typing and Undo"); zero for every other
-     * operation. */
+    /* A source or visual edit's typing run, 0 when it is not typed (EDITOR_APP "Typing and
+     * Undo"); zero for every other operation. */
     const litryn_u64 typing = decode(frame + 8 * LITRYN_APP_REQUEST_TYPING, 8);
     w->viewport_end = decode(frame + 8 * LITRYN_APP_REQUEST_VIEWPORT, 8);
     /* The request's payload, after its header. */
@@ -1002,8 +998,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
          op != LITRYN_APP_OP_TEXT_OBJECT_SET && op != LITRYN_APP_OP_TEXT_OBJECTS &&
          op != LITRYN_APP_OP_TEXT_OBJECT_MOVE && op != LITRYN_APP_OP_PARAGRAPH_KIND) ||
         !id || count > SIZE_MAX || source_format > 1 || (source_format && !can_format) ||
-        (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT &&
-         op != LITRYN_APP_OP_FORMAT_STATE))
+        (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT))
     {
         r = LITRYN_ERROR_INVALID_ARGUMENT;
     }
