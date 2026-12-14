@@ -336,10 +336,6 @@ returns to it from any document. **Owner:** `apps/editor`. **Acceptance:** a bro
 drags to each target and reads the written source; the starting view by the walkthrough's first
 step.
 
-Pages' thumbnails greek each page's text from the paint the preview holds. A raster thumbnail, the
-page's own pixels at that size, is a possible later choice, not a commitment: it would cost a page's
-paint per row drawn.
-
 ### PSD and AI placement
 
 **Design:** PSD and AI are proprietary; an AI file saved PDF-compatible is placed as a PDF under its

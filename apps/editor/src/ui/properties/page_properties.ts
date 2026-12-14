@@ -3,23 +3,14 @@
 // paginate's page the paginate's page box. Each field commits on Enter or leaving it (a choice
 // when chosen), one Undo step each; a refusal shows under the field that failed.
 import { make } from '../kit/dom';
-import { type KitField, compactField, textField, typingIn } from '../kit/field';
+import { type KitField, textField } from '../kit/field';
 import { numberField } from '../kit/number_field';
 import { panelSection } from '../kit/section';
 import { selectField } from '../kit/select_field';
 import { switchControl } from '../kit/switch';
 import type { UiContext } from '../shell/context';
 import { LENGTH_UNITS } from '../../edits/pages';
-import {
-    type Commit,
-    committer,
-    keepLastReading,
-    type Marked,
-    pairRow,
-    refusal,
-    showValue,
-} from './field_commit';
-import { decorationFacts, decorationsSection } from './page_decorations';
+import { type Commit, committer, type Marked, refusal, showValue } from './field_commit';
 import {
     PAGINATE_LENGTHS,
     type PageFacts,
@@ -87,7 +78,7 @@ function numberingSection(commit: Commit, facts: () => PageFacts | null) {
         section.dataset.owner = now?.owner ?? '';
         owner.textContent = now?.ownerName ?? '';
         for (const field of [style, format, start]) field.setDisabled(!now);
-        if (!typingIn(style.control)) style.control.value = now?.numbering ?? '';
+        if (document.activeElement !== style.control) style.control.value = now?.numbering ?? '';
         showValue(format, now?.format ?? '');
         format.element.hidden = style.control.value !== 'format';
         showValue(start, now?.start ?? '');
@@ -133,53 +124,26 @@ function paginateSection(commit: Commit, facts: () => PageFacts | null) {
         onChange: (on) =>
             write({ element: balance, control: balance }, 'column-balance', String(on)),
     });
-    section.body.append(size.element, ...lengthRows(lengths, columns), balance, line);
+    const fields = lengths.map(([, field]) => field);
+    section.body.append(
+        size.element,
+        ...fields.slice(0, 2).map((f) => f.element),
+        columns.element,
+        ...fields.slice(2).map((f) => f.element),
+        balance,
+        line,
+    );
     const show = (now: PageFacts | null) => {
         const paginate = now?.paginate ?? null;
         section.hidden = !paginate;
         if (!paginate) return;
-        if (!typingIn(size.control)) size.control.value = paginate.size;
+        if (document.activeElement !== size.control) size.control.value = paginate.size;
         for (const [name, field] of lengths)
             showValue(field, paginate.lengths[name as PaginateLength]);
         showValue(columns, paginate.columns);
         balance.checked = paginate.balance;
     };
     return { section, show };
-}
-
-/** Each length's lead, shown in place of its label (still its name and tooltip). */
-const LEADS: Readonly<Record<string, { icon: string } | string>> = {
-    width: 'W',
-    height: 'H',
-    columns: { icon: 'columns' },
-    gutter: { icon: 'gutter' },
-    'margin.top': 'T',
-    'margin.bottom': 'B',
-    'margin.left': 'L',
-    'margin.right': 'R',
-    'bleed.top': 'T',
-    'bleed.bottom': 'B',
-    'bleed.left': 'L',
-    'bleed.right': 'R',
-};
-
-/** The page box's lengths two to a row under their group's name: size, columns, margins and
- * bleed. */
-function lengthRows(lengths: readonly (readonly [string, TextLike])[], columns: TextLike) {
-    const fields = new Map<string, TextLike>([...lengths, ['columns', columns]]);
-    for (const [name, field] of fields) compactField(field, LEADS[name]!);
-    const pair = (a: string, b: string) => pairRow(fields.get(a)!.element, fields.get(b)!.element);
-    const head = (text: string) => make('p', 'properties__group', text);
-    return [
-        pair('width', 'height'),
-        pair('columns', 'gutter'),
-        head('Margins'),
-        pair('margin.top', 'margin.bottom'),
-        pair('margin.left', 'margin.right'),
-        head('Bleed'),
-        pair('bleed.top', 'bleed.bottom'),
-        pair('bleed.left', 'bleed.right'),
-    ];
 }
 
 interface PageProperties {
@@ -194,24 +158,15 @@ export function createPageProperties(ui: UiContext): PageProperties {
     const now = () => facts;
     const numbering = numberingSection(commit, now);
     const paginate = paginateSection(commit, now);
-    const decorations = decorationsSection(commit);
-    root.append(numbering.section, paginate.section, decorations.section);
-    const watches = [
-        ui.store.watch(
-            pageFacts,
-            keepLastReading(ui, (next: PageFacts | null) => {
-                facts = next;
-                numbering.show(next);
-                paginate.show(next);
-            }),
-            samePage,
-        ),
-        ui.store.watch(
-            decorationFacts,
-            keepLastReading(ui, decorations.show),
-            (a, b) => JSON.stringify(a) === JSON.stringify(b),
-        ),
-        ui.events.on('show-decorations', () => decorations.open()),
-    ];
-    return { root, destroy: () => watches.forEach((stop) => stop()) };
+    root.append(numbering.section, paginate.section);
+    const destroy = ui.store.watch(
+        pageFacts,
+        (next) => {
+            facts = next;
+            numbering.show(next);
+            paginate.show(next);
+        },
+        samePage,
+    );
+    return { root, destroy };
 }

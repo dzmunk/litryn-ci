@@ -6903,6 +6903,73 @@ static bool empty_body_warnings(void)
     return true;
 }
 
+/* What stands wholly past the bleed and slug of a page it is on is warned of once (4005), at the
+ * object: a page's own, an object in a group by its map, a use by its artwork, and each object of
+ * a decoration that one of its papers leaves off the page. One touching the page, one whose box
+ * its page gives, a spread's own and anything on a non-printing layer are not. */
+static bool off_page_warnings(void)
+{
+    static const struct
+    {
+        const char *text;
+        const char *warned[4];
+    } cases[] = {
+        {"\\page(p,width:4in,height:4in,bleed:1in/"
+         "8){\\rectangle(x:5in,y:0in,width:1in,height:1in,fill:black)"
+         "\\line(x:0in,y:-1in,to:(x:1in,y:0in))\\ellipse(x:4in,y:1in,width:1in,height:1in,fill:"
+         "black)"
+         "\\frame(f,x:0in,y:5in,width:1in,height:1in){A}}\n",
+         {"(x:5in", "(x:0in,y:-1in", "(f,"}},
+        /* Its group's map counts: turned or moved onto the page, or off it. */
+        {"\\page(p,width:4in,height:4in){\\group(x:-6in){\\rectangle(x:7in,y:0in,width:1in,"
+         "height:1in,fill:black)}\\group(x:6in){\\rectangle(width:1in,height:1in,fill:black)}}\n",
+         {"(x:6in"}},
+        /* A use, by what its artwork shows; with part of it on the page, none. */
+        {"\\artwork(mark){\\rectangle(x:1in,y:0in,width:1in,height:1in,fill:black)}\n"
+         "\\page(p,width:4in,height:4in){\\mark(x:2in)\\mark(x:4in,y:0in)}\n",
+         {"(x:4in"}},
+        /* A decoration written for one paper, on a smaller one: its foot, not its head. */
+        {"\\artwork(deck){\\line(x:0in,y:1in,to:(x:1in,y:0in))\\frame(x:1in,y:9in,width:1in,"
+         "height:1in){\\page-number}}\n\\document(decorations:deck)\n"
+         "\\page(a,width:8in,height:11in)\n\\page(b,width:4in,height:4in)\n",
+         {"(x:1in,y:9in"}},
+        {"\\page(p,width:4in,height:4in){\\frame(f,area:page){A}}\n", {NULL}},
+        {"\\spread{\\page(a,width:4in,height:4in)\\page(b,width:4in,height:4in)"
+         "\\rectangle(x:5in,y:1in,width:1in,height:1in,fill:black)}\n",
+         {NULL}},
+        {"\\document(layers:[art,notes],default-layer:art,non-printing:[notes])\n"
+         "\\page(p,width:4in,height:4in){\\rectangle(x:5in,y:0in,width:1in,height:1in,layer:notes,"
+         "fill:black)"
+         "}\n",
+         {NULL}},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+    {
+        const char *const text = cases[i].text;
+        fixture f = {0};
+        litryn_publishing_report r = {0};
+        CHECK(prepare(&f, text));
+        CHECK(build_named_files(&f, text, &r) && r.result && r.outcome == LITRYN_PUBLISHING_READY);
+        litryn_publishing_view v;
+        CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK);
+        size_t found = 0;
+        for (size_t k = 0; k < v.warning_count; ++k)
+        {
+            CHECK(v.warnings[k].kind == LITRYN_PUBLISHING_WARNING_OFF_PAGE);
+            const char *const want = found < 4 ? cases[i].warned[found] : NULL;
+            const char *const at = strchr(text + v.warnings[k].origin.start, '(');
+            CHECK(want && at && !strncmp(at, want, strlen(want)));
+            ++found;
+        }
+        CHECK(found == 4 || !cases[i].warned[found]);
+        litryn_publishing_destroy(r.result);
+        destroy(&f);
+    }
+    puts("PASS an object wholly off a page it is on is warned of once, decorations' too");
+    return true;
+}
+
 /* Page numbering's planner: numbering: or start: on a designed page or a paginate, added after
  * the subject or replacing the value; unchanged is no edit, and misuse changes nothing. */
 static bool page_numbering_plans(void)
@@ -8057,10 +8124,10 @@ int main(void)
         !math_font_style_plans() || !graphic_paint_plans() || !graphic_line_plans() ||
         !box_edit_plans() || !edge_edit_plans() || !corner_and_styled_plans() ||
         !style_box_plans() || !counter_style_plans() || !empty_body_warnings() ||
-        !semantic_bounds() || !page_numbering_plans() || !numbering_formats_whole() ||
-        !document_identity() || !many_non_printing_layers() || !print_colour_plans() ||
-        !paper_and_margins() || !page_box_by_edge() || !written_pages() || !frame_own_text() ||
-        !generated_formatting() || !readable_declarations() ||
+        !off_page_warnings() || !semantic_bounds() || !page_numbering_plans() ||
+        !numbering_formats_whole() || !document_identity() || !many_non_printing_layers() ||
+        !print_colour_plans() || !paper_and_margins() || !page_box_by_edge() || !written_pages() ||
+        !frame_own_text() || !generated_formatting() || !readable_declarations() ||
         !readable_furniture_and_resources() || !readable_mutations() || !readable_creation() ||
         !page_creation_restates_nothing() || !extend_restates_nothing() || !sibling_order() ||
         !language_admission() || !subjects_first() || !flow_geometry() || !generated_rows() ||

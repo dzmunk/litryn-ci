@@ -757,7 +757,7 @@ try {
                 await b.type('(rotation: 90deg)');
                 const turned = before.replace(cellAt + '{', cellAt + '(rotation: 90deg){');
                 await until(turned);
-                const count = `Number(/^(\\d+) problem/.exec(document.querySelector(${jsHook('problems.toggle')}).textContent)?.[1]??0)`;
+                const count = `Number(/^Problems(?: \\((\\d+)\\))?/.exec(document.querySelector(${jsHook('problems.toggle')}).textContent)?.[1]??0)`;
                 await b.wait(() => b.evaluate(`${count}===1`));
                 for (let step = 0; step < 40 && (await source()) !== before; ++step) {
                     const was = await source();

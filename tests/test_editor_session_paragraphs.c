@@ -898,16 +898,16 @@ static bool own_fields(litryn_editor_session *session, size_t *sequence, size_t 
     return own_fields_refused(session, sequence, at, c, committed, &problem);
 }
 
-/* As own_fields, with the problem a refusal names. */
-static bool own_fields_refused(litryn_editor_session *session, size_t *sequence, size_t at,
-                               litryn_editor_command c, bool *committed, unsigned *problem)
+/* The paragraph's fields from the character at `at` selected, or from a caret before it. */
+static bool fields_at(litryn_editor_session *session, size_t *sequence, size_t at, bool caret,
+                      litryn_editor_command c, bool *committed, unsigned *problem)
 {
     litryn_live_report report;
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY);
     litryn_live_edit_target a, b;
     CHECK(stop_target(session, at, false, &a) && stop_target(session, at + 1, true, &b));
-    a.focus = b.anchor;
+    a.focus = caret ? a.anchor : b.anchor;
     c.sequence = (*sequence)++;
     c.revision = litryn_editor_session_state(session).revision;
     c.kind = LITRYN_EDITOR_PARAGRAPH_FIELDS;
@@ -920,6 +920,13 @@ static bool own_fields_refused(litryn_editor_session *session, size_t *sequence,
     *committed = r == LITRYN_OK && receipt.status == LITRYN_OK && receipt.update.committed;
     *problem = r == LITRYN_OK ? receipt.refusal_problem : 0;
     return true;
+}
+
+/* As own_fields, with the problem a refusal names. */
+static bool own_fields_refused(litryn_editor_session *session, size_t *sequence, size_t at,
+                               litryn_editor_command c, bool *committed, unsigned *problem)
+{
+    return fields_at(session, sequence, at, false, c, committed, problem);
 }
 
 static bool undo_once(litryn_editor_session *session, size_t *sequence)
@@ -1213,7 +1220,9 @@ static bool long_fields_editing(const litryn_live_policy *policy, test_allocator
                                .property = {.field = LITRYN_PRESENTATION_COLOR,
                                             .text = (const unsigned char *)paint,
                                             .length = sizeof(paint) - 1}};
-    CHECK(own_fields(session, &sequence, 0, c, &committed) && committed);
+    /* A text property from a caret is the paragraph's; on selected text it would be a \format. */
+    unsigned problem = 0;
+    CHECK(fields_at(session, &sequence, 0, true, c, &committed, &problem) && committed);
     snprintf(expected, sizeof(expected), "%s\\block(color:%s){First.}\n\nSecond.}\n", head, paint);
     CHECK(bytes_are(session, expected));
     CHECK(proof_of(session, &page));
@@ -1560,20 +1569,6 @@ static bool box_stroke_editing(const litryn_live_policy *policy, test_allocator_
     return true;
 }
 
-/* Whether `json` holds `text`. */
-static bool holds(const litryn_vector *json, const char *text)
-{
-    const size_t n = strlen(text);
-    for (size_t i = 0; n <= json->length && i <= json->length - n; ++i)
-    {
-        if (!memcmp((const char *)json->data + i, text, n))
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
 /* The options of the list round an item's paragraph (LANGUAGE §6 "Lists", §8), written on the
  * `\list` as given and read back as written: a numbering and a marker gap set, one removed, one
  * Undo step each; a value the graph refuses and a paragraph in no list change nothing. */
@@ -1638,20 +1633,12 @@ static bool list_options_editing(const litryn_live_policy *policy, test_allocato
             "{\"scopes\":[{\"own\":true,\"cell\":false,\"after\":null,\"style\":\"\","
             "\"fields\":[]}],\"list\":[[\"kind\",\"numbered\",139],"
             "[\"numbering\",\"roman\",158],[\"marker-gap\",\"4pt\",175]],"
-            "\"counted\":null,";
-        /* What the item resolves to: its style's family and size, the regular weight, and no
-         * leading where nothing writes one (it follows the face). */
-        static const char effective[] =
-            "\"effective\":{\"font-family\":\"Tinos\",\"font-weight\":\"400\",";
-        const bool matched = json.length > sizeof(read) - 1 &&
-                             !memcmp(json.data, read, sizeof(read) - 1) &&
-                             holds(&json, effective) && holds(&json, "\"font-size\":\"12pt\"") &&
-                             !holds(&json, "\"leading\"");
-        if (!matched)
+            "\"counted\":null}";
+        if (json.length != sizeof(read) - 1 || memcmp(json.data, read, json.length))
         {
             fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);
         }
-        CHECK(matched);
+        CHECK(json.length == sizeof(read) - 1 && !memcmp(json.data, read, json.length));
         litryn_vector_destroy(&json);
     }
     /* A gap the graph refuses changes nothing; the paragraph before the list stands in none. */
@@ -1719,13 +1706,14 @@ static bool counted_options_editing(const litryn_live_policy *policy, test_alloc
         CHECK(litryn_editor_session_paragraph_fields(session, a, 4096, &json) == LITRYN_OK);
         static const char read[] =
             "\"counted\":{\"element\":\"heading\",\"level\":1,\"kind\":\"\",\"number\":\"I\","
-            "\"own\":[],\"style\":[[\"numbering\",\"upper-roman\",88]],\"caption\":null},"
-            "\"effective\":{";
-        if (!holds(&json, read))
+            "\"own\":[],\"style\":[[\"numbering\",\"upper-roman\",88]],\"caption\":null}}";
+        const size_t tail = sizeof(read) - 1;
+        if (json.length < tail || memcmp((const char *)json.data + json.length - tail, read, tail))
         {
             fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);
         }
-        CHECK(holds(&json, read));
+        CHECK(json.length >= tail &&
+              !memcmp((const char *)json.data + json.length - tail, read, tail));
         litryn_vector_destroy(&json);
     }
     litryn_editor_command start = {.furniture_field = LITRYN_LIVE_PARAGRAPH_SET,
@@ -1829,6 +1817,20 @@ static bool counted_label_style_editing(const litryn_live_policy *policy,
     litryn_editor_session_destroy(session);
     CHECK(!memory->live_count);
     return true;
+}
+
+/* Whether `json` holds `text`. */
+static bool holds(const litryn_vector *json, const char *text)
+{
+    const size_t n = strlen(text);
+    for (size_t i = 0; n <= json->length && i <= json->length - n; ++i)
+    {
+        if (!memcmp((const char *)json->data + i, text, n))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 /* The first stop whose paragraph's fields hold `read`, which the first paragraph's do not. */
@@ -2093,11 +2095,7 @@ static bool paragraph_fields_editing(void)
             static const char read[] =
                 "{\"scopes\":[{\"own\":true,\"cell\":false,\"after\":true,\"style\":"
                 "\"Body\",\"fields\":[[\"keep-together\",\"true\",186],"
-                "[\"inset\",\"4pt\",197]]}],\"list\":null,\"counted\":null,"
-                "\"effective\":{\"font-family\":\"Tinos\",\"font-weight\":\"400\",\"tracking\":\"0em\","
-                "\"font-size\":\"12pt\",\"baseline-shift\":\"0pt\",\"space-before\":\"0pt\","
-                "\"space-after\":\"6pt\",\"start-indent\":\"0pt\",\"first-indent\":\"0pt\","
-                "\"end-indent\":\"0pt\"}}";
+                "[\"inset\",\"4pt\",197]]}],\"list\":null,\"counted\":null}";
             if (json.length != sizeof(read) - 1 || memcmp(json.data, read, json.length))
             {
                 fprintf(stderr, "JSON %.*s\n", (int)json.length, (const char *)json.data);

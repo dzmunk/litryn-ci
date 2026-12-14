@@ -16,13 +16,10 @@ edits.crop-empty Keep some of the picture inside the crop.
 # Code, headings, lists, quotations, tables, notes, links and references written at the caret.
 edits.code-select Select text to mark it as code, or whole lines to make a listing.
 edits.listing-lines Select whole lines to make a listing, or text within one line to mark it as code.
-edits.heading-plain Select one line of plain text to make it a heading.
 edits.heading-caret Put the caret in a heading to promote or demote it.
 edits.heading-level This heading's level is not a number from 1 to 6: change it in Source.
 edits.heading-top A level 1 heading is the highest: it cannot be promoted.
 edits.heading-bottom A level 6 heading is the lowest: it cannot be demoted.
-edits.list-plain Select whole lines of plain text to make a list.
-edits.quote-plain Select whole lines of plain text to make a quotation.
 edits.link-plain Select plain text within one line to link it.
 edits.no-selection Put the caret where it goes, with nothing selected.
 edits.maths-one-line Select maths within one line, or put the caret where it goes.
@@ -44,9 +41,14 @@ edits.choose-named-style Choose a named style.
 edits.element-caret Put the caret in a heading, list, item or figure to choose its style.
 edits.object-not-written Select an object written in this document to choose its style.
 edits.object-style-comment This object's settings hold a comment, so its style is chosen in Source.
+edits.list-caret Put the caret in a list to set its options.
+edits.list-numbering-bulleted A bulleted list has no numbers: write kind: numbered on it first, then its numbering.
+edits.list-marker-numbered A numbered list shows its numbers, not a marker: write kind: bulleted on it first, then its marker.
+edits.numbering-format A numbering format holds {n}, as "({n})" or "{p}{n:a}".
 edits.numbering-choice Numbering is arabic, roman, upper-roman, alpha, upper-alpha, symbols or none, or a format holding {n}, as ({n}).
 edits.label-separator A label separator is at most 15 bytes of text, as ": ", between a caption's label and its text.
 edits.marker-length A marker is at most 15 bytes, a few characters.
+edits.outline-marker-gap Enter a marker gap of zero or more, in points or em: 6 or 0.5em.
 edits.marker-gap Enter a marker gap as a length, such as 6pt or 2mm, zero or more.
 
 # A value typed into a field of Properties or Edit Style.

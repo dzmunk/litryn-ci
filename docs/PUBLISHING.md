@@ -1656,7 +1656,8 @@ fieldset work in flight disables, taking its focus), the page asks for the next 
 are pending and the session is not yet quiet, it looks again 250 ms later, since not every end of
 activity starts the wait again),
 which doubles the exact pages, the last one whole (`core/session_queue.ts`). A batch runs between
-requests, so input waits at most for the one in flight; a batch answered while a gesture begun after
+requests, so input waits at most for the one in flight, none of it refused (EDITOR_APP "One keyboard
+owner"); a batch answered while a gesture begun after
 it was asked is under way is installed when the gesture ends, so the gesture keeps its publication;
 and a completion the page no longer shows is never installed. A publication of the revision shown keeps the caret where it stands when each of
 its stops holds the same place, rather than taking the edit's relocation again, so a press waiting
@@ -1808,8 +1809,7 @@ using it, so an unchanged file is never sent again; every other output embeds ea
 **Ownership and acquisition.** The publication borrows the resource bank during construction and keeps
 each used resource for the scene's life; missing or ambiguous identities refuse, as do builds without
 the optional image provider. Image paint has no text-edit authority. The image planner stages exact
-create and update transactions (Crop, Fit and Fit once act on the group; Delete is the page tree's, a picture's taking the group
-that holds it alone),
+create and update transactions (Crop, Fit and Fit once act on the group; Delete is the page tree's),
 changing only unequal values. The live session stages a file with its mutation, checking identity and
 placement before the journal reservation; there is no bound on pixels, sides, memory or size (an
 allocation failure is 3217, size arithmetic checked), nothing external is fetched, and resources stay

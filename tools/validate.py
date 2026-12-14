@@ -2908,10 +2908,12 @@ def dead_check(build_root: Path, jobs: int) -> None:
 
 
 def current_state_check() -> None:
-    """Code, tests and contracts cite current contracts, never development history, and the
-    documents' check of editor names passes what the editor shows and fails what it does not."""
+    """Code, tests and contracts cite current contracts, never development history, the
+    documents' check of editor names passes what the editor shows and fails what it does not, and
+    LANGUAGE's drift checks fail the drift each names."""
     run([sys.executable, "tools/test_current_state.py"])
     run([sys.executable, "tools/test_check_docs.py"])
+    run([sys.executable, "tools/test_spec_checks.py"])
     run([sys.executable, "tools/current_state.py"])
 
 

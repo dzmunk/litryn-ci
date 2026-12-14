@@ -82,6 +82,15 @@ cite current contracts by section, never a retired iteration document, a ROADMAP
 task or slice id, or a gate name. Git history keeps those. STATUS alone may mark a capability
 line with its gate marker until a gate passes it ([STATUS](STATUS.md#reading-this-file)).
 
+`check_docs.py` also keeps LANGUAGE from drifting from the engine (`tools/spec_checks.py`, its
+negative controls `tools/test_spec_checks.py`): every refusal row names catalogued problem codes,
+every **not implemented** mark carries a `<!-- refused CODE: SOURCE -->` sample, a range the
+Limits table states is the value matrix's and each matrix range refuses its neighbours, and a
+command's form row lists every option the matrix gives it. `litryn.language_claims`
+(`tests/language_claims.mjs`) compiles each sample, which must be refused with its code, and
+writes each option a form row names on its command, which must be no unknown option; both fail
+a control that is accepted or reads as another code.
+
 `modules` also finds code nothing uses (`tools/dead_code.py`): editor sources nothing imports,
 exports no other module, test or tool imports (an export its own file alone uses loses `export`),
 classes the editor's stylesheets define that no source, page or test names, and response fields,

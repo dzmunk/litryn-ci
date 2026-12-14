@@ -643,28 +643,6 @@ typedef struct litryn_live_paragraph_scope
 litryn_result litryn_live_paragraph_scopes(litryn_live_session *, litryn_live_edit_target,
                                            litryn_source_id *, litryn_vector *out);
 
-/* What the one paragraph the target selects resolves to where it starts (LANGUAGE §6), as the
- * publication composed it: its text's `font-family` (decoded UTF-8 in the publication's text,
- * valid until its next edit), size, weight, tracking and baseline shift, and its paragraph's
- * leading (`leading` false where no rule writes one: it follows the face), spaces and indents.
- * `known` false where the target selects more than one paragraph. Read-only; grants no edit
- * authority. */
-typedef struct litryn_live_paragraph_values
-{
-    bool known, leading;
-    const unsigned char *font_family;
-    size_t font_family_length;
-    litryn_quantity_length font_size, baseline_shift;
-    litryn_quantity_rational tracking;
-    unsigned weight;
-    /* By litryn_publishing_paragraph_field: leading, space before, space after. */
-    litryn_quantity_length lengths[LITRYN_PUBLISHING_PARAGRAPH_LENGTHS];
-    litryn_quantity_length start_indent, first_indent, end_indent;
-} litryn_live_paragraph_values;
-
-litryn_result litryn_live_paragraph_resolve(litryn_live_session *, litryn_live_edit_target,
-                                            litryn_live_paragraph_values *);
-
 /* The \\list nearest round the one paragraph the target selects (LANGUAGE §6 "Lists"), and the
  * source it is written in; an invalid handle when the paragraph stands in no list, the target
  * selects more than one paragraph, or a script made the list. Source-only; grants no edit
@@ -759,7 +737,7 @@ litryn_result litryn_live_named_style(litryn_live_session *, litryn_live_format_
                                       const char *name, litryn_live_format_info *,
                                       litryn_live_update *, litryn_authored_edit_post_selection *);
 
-/* Applies only to one fully selected current native paragraph. */
+/* Applies to every native paragraph a selection touches, in one transaction and one Undo step. */
 typedef struct litryn_live_composition_change
 {
     litryn_composition_field field;
@@ -776,6 +754,29 @@ litryn_result litryn_live_paragraph_style(litryn_live_session *, litryn_live_for
                                           const char *name, litryn_live_format_info *,
                                           litryn_live_update *,
                                           litryn_authored_edit_post_selection *);
+
+/* What the paragraphs a selection touches become (EDITING "Paragraph kinds"). */
+typedef enum litryn_live_paragraph_kind
+{
+    LITRYN_LIVE_KIND_HEADING,  /* Each one a heading of the level asked for. */
+    LITRYN_LIVE_KIND_LIST,     /* All of them one \\list, each an \\item of it. */
+    LITRYN_LIVE_KIND_NUMBERED, /* As LIST, `kind: numbered`. */
+    LITRYN_LIVE_KIND_QUOTE     /* All of them one \\quote. */
+} litryn_live_paragraph_kind;
+
+/* Makes every paragraph a selection touches (a caret's paragraph alone) a heading of `level` (1 to
+ * 6), or all of them one list or one quote, in one transaction and one Undo step: a scope is
+ * written round each paragraph's own bytes (its own scope's, a heading's say, when it has one), or
+ * round all of them, the bytes inside kept exact; a heading changes only its `level:`. The state
+ * is ON where every paragraph already is what is asked (nothing written), else OFF. A paragraph
+ * whose own scope is of another kind, a paragraph without text between list items, and a result
+ * that would not parse as cleanly as the source refuse, nothing written. `compact` spells a new
+ * `level:2`, else `level: 2`. */
+litryn_result litryn_live_paragraph_kind_apply(litryn_live_session *, litryn_live_format_selection,
+                                               litryn_live_paragraph_kind, unsigned level,
+                                               bool compact, bool apply, litryn_live_format_info *,
+                                               litryn_live_update *,
+                                               litryn_authored_edit_post_selection *);
 
 /* What a paragraph's own fields undergo (LANGUAGE §6): its text, paragraph, composition and box
  * properties written among its own scope's options. */
@@ -801,7 +802,7 @@ typedef struct litryn_live_paragraph_fields
     unsigned box;
     /* NEW_STYLE: its name, based on the paragraph's style when it has one of its own. */
     const char *style;
-    bool compact; /* NEW_STYLE: the declaration written without spaces. */
+    bool compact; /* NEW_STYLE's declaration, or a text property's \\format, without spaces. */
     /* When given, whether the planned edits, in order and not overlapping, may commit: asked
      * after they parse and before they apply, so a refusal leaves nothing. */
     litryn_result (*admits)(void *context, const litryn_source_edit *edits, size_t count,
@@ -814,12 +815,14 @@ typedef struct litryn_live_paragraph_fields
  * option; a cell's `span` and its paint are the cell's own. */
 bool litryn_live_paragraph_field(const char *name, bool cell);
 
-/* One whole native paragraph's own fields changed, one checked edit and one Undo step: among its
- * own scope's options (a new \\block, or a bare cell's \\cell, round it when it has none), and,
- * for UPDATE_STYLE and NEW_STYLE, its style's declaration in the same transaction. A field is an
- * option of the text, paragraph, composition or box class that is neither identifying nor
- * element-only, nor a cell's own `span` or paint. A scope holding other paragraphs, a style of a
- * library or of another file, a name declared already and a comment in what changes refuse. */
+/* A native paragraph's own fields changed, one checked edit and one Undo step: among its own
+ * scope's options (a new \\block, or a bare cell's \\cell, round it when it has none), and, for
+ * UPDATE_STYLE and NEW_STYLE, its style's declaration in the same transaction. A SET acts on every
+ * paragraph the selection touches, all checked together, except a text property set on selected
+ * text, which is written as `\\format(name: value){…}` round the selected text of each paragraph. A
+ * field is an option of the text, paragraph, composition or box class that is neither identifying
+ * nor element-only, nor a cell's own `span` or paint. A scope holding other paragraphs, a style of
+ * a library or of another file, a name declared already and a comment in what changes refuse. */
 litryn_result litryn_live_paragraph_fields_apply(litryn_live_session *,
                                                  litryn_live_format_selection,
                                                  const litryn_live_paragraph_fields *,

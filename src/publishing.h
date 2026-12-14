@@ -516,6 +516,9 @@ typedef enum litryn_publishing_hint
     LITRYN_PUBLISHING_HINT_ROW_COLUMNS,
     /* A group's `matrix:` that is not a list of six values (LANGUAGE §5 "\\group"; 3424). */
     LITRYN_PUBLISHING_HINT_MATRIX_FORM,
+    /* A \\command declaration not of its form (LANGUAGE §9; 3430), refused before any Lua runs at
+     * the part in error: an option it does not take, a value: with Lua, Lua or a value: missing. */
+    LITRYN_PUBLISHING_HINT_COMMAND_FORM = 430,
     /* A numbering format holding a placeholder its element does not take, or a brace opening or
      * closing none, located at those bytes, its default label standing in (LANGUAGE §8): in an
      * element's label (3600, LITRYN_SEMANTIC_FORMAT_CODE), a list's (3601) or a page's (3602). */
@@ -568,6 +571,9 @@ typedef enum litryn_publishing_warning_kind
     LITRYN_PUBLISHING_WARNING_UNUSED_STYLE,    /* A style no name and no `for:` applies. */
     LITRYN_PUBLISHING_WARNING_FRAME_BLEED,     /* A page's frame reaching past its bleed. */
     LITRYN_PUBLISHING_WARNING_EMPTY_FRAME,     /* A frame whose story holds no text. */
+    /* An object, or one of a decoration's, on a printing layer that stands wholly past the bleed
+     * and slug of a page it is on (4005), so none of it prints there. */
+    LITRYN_PUBLISHING_WARNING_OFF_PAGE,
     /* An auto-size frame on its page that its text grew past the page's bleed (4006). */
     LITRYN_PUBLISHING_WARNING_FRAME_GROWN = 6,
     /* A PNG or JPEG placed so that it prints at fewer than LITRYN_PUBLISHING_LOW_PPI pixels per

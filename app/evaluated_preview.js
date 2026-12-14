@@ -213,6 +213,8 @@ const litrynBuildPreview = async (
               },
               // Whether the editor's continuation holds input typed meanwhile.
               continuing: (win) => associated() && !!rawEditorHost.continuing?.(win),
+              // Whether the page's text stays as it is while the editor answers other work.
+              settling: (win) => associated() && !!rawEditorHost.settling?.(win),
               // Input typed while an edit lands, for the continuation: text, a paste, an
               // action (Enter 1, Backspace 2, Delete 3) or a cancel.
               pending: (win, kind, value) => {
@@ -683,6 +685,9 @@ const litrynBuildPreview = async (
     // next caret or says why it cannot: while an edit lands, or with no caret on a page being
     // replaced (EDITOR_APP "One keyboard owner").
     const handOver = () => !!editorHost && (pendingInput() || !nativeSelection);
+    // An edit is handed over too while the editor answers other work on the text shown (its
+    // pages completed): it lands at the caret the page shows next.
+    const handOverEdit = () => handOver() || (!!editorHost && editorHost.settling(window));
     // A key that no in-flight edit or caret can take is refused visibly, never dropped.
     const refuseKey = () => {
         const why =
@@ -876,7 +881,7 @@ const litrynBuildPreview = async (
     const removeAt = (forward, word = false) => {
         if (!active) return;
         const action = forward ? 3 : 2;
-        if (handOver()) {
+        if (handOverEdit()) {
             // The continuation deletes by character; a word deletion waits for its caret.
             if (word) refuseKey();
             else editorHost.pending(window, 'action', action);
@@ -950,7 +955,7 @@ const litrynBuildPreview = async (
                 submit: (value, selection, bytes, typed = false) =>
                     void submit(value, 0, selection, bytes, selection, typed),
                 report: line,
-                pending: handOver,
+                pending: handOverEdit,
                 forward: editorHost
                     ? (kind, value) => editorHost.pending(window, kind, value)
                     : null,
@@ -1071,7 +1076,7 @@ const litrynBuildPreview = async (
                     // Enter a new paragraph; Shift+Enter a line break, written `\newline` (the
                     // braces end the name before whatever follows), each an Undo step of its own.
                     const lineBreak = event.shiftKey;
-                    if (handOver()) {
+                    if (handOverEdit()) {
                         if (lineBreak) editorHost.pending(window, 'break');
                         else editorHost.pending(window, 'action', 1);
                     } else if (!nativeSelection || editController) refuseKey();
@@ -2825,39 +2830,3 @@ window.litrynPreviewInstallation = Object.freeze({
         }
     },
 });
-// A page's text lines for its thumbnail in the editor's Pages list: one entry per run of glyphs on
-// one baseline, [start, end, baseline, height] in page inches, height its tallest glyph's ink (a
-// heading's is taller than its text's). A run ends at a gap wider than that (a column's gutter, a
-// table's cell). Read from the paint the page already holds, O(the page). Presentation only:
-// never edit authority.
-window.litrynPageLines = (publication, page) => {
-    const paint = litrynCurrentPaint;
-    if (
-        !window.litrynPreview?.isActive() ||
-        window.litrynPreview.publication !== publication ||
-        paint?.publication !== publication ||
-        !paint.pages[page]
-    )
-        return null;
-    const baselines = new Map();
-    for (const layer of paint.pages[page].layers)
-        for (const g of layer.paints) {
-            if (!g.ink) continue;
-            const y = Math.round(g.matrix[5] * 100) / 100;
-            const glyphs = baselines.get(y) ?? [];
-            baselines.set(y, glyphs);
-            glyphs.push([g.ink[0], g.ink[2], g.ink[3] - g.ink[1]]);
-        }
-    const lines = [];
-    for (const [y, glyphs] of baselines) {
-        glyphs.sort((a, b) => a[0] - b[0]);
-        let run = null;
-        for (const [start, end, tall] of glyphs) {
-            if (run && start - run[1] <= Math.max(run[3], tall)) {
-                run[1] = Math.max(run[1], end);
-                run[3] = Math.max(run[3], tall);
-            } else lines.push((run = [start, end, y, tall]));
-        }
-    }
-    return lines.sort((a, b) => a[2] - b[2] || a[0] - b[0]);
-};

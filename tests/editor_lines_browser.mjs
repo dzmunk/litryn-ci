@@ -19,18 +19,15 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
-    chooseFromMenu,
     clickExample,
     closeEditStyle,
-    openAdvanced,
     openEditStyle,
-    selectObject,
     setStyleField,
     styleField,
     styleRefusal,
     withEditorBrowser,
 } from './editor_browser_driver.mjs';
-import { fieldControl, hook, jsHook } from './editor_hooks.mjs';
+import { hook, jsHook } from './editor_hooks.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
 const app =
@@ -88,9 +85,20 @@ try {
             );
             await b.clickElement(selector);
         };
-        // A choice made with the keyboard, as a person does.
+        // A select changed with the keyboard, as a person does.
         const choose = async (selector, value) => {
-            await chooseFromMenu(b, selector, value);
+            await b.reveal(selector);
+            await b.wait(() =>
+                b.evaluate(
+                    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.matches(':disabled')&&[...e.options].some(o=>o.value===${JSON.stringify(value)})})()`,
+                ),
+            );
+            const index = await b.evaluate(
+                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].findIndex(o=>o.value===${JSON.stringify(value)})})()`,
+            );
+            await b.key('Home');
+            for (let i = 0; i < index; i++) await b.key('ArrowDown');
+            await b.key('Tab');
             await b.wait(() =>
                 b.evaluate(
                     `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
@@ -281,15 +289,18 @@ try {
         if (!(await b.evaluate(`document.querySelector(${jsHook('properties.panel')}).hidden`)))
             await click(hook('properties.toggle'));
         await click(hook('properties.toggle'));
-        await openAdvanced(b);
-        // The note's frame, selected on the canvas, shows its own stroke by edge.
-        await selectObject(b, 'note');
-        await choose(fieldControl('frame.edge'), 'left');
-        // The edge's paint, typed by its swatch's name and committed once.
-        const paintChoice = fieldControl('frame.edge-paint');
+        if (!(await b.evaluate(`document.querySelector(${jsHook('properties.advanced')}).open`)))
+            await click(`${hook('properties.advanced')}>summary`);
+        // The note's frame holds its own text, the story `@note`, whose frames the choice lists.
+        await choose(hook('story.choice'), '@note');
+        await choose(hook('frame.choice'), 'note');
+        await choose(hook('frame.edge'), 'left');
+        // A paint choice writes on each change, so it is set once, as a click in its list does
+        // (arrowing through it would write every paint on the way).
+        const paintChoice = hook('frame.edge-paint');
         await b.wait(() =>
             b.evaluate(
-                `(()=>{const e=document.querySelector('${paintChoice}');return !!e&&!e.disabled})()`,
+                `(()=>{const e=document.querySelector('${paintChoice}');return !!e&&!e.disabled&&[...e.options].some(o=>o.value==='rust')})()`,
             ),
         );
         await b.evaluate(

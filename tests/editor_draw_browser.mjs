@@ -19,7 +19,7 @@ import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
     awaitEditorLoaded,
-    chooseValue,
+    commitChoice,
     queriesQuiet,
     withEditorBrowser,
     awaitPublication,
@@ -349,7 +349,10 @@ try {
                     `(()=>{const e=document.querySelector(${anchorField});return !!e&&!e.disabled&&e.getBoundingClientRect().height>0})()`,
                 )),
         );
-        await chooseValue(b, fieldControl('in-text.anchor'), 'above');
+        await b.evaluate(
+            `document.querySelector(${JSON.stringify(fieldControl('in-text.anchor'))}).value='above'`,
+        );
+        await commitChoice(b, fieldControl('in-text.anchor'));
         await b.wait(async () => /\\rectangle\(anchor: above, width: 90pt/.test(await source()));
         await ready();
         assert.equal((await state()).steps, SHAPES.length + 3, 'the conversion is one step');
