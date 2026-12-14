@@ -1,0 +1,67 @@
+// The visual input service: typing on the page, the continuation that keeps keys pressed while
+// an edit lands until the page shows its exact next caret, the page's way back to the editor,
+// and the selection's format states (EDITOR_APP "Typing and Undo").
+import type { FormatInfo } from '../protocol';
+import { continueVisual } from './visual_continue';
+import type { VisualContinuation } from './visual_continuation';
+import { installFrameBridge } from './visual_frame';
+import { refreshFormats, selectionCommand, selectionKey, selectionStory } from './visual_formats';
+import { type VisualInputDeps, createVisualInputState, interrupt } from './visual_input_state';
+import { watchInput } from './visual_pending';
+import { inTurn } from './visual_turns';
+
+export type { VisualInputDeps };
+
+export interface VisualInputService {
+    readonly continuation: VisualContinuation;
+    /** Why the last continuation ended, for the input it retained. */
+    readonly reason: string;
+    /** The selection the format states were read for; cleared, they are read again. */
+    formatKey: string;
+    readonly formats: FormatInfo[];
+    /** Ends the continuation, keeping what it had not sent for recovery. */
+    interrupt(reason: string, uncertain?: string): void;
+    /** Watches for the person acting elsewhere, which ends the continuation; once the session
+     * is connected. */
+    watchInput(): void;
+    /** Sends the continuation's next intention at the page's exact caret. */
+    continueVisual(): Promise<void>;
+    /** Runs a command pressed on the page once what is typed before it has landed, what is typed
+     * after it waiting for its result; one that `joins` runs with those pressed straight before
+     * it. Null when it was not run: what was typed before it did not land. */
+    inTurn<T>(run: () => Promise<T>, joins?: boolean): Promise<T | null>;
+    selectionCommand(): ReturnType<typeof selectionCommand>;
+    /** The story the page's caret or range is in, '' when the page holds none. */
+    selectionStory(): string;
+    selectionKey(): string;
+    refreshFormats(): Promise<void>;
+}
+
+export function createVisualInputService(deps: VisualInputDeps): VisualInputService {
+    const v = createVisualInputState(deps);
+    const { state } = v;
+    installFrameBridge(v);
+    return {
+        continuation: state.continuation,
+        get reason() {
+            return state.reason;
+        },
+        get formatKey() {
+            return state.formatKey;
+        },
+        set formatKey(key) {
+            state.formatKey = key;
+        },
+        get formats() {
+            return state.formats;
+        },
+        interrupt: (reason, uncertain) => interrupt(v, reason, uncertain),
+        watchInput: () => watchInput(v),
+        continueVisual: () => continueVisual(v),
+        inTurn: (run, joins) => inTurn(v, run, joins),
+        selectionCommand: () => selectionCommand(v),
+        selectionKey: () => selectionKey(v),
+        selectionStory: () => selectionStory(v),
+        refreshFormats: () => refreshFormats(v),
+    };
+}

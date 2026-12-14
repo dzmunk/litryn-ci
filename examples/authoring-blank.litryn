@@ -1,0 +1,9 @@
+-- A fixed-page publication with an editable starting frame.
+\document(align: justify)
+
+\style(body, font-size: 12pt, leading: 15pt)
+\page(page, width: 8in, height: 10in){
+  \frame(frame, x: 1in, y: 1in, width: 6in, height: 8in)
+}
+
+\story(story, through: frame, text-style: body){\blankline}
