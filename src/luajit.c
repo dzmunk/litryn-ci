@@ -3591,6 +3591,8 @@ static void visual_table(lua_State *state, visual_spelling *s, int index, const 
     visual_text(state, s, ")");
 }
 
+/* A value is spelled at most 16 levels deep, each level a frame of a few hundred bytes
+ * (docs/VALIDATION.md "Stack"). */
 static void visual_value(lua_State *state, visual_spelling *s, int index, const char *key,
                          unsigned depth)
 {

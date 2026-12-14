@@ -133,6 +133,7 @@ served waits and is served after, in the order made, never refused for it; a com
 one turn, its render and update served before the next request (`serve`). A request whose page has
 gone (its connection closed) before its turn is dropped then, never served. The page's session sends
 one at a time too: a query, an Open or a reveal made while a request is in flight waits its turn.
+A read of a revision that an edit replaced while it waited is refused in the page, never sent.
 
 A problem travels as its code alone (`Problem = {code, from, to}`), its text that of
 [`protocol/problems.txt`](../protocol/problems.txt), the problems section of the one catalogue whose
@@ -330,9 +331,10 @@ hold quantities as reduced exact-inch triples, never doubles, and UINT64_MAX for
 reference. Generated frames follow source frames; there is one flow per `\paginate`; the document's
 style is the last style, `#document`, which no source spells and style operations write in
 `\document`; images and graphics are keyed by node `#N`, nodes in source pre-order, layers in paint
-order; an artwork input's default or a use's value over 127 bytes, or a use's value written in
-another file, has empty text. The decoder checks lengths, names, canonical values, IDs, bounds,
-duplicates, complete acyclic same-story threads and acyclic style inheritance of any length.
+order; a shared value carries what it spells whole, a gradient every stop; an artwork input's
+default or a use's value over 127 bytes, or a use's value written in another file, has empty text.
+The decoder checks lengths, names, canonical values, IDs, bounds, duplicates, complete acyclic
+same-story threads and acyclic style inheritance of any length.
 
 #### Pages, frames and objects
 
@@ -353,6 +355,7 @@ What each writes is [PUBLISHING](PUBLISHING.md#source-authoring-assistance)'s; r
 | 115 `free_move` | An object standing free in text ([objects in text](#objects-in-text)) moved or resized: its story's id, its index among that story's figures, the grip dragged (0 its box; else the side held across in bits 0–1 and down in bits 2–3, 1 left or top and 2 right or bottom, Alt bit 4, Shift bit 5) and the pointer's displacement across and down in sixty-fourths of an inch (route `command`, `free-move`); one structural edit and Undo step. One not free, a written name, a vanishing size, resizing one its options do not size, or a grip but the bottom right one without Alt or Shift refuses. |
 | 116 `text_object_set`; 117 `text_objects` | One option of an object in text written, its value as spelled or none (route `command`, `text-object-set`; [objects in text](#objects-in-text)), a new `anchor` converting what the old one read and the new one does not, one structural edit and Undo step, a problem it would make refusing with that problem; the objects written in the current publication's stories as JSON (route `text-objects`), read only for a publication that paints one. |
 | 118 `text_object_move` | An object in text that does not stand free carried to a text position ([objects in text](#objects-in-text)): its index among its story's figures, the position as a collapsed visual target of the shown publication (ten ids, as a visual edit's), then its story's id (route `command`, `text-object-move`): the session maps the position to its source byte as Show in Source does, and moves the whole call there, its anchor kept; one structural edit and Undo step. A drop on or beside its own place, or a bare call against a name's letters, refuses. |
+| 119 `paragraph_kind` | Every paragraph a selection touches made a heading, or all of them one list, numbered list or quote ([EDITING](EDITING.md#paragraph-kinds)): a format's selection (visual flag, wrapper and state zero, Source UTF-16 range, ten target ids), then a word holding the kind in bits 0–7 (0 heading, 1 list, 2 numbered list, 3 quote) and a heading's level, 1 to 6, in bits 8–15, zero for the others (route `command`, `paragraph-kind`); one transaction and Undo step, refused as a whole. |
 | 77 `page_tree` | One checked action on subjects named by ID or `#N`: move, group, ungroup, rename, translate, delete, front, back (sibling-scoped), set (one `\group` option), materialize, copy, mask, page-copy, detach, page-delete. Renaming an id-less node is `derived`, a written group's name `name-invalid`; a transform, clip, mask or opacity off a group is `not-group`; moving a node an arrangement places is `coordinates`; a mask over a leaf writing `layer:` is `layered`; a copy needing what only its source says is `not-copyable`, a detach under a later decoration `decoration-order`; deleting a generated or blank page is `derived`, one of a spread's two `spread`, another file's `included`. |
 
 The frame inspector's Shape, Path side, Path align and Path effect write `shape:`, `along:` and the
@@ -422,8 +425,8 @@ the way to break a line, though a caption holding one refuses Backspace and Dele
 takes it back) (`tests/editor_line_break_browser.mjs`). Collapsed deletion sends the key with its adjacent native range, widened to
 whole graphemes ([EDITING](EDITING.md#unicode-boundaries)). Paste goes through the checked literal
 planner (command-looking bytes stay literal; cross-owner joins refuse); a trusted paste while an
-edit lands may join the continuation at the exact relocated caret. Cut, Copy and drop interrupt a
-continuation; preedit never becomes a paste.
+edit lands may join the continuation at the exact relocated caret. Cut and Copy take their turn in
+the [continuation](#one-keyboard-owner), which a drop interrupts; preedit never becomes a paste.
 
 **Clipboard.** Copy in the page writes the text 30 extracts. Cut waits for that write, rechecks the
 exact selection, then submits one native range deletion; denial or a superseded selection changes
@@ -452,11 +455,28 @@ page that shows no caret asks for one.
 Leaving the field ends the continuation, its input kept for recovery. Only a frame replaced whole
 takes its field with it, the new field taking the keyboard in the same task. While the person has
 moved the keyboard to another control (the document name, a field, a menu or a dialog), the page
-shows no caret and a publication adopted meanwhile leaves the keyboard where it is. A key handed
-over before the page its last edit brought placed its caret begins a new continuation there.
+shows no caret and a publication adopted meanwhile leaves the keyboard where it is. So does a
+command that moves the page's caret once the worker has answered (an outline entry or a figure
+pressed, an edit made from a form; `showOnPage` in `apps/editor/src/commands/text_place.ts`): it
+moves the caret, and a field the person went to since keeps the keyboard. A key handed
+over before the page its last edit brought placed its caret begins a new continuation there. So
+does one typed while the session answers work that leaves the shown text as it is, above all the
+completion of pages an edit left pending (PUBLISHING "Pending pages"), which starts by itself: text,
+a paste, Enter, Backspace and Delete, over a selection too, wait for the page that work brings and
+land at its caret, while caret keys move the caret shown meanwhile. A command pressed on the page
+that edits at the selection or steps history (a format, an insert, a paragraph kind, Undo and Redo,
+as keys or as the phone's own input events, Copy and Cut; `turn` in `commands/registry.ts`) and
+Ctrl+A take their turn among the keys (`core/visual_turns.ts`): a command runs once what was typed
+before it has landed, at the selection the page then shows, and what is typed after it waits until
+the page shows what it did, at the selection it left. Undo and Redo pressed straight after one
+another run together, without waiting for each other's page. When what was typed before a command
+does not land, the command is not run, and the page says so. Deletion by word (Ctrl+Backspace,
+Ctrl+Delete) waits its turn too, its word found in the text as it then is.
 `tests/editor_keyboard_owner_browser.mjs` proves it with replies held 500 ms in Chrome, with touch
 and mobile emulation, and in Firefox; `tests/editor_carried_keys_browser.mjs` presses caret keys
-between typing and a deletion, in both browsers.
+between typing and a deletion, and `tests/editor_completion_keys_browser.mjs` types while a
+completion's reply is held, Strong, Undo, Cut, deletion by word and Ctrl+A among the keys, in both
+browsers.
 
 ### The field's text
 
@@ -542,7 +562,8 @@ round it, across pages and at any zoom; PageDown and PageUp move it about a view
 the view going with it. A move that reaches a page still pending (PUBLISHING "Pending pages"):
 Ctrl+Home, Ctrl+End or Ctrl+A whose story's edge may stand on one, or PageUp and PageDown whose
 view's worth of lines goes on to one, is handed to the editor, which completes every page and then
-makes it, so the caret is placed only on an exact page; a move the person makes meanwhile drops it.
+makes it, so the caret is placed only on an exact page; what is typed after it lands after it, and
+a press of the pointer drops it.
 Nothing else scrolls: after a wheel or scrollbar scroll the view stays where
 it was put until the caret next moves, and an edit made in Source leaves the page's view be
 (`tests/editor_caret_view_browser.mjs`). `tests/native_caret.mjs` and
@@ -1301,7 +1322,7 @@ configuration. Numbers name operations.
 | Styles dock (Window › Styles) | built by `apps/editor/src/ui/dock/dock.ts` and `styles_list.ts`: `dock.panel`, `dock.styles`, `styles.dock` with one `styles.row` per style keyed by its id (No style keyed `''`), `styles.menu` holding `style.apply-paragraph`, `style.apply-selection`, `style.apply-story`, `style.apply-element`, `styles.edit-style`, `styles.new`; `styles.action-error` | setting | A style for the caret's paragraph, the selection, the story, or (`style:`) the heading, list, item or figure at the caret; No style removes an own one. |
 | Edit Style (Type › Edit Style…) | built by `apps/editor/src/ui/dialogs/edit_style.ts`: `edit-style.dialog` (its `data-revision` the reading shown), `edit-style.style`, `edit-style.state`, `edit-style.section`, `edit-style.field`, `edit-style.origin`, `edit-style.reset` and `edit-style.error` (keyed by option), each field's link glyph `properties.link` and its menu as Properties for text's, the Font family list `typography.font-families`; the commands `style.edit`, `style.set`, `style.reset`, `value.set`, `value.fix`, `value.show-source` | setting | One option of Document or a declared style, read along the base chain; Reset removes the style's own. Font lists offer the document's families (Tinos when none), then the catalogue's (`policies.fonts`). |
 | New Style from Preset | built by `apps/editor/src/ui/dialogs/new_style.ts`: `new-style.dialog`, `new-style.name`, `new-style.preset`, `new-style.create`, `new-style.close`; the command `style.create` | action | A `\style` with those of Book body's, Narrow column's or Display heading's values that change what the document's style gives it (59). |
-| Properties for text (a page caret) | `properties.text`: the style bar's `style-bar.paragraph`, its `style-bar.overrides` (`+n`) and `style-bar.menu` (`style-bar.apply-story`, `style-bar.apply-selection`, `style-bar.update-style`, `style-bar.clear-overrides`, `style-bar.new-from-selection`, `style-bar.edit-style`, `style-bar.new-style`), each section `paragraph.section` (keyed by title) with its refusal line `paragraph.error` (keyed by field), `paragraph.alignment`, `paragraph.direction`, the Enabled switches `paragraph.hyphenation` and `paragraph.drop-cap`, the range parts and penalties `paragraph.value` and `paragraph.toggle` (keyed by field), each field's `properties.origin` mark and its `properties.reset`, the List section `paragraph.list` with `paragraph.list-field` (keyed by option) and `paragraph.list-error`, a shared value's or an expression's link mark `properties.link` (keyed by field) and its menu `properties.link-menu` with `properties.link-all` and `properties.link-fixed` when a commit asks, else `properties.link-replace` and `properties.link-source` | setting | A field of the caret's paragraph or its `\list` (95, 56) or style (33); a shared value or expression offers 79, 80 or Show in Source; ▾ gives the style to the story (31) or selection (32) or moves own fields. |
+| Properties for text (a page caret) | `properties.text`: the style bar's `style-bar.paragraph`, its `style-bar.overrides` (`+n`) and `style-bar.menu` (`style-bar.apply-story`, `style-bar.apply-selection`, `style-bar.update-style`, `style-bar.clear-overrides`, `style-bar.new-from-selection`, `style-bar.edit-style`, `style-bar.new-style`), each section `paragraph.section` (keyed by title) with its refusal line `paragraph.error` (keyed by field), `paragraph.alignment`, `paragraph.direction`, the Enabled switches `paragraph.hyphenation` and `paragraph.drop-cap`, the range parts and penalties `paragraph.value` and `paragraph.toggle` (keyed by field), each field's `properties.origin` mark and its `properties.reset`, the List section `paragraph.list` with `paragraph.list-field` (keyed by option) and `paragraph.list-error`, a shared value's or an expression's link mark `properties.link` (keyed by field) and its menu `properties.link-menu` with `properties.link-all` and `properties.link-fixed` when a commit asks, else `properties.link-replace` and `properties.link-source` | setting | A field of each paragraph selected, a text property on selected text its `\format` ([EDITING](EDITING.md#properties-over-a-selection)), or of its `\list` (95, 56) or style (33); a shared value or expression offers 79, 80 or Show in Source; ▾ gives the style to the story (31) or selection (32) or moves own fields. |
 | Bold, Italic, Underline, Strike | `format.strong`, `format.emphasis`, `format.underline`, `format.strike` | setting | `\strong`, `\emph`, `\underline`, `\strike` (Ctrl+B, Ctrl+I, Ctrl+U, Ctrl+Shift+X). |
 | Type → Superscript, Subscript | `format.superscript`, `format.subscript` | setting | `^{…}` or `_{…}` (Ctrl+., Ctrl+,). |
 | Frame, image and graphic properties | `publishing-x`, `publishing-y`, `publishing-width`, `publishing-height`, `publishing-inset`, `publishing-gutter`, `publishing-columns`, `publishing-column-balance`, `publishing-frame`, `publishing-frame-apply`, `publishing-frame-fill`, `publishing-frame-stroke`, `publishing-frame-stroke-width`, `publishing-frame-column-rule`, `publishing-frame-corner`, `publishing-frame-corner-which`, `publishing-frame-styled`, `publishing-frame-shape`, `publishing-frame-path-side`, `publishing-frame-path-align`, `publishing-frame-path-effect`, `publishing-frame-vertical-align`, `publishing-frame-first-baseline`, `publishing-frame-first-baseline-length`, `publishing-frame-edge`, `publishing-frame-edge-paint`, `publishing-frame-edge-width`, `publishing-page`, `publishing-after`, `publishing-new-id`, `publishing-frame-create`, `publishing-image`, `publishing-image-*`, `publishing-graphic`, `publishing-graphic-*`, `frame-columns-apply`, `publishing-composer` | setting | The owning declaration's values; other fields and comments stay. |

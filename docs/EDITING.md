@@ -275,6 +275,44 @@ so that no scope around it wins: `\format(font-weight: 400){…}`, `\format(ital
 `ab \format(heavy){\format(font-weight: 400){cd} ef}`), as Word writes direct formatting over a
 style.
 
+### Paragraph kinds
+
+Heading 1 to 6, List, Numbered list and Quote act on every paragraph the selection touches, a
+caret's paragraph alone, on the page or in Source (`litryn_live_paragraph_kind_apply` in
+`live_session_format.c`, op 119 `paragraph_kind`); a Source caret on a construct's header reaches
+its body's first paragraph (`litryn_authored_header_body`). Each paragraph is proved as the
+selection's formats are, and its bytes stay exact, formatting, comments and line breaks included;
+all of the changes commit together, one transaction and one Undo step. A heading wraps each
+paragraph in its own `\heading{…}`, level 1 unwritten, `level: N` otherwise (`level:N` in compact
+source); a heading already changes only its `level:` and one already that level is left. A
+paragraph in a `\block` takes its heading inside the block, which passes it its properties; one
+among others in a `\block` or `\format` body is the bytes between its separators there. A list
+makes all of them one `\list{…}` (`\list(kind: numbered){…}`), each paragraph, or its own scope
+whole, one `\item{…}` on a line of its own; the spaces and line endings between two paragraphs
+become one line ending, and anything else there (a comment line) stays between their items. A
+quote writes one `\quote{…}` round all of them, what lies between kept. Line endings follow the
+source's, and a closer after a comment goes on a line of its own. Items already are a list's, so
+List over items writes nothing. A paragraph in a list item, a table cell or a caption keeps its
+kind (UNSUPPORTED_STRUCTURED_BOUNDARY), and a result that would not parse as cleanly as the source
+(a heading inside a `\emph` across paragraphs) refuses, nothing written. A caret on an empty line
+or in an empty paragraph takes the kind's skeleton to type over (`kindSkeleton` in
+`vocabulary_source.ts`).
+
+### Properties over a selection
+
+A field set in Properties for text acts on the selection it was set over
+(`litryn_live_paragraph_fields_apply`, op `paragraph-fields`). A text property (LANGUAGE §6's text
+class: font, size, colour, language, OpenType features, tracking) set on selected text, on the page
+or in Source, is a `\format(name: value){…}` round the selected text of each paragraph it touches
+(`litryn_authored_options_format_range_plan`), `name:value` in compact source, planned as Strong is
+over the same selection. A text property from a caret, and every paragraph field, composition field
+and box option, is written on each paragraph the selection touches, among its own scope's options or
+in a new `\block` round it, as for one paragraph. Every change is checked together: the result must
+parse as cleanly as the source and a bound value must be of the field's kind, else nothing is
+written; all of it is one transaction and one Undo step. Reset removes the field from each paragraph
+touched. The style bar's style, Clear Overrides, Update Style from Selection and New Style from
+Selection act on one paragraph, and refuse a selection of several.
+
 ### Ranges
 
 `LITRYN_LIVE_EDIT_REPLACE_RANGE` replaces a range with a literal payload; with none it is the
@@ -743,15 +781,38 @@ strictly changes rank. Where they stand on two lines (a soft wrap, or a word hyp
 position is the next line's start, where typing appears, as Word's caret is: Right onto it stands
 there (downstream), Left onto it from that line stays there and the next Left leaves it, Home on
 that line gives it; only End (`litryn_native_edit_line_edge`) or a click there gives the line
-end's own place (upstream), the caret staying on the line clicked. At a target's end a Text caret
-continues into the adjacent Text of its navigation group (a read-only publication-local
-partition), skipping the shared boundary;
-fallback inspects only the immediate neighbour, through a blank, or line ±1. Up/Down pick the
-nearest x on the adjacent line of the group. A line with no cell (a list marker's) is crossed
+end's own place (upstream), the caret staying on the line clicked.
+
+Where a line wraps softly at a space, its end is after the space hanging there, as in Word: the
+space is a cell of no width with a stop after it (`litryn_native_edit_hanging`). Of places at one x
+of a line that end comes first (`place_before` in `src/native_edit.c`), so End, a click past the
+line's end (`litryn_native_edit_past_line_end`), Up, Down, Page Up and Page Down all put the caret
+there, drawn at the line's end (upstream); Home on the next line gives the same byte offset at that line's start
+(downstream). A click on the last letter's right half stands before the space. Shift+End selects
+through the space, and Right from the upstream place moves past the next line's first letter.
+Delete there takes that letter and the caret keeps its place while the line still wraps there;
+so does any Delete from within a line whose caret it leaves at that line's wrap: held, Delete takes
+word after word, and the caret leaves its line only with the letter before it
+(`litryn_authored_edit_post_selection.upstream`). A caret after text typed there stands at the next
+line's start, where the next letter appears. The paragraph composer breaks a paragraph's lines as a
+whole, so an edit may also re-break lines before the caret; `composer: line` keeps those still, and
+only the caret's own word may change lines, where the spaces after it no longer fit. A line ending in a hard break ends before the
+break and a hyphenated one after its hyphen, where Delete leaves the caret at the next line's
+start. A right-to-left or turned line's hanging space has no stop.
+
+At a target's end a Text caret continues into the adjacent Text of its navigation group (a
+read-only publication-local partition). Where two Texts of one paragraph meet (a format, a link)
+the two edges are one position, passed in one step. A paragraph's and a table cell's start and end
+are places of their own, as in Word, though the end of one and the start of the next share a
+logical offset (`paragraph_start`, `one_position` in `src/native_edit.c`): Right goes from one to
+the other and Left back, and a letter typed goes to the side the caret stands on. Fallback inspects
+only the immediate neighbour, through a blank, or line ±1. Up/Down pick the nearest x on the adjacent line of the group. A line with no cell (a list marker's) is crossed
 (`lines_adjacent` in `src/native_edit.c`). Adjacency is reading order through columns, lanes and
 bands; stretches of one row beside a wrap are one row, so a both-sides wrap in a one-line column
-steps stretch by stretch and one-line lanes of unequal heights can merge. Different meanings tied
-return AMBIGUOUS; NONE, AMBIGUOUS and failure keep the range and preferred x.
+steps stretch by stretch and one-line lanes of unequal heights can merge. Of two equally near places
+the left one is taken, and of those at one x the line's end, then the first in the text: Up and Down
+always move where the text has a line that way. A point or a word step whose meanings tie returns
+AMBIGUOUS; NONE, AMBIGUOUS and failure keep the range and preferred x.
 
 The shell keeps one signed i64 preferred x (BigInt), reset by pointer, horizontal moves and
 relocation, cleared by Escape, retirement and pagehide. Shift moves only the focus within its
@@ -779,12 +840,14 @@ seams (core has no utf8proc); container Enter and joins are tried first.
 ### Word movement, paste and committed input
 
 Ctrl+Left/Right (Option on macOS) move by the pinned Unicode default word algorithm over final
-target bytes, without dictionaries or `Intl.Segmenter`, to existing stops only. Ctrl+Backspace and
-Ctrl+Delete delete to the word stop in the target, one range deletion, or as plain keys at its edge;
-while an edit lands only plain deletions continue. A deletion the platform names no key for (an
-Android keyboard's `Unidentified`/229 with `deleteContentBackward`, `deleteContentForward`,
-`deleteWordBackward` or `deleteWordForward`) is the page's Backspace or Delete, by character or
-by word.
+target bytes, without dictionaries or `Intl.Segmenter`, to existing stops only: through the Texts of
+a paragraph, then to its end or start, and from there to the next paragraph's or table cell's start,
+or to the last word of the one before, an empty line being a place of its own. Shift extends the
+selection there. Ctrl+Backspace and Ctrl+Delete delete to the word stop in the target, one range
+deletion, or as plain keys at its edge; while an edit lands only plain deletions continue. A
+deletion the platform names no key for (an Android keyboard's `Unidentified`/229 with
+`deleteContentBackward`, `deleteContentForward`, `deleteWordBackward` or `deleteWordForward`) is the
+page's Backspace or Delete, by character or by word.
 
 Trusted paste reads only synchronous `clipboardData.getData('text/plain')`: at most 65,536 UTF-16
 units, then 65,536 UTF-8 bytes after CR/CRLF become LF; LF becomes a hard break, other controls but
@@ -967,7 +1030,9 @@ Style, generic, opaque or configured owners, declarations, comments, recovery an
 scopes are barriers that cannot be skipped. Two surviving sides become one Paragraph with their own
 paths (`x \underline{a[b}⏎⏎\emph{c]d} y` → `x \underline{a}\emph{d} y`), inventing no separator or
 mark; one survivor pass streams kept prefix and suffix in one state. Exterior bytes are unchanged
-(`1X⏎⏎Y. item`, X through Y, → `1. item`). A range of only separators is no native range.
+(`1X⏎⏎Y. item`, X through Y, → `1. item`). A range from one Paragraph's end to
+another's start, holding only separators and empty lines, joins the two, text typed over it going
+between them.
 
 | Source, range | Result | Caret |
 | --- | --- | --- |

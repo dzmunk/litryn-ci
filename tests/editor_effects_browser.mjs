@@ -27,7 +27,12 @@ import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { openSourcePane, clickExample, withEditorBrowser } from './editor_browser_driver.mjs';
+import {
+    openLayers,
+    openSourcePane,
+    clickExample,
+    withEditorBrowser,
+} from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
@@ -190,8 +195,7 @@ try {
 
         stage = 'Layers shows the shadow as merged over the defaults';
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
-        // Layers loads when its tab first shows.
-        await click(hook('left.layers'));
+        await openLayers(b);
         await click(`${hook('pages.list')} button`);
         await pick('shadow');
         assert.equal(

@@ -974,7 +974,8 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                             op == LITRYN_APP_OP_IMAGE_EDIT || op == LITRYN_APP_OP_STYLE_CREATE ||
                             op == LITRYN_APP_OP_FLOW_SET || op == LITRYN_APP_OP_FRAME_FIT ||
                             op == LITRYN_APP_OP_PAGE_TREE || op == LITRYN_APP_OP_PARAGRAPH_FIELDS ||
-                            op == LITRYN_APP_OP_TABLE_JOIN || op == LITRYN_APP_OP_USE_PLACE;
+                            op == LITRYN_APP_OP_TABLE_JOIN || op == LITRYN_APP_OP_USE_PLACE ||
+                            op == LITRYN_APP_OP_PARAGRAPH_KIND;
     litryn_result r = LITRYN_OK;
     litryn_editor_receipt receipt = {.sequence = sequence};
     litryn_editor_composition_state scope_state = {0};
@@ -995,7 +996,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
          op != LITRYN_APP_OP_VALUE_GIVEN && op != LITRYN_APP_OP_TABLE_JOIN &&
          op != LITRYN_APP_OP_USE_PLACE && op != LITRYN_APP_OP_FREE_MOVE &&
          op != LITRYN_APP_OP_TEXT_OBJECT_SET && op != LITRYN_APP_OP_TEXT_OBJECTS &&
-         op != LITRYN_APP_OP_TEXT_OBJECT_MOVE) ||
+         op != LITRYN_APP_OP_TEXT_OBJECT_MOVE && op != LITRYN_APP_OP_PARAGRAPH_KIND) ||
         !id || count > SIZE_MAX || source_format > 1 || (source_format && !can_format) ||
         (typing && op != LITRYN_APP_OP_SOURCE_EDIT && op != LITRYN_APP_OP_VISUAL_EDIT))
     {
@@ -1539,6 +1540,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                     : op == LITRYN_APP_OP_FREE_MOVE         ? LITRYN_EDITOR_FREE_MOVE
                     : op == LITRYN_APP_OP_TEXT_OBJECT_SET   ? LITRYN_EDITOR_TEXT_OBJECT_SET
                     : op == LITRYN_APP_OP_TEXT_OBJECT_MOVE  ? LITRYN_EDITOR_TEXT_OBJECT_MOVE
+                    : op == LITRYN_APP_OP_PARAGRAPH_KIND    ? LITRYN_EDITOR_PARAGRAPH_KIND
                     : op == LITRYN_APP_OP_FRAME_PROPERTIES  ? LITRYN_EDITOR_FRAME_PROPERTIES
                     : op == LITRYN_APP_OP_FRAME_AUTO        ? LITRYN_EDITOR_FRAME_AUTO
                     : op == LITRYN_APP_OP_PAGE_CREATE       ? LITRYN_EDITOR_PAGE_CREATE
@@ -2290,6 +2292,24 @@ static bool step(worker *w, unsigned char *frame, size_t length)
                 command.text = payload + 16;
                 command.length = payload_length - 16;
             }
+        }
+        else if (op == LITRYN_APP_OP_PARAGRAPH_KIND)
+        {
+            /* A format's selection (its wrapper and state words zero), then the kind and a
+             * heading's level: kind in bits 0 to 7, level in bits 8 to 15. */
+            const litryn_u64 word = payload_length == 128 ? decode(payload + 120, 8) : 0;
+            r = count || payload_length != 128 ? LITRYN_ERROR_INVALID_ARGUMENT
+                                               : format(payload, 120, &command);
+            if (r == LITRYN_OK &&
+                (command.wrapper || command.wrapper_state || word >> 16 ||
+                 (word & 0xFF) > LITRYN_LIVE_KIND_QUOTE ||
+                 ((word & 0xFF) == LITRYN_LIVE_KIND_HEADING) != ((word >> 8) != 0) ||
+                 (word >> 8) > 6))
+            {
+                r = LITRYN_ERROR_INVALID_ARGUMENT;
+            }
+            command.paragraph_kind = (litryn_live_paragraph_kind)(word & 0xFF);
+            command.level = (unsigned)(word >> 8);
         }
         else if (op == LITRYN_APP_OP_TEXT_OBJECT_MOVE)
         {

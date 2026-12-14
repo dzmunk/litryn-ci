@@ -213,6 +213,11 @@ Open **Formatting**.
 7. Select `emphasis` on the page and press Delete: `\emph{…}` goes with it. Type `stress` at
    once: the caret kept its style, so Source writes `\emph{stress}`, one Undo step. Undo twice.
    Delete it again, press → then ←, and type: a moved caret drops the style and the word is plain.
+8. Drag from `Spacing is written too` into the last paragraph and choose **Insert → List**: the
+   two paragraphs become one `\list{…}`, each an `\item{…}` on its own line, their formatting
+   and spaces byte for byte; one Undo step takes it back. **Insert → Quote** writes one
+   `\quote{…}` round both, the blank line between kept. A paragraph in a list item or a table
+   cell keeps its kind, and the status line says so.
 
 Rules: [formatting](LANGUAGE.md#emph-strong-strike-underline-color-format),
 [spaces](LANGUAGE.md#space-newline-tab-nobreak-blankline-break),
@@ -223,8 +228,11 @@ Rules: [formatting](LANGUAGE.md#emph-strong-strike-underline-color-format),
 Open **Headings**.
 
 1. Click in a plain paragraph and choose **Insert → Heading 2** (Ctrl+Alt+2): the paragraph
-   becomes a level-2 heading, one Undo step. With the caret in a heading, another level changes
-   it; in Source the same works on an empty line or one whole plain line selected.
+   becomes a level-2 heading, one Undo step, its `\emph{…}` kept. With the caret in a heading,
+   another level changes it. Undo, then drag from `A native heading` into `Source editing` and
+   press Ctrl+Alt+3: all three paragraphs are level-3 headings, the heading among them changing
+   only its level, one Undo step. In Source the same works from a caret, a selection or a
+   heading's header line, and on an empty line it writes a heading to type over.
 2. Choose **Type → Edit Style…** and pick **for \heading(level: 2)**. Type `20pt` in
    **Character › Size** and press Enter: every level-2 heading grows, and the others do not.
 3. Click in **Recoverable writing**, right-click **aside** in the Styles dock and choose **Apply to
@@ -439,6 +447,8 @@ Open **Tables**. A `\table` holds `\row`s, a row's cells separated by `|`.
    break in the cell.
 3. Click in “06:12”, press Shift+Right into “2.4 m” and choose **Type → Merge Table Cells**:
    Source writes one `\cell(span: 2){…}` across both columns. Undo.
+   Ctrl+Right goes on by words from cell to cell, standing at each cell's end and the next one's
+   start; Ctrl+Left goes back the same way.
 4. Put the Source caret on an empty line and choose **Insert → Table…**, `2 x 3`: a header row
    and two rows with words to type over.
 5. Table 7, the day's log, breaks between rows into the next column and page, its header row
@@ -533,6 +543,9 @@ Open **Counters**.
    caption reads "Figure 1.1 — …", while the lists at the top keep "Figure 1.1" alone. Undo. In
    Source write `label-separator: 3` on one `\caption`: Problems locates the `3` (3603) and that
    caption reads "Figure 1.1. …", the default. Undo.
+9. Each caption is one line, so it sits centred under its figure. Write `align: start` on a
+   `\figure` in Source and its picture and caption move to the column's start together. Type on
+   in the caption until it needs a second line: it turns into a paragraph from the start. Undo.
 
 Rules: [numbering](LANGUAGE.md#numbering-logical-order-and-the-outline). Not implemented:
 restarting a count at each page (`reset-at: page`).
@@ -627,7 +640,11 @@ Open **Paragraph typography**: Headline, Body and Caption are styles of one stor
    **Style Actions → Clear Overrides** removes the paragraph's own fields instead.
 4. Under **Paragraph rules and box** enter `black` for **Rule below**: a rule runs under the
    paragraph. Undo.
-5. The last two paragraphs are styled by trusted Lua: the forwarded one types like any paragraph,
+5. Drag from the middle of one Body paragraph into the next and enter `14pt` for **Size**: Source
+   writes `\format(font-size: 14pt){…}` round the selected text of each, one Undo step. Undo. With
+   the same selection enter `6pt` for **Space after**: each paragraph touched writes it on its own
+   scope, one Undo step; the style bar's actions wait for one paragraph.
+6. The last two paragraphs are styled by trusted Lua: the forwarded one types like any paragraph,
    and the generated one takes no caret.
 
 Rules: [Styles](LANGUAGE.md#6-styles), [GUI controls](EDITOR_APP.md#gui-controls).
@@ -972,6 +989,9 @@ Open **Balanced columns**: `column-balance: true` ends a page's columns level, a
    last page**: page 2 fills its left column first. Undo.
 3. With **Select objects**, click the summary frame and choose `black` for **Column rule**: both
    gutters hold solid black rules. Undo.
+4. A paragraph's lines are broken together, so an edit may also move the lines before the caret:
+   choose **Edit text**, click in the text and choose **Line-oriented** for **Properties › Story
+   composer**, which breaks line by line and keeps the lines above still. Undo.
 
 Rules: [Balanced columns](LANGUAGE.md#balanced-columns), [column rules](LANGUAGE.md#column-rules).
 
@@ -1456,10 +1476,11 @@ Open **Shapes**: a sky that is a page-sized rectangle filled with a gradient, a 
 outlined ellipse, a line, a star and a wave drawn with `\path`, two leaves drawn from one outline
 named with `\let`, a ring cut from a disc, and two rectangles seen through a porthole.
 
-1. Choose **Draw ellipse** and drag on the page: Source writes a filled `\ellipse(…)`, one Undo
-   step. **Draw rectangle** and **Draw line** work the same way.
+1. Choose **Draw ellipse** and drag on the page: Source writes `\ellipse(…)` with its place and
+   size and no paint, one Undo step, and it draws its default 1pt black outline. **Draw
+   rectangle** and **Draw line** work the same way.
 2. With the new ellipse selected, press the **rust** swatch under its colour in Properties:
-   Source writes `fill: rust`.
+   Source writes `fill: rust`, and the ellipse is plain rust, its outline gone.
 3. Click the star: Layers lists it as **Path**, and its row's **Show in Source** shows its `\path(…){…}` in Source.
    Drag it: only its `x:` and `y:` change, its segments staying as written. Undo.
 4. In Source add `\close` after the wave's last `\to`: the wave closes back to its start. Undo.

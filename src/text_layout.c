@@ -6175,11 +6175,14 @@ shaping:
         r.placed_lines = block_view.line_count;
     }
     /* Where each paragraph's unjustified lines sit: a placement is its own, never inherited. A
-     * justified paragraph's justified lines fill their measure; its others take the placement. */
+     * justified paragraph's justified lines fill their measure; its others take the placement.
+     * A caption's one line, where it has one, sits by its figure's (LANGUAGE §8): its 1 + that
+     * placement above the two bits of its own (litryn_glyph_geometry_request.placements), decided
+     * where each line is placed, after composition. */
     for (size_t i = 0; i < items.paragraph_count && !placements; ++i)
     {
         const litryn_composition_spec *policy_at = paragraph_policy(&context, i);
-        if (policy_at && line_placement(policy_at))
+        if ((policy_at && line_placement(policy_at)) || items.paragraphs[i].lone_placement)
         {
             RUN(litryn_allocate(a, items.paragraph_count, 1, (void **)&placements));
             memset(placements, 0, items.paragraph_count);
@@ -6189,7 +6192,8 @@ shaping:
     for (size_t i = 0; placements && i < items.paragraph_count; ++i)
     {
         const litryn_composition_spec *policy_at = paragraph_policy(&context, i);
-        placements[i] = policy_at ? line_placement(policy_at) : 0;
+        placements[i] = (unsigned char)((policy_at ? line_placement(policy_at) : 0) |
+                                        items.paragraphs[i].lone_placement << 2);
     }
     /* Decorations and the display request come first: with plan identities, a signer reads them
      * as geometry places each page, and a page matching the story's last display is taken from it

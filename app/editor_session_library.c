@@ -399,8 +399,11 @@ static litryn_result image_facts(litryn_editor_session *s, litryn_u64 revision,
                                    (double)(file.ppi[0].denominator ? file.ppi[0].denominator : 1),
                                (double)file.ppi[1].numerator /
                                    (double)(file.ppi[1].denominator ? file.ppi[1].denominator : 1)};
-        r = JSON_PUT(",\"pixels\":[%u,%u],\"ppi\":[%.6g,%.6g]", (unsigned)file.pixels[0],
-                     (unsigned)file.pixels[1], ppi[0], ppi[1]);
+        char number[2][32];
+        (void)litryn_publishing_number_text(number[0], sizeof(number[0]), ppi[0]);
+        (void)litryn_publishing_number_text(number[1], sizeof(number[1]), ppi[1]);
+        r = JSON_PUT(",\"pixels\":[%u,%u],\"ppi\":[%s,%s]", (unsigned)file.pixels[0],
+                     (unsigned)file.pixels[1], number[0], number[1]);
     }
     litryn_image_colour colour = {0};
     litryn_image_colour_refusal why;
