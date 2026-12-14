@@ -290,7 +290,7 @@ a declared outline written as a command and `\union`, `\intersect` and `\subtrac
 - **Paint and lines.** `fill:` and every line's paint take a colour, tint or gradient
   ([Shared values](#shared-values)); a shape other than a line painting neither paints nothing and is
   warned of (4001, [LANGUAGE](LANGUAGE.md#5-visual-composition) "Paint"). `overprint:` on a line is
-  none or stroke, else 3073. Line defaults: 1pt, black, solid, butt, miter (limit 4), centred, no arrowheads; a dash repeats from phase zero, an odd list repeated as
+  none or stroke, else 3073. Line defaults: 1pt, solid, butt, miter (limit 4), centred, no arrowheads; a dash repeats from phase zero, an odd list repeated as
   PDF and SVG do. A rectangle, ellipse and boolean take paint, width, dash, cap, join and position; a
   path and drawn outline every part but `offset`; a line every part but `position` and `offset`. A part
   the shape does not take, an unknown or repeated part or a wrong value is 3067 at that part; a record's

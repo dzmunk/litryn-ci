@@ -1577,7 +1577,6 @@ static litryn_result begin_paragraph(builder *b)
         .continues_lead = lead,
         .separated_before = separated,
         .paragraph_composition = b->paragraph_composition,
-        .lone_placement = b->lone_placement,
         .heading_level = b->heading_level,
         .list_marker = b->list_marker,
         .identity = b->identity,
@@ -1978,7 +1977,6 @@ litryn_result litryn_text_flow_context(builder *b, size_t index)
         b->paragraph_scope = context->paragraph_scope;
         hold_scope(b, context->paragraph_defaults);
         b->paragraph_composition = context->paragraph_composition;
-        b->lone_placement = context->lone_placement;
     }
     else if (!context->paragraph_scope)
     {
@@ -2267,7 +2265,6 @@ static litryn_result empty_paragraph(builder *b, litryn_flow_owner identity,
     const litryn_text_paragraph p = {.paragraph_defaults = defaults,
                                      .written_break = written,
                                      .paragraph_composition = b->paragraph_composition,
-                                     .lone_placement = b->lone_placement,
                                      .identity = identity,
                                      .owner = marker,
                                      .context = context,
@@ -2635,9 +2632,8 @@ bool litryn_text_itemization_equal(const litryn_text_itemization *a,
             p->first_mapping != q->first_mapping || p->mapping_count != q->mapping_count ||
             p->kind != q->kind || p->context != q->context || p->object_place != q->object_place ||
             p->edge != q->edge || p->object_span != q->object_span ||
-            p->unindented != q->unindented || p->lone_placement != q->lone_placement ||
-            p->object_nudged != q->object_nudged || p->object_sized != q->object_sized ||
-            !same_wrap(&p->object_wrap, &q->object_wrap) ||
+            p->unindented != q->unindented || p->object_nudged != q->object_nudged ||
+            p->object_sized != q->object_sized || !same_wrap(&p->object_wrap, &q->object_wrap) ||
             (p->object_nudged && (!same_length(p->object_nudge[0], q->object_nudge[0]) ||
                                   !same_length(p->object_nudge[1], q->object_nudge[1]))))
         {

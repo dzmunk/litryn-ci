@@ -398,18 +398,15 @@ static litryn_result runtime_refusal(coordinator *c, const litryn_luajit_view *v
     return s;
 }
 
-/* Declarations are data: refused before setup runs, located at the part in error with the
- * problem of its kind. */
+/* Declarations are data: refused before setup runs. */
 static void manifest_refusal(coordinator *c, litryn_command_manifest_outcome outcome,
-                             litryn_authored_origin origin)
+                             litryn_authored_origin origin, const char *message)
 {
     c->report.outcome = LITRYN_DOCUMENT_MANIFEST;
     c->report.manifest = outcome;
-    located(c, origin,
-            outcome == LITRYN_COMMAND_MANIFEST_DUPLICATE ? LITRYN_PUBLISHING_HINT_DECLARATION_NAME
-            : outcome == LITRYN_COMMAND_MANIFEST_NAME || outcome == LITRYN_COMMAND_MANIFEST_LIMIT
-                ? LITRYN_PUBLISHING_HINT_COMMAND_DECLARATION
-                : LITRYN_PUBLISHING_HINT_COMMAND_FORM);
+    c->report.origin = origin;
+    c->report.has_origin = true;
+    said(c, message);
 }
 
 /* The first \\lua island at or below h, by children and entries, within a small bound: a
@@ -2200,7 +2197,7 @@ static litryn_result evaluate(coordinator *c)
     }
     if (declared.outcome != LITRYN_COMMAND_MANIFEST_VALID)
     {
-        manifest_refusal(c, declared.outcome, declared.origin);
+        manifest_refusal(c, declared.outcome, declared.origin, declared.message);
         return LITRYN_OK;
     }
     c->declared = declared.result;

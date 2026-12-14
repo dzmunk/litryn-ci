@@ -133,7 +133,6 @@ served waits and is served after, in the order made, never refused for it; a com
 one turn, its render and update served before the next request (`serve`). A request whose page has
 gone (its connection closed) before its turn is dropped then, never served. The page's session sends
 one at a time too: a query, an Open or a reveal made while a request is in flight waits its turn.
-A read of a revision that an edit replaced while it waited is refused in the page, never sent.
 
 A problem travels as its code alone (`Problem = {code, from, to}`), its text that of
 [`protocol/problems.txt`](../protocol/problems.txt), the problems section of the one catalogue whose

@@ -76,7 +76,7 @@ CONTEXT_COMMANDS = {
     "composition": ("block", "style") + TEXT_ELEMENTS,
     "paragraph box": ("block", "style", "heading", "list", "item", "caption", "quote"),
     "object style": ("style",),
-    "figure picture": ("group",),
+    "figure picture": ("figure",),
     "outline": (),
     "rectangle value": ("rectangle",),
     "use": (),
@@ -561,25 +561,11 @@ def c_fields(text: str) -> list[str | None]:
 def matrix_rows(matrix: str) -> list[tuple[str, str, str]] | None:
     """Each row of src/value_matrix.c's table, its context, property and what it admits: the
     table's initializer read brace by brace, a row a macro the table defines writes expanded."""
-    initializers = matrix_initializers(matrix)
-    if initializers is None:
-        return None
-    rows = []
-    for inside in initializers:
-        fields = c_fields(inside)
-        if len(fields) < 3 or not all(isinstance(f, str) for f in fields[:3]):
-            return None
-        rows.append((fields[0], fields[1], fields[2]))
-    return rows
-
-
-def matrix_initializers(matrix: str) -> list[str] | None:
-    """The inside of each row's initializer in src/value_matrix.c's table, a macro's expanded."""
     start = matrix.find("static const litryn_value_row rows[] = {")
     if start < 0:
         return None
     macros: dict[str, tuple[list[str], str]] = {}
-    at, depth, row = matrix.index("{", start) + 1, 1, 0
+    at, depth, rows, row = matrix.index("{", start) + 1, 1, [], 0
     found: list[str] = []
     while depth:
         if matrix.startswith("\n#", at - 1):
@@ -623,7 +609,12 @@ def matrix_initializers(matrix: str) -> list[str] | None:
             if depth == 1:
                 found.append(matrix[row:at])
         at += 1
-    return found
+    for inside in found:
+        fields = c_fields(inside)
+        if len(fields) < 3 or not all(isinstance(f, str) for f in fields[:3]):
+            return None
+        rows.append((fields[0], fields[1], fields[2]))
+    return rows
 
 
 def matrix_rows_by_line(matrix: str) -> list[tuple[str, str] | str]:
@@ -665,25 +656,23 @@ def noted_options(prop: str, expected: str) -> tuple[set[str], set[str], list[st
     return siblings, commands, errors
 
 
-def command_options() -> tuple[
-    list[str], dict[str, set[str]], list[tuple[str, str, str]], list[str]
-]:
-    """Every built-in command, in order, and each one's options the value matrix lists (its rows
-    read brace by brace), and errors. Every row is placed: its context is a built-in command or in
-    CONTEXT_COMMANDS, and what its note names is a built-in command's; each row read brace by brace
-    is a row read line by line, and its option is among its commands'."""
+def scope_names() -> tuple[dict[Path, str], list[str]]:
+    """Every built-in command, each one's options the value matrix lists, and the built-in
+    colours. Every row is placed: its context is a built-in command or in CONTEXT_COMMANDS, and
+    what its note names is a built-in command's; each row read brace by brace is a row read line
+    by line, and its option is among its commands'."""
     header = COMMAND_NAMES.read_text(encoding="utf-8")
     start = header.find("#define LITRYN_BUILT_IN_COMMANDS(X)")
     end = header.find("\n\n", start)
     commands = re.findall(r'X\("([a-z-]+)", "[a-z]*"\)', header[start:end])
     subjects = dict(re.findall(r'X\("([a-z-]+)", "([a-z]+)"\)', header[start:end]))
     if start < 0 or not commands or len(set(commands)) != len(commands):
-        return [], {}, [], [f"{COMMAND_NAMES.relative_to(ROOT)}: no table of built-in commands"]
+        return {}, [f"{COMMAND_NAMES.relative_to(ROOT)}: no table of built-in commands"]
     matrix = VALUE_MATRIX.read_text(encoding="utf-8")
     where = VALUE_MATRIX.relative_to(ROOT)
     rows = matrix_rows(matrix)
     if not rows:
-        return [], {}, [], [f"{where}: no rows, or a row whose first three fields are not text"]
+        return {}, [f"{where}: no rows, or a row whose first three fields are not text"]
     errors: list[str] = []
     by_line = matrix_rows_by_line(matrix)
     if len(by_line) != len(rows) or any(
@@ -714,13 +703,6 @@ def command_options() -> tuple[
         takers = placed.get((context, prop))
         if takers is None or any(root not in options[c] for c in takers):
             errors.append(f"{where}: the {context} row's {prop} is no option of its commands")
-    return commands, options, rows, errors
-
-
-def scope_names() -> tuple[dict[Path, str], list[str]]:
-    """Every built-in command, each one's options the value matrix lists (command_options), and
-    the built-in colours."""
-    commands, options, rows, errors = command_options()
     if errors:
         return {}, errors
     colour_text = COLOR_VALUE.read_text(encoding="utf-8")

@@ -83,10 +83,6 @@ typedef struct litryn_native_edit_cell
      * cluster across texts gives each text a cell, sharing the cluster, each with its part of the
      * cluster's box (litryn_text_piece_box). */
     bool joined_before, joined_after;
-    /* A text or inline object's cell starting its paragraph: the place before it is the
-     * paragraph's start, never the end of the one before, whose last cell ends at the same
-     * logical offset (nothing stands between paragraphs, or a table's cells, in it). */
-    bool paragraph_start;
 } litryn_native_edit_cell;
 
 /* Whether a cell has its left (`right` false) or right stop. */
@@ -171,7 +167,7 @@ typedef struct litryn_native_edit_chunk_cell
         navigation_group; /* cluster UINT32_MAX: none. */
     /* flags: rtl 1, suppressed 2, singleton_right 4, bent 8, continuation 16, continued 32,
      * opening 64, joined_before 128, joined_after 256, the cell's units from 512 up (four bits),
-     * LITRYN_NATIVE_EDIT_OWN_BAND and paragraph_start 16384. */
+     * and LITRYN_NATIVE_EDIT_OWN_BAND. */
     litryn_u16 flags;
     unsigned char kind, logical_before_word, logical_after_word;
 } litryn_native_edit_chunk_cell;
@@ -274,7 +270,6 @@ litryn_native_edit_segment_cell(const litryn_native_edit_segment *s, size_t i)
         .opening = (c->flags & 64u) != 0,
         .joined_before = (c->flags & 128u) != 0,
         .joined_after = (c->flags & 256u) != 0,
-        .paragraph_start = (c->flags & 16384u) != 0,
         .units = (unsigned char)((c->flags >> 9) & 15u)};
 }
 
@@ -512,16 +507,6 @@ litryn_result litryn_native_edit_move(const litryn_native_edit *, litryn_inspect
  * already there). No allocation. */
 litryn_result litryn_native_edit_line_edge(const litryn_native_edit *, litryn_inspection_identity,
                                            size_t stop, bool end, litryn_native_edit_hit *);
-/* Whether a cell is the space a soft wrap hangs at its line's end (EDITING "Keyboard
- * navigation"): a text cell of no width, the last of its line after another, with a stop after it
- * at the line's end. Reads cells only: no index. */
-litryn_result litryn_native_edit_hanging(const litryn_native_edit *, size_t cell, bool *out);
-/* The caret of a point right of the line whose nearest place there is STOP: after the space
- * hanging at the line's end when STOP is the right edge of the cell before it, else STOP itself.
- * No index. */
-litryn_result litryn_native_edit_past_line_end(const litryn_native_edit *,
-                                               litryn_inspection_identity, size_t stop,
-                                               litryn_native_edit_hit *);
 /* Test hook: the navigation index's bytes and records. */
 size_t litryn_native_edit_navigation_storage(const litryn_native_edit *);
 size_t litryn_native_edit_navigation_records(const litryn_native_edit *);
@@ -548,12 +533,9 @@ typedef enum litryn_native_edit_word_direction
     LITRYN_NATIVE_EDIT_WORD_FORWARD
 } litryn_native_edit_word_direction;
 
-/* Logical word boundaries, never physical arrow order: the next word's end forward, the word's or
- * the one before's start backward, on through the Texts of one paragraph. With no word left there,
- * the paragraph's end (start); from that, the next paragraph's or cell's start, or the last word
- * of the one before, an empty line being a place of its own. In one Text the required
- * before/after affinity wins and remaining distinct placements are AMBIGUOUS. O(log W + ties) a
- * Text passed, zero allocation. No source/evaluated text retained. */
+/* Logical target-local token boundaries, never physical arrow order. Required
+ * before/after affinity wins; remaining distinct placements are AMBIGUOUS.
+ * O(log W + ties), zero allocation. No source/evaluated text retained. */
 litryn_result litryn_native_edit_word_move(const litryn_native_edit *, litryn_inspection_identity,
                                            size_t, litryn_native_edit_word_direction,
                                            litryn_native_edit_hit *);

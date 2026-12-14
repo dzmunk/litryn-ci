@@ -1608,6 +1608,7 @@ static bool new_objects_both_ways(void)
                 litryn_publishing_graphic g = {.id = "",
                                                .page_id = page,
                                                .kind = LITRYN_PUBLISHING_RECTANGLE,
+                                               .rgb = {9, 9, 9},
                                                .lengths = {inch, inch, inch, inch, inch}};
                 litryn_editor_command c = {.sequence = sequence++,
                                            .revision = litryn_editor_session_state(s).revision,

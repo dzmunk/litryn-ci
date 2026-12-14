@@ -3,9 +3,7 @@
 // packet shows that a row's cells share their first line's top and stand left to right, and that
 // the next row starts below them. Typing in a cell writes into that cell's text, a `|` typed there
 // is written `\|`, Backspace and Delete delete in the cell, Backspace at its start does nothing,
-// and Undo restores each step; Left from a cell's start stands at the end of the cell before and
-// Right comes back, a letter typed at each going into that cell, and Ctrl+Left and Ctrl+Right cross
-// it by words;
+// and Undo restores each step;
 // Bold over a word of a cell writes \strong{…} inside it, Enter there writes \newline, and a
 // cell's whole text deleted writes it \cell{}, whose caret takes the next letter. Insert → Table… on an empty Source line writes
 // a table of the given columns and rows, whose cells are then typed into in the page. The Outline
@@ -259,40 +257,6 @@ try {
             await click(hook('edit.undo'));
             await until(expected);
         }
-
-        // As in Word, a cell's end and the next one's start are two caret places: Left from High's
-        // start stands at the cell before's end, and Right comes back to High's start.
-        stage = "Left and Right across a cell's edge stop at both of its sides";
-        const before = tables.indexOf(cell) + cell.indexOf(' | High');
-        await b.click(table[5].at.x, table[5].at.y);
-        await b.wait(() =>
-            preview(`?.selectionState()`).then((s) => s?.nativeSelection?.collapsed === true),
-        );
-        await b.key('ArrowLeft');
-        await b.type('Y');
-        await until(tables.slice(0, before) + 'Y' + tables.slice(before));
-        await b.key('Backspace');
-        await until(tables);
-        await b.key('ArrowRight');
-        await b.type('Y');
-        await until(tables.replace(cell, cell.replace('| High', '| YHigh')));
-        await b.key('Backspace');
-        await until(tables);
-
-        // By words: Ctrl+Left from High's start stands before the last word of the cell before,
-        // "2.4 m"; Ctrl+Right goes to that cell's end and then to High's start.
-        stage = "Ctrl+Left and Ctrl+Right go on across a cell's edge by words";
-        await b.key('ArrowLeft', ['Control']);
-        await b.type('Y');
-        await until(tables.slice(0, before - 1) + 'Y' + tables.slice(before - 1));
-        await b.key('Backspace');
-        await until(tables);
-        await b.key('ArrowRight', ['Control']);
-        await b.key('ArrowRight', ['Control']);
-        await b.type('Y');
-        await until(tables.replace(cell, cell.replace('| High', '| YHigh')));
-        await b.key('Backspace');
-        await until(tables);
 
         // A cell holds block content (LANGUAGE "Where blocks stand"): the Heron's notice is a
         // block whose paragraph box is painted inside its cell, and its text is typed into there.

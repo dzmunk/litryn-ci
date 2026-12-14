@@ -75,32 +75,6 @@ static litryn_native_edit_hit word_expected(const litryn_native_edit_cell *cells
     return hit;
 }
 
-/* Where a move with no word edge left in its own text goes, worked out by hand from the cells of
- * word_oracle: forward the next paragraph's start in the group, backward the last word before, an
- * empty line being a place of its own; elsewhere the group ends and there is none. Right-to-left
- * lines are read the same way. */
-static bool word_beyond(size_t stop, bool forward, size_t *destination)
-{
-    static const struct
-    {
-        size_t stop, destination;
-        bool forward;
-    } moves[] = {
-        {12, 16, true},  /* 18, a right-to-left line's end, to the next paragraph's start, 19. */
-        {16, 13, false}, /* And back to the start of the word before it, 16. */
-        {17, 18, true},  /* 21, the text's end, to the empty line. */
-        {18, 16, false}, /* The empty line to the start of the word before it, 19. */
-    };
-
-    for (size_t i = 0; i < sizeof(moves) / sizeof(*moves); ++i)
-        if (moves[i].stop == stop && moves[i].forward == forward)
-        {
-            *destination = moves[i].destination;
-            return true;
-        }
-    return false;
-}
-
 static int word_scaling(void)
 {
     const size_t sizes[] = {1, 32, 1024, 32768};
@@ -162,7 +136,7 @@ static int word_scaling(void)
         size_t logarithm = 0;
         for (size_t m = 2 * n; m; m /= 2)
             ++logarithm;
-        CHECK(maximum <= logarithm + 5);
+        CHECK(maximum <= logarithm + 4);
         printf("word index scale cells=%zu records=%zu retained=%zu word_bytes=%zu "
                "construction=%zu max_query=%zu allocations=0\n",
                n, litryn_native_edit_word_records(owner), litryn_native_edit_storage(owner),
@@ -331,8 +305,7 @@ static int word_oracle(const char *filename, const char *answers)
                                         .singleton_right = false,
                                         .navigation_group = 0,
                                         .logical_before_word = 1,
-                                        .logical_after_word = 2,
-                                        .paragraph_start = true},
+                                        .logical_after_word = 2},
                                        {.target = 4,
                                         .page = 1,
                                         .line = 5,
@@ -379,7 +352,6 @@ static int word_oracle(const char *filename, const char *answers)
     CHECK(litryn_native_edit_create(test_allocator_make(&memory), &d, limits, &owner) == LITRYN_OK);
     size_t sites = memory.attempts;
     size_t cases = 0;
-    size_t crossed = 0;
     size_t maximum = 0;
     size_t max_stop = 0;
     unsigned max_direction = 0;
@@ -401,20 +373,9 @@ static int word_oracle(const char *filename, const char *answers)
                 continue;
             }
             litryn_native_edit_hit expected = word_expected(cells, count, stop, direction != 0);
-            size_t beyond;
-            if (expected.outcome == LITRYN_NATIVE_EDIT_NONE &&
-                word_beyond(stop, direction != 0, &beyond))
-            {
-                CHECK(result == LITRYN_OK && h.outcome == LITRYN_NATIVE_EDIT_CARET &&
-                      h.stop.id == beyond && h.stop.target != from.target);
-                ++crossed;
-            }
-            else
-            {
-                CHECK(result == LITRYN_OK && h.outcome == expected.outcome);
-                if (h.outcome == LITRYN_NATIVE_EDIT_CARET)
-                    CHECK(h.stop.id == expected.stop.id && h.stop.target == from.target);
-            }
+            CHECK(result == LITRYN_OK && h.outcome == expected.outcome);
+            if (h.outcome == LITRYN_NATIVE_EDIT_CARET)
+                CHECK(h.stop.id == expected.stop.id && h.stop.target == from.target);
             CHECK(memory.attempts == sites);
             if (h.visits > maximum)
             {
@@ -430,7 +391,6 @@ static int word_oracle(const char *filename, const char *answers)
         }
     }
     CHECK(!rows || !fclose(rows));
-    CHECK(crossed == 4);
     for (size_t site = 1; site <= sites; ++site)
     {
         test_allocator_state failure = {.fail_on_attempt = site};

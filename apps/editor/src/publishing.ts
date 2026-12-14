@@ -2117,10 +2117,8 @@ export function createPublishing(
                 q ? exactText(q) : i === 4 ? '1/72' : i < 2 ? '1' : '2',
             );
         });
-        // A chosen shape's colour: a new one is drawn as its defaults draw it.
         ['r', 'g', 'b'].forEach((field, i) => {
             writeField(input('graphic-' + field), owner, String(g?.rgb[i] ?? 0));
-            input('graphic-' + field).disabled = !g;
         });
         swatches(g ? objectKey(g) : null);
         strokeValues(g ?? null);
@@ -2254,9 +2252,7 @@ export function createPublishing(
                         pageId: graphicPage.value,
                         shape,
                         lengths,
-                        rgb: ['r', 'g', 'b'].map((f) =>
-                            operation === 'create' ? 0 : integer(f, 255),
-                        ),
+                        rgb: ['r', 'g', 'b'].map((f) => integer(f, 255)),
                     };
                 }
                 await ports.changePublishing(intention, captured.document, captured.revision);
@@ -2979,16 +2975,16 @@ export function createPublishing(
         if (ports.upToDate())
             displayedSelection = ports.frame.contentWindow?.litrynPreview?.selectionState() ?? null;
         const nativeSelection = frameMode ? null : displayedSelection;
-        // The story list follows the caret into another story, and back into its own from an object
-        // selected; a story chosen from the list stays chosen while the caret stays where it is.
+        // The story list follows the caret into another story; a story chosen from the list
+        // stays chosen while the caret stays where it is.
         const caret = nativeSelection?.story ?? '';
         const caretStory =
             caret && graph?.stories.some((s) => s.id === caret)
                 ? `${ports.current?.document ?? ''}:${caret}`
                 : '';
-        if (caretStory ? caretStory !== followedStory : frameMode) {
+        if (caretStory && caretStory !== followedStory) {
             followedStory = caretStory;
-            if (caret && choice.value !== caret) {
+            if (choice.value !== caret) {
                 choice.value = caret;
                 frameChoices();
             }
@@ -3253,8 +3249,7 @@ export function createPublishing(
                 const digest = [...new Uint8Array(await crypto.subtle.digest('SHA-256', bytes))]
                     .map((n) => n.toString(16).padStart(2, '0'))
                     .join('');
-                // A background read in flight is no change: workspaceChange waits it out.
-                if (canvasKey() !== context.key || tool !== activeTool || placing !== file)
+                if (canvasContext()?.key !== context.key || tool !== activeTool || placing !== file)
                     throw refusal('publishing.place-cancelled');
                 change = {
                     kind: 'image-edit',
@@ -3276,7 +3271,7 @@ export function createPublishing(
                 activeTool === 'ellipse' ||
                 activeTool === 'line'
             ) {
-                // Unpainted, so each draws its default 1pt black line (LANGUAGE §5).
+                // `\rectangle` and `\ellipse` filled, a `\line` stroked 1pt (LANGUAGE §5).
                 change = {
                     kind: 'graphic-edit',
                     operation: 'create',
@@ -3287,7 +3282,7 @@ export function createPublishing(
                         ...q.map((v) => ({ ...v, negative: false })),
                         { ...inches(activeTool === 'line' ? '1/72' : '0'), negative: false },
                     ],
-                    rgb: [0, 0, 0],
+                    rgb: [49, 92, 199],
                 };
             } else return;
             if (await workspaceChange(change, context)) {

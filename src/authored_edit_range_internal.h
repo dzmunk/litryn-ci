@@ -123,6 +123,11 @@ litryn_result litryn_edit_range_heading_separation(const litryn_authored_text_ed
                                                    size_t *after,
                                                    litryn_authored_edit_measurement *work);
 
+litryn_result litryn_edit_range_heading_header(const litryn_authored_text_edit_request *r,
+                                               litryn_authored_handle heading, unsigned char *out,
+                                               size_t *length,
+                                               litryn_authored_edit_measurement *work);
+
 litryn_result litryn_edit_range_break_walk(const litryn_authored_text_edit_request *r,
                                            litryn_authored_content_scope scope, size_t at, bool gap,
                                            bool single, break_walk_path *w,

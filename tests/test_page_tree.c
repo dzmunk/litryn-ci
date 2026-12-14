@@ -1094,81 +1094,6 @@ static bool break_pages(void)
  * spread's: no Layers action takes them from a page. */
 /* Colour values (LANGUAGE §5): `\let` colours, built-ins, grey and tints, read by graphics;
  * a colour where a number belongs, an unknown name and a part out of range are located. */
-/* A drawn shape given neither a fill nor a stroke draws the default line, 1pt black, as its
- * outline, as a line draws its stroke; a fill that paints drops it, in place or from a style; a
- * stroke's parts without a paint merge with it; `stroke: none` draws nothing, and only a fill and
- * a stroke both written none are warned of (LANGUAGE §5). */
-static bool shape_outlines(void)
-{
-    static const char *const shapes[] = {
-        "\\line(x:0in,y:0in,to:(x:1in,y:0in))",
-        "\\rectangle(x:0in,y:0in,width:1in,height:1in)",
-        "\\ellipse(x:0in,y:0in,width:1in,height:1in)",
-        "\\path(x:0in,y:0in){\\move(x:0in,y:0in) \\to(x:1in,y:1in)}",
-        "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:none)",
-        "\\rectangle(x:0in,y:0in,width:1in,height:1in,stroke:(width:2pt))",
-        "\\ellipse(x:0in,y:0in,width:1in,height:1in,fill:(r:255,g:0,b:0))",
-        "\\rectangle(x:0in,y:0in,width:1in,height:1in,style:solid)",
-        "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:\\linear-gradient([black,white]))",
-        "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:(r:255,g:0,b:0),stroke:(width:2pt))",
-        "\\rectangle(x:0in,y:0in,width:1in,height:1in,stroke:none)",
-        "\\rectangle(x:0in,y:0in,width:1in,height:1in,fill:none,stroke:none)",
-    };
-
-    enum
-    {
-        SHAPES = sizeof(shapes) / sizeof(shapes[0])
-    };
-
-    /* 1: stroked black, 2: filled, 3: both, 0: nothing; and its stroke's width in points. */
-    static const unsigned char paints[SHAPES] = {1, 1, 1, 1, 1, 1, 2, 2, 2, 3, 0, 0};
-    static const unsigned char points[SHAPES] = {1, 1, 1, 1, 1, 2, 1, 1, 1, 2, 1, 1};
-    char text[4096] = "\\style(solid,fill:(r:255,g:0,b:0))\n\\page(p,width:4in,height:4in){\n";
-    for (size_t i = 0; i < SHAPES; ++i)
-    {
-        strcat(text, shapes[i]);
-        strcat(text, "\n");
-    }
-    strcat(text, "}\n");
-    doc d;
-    CHECK(doc_open(&d, text));
-    CHECK(d.report.outcome == LITRYN_PUBLISHING_READY && d.view.graphic_count == SHAPES);
-    const litryn_publishing_graphic *g = d.view.graphics;
-    for (size_t i = 0; i < SHAPES; ++i)
-    {
-        const bool line = i == 0;
-        /* A gradient fill is its parts' (below), whatever its bit. */
-        const unsigned want = ((paints[i] & 1u) ? LITRYN_PUBLISHING_STROKED : 0u) |
-                              ((paints[i] & 2u) ? LITRYN_PUBLISHING_FILLED : 0u);
-        CHECK(line || (i == 8 ? !(g[i].paints & LITRYN_PUBLISHING_STROKED) : g[i].paints == want));
-        if (paints[i] & 1u)
-        {
-            /* Black, as a line's own stroke is, at its width. */
-            const litryn_ink *ink = line ? &g[i].ink : &g[i].stroke_ink;
-            CHECK(!memcmp(ink, &g[0].ink, sizeof(*ink)) &&
-                  !(line ? g[i].rgb : g[i].stroke_rgb)[0] &&
-                  !(line ? g[i].rgb : g[i].stroke_rgb)[1] &&
-                  !(line ? g[i].rgb : g[i].stroke_rgb)[2] &&
-                  g[i].lengths[4].absolute.numerator * LITRYN_PUBLISHING_STROKE_WIDTH_DENOMINATOR ==
-                      points[i] * g[i].lengths[4].absolute.denominator);
-        }
-    }
-    CHECK(GRAPHIC_PARTS(d.view, &g[8]).gradients->fill.count == 2);
-    /* The one warning: the shape whose fill and stroke are both none. */
-    size_t warned = 0;
-    for (size_t k = 0; k < d.view.warning_count; ++k)
-    {
-        if (d.view.warnings[k].kind == LITRYN_PUBLISHING_WARNING_SHAPE_PAINT)
-        {
-            CHECK(d.view.warnings[k].origin.start == g[SHAPES - 1].whole.start);
-            ++warned;
-        }
-    }
-    CHECK(warned == 1);
-    doc_close(&d);
-    return true;
-}
-
 static bool color_values(void)
 {
     doc d;
@@ -2801,8 +2726,8 @@ int main(void)
         generated_page_paints_decorations_then_text() &&
         renames_and_reading_order_do_not_restack() && document_defaults() && area_boxes() &&
         document_layers() && many_document_layers() && binding_sides() && break_pages() &&
-        spread_in_text() && optional_ids() && spreads() && page_numbers() && shape_outlines() &&
-        color_values() && print_colours() && rename_updates_references_or_refuses() &&
+        spread_in_text() && optional_ids() && spreads() && page_numbers() && color_values() &&
+        print_colours() && rename_updates_references_or_refuses() &&
         group_and_ungroup_preserve_order_and_bytes() && moves_keep_wrapped_declarations_exact() &&
         invalid_grouping_refuses_atomically() && reparent_and_arrange_have_stated_positions() &&
         translate_moves_each_object_once() && copy_keeps_every_option() &&

@@ -94,6 +94,10 @@ typedef enum edit_class
     /* The former route admitted what the contract refuses: */
     CLASS_BLANK_ENDPOINT,  /* a range starting or ending at a `\blankline` marker: blank
                               cells are no cross-target range's endpoints (OUTPUT) */
+    CLASS_SEPARATORS_ONLY, /* a range holding only paragraph separators (and blank lines) has
+                              no logical extent: its ends are one logical position, no native
+                              range (EDITING "Range deletion"); Backspace or Delete joins the
+                              paragraphs */
     CLASS_INSIDE_GRAPHEME, /* the caret stood inside a grapheme: between a space (an explicit
                               one too) and the combining mark shaped apart from it, as the
                               former route had it, or between the texts of a grapheme across
@@ -111,9 +115,9 @@ typedef enum edit_class
 } edit_class;
 
 static const char *const class_names[CLASS_COUNT] = {
-    "same",           "line ending",     "story emptied", "no vacancy",  "gap target",
-    "no stop",        "visible no-op",   "admits",        "seam spaces", "marker side",
-    "blank endpoint", "inside grapheme", "across texts",  "joined"};
+    "same",           "line ending",     "story emptied",   "no vacancy",   "gap target",
+    "no stop",        "visible no-op",   "admits",          "seam spaces",  "marker side",
+    "blank endpoint", "separators only", "inside grapheme", "across texts", "joined"};
 
 typedef struct edit_case
 {

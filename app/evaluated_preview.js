@@ -1399,7 +1399,10 @@ const litrynBuildPreview = async (
                 : paragraph
                   ? paragraphKey(focus, direction === 3, shift)
                   : geometry.move(focus, direction, preferredX);
-            if (navigable(next))
+            if (
+                navigable(next) &&
+                (!shift || !word || geometry.stop(next).target === nativeSelection.target)
+            )
                 setRange(shift ? nativeSelection.anchor : next, next, direction >= 2 && !paragraph);
         } catch (error) {
             line('Navigation refused', error.message);
