@@ -573,6 +573,12 @@ static litryn_result own_paragraph(builder *b, litryn_authored_handle node,
     }
     s->paragraph_composition = resolved.spec;
     s->paragraph_composition.present = s->paragraph_composition.optimized = true;
+    /* Its `align` written on it or by its styles, not inherited: a caption's then places every
+     * line (LANGUAGE §8). */
+    const litryn_composition_scope aligned = resolved.scopes[LITRYN_COMPOSITION_ALIGNMENT];
+    s->align_written = (resolved.specified & (1u << LITRYN_COMPOSITION_ALIGNMENT)) &&
+                       (aligned == LITRYN_COMPOSITION_PARAGRAPH_SCOPE ||
+                        aligned == LITRYN_COMPOSITION_LOCAL_SCOPE);
     (void)node;
     return LITRYN_OK;
 }

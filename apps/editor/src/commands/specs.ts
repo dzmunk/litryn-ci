@@ -175,12 +175,14 @@ const fileSpecs: readonly CommandSpec[] = [
 
 const editSpecs: readonly CommandSpec[] = [
     command('edit.undo', 'Undo', (context) => history(context, 'undo'), {
+        turn: 'joins',
         keys: ['Ctrl+Z'],
         menuTest: 'edit.undo',
         available: (state) => historyAvailable(state, true),
     }),
     // Ctrl+Y is Word's Redo; on macOS ⌘Y is the browser's history, so only Control+Y.
     command('edit.redo', 'Redo', (context) => history(context, 'redo'), {
+        turn: 'joins',
         keys: ['Control+Y', 'Ctrl+Shift+Z'],
         menuTest: 'edit.redo',
         available: (state) => historyAvailable(state, false),

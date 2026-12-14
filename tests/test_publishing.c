@@ -2233,8 +2233,7 @@ static bool graphic_declarations(void)
 
 static litryn_publishing_graphic graphic_request(void)
 {
-    litryn_publishing_graphic g = {
-        .page_id = "p1", .kind = LITRYN_PUBLISHING_LINE, .rgb = {20, 40, 60}};
+    litryn_publishing_graphic g = {.page_id = "p1", .kind = LITRYN_PUBLISHING_LINE};
     for (size_t i = 0; i < 5; ++i)
     {
         g.lengths[i] = (litryn_quantity_length){.absolute = {1, 1, false}, .em = {0, 1, false}};
@@ -2363,7 +2362,7 @@ static bool graphic_mutations(void)
         CHECK(outcome(changed, LITRYN_PUBLISHING_READY));
         CHECK(holds(changed, "\\page(p2,width:8in,height:10in,bleed:0in){\r\n  "
                              "\\line(x:144pt,y:72pt,to:(x:-72pt,y:72pt),") &&
-              holds(changed, "stroke:(paint:(r:20,g:200,b:60),width:72pt)"));
+              holds(changed, "stroke:(paint:(r:0,g:200,b:0),width:72pt)"));
         CHECK(!memcmp(changed, original, 3) && holds(changed, "-- preserved\r\n"));
         if (variant == 3)
         {
@@ -3609,6 +3608,7 @@ static bool readable_mutations(void)
             if (operation == 5)
             {
                 request.id = "";
+                memset(request.rgb, 0, sizeof(request.rgb));
             }
             litryn_publishing_graphic_plan plan;
             CHECK(litryn_publishing_graphic_edit(r.result, f.source, (litryn_source_id){91}, 1,
@@ -3617,12 +3617,11 @@ static bool readable_mutations(void)
                                                  &request, bytes, sizeof(bytes), &plan,
                                                  true) == LITRYN_OK);
             /* Every geometry field is required, so an update only replaces values: the changed
-             * value's bytes alone. A new rectangle is written whole and filled. */
+             * value's bytes alone. A new rectangle is written whole, unpainted. */
             CHECK(operation != 4 || plan.count == 1);
             CHECK(readable_apply(&f, plan.edits, plan.count,
                                  operation == 5
-                                     ? "\\rectangle(x:144pt,y:0pt,width:72pt,height:72pt,"
-                                       "fill:(r:1,g:2,b:3))"
+                                     ? "\\rectangle(x:144pt,y:0pt,width:72pt,height:72pt)"
                                      : "\\rectangle(x:144pt,y:0in,width:1in,height:1in,"
                                        "fill:(r:1,g:2,b:3))",
                                  operation == 4 ? "\\rectangle(x:0in" : NULL));
@@ -6505,7 +6504,6 @@ static bool edge_edit_plans(void)
                    /* A width needs the edge painted; a paint is a colour or none. */
                    {"b", 9, "2", LITRYN_ERROR_INVALID_ARGUMENT},
                    {"a", 8, "2", LITRYN_ERROR_INVALID_ARGUMENT},
-                   {"g", 8, "3", LITRYN_ERROR_INVALID_ARGUMENT},
                    {"a", 4, "ochre", LITRYN_ERROR_INVALID_ARGUMENT},
                    {"a", 4, "w", LITRYN_ERROR_INVALID_ARGUMENT},
                    {"a", 8, "2pt", LITRYN_ERROR_INVALID_ARGUMENT},
@@ -6585,8 +6583,11 @@ static bool edge_edit_plans(void)
         {"b", 1, 8, "2", false,
          "\\frame(b,x:1in,y:1in,width:2in,height:1in,stroke:(top:(paint: black, width: 2pt),"
          "bottom:(paint:rust,width:2pt))){B}\n"},
+        /* An edge whose record writes no paint is black: its paint written, or its width. */
         {"g", 6, 4, "black", false,
          "\\frame(g,x:1in,y:1in,width:2in,height:1in,stroke:(top:(paint: black, width:2pt))){G}\n"},
+        {"g", 6, 8, "3", false,
+         "\\frame(g,x:1in,y:1in,width:2in,height:1in,stroke:(top:(width:3pt))){G}\n"},
         /* One line becomes its four edges, the chosen one changed or left out. */
         {"c", 2, 6, "black", false,
          "\\frame(c,x:1in,y:1in,width:2in,height:1in,stroke:(top: rust, right: rust, bottom: "
@@ -6900,6 +6901,73 @@ static bool empty_body_warnings(void)
     litryn_publishing_destroy(r.result);
     destroy(&f);
     puts("PASS an inline format with nothing in its braces is warned of at the whole command");
+    return true;
+}
+
+/* What stands wholly past the bleed and slug of a page it is on is warned of once (4005), at the
+ * object: a page's own, an object in a group by its map, a use by its artwork, and each object of
+ * a decoration that one of its papers leaves off the page. One touching the page, one whose box
+ * its page gives, a spread's own and anything on a non-printing layer are not. */
+static bool off_page_warnings(void)
+{
+    static const struct
+    {
+        const char *text;
+        const char *warned[4];
+    } cases[] = {
+        {"\\page(p,width:4in,height:4in,bleed:1in/"
+         "8){\\rectangle(x:5in,y:0in,width:1in,height:1in,fill:black)"
+         "\\line(x:0in,y:-1in,to:(x:1in,y:0in))\\ellipse(x:4in,y:1in,width:1in,height:1in,fill:"
+         "black)"
+         "\\frame(f,x:0in,y:5in,width:1in,height:1in){A}}\n",
+         {"(x:5in", "(x:0in,y:-1in", "(f,"}},
+        /* Its group's map counts: turned or moved onto the page, or off it. */
+        {"\\page(p,width:4in,height:4in){\\group(x:-6in){\\rectangle(x:7in,y:0in,width:1in,"
+         "height:1in,fill:black)}\\group(x:6in){\\rectangle(width:1in,height:1in,fill:black)}}\n",
+         {"(x:6in"}},
+        /* A use, by what its artwork shows; with part of it on the page, none. */
+        {"\\artwork(mark){\\rectangle(x:1in,y:0in,width:1in,height:1in,fill:black)}\n"
+         "\\page(p,width:4in,height:4in){\\mark(x:2in)\\mark(x:4in,y:0in)}\n",
+         {"(x:4in"}},
+        /* A decoration written for one paper, on a smaller one: its foot, not its head. */
+        {"\\artwork(deck){\\line(x:0in,y:1in,to:(x:1in,y:0in))\\frame(x:1in,y:9in,width:1in,"
+         "height:1in){\\page-number}}\n\\document(decorations:deck)\n"
+         "\\page(a,width:8in,height:11in)\n\\page(b,width:4in,height:4in)\n",
+         {"(x:1in,y:9in"}},
+        {"\\page(p,width:4in,height:4in){\\frame(f,area:page){A}}\n", {NULL}},
+        {"\\spread{\\page(a,width:4in,height:4in)\\page(b,width:4in,height:4in)"
+         "\\rectangle(x:5in,y:1in,width:1in,height:1in,fill:black)}\n",
+         {NULL}},
+        {"\\document(layers:[art,notes],default-layer:art,non-printing:[notes])\n"
+         "\\page(p,width:4in,height:4in){\\rectangle(x:5in,y:0in,width:1in,height:1in,layer:notes,"
+         "fill:black)"
+         "}\n",
+         {NULL}},
+    };
+
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i)
+    {
+        const char *const text = cases[i].text;
+        fixture f = {0};
+        litryn_publishing_report r = {0};
+        CHECK(prepare(&f, text));
+        CHECK(build_named_files(&f, text, &r) && r.result && r.outcome == LITRYN_PUBLISHING_READY);
+        litryn_publishing_view v;
+        CHECK(litryn_publishing_get(r.result, &v) == LITRYN_OK);
+        size_t found = 0;
+        for (size_t k = 0; k < v.warning_count; ++k)
+        {
+            CHECK(v.warnings[k].kind == LITRYN_PUBLISHING_WARNING_OFF_PAGE);
+            const char *const want = found < 4 ? cases[i].warned[found] : NULL;
+            const char *const at = strchr(text + v.warnings[k].origin.start, '(');
+            CHECK(want && at && !strncmp(at, want, strlen(want)));
+            ++found;
+        }
+        CHECK(found == 4 || !cases[i].warned[found]);
+        litryn_publishing_destroy(r.result);
+        destroy(&f);
+    }
+    puts("PASS an object wholly off a page it is on is warned of once, decorations' too");
     return true;
 }
 
@@ -8018,7 +8086,7 @@ static bool unnamed_leaves(void)
     memcpy(created, graphics.edits[0].insert, graphics.edits[0].insert_length);
     created[graphics.edits[0].insert_length] = 0;
     CHECK(holds(created, "\\line(\n    x: 72pt, y: 72pt, to: (x: -72pt, y: 72pt),\n    stroke: "
-                         "(paint: (r: 20, g: 40, b: 60), width: 72pt)\n") &&
+                         "(width: 72pt)\n") &&
           !strstr(created, "id:"));
     CHECK(litryn_publishing_graphic_edit(r.result, f.source, (litryn_source_id){91}, 1,
                                          LITRYN_PUBLISHING_GRAPHIC_CREATE, &graphic, graphic_bytes,
@@ -8026,9 +8094,7 @@ static bool unnamed_leaves(void)
           graphics.count == 1 && graphics.edits[0].insert_length < 512);
     memcpy(created, graphics.edits[0].insert, graphics.edits[0].insert_length);
     created[graphics.edits[0].insert_length] = 0;
-    CHECK(holds(
-        created,
-        "\\line(x:72pt,y:72pt,to:(x:-72pt,y:72pt),stroke:(paint:(r:20,g:40,b:60),width:72pt))"));
+    CHECK(holds(created, "\\line(x:72pt,y:72pt,to:(x:-72pt,y:72pt),stroke:(width:72pt))"));
     litryn_publishing_report_destroy(&r);
     destroy(&f);
     /* A field reading a shared value belongs to its object by `#N` when it has no id. */
@@ -8057,10 +8123,10 @@ int main(void)
         !math_font_style_plans() || !graphic_paint_plans() || !graphic_line_plans() ||
         !box_edit_plans() || !edge_edit_plans() || !corner_and_styled_plans() ||
         !style_box_plans() || !counter_style_plans() || !empty_body_warnings() ||
-        !semantic_bounds() || !page_numbering_plans() || !numbering_formats_whole() ||
-        !document_identity() || !many_non_printing_layers() || !print_colour_plans() ||
-        !paper_and_margins() || !page_box_by_edge() || !written_pages() || !frame_own_text() ||
-        !generated_formatting() || !readable_declarations() ||
+        !off_page_warnings() || !semantic_bounds() || !page_numbering_plans() ||
+        !numbering_formats_whole() || !document_identity() || !many_non_printing_layers() ||
+        !print_colour_plans() || !paper_and_margins() || !page_box_by_edge() || !written_pages() ||
+        !frame_own_text() || !generated_formatting() || !readable_declarations() ||
         !readable_furniture_and_resources() || !readable_mutations() || !readable_creation() ||
         !page_creation_restates_nothing() || !extend_restates_nothing() || !sibling_order() ||
         !language_admission() || !subjects_first() || !flow_geometry() || !generated_rows() ||

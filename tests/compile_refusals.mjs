@@ -718,7 +718,7 @@ try {
                 '\\page(p, width: 4in, height: 4in, bleed: 0.125in){',
                 '  \\frame(a, x: 0.5in, y: 0.5in, width: 3in, height: 1in)',
                 '  \\frame(b, x: 3in, y: 2in, width: 1.5in, height: 1in)',
-                '  \\rectangle(x: 1in, y: 3in, width: 1in, height: 0.5in)',
+                '  \\rectangle(x: 1in, y: 3in, width: 1in, height: 0.5in, fill: none, stroke: none)',
                 '  \\rectangle(x: 2in, y: 3in, width: 1in, height: 0.5in, fill: black)',
                 '}',
                 '',

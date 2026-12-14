@@ -61,6 +61,27 @@ static bool write_name(litryn_editor_write_fn write, void *user, const char *nam
     return write_bytes(write, user, name, strlen(name));
 }
 
+static bool add_length(void *user, const void *bytes, size_t length)
+{
+    (void)bytes;
+    *(size_t *)user += length;
+    return true;
+}
+
+/* What a shared value spells, written as a name is, whole whatever its length. */
+static bool write_value(litryn_editor_write_fn write, void *user, const litryn_stop_table *stops,
+                        const litryn_publishing_value *v)
+{
+    static const unsigned char zero[8] = {0};
+    unsigned char prefix[8];
+    size_t length = 0;
+    (void)litryn_publishing_value_write(stops, v, add_length, &length);
+    encode(prefix, 8, length);
+    const size_t pad = (8 - length % 8) % 8;
+    return write(user, prefix, 8) && litryn_publishing_value_write(stops, v, write, user) &&
+           (!pad || write(user, zero, pad));
+}
+
 static void quantity(unsigned char *out, litryn_quantity_length length)
 {
     encode(out, 8, length.absolute.numerator);
@@ -1017,16 +1038,14 @@ static bool write_publishing(const litryn_publishing_report *graph,
             readers += view->value_uses[u].value == i;
         }
         memset(record, 0, LITRYN_APP_RECORD_PUBLISHING_VALUE);
-        if (!write_name(write, user, v->id))
+        if (!write_name(write, user, v->id) || !write_value(write, user, view->stops, v))
         {
             return false;
         }
         encode(record, 8, own_start(v->spelled));
         encode(record + 8, 8, own_length(v->spelled));
         encode(record + 16, 8, readers);
-        (void)litryn_publishing_value_text(view->stops, v, (char *)record + 24, 64);
-        record[87] = 0;
-        memcpy(record + 88, v->text, strlen(v->text));
+        memcpy(record + 24, v->text, strlen(v->text));
         if (!write(user, record, LITRYN_APP_RECORD_PUBLISHING_VALUE))
         {
             return false;
@@ -2058,25 +2077,28 @@ static size_t padded(size_t length)
     return length + (8 - length % 8) % 8;
 }
 
+/* Problems read from the session's list at a time. */
+#define PROBLEM_WINDOW 64
+
 /* The problem records, LITRYN_APP_RECORD_PROBLEM bytes each, in windows of the session's list;
  * then each one's note (litryn_editor_session_problem_note), its bytes padded to eight, in the
- * same order. */
+ * same order. The window is the caller's: one is enough of its frame (VALIDATION "Stack"). */
 static bool write_problems(const litryn_editor_session *s, const litryn_live_report *report,
-                           size_t count, litryn_editor_write_fn write, void *user)
+                           size_t count, litryn_editor_problem problems[PROBLEM_WINDOW],
+                           litryn_editor_write_fn write, void *user)
 {
-    litryn_editor_problem problems[64];
-    unsigned char bytes[64 * LITRYN_APP_RECORD_PROBLEM];
+    unsigned char record[LITRYN_APP_RECORD_PROBLEM];
     char note[LITRYN_EDITOR_PROBLEM_NOTE_BYTES + 8];
     for (size_t at = 0; at < count;)
     {
-        const size_t got = litryn_editor_session_problems_from(s, report, at, problems, 64);
+        const size_t got =
+            litryn_editor_session_problems_from(s, report, at, problems, PROBLEM_WINDOW);
         if (!got || got > count - at)
         {
             return false;
         }
         for (size_t i = 0; i < got; ++i)
         {
-            unsigned char *record = bytes + i * LITRYN_APP_RECORD_PROBLEM;
             encode(record, 8, problems[i].code);
             encode(record + 8, 8, problems[i].from);
             encode(record + 16, 8, problems[i].to);
@@ -2095,16 +2117,17 @@ static bool write_problems(const litryn_editor_session *s, const litryn_live_rep
             encode(record + 72, 8,
                    litryn_editor_session_problem_note(s, &problems[i], note,
                                                       LITRYN_EDITOR_PROBLEM_NOTE_BYTES));
-        }
-        if (!write(user, bytes, got * LITRYN_APP_RECORD_PROBLEM))
-        {
-            return false;
+            if (!write(user, record, sizeof(record)))
+            {
+                return false;
+            }
         }
         at += got;
     }
     for (size_t at = 0; at < count;)
     {
-        const size_t got = litryn_editor_session_problems_from(s, report, at, problems, 64);
+        const size_t got =
+            litryn_editor_session_problems_from(s, report, at, problems, PROBLEM_WINDOW);
         if (!got || got > count - at)
         {
             return false;
@@ -2202,13 +2225,14 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     }
     /* Every problem, read in windows (DEVELOPMENT "No artificial limits"): counted here, written in
      * order below. */
-    litryn_editor_problem problems[64];
+    litryn_editor_problem problems[PROBLEM_WINDOW];
     size_t problem_count = 0;
     size_t notes_length = 0; /* Their notes, each padded to eight. */
     char note[LITRYN_EDITOR_PROBLEM_NOTE_BYTES];
-    for (size_t got = 64; got == 64; problem_count += got)
+    for (size_t got = PROBLEM_WINDOW; got == PROBLEM_WINDOW; problem_count += got)
     {
-        got = litryn_editor_session_problems_from(s, report, problem_count, problems, 64);
+        got =
+            litryn_editor_session_problems_from(s, report, problem_count, problems, PROBLEM_WINDOW);
         for (size_t i = 0; i < got; ++i)
         {
             notes_length +=
@@ -2613,7 +2637,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
                        : pieced ? sections_stream(&complete, write, user)
                                 : write(user, snapshot.html, snapshot.html_length)) &&
                       (!diagnostic || write(user, report->document.diagnostic, diagnostic)) &&
-                      write_problems(s, report, problem_count, write, user) &&
+                      write_problems(s, report, problem_count, problems, write, user) &&
                       write(user, composition.language.text, composition.language.length) &&
                       write(user, line_bytes, report->line_usage_count * LITRYN_APP_RECORD_LINE) &&
                       (!graph || write_publishing(graph, view, write, user)) &&

@@ -2,7 +2,12 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, check, openSourcePane } from './editor_browser_driver.mjs';
+import {
+    check,
+    clearDownloads,
+    openSourcePane,
+    withEditorBrowser,
+} from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { createHash } from 'node:crypto';
 import { decodeProject, encodeProject } from '../apps/editor/host/project.mjs';
@@ -218,8 +223,7 @@ try {
         );
         // A project holding a font file that is no usable font refuses its Open, naming the file
         // and why, as composition would at its \font; the current document is unchanged.
-        for (const name of await fs.readdir(b.downloadDir))
-            if (name.endsWith('.litryn-project')) await fs.rm(path.join(b.downloadDir, name));
+        await clearDownloads(b.downloadDir, '.litryn-project');
         await click(hook('file.save-project'));
         let saved = null;
         await b.wait(async () => {
