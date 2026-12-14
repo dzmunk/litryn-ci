@@ -4,7 +4,7 @@ import {
     endnotesChanges,
     footnoteChanges,
     linkChanges,
-    kindSkeleton,
+    emptyKind,
     tabChanges,
     atomSource,
     tableChanges,
@@ -34,17 +34,21 @@ const apply = (text, changes) =>
         .reduce((s, c) => s.slice(0, c.from) + c.insert + s.slice(c.to), text);
 
 // Text becomes a list or a quote natively (EDITING "Paragraph kinds"); a caret on an empty line,
-// or an empty paragraph's marker, takes a list, quote or heading to type over in its place.
-const skeleton = (text, at, kind) => apply(text, kindSkeleton(text, at, at, kind));
-assert.equal(skeleton('', 0, 'list'), '\\list{\n\\item{Item}\n}');
-assert.equal(skeleton('', 0, 'numbered-list'), '\\list(kind: numbered){\n\\item{Item}\n}');
-assert.equal(skeleton('', 0, 'quote'), '\\quote{Quotation}');
-const empty = 'a\n\n\\blankline\n\nb';
-const marker = empty.indexOf('\\blankline');
-assert.equal(skeleton(empty, marker, 'list'), 'a\n\n\\list{\n\\item{Item}\n}\n\nb');
-assert.equal(skeleton(empty, marker, 'quote'), 'a\n\n\\quote{Quotation}\n\nb');
-assert.equal(kindSkeleton('One\nTwo', 1, 1, 'list'), null);
-assert.equal(kindSkeleton('\n\n', 0, 2, 'quote'), null);
+// or an empty paragraph's marker, makes an empty one in its place, the caret in it.
+const empty = (text, at, kind) => {
+    const { changes, caret } = emptyKind(text, at, at, kind);
+    const made = apply(text, changes);
+    return `${made.slice(0, caret)}|${made.slice(caret)}`;
+};
+assert.equal(empty('', 0, 'list'), '\\list{\n\\item{|}\n}');
+assert.equal(empty('', 0, 'numbered-list'), '\\list(kind: numbered){\n\\item{|}\n}');
+assert.equal(empty('', 0, 'quote'), '\\quote{|}');
+const blank = 'a\n\n\\blankline\n\nb';
+const marker = blank.indexOf('\\blankline');
+assert.equal(empty(blank, marker, 'list'), 'a\n\n\\list{\n\\item{|}\n}\n\nb');
+assert.equal(empty(blank, marker, 'quote'), 'a\n\n\\quote{|}\n\nb');
+assert.equal(emptyKind('One\nTwo', 1, 1, 'list'), null);
+assert.equal(emptyKind('\n\n', 0, 2, 'quote'), null);
 
 // A link wraps exactly its selection and quotes the address as a value.
 const link = apply('See this page.', linkChanges('See this page.', 4, 13, 'https://a.b/"x"'));

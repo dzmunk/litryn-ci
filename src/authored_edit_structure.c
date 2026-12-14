@@ -118,6 +118,35 @@ static litryn_result position_body(const litryn_authored_text_edit_request *requ
     return LITRYN_OK;
 }
 
+/* Whether a body holds written spaces or blank lines and nothing else: text typed in it shows as
+ * its first paragraph, wherever among them it is written. */
+static litryn_result blank_body(const litryn_authored_text_edit_request *request,
+                                const litryn_authored_paragraph_gap *gap, size_t start, size_t end,
+                                bool *out, litryn_authored_edit_measurement *measurement)
+{
+    unsigned char byte = ' ';
+    *out = false;
+    if (gap->slot_count < 2)
+    {
+        return LITRYN_OK;
+    }
+    for (size_t at = start; at < end; ++at)
+    {
+        const litryn_result status = litryn_edit_source_byte(
+            request->source, request->expected_revision, at, &byte, measurement);
+        if (status != LITRYN_OK)
+        {
+            return status;
+        }
+        if (byte != ' ' && byte != '\t' && byte != '\r' && byte != '\n')
+        {
+            return LITRYN_OK;
+        }
+    }
+    *out = true;
+    return LITRYN_OK;
+}
+
 /* The comment holding the byte at `position`, if one does: its bytes [*start, *end). A comment
  * is a whole syntax leaf ending before its line ending, so a scan over trivia steps over it. */
 static litryn_result comment_at(const litryn_authored_text_edit_request *request, size_t position,
@@ -409,13 +438,26 @@ litryn_result litryn_authored_paragraph_gap_query(const litryn_authored_text_edi
     litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
     size_t start;
     size_t end;
+    bool blank = false;
     status = position_body(request, &gap, &start, &end, &capability, &measurement);
     if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
     {
         goto done;
     }
+    /* Spaces or blank lines alone: one slot at the body's start, so that what is typed stands
+     * before them, where its first letter shows. */
+    status = blank_body(request, &gap, start, end, &blank, &measurement);
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    gap.slot_count = blank ? 1 : gap.slot_count;
     gap.slot = key;
-    if (by_position)
+    if (by_position && blank)
+    {
+        gap.slot = 0;
+    }
+    else if (by_position)
     {
         if (key < start || key > end)
         {
@@ -457,7 +499,7 @@ litryn_result litryn_authored_paragraph_gap_query(const litryn_authored_text_edi
         }
         gap.end = right.start;
     }
-    gap.position = gap.end;
+    gap.position = blank ? gap.start : gap.end;
     if (gap.start > gap.end || (by_position && key != gap.position))
     {
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
@@ -620,6 +662,12 @@ static litryn_result position_separators(const litryn_authored_text_edit_request
     if (start < body_start || end > body_end || start > end)
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    bool blank;
+    status = blank_body(request, &gap, body_start, body_end, &blank, measurement);
+    if (status != LITRYN_OK || blank)
+    {
+        return status;
     }
     status = litryn_edit_position_slot(request, &gap, start, measurement);
     if (status != LITRYN_OK)
