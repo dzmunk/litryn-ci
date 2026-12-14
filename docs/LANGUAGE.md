@@ -2205,25 +2205,6 @@ as continuing ([OUTPUT](OUTPUT.md#tagged-pdf-profile)). An object anchored off i
 block: the text after it is a [paragraph of its own](#anchored-objects). Typing around a block is
 [EDITOR_APP's](EDITOR_APP.md#structure-on-the-page).
 
-#### Empty blocks
-
-A `\heading`, `\block`, `\quote`, `\item`, `\caption`, `\cell`, `\footnote` or `\endnote`, and a
-paginate's or story's text, whose body shows nothing (it is empty, or holds only spaces, line endings
-and comments) is one empty line of its kind: as high, and as far from the text around it, as its
-first letter makes it, so typing that letter moves nothing. It keeps what its kind gives it. An
-empty heading takes its number and spacing, an empty item its marker, an empty caption its label,
-and the caret stands after them on their line, where the letter will appear. A heading with no text
-has no entry in `\contents`, the PDF's bookmarks or a running head, which have nothing to show for
-it.
-
-```litryn
-\paginate(text){
-\heading{}
-
-The harbour master posts the readings each morning.
-}
-```
-
 #### Where blocks stand
 
 Block content (paragraphs, `\heading`, `\block`, `\quote`, `\list`, `\table`, `\figure`,
@@ -2287,8 +2268,7 @@ closer missing at its paragraph's end ([problems and their
 stand-ins](#problems-and-their-stand-ins)). One written with nothing in its braces, `\emph{}`,
 `\strong{}`, `\strike{}`, `\underline{}`, `\color(…){}`, `\format(…){}`, `\nobreak{}` or
 `\link(…){}`, formats nothing: warning 4600 at it, whose fix removes it, the output unchanged.
-Spaces are not nothing (`\nobreak{ }` is the non-breaking space), and a block with nothing in its
-braces is an [empty line of its kind](#empty-blocks).
+Spaces are not nothing (`\nobreak{ }` is the non-breaking space); `\heading{}` keeps its own problem, 3301.
 Formatting across paragraphs is closed and opened again,
 `\strong{A}⏎⏎\strong{B}`, or is a `\block`'s. A literal group (`\format(x)[[…]]`) is one text, so a
 blank line there is data.
@@ -2555,7 +2535,7 @@ never changes its level, id or place in the outline. Lua's `doc.heading`
 | Problem | Code | When |
 | --- | --- | --- |
 | Heading in inline text | 3318 | inside a formatting command or another heading |
-| Heading out of form | 3018, 3035, 3301 | an unknown, duplicate or mistyped option, a level outside 1 to 6 or a blank line in its body: the problem of its kind, at the heading, which stands as its bytes |
+| Heading out of form | 3018, 3035, 3301 | an unknown, duplicate or mistyped option, a level outside 1 to 6, an empty body or a blank line in it: the problem of its kind, at the heading, which stands as its bytes |
 
 ### \emph, \strong, \strike, \underline, \color, \format
 
