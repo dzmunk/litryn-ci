@@ -79,7 +79,8 @@ static litryn_result fixed_strut(void *u, const litryn_line_geometry_strut_reque
 {
     (void)u;
     (void)q;
-    *out = (litryn_line_geometry_strut){LITRYN_LAYOUT_ONE_INCH / 8, LITRYN_LAYOUT_ONE_INCH / 24};
+    *out = (litryn_line_geometry_strut){.above_baseline = LITRYN_LAYOUT_ONE_INCH / 8,
+                                        .below_baseline = LITRYN_LAYOUT_ONE_INCH / 24};
     return LITRYN_OK;
 }
 
