@@ -149,7 +149,7 @@ litryn_result litryn_typography_collect_heading(builder *b, litryn_authored_hand
     litryn_authored_node_info body;
     TRY(litryn_authored_result_node(b->request->authored, out->body, &body));
     if (body.kind != LITRYN_AUTHORED_CONTENT || body.entry_count != 0 ||
-        body.reference_count != 0 || own_issue(body) || body.child_count == 0)
+        body.reference_count != 0 || own_issue(body))
     {
         return structure_error(b, out->body);
     }

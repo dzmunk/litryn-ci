@@ -1567,9 +1567,11 @@ static litryn_result check_cell(const litryn_native_edit_descriptors *d,
             (unsigned)c->logical_after_word <= LITRYN_NATIVE_WORD_BOTH);
     if (c->kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER || c->suppressed)
     {
-        /* A hard-line cell may be bent: an empty turned line's (native_edit_capture). */
+        /* An empty turned line's caret cell is bent (native_edit_capture). */
         REQUIRE(!c->logical_before_word && !c->logical_after_word &&
-                (!c->bent || (c->kind == LITRYN_NATIVE_EDIT_HARDLINE && !c->suppressed)));
+                (!c->bent || ((c->kind == LITRYN_NATIVE_EDIT_HARDLINE ||
+                               c->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH) &&
+                              !c->suppressed)));
     }
     REQUIRE(!c->continuation ||
             (c->kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER && !c->suppressed && !c->rtl &&
@@ -1583,7 +1585,9 @@ static litryn_result check_cell(const litryn_native_edit_descriptors *d,
     if (c->kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH || c->kind == LITRYN_NATIVE_EDIT_HARDLINE)
     {
         REQUIRE(c->cluster == SIZE_MAX && !c->length && !c->rtl && !c->suppressed &&
-                c->left >= bounds.left && c->left <= bounds.right && c->right == bounds.right &&
+                (c->bent ? c->left < c->right
+                         : c->left >= bounds.left && c->left <= bounds.right &&
+                               c->right == bounds.right) &&
                 !c->singleton_right);
         if (k->blanks == l.blank_cells || k->blanks + k->gaps == l.singleton_stops)
         {

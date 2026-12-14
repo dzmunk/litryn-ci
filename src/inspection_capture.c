@@ -929,6 +929,67 @@ static litryn_result place_bands(capture *b, const litryn_text_display_view *d, 
     return LITRYN_OK;
 }
 
+/* The whole line box of an empty paragraph, or of the number or label an empty body's caret stands
+ * after (litryn_text_paragraph.transient): its line's one blank region, after its clusters'. With a
+ * turned line's `end`, an outline: the square the first letter typed goes in, turned as that
+ * letter is. */
+static litryn_result caret_region(capture *b, const litryn_text_display_view *d,
+                                  const litryn_evaluated_snapshot *s, size_t line_id,
+                                  const litryn_text_line_end *end)
+{
+    const litryn_glyph_geometry_line *physical = &d->lines[line_id];
+    const litryn_text_paragraph *p = &s->paragraphs[physical->paragraph];
+    if (p->identity.occurrence >= s->occurrence_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_evaluated_occurrence *o = &s->occurrences[p->identity.occurrence];
+    b->scratch.length = 0;
+    if (o->component != SIZE_MAX)
+    {
+        TRY(append(b, &b->scratch, &o->component, 1));
+    }
+    size_t target =
+        b->targets ? ((const size_t *)b->targets->paragraphs.data)[physical->paragraph] : SIZE_MAX;
+    litryn_inspection_edit_state state =
+        o->component == SIZE_MAX ? LITRYN_INSPECTION_EDIT_NONE : LITRYN_INSPECTION_EDIT_READONLY;
+    if (o->forward != SIZE_MAX &&
+        s->forwards[o->forward].state == LITRYN_EVALUATED_FORWARD_REPEATED)
+    {
+        state = LITRYN_INSPECTION_EDIT_REPEATED;
+    }
+    if (target != SIZE_MAX)
+    {
+        state = LITRYN_INSPECTION_EDIT_TARGET;
+    }
+    litryn_inspection_region r = {
+        .left = (d->framed ? d->line_boxes[line_id].left : d->page_boxes[physical->page].body_left),
+        .right =
+            (d->framed ? d->line_boxes[line_id].right : d->page_boxes[physical->page].body_right),
+        .top = boxed_top(d, line_id, physical->block_start),
+        .bottom = physical->block_end,
+        .page = narrow(b, physical->page),
+        .line = narrow(b, line_id),
+        .cluster = SIZE_MAX,
+        .kind = LITRYN_INSPECTION_BLANK,
+        .ordinary = o->component == SIZE_MAX,
+        .direct_source = direct_source(b, state, target),
+        .edit_state = state,
+        .edit_target = target == SIZE_MAX ? 0 : target};
+    if (end)
+    {
+        int64_t box[4];
+        TRY(litryn_turn_bounds(end->turn.axes, end->turn.place, end->turn.anchor, end->inline_at,
+                               r.top, end->inline_at + (r.bottom - r.top), r.bottom, box));
+        r.left = box[0];
+        r.top = box[1];
+        r.right = box[2];
+        r.bottom = box[3];
+        r.kind = LITRYN_INSPECTION_OUTLINE;
+    }
+    return region(b, r);
+}
+
 static litryn_result build(capture *b, const litryn_text_display_view *d,
                            const litryn_evaluated_snapshot *s, const litryn_inspection_reuse *reuse,
                            litryn_native_inspection **out)
@@ -985,8 +1046,8 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
              * (litryn_glyph_turn) and bounded outward by a unit past its four corners, then its
              * glyphs' turned outlines, all with the contributors and edit target an upright
              * cell's would have (an outline, as a turned cell is no part of its line's unturned
-             * box). A cluster with no glyph has no turn and no region; a line with none holds a
-             * blank region granting nothing (an empty line on a path takes no caret), so every
+             * box), then its empty body's caret (caret_region). A cluster with no glyph has no
+             * turn and no region; a line with none holds a blank region granting nothing, so every
              * line has a region. */
             size_t regions = 0;
             while (
@@ -1096,6 +1157,19 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                     TRY(region(b, r));
                 }
             }
+            const litryn_text_paragraph *p = physical->paragraph < s->paragraph_count
+                                                 ? &s->paragraphs[physical->paragraph]
+                                                 : NULL;
+            litryn_text_line_end end;
+            if (p &&
+                (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
+                 litryn_text_paragraph_caret_line(p, physical->logical_start,
+                                                  physical->logical_length)) &&
+                litryn_text_display_line_end(d, line_id, &end))
+            {
+                TRY(caret_region(b, d, s, line_id, &end));
+                ++regions;
+            }
             if (!regions)
             {
                 /* One unit high across its box, at its own top within the box: a turned cell's
@@ -1127,48 +1201,11 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
         const litryn_text_paragraph *p = &s->paragraphs[physical->paragraph];
         if (p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
         {
-            if (physical->cluster_count || physical->glyph_count ||
-                p->identity.occurrence >= s->occurrence_count)
+            if (physical->cluster_count || physical->glyph_count)
             {
                 return LITRYN_ERROR_INVALID_ARGUMENT;
             }
-            const litryn_evaluated_occurrence *o = &s->occurrences[p->identity.occurrence];
-            b->scratch.length = 0;
-            if (o->component != SIZE_MAX)
-            {
-                TRY(append(b, &b->scratch, &o->component, 1));
-            }
-            size_t target = b->targets
-                                ? ((const size_t *)b->targets->paragraphs.data)[physical->paragraph]
-                                : SIZE_MAX;
-            litryn_inspection_edit_state state = o->component == SIZE_MAX
-                                                     ? LITRYN_INSPECTION_EDIT_NONE
-                                                     : LITRYN_INSPECTION_EDIT_READONLY;
-            if (o->forward != SIZE_MAX &&
-                s->forwards[o->forward].state == LITRYN_EVALUATED_FORWARD_REPEATED)
-            {
-                state = LITRYN_INSPECTION_EDIT_REPEATED;
-            }
-            if (target != SIZE_MAX)
-            {
-                state = LITRYN_INSPECTION_EDIT_TARGET;
-            }
-            const litryn_inspection_region r = {
-                .left = (d->framed ? d->line_boxes[line_id].left
-                                   : d->page_boxes[physical->page].body_left),
-                .right = (d->framed ? d->line_boxes[line_id].right
-                                    : d->page_boxes[physical->page].body_right),
-                .top = boxed_top(d, line_id, physical->block_start),
-                .bottom = physical->block_end,
-                .page = narrow(b, physical->page),
-                .line = narrow(b, line_id),
-                .cluster = SIZE_MAX,
-                .kind = LITRYN_INSPECTION_BLANK,
-                .ordinary = o->component == SIZE_MAX,
-                .direct_source = direct_source(b, state, target),
-                .edit_state = state,
-                .edit_target = target == SIZE_MAX ? 0 : target};
-            TRY(region(b, r));
+            TRY(caret_region(b, d, s, line_id, NULL));
         }
         /* An empty composed hard line has a real native line box but no glyph.
          * Its adjoining break supplies provenance; geometry alone grants nothing. */
@@ -1304,6 +1341,11 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
                 r.kind = LITRYN_INSPECTION_OUTLINE;
                 TRY(region(b, r));
             }
+        }
+        if (physical->cluster_count &&
+            litryn_text_paragraph_caret_line(p, physical->logical_start, physical->logical_length))
+        {
+            TRY(caret_region(b, d, s, line_id, NULL));
         }
         while (b->gaps && gap_cursor < b->gaps->placements.length &&
                ((const litryn_native_gap_placement *)b->gaps->placements.data)[gap_cursor].line ==
