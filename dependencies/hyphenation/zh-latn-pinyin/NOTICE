@@ -1,0 +1,9 @@
+Hyphenation patterns for Chinese pinyin (Mandarin), with tone markers (zh-latn-pinyin), version 2018-11-25.
+Copyright (C) 1994-2018 Werner Lemberg
+Authors: Werner Lemberg.
+
+From hyph-utf8, tex-hyphen commit bf00fcd3fda64ff2d4325744083b6c97b9f02755 (snapshot CTAN-2026.02.21):
+upstream/hyph-zh-latn-pinyin.tex is the original source, and upstream/hyph-zh-latn-pinyin.pat.txt its plain patterns, copied unchanged.
+Litryn's packs/zh-latn-pinyin.hyph is generated from hyph-zh-latn-pinyin.pat.txt by tools/compile_hyphenation.py.
+
+Licence: MIT; see LICENSE.
