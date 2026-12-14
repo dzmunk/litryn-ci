@@ -41,8 +41,7 @@ typedef struct scope
     bool single;  /* A heading: Enter splits it in two. */
     bool caption; /* A figure's caption, which holds one paragraph. */
     bool item;    /* A list's item: Enter makes its rest the next item. */
-    bool line;    /* Its empty body is one empty line of its own kind (LANGUAGE "Empty blocks"). */
-    bool flow;    /* A heading, `\block` or `\quote`: a paragraph, or paragraphs, of its text. */
+    bool emptied; /* A heading, `\block` or `\quote`: all its text deleted, it goes. */
     bool note;    /* A footnote's or endnote's text, a story of its own. */
     bool literal; /* Its body is literal text: a literal group, or a brace-literal body. */
     bool maths;   /* An `\\equation`'s: its literal body is maths, which takes no text. */
@@ -182,7 +181,7 @@ static bool scope_of(const general_context *c, size_t id, const litryn_syntax_no
         info->kind == LITRYN_SYNTAX_SUPERSCRIPT || info->kind == LITRYN_SYNTAX_SUBSCRIPT;
     size_t body = wrapper ? id : LITRYN_SYNTAX_NONE;
     scope_kind kind = SCOPE_INLINE;
-    bool single = false, caption = false, item = false, flow = false, note = false;
+    bool single = false, caption = false, item = false, emptied = false, note = false;
     bool literal = false, maths = false;
     if (!wrapper)
     {
@@ -223,8 +222,8 @@ static bool scope_of(const general_context *c, size_t id, const litryn_syntax_no
         item = kind == SCOPE_BLOCK && n == 4 && !memcmp(name, "item", 4);
         note = kind == SCOPE_BLOCK && ((n == 8 && !memcmp(name, "footnote", 8)) ||
                                        (n == 7 && !memcmp(name, "endnote", 7)));
-        flow = single || (kind == SCOPE_BLOCK && n == 5 &&
-                          (!memcmp(name, "block", 5) || !memcmp(name, "quote", 5)));
+        emptied = single || (kind == SCOPE_BLOCK && n == 5 &&
+                             (!memcmp(name, "block", 5) || !memcmp(name, "quote", 5)));
     }
     /* The body's opening token ends its header; its closing token, or the missing one, ends it. */
     const size_t open = first_child(c, body);
@@ -247,8 +246,7 @@ static bool scope_of(const general_context *c, size_t id, const litryn_syntax_no
                    .single = single,
                    .caption = caption,
                    .item = item,
-                   .line = flow || caption || item || note || kind == SCOPE_CELL,
-                   .flow = flow,
+                   .emptied = emptied,
                    .note = note,
                    .literal = literal,
                    .maths = maths};
@@ -1855,21 +1853,6 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
                           kind == LITRYN_GENERAL_EDIT_SPLIT, pa.at[pa.depth - 1].kind == SCOPE_ROW,
                           g, planned);
     }
-    if (common > 1 && pa.at[common - 1].kind == SCOPE_VERBATIM && !pa.at[common - 1].maths &&
-        !length && kind == LITRYN_GENERAL_EDIT_REPLACE &&
-        blank_between(c, pa.at[common - 1].open_end, a) &&
-        blank_between(c, b, pa.at[common - 1].close_start))
-    {
-        /* A `\\verbatim` left with no text goes, an empty paragraph in its place. */
-        const size_t offset = g->bytes.length;
-        r = atom(g, "\\blankline");
-        const planned_edit gone = {pa.at[common - 1].start, pa.at[common - 1].end, offset,
-                                   g->bytes.length - offset};
-        return r == LITRYN_OK ? commit_plan(c, &pa, common - 1, &gone, 1, gone.start,
-                                            LITRYN_AUTHORED_EDIT_BEFORE_NEXT,
-                                            LITRYN_AUTHORED_EDIT_POST_BLANKLINE, g, planned)
-                              : r;
-    }
     /* Both ends in one declaration's text, one literal body holding both ends left to its own
      * edits; maths takes no text. */
     if (!common || pa.at[common - 1].kind == SCOPE_ROW || pa.at[common - 1].kind == SCOPE_TABLE ||
@@ -2266,14 +2249,28 @@ static litryn_result plan_edits(const general_context *c, size_t a, size_t b,
         if (a_blocks == common && b_blocks == common && !comments)
         {
             /* All of a paragraph's text among others leaves its empty paragraph (EDITING
-             * "Clearing"); a body's only text leaves its braces empty, as it does a block's. */
+             * "Clearing"); a body's only text leaves its braces empty. */
             const scope *holder = &pa.at[common - 1];
-            if (!length && e.length == 0 && (common == 1 || holder->line) &&
+            if (holder->emptied && common > 1 && !length && e.length == 0 &&
                 blank_between(c, holder->open_end, start) &&
                 blank_between(c, end, holder->close_start))
             {
-                /* All its text deleted, a story's or a block's braces stay empty: the line its
-                 * caret stands on (LANGUAGE "Empty blocks"). */
+                /* A heading, `\block` or `\quote` emptied goes, an empty paragraph in its
+                 * place: the language has no empty heading, and a block keeps text. */
+                e.start = holder->start;
+                e.end = holder->end;
+                level = common - 1; /* Checked in the block's parent body. */
+                caret = e.start;
+                r = atom(g, "\\blankline");
+                e.length = bytes->length - e.offset;
+                affinity = LITRYN_AUTHORED_EDIT_BEFORE_NEXT;
+                post_kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
+            }
+            else if (!length && e.length == 0 && common == 1 &&
+                     blank_between(c, holder->open_end, start) &&
+                     blank_between(c, end, holder->close_start))
+            {
+                /* A story's whole text deleted leaves its braces empty, its caret line's. */
                 e.start = holder->open_end;
                 e.end = holder->close_start;
                 caret = e.start;
@@ -2732,107 +2729,6 @@ static bool blank_line_within(const general_context *c, size_t from, size_t to)
         last = b;
     }
     return lines > 1;
-}
-
-litryn_result litryn_general_edit_among(const litryn_source *source, litryn_u64 revision,
-                                        const litryn_syntax_tree *syntax, size_t start, size_t end,
-                                        bool *out)
-{
-    if (!source || !syntax || !out || start > end || end > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out = false;
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source)};
-    scope_path path;
-    const litryn_result r = path_of(&c, start, &path);
-    if (r != LITRYN_OK || path.overflow)
-    {
-        return r;
-    }
-    size_t k = path.depth;
-    while (k && path.at[k - 1].start >= start)
-    {
-        --k; /* Deleted with it. */
-    }
-    if (k && path.at[k - 1].kind != SCOPE_INLINE && path.at[k - 1].kind != SCOPE_LITERAL &&
-        end <= path.at[k - 1].close_start)
-    {
-        *out = !blank_between(&c, path.at[k - 1].open_end, start) ||
-               !blank_between(&c, end, path.at[k - 1].close_start);
-    }
-    return LITRYN_OK;
-}
-
-litryn_result litryn_general_edit_empty_block(const litryn_source *source, litryn_u64 revision,
-                                              const litryn_syntax_tree *syntax, size_t at,
-                                              litryn_general_empty_block *out)
-{
-    if (!source || !syntax || !out || at > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out = (litryn_general_empty_block){0};
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source)};
-    scope_path path;
-    const litryn_result r = path_of(&c, at, &path);
-    if (r != LITRYN_OK || path.overflow || !path.depth)
-    {
-        return r;
-    }
-    size_t k = path.depth - 1;
-    const scope *own = &path.at[k];
-    if (!blank_between(&c, own->open_end, own->close_start))
-    {
-        return LITRYN_OK;
-    }
-    out->one_paragraph = own->single || own->caption;
-    if (!own->flow)
-    {
-        return LITRYN_OK;
-    }
-    /* With it go the blocks around it that hold nothing else. */
-    while (k && path.at[k - 1].flow &&
-           blank_between(&c, path.at[k - 1].open_end, path.at[k].start) &&
-           blank_between(&c, path.at[k].end, path.at[k - 1].close_start))
-    {
-        --k;
-    }
-    const size_t start = path.at[k].start, end = path.at[k].end;
-    const size_t floor = k ? path.at[k - 1].open_end : 0;
-    const size_t limit = k ? path.at[k - 1].close_start : c.length;
-    const size_t after = skip_blank(&c, end, limit);
-    size_t before = start;
-    unsigned char b;
-    while (before > floor && byte_at(&c, before - 1, &b) && blank(b))
-    {
-        --before;
-    }
-    /* Between what stands on either side one blank line stays, the one after the block, else the
-     * one before, else one is written; none is needed at the text's start or end. */
-    const bool follows = before == floor || (after != limit && !blank_line_within(&c, end, after));
-    const bool parted = before == floor || blank_line_within(&c, before, start);
-    out->paragraph = true;
-    out->separate = follows && !parted;
-    out->start = follows && parted ? start : before;
-    out->end = follows ? after : end;
-    return LITRYN_OK;
 }
 
 /* Whether a join over [from, to) below `id` would take what it may not: a call that is a thing of

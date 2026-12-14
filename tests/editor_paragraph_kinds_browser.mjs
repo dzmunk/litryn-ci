@@ -1,10 +1,10 @@
 // Commands over a selection of paragraphs, for each shape of selection a person makes, each paragraph's
 // bytes kept and one Undo step. Paragraph kinds (EDITING "Paragraph kinds"): Heading, List and
 // Quote on a caret on the page, Shift+Down across three paragraphs on the page, a drag on the page,
-// a range in Source and a Source caret on a heading's header line; Heading on an empty paragraph.
-// Properties over a selection (EDITING "Properties over a selection"): a text property set over a
-// page drag across two paragraphs is a \format round the selected text of each; a paragraph field
-// set over a Source range is written on every paragraph it touches.
+// a range in Source and a Source caret on a heading's header line. Properties over a selection
+// (EDITING "Properties over a selection"): a text property set over a page drag across two
+// paragraphs is a \format round the selected text of each; a paragraph field set over a Source
+// range is written on every paragraph it touches.
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
@@ -155,47 +155,6 @@ try {
         stage = 'one Undo step takes all three back';
         await undo();
 
-        // An empty paragraph made a heading is an empty heading, the caret in it (EDITING "Empty
-        // blocks"): the first letter moves neither the caret's line nor its height, taking the
-        // letter away keeps the heading, Enter leaves it and Backspace twice takes it away.
-        stage = 'an empty paragraph and Heading 1';
-        const caretBox = () =>
-            b.evaluate(
-                `(()=>{const e=${frame}.contentDocument.querySelector('[data-native-edit=caret]');if(!e)return null;const r=e.getBoundingClientRect();return{x:r.x,y:r.y,height:r.height}})()`,
-            );
-        const body = (tail) => document(`\\heading{${heading}}\n\n${first}\n\n${second}${tail}`);
-        const g5 = await glyphs();
-        const last = glyphOf(g5, text.length - 1).after;
-        await b.click(last.x, last.y);
-        await b.wait(async () => (await selection())?.collapsed === true);
-        await b.key('End');
-        await b.key('Enter');
-        await until(body('\n\n\\blankline'));
-        await b.key('1', ['Control', 'Alt']);
-        await until(body('\n\n\\heading{}'));
-        await b.wait(caretBox);
-        const empty = await caretBox();
-        await b.type('T');
-        await until(body('\n\n\\heading{T}'));
-        const typed = await caretBox();
-        assert(
-            Math.abs(typed.y - empty.y) < 1 &&
-                Math.abs(typed.height - empty.height) < 1 &&
-                typed.x > empty.x,
-            `${stage}: the caret's line stays: ${JSON.stringify({ empty, typed })}`,
-        );
-        await b.key('Backspace');
-        await until(body('\n\n\\heading{}'));
-        stage = 'an empty heading and Heading 2, Enter and Backspace';
-        await b.key('2', ['Control', 'Alt']);
-        await until(body('\n\n\\heading(level: 2){}'));
-        await b.key('Enter');
-        await until(body('\n\n\\heading(level: 2){}\n\n\\blankline'));
-        await b.key('Backspace');
-        await until(body('\n\n\\heading(level: 2){}'));
-        await b.key('Backspace');
-        await until(source);
-
         stage = 'a drag across two paragraphs on the page and Insert List';
         const g3 = await glyphs();
         await b.drag(
@@ -275,7 +234,7 @@ try {
         await b.clickAt(sourceTextPoint('Gulls', 0));
         await undo();
         console.log(
-            `PASS Heading, List and Quote over a page caret, Shift+Down across three paragraphs, a page drag, a Source range and a Source header caret; an empty heading made, typed in, left and taken away; a text property over a page drag and a paragraph field over a Source range; bytes kept, one Undo step each (${route}, ${browser})`,
+            `PASS Heading, List and Quote over a page caret, Shift+Down across three paragraphs, a page drag, a Source range and a Source header caret; a text property over a page drag and a paragraph field over a Source range; bytes kept, one Undo step each (${route}, ${browser})`,
         );
     });
 } catch (error) {
