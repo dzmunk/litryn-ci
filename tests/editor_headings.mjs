@@ -7,7 +7,7 @@ import {
     listMarkerChanges,
     enclosingHeader,
 } from '../apps/editor/src/edits/heading_source.ts';
-import { kindSkeleton } from '../apps/editor/src/edits/vocabulary_source.ts';
+import { emptyKind } from '../apps/editor/src/edits/vocabulary_source.ts';
 import { say } from '../apps/editor/src/messages/say.ts';
 const apply = (text, changes) =>
     changes
@@ -16,25 +16,41 @@ const apply = (text, changes) =>
         .reduce((s, c) => s.slice(0, c.from) + c.insert + s.slice(c.to), text);
 
 // Text becomes a heading natively (EDITING "Paragraph kinds"); a caret on an empty line or in an
-// empty paragraph takes a heading to type over, in place of that line, level 1 not written.
-const skeleton = (text, at, level) => {
-    const changes = kindSkeleton(text, at, at, 'heading', level);
-    return changes && apply(text, changes);
+// empty paragraph makes it an empty heading with the caret in it, level 1 not written.
+const empty = (text, kind, level) => {
+    const at = text.indexOf('|');
+    const source = text.replace('|', '');
+    const made = emptyKind(source, at, at, kind, level);
+    if (!made) return null;
+    const after = apply(source, made.changes);
+    return `${after.slice(0, made.caret)}|${after.slice(made.caret)}`;
 };
-assert.equal(skeleton('Lead.\n\n\nBody.', 7, 2), 'Lead.\n\n\\heading(level: 2){Heading}\nBody.');
-assert.equal(skeleton('Lead.\n\nBody.', 6, 2), 'Lead.\n\\heading(level: 2){Heading}\nBody.');
-assert.equal(skeleton('', 0, 1), '\\heading{Heading}');
-assert.equal(skeleton('a\n\n\\blankline\n\nb', 5, 1), 'a\n\n\\heading{Heading}\n\nb');
+const heading = (text, level) => empty(text, 'heading', level);
+assert.equal(heading('Lead.\n\n|\nBody.', 2), 'Lead.\n\n\\heading(level: 2){|}\nBody.');
+assert.equal(heading('|', 1), '\\heading{|}');
+assert.equal(heading('a\n\n\\bl|ankline\n\nb', 1), 'a\n\n\\heading{|}\n\nb');
+// An empty heading takes another level, its other options kept, or becomes another kind.
+assert.equal(heading('\\heading{|}', 3), '\\heading(level: 3){|}');
+assert.equal(
+    heading('a\n\\heading(level: 2, style: aside){|}\nb', 1),
+    'a\n\\heading(style: aside){|}\nb',
+);
+assert.equal(heading('\\heading(level: 2){|}', 2), '\\heading(level: 2){|}');
+assert.equal(empty('a\n\\heading(level: 2){ |}', 'quote'), 'a\n\\quote{|}');
+assert.equal(heading('\\quote{|}\n\nb', 1), '\\heading{|}\n\nb');
 // Text, or a selected range, is the native command's.
-assert.equal(skeleton('Body', 4, 3), null);
-assert.equal(kindSkeleton('\n\n', 0, 1, 'heading', 1), null);
+assert.equal(heading('Body|', 3), null);
+assert.equal(heading('\\heading{a|}', 3), null);
+assert.equal(emptyKind('\n\n', 0, 1, 'heading', 1), null);
 assert.equal(
     enclosingHeader('\\list{\\item{a \\strong{b} c}}', 22, ['list']),
     0,
     "the list round an item's text, past a format",
 );
 assert.equal(enclosingHeader('\\list{x} y', 10, ['list']), -1, 'none after its body');
-console.log('PASS a heading to type over on an empty line or in an empty paragraph');
+console.log(
+    'PASS an empty heading with the caret in it on an empty line, in an empty paragraph or in an empty block',
+);
 
 // A heading's own style: set, replace or clear `style:` in the header at the caret, one change.
 for (const [text, style, expected] of [

@@ -7,12 +7,16 @@ import { createSessionState, releaseWaits } from '../core/session_state';
 import { pump, QUIET, settled } from '../core/session_queue';
 import { createVisualInputService } from '../core/visual_input';
 
-Object.assign(globalThis, { window: globalThis, location: { href: 'http://editor.test/' } });
+Object.assign(globalThis, {
+    window: globalThis,
+    location: { href: 'http://editor.test/' },
+    HTMLElement: class {},
+});
 
 /** The page shown: its revision, its publication, whether pages are pending and whether its
  * selection is a range. */
 function shownPage() {
-    const shown = { pending: true, publication: 1, revision: 1, range: false };
+    const shown = { pending: true, publication: 1, revision: 1, range: false, caret: 0 };
     const snapshot = () => ({
         document: 'd',
         revision: String(shown.revision),
@@ -23,7 +27,22 @@ function shownPage() {
             generation: 'g',
         },
     });
-    const target = () => ['d', 'g', String(shown.revision), '0', String(shown.publication)];
+    // The caret a target names is its last two words; its sixth is free for what a test records.
+    const target = () => {
+        const at = String(shown.caret);
+        return [
+            'd',
+            'g',
+            String(shown.revision),
+            '0',
+            String(shown.publication),
+            '',
+            '',
+            '0',
+            at,
+            at,
+        ];
+    };
     const win = {
         litrynPreview: {
             // A caret key carried: Ctrl+A makes the range, another leaves a caret.
@@ -41,7 +60,7 @@ function shownPage() {
             selectionState: () => ({ nativeSelection: { collapsed: !shown.range } }),
             commandSelection: target,
             deletionSelection: (_: string, forward: boolean, count: number, word = false) => ({
-                target: [...target(), word ? `by word at ${shown.revision}` : ''],
+                target: target().with(5, word ? `by word at ${shown.revision}` : ''),
                 action: forward ? 3 : 2,
                 consumed: word ? 1 : count,
             }),
@@ -56,9 +75,9 @@ type Page = ReturnType<typeof shownPage>;
 
 /** The session over that page, a completion's reply held until `reply` is called. */
 function heldSession({ shown, snapshot, win }: Page, message: (text: string) => void) {
-    const held = { reply() {}, typing: () => false };
+    const held = { reply() {}, typing: () => false, reads: 0 };
     const publication = {
-        frame: { src: '', contentWindow: win },
+        frame: { src: '', contentWindow: win, focus() {} },
         adoptingFrame: false,
         installation: null,
         preparedFrame: null,
@@ -80,8 +99,10 @@ function heldSession({ shown, snapshot, win }: Page, message: (text: string) => 
         async refreshFormats() {},
     };
     const post = async (route: string) => {
-        if (route === 'format-state')
+        if (route === 'format-state') {
+            held.reads++;
             return { status: 0, format: { state: 1, on: true, off: true, reason: 0 } };
+        }
         if (route === 'extract-text') return { status: 0, clipboard: 'cut text' };
         return new Promise((resolve) => {
             held.reply = () => {
@@ -128,15 +149,15 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
 });
 
 /** A command answered a little later, as the worker does, the page it brings shown at once: what
- * was done, and over a range or at a caret, is recorded in `landed`. */
+ * was done, in which formats, and over a range or at a caret, is recorded in `landed`. */
 function answering({ shown, snapshot }: Page, s: Session, landed: string[], adopted: () => void) {
     return async (
         kind: string,
-        sent: { text?: string; action?: number; target?: string[] } = {},
+        sent: { text?: string; action?: number; target?: string[]; formats?: number } = {},
     ) => {
         const typed = sent.action
             ? `action ${sent.action} ${sent.target?.[5] ?? ''}`.trim()
-            : sent.text || 'nothing';
+            : `${sent.text || 'nothing'}${sent.formats ? ` in formats ${sent.formats}` : ''}`;
         const done = kind === 'visual' ? typed : kind;
         landed.push(shown.range && kind !== 'undo' ? `over the range: ${done}` : done);
         s.state.busy = true;
@@ -175,13 +196,15 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         s,
         answering(page, s, landed, () => void input.continueVisual()),
     );
-    const shared = { session, publication, onPage: () => true, post };
+    const shared = { session, publication, onPage: () => true, post },
+        chosen = { object: false };
     const source = { ready: true, composing: false };
     const input = createVisualInputService({
         ...shared,
         source,
-        rest: { typed() {} },
+        rest: { typed() {}, typing: false, onRest: () => () => {} },
         takePage() {},
+        objectChosen: () => chosen.object,
         moved() {},
         status() {},
         showFormats() {},
@@ -199,9 +222,13 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         landed,
         messages,
         shown,
+        chosen,
+        /** The format states asked of the worker so far. */
+        reads: () => held.reads,
         commands,
         input,
         win,
+        target,
         bridge: window.litrynEditorFrame!,
         // An edit as the page sends it: handed over while the editor says so, else submitted.
         type(text: string, action = 0) {

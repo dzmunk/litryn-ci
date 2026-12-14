@@ -14,6 +14,7 @@
         "publication.ts": {"function":69},
         "publishing.ts": {"lines":3656,"function":3496,"dom":161},
         "style.css": {"pixels":69},
+        "testing/page_commands.ts": {"writers":2},
         "testing/text_properties_fixture.ts": {"writers":4},
         "ui.ts": {"lines":688,"function":633,"dom":35}
     }

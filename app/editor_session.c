@@ -456,7 +456,7 @@ static litryn_result typed_prepare(litryn_editor_session *s, const litryn_source
         return r;
     }
     /* Formatting a deletion took away, written again around the typed text
-     * (litryn_live_keep_style): the text stands between its headers and closers, and the run goes
+     * (litryn_live_typing_style): the text stands between its headers and closers, and the run goes
      * on inside them. */
     size_t open = 0, close = 0;
     litryn_live_kept_spelling(s->live, &open, &close);
@@ -1914,9 +1914,11 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
         /* Typing straight after a typed deletion took formatting away, the caret unmoved (the
          * same run, nothing else since), writes that formatting around the text (EDITING
          * "Inside fixed formatting"). */
-        litryn_live_keep_style(
-            s->live, s->typed && s->typing == s->typing_run && s->typing_deleted &&
-                         litryn_source_history_get(s->history).content == s->typing_content);
+        litryn_live_typing_style(s->live,
+                                 s->typed && s->typing == s->typing_run && s->typing_deleted &&
+                                     litryn_source_history_get(s->history).content ==
+                                         s->typing_content,
+                                 c->formats);
         receipt.status = litryn_live_edit(s->live, c->target, c->action, c->text, c->length,
                                           &receipt.update, &work);
         size_t start = 0, length = 0, from = 0, to = 0;

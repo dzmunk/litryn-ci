@@ -424,6 +424,13 @@ bool litryn_text_display_lines_ascending(const litryn_text_display_page_records 
 bool litryn_text_display_page_glyphs(const litryn_text_display_page_records *,
                                      const litryn_u64 **uses, size_t *count);
 
+/* The end of a turned line with no text of its own (litryn_text_display_line_end). */
+typedef struct litryn_text_line_end
+{
+    litryn_layout_unit inline_at; /* Along the line unturned. */
+    litryn_glyph_turn turn;
+} litryn_text_line_end;
+
 typedef struct litryn_text_display_view
 {
     litryn_u64 publication, resource_namespace;
@@ -434,6 +441,9 @@ typedef struct litryn_text_display_view
     const litryn_page_box *page_boxes;
     const litryn_glyph_geometry_line *lines;
     size_t line_count;
+    /* The geometry's, in line order: how each turned line holding no cluster stands. */
+    const litryn_glyph_line_turn *empty_turns;
+    size_t empty_turn_count;
     /* Per page: its clusters, draws and styles (read them through the functions below). */
     const litryn_text_display_page_records *page_records;
     size_t cluster_count;
@@ -851,6 +861,51 @@ static inline bool litryn_text_display_cluster_turn(const litryn_text_display_pa
                                {t->place[0], t->place[1]},
                                {t->anchor[0], t->anchor[1]}};
     return true;
+}
+
+/* Where the caret stands at the end of a turned line with no text of its own (an empty paragraph's,
+ * an empty hard line or a number's or label's): `inline_at` along the line unturned, its last
+ * cluster's end or its origin, and how it is turned there, as its last glyph or the line itself.
+ * False for a line whose clusters show no glyph. */
+static inline bool litryn_text_display_line_end(const litryn_text_display_view *d, size_t line,
+                                                litryn_text_line_end *out)
+{
+    const litryn_glyph_geometry_line *l = &d->lines[line];
+    if (l->cluster_count)
+    {
+        const litryn_text_display_page_records *shown = &d->page_records[l->page];
+        size_t i = l->first_cluster + l->cluster_count - shown->first_cluster;
+        litryn_text_display_cluster c = litryn_text_display_page_cluster(shown, --i);
+        out->inline_at = c.geometry.inline_end;
+        while (!litryn_text_display_cluster_turn(shown, &c, &out->turn))
+        {
+            if (i == l->first_cluster - shown->first_cluster)
+            {
+                return false;
+            }
+            c = litryn_text_display_page_cluster(shown, --i);
+        }
+        return true;
+    }
+    for (size_t low = 0, high = d->empty_turn_count; low < high;)
+    {
+        const size_t middle = low + (high - low) / 2;
+        if (d->empty_turns[middle].line == line)
+        {
+            out->inline_at = l->inline_origin;
+            out->turn = d->empty_turns[middle].turn;
+            return true;
+        }
+        if (d->empty_turns[middle].line < line)
+        {
+            low = middle + 1;
+        }
+        else
+        {
+            high = middle;
+        }
+    }
+    return false;
 }
 
 /* Complete staging; failure preserves output. Resources retained, all lower

@@ -289,8 +289,11 @@ litryn_result litryn_native_presentation_relocation(const litryn_native_presenta
                         (restored && !litryn_native_edit_has_stop(&cell, i % 2 != 0)) ||
                         (post->kind == LITRYN_AUTHORED_EDIT_POST_BLANKLINE) !=
                             (!empty_story && cell.kind == LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH) ||
-                        (post->kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START) !=
-                            (empty_story || cell.kind == LITRYN_NATIVE_EDIT_VACANT_GAP) ||
+                        /* A caret left in a body by its last text's deletion is that body's. */
+                        ((post->kind == LITRYN_AUTHORED_EDIT_POST_PARAGRAPH_START) !=
+                             (empty_story || cell.kind == LITRYN_NATIVE_EDIT_VACANT_GAP) &&
+                         !(empty_story && post->kind == LITRYN_AUTHORED_EDIT_POST_TEXT &&
+                           !post->length)) ||
                         cell.suppressed)
                     {
                         continue;
@@ -2758,7 +2761,7 @@ static litryn_result add_tag(litryn_native_presentation *p, litryn_text_svg_role
  * read the plain characters), appended to semantic_bytes: its paragraph's logical text, its number
  * too, with each maths object as the TeX it is written in, any other object and a note's mark left
  * out, soft hyphens and invisible joiners dropped, and each run of white space one space, trimmed.
- */
+ * An empty heading, its number alone, has none (LANGUAGE "Empty blocks"). */
 static litryn_result heading_title(litryn_native_presentation *p,
                                    const litryn_text_itemization_view *items,
                                    const litryn_authored_result *authored, size_t paragraph,
@@ -2766,6 +2769,11 @@ static litryn_result heading_title(litryn_native_presentation *p,
 {
     const litryn_text_paragraph *q = &items->paragraphs[paragraph];
     *offset = p->semantic_bytes.length;
+    *length = 0;
+    if (q->transient)
+    {
+        return LITRYN_OK;
+    }
     bool space = true; /* White space before any text is dropped. */
     size_t mapping_at = paragraph;
     for (size_t j = q->first_mapping; j < q->first_mapping + q->mapping_count; ++j)
@@ -6272,7 +6280,7 @@ static litryn_result create(litryn_allocator a, const litryn_document_result *do
             {
                 litryn_layout_unit height = 0;
                 s = litryn_layout_from_length(iv.paragraphs[i].object_height, &height);
-                strut = (litryn_line_geometry_strut){height, 0};
+                strut = (litryn_line_geometry_strut){.above_baseline = height};
             }
             /* At a column's top its line stands by the body text's leading above the baseline,
              * or its content's ascent where that is more, never lower than by its own height

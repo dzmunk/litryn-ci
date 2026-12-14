@@ -5,7 +5,14 @@ import type { FormatInfo } from '../protocol';
 import { continueVisual } from './visual_continue';
 import type { VisualContinuation } from './visual_continuation';
 import { installFrameBridge } from './visual_frame';
-import { refreshFormats, selectionCommand, selectionKey, selectionStory } from './visual_formats';
+import {
+    readFormat,
+    refreshFormats,
+    selectionCommand,
+    selectionKey,
+    selectionStory,
+    turnAtCaret,
+} from './visual_formats';
 import { type VisualInputDeps, createVisualInputState, interrupt } from './visual_input_state';
 import { watchInput } from './visual_pending';
 import { inTurn } from './visual_turns';
@@ -34,13 +41,20 @@ export interface VisualInputService {
     /** The story the page's caret or range is in, '' when the page holds none. */
     selectionStory(): string;
     selectionKey(): string;
-    refreshFormats(): Promise<void>;
+    /** Reads the selection's format states, a caret's once it stands or at once with `now`. */
+    refreshFormats(now?: boolean): Promise<void>;
+    /** One wrapper's state at the selection, in the host slot. */
+    readFormat(wrapper: number): Promise<FormatInfo>;
+    /** Turns a wrapper, whose state was read, on or off for the text typed next at the page's
+     * caret; false when the selection is no caret on the page. */
+    turnAtCaret(wrapper: number, shown: FormatInfo): boolean;
 }
 
 export function createVisualInputService(deps: VisualInputDeps): VisualInputService {
     const v = createVisualInputState(deps);
     const { state } = v;
     installFrameBridge(v);
+    deps.rest.onRest(() => void refreshFormats(v));
     return {
         continuation: state.continuation,
         get reason() {
@@ -62,6 +76,8 @@ export function createVisualInputService(deps: VisualInputDeps): VisualInputServ
         selectionCommand: () => selectionCommand(v),
         selectionKey: () => selectionKey(v),
         selectionStory: () => selectionStory(v),
-        refreshFormats: () => refreshFormats(v),
+        refreshFormats: (now) => refreshFormats(v, now),
+        readFormat: (wrapper) => readFormat(v, wrapper),
+        turnAtCaret: (wrapper, shown) => turnAtCaret(v, wrapper, shown),
     };
 }
