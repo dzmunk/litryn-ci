@@ -60,6 +60,9 @@ typedef struct litryn_authored_edit_post_selection
     /* RESTORED: [start, start + length) is the restored text, with these whitespace bytes
      * before and after it (EDITING "Undo and Redo"). */
     size_t space_before, space_after;
+    /* Delete's caret at a soft wrap's line end: it keeps that line's end rather than the next
+     * line's start while the wrap stays there (EDITING "Keyboard navigation"). */
+    bool upstream;
 } litryn_authored_edit_post_selection;
 
 #endif

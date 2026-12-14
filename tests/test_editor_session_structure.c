@@ -854,17 +854,19 @@ static bool line_edges_beside_pictures(void)
         /* In the middle of the line: three line records, one line. */
         {LP_HEAD "Lead " LP_PICTURE " tail}\n", 0, 0, 13, LP_BACKSPACE,
          LP_HEAD "Lead " LP_PICTURE " tai}\n", LP_HEAD "}\n"},
-        /* Last on its line by a soft wrap, the text going on after it: End lands after it (the
-         * space after it is the wrap's) and typing there writes after its construct. */
+        /* Last on its line by a soft wrap, the text going on after it: End lands after the space
+         * the wrap hangs after it, at the line's end, and typing there writes at the next line's
+         * start (EDITING "Keyboard navigation"). */
         {LP_HEAD "Lead tail words over the " LP_PICTURE " extraordinarily long words follow}\n", 0,
-         0, 28, LP_TYPE,
-         LP_HEAD "Lead tail words over the " LP_PICTURE "Z extraordinarily long words follow}\n",
+         0, 29, LP_TYPE,
+         LP_HEAD "Lead tail words over the " LP_PICTURE " Zextraordinarily long words follow}\n",
          LP_HEAD "extraordinarily long words follow}\n"},
         /* First on its line by a soft wrap: Home on the second line lands before it; Delete
-         * there removes it and one of the two spaces that would collapse. */
+         * there removes it and one of the two spaces that would collapse. That line's End is
+         * after the space its own wrap hangs. */
         {LP_HEAD "Lead tail words over the measure " LP_PICTURE
                  " more words after it, wrapped onto the next line}\n",
-         1, 33, 65, LP_DELETE,
+         1, 33, 66, LP_DELETE,
          LP_HEAD "Lead tail words over the measure more words after it, wrapped onto the next "
                  "line}\n",
          LP_HEAD "Lead tail words over the measure onto the next line}\n"},

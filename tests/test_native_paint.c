@@ -2299,6 +2299,12 @@ static bool forwarded_pages(void)
                                                    : LITRYN_AUTHORED_EDIT_BEFORE_NEXT));
         const litryn_native_edit_cell cell_value = test_cell(frame.interaction.geometry, i / 2);
         const litryn_native_edit_cell *cell = &cell_value;
+        bool hangs;
+        CHECK(litryn_native_edit_hanging(frame.interaction.geometry, i / 2, &hangs) == LITRYN_OK);
+        if (hangs)
+        {
+            continue; /* No width to point at. */
+        }
         litryn_native_edit_hit caret;
         CHECK(litryn_native_edit_frame_point(
                   frame.interaction.geometry, edit.identity, stop.target, SIZE_MAX, stop.page,
