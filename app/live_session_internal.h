@@ -51,6 +51,10 @@ struct litryn_live_session
     litryn_allocator caller, allocator;
     litryn_held_text report_names;   /* Its last report's issues' labels. */
     litryn_vector report_diagnostic; /* Its last report's diagnostic, whole. */
+    /* The compile report of the preparation or measurement running now, released before it
+     * returns: here rather than in its frame, whose budget it would fill (docs/VALIDATION.md
+     * "Stack"). */
+    litryn_publication_compile_report compile_report;
     litryn_live_policy policy;
     /* The caller trusts the document's Lua: its graph runs the Lua-valued calls in options
      * (LANGUAGE §9); otherwise such a call is refused as needing trust. The grant is bound to

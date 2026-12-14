@@ -2124,6 +2124,15 @@ litryn_result litryn_native_edit_capture_create(
             bool bridge = g->suppressed || g->display_empty ||
                           (regioned ? at.layout_generated : g->inline_start == g->inline_end) ||
                           (turned && !bent);
+            /* The space a soft wrap hangs at its line's end shows nothing, but the place after it
+             * is that line's end (litryn_native_edit_hanging): a cell of its own, after the
+             * line's others, with a stop after it there as well as the next line's start. */
+            const size_t hangs_to = c->logical_start + c->logical_length;
+            const bool hanging = g->suppressed && !turned && cells.length > line_cells &&
+                                 g->inline_start == g->inline_end &&
+                                 c->direction != LITRYN_TYPESETTING_RTL &&
+                                 hangs_to == physical->logical_start + physical->logical_length &&
+                                 hangs_to < p->logical_start + p->logical_length;
             /* An authored character showing nothing that opens its paragraph (a joiner, an
              * untaken soft hyphen) has no stop before it to bridge from: it is a cell of its own,
              * with its two stops, so Delete at the paragraph's start takes it as the grapheme it
@@ -2140,7 +2149,11 @@ litryn_result litryn_native_edit_capture_create(
                 {
                     break;
                 }
-                bridge = !opening_empty;
+                /* Only a text's own space hangs: one inside inline maths is the formula's. */
+                bridge = !opening_empty &&
+                         !(hanging && target != SIZE_MAX &&
+                           ((const litryn_forward_target *)targets->targets.data)[target].kind ==
+                               LITRYN_FORWARD_TARGET_TEXT);
             }
             else if (regioned && at.edit_state == LITRYN_INSPECTION_EDIT_TARGET)
             {
@@ -2256,7 +2269,8 @@ litryn_result litryn_native_edit_capture_create(
                         .rtl = rtl,
                         .bent = bent,
                         .joined_before = joined,
-                        .joined_after = !apart};
+                        .joined_after = !apart,
+                        .paragraph_start = from == p->logical_start};
                     joined = !apart;
                     if (!k && from)
                     {
@@ -2382,7 +2396,8 @@ litryn_result litryn_native_edit_capture_create(
                 .bent = !bridge && bent,
                 .continuation = continuation,
                 .continued = continued,
-                .opening = opening};
+                .opening = opening,
+                .paragraph_start = !bridge && cell_start == p->logical_start};
             if (!bridge && c->logical_start)
             {
                 r = append_break(&s, targets, &cell, &visits, limits.construction_visits, &cells,

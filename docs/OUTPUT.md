@@ -259,8 +259,8 @@ Exact source carets live only in the session's capture.
 
 Flags (`src/native_inspection_packet.c`) mark RTL, suppression, kind, a GAP's right edge, word
 annotations at start and end (NONE, WORD_START, WORD_END, BOTH), `bent`, `continuation`,
-`continued`, `opening`, `joined_before`, `joined_after` and [selection units](#selection-units);
-other bits refuse. Kinds (`litryn_native_edit_cell_kind`):
+`continued`, `opening`, `joined_before`, `joined_after`, [selection units](#selection-units) and
+`paragraph_start` (the cell starts its paragraph); other bits refuse. Kinds (`litryn_native_edit_cell_kind`):
 
 - **TEXT_CLUSTER** (0).
 - **BLANK_PARAGRAPH** (1): a `\blankline` paragraph's line: no cluster, zero length, full measure,
@@ -533,7 +533,8 @@ file staging is [PUBLISHING_SDK](PUBLISHING_SDK.md#headless-checked-automation)'
 
 **Warnings** never block; a ready graph lists them located in source order
 (`litryn_publishing_view.warnings`): [LANGUAGE](LANGUAGE.md)'s (4001, 4002, 4006, 4040 to 4042,
-4047, 4061, 4067), a frame past its page's bleed or slug (4003), a frame with no text (4004), a word
+4047, 4061, 4067), a frame past its page's bleed or slug (4003), a frame with no text (4004), an object wholly past
+them (4005), a word
 list not supplied (4066), a placed PNG, JPEG or TIFF printing under 150 pixels per inch along an
 axis through every group's map (4015, once a file at its lowest placement,
 `litryn_native_scene_image_uses`) and PDF/X-4's 4020. Libraries and included files warn in their own

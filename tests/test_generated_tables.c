@@ -441,6 +441,74 @@ static bool wide_tables(void)
     return same;
 }
 
+/* Generated captions sit as their twins in source do (LANGUAGE §8): one line by its figure's or
+ * table's `align`, two lines as a paragraph, and one whose `for: \caption` style gives an `align`
+ * by that. Control: a generated figure of another `align` sets its caption elsewhere. */
+static bool generated_captions(void)
+{
+    static const char figures[] =
+        "\\figure(align: end){\\group(width: 20mm, height: 6mm){\\chart}\n\\caption{Ebb.}}\n\n"
+        "\\figure{\\caption{Above it.}\n\\group(width: 20mm, height: 6mm){\\chart}}\n\n"
+        "\\figure{\\group(width: 20mm, height: 6mm){\\chart}\n\\caption{" TEXT_WORDS "}}\n\n"
+        "\\table(align: start, width: 60mm){\\row{a | b}\n\\caption{Flood.}}";
+#define CAPTIONED(first) \
+    "doc.content{doc.figure{align = '" first "', body = {doc.group{width = 20 * mm, height = 6 " \
+    "* mm, body = doc.place{'chart'}}, doc.caption{body = 'Ebb.'}}}, doc.figure{body = " \
+    "{doc.caption{body = 'Above it.'}, doc.group{width = 20 * mm, height = 6 * mm, body = " \
+    "doc.place{'chart'}}}}, doc.figure{body = {doc.group{width = 20 * mm, height = 6 * mm, body " \
+    "= doc.place{'chart'}}, doc.caption{body = '" TEXT_WORDS "'}}}, doc.table{align = 'start', " \
+    "width = 60 * mm, body = {doc.row{body = {'a', 'b'}}, doc.caption{body = 'Flood.'}}}}"
+
+    CHECK(compare("captions", figures, "\\gen", CAPTIONED("end"), "Before.", "After.", "s", 0));
+    CHECK(document("generated-table-captions-start", CAPTIONED("start"), "Before.", "\\gen",
+                   "After.", "s", 0));
+    CHECK(!same_file("generated-table-captions-source.pdf", "generated-table-captions-start.pdf"));
+    declarations = "\\style(flush, for: \\caption, align: end)\n";
+    const bool styled =
+        compare("captions-styled", figures, "\\gen", CAPTIONED("end"), "Before.", "After.", "s", 0);
+    declarations = "";
+    CHECK(styled);
+    CHECK(!same_file("generated-table-captions-source.pdf",
+                     "generated-table-captions-styled-source.pdf"));
+#undef CAPTIONED
+    return true;
+}
+
+/* A line record writing no paint is the default line's black (LANGUAGE §5): on a frame, a block
+ * and a table, its edges, a row's rule and a named line, in source and in Lua, as the same record
+ * written with `paint: black`. Control: with `paint: none` the pages differ. */
+static bool paintless_lines(void)
+{
+#define LINED(paint) \
+    "\\let(bold: (" paint "width: 2pt))\n\\page(q, width: 60mm, height: 40mm){\\frame(f, x: 5mm, " \
+    "y: 5mm, width: 40mm, height: 20mm, stroke: (" paint "width: 2pt)){Words.}}\n"
+#define RULED(paint) \
+    "\\block(stroke: (" paint "width: 3pt)){Boxed.}\n\n\\table(stroke: (top: (" paint \
+    "width: 2pt), bottom: bold), row-rule: (" paint "dash: 2pt)){\n\\row{a | b}\n" \
+    "\\row{\\cell(stroke: (" paint "width: 2pt)){c} | d}\n}"
+
+    declarations = LINED("");
+    const bool drawn =
+        compare("paintless", RULED(""), "\\block(stroke: (width: 3pt)){Boxed.}\n\n\\gen",
+                "doc.table{stroke = {top = {width = 2 * pt}, bottom = 'bold'}, row_rule = {dash = "
+                "{2 * pt}}, body = {doc.row{body = {'a', 'b'}}, doc.row{body = {doc.cell{stroke = "
+                "{width = 2 * pt}, body = 'c'}, 'd'}}}}",
+                "Before.", "After.", "s", 0);
+    declarations = LINED("paint: black, ");
+    const bool black = document("generated-table-paintless-black", "doc.text('unused')", "Before.",
+                                RULED("paint: black, "), "After.", "s", 0);
+    declarations = LINED("paint: none, ");
+    const bool none = document("generated-table-paintless-none", "doc.text('unused')", "Before.",
+                               RULED("paint: none, "), "After.", "s", 0);
+    declarations = "";
+    CHECK(drawn && black && none);
+    CHECK(same_file("generated-table-paintless-source.pdf", "generated-table-paintless-black.pdf"));
+    CHECK(!same_file("generated-table-paintless-source.pdf", "generated-table-paintless-none.pdf"));
+#undef LINED
+#undef RULED
+    return true;
+}
+
 /* Names and counts have no ceiling in Lua either (DEVELOPMENT "No artificial limits"): a library
  * of a 90-byte qualifier whose Lua names its own 100-byte style, colour and artwork, an artwork
  * placed with 80 inputs, and a table of 300 columns each given its width, built in Lua, print as
@@ -1738,6 +1806,8 @@ int main(int argc, char **argv)
     ok &= generated_objects();
     ok &= long_table();
     ok &= wide_tables();
+    ok &= generated_captions();
+    ok &= paintless_lines();
     ok &= unbounded_lua();
     ok &= colour_inputs();
     ok &= library_outlines();

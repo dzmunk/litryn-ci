@@ -380,7 +380,7 @@ export const examples: Example[] = [
         filename: 'Shapes.litryn',
         source: shapes,
         tryThis:
-            'Choose Draw ellipse and drag on the page: Source writes a filled \\ellipse(…); press the rust swatch in Properties and it writes fill: rust. In Pages → Layers, under Shapes and artwork, rename leaf and press Rename: the \\let and both leaves follow.',
+            'Choose Draw ellipse and drag on the page: Source writes an \\ellipse(…) that draws its black outline; press the rust swatch in Properties and it writes fill: rust, a plain rust ellipse. In Pages → Layers, under Shapes and artwork, rename leaf and press Rename: the \\let and both leaves follow.',
     },
     {
         name: 'Lines',

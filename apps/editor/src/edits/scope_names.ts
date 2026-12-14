@@ -83,7 +83,7 @@ export const commandOptions: Readonly<Record<string, readonly string[]>> = Objec
     "ellipse": ["area", "fill", "height", "overprint", "stroke", "width", "wrap", "x", "y"],
     "endnote": ["id", "label-style", "mark-style", "numbering", "start"],
     "equation": ["id", "indent-after", "label-style", "numbering", "start"],
-    "figure": ["align", "anchor", "clip", "fit", "height", "id", "indent-after", "kind", "label-style", "numbering", "span", "start", "width"],
+    "figure": ["align", "anchor", "id", "indent-after", "kind", "label-style", "numbering", "span", "start"],
     "font": ["family", "file", "font-weight", "font-width", "index", "italic", "sha256"],
     "footnote": ["id", "label-style", "mark-style", "numbering", "start"],
     "format": ["baseline-shift", "caps", "color", "discretionary-ligatures", "figure-spacing", "figures", "font-family", "font-size", "font-weight", "font-width", "fractions", "horizontal-scale", "italic", "kerning", "language", "ligatures", "math-font", "ordinals", "overline", "overprint", "slant", "strike", "style", "swash", "text-stroke", "tracking", "underline", "vertical-scale"],

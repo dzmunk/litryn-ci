@@ -1191,6 +1191,16 @@ async function setSourcePane(browser, open) {
 export const openSourcePane = (browser) => setSourcePane(browser, true);
 export const closeSourcePane = (browser) => setSourcePane(browser, false);
 
+// Layers, shown by its tab until it has loaded: it loads once a frame has drawn it shown, and a
+// step that opens another tab of its panel at once (a page's row) may leave it never drawn.
+export async function openLayers(browser) {
+    await browser.reveal(hook('left.layers'));
+    await browser.clickElement(hook('left.layers'));
+    await browser.wait(() =>
+        browser.evaluate(`!document.querySelector(${jsHook('layers.panel')}).inert`),
+    );
+}
+
 // The browser-owned route redirects once to its tokenized page during load, so an evaluation
 // can land during that navigation. Only this readiness probe tolerates it.
 export async function awaitEditorLoaded(browser) {

@@ -7,7 +7,10 @@
 #include <string.h>
 
 /* Implementation safety bound, not a language limit. Includes expression,
- * structural and Content recursion. No unbounded native-stack recursion. */
+ * structural and Content recursion. No unbounded native-stack recursion. Its deepest admitted
+ * nesting, 61 inline commands in a paginate's paragraph, compiles whole in under 300 KiB of stack
+ * and is edited in a live session in under 512 KiB (tests litryn.stack_inline-61 and
+ * litryn.native_deep_edit; docs/VALIDATION.md "Stack"). */
 #define PARSER_DEPTH_LIMIT 64u
 
 typedef struct binding_context
@@ -2426,31 +2429,35 @@ static size_t parse_paragraph(parser *p, bool root, bool *neutral, unsigned char
         {
             litryn_parser_cursor next = p->cursor;
             const size_t newline = litryn_parser_newline(&next);
-            parser look = *p;
             litryn_parser_advance(&next, newline);
             const size_t comment_start = next.position;
             skip_comment_lines(&next);
+            /* The next line is looked at from the parser itself, its cursor moved there and back:
+             * a copy of the whole parser here would sit in every nesting level's frame. The
+             * lookahead restores everything else it changes, and the comment lines' dependency
+             * is recorded after it, as it was not yet when the line was looked at. */
+            const litryn_parser_cursor here = p->cursor;
+            p->cursor = next;
+            const bool ends = (!root && litryn_parser_peek(&next, 0) == '}') ||
+                              inspect_block(p) != CONTENT_BLOCK_PARAGRAPH ||
+                              block_command_prefix(next) != SIZE_MAX || standalone_ahead(p);
+            p->cursor = here;
             if (next.position != comment_start)
             {
                 lookahead_dependency(p, next.position);
             }
-            look.cursor = next;
-            if ((!root && litryn_parser_peek(&next, 0) == '}') ||
-                inspect_block(&look) != CONTENT_BLOCK_PARAGRAPH ||
-                block_command_prefix(next) != SIZE_MAX || standalone_ahead(&look))
+            if (ends)
             {
-                if (look.result != LITRYN_OK)
+                if (p->result != LITRYN_OK)
                 {
-                    p->result = look.result;
                     break;
                 }
                 *ending = newline == 2 ? 3u : peek(p) == '\r' ? 2u : 1u;
                 leaf(p, id, compact ? LITRYN_SYNTAX_SOFT_NEWLINE : LITRYN_SYNTAX_TRIVIA, newline);
                 break;
             }
-            if (look.result != LITRYN_OK)
+            if (p->result != LITRYN_OK)
             {
-                p->result = look.result;
                 break;
             }
             state.neutral = false;

@@ -40,8 +40,9 @@ async function targets(context: CommandContext): Promise<ReferenceTarget[] | str
     const { services } = context;
     const current = services.session.current;
     if (!current) return say('text.insert-needs-document');
-    const reply = await services.session.ask(() =>
-        services.post('outline', { document: current.document, revision: current.revision }),
+    const reply = await services.session.ask(
+        () => services.post('outline', { document: current.document, revision: current.revision }),
+        current,
     );
     if (services.session.current?.revision !== current.revision)
         return say('editor.changed-meanwhile');
