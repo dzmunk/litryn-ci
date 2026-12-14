@@ -399,17 +399,11 @@ outside one.
 Backspace at a text's start after a call standing apart from it with only spacing between (an
 anchored object, a generated block), or Delete at a text's end before one, takes that call whole
 with the spacing after it, the text moving up to its place
-(`litryn_general_edit_lone_call`). A call holding text of its own (a spread or a page written in
-the text, a figure with its caption, a table) is never taken so. Otherwise Backspace or Delete at a
-caret the planners refuse reaches the nearest stop before (after) it in its story's reading order
-whose range holds source, and deletes that range as a selection: an object, field or note's mark
-beside the caret goes whole, and a paragraph's edge joins through the general edit. At its story's
-first (last) place, at a table cell's edge, or where the join would reach across a call that is a
-thing of its own (a figure, a table, a spread, a block, an anchored object; not a text atom, an
-inline scope, a `\verb`, a field or a note's mark), through a figure's, a table's or a spread's
-edge (a paragraph after a figure into its caption), or would take text besides the character
-beside the caret (words after a brace left open), the key does nothing, as in Word
-(`litryn_general_edit_held_call`).
+(`litryn_general_edit_lone_call`). Otherwise Backspace or Delete at a caret the planners refuse
+reaches the nearest stop before (after) it in its story's reading order whose range holds source,
+and deletes that range as a selection: an object, field or note's mark beside the caret goes
+whole, and a paragraph's edge joins through the general edit. At its story's first (last) place,
+or at a table cell's edge, the key does nothing, as in Word.
 
 #### Clearing cells
 
@@ -537,15 +531,11 @@ and at a list's end an empty paragraph after the list goes. Deleting all of an i
 heading's end, moves the heading's closing to the paragraph's end (inline content only); Delete at
 the end of an ordinary paragraph before a heading or a list takes the heading's or first item's
 text into it, the list opening again before its other items; Delete at a heading's end before
-another heading, or Backspace at a heading's start after a heading of any level, joins the two, the
-first's options kept (the inverse of Enter's split); Backspace at a heading's start after an empty
-paragraph takes that paragraph, the inverse of Enter at the heading's start; after an ordinary
-paragraph, written apart or on the line before, the heading's text joins it as Word joins two
-paragraphs, the earlier one's kind kept: the heading goes, with the line endings that keep text
-written after it apart, and one space or tab at the seam stays (Delete at the paragraph's end gives
-the same bytes); after a block, the block's join below takes it. At the start of a heading that
-begins its text nothing is before it, and the key changes nothing. Backspace never takes a heading's
-kind away and leaves its text a paragraph of its own. Deleting all of a heading's or caption's text refuses here
+another heading, or Backspace at a heading's start after one of the same `level` and `style`,
+joins the two, the first's options kept (the inverse of Enter's split); Backspace at a heading's
+start after an empty paragraph takes that paragraph, the inverse of Enter at the heading's start;
+Backspace at any other heading's start makes it a plain paragraph, with the line endings that set
+it apart from text written beside it. Deleting all of a heading's or caption's text refuses here
 (UNSUPPORTED_EMPTY_BLOCK), the language having no empty heading (3301); the general edit then
 removes the heading for an empty paragraph, and leaves a caption `\caption{}`. Scopes stay as
 written; bytes the join would fuse refuse. The empty story's two-paragraph rewrite
@@ -781,38 +771,15 @@ strictly changes rank. Where they stand on two lines (a soft wrap, or a word hyp
 position is the next line's start, where typing appears, as Word's caret is: Right onto it stands
 there (downstream), Left onto it from that line stays there and the next Left leaves it, Home on
 that line gives it; only End (`litryn_native_edit_line_edge`) or a click there gives the line
-end's own place (upstream), the caret staying on the line clicked.
-
-Where a line wraps softly at a space, its end is after the space hanging there, as in Word: the
-space is a cell of no width with a stop after it (`litryn_native_edit_hanging`). Of places at one x
-of a line that end comes first (`place_before` in `src/native_edit.c`), so End, a click past the
-line's end (`litryn_native_edit_past_line_end`), Up, Down, Page Up and Page Down all put the caret
-there, drawn at the line's end (upstream); Home on the next line gives the same byte offset at that line's start
-(downstream). A click on the last letter's right half stands before the space. Shift+End selects
-through the space, and Right from the upstream place moves past the next line's first letter.
-Delete there takes that letter and the caret keeps its place while the line still wraps there;
-so does any Delete from within a line whose caret it leaves at that line's wrap: held, Delete takes
-word after word, and the caret leaves its line only with the letter before it
-(`litryn_authored_edit_post_selection.upstream`). A caret after text typed there stands at the next
-line's start, where the next letter appears. The paragraph composer breaks a paragraph's lines as a
-whole, so an edit may also re-break lines before the caret; `composer: line` keeps those still, and
-only the caret's own word may change lines, where the spaces after it no longer fit. A line ending in a hard break ends before the
-break and a hyphenated one after its hyphen, where Delete leaves the caret at the next line's
-start. A right-to-left or turned line's hanging space has no stop.
-
-At a target's end a Text caret continues into the adjacent Text of its navigation group (a
-read-only publication-local partition). Where two Texts of one paragraph meet (a format, a link)
-the two edges are one position, passed in one step. A paragraph's and a table cell's start and end
-are places of their own, as in Word, though the end of one and the start of the next share a
-logical offset (`paragraph_start`, `one_position` in `src/native_edit.c`): Right goes from one to
-the other and Left back, and a letter typed goes to the side the caret stands on. Fallback inspects
-only the immediate neighbour, through a blank, or line ±1. Up/Down pick the nearest x on the adjacent line of the group. A line with no cell (a list marker's) is crossed
+end's own place (upstream), the caret staying on the line clicked. At a target's end a Text caret
+continues into the adjacent Text of its navigation group (a read-only publication-local
+partition), skipping the shared boundary;
+fallback inspects only the immediate neighbour, through a blank, or line ±1. Up/Down pick the
+nearest x on the adjacent line of the group. A line with no cell (a list marker's) is crossed
 (`lines_adjacent` in `src/native_edit.c`). Adjacency is reading order through columns, lanes and
 bands; stretches of one row beside a wrap are one row, so a both-sides wrap in a one-line column
-steps stretch by stretch and one-line lanes of unequal heights can merge. Of two equally near places
-the left one is taken, and of those at one x the line's end, then the first in the text: Up and Down
-always move where the text has a line that way. A point or a word step whose meanings tie returns
-AMBIGUOUS; NONE, AMBIGUOUS and failure keep the range and preferred x.
+steps stretch by stretch and one-line lanes of unequal heights can merge. Different meanings tied
+return AMBIGUOUS; NONE, AMBIGUOUS and failure keep the range and preferred x.
 
 The shell keeps one signed i64 preferred x (BigInt), reset by pointer, horizontal moves and
 relocation, cleared by Escape, retirement and pagehide. Shift moves only the focus within its
@@ -840,14 +807,12 @@ seams (core has no utf8proc); container Enter and joins are tried first.
 ### Word movement, paste and committed input
 
 Ctrl+Left/Right (Option on macOS) move by the pinned Unicode default word algorithm over final
-target bytes, without dictionaries or `Intl.Segmenter`, to existing stops only: through the Texts of
-a paragraph, then to its end or start, and from there to the next paragraph's or table cell's start,
-or to the last word of the one before, an empty line being a place of its own. Shift extends the
-selection there. Ctrl+Backspace and Ctrl+Delete delete to the word stop in the target, one range
-deletion, or as plain keys at its edge; while an edit lands only plain deletions continue. A
-deletion the platform names no key for (an Android keyboard's `Unidentified`/229 with
-`deleteContentBackward`, `deleteContentForward`, `deleteWordBackward` or `deleteWordForward`) is the
-page's Backspace or Delete, by character or by word.
+target bytes, without dictionaries or `Intl.Segmenter`, to existing stops only. Ctrl+Backspace and
+Ctrl+Delete delete to the word stop in the target, one range deletion, or as plain keys at its edge;
+while an edit lands only plain deletions continue. A deletion the platform names no key for (an
+Android keyboard's `Unidentified`/229 with `deleteContentBackward`, `deleteContentForward`,
+`deleteWordBackward` or `deleteWordForward`) is the page's Backspace or Delete, by character or
+by word.
 
 Trusted paste reads only synchronous `clipboardData.getData('text/plain')`: at most 65,536 UTF-16
 units, then 65,536 UTF-8 bytes after CR/CRLF become LF; LF becomes a hard break, other controls but
@@ -1030,9 +995,7 @@ Style, generic, opaque or configured owners, declarations, comments, recovery an
 scopes are barriers that cannot be skipped. Two surviving sides become one Paragraph with their own
 paths (`x \underline{a[b}⏎⏎\emph{c]d} y` → `x \underline{a}\emph{d} y`), inventing no separator or
 mark; one survivor pass streams kept prefix and suffix in one state. Exterior bytes are unchanged
-(`1X⏎⏎Y. item`, X through Y, → `1. item`). A range from one Paragraph's end to
-another's start, holding only separators and empty lines, joins the two, text typed over it going
-between them.
+(`1X⏎⏎Y. item`, X through Y, → `1. item`). A range of only separators is no native range.
 
 | Source, range | Result | Caret |
 | --- | --- | --- |

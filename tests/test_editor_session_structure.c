@@ -666,12 +666,10 @@ static bool deletion_beside_structure(void)
                  "\\table{\\row{kl | mn}}\n\n\\blankline}}\n"},
         /* Enter over a selection beside the heading (enter_beside_structure has the rest). */
         {5, false, 8, true, NULL, DS_HEAD "a\n\nd\n\nef gh" DS_TAIL},
-        /* The general edit (EDITING "The general edit"): the selection of the heading's end and
-         * "ab cd"'s start joins the two, as Delete there does; a range whose two kept sides are
-         * spaces keeps one; from the heading's text the rest joins the heading; over the list it
-         * goes. */
-        {4, false, 4, true, "",
-         "\\style(b,leading:15pt)\n\\paginate(s){\\block(b){\\heading{Headab cd}\n\nef gh" DS_TAIL},
+        /* Refused, the bytes kept: Backspace at "ab cd"'s start reaches the heading. The general
+         * edit (EDITING "The general edit"): a range whose two kept sides are spaces keeps one;
+         * from the heading's text the rest joins the heading; over the list it goes. */
+        {4, false, 4, true, "", NULL},
         {7, false, 11, true, "", DS_HEAD "ab gh" DS_TAIL},
         {2, false, 6, true, "",
          "\\style(b,leading:15pt)\n\\paginate(s){\\block(b){\\heading{He cd}\n\nef gh" DS_TAIL},
@@ -856,19 +854,17 @@ static bool line_edges_beside_pictures(void)
         /* In the middle of the line: three line records, one line. */
         {LP_HEAD "Lead " LP_PICTURE " tail}\n", 0, 0, 13, LP_BACKSPACE,
          LP_HEAD "Lead " LP_PICTURE " tai}\n", LP_HEAD "}\n"},
-        /* Last on its line by a soft wrap, the text going on after it: End lands after the space
-         * the wrap hangs after it, at the line's end, and typing there writes at the next line's
-         * start (EDITING "Keyboard navigation"). */
+        /* Last on its line by a soft wrap, the text going on after it: End lands after it (the
+         * space after it is the wrap's) and typing there writes after its construct. */
         {LP_HEAD "Lead tail words over the " LP_PICTURE " extraordinarily long words follow}\n", 0,
-         0, 29, LP_TYPE,
-         LP_HEAD "Lead tail words over the " LP_PICTURE " Zextraordinarily long words follow}\n",
+         0, 28, LP_TYPE,
+         LP_HEAD "Lead tail words over the " LP_PICTURE "Z extraordinarily long words follow}\n",
          LP_HEAD "extraordinarily long words follow}\n"},
         /* First on its line by a soft wrap: Home on the second line lands before it; Delete
-         * there removes it and one of the two spaces that would collapse. That line's End is
-         * after the space its own wrap hangs. */
+         * there removes it and one of the two spaces that would collapse. */
         {LP_HEAD "Lead tail words over the measure " LP_PICTURE
                  " more words after it, wrapped onto the next line}\n",
-         1, 33, 66, LP_DELETE,
+         1, 33, 65, LP_DELETE,
          LP_HEAD "Lead tail words over the measure more words after it, wrapped onto the next "
                  "line}\n",
          LP_HEAD "Lead tail words over the measure onto the next line}\n"},
@@ -1951,8 +1947,7 @@ static bool closure_asked_once(void)
  * "Enter in a heading or a list item"): Backspace at the start of the text after a split heading,
  * or Delete at the heading's end, joins it back, as it does a heading split in two; an item joins
  * the item before it; Backspace at a heading's start removes the empty paragraph Enter left before
- * it, joins the heading's text to the paragraph or heading before it, the earlier one's kind kept,
- * and at its text's start changes nothing; Backspace on an empty item's
+ * it, and after other text makes the heading a plain paragraph; Backspace on an empty item's
  * caret line removes the item (the only one: the list becomes an empty paragraph, as Enter there).
  * Each equal to cold, one Undo step, Undo and Redo exact, the caret where the next key types; as
  * the session's default and as the worker runs it. */
@@ -1965,7 +1960,7 @@ static bool join_after_split(void)
         const char *source;
         size_t at; /* Logical. */
         bool after, forward;
-        const char *expected; /* NULL: the bytes stay as they were. */
+        const char *expected; /* NULL: refused. */
         size_t caret;
     } rows[] = {
         {EJ "\\heading{Hel}\n\nlo\n\nab}\n", 3, false, false, EJ "\\heading{Hello}\n\nab}\n", 3},
@@ -2039,22 +2034,12 @@ static bool join_after_split(void)
          EJ "\\heading(id: h, level: 2){Hello}\n\nab}\n", 3},
         {EJ "\\heading{Hel}\n\n\\heading(level: 3){lo}\n\nab}\n", 3, true, true,
          EJ "\\heading{Hello}\n\nab}\n", 3},
-        /* Backspace at a heading's start after an ordinary paragraph joins its text to it, as
-         * Word joins paragraphs, the earlier one's kind kept: the heading goes, with the line
-         * endings that keep text written after it apart, one space at the seam kept; after a
-         * heading of another kind the two join, the first's options kept; at the start of the
-         * text nothing changes, and Delete before it does as Backspace at it. "ab" 0-1, "Hello"
-         * 2-6; "Zero." 0-4, "Title" 5-9. */
-        {EJ "ab\n\n\\heading{Hello}}\n", 2, false, false, EJ "abHello}\n", 2},
-        {EJ "ab \n\n\\heading{Hello}\n\nef}\n", 2, false, false, EJ "ab Hello\n\nef}\n", 3},
-        {EJ "ab \n\n\\heading{Hello}\n\nef}\n", 2, true, true, EJ "ab Hello\n\nef}\n", 2},
+        /* Backspace at a heading's start after anything else makes it a plain paragraph, set apart
+         * from text written beside it. "ab" 0-1, "Hello" 2-6; "Zero." 0-4, "Title" 5-9. */
+        {EJ "ab\n\n\\heading{Hello}}\n", 2, false, false, EJ "ab\n\nHello}\n", 2},
         {EJ "\\heading{Hel}\n\n\\heading(level: 3){lo}\n\nab}\n", 3, false, false,
-         EJ "\\heading{Hello}\n\nab}\n", 3},
-        {EJ "Zero.\n\\heading{Title}\nOne.}\n", 5, false, false, EJ "Zero.Title\n\nOne.}\n", 5},
-        {EJ "\\heading(level: 2){In brief}\n\nab}\n", 0, false, false, NULL, 0},
-        {EJ "\\heading(h){Hel}\n\nlo\n\nab}\n", 3, false, false, EJ "\\heading(h){Hello}\n\nab}\n",
-         3},
-        {EJ "\n  \\heading{Hello}\n\n  ab}\n", 0, false, false, NULL, 0},
+         EJ "\\heading{Hel}\n\nlo\n\nab}\n", 3},
+        {EJ "Zero.\n\\heading{Title}\nOne.}\n", 5, false, false, EJ "Zero.\n\nTitle\n\nOne.}\n", 5},
         /* Across a \\quote's or \\block's edge, the earlier paragraph's style kept: its first
          * paragraph joins the text before (its header written again before the rest, or its
          * closing gone, a blank line keeping the text after apart), the text after joins its last.
@@ -2108,9 +2093,9 @@ static bool join_after_split(void)
             CHECK(key_delete(session, caret, rows[row].forward, 1, &committed));
             size_t length = 0;
             const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
-            const char *want = rows[row].expected ? rows[row].expected : rows[row].source;
-            if (committed != (rows[row].expected != NULL) || length != strlen(want) ||
-                memcmp(bytes, want, length))
+            if (committed != (rows[row].expected != NULL) ||
+                (committed && (length != strlen(rows[row].expected) ||
+                               memcmp(bytes, rows[row].expected, length))))
             {
                 fprintf(stderr, "join after split: row %zu mode %d %s [%.*s]\n", row, mode,
                         committed ? "committed" : "refused", (int)length, (const char *)bytes);

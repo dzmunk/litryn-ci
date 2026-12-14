@@ -2554,7 +2554,7 @@ litryn_result litryn_general_edit_plan(litryn_allocator allocator, const litryn_
 /* The calls lying whole in [from, to) below `id`, the outermost only: *count of them, the last's
  * extent in [*start, *end). */
 static litryn_result calls_within(const general_context *c, size_t id, size_t from, size_t to,
-                                  size_t *count, size_t *start, size_t *end, size_t *call)
+                                  size_t *count, size_t *start, size_t *end)
 {
     for (size_t child = first_child(c, id); child != LITRYN_SYNTAX_NONE;
          child = next_sibling(c, child))
@@ -2577,10 +2577,9 @@ static litryn_result calls_within(const general_context *c, size_t id, size_t fr
             ++*count;
             *start = info.start;
             *end = e;
-            *call = child;
             continue;
         }
-        r = calls_within(c, child, from, to, count, start, end, call);
+        r = calls_within(c, child, from, to, count, start, end);
         if (r != LITRYN_OK)
         {
             return r;
@@ -2655,37 +2654,6 @@ litryn_result litryn_general_edit_same_paragraph(const litryn_source *source, li
     }
 }
 
-/* Whether node `id` holds prose text of its own: a text run, not blank, at any depth outside
- * arguments, also in a body a missing brace leaves open. */
-static litryn_result holds_prose(const general_context *c, size_t id, bool *out)
-{
-    for (size_t child = first_child(c, id); child != LITRYN_SYNTAX_NONE && !*out;
-         child = next_sibling(c, child))
-    {
-        litryn_syntax_node_info info;
-        litryn_result r = node(c, child, &info);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-        if (info.kind == LITRYN_SYNTAX_RAW_CONTENT)
-        {
-            unsigned char b;
-            for (size_t i = info.start; !*out && i < info.start + info.length; ++i)
-            {
-                *out = byte_at(c, i, &b) && !blank(b);
-            }
-            continue;
-        }
-        r = info.kind == LITRYN_SYNTAX_ARGUMENTS ? LITRYN_OK : holds_prose(c, child, out);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-    }
-    return LITRYN_OK;
-}
-
 litryn_result litryn_general_edit_lone_call(const litryn_source *source, litryn_u64 revision,
                                             const litryn_syntax_tree *syntax, size_t from,
                                             size_t to, size_t *start, size_t *end, bool *found)
@@ -2705,152 +2673,12 @@ litryn_result litryn_general_edit_lone_call(const litryn_source *source, litryn_
                                .revision = revision,
                                .syntax = syntax,
                                .length = litryn_source_length(source)};
-    size_t count = 0, call = LITRYN_SYNTAX_NONE;
-    litryn_result r =
-        calls_within(&c, litryn_syntax_tree_root(syntax), from, to, &count, start, end, &call);
-    bool prose = false;
-    if (r == LITRYN_OK && count == 1)
-    {
-        r = holds_prose(&c, call, &prose);
-    }
-    *found = r == LITRYN_OK && count == 1 && !prose && blank_between(&c, from, *start) &&
+    size_t count = 0;
+    const litryn_result r =
+        calls_within(&c, litryn_syntax_tree_root(syntax), from, to, &count, start, end);
+    *found = r == LITRYN_OK && count == 1 && blank_between(&c, from, *start) &&
              blank_between(&c, *end, to);
     return r;
-}
-
-/* Whether [from, to) holds a blank line, which separates two paragraphs. */
-static bool blank_line_within(const general_context *c, size_t from, size_t to)
-{
-    size_t lines = 0;
-    unsigned char b, last = 0;
-    for (size_t i = from; i < to && lines < 2 && byte_at(c, i, &b); ++i)
-    {
-        lines = blank(b) ? lines + (b == '\r' || (b == '\n' && last != '\r')) : 0;
-        last = b;
-    }
-    return lines > 1;
-}
-
-/* Whether a join over [from, to) below `id` would take what it may not: a call that is a thing of
- * its own, a figure's, a table's or a spread's edge, or text: any when the range is `broken` by a
- * blank line, more than one character when not. */
-static litryn_result held_call_within(const general_context *c, size_t id, size_t from, size_t to,
-                                      bool broken, bool *out)
-{
-    for (size_t child = first_child(c, id); child != LITRYN_SYNTAX_NONE && !*out;
-         child = next_sibling(c, child))
-    {
-        litryn_syntax_node_info info;
-        litryn_result r = node(c, child, &info);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-        const size_t e = info.start + info.length;
-        if (e <= from || info.start >= to || info.kind == LITRYN_SYNTAX_TOKEN)
-        {
-            continue;
-        }
-        if (info.kind == LITRYN_SYNTAX_RAW_CONTENT)
-        {
-            /* Text a key would take besides the character beside the caret, as where a body a
-             * missing brace left open is read as markup between two paragraphs. Bytes past ASCII
-             * in a row count once: they may be one grapheme, or a malformed run's one stand-in. */
-            size_t shown = 0;
-            unsigned char b, last = 0;
-            for (size_t i = info.start > from ? info.start : from; i < e && i < to; ++i)
-            {
-                shown += byte_at(c, i, &b) && !blank(b) && (b < 0x80 || last < 0x80);
-                last = b;
-            }
-            *out = shown > (broken ? 0 : 1);
-            continue;
-        }
-        const bool whole = from <= info.start && e <= to &&
-                           (info.kind == LITRYN_SYNTAX_CONSTRUCT ||
-                            info.kind == LITRYN_SYNTAX_STANDALONE_CONSTRUCT);
-        if (whole && info.start == from && e == to)
-        {
-            /* The range's own call, unless it holds text of its own (a spread, a figure with
-             * its caption): an object or a field goes whole. */
-            r = holds_prose(c, child, out);
-            if (r != LITRYN_OK)
-            {
-                return r;
-            }
-            continue;
-        }
-        if (whole)
-        {
-            /* A text atom (`\blankline`, `\break`, `\space`…), an inline scope, a `\verb`, a
-             * field or a note's mark is part of the text it joins; any other call is a thing of
-             * its own. */
-            static const char *const inline_calls[] = {
-                "blankline", "break",       "space",      "newline",  "tab",    "verb",
-                "ref",       "page-number", "page-count", "footnote", "endnote"};
-            char name[GENERAL_NAME];
-            const size_t n = command_name(c, child, name);
-            *out = !name_is(name, n, inline_calls, sizeof(inline_calls) / sizeof(*inline_calls)) &&
-                   !name_is(name, n, inline_names, sizeof(inline_names) / sizeof(*inline_names));
-            continue;
-        }
-        /* Its first or last byte in the range, the call not whole in it. */
-        const bool crossed = (info.start >= from && info.start < to) || (e > from && e <= to);
-        if (crossed && (info.kind == LITRYN_SYNTAX_CONSTRUCT ||
-                        info.kind == LITRYN_SYNTAX_STANDALONE_CONSTRUCT))
-        {
-            /* A join reaching through a figure's, a table's or a spread's edge would bring text
-             * into it or out of it (a paragraph after a figure into its caption). */
-            static const char *const own[] = {"figure", "table", "spread", "page", "group"};
-            char name[GENERAL_NAME];
-            const size_t n = command_name(c, child, name);
-            if (name_is(name, n, own, sizeof(own) / sizeof(*own)))
-            {
-                *out = true;
-                continue;
-            }
-        }
-        r = held_call_within(c, child, from, to, broken, out);
-        if (r != LITRYN_OK)
-        {
-            return r;
-        }
-    }
-    return LITRYN_OK;
-}
-
-litryn_result litryn_general_edit_held_call(const litryn_source *source, litryn_u64 revision,
-                                            const litryn_syntax_tree *syntax, size_t from,
-                                            size_t to, bool *found)
-{
-    if (!source || !syntax || !found || from > to || to > litryn_source_length(source))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *found = false;
-    if (litryn_source_revision(source) != revision ||
-        litryn_syntax_tree_source_revision(syntax) != revision)
-    {
-        return LITRYN_ERROR_REVISION_MISMATCH;
-    }
-    const general_context c = {.source = source,
-                               .revision = revision,
-                               .syntax = syntax,
-                               .length = litryn_source_length(source)};
-    /* The range one call fills alone, spacing aside, is that call's (the object or field beside
-     * the caret, taken whole): it holds no other. */
-    size_t start = from, end = to;
-    unsigned char b;
-    while (start < end && byte_at(&c, start, &b) && blank(b))
-    {
-        ++start;
-    }
-    while (end > start && byte_at(&c, end - 1, &b) && blank(b))
-    {
-        --end;
-    }
-    return held_call_within(&c, litryn_syntax_tree_root(syntax), start, end,
-                            blank_line_within(&c, from, to), found);
 }
 
 size_t litryn_general_edit_count(const litryn_general_edit *g)

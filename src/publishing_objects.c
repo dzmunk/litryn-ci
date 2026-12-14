@@ -1688,9 +1688,8 @@ static litryn_result edge_record(collector *c, litryn_authored_handle stroke,
 
 /* A drawn shape's or a frame's paint (LANGUAGE §5): `fill:` a paint, and `stroke:` a paint, a
  * line's name or a line record of the parts `accepted`, merging by part with the default line:
- * 1pt, black, solid, butt caps, mitred joins, centred, no heads; on a `box`, also a record of its
- * edges. Unwritten, a line's stroke is the default line and any other's is none here (a drawn
- * shape given neither fill nor stroke gains its outline from its builder). */
+ * 1pt, solid, butt caps, mitred joins, centred, no heads; on a `box`, also a record of its edges.
+ * A line's stroke is black unless written; any other's is none. */
 litryn_result litryn_publish_shape_paint(collector *c, litryn_authored_handle fill,
                                          litryn_authored_handle stroke, unsigned accepted,
                                          bool line, bool box, litryn_publishing_graphic *g,
@@ -1737,11 +1736,6 @@ litryn_result litryn_publish_shape_paint(collector *c, litryn_authored_handle fi
         {
             paint = e.values[0];
             l->named = e.named;
-            if (!(l->line.written & LITRYN_LINE_PAINT))
-            {
-                stroked = true; /* The default line's black. */
-                litryn_color_builtin("black", NULL, line ? &g->ink : &g->stroke_ink);
-            }
             for (size_t part = 0; !e.named && part < LITRYN_LINE_PARTS; ++part)
             {
                 if (litryn_authored_handle_is_valid(e.bindings[part]))
@@ -2228,8 +2222,7 @@ litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, con
         TRY(litryn_publish_area_geometry(c, v[AREA], v + X, &g.area, g.lengths));
     }
 
-    /* A line's stroke is black unless written; any other shape's is the default line in black
-     * unless it has a fill or a stroke (below, once its styles are read). A `\\line` takes no
+    /* A line's stroke is black unless written; any other shape's is none. A `\\line` takes no
      * align, and a line, a path and a drawn outline take arrowheads. */
     enum
     {
@@ -2267,14 +2260,6 @@ litryn_result litryn_publish_graphic(collector *c, litryn_authored_handle h, con
         TRY(litryn_publish_corner_field(c, v[CORNER], &parts.corner));
     }
     TRY(litryn_publish_library_paint(c, h, library, box, &g, &parts));
-    if (!line && !library[1] && !litryn_authored_handle_is_valid(v[STROKE]) &&
-        !(g.paints & LITRYN_PUBLISHING_FILLED) && !parts.gradients.fill.count)
-    {
-        /* A shape given neither a stroke nor a fill that paints draws the default line as its
-         * outline, as a drawing program does. */
-        g.paints |= LITRYN_PUBLISHING_STROKED;
-        litryn_color_builtin("black", NULL, &g.stroke_ink);
-    }
     TRY(litryn_publish_part_rows(c->model, &parts, &g));
     if (styled)
     {

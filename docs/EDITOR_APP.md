@@ -133,7 +133,6 @@ served waits and is served after, in the order made, never refused for it; a com
 one turn, its render and update served before the next request (`serve`). A request whose page has
 gone (its connection closed) before its turn is dropped then, never served. The page's session sends
 one at a time too: a query, an Open or a reveal made while a request is in flight waits its turn.
-A read of a revision that an edit replaced while it waited is refused in the page, never sent.
 
 A problem travels as its code alone (`Problem = {code, from, to}`), its text that of
 [`protocol/problems.txt`](../protocol/problems.txt), the problems section of the one catalogue whose
@@ -331,10 +330,9 @@ hold quantities as reduced exact-inch triples, never doubles, and UINT64_MAX for
 reference. Generated frames follow source frames; there is one flow per `\paginate`; the document's
 style is the last style, `#document`, which no source spells and style operations write in
 `\document`; images and graphics are keyed by node `#N`, nodes in source pre-order, layers in paint
-order; a shared value carries what it spells whole, a gradient every stop; an artwork input's
-default or a use's value over 127 bytes, or a use's value written in another file, has empty text.
-The decoder checks lengths, names, canonical values, IDs, bounds, duplicates, complete acyclic
-same-story threads and acyclic style inheritance of any length.
+order; an artwork input's default or a use's value over 127 bytes, or a use's value written in
+another file, has empty text. The decoder checks lengths, names, canonical values, IDs, bounds,
+duplicates, complete acyclic same-story threads and acyclic style inheritance of any length.
 
 #### Pages, frames and objects
 
@@ -425,8 +423,8 @@ the way to break a line, though a caption holding one refuses Backspace and Dele
 takes it back) (`tests/editor_line_break_browser.mjs`). Collapsed deletion sends the key with its adjacent native range, widened to
 whole graphemes ([EDITING](EDITING.md#unicode-boundaries)). Paste goes through the checked literal
 planner (command-looking bytes stay literal; cross-owner joins refuse); a trusted paste while an
-edit lands may join the continuation at the exact relocated caret. Cut and Copy take their turn in
-the [continuation](#one-keyboard-owner), which a drop interrupts; preedit never becomes a paste.
+edit lands may join the continuation at the exact relocated caret. Cut, Copy and drop interrupt a
+continuation; preedit never becomes a paste.
 
 **Clipboard.** Copy in the page writes the text 30 extracts. Cut waits for that write, rechecks the
 exact selection, then submits one native range deletion; denial or a superseded selection changes
@@ -463,20 +461,11 @@ over before the page its last edit brought placed its caret begins a new continu
 does one typed while the session answers work that leaves the shown text as it is, above all the
 completion of pages an edit left pending (PUBLISHING "Pending pages"), which starts by itself: text,
 a paste, Enter, Backspace and Delete, over a selection too, wait for the page that work brings and
-land at its caret, while caret keys move the caret shown meanwhile. A command pressed on the page
-that edits at the selection or steps history (a format, an insert, a paragraph kind, Undo and Redo,
-as keys or as the phone's own input events, Copy and Cut; `turn` in `commands/registry.ts`) and
-Ctrl+A take their turn among the keys (`core/visual_turns.ts`): a command runs once what was typed
-before it has landed, at the selection the page then shows, and what is typed after it waits until
-the page shows what it did, at the selection it left. Undo and Redo pressed straight after one
-another run together, without waiting for each other's page. When what was typed before a command
-does not land, the command is not run, and the page says so. Deletion by word (Ctrl+Backspace,
-Ctrl+Delete) waits its turn too, its word found in the text as it then is.
+land at its caret, while caret keys move the caret shown meanwhile.
 `tests/editor_keyboard_owner_browser.mjs` proves it with replies held 500 ms in Chrome, with touch
 and mobile emulation, and in Firefox; `tests/editor_carried_keys_browser.mjs` presses caret keys
 between typing and a deletion, and `tests/editor_completion_keys_browser.mjs` types while a
-completion's reply is held, Strong, Undo, Cut, deletion by word and Ctrl+A among the keys, in both
-browsers.
+completion's reply is held, in both browsers.
 
 ### The field's text
 
@@ -562,8 +551,7 @@ round it, across pages and at any zoom; PageDown and PageUp move it about a view
 the view going with it. A move that reaches a page still pending (PUBLISHING "Pending pages"):
 Ctrl+Home, Ctrl+End or Ctrl+A whose story's edge may stand on one, or PageUp and PageDown whose
 view's worth of lines goes on to one, is handed to the editor, which completes every page and then
-makes it, so the caret is placed only on an exact page; what is typed after it lands after it, and
-a press of the pointer drops it.
+makes it, so the caret is placed only on an exact page; a move the person makes meanwhile drops it.
 Nothing else scrolls: after a wheel or scrollbar scroll the view stays where
 it was put until the caret next moves, and an edit made in Source leaves the page's view be
 (`tests/editor_caret_view_browser.mjs`). `tests/native_caret.mjs` and

@@ -259,8 +259,8 @@ Exact source carets live only in the session's capture.
 
 Flags (`src/native_inspection_packet.c`) mark RTL, suppression, kind, a GAP's right edge, word
 annotations at start and end (NONE, WORD_START, WORD_END, BOTH), `bent`, `continuation`,
-`continued`, `opening`, `joined_before`, `joined_after`, [selection units](#selection-units) and
-`paragraph_start` (the cell starts its paragraph); other bits refuse. Kinds (`litryn_native_edit_cell_kind`):
+`continued`, `opening`, `joined_before`, `joined_after` and [selection units](#selection-units);
+other bits refuse. Kinds (`litryn_native_edit_cell_kind`):
 
 - **TEXT_CLUSTER** (0).
 - **BLANK_PARAGRAPH** (1): a `\blankline` paragraph's line: no cluster, zero length, full measure,
@@ -324,10 +324,8 @@ turned line each their own), Home its least position, End its greatest.
 
 The [editor's units](EDITOR_APP.md#selection-by-unit) come from here. Capture gives each text cell
 the default Unicode 18 sentence boundaries (UAX #29, untailored) of its paragraph at its ends and
-whether it is the paragraph's first or last cell, where a sentence begins or ends too: no text of
-the paragraph lies beyond it, cut off by its frame or on a page still pending. Non-UTF-8 paragraphs
-get paragraph edges alone; only paragraphs with a new cell, or with text beyond their cells, are
-classified again. `litryn_edit_unit(stop, unit)`
+whether it is the paragraph's first or last cell; non-UTF-8 paragraphs get paragraph edges alone;
+only paragraphs with a new cell are classified again. `litryn_edit_unit(stop, unit)`
 (`litryn_native_edit_unit_range`) answers the word (0), sentence (1) or paragraph (2): a word keeps
 to its target (broken across lines, it is one), a sentence or paragraph crosses targets; generated
 text is never selected. `litryn_edit_unit_step` gives Ctrl+Down and Ctrl+Up,
@@ -535,8 +533,7 @@ file staging is [PUBLISHING_SDK](PUBLISHING_SDK.md#headless-checked-automation)'
 
 **Warnings** never block; a ready graph lists them located in source order
 (`litryn_publishing_view.warnings`): [LANGUAGE](LANGUAGE.md)'s (4001, 4002, 4006, 4040 to 4042,
-4047, 4061, 4067), a frame past its page's bleed or slug (4003), a frame with no text (4004), an object wholly past
-them (4005), a word
+4047, 4061, 4067), a frame past its page's bleed or slug (4003), a frame with no text (4004), a word
 list not supplied (4066), a placed PNG, JPEG or TIFF printing under 150 pixels per inch along an
 axis through every group's map (4015, once a file at its lowest placement,
 `litryn_native_scene_image_uses`) and PDF/X-4's 4020. Libraries and included files warn in their own

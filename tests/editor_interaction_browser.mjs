@@ -374,7 +374,7 @@ try {
         assert.match(beforePreference, /\n\\page\{\n  \\frame\(\n    frame1,\n/);
         assert.match(
             beforePreference,
-            /\\rectangle\(\n    x: [^,]+, y: [^,]+, width: [^,]+, height: \S+\n  \)/,
+            /\\rectangle\(\n    x: [^,]+, y: [^,]+, width: [^,]+, height: [^,]+,\n    fill: \(/,
         );
         await click(hook('view.declarations-compact'));
         await click(hook('file.name'));
@@ -390,7 +390,11 @@ try {
         await b.wait(async () => /\\rectangle\(x:252pt,/.test(await source()));
         await ready();
         const compactSource = await source();
-        assert(compactSource.includes('  \\rectangle(x:252pt,y:432pt,width:108pt,height:72pt)\n}'));
+        assert(
+            compactSource.includes(
+                '  \\rectangle(x:252pt,y:432pt,width:108pt,height:72pt,fill:(r:49,g:92,b:199))\n}',
+            ),
+        );
         await click(hook('edit.undo'));
         await b.wait(async () => (await source()) === beforePreference);
         await ready();

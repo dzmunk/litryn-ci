@@ -902,15 +902,7 @@ static litryn_result line_offset(builder *b, size_t ci_line, litryn_layout_unit 
      * edges do, as TeX's margin kerns set them: an end-aligned line's end edge past its end, a
      * centred line centred between its hangs. A line wider than its measure (its optical advance,
      * when fitted) stays at that edge: nothing is pushed out of the region's start. */
-    /* A paragraph's only line takes its lone placement, where it has one. */
-    const unsigned char placed =
-        l->paragraph < b->placement_count ? b->placements[l->paragraph] : 0;
-    const bool lone = (placed >> 2) &&
-                      (!ci_line || b->composed.lines[ci_line - 1].paragraph != l->paragraph) &&
-                      (ci_line + 1 >= b->composed.line_count ||
-                       b->composed.lines[ci_line + 1].paragraph != l->paragraph);
-    const unsigned char placement = lone ? (unsigned char)((placed >> 2) - 1) : placed & 3u;
-    if (placement && !fitted->justified)
+    if (l->paragraph < b->placement_count && b->placements[l->paragraph] && !fitted->justified)
     {
         const litryn_layout_unit left = fitted->optically_fitted ? m->left_protrusion : 0;
         const litryn_layout_unit right = fitted->optically_fitted ? m->right_protrusion : 0;
@@ -921,7 +913,10 @@ static litryn_result line_offset(builder *b, size_t ci_line, litryn_layout_unit 
         if (slack >= 0)
         {
             const bool rtl = (b->shaped.paragraphs[l->paragraph].base_level & 1u) != 0;
-            TRY(subtract(placement == 1 ? slack / 2 : rtl ? 0 : slack, left, &origin));
+            TRY(subtract(b->placements[l->paragraph] == 1 ? slack / 2
+                         : rtl                            ? 0
+                                                          : slack,
+                         left, &origin));
         }
     }
     *out = origin;

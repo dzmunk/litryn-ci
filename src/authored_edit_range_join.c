@@ -255,16 +255,10 @@ static litryn_result join_run(const litryn_authored_text_edit_request *r,
     return status;
 }
 
-static litryn_result block_seam_space(const litryn_authored_text_edit_request *r, size_t from,
-                                      size_t to, unsigned char *out,
-                                      litryn_authored_edit_measurement *work);
-
-/* Backspace at the start of a heading's text (EDITING "Enter in a heading or a list item"), as
- * Word joins a paragraph to the one before, the earlier one's kind kept: after a heading, the two
- * join, the first's options kept (the inverse of Enter's split); after an ordinary paragraph, the
- * heading's text joins it and the heading goes, with the line endings that set text after it
- * apart; at the start of its text the key changes nothing. After an empty paragraph, or anything
- * else, *out_applies stays false for the other planners. */
+/* Backspace at the start of a heading's text (EDITING "Enter in a heading or a list item"): after
+ * a heading of the same level and style, the two join, the inverse of Enter's split; else the
+ * heading becomes an ordinary paragraph, with the line endings that set it apart from text
+ * written beside it. */
 static litryn_result
 heading_start_join(litryn_allocator allocator, const litryn_authored_text_edit_request *r,
                    litryn_authored_content_scope scope, litryn_authored_edit_line_ending ending,
@@ -283,7 +277,7 @@ heading_start_join(litryn_allocator allocator, const litryn_authored_text_edit_r
     {
         return status;
     }
-    /* What stands before the heading, past the spaces between, in the heading's flow. */
+    /* The heading before, past the spaces between, in the heading's flow. */
     const size_t up = c && w->path[c - 1].kind == LITRYN_AUTHORED_PARAGRAPH ? c - 1 : c;
     litryn_authored_handle flow = litryn_authored_handle_null();
     status = join_flow(r->result, w, up, scope, &flow, &work);
@@ -297,79 +291,19 @@ heading_start_join(litryn_allocator allocator, const litryn_authored_text_edit_r
             break;
         }
     }
-    /* Text written before it in its own source paragraph is the paragraph before: ordinary
-     * text, it joins (else the other planners decide). */
-    bool shared = false, paragraph = false;
-    if (status == LITRYN_OK && end > 0)
-    {
-        const litryn_authored_handle owner = w->owners[c];
-        litryn_authored_handle child = litryn_authored_handle_null();
-        size_t index = 0;
-        status = litryn_edit_range_flow_child(r->result, owner, end - 1, &child, &index, &work);
-        shared =
-            status == LITRYN_OK && litryn_authored_handle_is_valid(child) && index < w->index[c];
-        paragraph = shared;
-        for (size_t i = w->index[c]; status == LITRYN_OK && paragraph && i-- > 0;)
-        {
-            litryn_authored_node_info info;
-            status = litryn_authored_result_child(r->result, owner, i, &child);
-            if (status == LITRYN_OK)
-            {
-                status = litryn_authored_result_node(r->result, child, &info);
-                ++work.authored_records_inspected;
-            }
-            if (status != LITRYN_OK || info.kind == LITRYN_AUTHORED_PARAGRAPH_SEPARATOR)
-            {
-                /* A separator between: the heading starts its own paragraph after all. */
-                shared = paragraph = i < index;
-                break;
-            }
-            if (i <= index)
-            {
-                status = join_inline(r->result, child, &paragraph, &work);
-            }
-        }
-        if (status == LITRYN_OK && shared && !paragraph)
-        {
-            return status;
-        }
-    }
-    litryn_authored_handle prior = litryn_authored_handle_null();
-    if (status == LITRYN_OK && end > 0 && !shared)
-    {
-        size_t index = 0;
-        status = litryn_edit_range_flow_child(r->result, flow, end - 1, &prior, &index, &work);
-    }
-    if (status != LITRYN_OK)
-    {
-        return status;
-    }
-    if (!shared && !litryn_authored_handle_is_valid(prior))
-    {
-        /* The heading starts its text: nothing is before it, as in Word. Within a block, the
-         * block's own join decides. */
-        if (up)
-        {
-            return LITRYN_OK;
-        }
-        *out_applies = true;
-        *out_plan = NULL;
-        *out_disposition = LITRYN_AUTHORED_EDIT_NOOP;
-        *out_capability = LITRYN_AUTHORED_EDIT_CAPABLE;
-        if (out_measurement)
-        {
-            *out_measurement = work;
-        }
-        return LITRYN_OK;
-    }
     /* An empty paragraph before: it goes, and the heading stays, as Word removes the empty
      * paragraph Enter at the heading's start left (the marker's own planner). */
-    if (!shared)
+    if (status == LITRYN_OK && end > 0)
     {
-        litryn_authored_handle other = prior;
+        litryn_authored_handle other = litryn_authored_handle_null();
+        size_t index = 0;
+        status = litryn_edit_range_flow_child(r->result, flow, end - 1, &other, &index, &work);
         litryn_authored_node_info info = {0};
-        status = litryn_authored_result_node(r->result, other, &info);
-        ++work.authored_records_inspected;
+        if (status == LITRYN_OK && litryn_authored_handle_is_valid(other))
+        {
+            status = litryn_authored_result_node(r->result, other, &info);
+            ++work.authored_records_inspected;
+        }
         if (status == LITRYN_OK && info.kind == LITRYN_AUTHORED_PARAGRAPH && info.child_count == 1)
         {
             status = litryn_authored_result_child(r->result, other, 0, &other);
@@ -391,28 +325,51 @@ heading_start_join(litryn_allocator allocator, const litryn_authored_text_edit_r
             }
         }
     }
-    /* A heading before: the two join, the first's options kept. */
     break_step before = {0};
     bool found = false;
-    if (status == LITRYN_OK && !shared)
+    if (status == LITRYN_OK && end > 0)
     {
         status = join_sibling(r, scope, flow, SIZE_MAX, end, LITRYN_AUTHORED_CORE_HEADING, &before,
                               NULL, &found, &work);
     }
-    /* Else an ordinary paragraph before: the heading's text joins it. */
-    size_t run_start = 0, run_end = 0;
-    if (status == LITRYN_OK && !found && !shared)
+    /* The same kind of heading: its level and style written alike. */
+    unsigned char mine[BREAK_HEADER], theirs[BREAK_HEADER];
+    size_t mine_length = 0, theirs_length = 0;
+    if (status == LITRYN_OK && found)
     {
-        status = join_run(r, flow, end - 1, &run_start, &run_end, &paragraph, &work);
+        litryn_authored_handle other = litryn_authored_handle_null();
+        size_t index = 0;
+        status = litryn_edit_range_flow_child(r->result, flow, end - 1, &other, &index, &work);
+        litryn_authored_node_info info;
+        if (status == LITRYN_OK && litryn_authored_handle_is_valid(other))
+        {
+            status = litryn_authored_result_node(r->result, other, &info);
+            ++work.authored_records_inspected;
+            if (status == LITRYN_OK && info.kind == LITRYN_AUTHORED_PARAGRAPH && info.child_count)
+            {
+                status =
+                    litryn_authored_result_child(r->result, other, info.child_count - 1, &other);
+            }
+        }
+        if (status == LITRYN_OK)
+        {
+            status = litryn_edit_range_heading_header(r, w->handles[c], mine, &mine_length, &work);
+        }
+        if (status == LITRYN_OK && litryn_authored_handle_is_valid(other))
+        {
+            status = litryn_edit_range_heading_header(r, other, theirs, &theirs_length, &work);
+        }
+        found = mine_length && mine_length == theirs_length && !memcmp(mine, theirs, mine_length);
     }
-    if (status != LITRYN_OK || (!found && !paragraph))
+    if (status != LITRYN_OK)
     {
         return status;
     }
+    *out_applies = true;
     const size_t heading_end = heading.whole.start + heading.whole.length;
     litryn_authored_plan_edit edits[2];
     size_t edit_count = 0, post = 0;
-    unsigned char kept = 0, tail[2 * 2];
+    unsigned char lines[2][4];
     if (found)
     {
         edits[edit_count++] = (litryn_authored_plan_edit){
@@ -421,15 +378,9 @@ heading_start_join(litryn_allocator allocator, const litryn_authored_text_edit_r
     }
     else
     {
-        /* One space or tab written at the seam stays; the heading's closing gives way to the
-         * line endings that keep text written after it a paragraph of its own. */
         size_t lead = 0, trail = 0;
-        status = block_seam_space(r, end, heading.whole.start, &kept, &work);
-        if (status == LITRYN_OK)
-        {
-            status = litryn_edit_range_heading_separation(r, heading.whole.start, heading_end,
-                                                          &lead, &trail, &work);
-        }
+        status = litryn_edit_range_heading_separation(r, heading.whole.start, heading_end, &lead,
+                                                      &trail, &work);
         if (status != LITRYN_OK)
         {
             return status;
@@ -437,18 +388,18 @@ heading_start_join(litryn_allocator allocator, const litryn_authored_text_edit_r
         const unsigned char *separator;
         size_t width;
         litryn_edit_single_line_ending_bytes(ending, &separator, &width);
-        for (size_t i = 0; i < trail && i < 2; ++i)
+        for (size_t i = 0; i < 2; ++i)
         {
-            memcpy(tail + i * width, separator, width);
+            memcpy(lines[0] + i * width, separator, width);
+            memcpy(lines[1] + i * width, separator, width);
         }
-        edits[edit_count++] =
-            (litryn_authored_plan_edit){end, heading.interior_start - end, &kept, kept ? 1u : 0u};
-        edits[edit_count++] =
-            (litryn_authored_plan_edit){heading.interior_end, heading_end - heading.interior_end,
-                                        tail, (trail < 2 ? trail : 2) * width};
+        edits[edit_count++] = (litryn_authored_plan_edit){
+            heading.whole.start, heading.interior_start - heading.whole.start, lines[0],
+            lead * width};
+        edits[edit_count++] = (litryn_authored_plan_edit){
+            heading.interior_end, heading_end - heading.interior_end, lines[1], trail * width};
         post = at - edits[0].delete_length + edits[0].insert_length;
     }
-    *out_applies = true;
     litryn_authored_edit_capability capability = LITRYN_AUTHORED_EDIT_CAPABLE;
     status =
         litryn_edit_join_inline_check(r->source, r->syntax, edits, edit_count, &work, &capability);

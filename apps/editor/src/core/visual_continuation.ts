@@ -1,23 +1,6 @@
 /** A caret key (an arrow, Home, End, PageUp or PageDown): an arrow by word or paragraph with
- * `unit`, Home and End to the story's edge with it, `a` with it the whole story; extending the
- * selection with `shift`. */
+ * `unit`, Home and End to the story's edge with it; extending the selection with `shift`. */
 export type CaretMove = { key: string; shift: boolean; unit: boolean };
-/** A command that takes its turn among the keys typed (core/visual_turns.ts): run in its turn, or
- * told it was dropped; one that `joins` runs with others that do straight after it. */
-export interface Turn {
-    readonly joins: boolean;
-    run(): Promise<void>;
-    dropped(): void;
-}
-/** What the person typed or pressed, waiting its turn. */
-export type Intention = {
-    text: string;
-    action: number;
-    /** A deletion by word: the word is found in its turn, in the text as it then is. */
-    word?: boolean;
-    paste?: boolean;
-    move?: CaretMove;
-};
 const CARET_KEYS = [
     'ArrowLeft',
     'ArrowRight',
@@ -38,35 +21,22 @@ export class VisualContinuation {
         text: string;
         bytes: number;
         action: number;
-        word?: boolean;
         separate?: boolean;
         move?: CaretMove;
-        turn?: Turn;
     }[] = [];
     /** A carried caret key has moved the page's caret since the last command: the selection it
      * made, a caret or a range, is the next command's. */
     moved = false;
-    /** What comes before the values: an intention that reaches a page still pending, held until
-     * every page is exact. */
-    private held: Intention | null = null;
     private bytes = 0;
-    /** Begun and not yet ended: what is typed on the page comes here. */
-    open = false;
-    /** A command has its turn: it acts for itself, as if nothing typed waited, and what is typed
-     * meanwhile waits for its end. */
-    commanding = false;
+    active = false;
     document = '';
     revision = '';
     recovery = '';
     recoveryActions: { text: string; action: number }[] = [];
-    /** Whether what is typed waits to land: a command, a render or a panel waits for it. */
-    get active() {
-        return this.open && !this.commanding;
-    }
     begin(document: string, revision: string) {
-        if (this.open || this.values.length || this.recovery || this.recoveryActions.length)
+        if (this.active || this.values.length || this.recovery || this.recoveryActions.length)
             return false;
-        this.open = true;
+        this.active = true;
         this.document = document;
         this.revision = revision;
         return true;
@@ -83,7 +53,7 @@ export class VisualContinuation {
     }
     private appendText(text: string, separate: boolean) {
         if (
-            !this.open ||
+            !this.active ||
             !text.length ||
             !text.isWellFormed() ||
             (separate ? /[\x00-\x08\x0b-\x1f\x7f]/ : /[\r\n\0]/).test(text)
@@ -98,8 +68,8 @@ export class VisualContinuation {
     }
     appendMove(move: CaretMove) {
         if (
-            !this.open ||
-            !(CARET_KEYS.includes(move?.key) || (move?.key === 'a' && move.unit)) ||
+            !this.active ||
+            !CARET_KEYS.includes(move?.key) ||
             (move.key.startsWith('Page') && move.unit) ||
             this.values.length === this.maxEvents
         )
@@ -112,46 +82,16 @@ export class VisualContinuation {
         });
         return true;
     }
-    /** Puts `intention` before everything that waits; false when one is held there already. */
-    hold(intention: Intention) {
-        if (!this.open || this.held) return false;
-        this.held = intention;
-        return true;
-    }
-    /** Enter 1, Backspace 2 or Delete 3; `word`: the deletion takes a word. */
-    appendAction(action: number, word = false) {
-        if (
-            !this.open ||
-            !(word ? [2, 3] : [1, 2, 3]).includes(action) ||
-            this.values.length === this.maxEvents
-        )
+    appendAction(action: number) {
+        if (!this.active || ![1, 2, 3].includes(action) || this.values.length === this.maxEvents)
             return false;
-        this.values.push({ text: '', bytes: 0, action, ...(word ? { word } : {}) });
+        this.values.push({ text: '', bytes: 0, action });
         return true;
-    }
-    appendTurn(turn: Turn) {
-        if (!this.open || this.values.length === this.maxEvents) return false;
-        this.values.push({ text: '', bytes: 0, action: 0, turn });
-        return true;
-    }
-    /** The next intention when it is a command, taken. */
-    takeTurn() {
-        return this.open && !this.held && this.values[0]?.turn ? this.values.shift()!.turn! : null;
-    }
-    /** The next intention when it is a command that joins the one running, taken. */
-    takeJoining() {
-        return this.values[0]?.turn?.joins ? this.takeTurn() : null;
     }
     // A paste is its own command and no key typed: it names no typing run (EDITOR_APP "Typing
     // and Undo").
-    takeCommand(): Intention | null {
-        if (!this.open) return null;
-        if (this.held) {
-            const held = this.held;
-            this.held = null;
-            return held;
-        }
-        if (!this.values.length || this.values[0].turn) return null;
+    takeCommand(): { text: string; action: number; paste?: boolean; move?: CaretMove } | null {
+        if (!this.active || !this.values.length) return null;
         if (this.values[0].action || this.values[0].move) return this.values.shift()!;
         if (this.values[0].separate) {
             const value = this.values.shift()!;
@@ -165,7 +105,6 @@ export class VisualContinuation {
             !this.values[0].action &&
             !this.values[0].separate &&
             !this.values[0].move &&
-            !this.values[0].turn &&
             // Typing coalesces into commands of about 64 KiB; one larger value goes alone.
             (!text.length || this.values[0].bytes <= 65536 - bytes)
         ) {
@@ -181,11 +120,10 @@ export class VisualContinuation {
     nextAction() {
         return this.values.length ? this.values[0].action : -1;
     }
-    /** How many of the next intentions are `action`, by character. */
     countAction(action: number) {
         let count = 0;
         for (const value of this.values) {
-            if (value.action !== action || value.word || value.move || value.turn) break;
+            if (value.action !== action || value.move) break;
             count++;
         }
         return count;
@@ -200,30 +138,23 @@ export class VisualContinuation {
     }
     interrupt(uncertain = '') {
         this.recovery = uncertain + this.values.map((v) => v.text).join('');
-        // A caret key moves nothing in the text kept, and a command is told it was not run.
-        const kept = [
-            ...(this.held ? [this.held] : []),
-            ...this.values.filter((v) => !v.turn),
-        ].filter((v) => !v.move);
-        const turns = this.values.flatMap((v) => v.turn ?? []);
+        // A caret key moves nothing in the text kept.
+        const kept = this.values.filter((v) => !v.move);
         this.recoveryActions = kept.some((v) => v.action)
             ? kept.map(({ text, action }) => ({ text, action }))
             : [];
         this.values = [];
-        this.held = null;
         this.bytes = 0;
-        this.open = false;
+        this.active = false;
         this.moved = false;
-        for (const turn of turns) turn.dropped();
-        return turns.length;
     }
     finish() {
-        if (this.held || this.values.length) throw Error('Unsent continuation');
-        this.open = false;
+        if (this.values.length) throw Error('Unsent continuation');
+        this.active = false;
         this.moved = false;
     }
     get pending() {
-        return this.values.length + (this.held ? 1 : 0);
+        return this.values.length;
     }
     get pendingBytes() {
         return this.bytes;

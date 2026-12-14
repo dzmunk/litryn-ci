@@ -9,7 +9,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
-import { withEditorBrowser, awaitShownPage, openLayers } from './editor_browser_driver.mjs';
+import { withEditorBrowser, awaitShownPage } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
@@ -177,7 +177,8 @@ try {
         await awaitShownPage(b);
         await open(document_);
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
-        await openLayers(b);
+        // Layers loads when its tab first shows.
+        await click(hook('left.layers'));
         await click(`${hook('pages.list')} button`);
 
         stage = 'rows are the tree, front first';

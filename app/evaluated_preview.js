@@ -42,21 +42,6 @@ const caretMove = (event) => {
     if (event.altKey || (!unit && (event.ctrlKey || event.metaKey))) return false;
     return { key: event.key, shift: event.shiftKey, unit };
 };
-// The letter pressed with Ctrl alone (Cmd on a Mac), in lower case, or ''.
-const controlLetter = (event) => {
-    const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
-    const unit = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
-    return unit && !event.altKey && !event.shiftKey ? event.key.toLowerCase() : '';
-};
-// Ctrl+A selects the caret's story: carried in its turn as a caret key's move is.
-const STORY_MOVE = Object.freeze({ key: 'a', shift: false, unit: true });
-// Whether Backspace or Delete deletes by word, as Word does: with Ctrl (Option on a Mac).
-const deletesWord = (event) =>
-    !event.metaKey &&
-    (/Mac|iPhone|iPad|iPod/.test(navigator.platform)
-        ? event.altKey && !event.ctrlKey
-        : event.ctrlKey && !event.altKey);
-const HISTORY_INPUT = ['historyUndo', 'historyRedo'];
 const litrynKeyboard = (() => {
     let sink = null,
         transport = null;
@@ -85,26 +70,16 @@ const litrynKeyboard = (() => {
             editor.pending?.(window, 'cancel');
         } else if (action) {
             event.preventDefault();
-            if (!event.isTrusted || event.isComposing) return;
-            const plain = !event.ctrlKey && !event.altKey && !event.metaKey;
-            if (action !== 1 && deletesWord(event)) editor.pending?.(window, 'word', action);
-            else if (plain && action === 1 && event.shiftKey) editor.pending?.(window, 'break');
-            else if (plain) editor.pending?.(window, 'action', action);
-        } else if (['a', 'c', 'x'].includes(controlLetter(event))) {
-            event.preventDefault();
-            if (!event.isTrusted || event.isComposing) return;
-            const letter = controlLetter(event);
-            if (letter === 'a') editor.pending?.(window, 'move', STORY_MOVE);
-            else void editor.clipboard?.(window, letter === 'x');
+            if (
+                event.isTrusted &&
+                !event.isComposing &&
+                !event.shiftKey &&
+                !event.ctrlKey &&
+                !event.altKey &&
+                !event.metaKey
+            )
+                editor.pending?.(window, 'action', action);
         }
-    };
-    // A phone's or the browser's own Undo and Redo, as the keys' (`between`).
-    const historyBetween = (event) => {
-        const editor = host();
-        if (bound() || !editor || !HISTORY_INPUT.includes(event.inputType)) return;
-        event.preventDefault();
-        if (event.isTrusted && !event.isComposing)
-            editor.history?.(window, event.inputType === 'historyRedo');
     };
     const create = () => {
         sink = document.createElement(typeof EditContext === 'function' ? 'div' : 'textarea');
@@ -139,11 +114,10 @@ const litrynKeyboard = (() => {
             remove: (forward, word) => {
                 const b = bound();
                 if (b) b.remove?.(forward, word);
-                else host()?.pending?.(window, word ? 'word' : 'action', forward ? 3 : 2);
+                else if (!word) host()?.pending?.(window, 'action', forward ? 3 : 2);
             },
         });
         sink.addEventListener('keydown', between);
-        sink.addEventListener('beforeinput', historyBetween, { capture: true });
     };
     return Object.freeze({
         /** The field and its adapter, made once. */
@@ -188,7 +162,6 @@ let litrynHeldPress = null;
 // The caret shown, by its stops, each stop's place and the document and revision it stands in. A
 // later publication of that same revision (pages left pending completed, PUBLISHING "Pending
 // pages") takes it where it stands, its stops being the same, rather than the edit's relocation.
-// No stops: the person took the caret away.
 let litrynShownCaret = null;
 const litrynHoldPress = (press) => {
     litrynHeldPress = press;
@@ -223,8 +196,8 @@ const litrynBuildPreview = async (
               history: (win, redo) => {
                   if (associated()) rawEditorHost.history(win, redo);
               },
-              clipboard: (win, cut) =>
-                  associated() ? rawEditorHost.clipboard(win, cut) : Promise.resolve(),
+              clipboard: (win, target, cut) =>
+                  associated() ? rawEditorHost.clipboard(win, target, cut) : Promise.resolve(),
               keydown: (win, event) => (associated() ? rawEditorHost.keydown(win, event) : false),
               typed: (win, kind) => {
                   if (associated()) rawEditorHost.typed?.(win, kind);
@@ -630,30 +603,19 @@ const litrynBuildPreview = async (
         if (!keepPaint) geometry.editClear();
         touchSelection?.update();
     };
-    // The person took the caret away (Escape, a press on no text, Document Settings): a later
-    // publication of this same revision brings none back.
-    const dropCaret = () => {
-        editClear();
-        litrynShownCaret = {
-            document: location.pathname.split('/')[3],
-            revision: data.revision,
-            stops: null,
-        };
-    };
     // Copy, or Cut, of the selection through the editor (Ctrl+C/X, the sink's own copy and cut, a
     // finger's menu).
     const toClipboard = (cut) => {
-        // While an edit lands or pages complete, it waits for the selection the page shows next.
-        const waits = pendingInput() || !!editorHost?.settling(window);
-        if (inputTransport?.observe().hasIntent || (editController && !waits)) {
+        if (editController || inputTransport?.observe().hasIntent) {
             editorHost?.report?.(window, 'Clipboard refused: finish pending native input first.');
             return;
         }
-        if (!editorHost || !(waits || window.litrynPreview?.commandSelection(pageToken))) {
+        const target = window.litrynPreview?.commandSelection(pageToken);
+        if (!target || !editorHost?.clipboard) {
             editorHost?.report?.(window, 'Clipboard refused: select current native text.');
             return;
         }
-        void editorHost.clipboard(window, cut);
+        void editorHost.clipboard(window, target, cut);
     };
     const editHit = (result) => {
         if (!editable) return;
@@ -912,15 +874,6 @@ const litrynBuildPreview = async (
             if (active && !continuing && associated()) inputSink.focus({ preventScroll: true });
         }
     };
-    // The stop a deletion from `focus` reaches, or null at a text's edge. By word it takes the
-    // text to the word edge Ctrl+Left or Ctrl+Right reaches in the caret's own text; with none
-    // there (a text's edge) it deletes as the plain key does, joining paragraphs.
-    const deletionStop = (focus, forward, word) => {
-        const edge = word ? geometry.wordMove(focus, forward ? 1 : 0) : null;
-        return edge !== null && geometry.stop(edge).target === geometry.stop(focus).target
-            ? edge
-            : geometry.adjacent(focus, forward);
-    };
     // Backspace (forward false) or Delete at the selection, by character or by word: the page's
     // keys and a keyboard's deletion that names no key (an Android keyboard's `beforeinput`
     // `deleteContentBackward` or `deleteWordBackward` after key 229, EDITOR_APP "One
@@ -929,7 +882,9 @@ const litrynBuildPreview = async (
         if (!active) return;
         const action = forward ? 3 : 2;
         if (handOverEdit()) {
-            editorHost.pending(window, word ? 'word' : 'action', action);
+            // The continuation deletes by character; a word deletion waits for its caret.
+            if (word) refuseKey();
+            else editorHost.pending(window, 'action', action);
             return;
         }
         if (!nativeSelection || editController) {
@@ -939,14 +894,21 @@ const litrynBuildPreview = async (
         // Its neighbour's frame is unknown until the page is placed: the editor's
         // continuation takes the key and applies it at the caret then.
         if (nativeSelection.collapsed && framesPending()) {
-            if (editorHost) editorHost.defer(window, action, word);
+            if (editorHost && !word) editorHost.defer(window, action);
             else line('Edit refused', updating);
             return;
         }
         try {
             if (nativeSelection.collapsed) {
                 const focus = nativeSelection.focus;
-                const next = deletionStop(focus, forward, word);
+                // A word deletion takes the text to the word edge Ctrl+Left or Ctrl+Right reaches
+                // in the caret's own text; with none there (a text's edge) it deletes as the
+                // plain key does, joining paragraphs.
+                const edge = word ? geometry.wordMove(focus, forward ? 1 : 0) : null;
+                const next =
+                    edge !== null && geometry.stop(edge).target === nativeSelection.target
+                        ? edge
+                        : geometry.adjacent(focus, forward);
                 // Typed: held, its deletions are one Undo step (EDITOR_APP "Typing and Undo").
                 if (next === null) {
                     void submit('', action, nativeSelection, null, nativeSelection, true);
@@ -1042,7 +1004,11 @@ const litrynBuildPreview = async (
             inputSink.addEventListener(
                 'beforeinput',
                 (event) => {
-                    if (!associated() || !HISTORY_INPUT.includes(event.inputType)) return;
+                    if (
+                        !associated() ||
+                        (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo')
+                    )
+                        return;
                     event.preventDefault();
                     if (
                         event.isTrusted &&
@@ -1083,7 +1049,7 @@ const litrynBuildPreview = async (
             if (event.key === 'Escape') {
                 event.preventDefault();
                 if (pendingInput()) editorHost.pending(window, 'cancel');
-                dropCaret();
+                editClear();
                 return;
             }
             // A caret key moves the caret here, or is carried while an edit lands (EDITOR_APP
@@ -1121,7 +1087,10 @@ const litrynBuildPreview = async (
             }
             if (event.key === 'Backspace' || event.key === 'Delete') {
                 event.preventDefault();
-                const word = deletesWord(event);
+                // Ctrl+Backspace and Ctrl+Delete (Option on a Mac) delete by word, as Word does.
+                const word =
+                    !event.metaKey &&
+                    (mac ? event.altKey && !event.ctrlKey : event.ctrlKey && !event.altKey);
                 if (
                     event.isTrusted &&
                     !event.isComposing &&
@@ -1132,14 +1101,31 @@ const litrynBuildPreview = async (
                 return;
             }
             if (event.ctrlKey || event.altKey || event.metaKey) {
-                const letter = controlLetter(event);
-                if (letter === 'v') return;
-                event.preventDefault();
-                if (letter === 'a') {
-                    if (!event.isTrusted || event.isComposing || !active) return;
-                    if (handOver()) editorHost.pending(window, 'move', STORY_MOVE);
-                    else selectStory();
-                } else if (letter === 'c' || letter === 'x') clipboard(event);
+                const paste =
+                    event.key.toLowerCase() === 'v' &&
+                    !event.altKey &&
+                    !event.shiftKey &&
+                    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+                const all =
+                    event.key.toLowerCase() === 'a' &&
+                    !event.altKey &&
+                    !event.shiftKey &&
+                    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
+                if (all) {
+                    event.preventDefault();
+                    if (event.isTrusted && !event.isComposing && active) selectStory();
+                    return;
+                }
+                if (!paste) {
+                    event.preventDefault();
+                    if (
+                        !event.altKey &&
+                        !event.shiftKey &&
+                        (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
+                        ['c', 'x'].includes(event.key.toLowerCase())
+                    )
+                        clipboard(event);
+                }
                 return;
             }
         });
@@ -1308,13 +1294,13 @@ const litrynBuildPreview = async (
     };
     // A caret key whose move reaches a page still pending goes to the editor, which completes
     // every page and then makes it here (EDITOR_APP "The caret"): the caret is placed only on an
-    // exact page, never by a pending page's geometry.
+    // exact page, never by a pending page's geometry. A move made once they are never waits again.
     const awaitPages = (move) => {
-        if (!editorHost || !litrynPreviewLifetime.pendingPages) return false;
+        if (!editorHost || move.completed) return false;
         editorHost.complete(window, { key: move.key, shift: !!move.shift, unit: !!move.unit });
         return true;
     };
-    const selectStory = (move = STORY_MOVE) => {
+    const selectStory = (move = { key: 'a', shift: false, unit: true }) => {
         if (!nativeSelection || editController) {
             refuseKey();
             return;
@@ -1413,7 +1399,10 @@ const litrynBuildPreview = async (
                 : paragraph
                   ? paragraphKey(focus, direction === 3, shift)
                   : geometry.move(focus, direction, preferredX);
-            if (navigable(next))
+            if (
+                navigable(next) &&
+                (!shift || !word || geometry.stop(next).target === nativeSelection.target)
+            )
                 setRange(shift ? nativeSelection.anchor : next, next, direction >= 2 && !paragraph);
         } catch (error) {
             line('Navigation refused', error.message);
@@ -1479,12 +1468,12 @@ const litrynBuildPreview = async (
                 return;
             }
             if (!result?.caret) {
-                if (!event.shiftKey) dropCaret();
+                if (!event.shiftKey) editClear();
                 if (result?.refused) textRefused?.(result.refused);
                 return;
             }
             if (refusedStop(result.caret.id)) {
-                if (!event.shiftKey) dropCaret();
+                if (!event.shiftKey) editClear();
                 refuseStop(result.caret.id);
                 return;
             }
@@ -1829,10 +1818,15 @@ const litrynBuildPreview = async (
                 )
             )
                 return false;
-            moveCaret({ key: move.key, shift: !!move.shift, unit: !!move.unit });
+            moveCaret({
+                key: move.key,
+                shift: !!move.shift,
+                unit: !!move.unit,
+                completed: !!move.completed,
+            });
             return true;
         },
-        deletionSelection: (token, forward, count = 1, word = false) => {
+        deletionSelection: (token, forward, count = 1) => {
             if (
                 token !== pageToken ||
                 !active ||
@@ -1850,7 +1844,7 @@ const litrynBuildPreview = async (
             // Coalesce only a bounded run of existing target-local deletion
             // edges. A Paragraph/blank boundary needs a separate fresh commit.
             while (consumed < count) {
-                const next = deletionStop(focus, forward, word);
+                const next = geometry.adjacent(focus, forward);
                 if (next === null) break;
                 // A refused frame's text is not deleted from here, as the page's own key.
                 if (refusedStop(next)) {
@@ -1957,8 +1951,7 @@ const litrynBuildPreview = async (
                 shown.revision === data.revision
             )
                 try {
-                    if (!shown.stops) kept = true;
-                    else if (shown.stops.every((stop, i) => stopPlace(stop) === shown.places[i])) {
+                    if (shown.stops.every((stop, i) => stopPlace(stop) === shown.places[i])) {
                         setRange(shown.stops[0], shown.stops[1], false, activate);
                         kept = true;
                     }
@@ -2097,7 +2090,7 @@ const litrynBuildPreview = async (
         },
         // Layers hid the caret's frame: this workspace retires it. No source effect.
         clearSelection: () => {
-            if (active && !editController) dropCaret();
+            if (active && !editController) editClear();
         },
         selectionState: () => ({
             framesKnown: frameList !== null,

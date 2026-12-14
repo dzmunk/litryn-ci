@@ -292,17 +292,15 @@ export function createServices(root: ServiceRoot, parts: Parts) {
 
 /** Where a document's caret goes when it loads: the worker maps it, Source's text measures it. */
 function loadCaretDeps(root: ServiceRoot, parts: Parts) {
-    const reveal = (body: { document: string; revision: string } & Record<string, unknown>) =>
-        parts.session.ask(
-            () =>
-                parts.transport.post('reveal', {
-                    kind: 'format',
-                    component: false,
-                    wrapper: 0,
-                    state: 0,
-                    ...body,
-                }),
-            body,
+    const reveal = (body: Record<string, unknown>) =>
+        parts.session.ask(() =>
+            parts.transport.post('reveal', {
+                kind: 'format',
+                component: false,
+                wrapper: 0,
+                state: 0,
+                ...body,
+            }),
         );
     return {
         current: () => parts.session.current,

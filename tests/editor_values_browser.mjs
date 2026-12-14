@@ -260,14 +260,7 @@ try {
         // Colour values (LANGUAGE §5): a swatch names a shape's fill, and a colour's
         // definition changes every reader; each is one Undo step.
         stage = 'swatches name a colour, and its definition changes every reader';
-        // Beside the example's own colours, a gradient of many stops and a name with letters past
-        // ASCII.
-        const spread = Array.from({ length: 40 }, (_, k) => (k % 2 ? 'sand' : 'rust'));
-        const swatched = (await fs.readFile('examples/swatches.litryn', 'utf8')).replace(
-            '  shore: (',
-            `  spread: \\linear-gradient([${spread.join(', ')}], angle: 90deg),\n  place: "Ærø",\n  shore: (`,
-        );
-        assert(swatched.includes('spread: '));
+        const swatched = await fs.readFile('examples/swatches.litryn', 'utf8');
         const colours = path.join(directory, 'swatches.litryn');
         await fs.writeFile(colours, swatched);
         await b.files(hook('file.open-input'), [colours]);
@@ -288,23 +281,6 @@ try {
         await b.wait(async () => (await handleAt(12 / 25.4, 30 / 25.4)) !== null);
         const marker = await handleAt(12 / 25.4, 30 / 25.4);
         await b.click(marker.x, marker.y);
-        // Each stop is in the swatch, in the shape's list and in Shared values.
-        for (const chip of [
-            jsHook('graphic.swatches', ' [data-swatch="spread"] > span'),
-            `${jsHook('shared-value.list', ' [data-shared-value="spread"] ')}+${jsHook('shared-value.swatch')}`,
-        ]) {
-            const stops = await b.evaluate(
-                `(getComputedStyle(document.querySelector(${chip})??document.documentElement).backgroundImage.match(/rgb\\(/g)??[]).length`,
-            );
-            assert.equal(stops, spread.length, `the gradient's swatch paints ${stops} stops`);
-        }
-        // A definition's field holds its source's letters, which a change writes back.
-        assert.equal(
-            await b.evaluate(
-                `document.querySelector(${jsHook('shared-value.list', ' [data-shared-value="place"] input')}).value`,
-            ),
-            '"Ærø"',
-        );
         await b.wait(() => shown(`${hook('graphic.swatches')} [data-swatch="sand"]`));
         await click(`${hook('graphic.swatches')} [data-swatch="sand"]`);
         const sanded = swatched.replace(

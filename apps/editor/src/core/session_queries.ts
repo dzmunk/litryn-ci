@@ -3,7 +3,7 @@
 import { refusal } from '../messages/say';
 import type { Snapshot } from '../protocol';
 import { adopt } from './session_adopt';
-import { type ReadAt, finishQuery, inSlot, pump, scheduleRender, stillAt } from './session_queue';
+import { finishQuery, inSlot, pump, scheduleRender } from './session_queue';
 import { type Session, phase, waitQuery, waitTurn } from './session_state';
 import { problemNames } from './problem_names';
 import { base64Bytes } from '../edits/base64';
@@ -11,10 +11,9 @@ import { base64Bytes } from '../edits/base64';
 /** Holds the slot for `run`; the slot passes on when it settles. A query made while a request is
  * in flight waits its turn behind it (a source edit, a render or completion, another read): the
  * host serves one request at a time. It takes the slot in the same turn as its last check that
- * the slot is free; a read of a revision (`at`) replaced meanwhile refuses then, unsent. */
-async function asking<T>(s: Session, run: () => Promise<T>, at?: ReadAt): Promise<T> {
+ * the slot is free. */
+async function asking<T>(s: Session, run: () => Promise<T>): Promise<T> {
     while (s.state.querying || s.state.busy) await (s.state.querying ? waitQuery(s) : waitTurn(s));
-    stillAt(s, at);
     s.state.querying = true;
     try {
         return await run();
@@ -98,41 +97,33 @@ export async function queryTypography(
             : 'story' in request
               ? 'story-settings'
               : 'paragraph-settings';
-    return asking(
-        s,
-        async () => {
-            const result = await s.deps.post(route, { document, revision, ...request });
-            const { current } = s.state;
-            if (
-                current?.document !== document ||
-                current.revision !== revision ||
-                s.state.pending.length
-            )
-                throw refusal('editor.changed-meanwhile');
-            return result;
-        },
-        { document, revision },
-    );
+    return asking(s, async () => {
+        const result = await s.deps.post(route, { document, revision, ...request });
+        const { current } = s.state;
+        if (
+            current?.document !== document ||
+            current.revision !== revision ||
+            s.state.pending.length
+        )
+            throw refusal('editor.changed-meanwhile');
+        return result;
+    });
 }
 
 export async function queryPublishing(s: Session): Promise<Snapshot> {
     if (!s.state.current || phase(s) !== 'idle') throw refusal('editor.still-updating');
     const { document, revision } = s.state.current;
-    return asking(
-        s,
-        async () => {
-            const result = await s.deps.post('publishing-state', { document, revision });
-            const { current } = s.state;
-            if (
-                current?.document !== document ||
-                current.revision !== revision ||
-                s.state.pending.length
-            )
-                throw refusal('editor.changed-meanwhile');
-            return result;
-        },
-        { document, revision },
-    );
+    return asking(s, async () => {
+        const result = await s.deps.post('publishing-state', { document, revision });
+        const { current } = s.state;
+        if (
+            current?.document !== document ||
+            current.revision !== revision ||
+            s.state.pending.length
+        )
+            throw refusal('editor.changed-meanwhile');
+        return result;
+    });
 }
 
 // Declared data at the acknowledged revision, serialized with source commands.
@@ -143,24 +134,13 @@ export const queryExplanation = (
     revision: string,
     publication: string,
 ): Promise<Snapshot> =>
-    asking(
-        s,
-        () =>
-            s.deps.post('explain', {
-                document,
-                revision,
-                publication,
-                ...(target ? { target } : {}),
-            }),
-        { document, revision },
+    asking(s, () =>
+        s.deps.post('explain', { document, revision, publication, ...(target ? { target } : {}) }),
     );
 
 /** The document's composition settings, as Properties › Composition shows them. */
 export const queryComposition = (s: Session, document: string, revision: string) =>
-    inSlot(s, () => s.deps.post('composition-state', { document, revision }), {
-        document,
-        revision,
-    });
+    inSlot(s, () => s.deps.post('composition-state', { document, revision }));
 
 /** The typography of the page's text selection, as Properties for text shows it. */
 export async function queryParagraph(
@@ -170,17 +150,14 @@ export async function queryParagraph(
     target: readonly string[],
 ) {
     try {
-        return await inSlot(
-            s,
-            () =>
-                s.deps.post(
-                    'paragraph-settings',
-                    // A source selection is mapped by the worker to the page's target it holds.
-                    target[0] === 'source'
-                        ? { document, revision, source: { from: +target[1]!, to: +target[2]! } }
-                        : { document, revision, target },
-                ),
-            { document, revision },
+        return await inSlot(s, () =>
+            s.deps.post(
+                'paragraph-settings',
+                // A source selection is mapped by the worker to the page's target it holds.
+                target[0] === 'source'
+                    ? { document, revision, source: { from: +target[1]!, to: +target[2]! } }
+                    : { document, revision, target },
+            ),
         );
     } finally {
         // The source caret's moves are read as they happen: a selection that changed meanwhile
@@ -191,10 +168,7 @@ export async function queryParagraph(
 
 /** A named style's composition, as the Edit Style dialog shows it. */
 export const queryStyle = (s: Session, document: string, revision: string, style: string) =>
-    inSlot(s, () => s.deps.post('style-settings', { document, revision, style }), {
-        document,
-        revision,
-    });
+    inSlot(s, () => s.deps.post('style-settings', { document, revision, style }));
 
 /** The value each field written as an expression gives, by where its value starts. */
 export const queryGiven = (
@@ -202,18 +176,14 @@ export const queryGiven = (
     document: string,
     revision: string,
     starts: readonly number[],
-) =>
-    inSlot(s, () => s.deps.post('value-given', { document, revision, starts: [...starts] }), {
-        document,
-        revision,
-    });
+) => inSlot(s, () => s.deps.post('value-given', { document, revision, starts: [...starts] }));
 
 export const queryOutline = (s: Session, document: string, revision: string) =>
-    asking(s, () => s.deps.post('outline', { document, revision }), { document, revision });
+    asking(s, () => s.deps.post('outline', { document, revision }));
 
 /** The objects written in text, read from the last publication of `revision`. */
 export const queryTextObjects = (s: Session, document: string, revision: string) =>
-    asking(s, () => s.deps.post('text-objects', { document, revision }), { document, revision });
+    asking(s, () => s.deps.post('text-objects', { document, revision }));
 
 export async function querySourceAt(
     s: Session,
@@ -225,32 +195,26 @@ export async function querySourceAt(
     // A status refresh asks this as the page's selection moves: it waits its turn behind a
     // source edit, a render or another read (Copy, a format query). Its end refreshes the
     // formats of a selection that moved meanwhile (finishQuery).
-    return asking(
-        s,
-        () =>
-            s.deps.post('reveal', {
-                document,
-                revision,
-                kind: 'format',
-                visual: true,
-                component,
-                target,
-                from: 0,
-                to: 0,
-                wrapper: 0,
-                state: 0,
-            }),
-        { document, revision },
+    return asking(s, () =>
+        s.deps.post('reveal', {
+            document,
+            revision,
+            kind: 'format',
+            visual: true,
+            component,
+            target,
+            from: 0,
+            to: 0,
+            wrapper: 0,
+            state: 0,
+        }),
     );
 }
 
 export async function queryCommandSchema(s: Session): Promise<Snapshot> {
     if (!s.state.current || phase(s) !== 'idle') throw refusal('editor.still-updating');
     const { document, revision } = s.state.current;
-    return asking(s, () => s.deps.post('command-schema', { document, revision }), {
-        document,
-        revision,
-    });
+    return asking(s, () => s.deps.post('command-schema', { document, revision }));
 }
 
 // Library files have no source revision. Their bytes change only here, with a fresh prepare
@@ -272,7 +236,7 @@ async function libraryQuery<T>(
         await waitTurn(s);
     if (!state.current || phase(s) !== 'idle') throw refusal('editor.still-updating');
     const { document, revision } = state.current;
-    return asking(s, () => run(document, revision), { document, revision });
+    return asking(s, () => run(document, revision));
 }
 
 export const queryLibraries = (s: Session) =>

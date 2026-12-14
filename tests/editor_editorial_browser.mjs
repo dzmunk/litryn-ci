@@ -11,7 +11,6 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import {
     withEditorBrowser,
-    openLayers,
     openSourcePane,
     closeSourcePane,
     downloadCheck,
@@ -187,7 +186,8 @@ try {
 
         stage = 'Layers restacks the page written in the feature and nothing else';
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
-        await openLayers(b);
+        // Layers loads when its tab first shows.
+        await click(hook('left.layers'));
         await click(`${hook('pages.list')} li:nth-child(3) button`);
         const rows = () =>
             b.evaluate(

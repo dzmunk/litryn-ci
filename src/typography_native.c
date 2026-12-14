@@ -94,15 +94,8 @@ litryn_result litryn_typography_box_parts(builder *b, litryn_authored_handle h,
     return LITRYN_OK;
 }
 
-/* The default line's paint, black, of a line record writing none (LANGUAGE §5). */
-static void default_paint(bool *stroked, litryn_publishing_graphic *g)
-{
-    *stroked = true;
-    litryn_color_builtin("black", NULL, &g->stroke_ink);
-}
-
 /* One line of the box: a paint, a line's name or a line record of a box's parts, merging by part
- * with the default line (1pt, black, solid, butt, mitred, centred) into `g`'s stroke, its line and
+ * with the default line (1pt, solid, butt, mitred, centred) into `g`'s stroke, its line and
  * gradient in `parts`. */
 litryn_result litryn_typography_box_line(builder *b, litryn_authored_handle h,
                                          litryn_publishing_graphic *g,
@@ -142,10 +135,6 @@ litryn_result litryn_typography_box_line(builder *b, litryn_authored_handle h,
     if (parts->line.line.written & LITRYN_LINE_WIDTH)
     {
         g->lengths[4] = parts->line.line.width;
-    }
-    if (e.outcome == LITRYN_LINE_EVALUATED && !(parts->line.line.written & LITRYN_LINE_PAINT))
-    {
-        default_paint(&stroked, g);
     }
     if (litryn_authored_handle_is_valid(paint))
     {
@@ -850,10 +839,6 @@ litryn_result litryn_typography_native_line(builder *b, const native_option *o, 
     if (parts->line.line.written & LITRYN_LINE_WIDTH)
     {
         g->lengths[4] = parts->line.line.width;
-    }
-    if (!paint && !(parts->line.line.written & LITRYN_LINE_PAINT))
-    {
-        default_paint(&stroked, g);
     }
     if (paint)
     {

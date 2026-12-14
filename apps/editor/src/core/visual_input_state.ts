@@ -47,13 +47,6 @@ export interface VisualInputDeps {
     status(): void;
 }
 
-/** Commands under way together: Undo and Redo join one another, so a held key's presses run
- * without waiting for the page each of them brings. */
-interface Running {
-    readonly joins: boolean;
-    readonly commands: Promise<void>[];
-}
-
 interface VisualInputState {
     readonly continuation: VisualContinuation;
     /** Why the last continuation ended, a short tag for diagnostics: what the person reads
@@ -68,11 +61,6 @@ interface VisualInputState {
     again: boolean;
     /** A carried caret key is moving the page's caret: the move is the continuation's own. */
     moving: boolean;
-    /** The continuation waits for every page to be exact: its first intention reaches a page
-     * still pending. */
-    completing: boolean;
-    /** The command having its turn, with those that joined it. */
-    running: Running | null;
 }
 
 export interface VisualInput {
@@ -92,8 +80,6 @@ export function createVisualInputState(deps: VisualInputDeps): VisualInput {
             dispatching: false,
             again: false,
             moving: false,
-            completing: false,
-            running: null,
         },
     };
 }
@@ -106,22 +92,17 @@ export const preview = ({ deps }: VisualInput) =>
 export const shown = ({ deps }: VisualInput, win: Window) =>
     win === deps.publication.frame.contentWindow;
 
-/** What ends a continuation when the person does it, not when a command in its turn does. */
-const OWN = ['source-input', 'selection-changed'];
-
 /** Ends the continuation, keeping what it had not sent for recovery; `reason` is a tag
  * ('pointer', 'focus'…) kept for diagnostics. */
 export function interrupt(v: VisualInput, reason: string, uncertain = '') {
     const { continuation } = v.state;
-    // A command having its turn moves the selection and edits the source itself.
-    if (!continuation.open || (continuation.commanding && OWN.includes(reason))) return;
+    if (!continuation.active) return;
     v.state.reason = reason;
-    const dropped = continuation.interrupt(uncertain);
+    continuation.interrupt(uncertain);
     // Retired paint may keep its caret while the continuation owns input.
     // Once that ownership ends, remove it without cancelling the replacement.
     const p = preview(v);
     if (p && !p.isActive()) p.retire(p.publication);
     if (continuation.recovery || continuation.recoveryActions.length)
         v.deps.message(say('input.text-kept'));
-    else if (dropped) v.deps.message(say('input.command-again'));
 }

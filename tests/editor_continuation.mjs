@@ -59,7 +59,6 @@ assert.deepEqual(q.takeCommand(), { text: 'c', action: 0 });
 q.finish();
 assert(q.begin('3', '2'));
 assert(!q.appendAction(4));
-assert(!q.appendAction(1, true), 'Enter is no deletion by word');
 assert(q.appendAction(2));
 assert(q.append('d'));
 q.interrupt();

@@ -14,7 +14,7 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { clearDownloads, withEditorBrowser } from './editor_browser_driver.mjs';
+import { withEditorBrowser } from './editor_browser_driver.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
@@ -119,9 +119,13 @@ try {
             await click(hook('edit.undo'));
             await until(expected);
         };
+        const clearDownloads = async () => {
+            for (const name of await fs.readdir(b.downloadDir))
+                await fs.rm(path.join(b.downloadDir, name));
+        };
         // The PDF proof downloaded from the Export dialog.
         const exportPdf = async () => {
-            await clearDownloads(b.downloadDir);
+            await clearDownloads();
             await click(hook('export.open'));
             await click(hook('export.pdf-proof'));
             let pdf = null;
@@ -272,7 +276,7 @@ try {
             (await said(hook('dependencies.list'))).includes('Licence forbids embedding'),
         );
         await closeDependencies();
-        await clearDownloads(b.downloadDir);
+        await clearDownloads();
         await click(hook('export.open'));
         await click(hook('export.pdf-proof'));
         const reason = hook('export.preflight-blockers') + ' li[data-code="3360"]';
@@ -319,7 +323,7 @@ try {
             (await said(hook('dependencies.list'))).includes('Licence forbids embedding'),
         );
         await closeDependencies();
-        await clearDownloads(b.downloadDir);
+        await clearDownloads();
         await click(hook('export.open'));
         await click(hook('export.pdf-proof'));
         await b.wait(() => b.evaluate(`!!document.querySelector(${JSON.stringify(reason)})`));
@@ -331,7 +335,7 @@ try {
         await addFiles([await licensed(4, 'Tinos-Preview.ttf')], preview);
         await closeDependencies();
         assert((await exportPdf()).subarray(0, 5).toString() === '%PDF-');
-        await clearDownloads(b.downloadDir);
+        await clearDownloads();
         await click(hook('menu.file'));
         await click(hook('file.save-project'));
         await b.wait(async () =>

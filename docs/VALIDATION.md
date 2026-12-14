@@ -82,15 +82,6 @@ cite current contracts by section, never a retired iteration document, a ROADMAP
 task or slice id, or a gate name. Git history keeps those. STATUS alone may mark a capability
 line with its gate marker until a gate passes it ([STATUS](STATUS.md#reading-this-file)).
 
-`check_docs.py` also keeps LANGUAGE from drifting from the engine (`tools/spec_checks.py`, its
-negative controls `tools/test_spec_checks.py`): every refusal row names catalogued problem codes,
-every **not implemented** mark carries a `<!-- refused CODE: SOURCE -->` sample, a range the
-Limits table states is the value matrix's and each matrix range refuses its neighbours, and a
-command's form row lists every option the matrix gives it. `litryn.language_claims`
-(`tests/language_claims.mjs`) compiles each sample, which must be refused with its code, and
-writes each option a form row names on its command, which must be no unknown option; both fail
-a control that is accepted or reads as another code.
-
 `modules` also finds code nothing uses (`tools/dead_code.py`): editor sources nothing imports,
 exports no other module, test or tool imports (an export its own file alone uses loses `export`),
 classes the editor's stylesheets define that no source, page or test names, and response fields,
@@ -445,8 +436,7 @@ is reported as overset (exit 7) and nothing is written.
   its own closure and takes no `--font-dir` or `--library-root`.
 - `--memory SIZE` (bytes, or `64M`, `2G`) is the most memory composing and writing may take.
   The default is the memory available when the command starts (on Linux the less of
-  MemAvailable and the cgroup's `memory.max` less its use, not counting file data the
-  kernel can drop at once) less an eighth, so a document
+  MemAvailable and the cgroup's `memory.max` less its use) less an eighth, so a document
   needing more, such as a shadow a hundred inches across at a fine blur, exits 6 ("composition
   exhausted its capacity") instead of being ended by the system: try
   `systemd-run --user --scope -p MemoryMax=2G build-editor-local/native/litryn compile …`. The
@@ -598,7 +588,7 @@ paragraph's breaks afresh; every push compares the two at 256 words.
 | `editor-sanitizer` | the editor profile, Clang Debug with ASan/UBSan: CTest without the browser, IME and over-long tests, in five shards |
 | `providers` | `validate.py` `libraries`, `luajit-native`, `hyphenation_liang`, `paragraph_optimizer_fast`, `harfbuzz` and the portable `wasm` suite, one job each |
 | `assets` | the inspection reader, the native worker and CLI and the app the journeys run against |
-| `wasm` | the browser engine (editor profile, Lua 5.1) and its browser app; CTest's `compile_`, deepest-nesting (`stack_`, `deep_edit`), editor, publication and oracle tests under Node |
+| `wasm` | the browser engine (editor profile, Lua 5.1) and its browser app; CTest's `compile_`, editor, publication and oracle tests under Node |
 | `smoke` | `validate.py editor-app --suite smoke --browser both` |
 | `journeys` | the [journey list](#journey-list)'s smoke and acceptance runs on the native route, in six shards |
 | `browser-journeys` | its browser-engine lane, in three shards |
@@ -683,44 +673,6 @@ in place of 2 MiB), `syntax_revision` (patterns of 256 groups grow to 101 copies
 1001) and `publication_burst_capacity` (100 pages in place of 400, as `publication_locality` has).
 SHA-256 (`src/resource_digest.c`), which digests every font, image and pack a compile loads, is
 compiled optimized in a sanitizer tree and stays instrumented.
-
-### Stack
-
-Every native test program runs in the stack of the smallest supported host. Windows gives a
-program's main thread 1 MiB, and the CLI and the native editor worker run there; Linux and macOS give
-8 MiB and the Wasm worker has 2 MiB (`-sSTACK_SIZE`). CMake's test launcher (`tests/stack_limit.c`)
-lowers the soft stack limit to `LITRYN_TEST_STACK` before each test whose command is a target:
-1 MiB in an optimized tree, 4 MiB in a Debug or sanitizer tree, whose frames are larger and are not
-shipped (0 runs tests in the shell's stack). `litryn.test_stack_fits` and `litryn.test_stack_overflows` prove the limit is
-in force: half of it fits and one and a half times it overflows.
-
-A frame has a budget, enforced by the compiler in the optimized builds the engine ships as: 32 KiB
-for production code (`-Wframe-larger-than`, and GCC's `-Wstack-usage`), 512 KiB for a test
-program's fixtures. With link-time optimization (the Wasm engine, and native Clang programs
-linked by LLD or a GNU linker) code is generated at the link, so the link reports such a frame and
-its warnings are errors. A report too large for a frame lives in its owner or on the heap.
-`litryn.frame_budget` compiles a 64 KiB frame with the core library's options and requires the
-compiler to refuse it.
-
-Recursion is bounded by nesting limits, each documented beside its definition. At each limit's
-deepest admitted level a whole compile runs in the test stack, and one level deeper is a located
-refusal (`litryn.stack_*`, in the editor profile, whose CLI has `litryn compile`). The smallest stack each compile needs, found by lowering `ulimit -s`;
-for Wasm, the bytes a Release compile under Node touches of its 2 MiB (the module's own stack: the
-JavaScript engine keeps call frames and plain locals on another):
-
-| Nesting | Deepest admitted | Release (GCC) | Debug, ASan (Clang) | Wasm |
-| --- | --- | --- | --- | --- |
-| Inline commands (the parser's depth) | 61 | 271 KiB | 503 KiB | 565 KiB |
-| Lists | 8 | 159 KiB | 455 KiB | 164 KiB |
-| Groups | 15 | 135 KiB | 327 KiB | 165 KiB |
-| Maths | 48 | 207 KiB | 599 KiB | 137 KiB |
-| SVG elements | 64 | 167 KiB | 327 KiB | 74 KiB |
-
-A PDF value nested 32 deep reads in about 70 KiB (`litryn.pdf`), and a Lua value is spelled at most
-16 levels deep in a few KiB. Typing inside the 61st inline level prepares, edits and prepares again
-in 415 KiB, 628 KiB of the Wasm stack (`litryn.native_deep_edit`), and every bundled example compiles in 176 KiB. A parser
-nesting level costs about 4 KiB. A change that grows a recursive frame or a limit repeats these
-measurements.
 
 ## Results and reproducibility
 

@@ -8,8 +8,6 @@
  * refusal with the source around it. */
 #include "test_editor_session.h"
 
-#include <ctype.h>
-
 #include "litryn/authored.h"
 #include "litryn/syntax.h"
 
@@ -17,7 +15,6 @@ enum
 {
     SWEEP_EDGES = 48, /* Boundaries tried in one document, spread evenly through it. */
     SWEEP_ROWS = 256,
-    SWEEP_FIRSTS = 160, /* Paragraphs whose first stop takes Backspace, in one document. */
     SWEEP_ACTIONS = 4,
 };
 
@@ -43,7 +40,7 @@ typedef struct sweep_row
 
 static sweep_row rows[SWEEP_ROWS];
 static size_t row_count;
-static size_t tried, committed, refused_count, failures, first_tried;
+static size_t tried, committed, refused_count, failures;
 static bool verbose; /* --verbose: each refusal with the source around its selection. */
 
 /* The problems of `bytes` lexed, parsed and lowered on their own: syntax diagnostics and lowering
@@ -384,256 +381,6 @@ static bool sweep_edit(litryn_editor_session *session, const char *example, unsi
     return true;
 }
 
-/* Whether STOP of the session's current geometry starts its paragraph's text, a character after
- * it, and its logical position; false when it is no stop of a text. */
-static bool paragraph_start(litryn_editor_session *session, size_t id, bool *out, size_t *logical)
-{
-    litryn_live_snapshot snap;
-    litryn_native_edit_view geometry;
-    litryn_native_edit_stop stop;
-    litryn_native_edit_hit start, end;
-    *out = false;
-    if (litryn_editor_session_snapshot(session, &snap) != LITRYN_OK || !snap.interaction ||
-        litryn_native_edit_get(snap.interaction, &geometry) != LITRYN_OK ||
-        litryn_native_edit_stop_get(snap.interaction, geometry.identity, id, &stop) != LITRYN_OK ||
-        litryn_native_edit_unit_range(snap.interaction, geometry.identity, id,
-                                      LITRYN_NATIVE_EDIT_UNIT_PARAGRAPH, &start, &end) != LITRYN_OK)
-    {
-        return false;
-    }
-    /* A character starting its paragraph's text follows it, not an object (a note's mark, a
-     * unit of its own), and nothing stands before it on its line (a field's text). */
-    litryn_native_edit_cell cell;
-    *out = start.outcome == LITRYN_NATIVE_EDIT_CARET && start.stop.target == stop.target &&
-           start.stop.logical == stop.logical &&
-           litryn_native_edit_read_cell(snap.interaction, id / 2, &cell) == LITRYN_OK &&
-           cell.kind == LITRYN_NATIVE_EDIT_TEXT_CLUSTER &&
-           (cell.units & LITRYN_NATIVE_PARAGRAPH_BEFORE);
-    for (size_t i = 0; *out && i < geometry.count; ++i)
-    {
-        litryn_native_edit_cell other;
-        *out = i == id / 2 ||
-               litryn_native_edit_read_cell(snap.interaction, i, &other) != LITRYN_OK ||
-               other.kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER || other.suppressed ||
-               other.page != cell.page || other.line != cell.line ||
-               (cell.rtl ? other.left <= cell.left : other.right >= cell.right);
-    }
-    *logical = stop.logical;
-    return true;
-}
-
-/* Whether the call at `s[at]` draws or holds a picture: a key never takes one away unless it
- * stands alone (an anchored object, Backspace after it). */
-static bool picture_call(const unsigned char *s, size_t length, size_t at)
-{
-    static const char *const names[] = {"image",   "group", "rectangle", "ellipse", "line",
-                                        "polygon", "path",  "figure",    "table",   "spread"};
-    size_t end = at + 1;
-    while (end < length && (isalnum(s[end]) || s[end] == '-'))
-    {
-        ++end;
-    }
-    for (size_t k = 0; k < sizeof(names) / sizeof(names[0]); ++k)
-    {
-        if (strlen(names[k]) == end - at - 1 && !memcmp(s + at + 1, names[k], end - at - 1))
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* Counts, under syntax node `id` of `tree`, the bytes of the prose a person reads, byte by byte
- * into `counts` (its text runs, escapes' characters, literal groups' and `\\verbatim` bodies
- * and maths, not blank), and the calls drawing pictures into *pictures. Markup, names and values
- * are not text a person reads. */
-static void prose_under(const litryn_syntax_tree *tree, const unsigned char *s, size_t length,
-                        size_t id, size_t counts[256], size_t *pictures)
-{
-    size_t child = LITRYN_SYNTAX_NONE;
-    if (litryn_syntax_tree_first_child(tree, id, &child) != LITRYN_OK)
-    {
-        return;
-    }
-    while (child != LITRYN_SYNTAX_NONE)
-    {
-        litryn_syntax_node_info info;
-        if (litryn_syntax_tree_node(tree, child, &info) == LITRYN_OK)
-        {
-            const bool escape = info.kind == LITRYN_SYNTAX_PROSE_ESCAPE;
-            if (escape || info.kind == LITRYN_SYNTAX_RAW_CONTENT ||
-                info.kind == LITRYN_SYNTAX_LITERAL_PAYLOAD ||
-                info.kind == LITRYN_SYNTAX_MATH_PAYLOAD)
-            {
-                for (size_t i = info.start + escape; i < info.start + info.length; ++i)
-                {
-                    counts[s[i]] += s[i] != ' ' && s[i] != '\t' && s[i] != '\n' && s[i] != '\r';
-                }
-            }
-            else
-            {
-                *pictures += (info.kind == LITRYN_SYNTAX_CONSTRUCT ||
-                              info.kind == LITRYN_SYNTAX_STANDALONE_CONSTRUCT) &&
-                             picture_call(s, length, info.start);
-                prose_under(tree, s, length, child, counts, pictures);
-            }
-        }
-        if (litryn_syntax_tree_next_sibling(tree, child, &child) != LITRYN_OK)
-        {
-            break;
-        }
-    }
-}
-
-/* The prose a person wrote in `bytes` and the pictures drawn (prose_under). */
-static bool prose_of(const unsigned char *bytes, size_t length, size_t counts[256],
-                     size_t *pictures)
-{
-    litryn_allocator a = litryn_allocator_system();
-    litryn_source *source = NULL;
-    litryn_token_stream *tokens = NULL;
-    litryn_syntax_tree *syntax = NULL;
-    const bool ok =
-        litryn_source_create(a, bytes, length, &source) == LITRYN_OK &&
-        litryn_token_stream_create(a, &tokens) == LITRYN_OK &&
-        litryn_syntax_tree_create(a, &syntax) == LITRYN_OK &&
-        litryn_token_stream_lex(tokens, source, litryn_source_revision(source)) == LITRYN_OK &&
-        litryn_syntax_tree_parse(syntax, source, tokens, litryn_source_revision(source)) ==
-            LITRYN_OK;
-    memset(counts, 0, 256 * sizeof(*counts));
-    *pictures = 0;
-    if (ok)
-    {
-        prose_under(syntax, bytes, length, litryn_syntax_tree_root(syntax), counts, pictures);
-    }
-    litryn_syntax_tree_destroy(syntax);
-    litryn_token_stream_destroy(tokens);
-    litryn_source_destroy(source);
-    return ok;
-}
-
-/* Whether `needle` stands in [from, to) of `s`. */
-static bool holds(const unsigned char *s, size_t from, size_t to, const char *needle)
-{
-    const size_t n = strlen(needle);
-    for (size_t i = from; i + n <= to; ++i)
-    {
-        if (!memcmp(s + i, needle, n))
-        {
-            return true;
-        }
-    }
-    return false;
-}
-
-/* Backspace at a paragraph's first stop, as Word joins paragraphs: at the start of its story's
- * text (logical 0) nothing changes; elsewhere, committed, every character a person wrote stays,
- * and every picture but an anchored object standing alone, and the paragraph joins the one
- * before, so the caret stands inside a paragraph, not at one's start, unless an empty paragraph
- * before went (a `\blankline`), a break before it (a `\break`, as Word's page break), or the
- * paragraph was a list item whose bullet went (an `\item`). The key never takes an element away,
- * nor its kind, leaving its text a paragraph of its own. */
-static bool sweep_first_stop(litryn_editor_session *session, const char *example, size_t id,
-                             size_t logical, litryn_u64 *sequence)
-{
-    litryn_live_report report;
-    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
-    litryn_live_edit_target target;
-    if (report.phase != LITRYN_LIVE_READY || !snapshot_target(session, id, id, &target))
-    {
-        return true;
-    }
-    size_t length = 0;
-    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
-    unsigned char *before = malloc(length + 1);
-    CHECK(before);
-    memcpy(before, bytes, length);
-    litryn_editor_command c = {.sequence = (*sequence)++,
-                               .revision = litryn_editor_session_state(session).revision,
-                               .kind = LITRYN_EDITOR_VISUAL_EDIT,
-                               .target = target,
-                               .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD};
-    litryn_editor_receipt receipt;
-    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
-    ++first_tried;
-    if (receipt.status == LITRYN_OK && receipt.update.committed)
-    {
-        size_t after_length = 0;
-        const unsigned char *after = litryn_editor_session_bytes(session, &after_length);
-        size_t head = 0, tail = 0;
-        while (head < length && head < after_length && before[head] == after[head])
-        {
-            ++head;
-        }
-        while (tail < length - head && tail < after_length - head &&
-               before[length - 1 - tail] == after[after_length - 1 - tail])
-        {
-            ++tail;
-        }
-        const size_t removed = length - head - tail, added = after_length - head - tail;
-        /* The bytes removed, from the backslash a common prefix may end on. */
-        const size_t from = head ? head - 1 : 0, to = head + removed;
-        const bool kept = holds(before, from, to, "\\item") ||
-                          holds(before, from, to, "\\blankline") ||
-                          holds(before, from, to, "\\break");
-        static size_t prose[3][256];
-        size_t pictures[3] = {0, 0, 0};
-        const bool read = prose_of(before, length, prose[0], &pictures[0]) &&
-                          prose_of(after, after_length, prose[1], &pictures[1]) &&
-                          prose_of(before + head, removed, prose[2], &pictures[2]);
-        const bool text_kept = read && !memcmp(prose[0], prose[1], sizeof(prose[0]));
-        /* Calls standing apart, holding no text, go whole (anchored objects). */
-        size_t text_removed = 0;
-        for (size_t b = 0; b < 256; ++b)
-        {
-            text_removed += prose[2][b];
-        }
-        const bool lone = !added && !text_removed;
-        const bool pictures_kept = read && (pictures[1] == pictures[0] || lone);
-        CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK);
-        litryn_live_edit_target caret;
-        size_t at = 0;
-        bool starts = false;
-        const bool moved = report.phase == LITRYN_LIVE_READY && relocated_caret(session, &caret) &&
-                           paragraph_start(session, caret.anchor, &starts, &at);
-        /* A caret placed at another story's start (logical 0) is the publication's relocation
-         * not finding the edited story's stop: named, not judged here. */
-        if (moved && starts && !at && !kept && !lone)
-        {
-            fprintf(stderr,
-                    "NOTE %s: Backspace at a paragraph's first stop %zu (logical %zu) joined, and "
-                    "the caret went to a story's start\n",
-                    example, id, logical);
-            starts = false;
-        }
-        if (!logical || !text_kept || !pictures_kept || (moved && starts && !kept && !lone))
-        {
-            fprintf(stderr,
-                    "FAIL %s: Backspace at a paragraph's first stop %zu (logical %zu) %s: after "
-                    "[%.*s], %zu bytes [%.*s] became %zu [%.*s]\n",
-                    example, id, logical,
-                    !logical         ? "changed its text's start"
-                    : !text_kept     ? "took text away"
-                    : !pictures_kept ? "took a picture away"
-                                     : "left the caret at a paragraph's start",
-                    (int)(head < 40 ? head : 40),
-                    (const char *)before + head - (head < 40 ? head : 40), removed,
-                    (int)(removed < 400 ? removed : 400), (const char *)before + head, added,
-                    (int)(added < 400 ? added : 400), (const char *)after + head);
-            ++failures;
-        }
-        c = (litryn_editor_command){.sequence = (*sequence)++,
-                                    .revision = litryn_editor_session_state(session).revision,
-                                    .kind = LITRYN_EDITOR_UNDO};
-        CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
-              receipt.status == LITRYN_OK);
-        after = litryn_editor_session_bytes(session, &after_length);
-        CHECK(after_length == length && !memcmp(after, before, length));
-    }
-    free(before);
-    return true;
-}
-
 static bool sweep_document(const char *path, size_t edges_wanted)
 {
     FILE *file = fopen(path, "rb");
@@ -700,22 +447,6 @@ static bool sweep_document(const char *path, size_t edges_wanted)
                       : sweep_edit(session, example, action, from, to, &sequence));
         }
     }
-    /* Each paragraph's first stop, the stops gathered first: Undo gives the same geometry. */
-    size_t firsts = 0;
-    for (size_t i = 0; i < n; ++i)
-    {
-        if (i && stops[i].target == stops[i - 1].target)
-        {
-            continue;
-        }
-        bool starts = false;
-        size_t logical = 0;
-        if (paragraph_start(session, stops[i].id, &starts, &logical) && starts &&
-            firsts++ < SWEEP_FIRSTS)
-        {
-            CHECK(sweep_first_stop(session, example, stops[i].id, logical, &sequence));
-        }
-    }
     printf("%s: %zu stops, %zu boundaries\n", example, n, edges);
     free(stops);
     litryn_editor_session_destroy(session);
@@ -765,10 +496,10 @@ int main(int argc, char **argv)
                    action_names[r->action], r->pair, r->count, r->example);
         }
     }
-    printf("%s edit sweep: %zu edits, %zu committed, %zu refused, %zu missing edits, %zu first "
-           "stops, %zu failures\n",
+    printf("%s edit sweep: %zu edits, %zu committed, %zu refused, %zu missing edits, %zu "
+           "failures\n",
            failures || (!table && missing) ? "FAIL" : "PASS", tried, committed, refused_count,
-           missing, first_tried, failures);
+           missing, failures);
     litryn_font_opentype_destroy(session_native.fonts);
     return failures || (!table && missing) ? 1 : 0;
 }

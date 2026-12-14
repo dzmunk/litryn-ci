@@ -631,9 +631,6 @@ typedef struct litryn_typography_context
      * ordinal of the cell among its row's cells, counted at the row's `|` separators. Packed
      * beside `nobreak`, as every context of a deep nesting holds them. */
     unsigned char table_kind;
-    /* A caption's paragraph scope (LANGUAGE §8), inherited by its text: 1 + where its paragraph's
-     * one line sits when it has one line, its figure's or table's `align`; zero for none. */
-    unsigned char lone_placement;
     uint32_t table_at, table_ordinal;
     /* How many prose scripts hold its text (LANGUAGE §12), inherited: a context deeper than
      * its parent is a script's own, whose values.position is that script's kind. */

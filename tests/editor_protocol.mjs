@@ -1706,8 +1706,7 @@ try {
         // A new shape has no id; an existing one is `#N`.
         let key = '';
         // Its key and page, then operation 0, kind 8, five signed lengths 16 and RGB 136; a new
-        // shape's words start at 24, after its empty key and `opening`. A new one names no
-        // colour: it is drawn as its defaults draw it.
+        // shape's words start at 24, after its empty key and `opening`.
         const payload = (op = 0) => {
             const b = Buffer.alloc(160);
             b.writeBigUInt64BE(BigInt(op), 0);
@@ -1721,6 +1720,9 @@ try {
                     [80, 1],
                     [112, 1],
                     [120, 72],
+                    [136, 30],
+                    [144, 60],
+                    [152, 90],
                 ])
                     b.writeBigUInt64BE(BigInt(n), at);
             }
@@ -1777,7 +1779,7 @@ try {
         assert(
             Buffer.from(created, 'base64')
                 .toString()
-                .includes('\\line(\n    x: 144pt, y: 72pt, to: (x: -72pt, y: 0pt)\n'),
+                .includes('\\line(\n    x: 144pt, y: 72pt, to: (x: -72pt, y: 0pt),\n'),
         );
         r = await worker.request(24, 13, 0, 2);
         assert.equal(r.publishing.graphics.length, 1);

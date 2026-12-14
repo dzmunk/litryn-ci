@@ -114,9 +114,6 @@ typedef struct litryn_text_paragraph
      * starts no page: a page it opens takes no `first:` decorations (LANGUAGE §7). */
     bool written_break;
     litryn_composition_spec paragraph_composition; /* Explicit block-style contribution. */
-    /* A caption's (LANGUAGE §8): 1 + where its one line sits when it has one line (start,
-     * center, end), its figure's or table's `align`; zero for none. */
-    unsigned char lone_placement;
     unsigned heading_level;               /* Zero for prose; native semantic block levels 1–6. */
     litryn_authored_origin marker_origin; /* PERSISTENT_EMPTY only; never a Text mapping. */
     bool list_marker; /* Generated marker hanging in the next paragraph's indent; no extent. */
