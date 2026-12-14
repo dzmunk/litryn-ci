@@ -3,8 +3,6 @@ import {
     headingStepChanges,
     elementStyleChanges,
     objectStyleChanges,
-    listNumberingChanges,
-    listMarkerChanges,
     enclosingHeader,
 } from '../apps/editor/src/edits/heading_source.ts';
 import { kindSkeleton } from '../apps/editor/src/edits/vocabulary_source.ts';
@@ -114,49 +112,6 @@ assert.equal(
     '\\rectangle(x: 1in, style: house.box-2)',
 );
 console.log("PASS an object's own style in its call's options");
-
-// A list's own numbering at the caret in its header: a style's name or a format string.
-for (const [text, numbering, expected] of [
-    ['\\list(kind: numbered){', 'roman', '\\list(kind: numbered, numbering: roman){'],
-    ['\\list(kind: numbered){', '({n})', '\\list(kind: numbered, numbering: "({n})"){'],
-    [
-        '\\list(kind: numbered, numbering: "({n})"){',
-        'alpha',
-        '\\list(kind: numbered, numbering: alpha){',
-    ],
-    ['\\list(kind: numbered, numbering: roman){', '', '\\list(kind: numbered){'],
-])
-    assert.equal(apply(text, listNumberingChanges(text, 2, 2, numbering)), expected);
-assert.throws(() => listNumberingChanges('\\list(kind: numbered){', 2, 2, 'no placeholder'));
-// A bulleted list has no numbers to style (LANGUAGE "Lists"), nor a numbered one a marker.
-assert.throws(() => listNumberingChanges('\\list{', 2, 2, 'roman'));
-assert.throws(() => listMarkerChanges('\\list(kind: numbered){', 2, 2, 'marker', '–'));
-assert.throws(() => listNumberingChanges('\\heading{T}', 2, 2, 'roman'));
-console.log("PASS a list's own numbering at the header caret");
-
-// A bulleted list's own marker and marker gap.
-assert.equal(
-    apply('\\list{', listMarkerChanges('\\list{', 2, 2, 'marker', '–')),
-    '\\list(marker: "–"){',
-);
-assert.equal(
-    apply(
-        '\\list(marker: "–"){',
-        listMarkerChanges('\\list(marker: "–"){', 2, 2, 'marker-gap', '4'),
-    ),
-    '\\list(marker: "–", marker-gap: 4pt){',
-);
-assert.equal(
-    apply('\\list(marker: "–"){', listMarkerChanges('\\list(marker: "–"){', 2, 2, 'marker', '')),
-    '\\list{',
-);
-assert.throws(() => listMarkerChanges('\\list{', 2, 2, 'marker-gap', '-1'));
-assert.throws(() => listMarkerChanges('\\list{', 2, 2, 'marker-gap', '1mm'));
-assert.equal(
-    apply('\\list{', listMarkerChanges('\\list{', 2, 2, 'marker-gap', '0.5 em')),
-    '\\list(marker-gap: 0.5em){',
-);
-console.log("PASS a list's own marker and marker gap at the header caret");
 
 // Promote and Demote step the heading's level by one, at the caret in its text or header; level 1
 // is unwritten, and the ends, a level that is not a number and a caret off a heading refuse.

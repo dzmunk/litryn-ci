@@ -9,6 +9,7 @@ import { refreshFormats } from './visual_formats';
 import type { CaretMove } from './visual_continuation';
 import { type PendingKind, pendingInput, settling } from './visual_pending';
 import { type VisualInput, interrupt, preview, shown } from './visual_input_state';
+import { shellHoldsKeyboard } from './shell_keyboard';
 
 /** Whether a page target names the session's current document, revision and publication. */
 function currentTarget({ deps }: VisualInput, target: string[]) {
@@ -144,7 +145,7 @@ function defer(v: VisualInput, win: Window, action: number) {
 }
 
 /** The page's selection moved: typing in flight ends, the page takes the keyboard unless the
- * person is in a field of the shell, and the format states follow. */
+ * person is in an editing control of the shell, and the format states follow. */
 function selection(v: VisualInput, win: Window) {
     const { deps } = v;
     if (!shown(v, win)) return true;
@@ -157,10 +158,9 @@ function selection(v: VisualInput, win: Window) {
     if (!deps.publication.adoptingFrame && !v.state.moving) interrupt(v, 'selection-changed');
     deps.takePage();
     // A selection the page moves by itself (its caret settling after a click, a publication
-    // restoring it) never takes the keyboard from a field or list of the shell the person has
+    // restoring it) never takes the keyboard from an editing control of the shell the person has
     // gone to since: their keys go where they put them.
-    const active = document.activeElement,
-        keyboard = !(active instanceof HTMLElement && active.matches('input, select, textarea'));
+    const keyboard = !shellHoldsKeyboard(document.activeElement);
     if (keyboard) deps.publication.frame.focus({ preventScroll: true });
     deps.status();
     queueMicrotask(() => void refreshFormats(v));

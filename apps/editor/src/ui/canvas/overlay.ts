@@ -4,7 +4,7 @@
 // session's checked command owns all source and history work.
 import { ordinalKey, ordinalShape, treeShape } from '../../edits/geometry';
 import { say } from '../../messages/say';
-import { installCrop } from './crop_tool';
+import { loadPart } from '../../state/code_parts';
 import { installDrawTool } from './draw_tool';
 import { installFreeHandles } from './free_handles';
 import { installInTextHandles } from './in_text_handles';
@@ -14,6 +14,9 @@ import { installHandles } from './object_handles';
 import { svgFactory } from './svg';
 
 export type { CanvasContext, CanvasPorts, CanvasTool } from './installation';
+
+// The Crop tool's code, loaded when the tool is first chosen.
+let cropTool: typeof import('./crop_tool') | undefined;
 
 const IDENTITY = [
     'key',
@@ -170,10 +173,7 @@ class CanvasOverlay {
         if (context.gridLines)
             this.layers.push(...baselineGridLayers(context.graph, inst.pages, context.root));
         if (context.guidesOnly) return frameGuides(inst);
-        if (context.tool === 'crop') {
-            installCrop(inst, this.gestures);
-            return this.take(context);
-        }
+        if (context.tool === 'crop') return this.installCrop(context, inst);
         if (context.tool && context.tool !== 'select') {
             installDrawTool(inst, this.gestures);
             return this.take(context);
@@ -193,6 +193,24 @@ class CanvasOverlay {
             groups.get(focus)?.focus({ preventScroll: true });
         this.gestures.focusFrame = '';
         this.take(context);
+    }
+
+    /** The Crop tool, its code loaded when the tool is first chosen. */
+    private installCrop(context: CanvasContext, inst: Installation) {
+        if (cropTool) {
+            cropTool.installCrop(inst, this.gestures);
+            return this.take(context);
+        }
+        // A part that cannot load has said so (state/code_parts.ts); the tool stays empty.
+        void loadPart(() => import('./crop_tool')).then(
+            (loaded) => {
+                cropTool = loaded;
+                if (this.installed !== context || inst.signal.aborted) return;
+                loaded.installCrop(inst, this.gestures);
+                this.take(context);
+            },
+            () => undefined,
+        );
     }
 
     private clear() {

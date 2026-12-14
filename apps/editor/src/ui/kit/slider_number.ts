@@ -4,7 +4,7 @@
 // value in the field as a preview, releasing commits it once; the field itself keeps the number field's typing,
 // stepping and refusals.
 import './slider_number.css';
-import { make } from './dom';
+import { focusSafeDisable, make } from './dom';
 import { type KitNumberField, numberField } from './number_field';
 
 type SliderOptions = Parameters<typeof numberField>[0] & {
@@ -43,10 +43,11 @@ function rangeInput(options: SliderOptions) {
 function follow(field: KitNumberField, slider: HTMLInputElement, show: (v: string) => void) {
     const { setDisabled, setLoading, setMixed } = field;
     const value = Object.getOwnPropertyDescriptor(field, 'value')!;
+    const disableSlider = focusSafeDisable(slider, (disabled) => (slider.disabled = disabled));
     Object.assign(field, {
         setDisabled(disabled: boolean) {
             setDisabled(disabled);
-            slider.disabled = disabled;
+            disableSlider(disabled);
         },
         setLoading(loading: boolean) {
             setLoading(loading);
@@ -76,7 +77,8 @@ export function sliderNumber(options: SliderOptions): KitNumberField {
         },
     });
     field.element.classList.add('kit-slider-number');
-    field.control.classList.add('kit-slider-number__number');
+    // The number's box keeps its width; the slider takes the rest of the row.
+    field.control.parentElement!.classList.add('kit-slider-number__number');
     const ends = make('div', 'kit-slider-number__ends');
     ends.append(make('span', '', options.low), make('span', '', options.high));
     ends.setAttribute('aria-hidden', 'true');

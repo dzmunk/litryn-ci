@@ -10,10 +10,11 @@ import os from 'node:os';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import {
-    withEditorBrowser,
-    openSourcePane,
     closeSourcePane,
     downloadCheck,
+    openLayers,
+    openSourcePane,
+    withEditorBrowser,
 } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
@@ -187,7 +188,7 @@ try {
         stage = 'Layers restacks the page written in the feature and nothing else';
         await b.evaluate(`document.querySelector(${jsHook('pages.panel')}).hidden=false`);
         // Layers loads when its tab first shows.
-        await click(hook('left.layers'));
+        await openLayers(b);
         await click(`${hook('pages.list')} li:nth-child(3) button`);
         const rows = () =>
             b.evaluate(

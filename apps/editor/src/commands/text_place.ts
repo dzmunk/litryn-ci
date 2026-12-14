@@ -6,6 +6,7 @@ import type { ChangeSpec } from '@codemirror/state';
 import { say } from '../messages/say';
 import type { CommandContext } from './registry';
 import { settle } from './settle';
+import { shellHoldsKeyboard } from '../core/shell_keyboard';
 
 /** A source range (UTF-16) and whether the page held it. */
 interface Place {
@@ -59,11 +60,11 @@ export async function textPlace(context: CommandContext): Promise<Place | string
 /** What held the keyboard in the editor's own document. */
 const keyboardAt = () => (typeof document === 'undefined' ? null : document.activeElement);
 
-/** The field of the shell, or Source, the person has gone to since `asked` held the keyboard. */
+/** The editing control of the shell, or Source, the person has gone to since `asked` held the keyboard. */
 function movedTo(asked: Element | null): 'field' | 'source' | null {
     const now = keyboardAt();
     if (!now || now === asked) return null;
-    if (now.matches('input, select, textarea')) return 'field';
+    if (shellHoldsKeyboard(now)) return 'field';
     return now.closest('.cm-editor') ? 'source' : null;
 }
 

@@ -70,6 +70,8 @@ export function bindObject(h: Handles, o: ObjectHandle) {
 
 function press(h: Handles, o: ObjectHandle, event: PointerEvent) {
     if (!event.isTrusted || event.button !== 0) return;
+    // A text frame's outlet takes its own press: it draws the next frame, not a move.
+    if ((event.target as Element).closest?.('[data-publishing-outlet]')) return;
     event.preventDefault();
     event.stopImmediatePropagation();
     if (!h.inst.current()) wait(h, o, event, event.target === o.handle);
