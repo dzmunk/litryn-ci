@@ -4,8 +4,7 @@
 // "t", where typing appears; Left from "t" stands there too and the next Left leaves it; End on
 // the first line stands after "auc-", Home on the second before "t"; Shift+Right extends to the
 // next line's start; a click takes the line clicked. Typed after each, the character lands between
-// "c" and "t" and the caret is drawn right after it. Backspace before "t" deletes the "c", the caret
-// moving with it, so a "c" typed there gives the example back.
+// "c" and "t" and the caret is drawn right after it.
 // argv: worker, browser, route (native or wasm).
 import assert from 'node:assert/strict';
 import fs from 'node:fs/promises';
@@ -234,24 +233,8 @@ try {
         assert(samePlace(clicked, upstream), `${stage}: after "auc-": ${JSON.stringify(clicked)}`);
         await typed('a click after "auc-"');
         console.log(`PASS ${stage}`);
-        stage = 'Backspace at the next line start';
-        // Before "t" of "tion", Backspace deletes the "c" before the break, and the caret moves
-        // with it: typing "c" there gives the example back.
-        await place(start);
-        for (let i = 0; i < 3; ++i) await key('ArrowRight');
-        await b.key('Backspace');
-        const cut = example.replace(`The ${word}`, 'The aution takes an hour');
-        await until(cut);
-        await ready();
-        await b.type('c');
-        await until(example);
-        await b.key('z', [ctrl]);
-        await until(cut);
-        await b.key('z', [ctrl]);
-        await until(example);
-        console.log(`PASS ${stage}`);
         console.log(
-            `PASS at "auc-" | "tion" the caret stands where typing appears: Right, Left, End, Home, Shift+Right, clicks and Backspace (${route}, ${browser})`,
+            `PASS at "auc-" | "tion" the caret stands where typing appears: Right, Left, End, Home, Shift+Right and clicks (${route}, ${browser})`,
         );
     });
 } catch (error) {

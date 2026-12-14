@@ -1880,9 +1880,8 @@ static bool warnings_only(const litryn_editor_session *session, const litryn_liv
  * exactly, with no problem, and equal to cold, as the session's default and with the worker's
  * plan, section and page reuse verified. Delete at the end of the paragraph does nothing before
  * \\endnotes and takes a \\heading's text after it into the paragraph, as in Word; Backspace at the
- * start of a paragraph after a heading joins it to the heading, and at a heading's start after a
- * block joins the heading's text to the block's paragraph (EDITING "Enter in a heading or a list
- * item"). */
+ * start of a paragraph after a heading joins it to the heading (EDITING "Enter in a heading or
+ * a list item"). */
 static bool paragraph_scopes_keep_separators(void)
 {
 #define PS_HEAD \
@@ -1929,10 +1928,9 @@ static bool paragraph_scopes_keep_separators(void)
          PS_HEAD "\\block(c,hyphenate:false){More.}\n\\endnotes}\n"},
         {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 5, 5, DELETE,
          PS_HEAD "\\block(c){More.H}}\n"},
-        /* Backspace at a heading's start joins its text to the block's paragraph before it, the
-         * earlier one's kind kept, as Word joins paragraphs. */
+        /* Backspace at a heading's start makes it a plain paragraph. */
         {PS_HEAD "\\block(c){More.}\n\\heading{H}}\n", 5, 5, BACKSPACE,
-         PS_HEAD "\\block(c){More.H}}\n"},
+         PS_HEAD "\\block(c){More.}\n\nH}\n"},
         {PS_HEAD "\\block(c){More.}\n\\endnotes}\n", 5, 5, DELETE, NULL},
         /* Limit: a paragraph sharing its source paragraph with a heading before it takes no
          * paragraph style yet (as with no \\block before the heading). */

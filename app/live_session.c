@@ -7335,16 +7335,6 @@ static litryn_result general_edit(litryn_live_session *s, litryn_live_edit_targe
         }
         from = backward ? text.start + text.length : from;
         to = backward ? to : text.start;
-        /* A call between that is a thing of its own (a figure, a table, a spread, an anchored
-         * object, a block) is never taken away by the join: the key holds. */
-        bool held = false;
-        litryn_result r = from < to ? litryn_general_edit_held_call(s->source, s->state.revision,
-                                                                    s->syntax, from, to, &held)
-                                    : LITRYN_OK;
-        if (r != LITRYN_OK || held)
-        {
-            return r;
-        }
     }
     else if (deletion || (from == to && action == LITRYN_LIVE_EDIT_REPLACE_RANGE && !length))
     {
@@ -7672,8 +7662,7 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
                 return r != LITRYN_OK && s->limited ? LITRYN_ERROR_LIMIT : r;
             }
             /* The key's reach, as a range: the object, field or mark beside the caret goes
-             * whole, and a paragraph's edge joins; a table cell's edge holds, and so does a call
-             * holding text of its own between (a spread, a figure, a table), never taken away. */
+             * whole, and a paragraph's edge joins; a table cell's edge holds. */
             litryn_live_edit_target reach;
             native_selection ranged;
             r = adjacent_target(s, id, action == LITRYN_LIVE_EDIT_DELETE_FORWARD, &reach, &ranged,
@@ -7682,15 +7671,11 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
             bool crosses = false;
             if (r == LITRYN_OK && taken)
             {
-                const size_t start = ranged.source.start, end = start + ranged.source.length;
                 r = litryn_authored_result_root_content(document_authored(s), &root);
-                r = r == LITRYN_OK ? litryn_authored_cell_boundary(document_authored(s), root,
-                                                                   start, end, &crosses)
+                r = r == LITRYN_OK ? litryn_authored_cell_boundary(
+                                         document_authored(s), root, ranged.source.start,
+                                         ranged.source.start + ranged.source.length, &crosses)
                                    : r;
-                r = r == LITRYN_OK && !crosses
-                        ? litryn_general_edit_held_call(s->source, s->state.revision, s->syntax,
-                                                        start, end, &crosses)
-                        : r;
             }
             if (r != LITRYN_OK)
             {

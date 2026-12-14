@@ -361,17 +361,11 @@ outside one.
 Backspace at a text's start after a call standing apart from it with only spacing between (an
 anchored object, a generated block), or Delete at a text's end before one, takes that call whole
 with the spacing after it, the text moving up to its place
-(`litryn_general_edit_lone_call`). A call holding text of its own (a spread or a page written in
-the text, a figure with its caption, a table) is never taken so. Otherwise Backspace or Delete at a
-caret the planners refuse reaches the nearest stop before (after) it in its story's reading order
-whose range holds source, and deletes that range as a selection: an object, field or note's mark
-beside the caret goes whole, and a paragraph's edge joins through the general edit. At its story's
-first (last) place, at a table cell's edge, or where the join would reach across a call that is a
-thing of its own (a figure, a table, a spread, a block, an anchored object; not a text atom, an
-inline scope, a `\verb`, a field or a note's mark), through a figure's, a table's or a spread's
-edge (a paragraph after a figure into its caption), or would take text besides the character
-beside the caret (words after a brace left open), the key does nothing, as in Word
-(`litryn_general_edit_held_call`).
+(`litryn_general_edit_lone_call`). Otherwise Backspace or Delete at a caret the planners refuse
+reaches the nearest stop before (after) it in its story's reading order whose range holds source,
+and deletes that range as a selection: an object, field or note's mark beside the caret goes
+whole, and a paragraph's edge joins through the general edit. At its story's first (last) place,
+or at a table cell's edge, the key does nothing, as in Word.
 
 #### Clearing cells
 
@@ -472,13 +466,6 @@ goes first, and one leaving the text empty refuses (UNSUPPORTED_EMPTY_BLOCK).
   the caret is at the rest's first text. A rest starting at a call holding no text (a mark, an
   object, a reference, a field), or a selection ending at a scope's edge, refuses
   (UNSUPPORTED_STRUCTURED_BOUNDARY).
-- A text's edges are where it stops showing. Whitespace, a `\space` of no kind and a line break
-  show nothing at a paragraph's edge, so Enter before only those is Enter at the end, and after
-  only those Enter at the start; the heading, item or caption keeps them as written
-  (`\heading{Title|\space}` → `\heading{Title\space}⏎⏎\blankline`). A space typed at a
-  heading's end is invisible, so Enter just before it is at the end the person sees. Word would
-  split there and leave a second heading holding only the space; a heading that shows nothing
-  has no text, and Litryn has no empty heading.
 
 Enter over a selection holding a note's whole mark or a whole inline object, in an ordinary
 paragraph of a story's or block's flow, deletes it as written and breaks there
@@ -499,15 +486,11 @@ and at a list's end an empty paragraph after the list goes. Deleting all of an i
 heading's end, moves the heading's closing to the paragraph's end (inline content only); Delete at
 the end of an ordinary paragraph before a heading or a list takes the heading's or first item's
 text into it, the list opening again before its other items; Delete at a heading's end before
-another heading, or Backspace at a heading's start after a heading of any level, joins the two, the
-first's options kept (the inverse of Enter's split); Backspace at a heading's start after an empty
-paragraph takes that paragraph, the inverse of Enter at the heading's start; after an ordinary
-paragraph, written apart or on the line before, the heading's text joins it as Word joins two
-paragraphs, the earlier one's kind kept: the heading goes, with the line endings that keep text
-written after it apart, and one space or tab at the seam stays (Delete at the paragraph's end gives
-the same bytes); after a block, the block's join below takes it. At the start of a heading that
-begins its text nothing is before it, and the key changes nothing. Backspace never takes a heading's
-kind away and leaves its text a paragraph of its own. Deleting all of a heading's or caption's text refuses here
+another heading, or Backspace at a heading's start after one of the same `level` and `style`,
+joins the two, the first's options kept (the inverse of Enter's split); Backspace at a heading's
+start after an empty paragraph takes that paragraph, the inverse of Enter at the heading's start;
+Backspace at any other heading's start makes it a plain paragraph, with the line endings that set
+it apart from text written beside it. Deleting all of a heading's or caption's text refuses here
 (UNSUPPORTED_EMPTY_BLOCK), the language having no empty heading (3301); the general edit then
 removes the heading for an empty paragraph, and leaves a caption `\caption{}`. Scopes stay as
 written; bytes the join would fuse refuse. The empty story's two-paragraph rewrite
