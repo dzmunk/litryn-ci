@@ -47,6 +47,7 @@ export interface CommandServices {
         VisualInputService,
         | 'continuation'
         | 'interrupt'
+        | 'inTurn'
         | 'selectionCommand'
         | 'selectionStory'
         | 'selectionKey'

@@ -42,6 +42,15 @@ const caretMove = (event) => {
     if (event.altKey || (!unit && (event.ctrlKey || event.metaKey))) return false;
     return { key: event.key, shift: event.shiftKey, unit };
 };
+// The letter pressed with Ctrl alone (Cmd on a Mac), in lower case, or ''.
+const controlLetter = (event) => {
+    const mac = /Mac|iPhone|iPad|iPod/.test(navigator.platform);
+    const unit = mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey;
+    return unit && !event.altKey && !event.shiftKey ? event.key.toLowerCase() : '';
+};
+// Ctrl+A selects the caret's story: carried in its turn as a caret key's move is.
+const STORY_MOVE = Object.freeze({ key: 'a', shift: false, unit: true });
+const HISTORY_INPUT = ['historyUndo', 'historyRedo'];
 const litrynKeyboard = (() => {
     let sink = null,
         transport = null;
@@ -79,7 +88,21 @@ const litrynKeyboard = (() => {
                 !event.metaKey
             )
                 editor.pending?.(window, 'action', action);
+        } else if (['a', 'c', 'x'].includes(controlLetter(event))) {
+            event.preventDefault();
+            if (!event.isTrusted || event.isComposing) return;
+            const letter = controlLetter(event);
+            if (letter === 'a') editor.pending?.(window, 'move', STORY_MOVE);
+            else void editor.clipboard?.(window, letter === 'x');
         }
+    };
+    // A phone's or the browser's own Undo and Redo, as the keys' (`between`).
+    const historyBetween = (event) => {
+        const editor = host();
+        if (bound() || !editor || !HISTORY_INPUT.includes(event.inputType)) return;
+        event.preventDefault();
+        if (event.isTrusted && !event.isComposing)
+            editor.history?.(window, event.inputType === 'historyRedo');
     };
     const create = () => {
         sink = document.createElement(typeof EditContext === 'function' ? 'div' : 'textarea');
@@ -118,6 +141,7 @@ const litrynKeyboard = (() => {
             },
         });
         sink.addEventListener('keydown', between);
+        sink.addEventListener('beforeinput', historyBetween, { capture: true });
     };
     return Object.freeze({
         /** The field and its adapter, made once. */
@@ -196,8 +220,8 @@ const litrynBuildPreview = async (
               history: (win, redo) => {
                   if (associated()) rawEditorHost.history(win, redo);
               },
-              clipboard: (win, target, cut) =>
-                  associated() ? rawEditorHost.clipboard(win, target, cut) : Promise.resolve(),
+              clipboard: (win, cut) =>
+                  associated() ? rawEditorHost.clipboard(win, cut) : Promise.resolve(),
               keydown: (win, event) => (associated() ? rawEditorHost.keydown(win, event) : false),
               typed: (win, kind) => {
                   if (associated()) rawEditorHost.typed?.(win, kind);
@@ -606,16 +630,17 @@ const litrynBuildPreview = async (
     // Copy, or Cut, of the selection through the editor (Ctrl+C/X, the sink's own copy and cut, a
     // finger's menu).
     const toClipboard = (cut) => {
-        if (editController || inputTransport?.observe().hasIntent) {
+        // While an edit lands or pages complete, it waits for the selection the page shows next.
+        const waits = pendingInput() || !!editorHost?.settling(window);
+        if (inputTransport?.observe().hasIntent || (editController && !waits)) {
             editorHost?.report?.(window, 'Clipboard refused: finish pending native input first.');
             return;
         }
-        const target = window.litrynPreview?.commandSelection(pageToken);
-        if (!target || !editorHost?.clipboard) {
+        if (!editorHost || !(waits || window.litrynPreview?.commandSelection(pageToken))) {
             editorHost?.report?.(window, 'Clipboard refused: select current native text.');
             return;
         }
-        void editorHost.clipboard(window, target, cut);
+        void editorHost.clipboard(window, cut);
     };
     const editHit = (result) => {
         if (!editable) return;
@@ -1004,11 +1029,7 @@ const litrynBuildPreview = async (
             inputSink.addEventListener(
                 'beforeinput',
                 (event) => {
-                    if (
-                        !associated() ||
-                        (event.inputType !== 'historyUndo' && event.inputType !== 'historyRedo')
-                    )
-                        return;
+                    if (!associated() || !HISTORY_INPUT.includes(event.inputType)) return;
                     event.preventDefault();
                     if (
                         event.isTrusted &&
@@ -1101,31 +1122,14 @@ const litrynBuildPreview = async (
                 return;
             }
             if (event.ctrlKey || event.altKey || event.metaKey) {
-                const paste =
-                    event.key.toLowerCase() === 'v' &&
-                    !event.altKey &&
-                    !event.shiftKey &&
-                    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
-                const all =
-                    event.key.toLowerCase() === 'a' &&
-                    !event.altKey &&
-                    !event.shiftKey &&
-                    (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey);
-                if (all) {
-                    event.preventDefault();
-                    if (event.isTrusted && !event.isComposing && active) selectStory();
-                    return;
-                }
-                if (!paste) {
-                    event.preventDefault();
-                    if (
-                        !event.altKey &&
-                        !event.shiftKey &&
-                        (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) &&
-                        ['c', 'x'].includes(event.key.toLowerCase())
-                    )
-                        clipboard(event);
-                }
+                const letter = controlLetter(event);
+                if (letter === 'v') return;
+                event.preventDefault();
+                if (letter === 'a') {
+                    if (!event.isTrusted || event.isComposing || !active) return;
+                    if (handOver()) editorHost.pending(window, 'move', STORY_MOVE);
+                    else selectStory();
+                } else if (letter === 'c' || letter === 'x') clipboard(event);
                 return;
             }
         });
@@ -1294,13 +1298,13 @@ const litrynBuildPreview = async (
     };
     // A caret key whose move reaches a page still pending goes to the editor, which completes
     // every page and then makes it here (EDITOR_APP "The caret"): the caret is placed only on an
-    // exact page, never by a pending page's geometry. A move made once they are never waits again.
+    // exact page, never by a pending page's geometry.
     const awaitPages = (move) => {
-        if (!editorHost || move.completed) return false;
+        if (!editorHost || !litrynPreviewLifetime.pendingPages) return false;
         editorHost.complete(window, { key: move.key, shift: !!move.shift, unit: !!move.unit });
         return true;
     };
-    const selectStory = (move = { key: 'a', shift: false, unit: true }) => {
+    const selectStory = (move = STORY_MOVE) => {
         if (!nativeSelection || editController) {
             refuseKey();
             return;
@@ -1818,12 +1822,7 @@ const litrynBuildPreview = async (
                 )
             )
                 return false;
-            moveCaret({
-                key: move.key,
-                shift: !!move.shift,
-                unit: !!move.unit,
-                completed: !!move.completed,
-            });
+            moveCaret({ key: move.key, shift: !!move.shift, unit: !!move.unit });
             return true;
         },
         deletionSelection: (token, forward, count = 1) => {

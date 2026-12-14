@@ -1,0 +1,211 @@
+// A page whose pending pages are being completed (PUBLISHING "Pending pages"), for the tests of
+// what is pressed on it meanwhile: the session's own queue asks for the completion and its reply is
+// held open, the keys go through the page's bridge and the commands through the registry.
+import assert from 'node:assert/strict';
+import type { Registry } from '../commands/registry';
+import { createSessionState, releaseWaits } from '../core/session_state';
+import { pump, QUIET, settled } from '../core/session_queue';
+import { createVisualInputService } from '../core/visual_input';
+
+Object.assign(globalThis, { window: globalThis, location: { href: 'http://editor.test/' } });
+
+/** The page shown: its revision, its publication, whether pages are pending and whether its
+ * selection is a range. */
+function shownPage() {
+    const shown = { pending: true, publication: 1, revision: 1, range: false };
+    const snapshot = () => ({
+        document: 'd',
+        revision: String(shown.revision),
+        preview: 'current',
+        artifact: {
+            url: `artifact/d/${shown.publication}/index.html`,
+            publication: String(shown.publication),
+            generation: 'g',
+        },
+    });
+    const target = () => ['d', 'g', String(shown.revision), '0', String(shown.publication)];
+    const win = {
+        litrynPreview: {
+            // A caret key carried: Ctrl+A makes the range, another leaves a caret.
+            moveCaret: (_: string, move: { key: string }) => {
+                shown.range = move.key === 'a';
+                return true;
+            },
+            get publication() {
+                return String(shown.publication);
+            },
+            get identity() {
+                return { revision: String(shown.revision), publication: String(shown.publication) };
+            },
+            isActive: () => true,
+            selectionState: () => ({ nativeSelection: { collapsed: !shown.range } }),
+            commandSelection: target,
+            deletionSelection: () => ({ target: target(), action: 2, consumed: 1 }),
+            focusInput: () => true,
+            observe: () => ({ input: { hasIntent: false } }),
+        },
+    } as never as Window;
+    return { shown, snapshot, target, win };
+}
+
+type Page = ReturnType<typeof shownPage>;
+
+/** The session over that page, a completion's reply held until `reply` is called. */
+function heldSession({ shown, snapshot, win }: Page, message: (text: string) => void) {
+    const held = { reply() {}, typing: () => false };
+    const publication = {
+        frame: { src: '', contentWindow: win },
+        adoptingFrame: false,
+        installation: null,
+        preparedFrame: null,
+        installedUrl: '',
+        installationUrl: '',
+        prepareFrame() {},
+        retire() {},
+        installed: async () => {},
+        upToDate: () => !s.state.busy,
+        pendingPages: () => (shown.pending ? { exact: 1, pages: 2 } : null),
+    };
+    const input = {
+        get active() {
+            return held.typing();
+        },
+        holding: false,
+        onPage: true,
+        interrupt() {},
+        async refreshFormats() {},
+    };
+    const post = async (route: string) => {
+        if (route === 'format-state')
+            return { status: 0, format: { state: 1, on: true, off: true, reason: 0 } };
+        if (route === 'extract-text') return { status: 0, clipboard: 'cut text' };
+        return new Promise((resolve) => {
+            held.reply = () => {
+                shown.pending = false;
+                shown.publication++;
+                resolve(snapshot());
+            };
+        });
+    };
+    const s = createSessionState(
+        {
+            source: { ready: false, composing: false, position() {} },
+            publication,
+            input,
+            stageTiming: {},
+            checkpoint() {},
+            status() {},
+            message,
+            post,
+        } as never,
+        () => {},
+    );
+    s.state.current = snapshot() as never;
+    return { s, publication, held, post };
+}
+
+/** The session as the visual input and the commands see it. */
+const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => ({
+    get current() {
+        return s.state.current;
+    },
+    get busy() {
+        return s.state.busy;
+    },
+    querying: false,
+    disconnected: false,
+    wantedRender: false,
+    pending: s.state.pending,
+    sourceBoundary: 0,
+    settled: () => settled(s),
+    waitSlot: async () => {},
+    ask: (run: () => unknown) => run(),
+    command,
+});
+
+/** A command answered a little later, as the worker does, the page it brings shown at once: what
+ * was done, and over a range or at a caret, is recorded in `landed`. */
+function answering({ shown, snapshot }: Page, s: Session, landed: string[], adopted: () => void) {
+    return async (kind: string, sent: { text?: string; action?: number } = {}) => {
+        const typed = sent.action ? `action ${sent.action}` : sent.text || 'nothing';
+        const done = kind === 'visual' ? typed : kind;
+        landed.push(shown.range && kind !== 'undo' ? `over the range: ${done}` : done);
+        s.state.busy = true;
+        await pause(5);
+        if (kind !== 'format') shown.range = false;
+        shown.revision++;
+        shown.publication++;
+        s.state.current = snapshot() as never;
+        s.state.busy = false;
+        releaseWaits(s);
+        setTimeout(adopted, 0);
+        return { ...snapshot(), status: 0, committed: true };
+    };
+}
+
+const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
+type Session = ReturnType<typeof createSessionState>;
+
+/** Makes the commands over the session and the page, for a test that presses them. */
+type Commands = (services: object, message: (text: string) => void) => Pick<Registry, 'run'>;
+const noCommands: Commands = () => ({ run: async () => ({ kind: 'ok' }) });
+
+/** The page with its completion in flight, or with `quiet` nothing in flight. */
+export async function completing(commandsOver = noCommands, quiet = false) {
+    const landed: string[] = [],
+        messages: string[] = [];
+    const message = (text: string, kind?: string) => {
+        if (kind !== 'confirmation') messages.push(text);
+    };
+    const page = shownPage();
+    const { shown, target, win } = page;
+    shown.pending = !quiet;
+    const { s, publication, held, post } = heldSession(page, message);
+    Object.assign(globalThis, { document: { activeElement: publication.frame } });
+    const session = facade(
+        s,
+        answering(page, s, landed, () => void input.continueVisual()),
+    );
+    const shared = { session, publication, onPage: () => true, post };
+    const source = { ready: true, composing: false };
+    const input = createVisualInputService({
+        ...shared,
+        source,
+        rest: { typed() {} },
+        takePage() {},
+        moved() {},
+        status() {},
+        showFormats() {},
+        history: (redo: boolean) => void commands.run(redo ? 'edit.redo' : 'edit.undo'),
+        message,
+    } as never);
+    const commands = commandsOver({ ...shared, source, input }, message);
+    held.typing = () => input.continuation.active;
+    if (!quiet) {
+        void pump(s);
+        await pause(QUIET + 50);
+        assert.equal(s.state.busy, true, 'the completion is in flight');
+    }
+    return {
+        landed,
+        messages,
+        shown,
+        commands,
+        input,
+        win,
+        bridge: window.litrynEditorFrame!,
+        // An edit as the page sends it: handed over while the editor says so, else submitted.
+        type(text: string, action = 0) {
+            const bridge = window.litrynEditorFrame!;
+            if (bridge.continuing(win) || bridge.settling(win))
+                bridge.pending(win, action ? 'action' : 'text', action || text);
+            else void bridge.submit(win, target(), action, text, true);
+        },
+        // The completion answered, then every page that brings.
+        async end() {
+            held.reply();
+            s.state.busy = false;
+            for (let i = 0; i < 40 && (i < 4 || input.continuation.open); ++i) await pause(20);
+        },
+    };
+}

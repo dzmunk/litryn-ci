@@ -324,8 +324,10 @@ turned line each their own), Home its least position, End its greatest.
 
 The [editor's units](EDITOR_APP.md#selection-by-unit) come from here. Capture gives each text cell
 the default Unicode 18 sentence boundaries (UAX #29, untailored) of its paragraph at its ends and
-whether it is the paragraph's first or last cell; non-UTF-8 paragraphs get paragraph edges alone;
-only paragraphs with a new cell are classified again. `litryn_edit_unit(stop, unit)`
+whether it is the paragraph's first or last cell, where a sentence begins or ends too: no text of
+the paragraph lies beyond it, cut off by its frame or on a page still pending. Non-UTF-8 paragraphs
+get paragraph edges alone; only paragraphs with a new cell, or with text beyond their cells, are
+classified again. `litryn_edit_unit(stop, unit)`
 (`litryn_native_edit_unit_range`) answers the word (0), sentence (1) or paragraph (2): a word keeps
 to its target (broken across lines, it is one), a sentence or paragraph crosses targets; generated
 text is never selected. `litryn_edit_unit_step` gives Ctrl+Down and Ctrl+Up,

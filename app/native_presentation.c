@@ -4249,7 +4249,7 @@ static bool edits_equal(const litryn_native_edit_capture *x, const litryn_native
             c->opening != d->opening || c->joined_before != d->joined_before ||
             c->joined_after != d->joined_after || c->navigation_group != d->navigation_group ||
             c->logical_before_word != d->logical_before_word ||
-            c->logical_after_word != d->logical_after_word)
+            c->logical_after_word != d->logical_after_word || c->units != d->units)
         {
             return false;
         }

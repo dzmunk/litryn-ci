@@ -4,7 +4,7 @@
 // anything it cannot keep ends it, the input it holds retained for recovery.
 import { say } from '../messages/say';
 import type { CaretMove } from './visual_continuation';
-import { continueVisual, continueWhenSettled } from './visual_continue';
+import { afterCompletion, continueVisual, continueWhenSettled } from './visual_continue';
 import { type VisualInput, interrupt, preview } from './visual_input_state';
 
 /** What the page hands over: committed text, a paste, a line break (Shift+Enter), an action (Enter
@@ -12,17 +12,23 @@ import { type VisualInput, interrupt, preview } from './visual_input_state';
  * (Escape). */
 export type PendingKind = 'text' | 'paste' | 'break' | 'action' | 'move' | 'cancel';
 
-/** The continuation that takes a key: the active one, else one begun at the current revision
- * (a key typed after the continuation ended, before the page brought by its last edit placed its
- * caret: kept, never refused). A continuation that ended holding unsent input begins none. */
-function taking(v: VisualInput) {
+/** Begins a continuation at the current revision; one that ended holding unsent input lets none
+ * begin. */
+export function beginHere(v: VisualInput) {
     const { continuation } = v.state,
         current = v.deps.session.current;
-    if (continuation.active) return { began: false };
-    if (!current || !continuation.begin(current.document, current.revision)) return null;
+    if (!current || !continuation.begin(current.document, current.revision)) return false;
     // Begun at a range (an edit made while its page settles), it acts on that range.
     continuation.moved = preview(v)?.selectionState().nativeSelection?.collapsed === false;
-    return { began: true };
+    return true;
+}
+
+/** The continuation that takes a key: the open one, else one begun here (a key typed after the
+ * continuation ended, before the page brought by its last edit placed its caret: kept, never
+ * refused). */
+function taking(v: VisualInput) {
+    if (v.state.continuation.open) return { began: false };
+    return beginHere(v) ? { began: true } : null;
 }
 
 /** Whether the shown page is current and idle, with no caret: no edit lands and none is on its
@@ -55,12 +61,19 @@ export function settling(v: VisualInput) {
     );
 }
 
+/** Takes a caret key whose place may stand on a page still pending: it moves once every page is
+ * exact, what is typed after it following. */
+export function awaitPages(v: VisualInput, move: CaretMove) {
+    if (!v.state.continuation.open && !beginHere(v)) return v.deps.message(say('input.move-again'));
+    void afterCompletion(v, { text: '', action: 0, move });
+}
+
 /** Takes what the page handed over while an edit lands. */
 export function pendingInput(v: VisualInput, kind: PendingKind, value: unknown) {
     const { state, deps } = v;
     if (kind === 'cancel') return interrupt(v, 'cancelled');
     // A page that is shown and settled with no caret has nowhere to carry the key to.
-    if (!state.continuation.active && settledWithoutCaret(v))
+    if (!state.continuation.open && settledWithoutCaret(v))
         return deps.message(say('input.place-caret'));
     const took = taking(v);
     if (!took) {
@@ -109,7 +122,7 @@ export function pendingInput(v: VisualInput, kind: PendingKind, value: unknown) 
 function holding(v: VisualInput) {
     return (
         v.deps.source.composing ||
-        v.state.continuation.active ||
+        v.state.continuation.open ||
         !!v.deps.publication.frame.contentWindow?.litrynPreview?.observe().input?.hasIntent
     );
 }

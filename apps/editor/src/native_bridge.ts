@@ -23,8 +23,8 @@ export type NativePreview = {
     positionInput: (token: string) => boolean;
     /** Moves the caret by a caret key carried while an edit landed, or one that waited for
      * pending pages (an arrow, Home, End, PageUp, PageDown, or Ctrl+A as `a` with `unit`); false
-     * with no caret. `completed`: every page is exact, so it never waits for them again. */
-    moveCaret?: (token: string, move: CaretMove & { completed?: boolean }) => boolean;
+     * with no caret. */
+    moveCaret?: (token: string, move: CaretMove) => boolean;
     inspectionSelection: (token: string) => string[] | null;
     /** Moves the selection to native stops, in view; the keyboard comes too unless `take` is
      * false. */
@@ -123,7 +123,8 @@ declare global {
                 text: string,
                 typed?: boolean,
             ) => Promise<{ committed: boolean; continuing?: boolean }>;
-            clipboard: (frame: Window, target: string[], cut: boolean) => Promise<void>;
+            /** Copy, or Cut, of the selection, in its turn among the keys typed. */
+            clipboard: (frame: Window, cut: boolean) => Promise<void>;
             /** The page's selection moved; false when the page leaves the keyboard where the
              * person put it (a field of the shell). */
             selection: (frame: Window) => boolean;

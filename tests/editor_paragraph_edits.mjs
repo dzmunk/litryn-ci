@@ -320,6 +320,26 @@ for (const [k, r] of replaced.entries()) {
         `many paragraphs: edit ${k} takes the realization`,
     );
 }
+// A paragraph parted by a note, typed into after the note, the letter deleted, then typed into a
+// line later: the lines before pass on with their cells, and the paragraph still starts at its
+// first letter only. Verify compares every cell's sentence and paragraph edges with a full
+// capture's.
+const noted = await fs.readFile('examples/footnotes.litryn');
+const [power, twice] = ['with no other power', 'Twice a day'].map((text) => {
+    const at = noted.indexOf(text);
+    assert(at > 0, text);
+    return at + 3;
+});
+await typed(
+    noted,
+    [
+        { from: power, to: power, text: 'x' },
+        { from: power, to: power + 1, text: '' },
+        { from: twice, to: twice, text: ' zz' },
+        { from: twice, to: twice + 3, text: '' },
+    ],
+    { LITRYN_PUBLICATION_REUSE: 'verify' },
+);
 console.log(
     'PASS a paragraph-local edit renders as the full build, verified, and refusals name why',
 );

@@ -116,7 +116,7 @@ const writing = async () => {
     for (let i = 0; i < 100 && writes.length === before; i++) await Promise.resolve();
     assert(writes.length > before, 'the copy reaches its clipboard write');
 };
-const copy = (cut = false) => window.litrynEditorFrame.clipboard(win, [...target], cut);
+const copy = (cut = false) => window.litrynEditorFrame.clipboard(win, cut);
 await copy();
 assert.deepEqual(writes, ['Café\nText']);
 assert.equal(commands.length, 0);
@@ -151,10 +151,9 @@ writeGate = null;
 await copy(true);
 assert.deepEqual(commands, [{ kind: 'visual', body: { target, action: 0, text: '' } }]);
 owner.continuation.finish();
-for (const kind of ['source', 'native', 'continuation']) {
+for (const kind of ['source', 'native']) {
     ports.sourceComposition = kind === 'source';
     input = kind === 'native';
-    if (kind === 'continuation') owner.continuation.begin('1', '1');
     const count = queries.length;
     await copy();
     assert.equal(queries.length, count);
@@ -163,6 +162,16 @@ for (const kind of ['source', 'native', 'continuation']) {
 }
 ports.sourceComposition = false;
 input = false;
+// Behind typed input it waits its turn; that input not landing, it is not made, and that is said.
+{
+    const count = queries.length;
+    owner.continuation.begin('1', '1');
+    operation = copy();
+    owner.interrupt('pointer');
+    await operation;
+    assert.equal(queries.length, count);
+    assert.match(messages.at(-1), /was not done/);
+}
 // Old-document clipboard completion cannot release a new operation or write its feedback.
 writeGate = deferred();
 const oldGate = writeGate;
