@@ -585,8 +585,11 @@ jobs:
             cmake --build "$B/inspection" -j4; } > "$LOGS/inspection.log" 2>&1 || { tail -40 "$LOGS/inspection.log"; exit 1; }
           { cmake -S . -B "$B/sdk-native" -DCMAKE_BUILD_TYPE=Release -DLITRYN_PROFILE=editor \
               -DCMAKE_DISABLE_FIND_PACKAGE_PkgConfig=TRUE -DLITRYN_INSPECTION_ASSETS="$B/inspection" &&
-            cmake --build "$B/sdk-native" -j4 --target litryn_editor_worker litryn; } > "$LOGS/sdk-native.log" 2>&1 ||
+            cmake --build "$B/sdk-native" -j4 --target litryn_editor_worker litryn litryn_reader_tests; } > "$LOGS/sdk-native.log" 2>&1 ||
             { grep -E 'error|FAILED' "$LOGS/sdk-native.log" | head -40; exit 1; }
+          # The compiled reader against the native one: only a tree with its assets has these.
+          ctest --test-dir "$B/sdk-native" -j4 -L '^reader$' -E optimized_wasm --no-tests=error --output-on-failure > "$LOGS/ctest.log" 2>&1 ||
+            { tail -60 "$LOGS/ctest.log"; exit 1; }
           node apps/editor/build.mjs "$B/sdk-native-app" "$B/sdk-native/litryn_editor_worker" "$B/inspection" 2>&1 |
             tee "$LOGS/sdk-app.log"
           cd "$RUNNER_TEMP"
