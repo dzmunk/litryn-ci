@@ -2,6 +2,7 @@ import type { StageTiming } from './core/stage_timing';
 import { type CarriedUpdate, openExchange } from './exchange';
 import type { Snapshot } from './protocol';
 import { parseSnapshot } from './protocol';
+import { type HeldSource, withSource } from './source_delta';
 
 // The transport service: the writer and page identity of this tab and exact request replay
 // (EDITOR_APP "Ownership and commit boundary"). It times the session's commands and renders, and
@@ -104,68 +105,6 @@ async function reach(wire: Wire, ...args: Parameters<typeof fetch>) {
     } catch (error) {
         throw wire.lost(error);
     }
-}
-
-// The source of the newest reply, which the next request names so its reply can carry only what
-// changed (host/source_delta.mjs): the bytes and their projection.
-type HeldSource = { name: string; bytes: Uint8Array; projection: string };
-type Base64Bytes = { toBase64?: () => string };
-type Base64Codec = { fromBase64?: (text: string) => Uint8Array };
-
-const fromBase64 = (text: string) =>
-    (Uint8Array as Base64Codec).fromBase64?.(text) ??
-    Uint8Array.from(atob(text), (c) => c.charCodeAt(0));
-function toBase64(bytes: Uint8Array) {
-    const own = (bytes as Base64Bytes).toBase64;
-    if (own) return own.call(bytes);
-    let text = '';
-    for (let i = 0; i < bytes.length; i += 0x8000)
-        text += String.fromCharCode(...bytes.subarray(i, i + 0x8000));
-    return btoa(text);
-}
-const count = (value: unknown, limit: number) =>
-    Number.isSafeInteger(value) && (value as number) >= 0 && (value as number) <= limit;
-
-/** The reply with its whole source and projection, and the source to hold for the next request. */
-function withSource(item: Record<string, unknown>, base: HeldSource | null) {
-    const delta = item.sourceDelta as Record<string, unknown> | undefined;
-    let bytes: Uint8Array | null = null;
-    if (delta !== undefined) {
-        if (!base || delta.base !== base.name) throw Error('Source delta against an unknown base');
-        const { from, to, length, projectionFrom, projectionTo, projectionLength } = delta;
-        if (
-            !count(to, base.bytes.length) ||
-            !count(from, to as number) ||
-            !count(projectionTo, base.projection.length) ||
-            !count(projectionFrom, projectionTo as number) ||
-            typeof delta.bytes !== 'string' ||
-            typeof delta.projection !== 'string'
-        )
-            throw Error('Invalid source delta');
-        const middle = fromBase64(delta.bytes);
-        bytes = new Uint8Array(
-            (from as number) + middle.length + base.bytes.length - (to as number),
-        );
-        bytes.set(base.bytes.subarray(0, from as number));
-        bytes.set(middle, from as number);
-        bytes.set(base.bytes.subarray(to as number), (from as number) + middle.length);
-        const projection =
-            base.projection.slice(0, projectionFrom as number) +
-            delta.projection +
-            base.projection.slice(projectionTo as number);
-        if (bytes.length !== length || projection.length !== projectionLength)
-            throw Error('Source delta length mismatch');
-        item.source = toBase64(bytes);
-        item.projection = projection;
-        delete item.sourceDelta;
-    }
-    const snapshot = parseSnapshot(item);
-    const name = item.sourceName;
-    const held =
-        typeof name === 'string'
-            ? { name, bytes: bytes ?? fromBase64(snapshot.source), projection: snapshot.projection }
-            : null;
-    return { snapshot, held };
 }
 
 const request = (encoded: string, base: HeldSource | null, signal: AbortSignal) => ({
@@ -327,9 +266,9 @@ export function createTransport(
         readonly stageTiming: StageTiming;
         readonly lost: (cause: unknown) => Error;
         readonly stale: () => Error;
-        /** The viewport's first page and its last plus one, 0 when not known (EDITOR_APP
-         * "Protocol"): every request states them. */
-        readonly viewport?: () => readonly [number, number];
+        /** The last page in the viewport plus one, 0 when not known (EDITOR_APP "Protocol"):
+         * every request states it. */
+        readonly viewport?: () => number;
     },
     runtime?: TransportRuntime,
 ): Transport {
@@ -344,7 +283,7 @@ export function createTransport(
         lost: deps.lost,
         stale: deps.stale,
     };
-    const viewport = () => deps.viewport?.() ?? [0, 0];
+    const viewport = () => deps.viewport?.() ?? 0;
     const line: Line = {
         wire,
         now: runtime?.now ?? (() => performance.now()),

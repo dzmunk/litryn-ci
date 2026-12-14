@@ -253,34 +253,23 @@ typedef struct litryn_text_display_request
      * `verify`, signs it and refuses a difference). */
     const struct litryn_text_display_local *local;
     /* Optional: only pages [0, exact_pages) are captured; every later page is pending
-     * (PUBLISHING "Pending pages"): its lines are placed but hold no records, and no later display
-     * takes anything from it. Zero, or the page count or more: every page. */
+     * (PUBLISHING "Pending pages"): its lines are placed but hold no records, and its page and
+     * line signatures are empty, so no later display takes anything from it. Zero, or the page
+     * count or more: every page. */
     size_t exact_pages;
-    /* Optional, with exact_pages, for a paged text (not framed): the exact pages are a set, not a
-     * prefix (PUBLISHING "Pending pages"): the window [exact_from, exact_pages), each exact
-     * source's page and the page after it, and each page taken whole from an exact page of the
-     * previous display; every other page is pending. */
-    bool exact_set;
-    size_t exact_from;
-    /* With exact_set: pages [0, exact_prefix) are exact too, as a completion's batch asks. */
-    size_t exact_prefix;
-    /* Optional, with exact_set: the pending pages before exact_pages, given rather than decided
-     * (page_count flags), as an oracle stops where another display stopped
-     * (litryn_text_display_view.pending). */
-    const bool *exact_pending;
     /* Optional, with exact_pages: byte offsets of the caller's own Source (authored entry 0), the
      * edit's end and the caret's ends, each of whose page is exact too: the furthest page of a line
      * holding its logical position (an offset in markup takes the text before it). An offset
      * outside this text's own origins adds none. */
     const size_t *exact_sources;
     size_t exact_source_count;
-    /* With exact_set: the last 2 * exact_spans sources are pairs, a selection's two ends, every
-     * page between whose pages is exact too (PUBLISHING "Pending pages"). */
-    size_t exact_spans;
     /* With exact_sources: a later text's stop reads this one's (litryn_text_display_view
      * .sources_exact), so they are found even when every page is exact; otherwise only while some
      * page would be pending. */
     bool sources_read_later;
+    /* With exact_pages: the pages, from the first, that the caller holds a last paint of. A page
+     * past them has none to keep, so a capture of more pages holds every page. */
+    size_t painted_pages;
 } litryn_text_display_request;
 
 /* Signs each page as glyph geometry places it (pass litryn_text_display_sign_page as the geometry
@@ -506,38 +495,25 @@ typedef struct litryn_text_display_view
     /* Of the records this capture packed into chunks, those kept whole because a value would not
      * fit (litryn_text_display_packed_cluster, _draw): none for ordinary text. */
     size_t wide_records;
-    /* Lines of pages geometry left pending (litryn_glyph_geometry_view.built_pages): neither built
-     * nor taken from an earlier display. */
-    size_t unbuilt_lines;
+    /* Lines of pending pages (exact_pages) whose clusters and glyphs geometry took from the
+     * previous display, on a matched page or matched alone: those it did not build again. */
+    size_t pending_taken_lines;
     /* Per exact line, the least numbers of its records as this display numbers them, kept where
      * its page's records were packed (a page shared whole keeps none): a later display carrying
      * the line moves them by the carry's differences rather than reading its records. NULL: none.
      */
     const litryn_text_display_line_least *line_least;
     /* Pages [0, exact_pages), their lines [0, exact_lines), clusters [0, exact_clusters) and
-     * draws [0, exact_draws) have records, but those of a page `pending` marks (NULL: none); a
-     * later or marked page is pending: placed (its page, line and line boxes are exact) but
-     * holding no records or rules (litryn_text_display_page_exact). A whole display's are its
-     * counts. */
+     * draws [0, exact_draws) have records; a later page is pending: placed (its page, line and
+     * line boxes are exact) but holding no records or rules. A whole display's are its counts. */
     size_t exact_pages, exact_lines, exact_clusters, exact_draws;
-    const bool *pending;
+    /* Asked to stop, it holds every page because a later page has no last paint to keep. */
+    bool unpainted;
     /* With exact sources (litryn_text_display_request): one past the furthest page holding a line
      * at one of them, 0 when none is in this text or when they were not looked for (every page
      * exact, no later text reading them); exact_pages is at least this. */
     size_t sources_exact;
 } litryn_text_display_view;
-
-/* Whether page p of a display is exact (litryn_text_display_view.exact_pages). */
-static inline bool litryn_text_display_page_exact(const litryn_text_display_view *d, size_t p)
-{
-    return p < d->exact_pages && (!d->pending || !d->pending[p]);
-}
-
-/* Whether line l of a display is exact: on an exact page. */
-static inline bool litryn_text_display_line_exact(const litryn_text_display_view *d, size_t l)
-{
-    return l < d->exact_lines && (!d->pending || !d->pending[d->lines[l].page]);
-}
 
 /* One allocation: this header, then its pieces, styles, glyph uses, spacing records, wide records,
  * faces and scales, then its packed clusters and draws. Immutable once built. */
@@ -877,11 +853,6 @@ static inline bool litryn_text_display_cluster_turn(const litryn_text_display_pa
     return true;
 }
 
-/* A glyph geometry stop (litryn_glyph_geometry_request.stop, user the display request the
- * geometry is captured for): the pages its capture makes exact, so that geometry builds those and
- * leaves the others pending (`pending`: page_count flags, all clear). */
-litryn_result litryn_text_display_stop(void *user, const litryn_glyph_geometry_view *g,
-                                       size_t *pages, bool *pending);
 /* Complete staging; failure preserves output. Resources retained, all lower
  * geometry/composition records copied. Caller allocator must outlive the result. */
 litryn_result litryn_text_display_capture(litryn_allocator, const litryn_text_display_request *,

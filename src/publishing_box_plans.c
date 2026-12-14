@@ -2139,6 +2139,54 @@ static litryn_result object_relocation(const litryn_publishing *p,
                                           placed->length);
 }
 
+/* The colour of a shape whose paint is written nowhere: a box's, path's or outline's `fill:`, a
+ * line's `stroke:` with the width asked when that changed, or the paint its stroke record lacks.
+ * `encoded` holds the lengths asked and the three channels; the edit's bytes stand in `scratch`. */
+static litryn_result unpainted_color(const litryn_source *source, litryn_u64 revision,
+                                     const litryn_publishing_graphic *g, bool line,
+                                     char encoded[8][128], bool compact, char *scratch, size_t size,
+                                     litryn_publishing_graphic_plan *plan)
+{
+    const litryn_authored_origin stroke = g->stroke_value;
+    char color[96], spelled[256];
+    int n = snprintf(color, sizeof(color), compact ? "(r:%s,g:%s,b:%s)" : "(r: %s, g: %s, b: %s)",
+                     encoded[5], encoded[6], encoded[7]);
+    if (n < 0 || (size_t)n >= sizeof(color))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    if (line && stroke.length)
+    {
+        TRY(litryn_publish_no_comment(source, revision, stroke));
+        n = snprintf(scratch, size, compact ? "paint:%s," : "paint: %s, ", color);
+        return n < 0 || (size_t)n >= size
+                   ? LITRYN_ERROR_LIMIT
+                   : litryn_publish_object_plan_add(
+                         plan->edits, &plan->count, 12,
+                         (litryn_authored_origin){.start = stroke.start + 1}, scratch, (size_t)n);
+    }
+    char width[128];
+    const litryn_quantity_length held = g->lengths[4];
+    n = litryn_publish_inches(width, sizeof(width), "", held.absolute.negative,
+                              held.absolute.numerator, held.absolute.denominator);
+    if (n < 0 || (size_t)n >= sizeof(width))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    n = line && strcmp(width, encoded[4])
+            ? snprintf(spelled, sizeof(spelled),
+                       compact ? "(paint:%s,width:%s)" : "(paint: %s, width: %s)", color,
+                       encoded[4])
+            : snprintf(spelled, sizeof(spelled), "%s", color);
+    if (n < 0 || (size_t)n >= sizeof(spelled))
+    {
+        return LITRYN_ERROR_LIMIT;
+    }
+    return litryn_publish_box_option(source, revision, g->whole, line ? "stroke" : "fill",
+                                     (litryn_authored_origin){0}, spelled, false, compact, scratch,
+                                     size, plan);
+}
+
 /* `placed` takes the one insertion an edit makes, as long as its indentation needs; the plan
  * points into it until it is copied into `bytes`. */
 static litryn_result graphic_edit(const litryn_publishing *p, const litryn_source *source,
@@ -2165,7 +2213,8 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
     /* A free shape in text (free_graphic_move) is the one spelled where it stands, its origins
      * there: no id and no page of its own. */
     const bool create = operation == LITRYN_PUBLISHING_GRAPHIC_CREATE;
-    if (!free && (create ? request->id[0] != 0 : request->id[0] != '#'))
+    if ((!free && (create ? request->id[0] != 0 : request->id[0] != '#')) ||
+        (create && (request->rgb[0] || request->rgb[1] || request->rgb[2])))
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2215,8 +2264,14 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
     char added[300] = {0};
     size_t added_length = 0;
     char wrap[2][160];
+    char scratch[512];
     const size_t lengths = line ? 5 : 4;
     const bool shaped = current && current->shape != SIZE_MAX;
+    /* A colour for a shape whose paint is written nowhere, its defaults drawing it: its `fill:`,
+     * or a line's `stroke:`, is written. */
+    const bool paints = current && memcmp(request->rgb, current->rgb, sizeof(request->rgb)) != 0 &&
+                        !current->color_value.length && !current->styled_options &&
+                        !(line && parts_of(p, current).line->named);
     if (current && target_page != current->page &&
         !litryn_affine_is_identity(
             &((const litryn_publishing_node *)p->nodes.data)[current->node].world))
@@ -2262,7 +2317,7 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
         {
             return LITRYN_ERROR_LIMIT;
         }
-        if (current && !equal)
+        if (current && !equal && !(paints && i >= 5))
         {
             comment_scan scan = {0};
             TRY(litryn_source_visit(source, revision, origin.start, origin.length,
@@ -2281,6 +2336,10 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
                 /* A line's width written nowhere: its stroke gains one (LANGUAGE §5). */
                 const litryn_authored_origin paint = current->color_value;
                 const litryn_authored_origin stroke = current->stroke_value;
+                if (!stroke.length && paints)
+                {
+                    continue; /* Written with its paint (unpainted_color). */
+                }
                 if (!stroke.length)
                 {
                     const int more = snprintf(
@@ -2335,6 +2394,15 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
                                                (size_t)n));
         }
     }
+    if (paints)
+    {
+        if (added_length && !current->whole.length)
+        {
+            return LITRYN_ERROR_RELATIONSHIP; /* Two options for a shape that has no list. */
+        }
+        TRY(unpainted_color(source, revision, current, line, encoded, compact, scratch,
+                            sizeof(scratch), &plan));
+    }
     if (added_length && !current->whole.length)
     {
         /* An outline drawn with no options at all, `\\lens` or `\\union{…}`: a list of its own,
@@ -2363,38 +2431,29 @@ static litryn_result graphic_edit(const litryn_publishing *p, const litryn_sourc
     }
     else if (!current)
     {
-        /* `\\rectangle` and `\\ellipse` filled, a line stroked, at its width when not 1pt. */
+        /* Drawn unpainted, as their defaults draw them: `\\rectangle` and `\\ellipse` with
+         * their black outline, a line with its black stroke, at its width when not 1pt. */
         const char *eol = litryn_publish_declaration_newline(p);
-        char paint[96];
-        int n = snprintf(paint, sizeof(paint), "(r: %s, g: %s, b: %s)", encoded[5], encoded[6],
-                         encoded[7]);
-        if (n < 0 || (size_t)n >= sizeof(paint))
-        {
-            return LITRYN_ERROR_LIMIT;
-        }
         const litryn_quantity_length point = {
             .absolute = {1, LITRYN_PUBLISHING_STROKE_WIDTH_DENOMINATOR, false},
             .em = {0, 1, false}};
-        char stroke[256];
+        char stroke[192] = {0};
+        int n = 0;
         if (line && !same_length(request->lengths[4], point))
         {
-            n = snprintf(stroke, sizeof(stroke), "(paint: %s, width: %s)", paint, encoded[4]);
-        }
-        else
-        {
-            n = snprintf(stroke, sizeof(stroke), "%s", paint);
+            n = snprintf(stroke, sizeof(stroke), ",%s  stroke: (width: %s)", eol, encoded[4]);
         }
         if (n < 0 || (size_t)n >= sizeof(stroke))
         {
             return LITRYN_ERROR_LIMIT;
         }
         n = line ? snprintf(record, sizeof(record),
-                            "\\line(%s  x: %s, y: %s, to: (x: %s, y: %s),%s  stroke: %s%s)", eol,
-                            encoded[0], encoded[1], encoded[2], encoded[3], eol, stroke, eol)
+                            "\\line(%s  x: %s, y: %s, to: (x: %s, y: %s)%s%s)", eol, encoded[0],
+                            encoded[1], encoded[2], encoded[3], stroke, eol)
                  : snprintf(record, sizeof(record),
-                            "\\%s(%s  x: %s, y: %s, width: %s, height: %s,%s  fill: %s%s)",
+                            "\\%s(%s  x: %s, y: %s, width: %s, height: %s%s)",
                             request->kind == LITRYN_PUBLISHING_ELLIPSE ? "ellipse" : "rectangle",
-                            eol, encoded[0], encoded[1], encoded[2], encoded[3], eol, paint, eol);
+                            eol, encoded[0], encoded[1], encoded[2], encoded[3], eol);
         if (n < 0 || (size_t)n >= sizeof(record))
         {
             return LITRYN_ERROR_LIMIT;
@@ -2448,7 +2507,8 @@ litryn_result litryn_publishing_free_graphic(const litryn_publishing *p,
     if (!p || !litryn_publish_mutation_source(p, source, id, revision) || !request || !bytes ||
         !out || at > litryn_source_length(source) ||
         (request->kind != LITRYN_PUBLISHING_RECTANGLE &&
-         request->kind != LITRYN_PUBLISHING_ELLIPSE && request->kind != LITRYN_PUBLISHING_LINE))
+         request->kind != LITRYN_PUBLISHING_ELLIPSE && request->kind != LITRYN_PUBLISHING_LINE) ||
+        request->rgb[0] || request->rgb[1] || request->rgb[2])
     {
         return LITRYN_ERROR_INVALID_ARGUMENT;
     }
@@ -2463,41 +2523,26 @@ litryn_result litryn_publishing_free_graphic(const litryn_publishing *p,
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
     }
-    char encoded[8][128];
-    for (size_t i = 0; i < 8; ++i)
+    char encoded[5][128];
+    for (size_t i = 0; i < 5; ++i)
     {
-        int n;
-        if (i < 5)
-        {
-            const litryn_quantity_length value = request->lengths[i];
-            n = litryn_publish_inches(encoded[i], sizeof(encoded[i]), "", value.absolute.negative,
-                                      value.absolute.numerator, value.absolute.denominator);
-        }
-        else if (request->rgb[i - 5] > 255)
-        {
-            return LITRYN_ERROR_INVALID_ARGUMENT;
-        }
-        else
-        {
-            n = snprintf(encoded[i], sizeof(encoded[i]), "%u", request->rgb[i - 5]);
-        }
+        const litryn_quantity_length value = request->lengths[i];
+        const int n =
+            litryn_publish_inches(encoded[i], sizeof(encoded[i]), "", value.absolute.negative,
+                                  value.absolute.numerator, value.absolute.denominator);
         if (n < 0 || (size_t)n >= sizeof(encoded[i]))
         {
             return LITRYN_ERROR_LIMIT;
         }
     }
-    char paint[96], stroke[256];
-    int n =
-        snprintf(paint, sizeof(paint), "(r: %s, g: %s, b: %s)", encoded[5], encoded[6], encoded[7]);
-    if (n < 0 || (size_t)n >= sizeof(paint))
-    {
-        return LITRYN_ERROR_LIMIT;
-    }
+    /* Drawn unpainted, as their defaults draw them (litryn_publishing_graphic_edit): a line at
+     * its width when not 1pt. */
+    char stroke[192] = {0};
     const litryn_quantity_length point = {
         .absolute = {1, LITRYN_PUBLISHING_STROKE_WIDTH_DENOMINATOR, false}, .em = {0, 1, false}};
-    n = line && !same_length(request->lengths[4], point)
-            ? snprintf(stroke, sizeof(stroke), "(paint: %s, width: %s)", paint, encoded[4])
-            : snprintf(stroke, sizeof(stroke), "%s", paint);
+    int n = line && !same_length(request->lengths[4], point)
+                ? snprintf(stroke, sizeof(stroke), ", stroke: (width: %s)", encoded[4])
+                : 0;
     if (n < 0 || (size_t)n >= sizeof(stroke))
     {
         return LITRYN_ERROR_LIMIT;
@@ -2505,12 +2550,12 @@ litryn_result litryn_publishing_free_graphic(const litryn_publishing *p,
     /* On one line, as a call in text is written, so it never breaks its paragraph's line. */
     char record[1024];
     n = line ? snprintf(record, sizeof(record),
-                        "\\line(anchor: free, x: %s, y: %s, to: (x: %s, y: %s), stroke: %s)",
-                        encoded[0], encoded[1], encoded[2], encoded[3], stroke)
+                        "\\line(anchor: free, x: %s, y: %s, to: (x: %s, y: %s)%s)", encoded[0],
+                        encoded[1], encoded[2], encoded[3], stroke)
              : snprintf(record, sizeof(record),
-                        "\\%s(anchor: free, x: %s, y: %s, width: %s, height: %s, fill: %s)",
+                        "\\%s(anchor: free, x: %s, y: %s, width: %s, height: %s)",
                         request->kind == LITRYN_PUBLISHING_ELLIPSE ? "ellipse" : "rectangle",
-                        encoded[0], encoded[1], encoded[2], encoded[3], paint);
+                        encoded[0], encoded[1], encoded[2], encoded[3]);
     if (n < 0 || (size_t)n >= sizeof(record))
     {
         return LITRYN_ERROR_LIMIT;
@@ -2721,8 +2766,8 @@ litryn_result litryn_publish_binding_removal(const litryn_source *source, litryn
 
 /* A declaration's option removed (`\\paginate(column-balance: true){…}`): as
  * litryn_publish_binding_removal, and where it is the list's one option, the list goes with it, as
- * options are never written empty. Only a declaration's own list: a record's one field or an inline
- * call's options keep litryn_publish_binding_removal's refusal. */
+ * its body or line end ends the name. Only a declaration's own list: a record's one field or an
+ * inline call's options keep litryn_publish_binding_removal's refusal. */
 litryn_result litryn_publish_option_removal(const litryn_source *source, litryn_u64 revision,
                                             litryn_authored_origin binding,
                                             litryn_authored_origin *out)

@@ -241,7 +241,7 @@ litryn_result litryn_publish_field_edit(const litryn_source *source, litryn_u64 
     if (!record.length && record.start && !value.length)
     {
         /* A declaration without options, `\\document`, takes its first in a new list right
-         * after its name (options are omitted, never written empty). */
+         * after its name. */
         const int whole = snprintf(NULL, 0, "(%s: %s)", name, spelling);
         if (whole < 0 || (size_t)whole >= capacity)
         {
@@ -1081,9 +1081,8 @@ litryn_result litryn_publishing_record_plan(
                 }
                 if (!others && flat)
                 {
-                    /* Options are omitted, never written empty (LANGUAGE): the list goes
-                     * whole, `\\block(hyphenate: false){…}` becoming `\\block{…}`. A comment in
-                     * it would go with it, so that refuses. */
+                    /* A list left empty goes whole, `\\block(hyphenate: false){…}` becoming
+                     * `\\block{…}`. A comment in it would go with it, so that refuses. */
                     if (comment)
                     {
                         return LITRYN_ERROR_INVALID_ARGUMENT;
@@ -2635,10 +2634,39 @@ static int hundredths_text(char *out, size_t size, litryn_i64 v)
                            : snprintf(out, size, "%s%llu.%u", sign, m / 100, fraction / 10);
 }
 
+int litryn_publishing_number_text(char *out, size_t size, double value)
+{
+    char local[32]; /* `%g` takes at most 13 bytes around its point. */
+    const int n = snprintf(local, sizeof(local), "%g", value);
+    if (n < 0 || (size_t)n >= sizeof(local))
+    {
+        return -1;
+    }
+    /* Every byte but a digit, a sign and the exponent's mark is the locale's point. */
+    size_t length = 0;
+    for (size_t i = 0; i < (size_t)n; ++i)
+    {
+        const bool own = strchr("0123456789+-e", local[i]) != NULL;
+        if (own || !length || local[length - 1] != '.')
+        {
+            local[length++] = own ? local[i] : '.';
+        }
+    }
+    local[length] = 0;
+    return snprintf(out, size, "%s", local);
+}
+
+static bool write_text(litryn_publishing_text_fn write, void *user, const char *text)
+{
+    const size_t length = strlen(text);
+    return !length || write(user, text, length);
+}
+
 /* A colour in print, spelled as its record and then its preview: `(c: 80%, m: 10%, y: 0%, k: 20%)
- * #29b8cc`, `(gray: 40%)`, `(l: 60, a: 30, b: -40)`, `(spot: "Name") 40%` (its name shortened to
- * fit) or `registration 100%`. */
-static int color_text(const litryn_publishing_value *v, char *out, size_t size)
+ * #29b8cc`, `(gray: 40%)`, `(l: 60, a: 30, b: -40)`, `(spot: "Name") 40%` or `registration
+ * 100%`. */
+static bool write_color(const litryn_publishing_value *v, litryn_publishing_text_fn write,
+                        void *user)
 {
     const litryn_ink *ink = &v->ink;
     char part[4][24];
@@ -2670,76 +2698,82 @@ static int color_text(const litryn_publishing_value *v, char *out, size_t size)
             (void)snprintf(record, sizeof(record), "registration %s%%", part[0]);
             break;
         default:
-        {
-            /* The ink's name as far as the text holds it beside its tint and preview. */
-            const size_t room = size > 40 ? size - 40 : 0;
-            const char *name = v->spot_name;
-            (void)snprintf(record, sizeof(record), "(spot: \"%.*s\") %s%%",
-                           (int)(strlen(name) < room ? strlen(name) : room), name, part[0]);
+            if (!write_text(write, user, "(spot: \"") || !write_text(write, user, v->spot_name))
+            {
+                return false;
+            }
+            (void)snprintf(record, sizeof(record), "\") %s%%", part[0]);
             break;
-        }
     }
-    return snprintf(out, size, "%s%s", record, preview);
+    return write_text(write, user, record) && write_text(write, user, preview);
 }
 
-int litryn_publishing_value_text(const litryn_stop_table *stops, const litryn_publishing_value *v,
-                                 char *out, size_t size)
+/* A gradient as CSS draws it, a stop at a time; one whose stops are not held, by its kind. */
+static bool write_gradient(const litryn_stop_table *stops, const litryn_gradient *g,
+                           litryn_publishing_text_fn write, void *user)
 {
-    if (!v || !out || !size)
-    {
-        return -1;
-    }
-    if (v->kind == LITRYN_PUBLISHING_VALUE_OUTLINE || v->kind == LITRYN_PUBLISHING_VALUE_LINE)
-    {
-        return snprintf(out, size, v->kind == LITRYN_PUBLISHING_VALUE_LINE ? "line" : "outline");
-    }
-    /* A string, record or list as written; a library's, which carries no bytes, by its kind. */
-    if (v->kind == LITRYN_PUBLISHING_VALUE_STRING || v->kind == LITRYN_PUBLISHING_VALUE_RECORD ||
-        v->kind == LITRYN_PUBLISHING_VALUE_LIST)
-    {
-        return snprintf(out, size, "%s",
-                        v->text[0]                                  ? v->text
-                        : v->kind == LITRYN_PUBLISHING_VALUE_STRING ? "string"
-                        : v->kind == LITRYN_PUBLISHING_VALUE_RECORD ? "record"
-                                                                    : "list");
-    }
-    if (v->kind == LITRYN_PUBLISHING_VALUE_COLOR && !v->ink.space)
-    {
-        return snprintf(out, size, "(r: %u, g: %u, b: %u)", (unsigned)(v->rgb >> 16),
-                        (unsigned)(v->rgb >> 8 & 0xffu), (unsigned)(v->rgb & 0xffu));
-    }
-    if (v->kind == LITRYN_PUBLISHING_VALUE_COLOR)
-    {
-        return color_text(v, out, size);
-    }
-    if (v->kind != LITRYN_PUBLISHING_VALUE_GRADIENT)
-    {
-        return litryn_publishing_value_spell(&v->value, out, size);
-    }
-    const litryn_gradient *g = &v->gradient;
     const litryn_gradient_stop *stop = NULL;
     size_t count = 0;
     if (!litryn_stop_table_gradient(stops, g->stops, &stop, &count))
     {
-        count = 0;
+        return write_text(write, user, "gradient");
     }
+    char number[32];
+    char part[64];
     const double degrees = (g->angle.negative ? -1.0 : 1.0) * (double)g->angle.numerator /
                            (double)g->angle.denominator;
-    int used = g->radial ? snprintf(out, size, "radial-gradient(")
-                         : snprintf(out, size, "linear-gradient(%gdeg", 90.0 - degrees);
-    for (size_t k = 0; used > 0 && (size_t)used < size && k < count; ++k)
+    (void)litryn_publishing_number_text(number, sizeof(number), 90.0 - degrees);
+    (void)snprintf(part, sizeof(part), "linear-gradient(%sdeg", number);
+    if (!write_text(write, user, g->radial ? "radial-gradient(" : part))
+    {
+        return false;
+    }
+    for (size_t k = 0; k < count; ++k)
     {
         const double at = 100.0 * (double)stop[k].at.numerator / (double)stop[k].at.denominator;
-        const int n = snprintf(out + used, size - (size_t)used, "%s#%06x %g%%",
-                               k || !g->radial ? ", " : "", (unsigned)stop[k].rgb, at);
-        used = n < 0 ? n : used + n;
+        (void)litryn_publishing_number_text(number, sizeof(number), at);
+        (void)snprintf(part, sizeof(part), "%s#%06x %s%%", k || !g->radial ? ", " : "",
+                       (unsigned)stop[k].rgb, number);
+        if (!write_text(write, user, part))
+        {
+            return false;
+        }
     }
-    if (used > 0 && (size_t)used < size)
+    return write_text(write, user, ")");
+}
+
+bool litryn_publishing_value_write(const litryn_stop_table *stops, const litryn_publishing_value *v,
+                                   litryn_publishing_text_fn write, void *user)
+{
+    char part[160];
+    switch (v->kind)
     {
-        const int n = snprintf(out + used, size - (size_t)used, ")");
-        used = n < 0 ? n : used + n;
+        case LITRYN_PUBLISHING_VALUE_OUTLINE:
+            return write_text(write, user, "outline");
+        case LITRYN_PUBLISHING_VALUE_LINE:
+            return write_text(write, user, "line");
+        /* A string, record or list as written; a library's, which carries no bytes, by its
+         * kind. */
+        case LITRYN_PUBLISHING_VALUE_STRING:
+            return write_text(write, user, v->text[0] ? v->text : "string");
+        case LITRYN_PUBLISHING_VALUE_RECORD:
+            return write_text(write, user, v->text[0] ? v->text : "record");
+        case LITRYN_PUBLISHING_VALUE_LIST:
+            return write_text(write, user, v->text[0] ? v->text : "list");
+        case LITRYN_PUBLISHING_VALUE_GRADIENT:
+            return write_gradient(stops, &v->gradient, write, user);
+        case LITRYN_PUBLISHING_VALUE_COLOR:
+            if (v->ink.space)
+            {
+                return write_color(v, write, user);
+            }
+            (void)snprintf(part, sizeof(part), "(r: %u, g: %u, b: %u)", (unsigned)(v->rgb >> 16),
+                           (unsigned)(v->rgb >> 8 & 0xffu), (unsigned)(v->rgb & 0xffu));
+            return write_text(write, user, part);
+        default:
+            return litryn_publishing_value_spell(&v->value, part, sizeof(part)) < 0 ||
+                   write_text(write, user, part);
     }
-    return used;
 }
 
 int litryn_publishing_value_spell(const litryn_quantity *q, char *out, size_t size)

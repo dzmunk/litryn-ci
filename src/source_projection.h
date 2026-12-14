@@ -48,6 +48,18 @@ litryn_result litryn_source_projection_to_byte(const litryn_source_projection *,
 litryn_result litryn_source_projection_to_utf16(const litryn_source_projection *,
                                                 litryn_u64 revision, size_t byte, size_t *);
 
+typedef struct litryn_source_projection_atom
+{
+    size_t utf16;        /* Its one unit. */
+    size_t byte, length; /* Its exact source bytes [byte, byte + length), which the source holds. */
+} litryn_source_projection_atom;
+
+/* Atoms [first, first + count) in source order (below info.atoms), each with its unit: one binary
+ * search of the boundary map, then a walk along it. No allocation; *out untouched on failure. */
+litryn_result litryn_source_projection_atoms(const litryn_source_projection *, litryn_u64 revision,
+                                             size_t first, size_t count,
+                                             litryn_source_projection_atom *out);
+
 typedef struct litryn_source_projection_patch
 {
     size_t from, to, inserted; /* UTF-16: replace old [from,to) by new [from,from+inserted). */

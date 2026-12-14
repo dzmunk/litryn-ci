@@ -71,7 +71,7 @@ static litryn_result outline_at(const capture *b, const litryn_text_display_view
     size_t at = draw;
     if (b->lines_held)
     {
-        if (!litryn_text_display_line_exact(d, line) || b->outline_lines[line] == UINT32_MAX)
+        if (line >= d->exact_lines || b->outline_lines[line] == UINT32_MAX)
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
@@ -945,18 +945,6 @@ static litryn_result build(capture *b, const litryn_text_display_view *d,
         TRY(charge(b));
         TRY(place_bands(b, d, line_id));
         const litryn_glyph_geometry_line *physical = &d->lines[line_id];
-        if (!litryn_text_display_line_exact(d, line_id))
-        {
-            /* Pending: no regions, its gaps' included. */
-            while (
-                b->gaps && gap_cursor < b->gaps->placements.length &&
-                ((const litryn_native_gap_placement *)b->gaps->placements.data)[gap_cursor].line <=
-                    line_id)
-            {
-                ++gap_cursor;
-            }
-            continue;
-        }
         /* A page holding a band is built: the last capture's need not have it. */
         const bool banded = b->band_next < b->band_count &&
                             b->bands[b->band_next].line < d->pages[physical->page].first_line +
@@ -1413,7 +1401,7 @@ litryn_result litryn_inspection_passing_lines(const litryn_inspection_reuse *u, 
         size_t from;
         size_t at;
         size_t end;
-        if (u->lines[li].from != SIZE_MAX && litryn_text_display_line_exact(&d, li))
+        if (u->lines[li].from != SIZE_MAX)
         {
             TRY(line_passing(NULL, &d, &o, &in, u, li, &hint, &g, &from, &at, &end, &passes[li]));
         }

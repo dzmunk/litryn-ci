@@ -197,12 +197,13 @@ typedef enum litryn_math_layout_problem
     LITRYN_MATH_LAID_OUT = 0,
     /* The face has no glyph for a character the maths sets (3153, at its payload bytes). */
     LITRYN_MATH_LAYOUT_GLYPH,
-    /* A position past the grid's range (LITRYN_MATH_EXTENT, at the maths). */
+    /* A piece past the grid's range (LITRYN_MATH_EXTENT, at the maths). */
     LITRYN_MATH_LAYOUT_EXTENT
 } litryn_math_layout_problem;
 
-/* Positions stay within this many grid units of the origin: 256 em at 1000 units per em, so that
- * a glyph's place fits a 32-bit shaping record. */
+/* What a piece sets stays within this many grid units of the piece's start and of the baseline,
+ * so that a glyph's place fits the 32-bit offsets of a shaping record: 2^31 / LITRYN_MATH_GRID
+ * design units, 335 em at 1000 units per em. A formula of any number of pieces has no bound. */
 #define LITRYN_MATH_EXTENT (INT64_C(2147483647))
 
 typedef struct litryn_math_layout_report

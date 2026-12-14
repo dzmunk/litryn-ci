@@ -90,6 +90,73 @@ static litryn_native_edit_hit capture_word_expected(const litryn_native_edit *in
     return answer;
 }
 
+/* Where the move goes with no word edge left in the stop's own text, from the text's paragraphs
+ * and bytes alone: the logical offset of the next word's edge in the paragraph's other texts, else
+ * of the paragraph's edge, else of the place beyond it (`*beyond`): the next one's start, or the
+ * start of the last word before. Objects, empty lines and another group's text are not modelled:
+ * false. */
+static bool capture_word_beyond(const litryn_native_edit *index, size_t count,
+                                const litryn_evaluated_snapshot *s,
+                                const litryn_forward_targets *targets, litryn_native_edit_stop from,
+                                bool forward, size_t *logical, bool *beyond)
+{
+    const litryn_native_edit_cell own = test_cell(index, from.id / 2);
+    *beyond = false;
+    size_t p = 0;
+    while (p < s->paragraph_count &&
+           (own.start < s->paragraphs[p].logical_start ||
+            own.start - s->paragraphs[p].logical_start >= s->paragraphs[p].logical_length))
+        ++p;
+    for (size_t at = from.logical; p < s->paragraph_count; at = SIZE_MAX)
+    {
+        const size_t start = s->paragraphs[p].logical_start;
+        const size_t end = start + s->paragraphs[p].logical_length;
+        size_t best = SIZE_MAX, edge = SIZE_MAX;
+        if (!s->paragraphs[p].logical_length)
+            return false;
+        for (size_t i = 0; i < count; ++i)
+        {
+            const litryn_native_edit_cell c = test_cell(index, i);
+            if (c.start < start || c.start >= end)
+                continue;
+            if (c.navigation_group != own.navigation_group)
+                return false;
+            const litryn_forward_target *t =
+                (const litryn_forward_target *)targets->targets.data + c.target;
+            if (t->kind != LITRYN_FORWARD_TARGET_TEXT || c.kind != LITRYN_NATIVE_EDIT_TEXT_CLUSTER)
+                return false;
+            if (c.suppressed || c.length == 0)
+                continue;
+            const size_t place = c.start + (forward ? c.length : 0);
+            if (edge == SIZE_MAX || (forward ? place > edge : place < edge))
+                edge = place;
+            if ((at == SIZE_MAX || (forward ? place > at : place < at)) &&
+                (capture_word_edge(s->text + t->logical_start, t->logical_length,
+                                   place - t->logical_start) &
+                 (forward ? LITRYN_NATIVE_WORD_END : LITRYN_NATIVE_WORD_START)) &&
+                (best == SIZE_MAX || (forward ? place < best : place > best)))
+                best = place;
+        }
+        if (edge == SIZE_MAX)
+            return false;
+        if (*beyond && forward)
+        {
+            *logical = start;
+            return true;
+        }
+        if (best != SIZE_MAX || at == SIZE_MAX || at != edge)
+        {
+            *logical = best != SIZE_MAX ? best : edge;
+            return true;
+        }
+        if (forward ? p + 1 == s->paragraph_count : p == 0)
+            return false;
+        *beyond = true;
+        p = forward ? p + 1 : p - 1;
+    }
+    return false;
+}
+
 /* The word a text cell's double click selects, by the fixture vocabulary: from the last cell edge
  * of its target at or before its start holding a word edge (or the target's first text) to the
  * first at or after its end. Checks the native answer's logical ends; a sentence or paragraph
@@ -507,10 +574,7 @@ static bool capture_word_frame_page(const char *body, const char *expression, si
                                     const litryn_page_box *page)
 {
     test_allocator_state fm = {0};
-    /* One inspection chunk per page: more live allocations than the default bookkeeping. */
-    static test_allocation tracking[32768];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking, .tracking_capacity = 32768};
+    test_allocator_state memory = {0};
     litryn_font_opentype *fonts = NULL;
     CHECK(open_fonts(&fm, &fonts, font));
     litryn_vector source;
@@ -575,6 +639,7 @@ static bool capture_word_frame_page(const char *body, const char *expression, si
     FILE *answers = answers_path ? fopen(answers_path, "w") : NULL;
     CHECK(!answers_path || answers);
     size_t queries = 0;
+    size_t crossed = 0; /* Moves past the stop's own text, checked by capture_word_beyond. */
     size_t max_visits = 0;
     size_t rtl = 0;
     size_t suppressed = 0;
@@ -613,8 +678,23 @@ static bool capture_word_frame_page(const char *body, const char *expression, si
                 CHECK(litryn_native_edit_word_move(frame.interaction.geometry, d.identity, from.id,
                                                    (litryn_native_edit_word_direction)direction,
                                                    &hit) == LITRYN_OK);
-                CHECK(hit.outcome == expected_hit.outcome);
-                if (hit.outcome == LITRYN_NATIVE_EDIT_CARET)
+                size_t logical;
+                bool beyond;
+                if (expected_hit.outcome == LITRYN_NATIVE_EDIT_NONE)
+                {
+                    if (capture_word_beyond(frame.interaction.geometry, d.count, &sem, &frame.edits,
+                                            from, direction != 0, &logical, &beyond))
+                    {
+                        CHECK(hit.outcome == LITRYN_NATIVE_EDIT_CARET &&
+                              hit.stop.logical == logical &&
+                              (!beyond || hit.stop.target != from.target));
+                        ++crossed;
+                    }
+                }
+                else
+                    CHECK(hit.outcome == expected_hit.outcome);
+                if (hit.outcome == LITRYN_NATIVE_EDIT_CARET &&
+                    expected_hit.outcome == LITRYN_NATIVE_EDIT_CARET)
                 {
                     CHECK(hit.stop.logical == expected_hit.stop.logical &&
                           hit.stop.target == expected_hit.stop.target &&
@@ -677,11 +757,12 @@ static bool capture_word_frame_page(const char *body, const char *expression, si
            "mappings=%zu cells=%zu "
            "rtl=%zu suppressed=%zu "
            "lines=%zu pages=%zu word_visits=%zu capture_visits=%zu retained=%zu word_index=%zu "
-           "queries=%zu max_query=%zu query_allocations=0\n",
+           "queries=%zu past_text=%zu max_query=%zu query_allocations=0\n",
            copies, tails, d.targets, target_bytes, frame.interaction.word_bytes, sem.mapping_count,
            d.count, rtl, suppressed, paint.line_count, paint.page_count,
            frame.interaction.word_visits, frame.interaction.visits, frame.interaction.storage_bytes,
-           litryn_native_edit_word_storage(frame.interaction.geometry), queries, max_visits);
+           litryn_native_edit_word_storage(frame.interaction.geometry), queries, crossed,
+           max_visits);
     litryn_native_presentation_destroy(&readonly);
     litryn_native_presentation_destroy(&frame);
     litryn_document_destroy(document.result);
@@ -728,8 +809,9 @@ static bool capture_word_frames(void)
                             "אבג דהו",
                             "alpha אבג beta",
                             "alpha  \\strong{ } beta",
-                            "alpha\n\n\\blankline{}\n\nbeta",
-                            "\\blankline{}"};
+                            "alpha\n\n\\blankline()\n\nbeta",
+                            "\\blankline()",
+                            "alpha beta\n\nאבג דהו\n\nbeta, \\strong{alpha}\n\nalpha!"};
     for (size_t i = 0; i < sizeof(bodies) / sizeof(*bodies); ++i)
         CHECK(capture_word_frame(bodies[i], "doc.forward(body)", 1, 0, i == 3 ? 1u : 0u, false,
                                  NULL, NULL));

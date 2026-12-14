@@ -1152,20 +1152,13 @@ export async function createEditorHost({
                       : 'untrusted',
         });
 
-    // Where the writer's page looks (EDITOR_APP "Protocol"): its viewport's first page and its
-    // last plus one, carried to every worker request after it; [0, 0] when not stated.
+    // Where the writer's page looks (EDITOR_APP "Protocol"): the last page in its viewport
+    // plus one, carried to every worker request after it; 0 when not stated.
     function viewportOf(body) {
         if (body.viewport === undefined) return;
-        const [start, end] = Array.isArray(body.viewport) ? body.viewport : [];
-        if (
-            body.viewport.length !== 2 ||
-            !Number.isSafeInteger(start) ||
-            !Number.isSafeInteger(end) ||
-            start < 0 ||
-            end < start
-        )
+        if (!Number.isSafeInteger(body.viewport) || body.viewport < 0)
             throw Error('Invalid viewport');
-        worker.viewport = [start, end];
+        worker.viewport = body.viewport;
     }
 
     // Dispatch is one at a time (EDITOR_APP "Protocol"): a request made while another is served
@@ -1206,7 +1199,7 @@ export async function createEditorHost({
                 );
             writer = body.writer;
             writerPage = body.page;
-            worker.viewport = [0, 0];
+            worker.viewport = 0;
             viewportOf(body);
             // A new page instance gets a fresh native publication, never the stops
             // retained by the page it replaced. Document consent remains session-owned; an
@@ -2355,6 +2348,26 @@ export async function createEditorHost({
                 ];
                 payload = Buffer.alloc(120);
                 fields.forEach((value, i) => payload.writeBigUInt64BE(id(String(value)), i * 8));
+            } else if (body.kind === 'paragraph-kind' && route === 'command') {
+                // Every paragraph the selection touches made a heading of `level`, or all of them
+                // one list, numbered list or quote: a format's selection, then the kind in bits
+                // 0 to 7 and a heading's level in bits 8 to 15.
+                const kind = ['heading', 'list', 'numbered-list', 'quote'].indexOf(body.paragraph);
+                if (
+                    typeof body.visual !== 'boolean' ||
+                    kind < 0 ||
+                    (kind === 0
+                        ? !Number.isInteger(body.level) || body.level < 1 || body.level > 6
+                        : body.level !== undefined) ||
+                    !Array.isArray(body.target) ||
+                    body.target.length !== 10
+                )
+                    throw Error('Invalid paragraph kind intention');
+                op = OP.paragraph_kind;
+                const fields = [body.visual ? 1 : 0, 0, 0, body.from, body.to, ...body.target];
+                payload = Buffer.alloc(128);
+                fields.forEach((value, i) => payload.writeBigUInt64BE(id(String(value)), i * 8));
+                payload.writeBigUInt64BE(BigInt(kind) | (BigInt(body.level ?? 0) << 8n), 120);
             } else if (route === 'format-state') throw Error('Invalid command query');
             else if (body.kind === 'source') {
                 op = 2;

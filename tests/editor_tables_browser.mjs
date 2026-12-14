@@ -3,8 +3,10 @@
 // packet shows that a row's cells share their first line's top and stand left to right, and that
 // the next row starts below them. Typing in a cell writes into that cell's text, a `|` typed there
 // is written `\|`, Backspace and Delete delete in the cell, Backspace at its start does nothing,
-// and Undo restores each step;
-// Bold over a word of a cell writes \strong{…} inside it, Enter there writes \newline{}, and a
+// and Undo restores each step; Left from a cell's start stands at the end of the cell before and
+// Right comes back, a letter typed at each going into that cell, and Ctrl+Left and Ctrl+Right cross
+// it by words;
+// Bold over a word of a cell writes \strong{…} inside it, Enter there writes \newline, and a
 // cell's whole text deleted writes it \cell{}, whose caret takes the next letter. Insert → Table… on an empty Source line writes
 // a table of the given columns and rows, whose cells are then typed into in the page. The Outline
 // lists each table by its number and caption. Table 7 breaks between its rows across columns and
@@ -13,7 +15,7 @@
 // in a document whose list of tables reads page numbers, land once each and in order. Outline →
 // List of tables writes a list of the tables on an empty Source line. Table 5's gauge headings are
 // turned cells: a click on one places a caret turned with its text (across the page, its text running
-// up), typing writes into that cell and Enter a \newline{} there, each undone in one step (the
+// up), typing writes into that cell and Enter a \newline there, each undone in one step (the
 // header row has no min-height: it is as deep as its longest turned line), a key typed at once
 // after Enter at its text's end lands on the empty turned line that opens, Backspace there (as on
 // the empty line Enter opens at an upright cell's end) takes that break back, a turned cell
@@ -258,6 +260,40 @@ try {
             await until(expected);
         }
 
+        // As in Word, a cell's end and the next one's start are two caret places: Left from High's
+        // start stands at the cell before's end, and Right comes back to High's start.
+        stage = "Left and Right across a cell's edge stop at both of its sides";
+        const before = tables.indexOf(cell) + cell.indexOf(' | High');
+        await b.click(table[5].at.x, table[5].at.y);
+        await b.wait(() =>
+            preview(`?.selectionState()`).then((s) => s?.nativeSelection?.collapsed === true),
+        );
+        await b.key('ArrowLeft');
+        await b.type('Y');
+        await until(tables.slice(0, before) + 'Y' + tables.slice(before));
+        await b.key('Backspace');
+        await until(tables);
+        await b.key('ArrowRight');
+        await b.type('Y');
+        await until(tables.replace(cell, cell.replace('| High', '| YHigh')));
+        await b.key('Backspace');
+        await until(tables);
+
+        // By words: Ctrl+Left from High's start stands before the last word of the cell before,
+        // "2.4 m"; Ctrl+Right goes to that cell's end and then to High's start.
+        stage = "Ctrl+Left and Ctrl+Right go on across a cell's edge by words";
+        await b.key('ArrowLeft', ['Control']);
+        await b.type('Y');
+        await until(tables.slice(0, before - 1) + 'Y' + tables.slice(before - 1));
+        await b.key('Backspace');
+        await until(tables);
+        await b.key('ArrowRight', ['Control']);
+        await b.key('ArrowRight', ['Control']);
+        await b.type('Y');
+        await until(tables.replace(cell, cell.replace('| High', '| YHigh')));
+        await b.key('Backspace');
+        await until(tables);
+
         // A cell holds block content (LANGUAGE "Where blocks stand"): the Heron's notice is a
         // block whose paragraph box is painted inside its cell, and its text is typed into there.
         stage = 'a boxed block in a cell is painted in the cell and typed into in place';
@@ -314,7 +350,7 @@ try {
         await b.key('Enter');
         await new Promise((r) => setTimeout(r, 1500));
         await until(
-            tables.replace(cell, cell.replace('High water', 'High\\newline{}\\space{}water')),
+            tables.replace(cell, cell.replace('High water', 'High\\newline\\space()water')),
         );
         await click(hook('edit.undo'));
         await until(tables);
@@ -344,7 +380,7 @@ try {
         );
         for (let i = 0; i < '06:12'.length; i++) await b.key('ArrowRight');
         await b.key('Enter');
-        const endOpened = tables.replace(cell, cell.replace('{06:12 |', '{06:12\\newline{} |'));
+        const endOpened = tables.replace(cell, cell.replace('{06:12 |', '{06:12\\newline |'));
         await until(endOpened);
         await b.key('Backspace');
         await until(tables);
@@ -555,7 +591,7 @@ try {
                 await until(typed);
                 await click(hook('edit.undo'));
                 await until(before);
-                // Enter there writes a line break, \newline{}, as in an upright cell; the header
+                // Enter there writes a line break, \newline, as in an upright cell; the header
                 // row, which has no min-height, stays as deep as its longest turned line.
                 stage = 'Enter in a turned heading writes a line break';
                 at = await pier();
@@ -566,7 +602,7 @@ try {
                     throw Error(`a caret across the turned heading again: ${error.message}`);
                 }
                 await b.key('Enter');
-                const broken = before.replace('{North pier}', '{\\newline{}North pier}');
+                const broken = before.replace('{North pier}', '{\\newline()North pier}');
                 await until(broken);
                 await click(hook('edit.undo'));
                 await until(before);
@@ -579,10 +615,10 @@ try {
                 await b.key('End');
                 await b.key('Enter');
                 await b.type('Y');
-                await until(before.replace('{North pier}', '{North pier\\newline{}Y}'));
+                await until(before.replace('{North pier}', '{North pier\\newline()Y}'));
                 await b.wait(async () => !!(await across()));
                 await click(hook('edit.undo'));
-                await until(before.replace('{North pier}', '{North pier\\newline{}}'));
+                await until(before.replace('{North pier}', '{North pier\\newline}'));
                 await click(hook('edit.undo'));
                 await until(before);
                 // Backspace on that empty turned line takes the break back.
@@ -592,7 +628,7 @@ try {
                 await b.wait(async () => !!(await across()));
                 await b.key('End');
                 await b.key('Enter');
-                const endBroken = before.replace('{North pier}', '{North pier\\newline{}}');
+                const endBroken = before.replace('{North pier}', '{North pier\\newline}');
                 await until(endBroken);
                 await b.wait(async () => !!(await across()));
                 await b.key('Backspace');
@@ -839,7 +875,7 @@ try {
                 'located, each undone; Insert table writes a table typed into in the page; a long table ' +
                 'breaks onto the last page under its repeated header row, which takes no caret; ' +
                 'List of tables writes \\contents(\\table); a turned heading takes a turned caret, ' +
-                'Enter there writes \\newline{}, a key after Enter at its end lands on the new line and ' +
+                'Enter there writes \\newline, a key after Enter at its end lands on the new line and ' +
                 'Backspace there takes the break back, ' +
                 'a turned cell spanning rows takes one too, Delete before its picture removes it, ' +
                 'Strike there paints its line ' +

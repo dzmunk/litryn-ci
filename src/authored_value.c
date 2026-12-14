@@ -128,6 +128,90 @@ litryn_result litryn_authored_decode_string(const litryn_source *source, litryn_
     return status;
 }
 
+litryn_result litryn_authored_string_malformed(const litryn_source *source, litryn_source_id id,
+                                               const litryn_authored_result *authored,
+                                               litryn_authored_handle value, bool *found,
+                                               litryn_authored_origin *out)
+{
+    if (source == NULL || authored == NULL || found == NULL || out == NULL)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *found = false;
+    litryn_authored_node_info info;
+    litryn_result status = litryn_authored_result_node(authored, value, &info);
+    size_t count = 0;
+    if (status != LITRYN_OK || info.kind != LITRYN_AUTHORED_STRING_LITERAL)
+    {
+        return status;
+    }
+    status = litryn_authored_result_string_fragment_count(authored, value, &count);
+    for (size_t i = 0; status == LITRYN_OK && i < count && !*found; ++i)
+    {
+        litryn_authored_string_fragment f;
+        status = litryn_authored_result_string_fragment(authored, value, i, &f);
+        if (status != LITRYN_OK || f.kind != LITRYN_AUTHORED_STRING_LITERAL_BYTES)
+        {
+            continue;
+        }
+        /* An escape's bytes never continue a sequence, so a run ends with its fragment. */
+        litryn_utf8_decoder decoder = {.valid = true};
+        size_t sequence = 0, start = SIZE_MAX, end = 0;
+        unsigned char window[64];
+        for (size_t at = 0; status == LITRYN_OK && at < f.origin.length;)
+        {
+            litryn_authored_origin part = f.origin;
+            part.start += at;
+            part.length =
+                f.origin.length - at < sizeof(window) ? f.origin.length - at : sizeof(window);
+            status = litryn_authored_result_copy_origin(authored, &part, id, source, window);
+            size_t k = 0;
+            while (status == LITRYN_OK && k < part.length)
+            {
+                const bool fresh = decoder.have == 0;
+                sequence = fresh ? at + k : sequence;
+                const bool scalar = litryn_utf8_decode_byte(&decoder, window[k]);
+                if (decoder.valid)
+                {
+                    if (scalar && start != SIZE_MAX)
+                    {
+                        break;
+                    }
+                    ++k;
+                    continue;
+                }
+                const bool taken = fresh || (window[k] & 0xc0u) == 0x80u;
+                start = start == SIZE_MAX ? sequence : start;
+                end = at + k + taken;
+                decoder = (litryn_utf8_decoder){.valid = true};
+                k += taken;
+            }
+            if (k < part.length)
+            {
+                break; /* A scalar after the run ends it. */
+            }
+            at += part.length;
+        }
+        if (status == LITRYN_OK && decoder.have != 0 && start == SIZE_MAX)
+        {
+            start = sequence;
+            end = f.origin.length;
+        }
+        else if (status == LITRYN_OK && decoder.have != 0 && end == sequence)
+        {
+            end = f.origin.length; /* Cut short by the fragment's end, right after the run. */
+        }
+        if (status == LITRYN_OK && start != SIZE_MAX)
+        {
+            *found = true;
+            *out = f.origin;
+            out->start += start;
+            out->length = end - start;
+        }
+    }
+    return status;
+}
+
 litryn_result litryn_authored_string_span(const litryn_authored_result *authored,
                                           litryn_authored_handle value, size_t start, size_t length,
                                           litryn_authored_origin *out)

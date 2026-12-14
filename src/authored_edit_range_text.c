@@ -9,6 +9,45 @@
 #include "authored_wrapper.h"
 #include <string.h>
 
+/* The atoms these planners write, each ended until end_atoms drops the end where nothing would
+ * continue its name. */
+static const unsigned char SPACE[] = "\\space" LITRYN_EDIT_NAME_END;
+static const unsigned char BLANKLINE[] = "\\blankline" LITRYN_EDIT_NAME_END;
+
+/* Ends the atoms of a plan's edits, the last first so each reads what follows it as written:
+ * edits[own] holds the planner's own bytes [0, written) and a marker from *marker to its end (none
+ * when SIZE_MAX), with retained headers between them; every other edit is one atom. */
+static litryn_result end_atoms(const litryn_authored_paragraph_text_request *r,
+                               litryn_authored_plan_edit *edits, size_t count, size_t own,
+                               unsigned char *payload, size_t written, size_t *marker,
+                               litryn_authored_edit_measurement *work)
+{
+    litryn_result status = LITRYN_OK;
+    for (size_t k = count; status == LITRYN_OK && k-- > 0;)
+    {
+        if (k != own)
+        {
+            status = litryn_edit_end_planned_atom(r->source, r->expected_revision,
+                                                  r->expected_length, edits, count, k, work);
+            continue;
+        }
+        size_t to = edits[k].insert_length;
+        if (*marker != SIZE_MAX)
+        {
+            status =
+                litryn_edit_end_planned_atoms(r->source, r->expected_revision, r->expected_length,
+                                              edits, count, k, payload, *marker, &to, NULL, work);
+        }
+        to = written;
+        status = status == LITRYN_OK && written != 0
+                     ? litryn_edit_end_planned_atoms(
+                           r->source, r->expected_revision, r->expected_length, edits, count, k,
+                           payload, 0, &to, *marker != SIZE_MAX ? marker : NULL, work)
+                     : status;
+    }
+    return status;
+}
+
 /* The selected break's empty right side resolves to the current body slot.
  * Both single-Paragraph and document routes use this same source-trivia proof. */
 static litryn_result range_break_vacancy(const litryn_authored_paragraph_text_request *r,
@@ -628,6 +667,7 @@ range_text_plan(litryn_allocator allocator, const litryn_authored_format_range *
         (void)litryn_edit_encode_literal(payload, &used, replacement, replacement_length,
                                          left_space, right_space, pipe);
     }
+    const size_t encoded_end = used; /* The typed text's bytes, the caret after them. */
     size_t post;
     if (!litryn_edit_add_size(start, used, &post))
     {
@@ -647,8 +687,8 @@ range_text_plan(litryn_allocator allocator, const litryn_authored_format_range *
         }
         if (!prefix)
         {
-            memcpy(payload + used, "\\blankline{}", 12);
-            used += 12;
+            memcpy(payload + used, BLANKLINE, sizeof(BLANKLINE) - 1);
+            used += sizeof(BLANKLINE) - 1;
         }
         const unsigned char *separator;
         size_t separator_length;
@@ -656,6 +696,7 @@ range_text_plan(litryn_allocator allocator, const litryn_authored_format_range *
         memcpy(payload + used, separator, separator_length);
         used += separator_length;
     }
+    size_t written = used; /* The planner's own bytes, before any reopened header. */
     for (size_t i = nr; i-- > empty;)
     {
         if (right[i].source_header)
@@ -678,24 +719,30 @@ range_text_plan(litryn_allocator allocator, const litryn_authored_format_range *
     if (breaking && range->persistent_right && !suffix)
     {
         marker_offset = used;
-        memcpy(payload + used, "\\blankline{}", 12);
-        used += 12;
+        memcpy(payload + used, BLANKLINE, sizeof(BLANKLINE) - 1);
+        used += sizeof(BLANKLINE) - 1;
     }
     if (breaking)
     {
-        static const unsigned char space[] = "\\space{}";
         litryn_authored_plan_edit edits[3];
         size_t count = 0;
         if (prefix_ordinary)
         {
-            edits[count++] =
-                (litryn_authored_plan_edit){prefix_start, prefix_end - prefix_start, space, 8};
+            edits[count++] = (litryn_authored_plan_edit){prefix_start, prefix_end - prefix_start,
+                                                         SPACE, sizeof(SPACE) - 1};
         }
+        const size_t own = count;
         edits[count++] = (litryn_authored_plan_edit){start, end - start, payload, used};
         if (suffix_ordinary)
         {
-            edits[count++] =
-                (litryn_authored_plan_edit){suffix_start, suffix_end - suffix_start, space, 8};
+            edits[count++] = (litryn_authored_plan_edit){suffix_start, suffix_end - suffix_start,
+                                                         SPACE, sizeof(SPACE) - 1};
+        }
+        status = end_atoms(r, edits, count, own, payload, written, &marker_offset, &work);
+        used = edits[own].insert_length;
+        if (status != LITRYN_OK)
+        {
+            goto done;
         }
         /* A new Paragraph start must not expose block syntax. Complete escaped
          * atoms and canonical reopened scopes already shield their own spelling.
@@ -767,7 +814,6 @@ range_text_plan(litryn_allocator allocator, const litryn_authored_format_range *
     }
     if (deletion)
     {
-        static const unsigned char space[] = "\\space{}";
         litryn_authored_plan_edit edits[3];
         size_t count = 0;
         const bool shield_left = prefix_ordinary && !suffix;
@@ -775,13 +821,20 @@ range_text_plan(litryn_allocator allocator, const litryn_authored_format_range *
         if (shield_left)
         {
             edits[count++] = (litryn_authored_plan_edit){prefix_start, prefix_end - prefix_start,
-                                                         space, sizeof(space) - 1};
+                                                         SPACE, sizeof(SPACE) - 1};
         }
+        const size_t own = count;
         edits[count++] = (litryn_authored_plan_edit){start, end - start, payload, used};
         if (shield_right)
         {
             edits[count++] = (litryn_authored_plan_edit){suffix_start, suffix_end - suffix_start,
-                                                         space, sizeof(space) - 1};
+                                                         SPACE, sizeof(SPACE) - 1};
+        }
+        size_t no_marker = SIZE_MAX;
+        status = end_atoms(r, edits, count, own, payload, 0, &no_marker, &work);
+        if (status != LITRYN_OK)
+        {
+            goto done;
         }
         /* Prospective joins include the neighboring shield, if any. Never let
          * deletion expose a command Content attachment or structural punctuation. */
@@ -881,6 +934,16 @@ range_text_plan(litryn_allocator allocator, const litryn_authored_format_range *
         goto done;
     }
     work.replacement_bytes_inspected = replacement_length;
+    litryn_authored_plan_edit single = {start, end - start, payload, used};
+    size_t typed_end = encoded_end, caret = encoded_end;
+    status = litryn_edit_end_planned_atoms(r->source, r->expected_revision, r->expected_length,
+                                           &single, 1, 0, payload, 0, &typed_end, &caret, &work);
+    if (status != LITRYN_OK)
+    {
+        goto done;
+    }
+    used = single.insert_length;
+    post = start + caret;
     status = litryn_edit_validate_generated_command_boundary(
         r->source, r->syntax, p->syntax_entry, end, payload, used, &work, &capability);
     if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
@@ -1394,14 +1457,15 @@ static litryn_result document_break_plan(litryn_allocator allocator,
     }
     if (!left->present)
     {
-        memcpy(payload + used, "\\blankline{}", 12);
-        used += 12;
+        memcpy(payload + used, BLANKLINE, sizeof(BLANKLINE) - 1);
+        used += sizeof(BLANKLINE) - 1;
     }
     const unsigned char *separator;
     size_t separator_length;
     litryn_edit_line_ending_bytes(ending, &separator, &separator_length);
     memcpy(payload + used, separator, separator_length);
     used += separator_length;
+    const size_t written = used;
     for (size_t i = right->depth; i-- > 0;)
     {
         memcpy(payload + used, right->path[i].spelling.opening,
@@ -1412,24 +1476,29 @@ static litryn_result document_break_plan(litryn_allocator allocator,
     if (!right->present && range->persistent_right)
     {
         marker_offset = used;
-        memcpy(payload + used, "\\blankline{}", 12);
-        used += 12;
+        memcpy(payload + used, BLANKLINE, sizeof(BLANKLINE) - 1);
+        used += sizeof(BLANKLINE) - 1;
     }
-    static const unsigned char space[] = "\\space{}";
     litryn_authored_plan_edit edits[3];
     size_t count = 0;
     if (left->ordinary)
     {
-        edits[count++] = (litryn_authored_plan_edit){left->unit_start,
-                                                     left->unit_end - left->unit_start, space, 8};
+        edits[count++] = (litryn_authored_plan_edit){
+            left->unit_start, left->unit_end - left->unit_start, SPACE, sizeof(SPACE) - 1};
     }
     const size_t main_edit = count;
     edits[count++] =
         (litryn_authored_plan_edit){facts.start, facts.end - facts.start, payload, used};
     if (right->ordinary)
     {
-        edits[count++] = (litryn_authored_plan_edit){right->unit_start,
-                                                     right->unit_end - right->unit_start, space, 8};
+        edits[count++] = (litryn_authored_plan_edit){
+            right->unit_start, right->unit_end - right->unit_start, SPACE, sizeof(SPACE) - 1};
+    }
+    status = end_atoms(r, edits, count, main_edit, payload, written, &marker_offset, &work);
+    used = edits[main_edit].insert_length;
+    if (status != LITRYN_OK)
+    {
+        goto done;
     }
     if (right->present && right->depth == 0 && !right->ordinary)
     {
@@ -1577,27 +1646,27 @@ static litryn_result document_delete_plan(litryn_allocator allocator,
     const bool blank = !edges[0].present && !edges[1].present;
     if (blank)
     {
-        memcpy(payload, "\\blankline{}", 12);
-        used = 12;
+        memcpy(payload, BLANKLINE, sizeof(BLANKLINE) - 1);
+        used = sizeof(BLANKLINE) - 1;
     }
     if (start == end && used == 0)
     {
         capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
         goto done;
     }
-    static const unsigned char space[] = "\\space{}";
     litryn_authored_plan_edit edits[3];
     size_t count = 0;
     if (edges[0].ordinary && !edges[1].present)
     {
         edits[count++] = (litryn_authored_plan_edit){
-            edges[0].unit_start, edges[0].unit_end - edges[0].unit_start, space, 8};
+            edges[0].unit_start, edges[0].unit_end - edges[0].unit_start, SPACE, sizeof(SPACE) - 1};
     }
+    const size_t own = count;
     edits[count++] = (litryn_authored_plan_edit){start, end - start, payload, used};
     if (edges[1].ordinary && (!edges[0].present || edges[0].ordinary))
     {
         edits[count++] = (litryn_authored_plan_edit){
-            edges[1].unit_start, edges[1].unit_end - edges[1].unit_start, space, 8};
+            edges[1].unit_start, edges[1].unit_end - edges[1].unit_start, SPACE, sizeof(SPACE) - 1};
     }
     for (size_t i = 0; i < count; ++i)
     {
@@ -1606,6 +1675,13 @@ static litryn_result document_delete_plan(litryn_allocator allocator,
             capability = LITRYN_AUTHORED_EDIT_UNSUPPORTED_SELECTION;
             goto done;
         }
+    }
+    size_t no_marker = SIZE_MAX;
+    status = end_atoms(r, edits, count, own, payload, blank ? used : 0, &no_marker, &work);
+    used = edits[own].insert_length;
+    if (status != LITRYN_OK)
+    {
+        goto done;
     }
     status = litryn_edit_join_inline_check(r->source, r->syntax, edits, count, &work, &capability);
     if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
@@ -1839,10 +1915,11 @@ static litryn_result document_replace_plan(litryn_allocator allocator,
         memcpy(payload + used, inherited[i].spelling.opening, inherited[i].spelling.opening_length);
         used += inherited[i].spelling.opening_length;
     }
+    const size_t typed_start = used;
     (void)litryn_edit_encode_literal(payload, &used, replacement, replacement_length,
                                      !left->present || left->space, !right->present || right->space,
                                      pipe);
-    const size_t payload_end = used;
+    size_t payload_end = used;
     for (size_t i = 0; i < depth; ++i)
     {
         payload[used++] = '}';
@@ -1854,7 +1931,14 @@ static litryn_result document_replace_plan(litryn_allocator allocator,
         used += right->path[i].spelling.opening_length;
     }
     litryn_authored_plan_edit edit = {facts.start, facts.end - facts.start, payload, used};
-    status = litryn_edit_join_inline_check(r->source, r->syntax, &edit, 1, &work, &capability);
+    size_t typed_end = payload_end;
+    status =
+        litryn_edit_end_planned_atoms(r->source, r->expected_revision, r->expected_length, &edit, 1,
+                                      0, payload, typed_start, &typed_end, &payload_end, &work);
+    used = edit.insert_length;
+    status = status == LITRYN_OK
+                 ? litryn_edit_join_inline_check(r->source, r->syntax, &edit, 1, &work, &capability)
+                 : status;
     if (status != LITRYN_OK || capability != LITRYN_AUTHORED_EDIT_CAPABLE)
     {
         goto done;

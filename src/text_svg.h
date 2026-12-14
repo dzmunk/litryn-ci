@@ -423,13 +423,7 @@ typedef struct litryn_text_svg_paging
     size_t *frames_ends;
     size_t reused_pages;  /* Output. */
     size_t pending_pages; /* Output: pages pending (PUBLISHING "Pending pages"), reused or blank. */
-    /* Output: of those, the pending pages with no last paint to keep, each drawn blank: its
-     * section and an empty page of its paper's size. */
-    size_t blank_pages;
-    /* Optional output, one per page, zeroed by the caller: bit 0 set for a pending page, bit 1
-     * for a blank one. */
-    unsigned char *states;
-    bool *reused; /* Optional output, one per page: its retained paint was copied. */
+    bool *reused;         /* Optional output, one per page: its retained paint was copied. */
     /* With reused: a reused page's paint and key are left out instead of copied, so its span
      * is empty and its key ends where the previous page's does; the retained bytes stand for
      * them, and the caller places them. */

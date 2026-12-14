@@ -200,7 +200,12 @@ typedef struct litryn_typography_shape
     bool figure;                /* \figure: emits its block object paragraph. */
     bool figure_keep;           /* Keep the object with the caption written after its picture. */
     bool figure_late;           /* The caption is written first: the object follows it. */
-    bool figure_visual;         /* A figure's \image or \group: where a late object is emitted. */
+    /* A caption (LANGUAGE §8): 1 + where its paragraph's only line sits, its figure's or table's
+     * `align` (start, center, end), zero for none; `align_written` where its own options or its
+     * styles set its `align`, which then places every line. */
+    unsigned char lone_placement;
+    bool align_written;
+    bool figure_visual; /* A figure's \image or \group: where a late object is emitted. */
     /* An anchored visual set in its line (`anchor: inline`, the default, LANGUAGE §5): one
      * object item of its paragraph's text, of the object's size and picture. */
     bool inline_object;
@@ -279,6 +284,12 @@ typedef struct litryn_typography_builder
     unsigned chain_box_set, chain_box_library; /* As the shape's box_library, box_module, box_at. */
     const litryn_library_module *chain_box_module[LITRYN_PUBLISHING_BOX_PROPERTIES];
     litryn_authored_handle chain_box_at[LITRYN_PUBLISHING_BOX_PROPERTIES];
+    /* The styles of the element being collected, graph indices most specific first, and whether
+     * any of them sets a composition property (collect_matched): its composition's, per
+     * property. */
+    const size_t *styled;
+    size_t styled_count;
+    bool styled_composition;
     /* The table being built (LANGUAGE §8), in source order: its index, how many of its rows
      * have been reached, its `header-style:`, the row being built (1 + its part), that row's `|`
      * separators and the ordinal of the cell they have reached. Tables do not nest. */
@@ -324,6 +335,10 @@ typedef struct litryn_typography_builder
     /* A generated figure's picture is being read from its spelling (generated_figure): a shape
      * there has no drawn picture the graph knows. */
     bool generated_picture;
+    /* The caption of the last doc.figure made, which is made next or after its picture, and 1 +
+     * its figure's `align` (shape.lone_placement). */
+    litryn_content_handle figure_caption;
+    unsigned char figure_caption_placement;
     /* An artwork's use in text giving it inputs (used_artwork) is having its options read: the
      * graph's owner row + 1 of that artwork, whose inputs the graph reads; zero elsewhere. */
     size_t inputs_of;

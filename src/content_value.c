@@ -683,10 +683,10 @@ static const setting_spec list_settings[] = {{"kind", LITRYN_CONTENT_SETTING_SYM
                                              {"numbering", LITRYN_CONTENT_SETTING_STRING},
                                              {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
 /* A link's target is an id (a Symbol) or an address (a String), as in source. */
-static const setting_spec link_settings[] = {{"to", LITRYN_CONTENT_SETTING_STRING},
-                                             {"to", LITRYN_CONTENT_SETTING_SYMBOL},
+static const setting_spec link_settings[] = {{"target", LITRYN_CONTENT_SETTING_STRING},
+                                             {"target", LITRYN_CONTENT_SETTING_SYMBOL},
                                              {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
-static const setting_spec ref_settings[] = {{"to", LITRYN_CONTENT_SETTING_SYMBOL},
+static const setting_spec ref_settings[] = {{"target", LITRYN_CONTENT_SETTING_SYMBOL},
                                             {"show", LITRYN_CONTENT_SETTING_SYMBOL},
                                             {NULL, LITRYN_CONTENT_SETTING_SYMBOL}};
 /* `\\figure(id, kind, numbering, start, anchor, align, span, style, x, y)` (LANGUAGE §3, §5,
@@ -1100,14 +1100,14 @@ native_outcome(const litryn_content_builder *b, litryn_content_kind kind,
             }
             break;
         case LITRYN_CONTENT_LINK:
-            if (child_count != 1 || !setting_named(settings, count, "to"))
+            if (child_count != 1 || !setting_named(settings, count, "target"))
             {
                 return LITRYN_CONTENT_INVALID_INPUT;
             }
             break;
         case LITRYN_CONTENT_REF:
             first = setting_named(settings, count, "show");
-            if (child_count != 0 || !setting_named(settings, count, "to") ||
+            if (child_count != 0 || !setting_named(settings, count, "target") ||
                 (first && !(first->text_length == 5 && !memcmp(first->text, "title", 5)) &&
                  !(first->text_length == 5 && !memcmp(first->text, "label", 5)) &&
                  !(first->text_length == 6 && !memcmp(first->text, "number", 6)) &&

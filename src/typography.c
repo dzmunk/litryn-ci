@@ -993,13 +993,13 @@ litryn_result litryn_typography_native_options(builder *b, litryn_authored_handl
 {
     const litryn_authored_node_info info = out->info;
     size_t count = 0;
-    /* `id`, `to`, `of` and `file` are subjects (LANGUAGE §2): the first argument gives one
+    /* `id`, `target`, `of` and `file` are subjects (LANGUAGE §2): the first argument gives one
      * without its name, as in `\\figure(wall, …)`, `\\link(method)`, `\\contents(\\heading)`
      * and `\\image("wall.png", …)`, and its name is no option. */
     size_t subject = SIZE_MAX;
     while (keys[count])
     {
-        if (!strcmp(keys[count], "id") || !strcmp(keys[count], "to") ||
+        if (!strcmp(keys[count], "id") || !strcmp(keys[count], "target") ||
             !strcmp(keys[count], "of") || !strcmp(keys[count], "file"))
         {
             subject = count;
@@ -3621,6 +3621,7 @@ static litryn_result finish_context(builder *b, litryn_authored_handle node, siz
         }
         context->paragraph_scope = *out_context;
         context->paragraph_composition = out_shape->paragraph_composition;
+        context->lone_placement = out_shape->align_written ? 0 : out_shape->lone_placement;
         /* Held again in the store, which outlives the graph and the build that named it. */
         context->paragraph_style = "";
         if (out_shape->paragraph_style && out_shape->paragraph_style[0])
@@ -5027,7 +5028,7 @@ static litryn_result native_semantic(builder *b, const litryn_content_value *val
         }
         case LITRYN_CONTENT_LINK:
             out->semantic = LITRYN_TYPOGRAPHY_SEMANTIC_LINK;
-            if (litryn_content_setting_find(value, node, "to", &s) &&
+            if (litryn_content_setting_find(value, node, "target", &s) &&
                 s.kind == LITRYN_CONTENT_SETTING_STRING)
             {
                 out->semantic_text = s.text; /* An address. */
@@ -5035,7 +5036,7 @@ static litryn_result native_semantic(builder *b, const litryn_content_value *val
             }
             else
             {
-                TRY(litryn_typography_setting_name(b, value, node, "to", &out->semantic_label));
+                TRY(litryn_typography_setting_name(b, value, node, "target", &out->semantic_label));
             }
             out->style = true;
             TRY(litryn_typography_collect_for(b, "link", 0, "", none, litryn_authored_handle_null(),
@@ -5049,7 +5050,7 @@ static litryn_result native_semantic(builder *b, const litryn_content_value *val
             }
             const char *label;
             char show[WORD_BYTES] = {0};
-            TRY(litryn_typography_setting_name(b, value, node, "to", &label));
+            TRY(litryn_typography_setting_name(b, value, node, "target", &label));
             (void)setting_text(value, node, "show", show, sizeof(show));
             out->semantic = LITRYN_TYPOGRAPHY_SEMANTIC_LINK;
             out->semantic_label = label;
@@ -5212,6 +5213,18 @@ static litryn_result native_semantic(builder *b, const litryn_content_value *val
         case LITRYN_CONTENT_CAPTION:
             out->semantic = LITRYN_TYPOGRAPHY_SEMANTIC_CAPTION;
             out->style = out->paragraph = true;
+            /* Its one line sits as its table, whose scope it stands in, or its figure does. */
+            if (up->table_kind == 1 && up->table_at)
+            {
+                out->lone_placement =
+                    (unsigned char)(1u +
+                                    ((const litryn_table *)b->result->tables.data)[up->table_at - 1]
+                                        .align);
+            }
+            else if (b->figure_caption.owner == node.owner && b->figure_caption.index == node.index)
+            {
+                out->lone_placement = b->figure_caption_placement;
+            }
             TRY(generated_number(b, out));
             TRY(litryn_typography_collect_for(
                 b, "caption", 0, "", none, litryn_authored_handle_null(), &out->paragraph_defaults,

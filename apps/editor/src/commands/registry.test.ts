@@ -21,7 +21,11 @@ const fakeServices = (dispatched: string[]) =>
             busy: false,
             pending: [],
         },
-        input: { continuation: { active: false }, interrupt() {} },
+        input: {
+            continuation: { active: false },
+            interrupt() {},
+            inTurn: (run: () => unknown) => run(),
+        },
         source: { composing: false },
         publication: { frame: {} },
     }) as unknown as CommandServices;

@@ -247,6 +247,7 @@ function createMarks(root: ServiceRoot, parts: Parts) {
         upToDate: () => parts.publication.upToDate(),
         source: {
             text: () => parts.source.text(),
+            atoms: () => parts.source.atoms(),
             selection: () => parts.source.selection(),
             edit: (changes, caret, userEvent) => parts.source.edit(changes, caret, userEvent),
             show: (from, to) => parts.source.show(from, to),
@@ -276,7 +277,7 @@ export function createServices(root: ServiceRoot, parts: Parts) {
         stageTiming: root.stageTiming,
         lost: (cause) => new ConnectionLost(cause),
         stale: () => refusal('editor.changed-meanwhile'),
-        viewport: () => parts.publication?.frame.contentWindow?.litrynViewport?.() ?? [0, 0],
+        viewport: () => parts.publication?.frame.contentWindow?.litrynViewportEnd?.() ?? 0,
     });
     parts.session = createSession(root, parts);
     parts.queries = createQueriesService({
@@ -291,15 +292,17 @@ export function createServices(root: ServiceRoot, parts: Parts) {
 
 /** Where a document's caret goes when it loads: the worker maps it, Source's text measures it. */
 function loadCaretDeps(root: ServiceRoot, parts: Parts) {
-    const reveal = (body: Record<string, unknown>) =>
-        parts.session.ask(() =>
-            parts.transport.post('reveal', {
-                kind: 'format',
-                component: false,
-                wrapper: 0,
-                state: 0,
-                ...body,
-            }),
+    const reveal = (body: { document: string; revision: string } & Record<string, unknown>) =>
+        parts.session.ask(
+            () =>
+                parts.transport.post('reveal', {
+                    kind: 'format',
+                    component: false,
+                    wrapper: 0,
+                    state: 0,
+                    ...body,
+                }),
+            body,
         );
     return {
         current: () => parts.session.current,

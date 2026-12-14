@@ -93,9 +93,6 @@ static uint64_t cluster_hash(uint64_t h, const litryn_tracking_cluster *c)
     TH(c->units_per_em);
     TH(c->design_advance);
     TH(c->natural_advance);
-    TH(c->expanded_advance);
-    TH(c->scale_numerator);
-    TH(c->scale_denominator);
 #undef TH
     return h;
 }
@@ -159,11 +156,9 @@ static uint64_t fingerprint(const litryn_tracking_view *v, const litryn_tracking
     TH(w->shrink_lines);
     TH(w->adjustments);
     TH(w->tracked_boundaries);
-    TH(w->expansion_adjustments_examined);
     TH(w->glyphs_inspected);
     TH(w->mappings_inspected);
     TH(w->peak_opportunities);
-    TH(w->scale_clusters_indexed);
 #undef TH
     return h;
 }
@@ -181,8 +176,8 @@ static bool suppressed(const litryn_justification_view *j, size_t ci)
     return false;
 }
 
-static bool descriptor(const litryn_line_compose_view *c, const litryn_font_expansion_view *e,
-                       size_t ci, const litryn_tracking_cluster *d)
+static bool descriptor(const litryn_line_compose_view *c, size_t ci,
+                       const litryn_tracking_cluster *d)
 {
     const litryn_line_compose_cluster cl_value = litryn_line_compose_cluster_at(c, ci),
                                       *cl = &cl_value;
@@ -214,20 +209,6 @@ static bool descriptor(const litryn_line_compose_view *c, const litryn_font_expa
             mask |= 1u << map->origin;
     }
     CHECK(mask == d->origin_mask);
-    uint64_t n = 1;
-    uint64_t den = 1;
-    for (size_t i = 0; i < e->adjustment_count; ++i)
-        if (ci >= e->adjustments[i].first_cluster &&
-            ci - e->adjustments[i].first_cluster < e->adjustments[i].cluster_count)
-        {
-            n = e->adjustments[i].scale_numerator;
-            den = e->adjustments[i].scale_denominator;
-        }
-    CHECK(n == d->scale_numerator && den == d->scale_denominator);
-    uint64_t q;
-    uint64_t rem;
-    CHECK(litryn_integer_product_ratio((uint64_t)m.advance, n, den, &q, &rem) == LITRYN_OK);
-    CHECK(d->expanded_advance == (int64_t)q);
     return true;
 }
 
@@ -254,7 +235,7 @@ static bool verify(const litryn_line_compose_view *c, const derived *d, bool pol
                 CHECK(oi < v->opportunity_count);
                 const litryn_tracking_opportunity *o = &v->opportunities[oi++];
                 CHECK(o->line == li && o->left_cluster == a && o->right_cluster == b);
-                CHECK(descriptor(c, &d->ev, a, &o->left) && descriptor(c, &d->ev, b, &o->right));
+                CHECK(descriptor(c, a, &o->left) && descriptor(c, b, &o->right));
             }
         CHECK(t->opportunity_count == oi - t->first_opportunity);
         int64_t stretch = 0;
@@ -375,7 +356,6 @@ static bool arithmetic(void)
         CHECK(d.tv.lines[0].applied_tracking == (shrink ? -6 : 6) && !d.tv.lines[0].residual);
         CHECK(d.tv.opportunities[0].right.display_utf8[0] == ' ');
         CHECK(d.tv.opportunities[0].right.natural_advance == 10);
-        CHECK(d.tv.opportunities[0].right.expanded_advance == (shrink ? 9 : 11));
         release(&d);
         litryn_line_compose_destroy(c.result);
         cleanup(&s);
@@ -431,11 +411,11 @@ static bool matrix(void)
 {
     const char *texts[] = {"a long",
                            "ab long",
-                           "ab\\space{}cd long",
+                           "ab\\space()cd long",
                            "a b c long",
                            "אבג. long",
                            "אבג abc. long",
-                           "ab\\newline{}cd",
+                           "ab\\newline()cd",
                            "ab\u2028cd",
                            "",
                            "ab­",
@@ -487,7 +467,7 @@ static bool matrix(void)
                 if (i == 1 && variation == 2)
                 {
                     CHECK(!d.tv.opportunities[0].left.natural_advance &&
-                          !d.tv.opportunities[0].right.expanded_advance);
+                          !d.tv.opportunities[0].right.natural_advance);
                     CHECK(d.tv.lines[0].applied_tracking == 3);
                 }
             }
@@ -561,24 +541,8 @@ static bool failures(void)
     p = (tracking_policy){.stretch = 2, .shrink = 3};
     CHECK(litryn_tracking_build(litryn_allocator_system(), &q, &r) == LITRYN_OK && r.result);
     litryn_tracking_destroy(r.result);
-    /* Owned lower arrays are deliberately corrupted only to exercise invariant guards. */
-    CHECK(d.ev.adjustment_count > 0);
-    litryn_font_expansion_adjustment *a = (litryn_font_expansion_adjustment *)d.ev.adjustments;
-    litryn_font_expansion_adjustment saved = *a;
-    a->scale_denominator = 0;
-    r = sentinel;
-    CHECK(litryn_tracking_build(litryn_allocator_system(), &q, &r) ==
-          LITRYN_ERROR_INVALID_ARGUMENT);
-    CHECK(!memcmp(&r, &sentinel, sizeof(r)));
-    *a = saved;
-    a->scale_numerator = UINT64_MAX;
-    a->scale_denominator = 1;
-    r = sentinel;
-    CHECK(litryn_tracking_build(litryn_allocator_system(), &q, &r) == LITRYN_ERROR_LIMIT);
-    CHECK(!memcmp(&r, &sentinel, sizeof(r)));
-    *a = saved;
     printf("tracking failure sweep=%zu; invalid policy, operational error, stretch/shrink total "
-           "and geometry overflow; detached source; retry\n",
+           "overflow; detached source; retry\n",
            attempts);
     release(&d);
     litryn_line_compose_destroy(c.result);
@@ -631,9 +595,7 @@ static bool protrusion(const derived *d, uint64_t *hash_out)
                                                 : o->cluster == t->right_cluster ? &t->right
                                                                                  : NULL;
             if (cl)
-                CHECK(o->geometry.expanded_advance == cl->expanded_advance &&
-                      o->geometry.scale_numerator == cl->scale_numerator &&
-                      o->geometry.scale_denominator == cl->scale_denominator);
+                CHECK(o->geometry.natural_advance == cl->natural_advance);
         }
     }
     CHECK(v.lines[v.line_count - 1].opportunity_count == 2);
@@ -731,12 +693,10 @@ static bool locality_long(void)
     CHECK(d.tv.lines[0].opportunity_count == 2047 && p.calls == 2047);
     CHECK(d.t.work.visual_clusters_examined == 2049 && d.t.work.suppressed_clusters_skipped == 1);
     CHECK(d.t.work.glyphs_inspected == 2048 && d.t.work.mappings_inspected == 2048);
-    CHECK(d.t.work.expansion_adjustments_examined == 1);
     printf("tracking long effective=2048 visual=%zu pairs=%zu policy=%zu glyphs=%zu mappings=%zu "
-           "expansion-index=%zu allocations=%zu\n",
+           "allocations=%zu\n",
            d.t.work.visual_clusters_examined, d.tv.opportunity_count, p.calls,
-           d.t.work.glyphs_inspected, d.t.work.mappings_inspected,
-           d.t.work.expansion_adjustments_examined, d.allocator.attempts);
+           d.t.work.glyphs_inspected, d.t.work.mappings_inspected, d.allocator.attempts);
     release(&d);
     CHECK(!d.allocator.live_count);
     litryn_line_compose_destroy(c.result);
@@ -897,7 +857,7 @@ static bool provenance(void)
 
 static bool visual_witnesses(void)
 {
-    const char *text[] = {"ab\\space{}cd long", "אבג abc. long"};
+    const char *text[] = {"ab\\space()cd long", "אבג abc. long"};
     for (unsigned mode = 0; mode < 2; ++mode)
     {
         setup s = {0};
@@ -936,7 +896,7 @@ static bool visual_witnesses(void)
     {
         setup s = {0};
         backend b = {0};
-        CHECK(prepare(&s, "a\\space{}b long", 0, &b, LITRYN_TYPESETTING_LTR));
+        CHECK(prepare(&s, "a\\space()b long", 0, &b, LITRYN_TYPESETTING_LTR));
         litryn_line_compose_report c;
         litryn_line_compose_view cv;
         CHECK(planned(&s, &b, 4, 40, &c, &cv));
@@ -948,7 +908,7 @@ static bool visual_witnesses(void)
               d.tv.opportunities[1].left.display_utf8[0] == ' ');
         CHECK(d.jv.lines[0].applied_adjustment == 2 && d.tv.lines[0].applied_tracking == 6 &&
               d.tv.lines[0].final_advance == 38 && d.tv.lines[0].residual == 2);
-        CHECK(d.tv.opportunities[0].right.expanded_advance == 10);
+        CHECK(d.tv.opportunities[0].right.natural_advance == 10);
         release(&d);
         litryn_line_compose_destroy(c.result);
         cleanup(&s);

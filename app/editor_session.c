@@ -430,13 +430,15 @@ static litryn_result book_step_make(litryn_allocator allocator,
  * when it continues the run (the same run, nothing else since, starting where the run's text
  * ends), and a letter typed after a space or punctuation that followed a letter opens a step of
  * its own. Cuts fall in the insertion where the typed text's scalars stand: its own bytes, a mark
- * the source escapes or a space spelled \space{}; an insertion spelled otherwise is not cut, and
- * then joins nothing if it would be. Past the history's limits the edit is one step of its own. */
+ * the source escapes or a space spelled \space (its name ended or not); an insertion spelled
+ * otherwise is not cut, and then joins nothing if it would be. Past the history's limits the edit
+ * is one step of its own. */
 static litryn_result typed_prepare(litryn_editor_session *s, const litryn_source *source,
                                    const litryn_source_edit *edit, size_t *end, typing_state *state,
                                    litryn_source_history_entry **out)
 {
-    static const unsigned char space[] = "\\space{}";
+    static const unsigned char space[] = "\\space";
+    static const unsigned char name_end[] = LITRYN_EDIT_NAME_END;
     const litryn_source_history_info info = litryn_source_history_get(s->history);
     bool join = s->typing_run == s->typing && info.content == s->typing_content && info.cursor &&
                 info.cursor == info.steps && !s->typing_deleted && !edit->delete_length &&
@@ -499,6 +501,11 @@ static litryn_result typed_prepare(litryn_editor_session *s, const litryn_source
                  !memcmp(insert + b, space, sizeof(space) - 1))
         {
             b += sizeof(space) - 1;
+            if (inserted - b >= sizeof(name_end) - 1 &&
+                !memcmp(insert + b, name_end, sizeof(name_end) - 1))
+            {
+                b += sizeof(name_end) - 1;
+            }
         }
         else
         {
@@ -728,11 +735,6 @@ litryn_result litryn_editor_session_create_with_files(litryn_allocator allocator
     litryn_vector_init(&s->languages, allocator, 1, 1);
     r = litryn_source_projection_create(allocator, bytes, length, 1, LITRYN_EDITOR_PROJECTION_BYTES,
                                         &s->projection);
-    if (r == LITRYN_OK && litryn_source_projection_get(s->projection).atoms)
-    {
-        /* A file holding bytes no text holds (malformed UTF-8, NUL) does not open here. */
-        r = LITRYN_ERROR_INVALID_ARGUMENT;
-    }
     if (r == LITRYN_OK)
     {
         s->eol = litryn_source_projection_get(s->projection).first_eol;
@@ -1423,6 +1425,7 @@ static bool book_admits(litryn_editor_command_kind kind)
         case LITRYN_EDITOR_SET_FORMAT:
         case LITRYN_EDITOR_TEXT_STYLE:
         case LITRYN_EDITOR_PARAGRAPH_STYLE:
+        case LITRYN_EDITOR_PARAGRAPH_KIND:
         case LITRYN_EDITOR_PARAGRAPH_COMPOSITION:
         case LITRYN_EDITOR_DOCUMENT_IDENTITY:
         case LITRYN_EDITOR_NON_PRINTING:
@@ -1833,8 +1836,6 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
     named.style = c->style ? c->style : "";
     named.input = c->input ? c->input : "";
     c = &named;
-    /* The history's content before this command: a step it adds changes it. */
-    const litryn_u64 history_before = litryn_source_history_get(s->history).content;
     litryn_vector key = {0};
     litryn_result r = litryn_editor_session_signature(s, c, &key);
     if (r != LITRYN_OK)
@@ -2082,7 +2083,7 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
         receipt.status = litryn_editor_session_composition_command(s, c, &receipt.update);
     }
     else if (c->kind == LITRYN_EDITOR_SET_FORMAT || c->kind == LITRYN_EDITOR_TEXT_STYLE ||
-             c->kind == LITRYN_EDITOR_PARAGRAPH_STYLE ||
+             c->kind == LITRYN_EDITOR_PARAGRAPH_STYLE || c->kind == LITRYN_EDITOR_PARAGRAPH_KIND ||
              c->kind == LITRYN_EDITOR_PARAGRAPH_COMPOSITION ||
              c->kind == LITRYN_EDITOR_PARAGRAPH_FIELDS)
     {
@@ -2128,20 +2129,6 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
             receipt.status = litryn_source_history_replay_range(
                 s->history, c->kind == LITRYN_EDITOR_REDO, &restore_start, &restore_length);
         }
-        /* The selection at the step's edit, which Undo and Redo restore (EDITING "Undo and
-         * Redo"): a text command's, never typing's, whose caret is the restored text's end, nor an
-         * object's, which the view reveals. */
-        size_t selection_start = 0, selection_length = 0;
-        unsigned tag = 0;
-        const bool selected =
-            receipt.status == LITRYN_OK && !object_step(command) &&
-            litryn_source_history_replay_selection(s->history, c->kind == LITRYN_EDITOR_REDO,
-                                                   &selection_start, &selection_length, &tag);
-        if (selected)
-        {
-            restore_start = selection_start;
-            restore_length = selection_length;
-        }
         if (receipt.status == LITRYN_OK)
         {
             /* The exact inverse of an accepted edit: it restores bytes that were there, so a
@@ -2160,43 +2147,13 @@ litryn_result litryn_editor_session_execute(litryn_editor_session *s,
             {
                 receipt.has_selection = true;
             }
-            if (receipt.update.committed && selected)
-            {
-                litryn_live_restored_selection(
-                    s->live, receipt.update.revision,
-                    (litryn_authored_edit_post_selection){
-                        .start = selection_start,
-                        .length = selection_length,
-                        .kind = (litryn_authored_edit_post_kind)(tag & 3u),
-                        .start_affinity = (litryn_authored_edit_affinity)((tag >> 2) & 1u),
-                        .end_affinity = (litryn_authored_edit_affinity)((tag >> 3) & 1u),
-                        .roles = {(litryn_authored_selection_role)((tag >> 4) & 3u),
-                                  (litryn_authored_selection_role)((tag >> 6) & 3u)}});
-            }
-            else if (receipt.update.committed)
+            if (receipt.update.committed)
             {
                 /* The page's caret too, at the restored text's end, as the Source pane's selection
                  * covers it: both views show the same place (EDITING "Undo and Redo"). */
                 litryn_live_restored_caret(s->live, receipt.update.revision, restore_start,
                                            restore_start + restore_length);
             }
-        }
-    }
-    if (receipt.update.committed && c->kind != LITRYN_EDITOR_UNDO &&
-        c->kind != LITRYN_EDITOR_REDO && c->kind != LITRYN_EDITOR_SOURCE_EDIT &&
-        c->kind != LITRYN_EDITOR_VISUAL_EDIT)
-    {
-        /* A command's step keeps the selection it left, which Undo maps back through it and Redo
-         * restores (EDITING "Undo and Redo"); typing's and keys' steps keep none. */
-        const litryn_authored_edit_post_selection post = litryn_live_post(s->live);
-        if (post.source_id.value && post.revision == receipt.update.revision &&
-            post.kind != LITRYN_AUTHORED_EDIT_POST_RESTORED)
-        {
-            litryn_source_history_select(s->history, history_before, post.start, post.length,
-                                         (unsigned)post.kind | (unsigned)post.start_affinity << 2 |
-                                             (unsigned)post.end_affinity << 3 |
-                                             (unsigned)post.roles[0] << 4 |
-                                             (unsigned)post.roles[1] << 6);
         }
     }
     if (receipt.update.committed)
@@ -2243,6 +2200,14 @@ litryn_source_history_info litryn_editor_session_history(const litryn_editor_ses
 litryn_source_projection_info litryn_editor_session_projection(const litryn_editor_session *s)
 {
     return litryn_source_projection_get(s ? s->projection : NULL);
+}
+
+litryn_result litryn_editor_session_atoms(const litryn_editor_session *s, size_t first,
+                                          size_t count, litryn_source_projection_atom *out)
+{
+    const litryn_source_projection_info info = litryn_editor_session_projection(s);
+    return s ? litryn_source_projection_atoms(s->projection, info.revision, first, count, out)
+             : LITRYN_ERROR_INVALID_ARGUMENT;
 }
 
 litryn_source_eol litryn_editor_session_eol(const litryn_editor_session *s)

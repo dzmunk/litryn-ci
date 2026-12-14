@@ -12,6 +12,7 @@ import fs from 'node:fs/promises';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
+    clearDownloads,
     clickExample,
     closeEditStyle,
     openEditStyle,
@@ -525,8 +526,7 @@ try {
             }
             await ready();
             await click(hook('export.open'));
-            for (const name of await fs.readdir(b.downloadDir))
-                await fs.rm(path.join(b.downloadDir, name));
+            await clearDownloads(b.downloadDir);
             await click(hook('export.pdf-proof'));
             await b.wait(async () => {
                 const names = await fs.readdir(b.downloadDir);

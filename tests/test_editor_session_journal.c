@@ -1041,7 +1041,7 @@ static bool settings(void)
                         "\\paginate(s){Body}",
                         "\\document\n"
                         "\\paginate(s){Body}",
-                        LITRYN_COMPOSITION_ALIGNMENT, 6, false));
+                        LITRYN_COMPOSITION_ALIGNMENT, 7, false));
 
     CHECK(settings_case("\\document(align:start)\n"
                         "\\paginate(s){Body}",
@@ -1189,14 +1189,20 @@ static bool settings(void)
                         "\n"
                         "\\paginate(s){Hello}\n",
                         LITRYN_COMPOSITION_ALIGNMENT, 4, true));
-    /* Every line justified, the last too; nothing past it. */
+    /* Every line justified, the last too. */
     CHECK(settings_case("\\paginate(s){Hello}\n",
                         "\\document(align: full-justify)\n"
                         "\n"
                         "\\paginate(s){Hello}\n",
                         LITRYN_COMPOSITION_ALIGNMENT, 5, true));
+    /* Justified, the last line at the end; nothing past it. */
+    CHECK(settings_case("\\paginate(s){Hello}\n",
+                        "\\document(align: end-justify)\n"
+                        "\n"
+                        "\\paginate(s){Hello}\n",
+                        LITRYN_COMPOSITION_ALIGNMENT, 6, true));
     CHECK(settings_case("\\paginate(s){Hello}\n", "\\paginate(s){Hello}\n",
-                        LITRYN_COMPOSITION_ALIGNMENT, 6, false));
+                        LITRYN_COMPOSITION_ALIGNMENT, 7, false));
     CHECK(settings_case("\357\273\277\\paginate(s){Hello\r\n"
                         "Tail\rEnd}\n",
                         "\357\273\277\\document(align: justify)\r\n"
@@ -2442,7 +2448,7 @@ static bool graphic_journal(unsigned operation)
                           "height:3in,fill:(r:1,g:2,b:3))\r\n}";
     /* Drawn and dragged, so worked out: written in points. */
     const char created[] = "{\r\n  \\rectangle(x:72pt,y:72pt,width:144pt,"
-                           "height:216pt,fill:(r:1,g:2,b:3))\r\n}";
+                           "height:216pt)\r\n}";
     const char changed[] = "{\r\n  \\rectangle(x:288pt,y:1in,width:2in,"
                            "height:3in,fill:(r:1,g:2,b:3))\r\n}";
     char document[1024], expected[1024];
@@ -2463,6 +2469,8 @@ static bool graphic_journal(unsigned operation)
             .id = "", .page_id = "p", .kind = LITRYN_PUBLISHING_RECTANGLE, .rgb = {1, 2, 3}};
         if (operation == 1)
             g.id = "#0";
+        else
+            memset(g.rgb, 0, sizeof(g.rgb)); /* Drawn unpainted, with its default outline. */
         for (size_t j = 0; j < 5; ++j)
             g.lengths[j] = (litryn_quantity_length){.absolute = {j < 2    ? 1
                                                                  : j == 4 ? 0
@@ -2546,17 +2554,17 @@ static bool free_graphic_journal(unsigned operation)
 {
     static const char *const documents[] = {
         "\\paginate(text,width:5in,height:4in,margin:1in){First words.\n\nSecond words.}\n",
-        "\\paginate(text,width:5in,height:4in,margin:1in){First\\newline{}second words.}\n",
+        "\\paginate(text,width:5in,height:4in,margin:1in){First\\newline()second words.}\n",
         "\\paginate(text,width:5in,height:4in,margin:1in){}\n"};
     /* Drawn, so worked out: written in points, as a drawing on a page is. */
     static const char *const expected[] = {
         "\\paginate(text,width:5in,height:4in,margin:1in){\\rectangle(anchor: free, x: 36pt, "
-        "y: 1.125pt, width: 72pt, height: 36pt, fill: (r: 1, g: 2, b: 3))First words.\n\nSecond "
+        "y: 1.125pt, width: 72pt, height: 36pt)First words.\n\nSecond "
         "words.}\n",
-        "\\paginate(text,width:5in,height:4in,margin:1in){First\\newline{}\\ellipse(anchor: free, "
-        "x: 36pt, y: 6.75pt, width: 72pt, height: 36pt, fill: (r: 1, g: 2, b: 3))second words.}\n",
+        "\\paginate(text,width:5in,height:4in,margin:1in){First\\newline()\\ellipse(anchor: free, "
+        "x: 36pt, y: 6.75pt, width: 72pt, height: 36pt)second words.}\n",
         "\\paginate(text,width:5in,height:4in,margin:1in){\\line(anchor: free, x: 72pt, y: 72pt, "
-        "to: (x: 72pt, y: 36pt), stroke: (r: 1, g: 2, b: 3))}\n"};
+        "to: (x: 72pt, y: 36pt))}\n"};
     static const litryn_publishing_graphic_kind kinds[] = {
         LITRYN_PUBLISHING_RECTANGLE, LITRYN_PUBLISHING_ELLIPSE, LITRYN_PUBLISHING_LINE};
     /* The drawn top left: over the first line, over the second, and anywhere on an empty page. */
@@ -2584,8 +2592,7 @@ static bool free_graphic_journal(unsigned operation)
               view.pages[0].sequence != SIZE_MAX && strlen(view.pages[0].id) < sizeof(page));
         strcpy(page, view.pages[0].id);
         litryn_publishing_report_destroy(&graph);
-        litryn_publishing_graphic g = {
-            .id = "", .page_id = page, .kind = kinds[operation], .rgb = {1, 2, 3}};
+        litryn_publishing_graphic g = {.id = "", .page_id = page, .kind = kinds[operation]};
         g.lengths[0] = (litryn_quantity_length){
             .absolute = {at[operation][0], at[operation][1], false}, .em = {0, 1, false}};
         g.lengths[1] = (litryn_quantity_length){

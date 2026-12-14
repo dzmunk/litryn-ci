@@ -19,12 +19,13 @@ export type NativePreview = {
         token: string,
         forward: boolean,
         count: number,
+        word?: boolean,
     ) => { target: string[]; action: number; consumed: number } | null;
     positionInput: (token: string) => boolean;
     /** Moves the caret by a caret key carried while an edit landed, or one that waited for
      * pending pages (an arrow, Home, End, PageUp, PageDown, or Ctrl+A as `a` with `unit`); false
-     * with no caret. `completed`: every page is exact, so it never waits for them again. */
-    moveCaret?: (token: string, move: CaretMove & { completed?: boolean }) => boolean;
+     * with no caret. */
+    moveCaret?: (token: string, move: CaretMove) => boolean;
     inspectionSelection: (token: string) => string[] | null;
     /** Moves the selection to native stops, in view; the keyboard comes too unless `take` is
      * false. */
@@ -122,20 +123,26 @@ declare global {
                 action: number,
                 text: string,
                 typed?: boolean,
+                word?: boolean,
             ) => Promise<{ committed: boolean; continuing?: boolean }>;
-            clipboard: (frame: Window, target: string[], cut: boolean) => Promise<void>;
+            /** Copy, or Cut, of the selection, in its turn among the keys typed. */
+            clipboard: (frame: Window, cut: boolean) => Promise<void>;
             /** The page's selection moved; false when the page leaves the keyboard where the
              * person put it (a field of the shell). */
             selection: (frame: Window) => boolean;
             history: (frame: Window, redo: boolean) => void;
             keydown: (frame: Window, event: KeyboardEvent) => boolean;
-            defer: (frame: Window, action: number) => void;
+            defer: (frame: Window, action: number, word?: boolean) => void;
             /** Whether the continuation holds input typed while an edit lands. */
             continuing: (frame: Window) => boolean;
-            /** Input typed while an edit lands: text, a paste, an action or a cancel. */
+            /** Input typed while an edit lands: text, a paste, an action, a deletion by word or a
+             * cancel. */
             pending: (frame: Window, kind: string, value?: unknown) => void;
             /** A caret key whose move reaches a page still pending: made once every page is. */
             complete: (frame: Window, move: CaretMove) => void;
+            /** Whether the session answers work (a render, a completion of pages) that leaves the
+             * text shown as it is: an edit made meanwhile waits for the page it brings. */
+            settling: (frame: Window) => boolean;
             /** The page's input field left focus. */
             blurred: (frame: Window) => void;
             ready: (frame: Window) => void;
@@ -160,9 +167,9 @@ declare global {
         /** Pages left pending stay so until the next turn of the session's queue: no completion
          * is asked for meanwhile (core/session_queue.ts), so a check can see them. */
         litrynCompletionHeld?: boolean;
-        /** The preview's viewport: its first page and its last plus one, 0 before a page is
-         * shown (app/evaluated_preview.js). */
-        litrynViewport?: () => readonly [number, number];
+        /** The last page in the preview's viewport plus one, 0 before a page is shown
+         * (app/evaluated_preview.js). */
+        litrynViewportEnd?: () => number;
         /** The page's caret layer (app/native_caret.js). */
         litrynCaret?: {
             typed(kind: TypedKind): void;

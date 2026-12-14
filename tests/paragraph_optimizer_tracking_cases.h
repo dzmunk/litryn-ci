@@ -4,8 +4,8 @@ typedef struct tracking_test_policy
 {
     int64_t stretch, shrink;
     size_t calls, certificates, reverse, generated;
-    bool lie, invalid, fail, intrinsic_fail, uncertified, scale_dependent, swap, malformed,
-        geometry_dependent, generated_malformed, generated_failure;
+    bool lie, invalid, fail, intrinsic_fail, uncertified, swap, malformed, geometry_dependent,
+        generated_malformed, generated_failure;
     size_t refuse_pair;
     /* Nonzero: the shrink of a pair with a word space on either side. */
     int64_t space_shrink;
@@ -43,8 +43,6 @@ static litryn_result track_policy(void *user, const litryn_tracking_policy_reque
             q->left.natural_advance, (unsigned)q->left.shaping_direction, q->left.final_level);
     if (p->swap)
         out->stretch += (q->left.logical_start & 1) ? 1 : -1;
-    if (p->scale_dependent)
-        out->stretch += (q->left.expanded_advance % 3);
     if (p->space_shrink && (tracking_test_space(q->left.display_utf8, q->left.display_length) ||
                             tracking_test_space(q->right.display_utf8, q->right.display_length)))
         out->shrink = p->space_shrink;
@@ -66,8 +64,7 @@ static litryn_result track_intrinsic(void *user, const litryn_tracking_intrinsic
     if (p->intrinsic_fail)
         return LITRYN_ERROR_OUT_OF_MEMORY;
     *out = (litryn_tracking_intrinsic_certificate){0};
-    if (!p->uncertified && !p->scale_dependent &&
-        (!p->refuse_pair || q->left.logical_start != p->refuse_pair))
+    if (!p->uncertified && (!p->refuse_pair || q->left.logical_start != p->refuse_pair))
         *out = (litryn_tracking_intrinsic_certificate){
             .certified = true,
             .capacity = {
@@ -106,9 +103,6 @@ static uint64_t tracking_cluster_hash(uint64_t h, const litryn_tracking_cluster 
     HASH(c->units_per_em);
     HASH(c->design_advance);
     HASH(c->natural_advance);
-    HASH(c->expanded_advance);
-    HASH(c->scale_numerator);
-    HASH(c->scale_denominator);
     return h;
 }
 
@@ -288,9 +282,9 @@ static bool tracking_matrix(void)
 {
     const char *texts[] = {"aaa bbb ccc ddd",
                            "a b c b d",
-                           "ab\\space{}cd ef gh",
+                           "ab\\space()cd ef gh",
                            "ab  cd ef gh",
-                           "aa bb\\newline{}cc dd",
+                           "aa bb\\newline()cc dd",
                            "ab cd ef gh",
                            "אב גד הו זח",
                            "ab אב cd ef",
@@ -353,7 +347,7 @@ static bool tracking_matrix(void)
  * the exact search, the interactive search and the exhaustive oracle agree with a closed side. */
 static bool tracking_one_sided(void)
 {
-    const char *texts[] = {"aaa bbb ccc ddd", "a b c b d", "ab cd ef gh", "ab\\space{}cd ef gh"};
+    const char *texts[] = {"aaa bbb ccc ddd", "a b c b d", "ab cd ef gh", "ab\\space()cd ef gh"};
     size_t cases = 0;
     for (size_t ti = 0; ti < 4; ++ti)
         for (unsigned side = 0; side < 2; ++side)
@@ -496,17 +490,19 @@ static bool tracking_work(size_t words, bool liang, bool reference)
                   pairs - (r.work.candidates - 2) - (r.work.candidates - 3) &&
               r.interactive.safe_queries == words * (words + 1) / 2 - (words - 1) - (words - 2) &&
               !r.interactive.search_shaper_calls);
-    uint64_t work_expected = !liang        ? UINT64_C(0xc9d5f4e4014d8178)
-                             : words == 64 ? UINT64_C(0xc8f5b6ab4ec7957a)
-                                           : UINT64_C(0xdcfa378dd65d9c45);
+    uint64_t work_expected =
+        liang           ? words == 64 ? UINT64_C(0xc8f5b6ab4ec7957a) : UINT64_C(0xdcfa378dd65d9c45)
+        : words == 1024 ? UINT64_C(0xc9d5f4e4014d8178)
+                        : UINT64_C(0x537716472a093ed4);
     CHECK(tracking_work_fingerprint(&r.interactive) == work_expected);
     if (liang)
         CHECK(r.work.candidates == words * 3);
     litryn_paragraph_optimizer_view v;
     CHECK(litryn_paragraph_optimizer_get(r.result, &v) == LITRYN_OK);
-    uint64_t expected = !liang        ? UINT64_C(0x338612158b3bb327)
-                        : words == 64 ? UINT64_C(0x7e138ad1860174a1)
-                                      : UINT64_C(0x774a0ea1f2026873);
+    uint64_t expected =
+        liang           ? words == 64 ? UINT64_C(0x817e1417afbad9c2) : UINT64_C(0x209d2eb7f54b2430)
+        : words == 1024 ? UINT64_C(0x2e0f6c47eeff311f)
+                        : UINT64_C(0x758fdeb85d9740fa);
     CHECK(tracking_fingerprint(&v) == expected);
     if (reference)
     {
@@ -532,6 +528,89 @@ static bool tracking_work(size_t words, bool liang, bool reference)
            (unsigned long long)tracking_work_fingerprint(&r.interactive));
     litryn_paragraph_optimizer_destroy(r.result);
     CHECK(!alloc.live_count);
+    litryn_hyphenation_destroy(h);
+    cleanup(&s);
+    return true;
+}
+
+/* The reference search allocates nothing for letter spacing or glyph scaling per edge it
+ * composes. It composes nearly every pair of breaks either way (without a flow no start is
+ * retired), so with both its allocations per edge are those without either: the bound allows one
+ * allocation in ten edges more. Negative control: building both results for one line, as the
+ * search once did for every edge, allocates, and that per edge would exceed the bound. */
+static bool tracking_reference_allocations(void)
+{
+    char text[2048];
+    size_t used = 0;
+    for (size_t i = 0; i < 256; ++i)
+    {
+        if (i)
+            text[used++] = ' ';
+        memcpy(text + used, "aaa", 3);
+        used += 3;
+    }
+    text[used] = 0;
+    setup s = {0};
+    backend b = {.concat = true, .patch_advance = 10, .mark_advance = 5};
+    litryn_hyphenation_result *h;
+    language lp = {0};
+    CHECK(prepare(&s, text, 0, &b, LITRYN_TYPESETTING_AUTO));
+    CHECK(hyphenate(&s, &lp, &h));
+    spacing p = {.stretch = 20, .shrink = 5};
+    expansion_policy e = {.stretch = 20000, .shrink = 20000};
+    tracking_test_policy t = {.stretch = 3, .shrink = 2};
+    size_t attempts[2] = {0};
+    size_t edges[2] = {0};
+    litryn_paragraph_optimizer_report kept = {0};
+    for (unsigned with = 0; with < 2; ++with)
+    {
+        litryn_paragraph_optimizer_request q = request(&s, h, &b, &p, 150);
+        if (with)
+        {
+            q.tracking_policy = track_policy;
+            q.tracking_user = &t;
+            q.expansion_policy = expand_policy;
+            q.expansion_user = &e;
+        }
+        bench_allocator alloc = {0};
+        litryn_paragraph_optimizer_report r;
+        CHECK(litryn_paragraph_optimizer_build(
+                  (litryn_allocator){&alloc, bench_allocate, bench_deallocate}, &q, &r) ==
+                  LITRYN_OK &&
+              r.result);
+        attempts[with] = alloc.attempts;
+        edges[with] = r.work.materialized_edges;
+        if (with)
+            kept = r;
+        else
+            litryn_paragraph_optimizer_destroy(r.result);
+    }
+    /* At most one allocation in ten edges more than the search makes per edge without them. */
+    CHECK(edges[0] > 10000 && edges[1] > 10000);
+    const size_t bound = edges[1] * (attempts[0] / edges[0]) +
+                         edges[1] * (attempts[0] % edges[0]) / edges[0] + edges[1] / 10;
+    CHECK(attempts[1] <= bound);
+    /* The negative control: one line's builds, as the search once made them for each edge. */
+    litryn_paragraph_optimizer_view v;
+    CHECK(litryn_paragraph_optimizer_get(kept.result, &v) == LITRYN_OK);
+    bench_allocator control = {0};
+    const litryn_allocator counted = {&control, bench_allocate, bench_deallocate};
+    litryn_font_expansion_request eq = {
+        .justification = v.justification, .policy = expand_policy, .policy_user = &e};
+    litryn_font_expansion_report er;
+    CHECK(litryn_font_expansion_build(counted, &eq, &er) == LITRYN_OK && er.result);
+    litryn_tracking_request tq = {
+        .expansion = er.result, .policy = track_policy, .policy_user = &t};
+    litryn_tracking_report tr;
+    CHECK(litryn_tracking_build(counted, &tq, &tr) == LITRYN_OK && tr.result);
+    litryn_tracking_destroy(tr.result);
+    litryn_font_expansion_destroy(er.result);
+    CHECK(control.attempts >= 2 && !control.live_count);
+    CHECK(attempts[1] + edges[1] * control.attempts > bound);
+    printf("tracking reference allocations: edges=%zu/%zu attempts=%zu/%zu bound=%zu; one line's "
+           "builds %zu\n",
+           edges[0], edges[1], attempts[0], attempts[1], bound, control.attempts);
+    litryn_paragraph_optimizer_destroy(kept.result);
     litryn_hyphenation_destroy(h);
     cleanup(&s);
     return true;
@@ -571,7 +650,7 @@ static bool tracking_seeded(void)
         q.expansion_user = &e;
         q.scoring.font_expansion_badness_demerits = seed % 5;
         q.scoring.tracking_badness_demerits = seed % 7;
-        t.scale_dependent = seed % 5 == 0;
+        t.uncertified = seed % 5 == 0;
         t.geometry_dependent = seed % 3 == 1;
         t.refuse_pair = seed % 4 == 0 ? 6 : 0;
         q.scoring.double_discretionary_demerits = 70;
@@ -1015,10 +1094,10 @@ static bool tracking_certification(void)
             CHECK(tracking_compare(&s, &q, &o, true, &w));
             CHECK(w.materializations && w.tracking_fast_edges);
             t.refuse_pair = 0;
-            t.scale_dependent = true;
+            t.uncertified = true;
             CHECK(tracking_compare(&s, &q, &o, true, &w));
             CHECK(w.materializations);
-            t.scale_dependent = false;
+            t.uncertified = false;
             o.tracking_intrinsic = NULL;
             CHECK(tracking_compare(&s, &q, &o, true, &w));
             CHECK(w.exact_fallbacks);
@@ -1219,7 +1298,7 @@ static bool tracking_prefix_queries(litryn_font_expansion_policy_fn expansion, v
  * representability must not manufacture a candidate-time overflow. */
 static bool tracking_prefix_totals(void)
 {
-    const char *texts[] = {"a bcd", "ab c\\newline{}de f", "abcd ef"};
+    const char *texts[] = {"a bcd", "ab c\\newline()de f", "abcd ef"};
     for (size_t i = 0; i < 3; ++i)
     {
         setup s = {0};
@@ -1323,8 +1402,8 @@ static bool tracking_aware_suite(void)
     printf("tracking optimizer fingerprints: output %016llx work %016llx\n",
            (unsigned long long)tracking_output_hash, (unsigned long long)tracking_work_hash);
 #ifdef LITRYN_TEST_LIANG
-    CHECK(tracking_output_hash == UINT64_C(0x596dc404410787ea));
-    CHECK(tracking_work_hash == UINT64_C(0x779e344e91732d45));
+    CHECK(tracking_output_hash == UINT64_C(0xaf0ff27995a6f813));
+    CHECK(tracking_work_hash == UINT64_C(0xc7467bcca0a4b124));
 #endif
     /* After the pinned fingerprints, which these cases would change. */
     CHECK(tracking_one_sided());

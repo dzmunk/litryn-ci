@@ -1,5 +1,30 @@
 if(LITRYN_BUILD_TESTS)
     enable_testing()
+    # The stack's negative controls (docs/VALIDATION.md "Stack"): under the test launcher half of
+    # LITRYN_TEST_STACK fits and one and a half times it overflows; with a production library's
+    # options a frame over the budget fails to compile.
+    if(TARGET litryn_stack_limit)
+        add_executable(litryn_stack_probe tests/stack_probe.c)
+        target_compile_definitions(litryn_stack_probe PRIVATE _POSIX_C_SOURCE=200809L)
+        litryn_configure_target(litryn_stack_probe)
+        math(EXPR litryn_stack_fits "${LITRYN_TEST_STACK} / 2048")
+        math(EXPR litryn_stack_overflows "${LITRYN_TEST_STACK} * 3 / 2048")
+        add_test(NAME litryn.test_stack_fits COMMAND litryn_stack_probe ${litryn_stack_fits} fits)
+        add_test(NAME litryn.test_stack_overflows
+                 COMMAND litryn_stack_probe ${litryn_stack_overflows} overflows)
+        set_tests_properties(litryn.test_stack_fits litryn.test_stack_overflows PROPERTIES
+            LABELS "stack;witness" TIMEOUT 60)
+    endif()
+    if(CMAKE_C_COMPILER_ID MATCHES "^(GNU|Clang|AppleClang)$" AND NOT EMSCRIPTEN AND
+       NOT LITRYN_ENABLE_SANITIZERS AND CMAKE_BUILD_TYPE MATCHES "^(Release|RelWithDebInfo|MinSizeRel)$")
+        add_test(NAME litryn.frame_budget
+            COMMAND "${CMAKE_COMMAND}" "-DCOMPILER=${CMAKE_C_COMPILER}"
+                "-DOPTIONS=$<JOIN:$<TARGET_PROPERTY:litryn_core,COMPILE_OPTIONS>,|>"
+                "-DSOURCE=${CMAKE_CURRENT_SOURCE_DIR}/tests/frame_budget.c"
+                "-DOUTPUT=${CMAKE_CURRENT_BINARY_DIR}/frame_budget.o"
+                -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/frame_budget.cmake")
+        set_tests_properties(litryn.frame_budget PROPERTIES LABELS "stack;witness" TIMEOUT 60)
+    endif()
     if(LITRYN_BUILD_RASTER_PNG)
         add_executable(litryn_raster_png_tests tests/test_raster_png.c tests/test_allocator.c)
         target_include_directories(litryn_raster_png_tests PRIVATE src
@@ -580,10 +605,21 @@ if(LITRYN_BUILD_TESTS)
         add_test(NAME litryn.paragraph_expansion COMMAND litryn_paragraph_optimizer_tests --expansion)
         set_tests_properties(litryn.paragraph_expansion PROPERTIES LABELS "font_expansion;paragraph_optimizer;paragraph_optimizer_fast;witness")
         if(CMAKE_BUILD_TYPE STREQUAL "Release")
+            # The interactive search against the reference at 256 words (and the Liang cases);
+            # the 1024-word interactive runs keep their work counts and fingerprints. The
+            # reference composes every pair of breaks afresh, O(n^3) in a paragraph's words, so
+            # its 1024-word comparisons are release_only: the full matrix runs them, an agent's
+            # push does not (docs/VALIDATION.md "CI mirror").
             add_test(NAME litryn.paragraph_tracking_work COMMAND litryn_paragraph_optimizer_tests --tracking-long)
             set_tests_properties(litryn.paragraph_tracking_work PROPERTIES LABELS "tracking;paragraph_optimizer;paragraph_optimizer_fast;witness")
+            add_test(NAME litryn.paragraph_tracking_reference COMMAND litryn_paragraph_optimizer_tests --tracking-long-reference)
+            set_tests_properties(litryn.paragraph_tracking_reference PROPERTIES LABELS "tracking;paragraph_optimizer;release_only;witness")
+            add_test(NAME litryn.paragraph_tracking_allocations COMMAND litryn_paragraph_optimizer_tests --tracking-allocations)
+            set_tests_properties(litryn.paragraph_tracking_allocations PROPERTIES LABELS "tracking;font_expansion;paragraph_optimizer;paragraph_optimizer_fast;witness")
             add_test(NAME litryn.paragraph_expansion_work COMMAND litryn_paragraph_optimizer_tests --expansion-long)
             set_tests_properties(litryn.paragraph_expansion_work PROPERTIES LABELS "font_expansion;paragraph_optimizer;paragraph_optimizer_fast;witness")
+            add_test(NAME litryn.paragraph_expansion_reference COMMAND litryn_paragraph_optimizer_tests --expansion-long-reference)
+            set_tests_properties(litryn.paragraph_expansion_reference PROPERTIES LABELS "font_expansion;paragraph_optimizer;release_only;witness")
             if(LITRYN_BUILD_HYPHENATION_LIANG)
                 add_test(NAME litryn.paragraph_expansion_liang_work COMMAND litryn_paragraph_optimizer_tests --expansion-long-liang)
                 set_tests_properties(litryn.paragraph_expansion_liang_work PROPERTIES LABELS "font_expansion;paragraph_optimizer;paragraph_optimizer_fast;witness")
@@ -1066,13 +1102,14 @@ if(LITRYN_BUILD_TESTS)
     target_link_libraries(litryn_lowering_tests PRIVATE litryn::core)
     litryn_configure_target(litryn_lowering_tests)
     add_test(NAME litryn.lowering COMMAND litryn_lowering_tests)
-    add_executable(litryn_authored_reuse_tests tests/test_authored_reuse.c)
+    add_executable(litryn_authored_reuse_tests tests/test_authored_reuse.c tests/test_allocator.c)
     target_include_directories(litryn_authored_reuse_tests PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(litryn_authored_reuse_tests PRIVATE litryn::core)
     litryn_configure_target(litryn_authored_reuse_tests)
     add_test(NAME litryn.authored_reuse COMMAND litryn_authored_reuse_tests)
-    add_executable(litryn_authored_update_tests tests/test_authored_update.c tests/test_syntax_check.c)
+    add_executable(litryn_authored_update_tests tests/test_authored_update.c tests/test_syntax_check.c
+        tests/test_allocator.c)
     target_include_directories(litryn_authored_update_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(litryn_authored_update_tests PRIVATE litryn::core)
     litryn_configure_target(litryn_authored_update_tests)
@@ -1080,7 +1117,7 @@ if(LITRYN_BUILD_TESTS)
     add_test(NAME litryn.authored_update_negative_control
              COMMAND litryn_authored_update_tests --negative-control)
     set_tests_properties(litryn.authored_update_negative_control PROPERTIES WILL_FAIL TRUE)
-    add_executable(litryn_editing_tests tests/test_editing.c tests/test_syntax_check.c)
+    add_executable(litryn_editing_tests tests/test_editing.c tests/test_syntax_check.c tests/test_allocator.c)
     target_include_directories(litryn_editing_tests PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/src")
     target_link_libraries(litryn_editing_tests PRIVATE litryn::core)
     litryn_configure_target(litryn_editing_tests)
@@ -1115,6 +1152,72 @@ if(LITRYN_BUILD_TESTS)
         set_tests_properties(litryn.cli PROPERTIES
             PASS_REGULAR_EXPRESSION "Litryn ${PROJECT_VERSION}")
         set_property(TEST litryn.cli APPEND PROPERTY LABELS integration)
+    endif()
+    # Only the editor profile's CLI has `litryn compile` (cmake/NativeHosts.cmake).
+    if(LITRYN_BUILD_CLI AND LITRYN_BUILD_EDITOR)
+        # Every nesting the language bounds compiles whole at its deepest admitted level in the
+        # stack a test has, and one level deeper is a located refusal (docs/VALIDATION.md
+        # "Stack"): inline commands to the parser's depth, lists, groups, maths, an SVG's elements.
+        set(stack_fixtures "${CMAKE_CURRENT_BINARY_DIR}/stack")
+        file(MAKE_DIRECTORY "${stack_fixtures}")
+        set(stack_output "${stack_fixtures}")
+        if(EMSCRIPTEN)
+            # The CLI there owns a virtual filesystem, not the host build tree.
+            target_link_options(litryn PRIVATE "--embed-file=${stack_fixtures}@${stack_fixtures}")
+            set(stack_output "")
+        endif()
+        foreach(case IN ITEMS "inline:61:this is nested too deeply"
+                              "list:8:lists nest at most eight levels deep"
+                              "group:15:groups nest at most 15 deep"
+                              "math:48:this maths is nested too deeply"
+                              "svg:62:this SVG is too large to place")
+            string(REPLACE ":" ";" case "${case}")
+            list(GET case 0 kind)
+            list(GET case 1 deepest)
+            list(GET case 2 refusal)
+            math(EXPR deeper "${deepest} + 1")
+            foreach(levels IN ITEMS ${deepest} ${deeper})
+                set(name "${kind}-${levels}")
+                if(kind STREQUAL "inline")
+                    string(REPEAT "\\emph{a " ${levels} open)
+                    string(REPEAT "}" ${levels} close)
+                    set(text "\\paginate(text){\nStart ${open}x${close} end.\n}\n")
+                elseif(kind STREQUAL "list")
+                    string(REPEAT "\\list{\\item{a " ${levels} open)
+                    string(REPEAT "}}" ${levels} close)
+                    set(text "\\paginate(text){\n${open}x${close}\n}\n")
+                elseif(kind STREQUAL "group")
+                    string(REPEAT "\\group(x: 0.01in){" ${levels} open)
+                    string(REPEAT "}" ${levels} close)
+                    string(CONCAT text "\\page(width: 5in, height: 5in){\n${open}"
+                           "\\ellipse(x: 0.1in, y: 0.1in, width: 1in, height: 1in, "
+                           "fill: (r: 1, g: 2, b: 3))${close}\n}\n")
+                elseif(kind STREQUAL "math")
+                    string(REPEAT "{" ${levels} open)
+                    string(REPEAT "}" ${levels} close)
+                    set(text "\\paginate(text){\nm \\(${open}x${close}\\) e\n}\n")
+                else()
+                    string(REPEAT "<g>" ${levels} open)
+                    string(REPEAT "</g>" ${levels} close)
+                    file(WRITE "${stack_fixtures}/${name}.svg"
+                         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"10\" "
+                         "height=\"10\">${open}<circle cx=\"5\" cy=\"5\" r=\"4\"/>"
+                         "${close}</svg>\n")
+                    string(CONCAT text "\\page(width: 5in, height: 5in){\n"
+                           "\\image(\"${name}.svg\", x: 1in, y: 1in, width: 1in)\n}\n")
+                endif()
+                file(WRITE "${stack_fixtures}/${name}.litryn" "${text}")
+                add_test(NAME litryn.stack_${name}
+                    COMMAND litryn compile "${stack_fixtures}/${name}.litryn"
+                        -o "${stack_output}/${name}.pdf")
+                set_tests_properties(litryn.stack_${name} PROPERTIES
+                    LABELS "stack;integration" TIMEOUT 120)
+                if(levels EQUAL deeper)
+                    set_tests_properties(litryn.stack_${name} PROPERTIES
+                        PASS_REGULAR_EXPRESSION "${name}[.]litryn:2:[0-9]+: ${refusal}")
+                endif()
+            endforeach()
+        endforeach()
     endif()
     # Stable subsystem ownership for focused development validation.
     set_property(TEST
