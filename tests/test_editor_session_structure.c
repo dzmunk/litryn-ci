@@ -2619,56 +2619,23 @@ static bool enter_in_container(void)
     return true;
 }
 
-/* A heading ends the paragraph before it and starts the one after it wherever it is written
- * (LANGUAGE "Blocks inside a paragraph"), so text on the line after a heading, or before one, with
- * no blank line between, is a paragraph of its own. Enter at every stop of such a document
- * commits, at every heading level, the heading first or last in its text: in the heading's text
- * the rest becomes a heading of its own, its closing where it was; at the text's edge beside the
- * heading an empty paragraph goes between. Each equal to cold, Undo restoring the exact bytes. */
-static bool enter_beside_heading_lines(void)
+/* An Enter row: the text, a stop (logical, its before side; SIZE_MAX: no exact row) and the
+ * bytes Enter there writes. */
+typedef struct
 {
-#define EH "\\paginate(text){"
+    const char *source;
+    size_t at;
+    const char *expected;
+} enter_row;
 
-    static const struct
-    {
-        const char *source;
-        size_t at; /* Logical, the stop's before side; SIZE_MAX: no exact row. */
-        const char *expected;
-    } rows[] = {
-        /* "Title" 0-4, "One two." 5-12. */
-        {EH "\\heading{Title}\nOne two.\n}\n", 2,
-         EH "\\heading{Ti}\n\n\\heading{tle}\nOne two.\n}\n"},
-        {EH "\\heading{Title}\nOne two.\n}\n", 5,
-         EH "\\heading{Title}\n\\blankline\n\nOne two.\n}\n"},
-        {EH "\\heading{Title}\nOne two.\n}\n", 0,
-         EH "\\blankline\n\n\\heading{Title}\nOne two.\n}\n"},
-        /* "One two." 0-7, "Title" 8-12. */
-        {EH "One two.\n\\heading{Title}\n}\n", 10,
-         EH "One two.\n\\heading{Ti}\n\n\\heading{tle}\n}\n"},
-        {EH "One two.\n\\heading{Title}\n}\n", 8,
-         EH "One two.\n\n\\blankline\n\n\\heading{Title}\n}\n"},
-        /* The heading on the same line as the text after it. */
-        {EH "\\heading{Title} One two.\n}\n", 2,
-         EH "\\heading{Ti}\n\n\\heading{tle} One two.\n}\n"},
-        /* Text on the lines both sides. "Zero." 0-4, "Title" 5-9, "One." 10-13. */
-        {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 7,
-         EH "Zero.\n\\heading{Ti}\n\n\\heading{tle}\nOne.\n}\n"},
-        {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 5,
-         EH "Zero.\n\n\\blankline\n\n\\heading{Title}\nOne.\n}\n"},
-        {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 10,
-         EH "Zero.\n\\heading{Title}\n\\blankline\n\nOne.\n}\n"},
-        {EH "\\heading(level: 2){Head}\nText here.\n\n\\heading(level: 3){Next}\nMore.\n}\n",
-         SIZE_MAX, NULL},
-        {EH "\\heading(level: 4){Head}\nText.\n\\heading(level: 5){Next}\nMore.\n"
-            "\\heading(level: 6){Last}\n}\n",
-         SIZE_MAX, NULL},
-        {EH "\\heading(level: 1){Head}\n  Indented text.\n  \\heading(level: 2){Next}\n}\n",
-         SIZE_MAX, NULL},
-    };
-
+/* Enter at every stop of each row's document commits, equal to cold, Undo restoring its exact
+ * bytes, and at the row's stop writes its expected bytes; as the session's default and as the
+ * worker runs it. */
+static bool enter_every_stop(const enter_row *rows, size_t count, const char *name)
+{
     for (int mode = 0; mode < 2; ++mode)
     {
-        for (size_t row = 0; row < sizeof(rows) / sizeof(*rows); ++row)
+        for (size_t row = 0; row < count; ++row)
         {
             case_line = (int)row;
             litryn_live_native_policy worker = worker_policy(false);
@@ -2721,29 +2688,167 @@ static bool enter_beside_heading_lines(void)
                 CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK);
                 if (receipt.status != LITRYN_OK || !receipt.update.committed)
                 {
-                    fprintf(stderr, "enter beside heading lines: row %zu stop %zu refused\n", row,
-                            i);
+                    fprintf(stderr, "%s: row %zu stop %zu refused\n", name, row, i);
                 }
                 CHECK(receipt.status == LITRYN_OK && receipt.update.committed);
                 if (!stop.after && stop.logical == rows[row].at)
                 {
-                    CHECK(bytes_are(session, rows[row].expected));
+                    if (!bytes_are(session, rows[row].expected))
+                    {
+                        size_t length = 0;
+                        const char *bytes =
+                            (const char *)litryn_editor_session_bytes(session, &length);
+                        fprintf(stderr, "%s: row %zu wrote %.*s\n", name, row, (int)length, bytes);
+                        CHECK(false);
+                    }
                     ++exact;
                 }
-                CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
-                      report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
+                if (litryn_editor_session_prepare(session, &report) != LITRYN_OK ||
+                    report.phase != LITRYN_LIVE_READY || !equals_cold(session, &report))
+                {
+                    size_t length = 0;
+                    const char *bytes = (const char *)litryn_editor_session_bytes(session, &length);
+                    fprintf(stderr,
+                            "%s: row %zu stop %zu (logical %zu%s, phase %d status %d) differs "
+                            "from cold: %.*s\n",
+                            name, row, i, stop.logical, stop.after ? " after" : "",
+                            (int)report.phase, (int)report.status, (int)length, bytes);
+                    CHECK(false);
+                }
                 CHECK(undo_step(session, sequence++, false, &report) &&
                       bytes_are(session, rows[row].source));
                 ++entered;
             }
-            CHECK(entered > 0 && exact == (rows[row].expected != NULL));
+            if (!entered || exact != (rows[row].expected != NULL))
+            {
+                fprintf(stderr, "%s: row %zu entered %zu, its stop %zu %s\n", name, row, entered,
+                        rows[row].at, exact ? "reached" : "not reached");
+                CHECK(false);
+            }
             litryn_editor_session_destroy(session);
             CHECK(!memory.live_count);
         }
     }
+    return true;
+}
+
+/* A heading ends the paragraph before it and starts the one after it wherever it is written
+ * (LANGUAGE "Blocks inside a paragraph"), so text on the line after a heading, or before one, with
+ * no blank line between, is a paragraph of its own. Enter at every stop of such a document
+ * commits, at every heading level, the heading first or last in its text: in the heading's text
+ * the rest becomes a heading of its own, its closing where it was; at the text's edge beside the
+ * heading an empty paragraph goes between. Each equal to cold, Undo restoring the exact bytes. */
+static bool enter_beside_heading_lines(void)
+{
+#define EH "\\paginate(text){"
+
+    static const enter_row rows[] = {
+        /* "Title" 0-4, "One two." 5-12. */
+        {EH "\\heading{Title}\nOne two.\n}\n", 2,
+         EH "\\heading{Ti}\n\n\\heading{tle}\nOne two.\n}\n"},
+        {EH "\\heading{Title}\nOne two.\n}\n", 5,
+         EH "\\heading{Title}\n\\blankline\n\nOne two.\n}\n"},
+        {EH "\\heading{Title}\nOne two.\n}\n", 0,
+         EH "\\blankline\n\n\\heading{Title}\nOne two.\n}\n"},
+        /* "One two." 0-7, "Title" 8-12. */
+        {EH "One two.\n\\heading{Title}\n}\n", 10,
+         EH "One two.\n\\heading{Ti}\n\n\\heading{tle}\n}\n"},
+        {EH "One two.\n\\heading{Title}\n}\n", 8,
+         EH "One two.\n\n\\blankline\n\n\\heading{Title}\n}\n"},
+        /* The heading on the same line as the text after it. */
+        {EH "\\heading{Title} One two.\n}\n", 2,
+         EH "\\heading{Ti}\n\n\\heading{tle} One two.\n}\n"},
+        /* Text on the lines both sides. "Zero." 0-4, "Title" 5-9, "One." 10-13. */
+        {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 7,
+         EH "Zero.\n\\heading{Ti}\n\n\\heading{tle}\nOne.\n}\n"},
+        {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 5,
+         EH "Zero.\n\n\\blankline\n\n\\heading{Title}\nOne.\n}\n"},
+        {EH "Zero.\n\\heading{Title}\nOne.\n}\n", 10,
+         EH "Zero.\n\\heading{Title}\n\\blankline\n\nOne.\n}\n"},
+        {EH "\\heading(level: 2){Head}\nText here.\n\n\\heading(level: 3){Next}\nMore.\n}\n",
+         SIZE_MAX, NULL},
+        {EH "\\heading(level: 4){Head}\nText.\n\\heading(level: 5){Next}\nMore.\n"
+            "\\heading(level: 6){Last}\n}\n",
+         SIZE_MAX, NULL},
+        {EH "\\heading(level: 1){Head}\n  Indented text.\n  \\heading(level: 2){Next}\n}\n",
+         SIZE_MAX, NULL},
+    };
+
+    CHECK(enter_every_stop(rows, sizeof(rows) / sizeof(*rows), "enter beside heading lines"));
 #undef EH
     puts("PASS Enter at every stop beside a heading written with text on its next or previous "
          "line, at every level and first or last in its text, equal to cold, Undo exact");
+    return true;
+}
+
+/* Enter at every stop of every block kind whose text starts or ends with whitespace or an atom:
+ * a heading, a list's item, a quote, a table's cell, a figure's caption and a note. A heading's
+ * visible edge is its edge (EDITING "Enter in a heading or a list item"): before only whitespace
+ * Enter adds a paragraph after it, as at its end, and the heading keeps that whitespace; after only
+ * whitespace, one before it.
+ */
+static bool enter_in_block_kinds_beside_atoms(void)
+{
+#define EP "\\paginate(text){"
+#define FIG "\\figure{\\group(width: 1in, height: 0.5in){}"
+
+    static const enter_row rows[] = {
+        /* "Title" 0-4, the space 5. */
+        {EP "\\heading{Title\\space}\nOne.\n}\n", 5,
+         EP "\\heading{Title\\space}\n\n\\blankline\n\nOne.\n}\n"},
+        {EP "\\heading{Title\\space}\n}\n", 5, EP "\\heading{Title\\space}\n\n\\blankline\n}\n"},
+        /* The space 0, "Title" 1-5. */
+        {EP "Zero.\n\\heading{\\space()Title}\nOne.\n}\n", 6,
+         EP "Zero.\n\n\\blankline\n\n\\heading{\\space()Title}\nOne.\n}\n"},
+        {EP "\\heading{Title }\nOne.\n}\n", SIZE_MAX, NULL},
+        {EP "\\heading{ Title\\space()\\space}\nOne.\n}\n", SIZE_MAX, NULL},
+        {EP "\\heading{\\tab()Title\\newline}\nOne.\n}\n", SIZE_MAX, NULL},
+        {EP "\\heading(level: 2){\\space()Ti tle\\space}\n}\n", SIZE_MAX, NULL},
+        {EP "\\list{\\item{\\space()One\\space}\n\\item{Two }}\n\nAfter.\n}\n", SIZE_MAX, NULL},
+        {EP "\\list{\\item{ One}\n\\item{\\tab()Two\\nobreak{}}}\n\nAfter.\n}\n", SIZE_MAX, NULL},
+        {EP "Before.\n\\quote{\\space()Do it.\\space}\nAfter.\n}\n", SIZE_MAX, NULL},
+        {EP "Before.\n\\quote{ Do it. }\nAfter.\n}\n", SIZE_MAX, NULL},
+        {EP "\\table{\\row{\\cell{\\space()a\\space}\\cell{ b }}}\nAfter.\n}\n", SIZE_MAX, NULL},
+        {EP FIG "\\caption{\\space()Depths\\space}}\nAfter.\n}\n", SIZE_MAX, NULL},
+        {EP FIG "\\caption{ Depths }}\nAfter.\n}\n", SIZE_MAX, NULL},
+        {EP "Text\\footnote{\\space()A note.\\space} more.\n}\n", SIZE_MAX, NULL},
+        {EP "Text\\footnote{ A note. } more.\n}\n", SIZE_MAX, NULL},
+    };
+
+    CHECK(enter_every_stop(rows, sizeof(rows) / sizeof(*rows), "enter in block kinds"));
+#undef FIG
+#undef EP
+    puts("PASS Enter at every stop of a heading, an item, a quote, a cell, a caption and a note "
+         "whose text starts or ends with whitespace or an atom splits it or adds a paragraph "
+         "beside it, equal to cold, Undo exact");
+    return true;
+}
+
+/* Enter beside and between text atoms (LANGUAGE "\\space, \\newline, \\tab, \\nobreak, \\blankline,
+ * \\break") splits the paragraph there as beside any character, at a paragraph's start and end and
+ * inside formatting scopes: the atoms after the caret start the new paragraph, written as they
+ * were. */
+static bool enter_beside_atoms(void)
+{
+#define EA "\\paginate(text){"
+
+    static const enter_row rows[] = {
+        /* "test" 0-3, the space 4. */
+        {EA "test\\space}\n", 4, EA "test\n\n\\space}\n"},
+        {EA "test\\space}", 4, EA "test\n\n\\space}"},
+        {EA "a\\tab()b\\nobreak{}c}\n", SIZE_MAX, NULL},
+        {EA "a\\space\\space()b}\n", SIZE_MAX, NULL},
+        {EA "a\\newline()b\\newline}\n", SIZE_MAX, NULL},
+        {EA "\\space()ab}\n", SIZE_MAX, NULL},
+        {EA "ab \\page-number of \\page-count}\n", SIZE_MAX, NULL},
+        {EA "\\strong{a\\space()b}\\emph{\\tab}c}\n", SIZE_MAX, NULL},
+        {EA "One.\n\nTwo\\space\n\nThree.}\n", SIZE_MAX, NULL},
+        {EA "a\\space b\\tab c}\n", SIZE_MAX, NULL},
+    };
+    CHECK(enter_every_stop(rows, sizeof(rows) / sizeof(*rows), "enter beside atoms"));
+#undef EA
+    puts("PASS Enter at every stop beside and between text atoms, at a paragraph's edges and in "
+         "scopes, splits the paragraph, equal to cold, Undo exact");
     return true;
 }
 
@@ -3088,6 +3193,8 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(enter_over_selection_in_block());
     SESSION_CASE(enter_in_container());
     SESSION_CASE(enter_beside_heading_lines());
+    SESSION_CASE(enter_beside_atoms());
+    SESSION_CASE(enter_in_block_kinds_beside_atoms());
     SESSION_CASE(enter_over_note_mark());
     SESSION_CASE(arrows_cross_containers());
     SESSION_CASE(typing_undo_steps());
@@ -3330,7 +3437,8 @@ int main(int argc, char **argv)
                             enter_beside_structure() && deletion_beside_structure() &&
                             enter_over_selection_in_block() && line_edges_beside_pictures() &&
                             typing_beside_edge_objects() && enter_at_paragraph_edge_caret() &&
-                            object_edge_joins();
+                            object_edge_joins() && enter_beside_atoms() &&
+                            enter_beside_heading_lines() && enter_in_block_kinds_beside_atoms();
         litryn_font_opentype_destroy(session_native.fonts);
         return passed ? 0 : 1;
     }

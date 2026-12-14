@@ -453,7 +453,10 @@ page that shows no caret asks for one.
 Leaving the field ends the continuation, its input kept for recovery. Only a frame replaced whole
 takes its field with it, the new field taking the keyboard in the same task. While the person has
 moved the keyboard to another control (the document name, a field, a menu or a dialog), the page
-shows no caret and a publication adopted meanwhile leaves the keyboard where it is. A key handed
+shows no caret and a publication adopted meanwhile leaves the keyboard where it is. So does a
+command that moves the page's caret once the worker has answered (an outline entry or a figure
+pressed, an edit made from a form; `showOnPage` in `apps/editor/src/commands/text_place.ts`): it
+moves the caret, and a field the person went to since keeps the keyboard. A key handed
 over before the page its last edit brought placed its caret begins a new continuation there. So
 does one typed while the session answers work that leaves the shown text as it is, above all the
 completion of pages an edit left pending (PUBLISHING "Pending pages"), which starts by itself: text,
