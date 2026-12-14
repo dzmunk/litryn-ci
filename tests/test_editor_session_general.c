@@ -2,13 +2,23 @@
  * blocks, quotes, lists, formatting and comments, written so the source stays well formed, each
  * one transaction equal to a cold session over its bytes, and one Undo step. */
 #include "test_editor_session.h"
+#include "utf8.h"
 
-/* The native target of the stop at source byte `at`, as Show on Page finds it. */
+/* The native target of the stop at source byte `at`, as Show on Page finds it from the Source
+ * view's UTF-16 position: a scalar past U+FFFF is two units, a run of bytes no UTF-8 holds one. */
 static bool source_stop(litryn_editor_session *session, size_t at, litryn_live_edit_target *out)
 {
+    size_t length = 0, unit = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(session, &length);
+    for (size_t i = 0; i < at && i < length; ++unit)
+    {
+        const size_t scalar = litryn_utf8_scalar_at(bytes + i, length - i);
+        unit += scalar == 4;
+        i += scalar ? scalar : litryn_utf8_malformed_at(bytes + i, length - i);
+    }
     litryn_editor_receipt receipt;
     litryn_editor_command q = {
-        .revision = litryn_editor_session_state(session).revision, .from = at, .to = at};
+        .revision = litryn_editor_session_state(session).revision, .from = unit, .to = unit};
     if (litryn_editor_session_reveal(session, &q, &receipt) != LITRYN_OK ||
         receipt.status != LITRYN_OK)
     {
@@ -160,7 +170,7 @@ static bool heading_into_paragraph(void)
          GENERAL_ENTER, NULL, GE_HEAD "\\heading(level: 2){The fi}\n\nrket opens.\n\nNext.}\n"},
         {GE_HEAD "Lead te[xt.\n\n\\heading{Ti]tle}\n\nNext.}\n", GENERAL_DELETE, NULL,
          GE_HEAD "Lead tetle\n\nNext.}\n"},
-        {GE_HEAD "\\heading{[H]}\n\nab}\n", GENERAL_DELETE, NULL, GE_HEAD "\\blankline{}\n\nab}\n"},
+        {GE_HEAD "\\heading{[H]}\n\nab}\n", GENERAL_DELETE, NULL, GE_HEAD "\\blankline\n\nab}\n"},
         {GE_HEAD "\\heading{One [two}\n\n\\heading(level: 2){Three ]four}\n\nNext.}\n",
          GENERAL_DELETE, NULL, GE_HEAD "\\heading{One four}\n\nNext.}\n"},
         {GE_HEAD "\\heading(intro, level: 2){The 1^{s[t} sur]vey}\n\nNext.}\n", GENERAL_ENTER, NULL,
@@ -331,7 +341,7 @@ static bool blocks_and_lists(void)
         {GE_HEAD "\\block(b){More.[}\n\\heading{H}}\n", GENERAL_FORWARD, NULL,
          GE_HEAD "\\block(b){More.H}}\n"},
         {GE_HEAD "Intro.\n\n\\quote{[Only.]}\n\nEnd.}\n", GENERAL_DELETE, NULL,
-         GE_HEAD "Intro.\n\n\\blankline{}\n\nEnd.}\n"},
+         GE_HEAD "Intro.\n\n\\blankline\n\nEnd.}\n"},
         /* A caption holds one paragraph: Enter in it ends the figure there, the rest a paragraph
          * after it. */
         {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The east [bank.}}\n\nNext.}\n",
@@ -345,14 +355,14 @@ static bool blocks_and_lists(void)
         {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The east [bank.}}\n\nNext.}\n",
          GENERAL_TYPE, "\n",
          GE_ART GE_HEAD
-         "\\figure{\\cone(alt: \"Cone\")\\caption{The east\\space{}\\newline{}bank.}}\n\nNext.}\n"},
+         "\\figure{\\cone(alt: \"Cone\")\\caption{The east\\space\\newline()bank.}}\n\nNext.}\n"},
         {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea[st bank.}}\n\nNe]xt.}\n",
          GENERAL_TYPE, "\n",
-         GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea\\newline{}xt.}}}\n"},
+         GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea\\newline()xt.}}}\n"},
         {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{Bank.[}}\n\nNext.}\n",
          GENERAL_ENTER, NULL,
          GE_ART GE_HEAD
-         "\\figure{\\cone(alt: \"Cone\")\\caption{Bank.}}\n\n\\blankline{}\n\nNext.}\n"},
+         "\\figure{\\cone(alt: \"Cone\")\\caption{Bank.}}\n\n\\blankline\n\nNext.}\n"},
         {GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea[st bank.}}\n\nNe]xt.}\n",
          GENERAL_ENTER, NULL,
          GE_ART GE_HEAD "\\figure{\\cone(alt: \"Cone\")\\caption{The ea}}\n\nxt.}\n"},
@@ -407,8 +417,8 @@ static bool beside_objects_and_marks(void)
 static bool formatting_and_comments(void)
 {
     static const general_row rows[] = {
-        {GE_HEAD "a\\strong{[bc]}\n\\newline{}d}\n", GENERAL_DELETE, NULL,
-         GE_HEAD "a\n\\newline{}d}\n"},
+        {GE_HEAD "a\\strong{[bc]}\n\\newline()d}\n", GENERAL_DELETE, NULL,
+         GE_HEAD "a\n\\newline()d}\n"},
         {GE_HEAD "x a[\\verb{y]}z}\n", GENERAL_DELETE, NULL, GE_HEAD "x az}\n"},
         {GE_HEAD "\\heading{A \\strong{b[c}}\n\nD \\emph{e]f} g.}\n", GENERAL_DELETE, NULL,
          GE_HEAD "\\heading{A \\strong{b}\\emph{f} g.}}\n"},
@@ -441,7 +451,7 @@ static bool clearing_cells(void)
          GENERAL_DELETE, NULL,
          GE_HEAD "\\table{\n  \\row{\\cell{One } | \\cell{\\emph{ee}}}\n}\n}\n"},
         {GE_HEAD "\\table{\n  \\row{Red ca[n | P]ort}\n}\n}\n", GENERAL_ENTER, NULL,
-         GE_HEAD "\\table{\n  \\row{Red ca\\newline{} | ort}\n}\n}\n"},
+         GE_HEAD "\\table{\n  \\row{Red ca\\newline | ort}\n}\n}\n"},
     };
     CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "clearing cells"));
     puts("PASS a range across table cells clears their text and keeps the table; typing and "
@@ -463,12 +473,12 @@ static bool literal_joins(void)
          GE_HEAD "\\heading{Literal teun \\verb{tool --help} to "
                  "list.}}\n"},
         /* `\\verbatim`'s rest joins a paragraph as text: its shared indentation left out, a line
-         * ending `\\newline{}`, a tab `\\tab{}`, braces escaped. */
+         * ending `\\newline`, a tab `\\tab`, braces escaped. */
         {GE_HEAD "Spaces: \\verb{a  b   " GE_FROM "c}.\n\n\\verbatim{\n    " GE_TO
                  "-- A line.\n  {x}\tend\n}\n\nEnd.}\n",
          GENERAL_DELETE, NULL,
          GE_HEAD "Spaces: \\verb{a  b   }-- A "
-                 "line.\\newline{}\\{x\\}\\tab{}end\n\nEnd.}\n"},
+                 "line.\\newline\\{x\\}\\tab()end\n\nEnd.}\n"},
         {GE_HEAD "Spaces: \\verb{a  b   c" GE_FROM "}.\n\n\\verbatim{\n    -" GE_TO
                  "- A line.\n}\n\nEnd.}\n",
          GENERAL_TYPE, "Z", GE_HEAD "Spaces: \\verb{a  b   cZ}- A line.\n\nEnd.}\n"},
@@ -550,7 +560,7 @@ static bool cells_to_text(void)
         {GE_HEAD "Lead.\n\n\\table{\n  \\row{High | 06:1[2}\n}\n\nMid.\n\nT]he end.}\n",
          GENERAL_ENTER, NULL,
          GE_HEAD "Lead.\n\n\\table{\n  \\row{High | "
-                 "06:1\\newline{}}\n}\n\nhe end.}\n"},
+                 "06:1\\newline}\n}\n\nhe end.}\n"},
         {GE_HEAD "\\block(b){Lead[.}\n\n\\table{\n  \\row{H]igh | 06:12}\n}\n\nEnd.}\n",
          GENERAL_DELETE, NULL,
          GE_HEAD "\\block(b){Lead}\n\n\\table{\n  \\row{igh | "
@@ -591,6 +601,93 @@ static bool escapes_are_atoms(void)
     return true;
 }
 
+/* A file holding bytes no UTF-8 holds opens and edits (LANGUAGE "Problems and their stand-ins"):
+ * each maximal run stands as one U+FFFD, one caret stop, a problem at its first byte; Backspace
+ * after it and Delete before it take its bytes whole; typing beside it and a selection over it
+ * edit as any text, every other byte kept exactly. A NUL is text, one stop. */
+static bool malformed_runs_are_atoms(void)
+{
+    static const general_row rows[] = {
+        {"\\paginate(s){ab\xff\xfe"
+         "[cd}\n",
+         GENERAL_BACKSPACE, "", "\\paginate(s){abcd}\n"},
+        {"\\paginate(s){ab[\xff\xfe"
+         "cd}\n",
+         GENERAL_FORWARD, "", "\\paginate(s){abcd}\n"},
+        {"\\paginate(s){\\strong{a\xe9[}b}\n", GENERAL_BACKSPACE, "",
+         "\\paginate(s){\\strong{a}b}\n"},
+        {"\\paginate(s){ab\xe9[cd}\n", GENERAL_TYPE, "X", "\\paginate(s){ab\xe9Xcd}\n"},
+        {"\\paginate(s){ab[\xe9"
+         "cd}\n",
+         GENERAL_TYPE, "X",
+         "\\paginate(s){abX\xe9"
+         "cd}\n"},
+        {"\\paginate(s){a[b\xe9"
+         "c]d}\n",
+         GENERAL_DELETE, "", "\\paginate(s){ad}\n"},
+        {"\\paginate(s){Caf\xe9[ and \\emph{na\xef"
+         "ve}}\n",
+         GENERAL_BACKSPACE, "",
+         "\\paginate(s){Caf and \\emph{na\xef"
+         "ve}}\n"},
+    };
+    CHECK(general_rows(rows, sizeof(rows) / sizeof(*rows), "malformed"));
+
+    /* Each run is listed once, at its first byte, its range one UTF-16 unit, and marked. */
+    static const char latin[] = "\\paginate(s){Caf\xe9 and \\emph{na\xef"
+                                "ve \xff\xfe}}\n";
+    litryn_live_policy policy = session_policy();
+    litryn_editor_session *session;
+    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2088, &policy, latin,
+                                                  strlen(latin), NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    litryn_live_report report;
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    litryn_editor_problem listed[8];
+    const size_t count = litryn_editor_session_problems_from(session, &report, 0, listed, 8);
+    CHECK(count == 3);
+    static const size_t starts[3] = {16, 30, 34};
+    for (size_t i = 0; i < count; ++i)
+    {
+        CHECK(listed[i].code == 3380 && listed[i].source_start == starts[i] && listed[i].marked &&
+              listed[i].from == starts[i] && listed[i].to == starts[i] + 1);
+    }
+    litryn_editor_session_destroy(session);
+
+    /* A NUL is text: one stop, Backspace after it takes it, one Undo gives it back. */
+    static const char nul[] = "\\paginate(s){ab\0cd}\n";
+    CHECK(litryn_editor_session_create_with_files(litryn_allocator_system(), 2089, &policy, nul,
+                                                  sizeof(nul) - 1, NULL, 0, NULL,
+                                                  &session) == LITRYN_OK);
+    CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
+          report.phase == LITRYN_LIVE_READY);
+    CHECK(litryn_editor_session_problems_from(session, &report, 0, listed, 8) == 0);
+    litryn_live_edit_target target;
+    CHECK(source_stop(session, 16, &target));
+    litryn_editor_command c = {.sequence = 1,
+                               .revision = litryn_editor_session_state(session).revision,
+                               .kind = LITRYN_EDITOR_VISUAL_EDIT,
+                               .target = target,
+                               .action = LITRYN_LIVE_EDIT_DELETE_BACKWARD};
+    litryn_editor_receipt receipt;
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK && receipt.update.committed);
+    CHECK(bytes_are(session, "\\paginate(s){abcd}\n"));
+    c = (litryn_editor_command){.sequence = 2,
+                                .revision = litryn_editor_session_state(session).revision,
+                                .kind = LITRYN_EDITOR_UNDO};
+    CHECK(litryn_editor_session_execute(session, &c, &receipt) == LITRYN_OK &&
+          receipt.status == LITRYN_OK);
+    size_t written = 0;
+    const unsigned char *bytes = litryn_editor_session_bytes(session, &written);
+    CHECK(written == sizeof(nul) - 1 && !memcmp(bytes, nul, written));
+    litryn_editor_session_destroy(session);
+    puts("PASS bytes no UTF-8 holds open: each run one stop and one problem at its first byte, "
+         "Backspace and Delete take it whole, a NUL is text, equal to cold, one Undo");
+    return true;
+}
+
 static bool session_cases(case_selection *selection)
 {
     bool passed = true;
@@ -604,6 +701,7 @@ static bool session_cases(case_selection *selection)
     SESSION_CASE(literal_joins());
     SESSION_CASE(cells_to_text());
     SESSION_CASE(escapes_are_atoms());
+    SESSION_CASE(malformed_runs_are_atoms());
     return passed;
 }
 

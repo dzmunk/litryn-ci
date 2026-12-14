@@ -5663,55 +5663,6 @@ static bool core_counted(litryn_authored_core_form form)
            form == LITRYN_AUTHORED_CORE_EQUATION;
 }
 
-litryn_result litryn_live_paragraph_resolve(litryn_live_session *s, litryn_live_edit_target id,
-                                            litryn_live_paragraph_values *out)
-{
-    if (!out)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    *out = (litryn_live_paragraph_values){0};
-    native_selection proof;
-    litryn_result r = litryn_live_selection_get(s, id, &proof);
-    if (r != LITRYN_OK)
-    {
-        return r;
-    }
-    const size_t index = litryn_live_selection_paragraph(&proof, proof.first_target);
-    if (index != litryn_live_selection_paragraph(&proof, proof.last_target))
-    {
-        return LITRYN_OK;
-    }
-    const size_t context =
-        index < proof.view.paragraph_count ? proof.view.paragraphs[index].context : SIZE_MAX;
-    if (context >= proof.view.context_count)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const litryn_typography_context *c = &proof.view.contexts[context];
-    const litryn_typography_values *v = c->values;
-    const litryn_publishing_paragraph *p = c->paragraph_defaults;
-    if (!v || !p || v->font_family.offset > proof.view.context_text_length ||
-        v->font_family.length > proof.view.context_text_length - v->font_family.offset)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    out->known = true;
-    out->font_family = proof.view.context_text + v->font_family.offset;
-    out->font_family_length = v->font_family.length;
-    out->font_size = v->font_size;
-    out->baseline_shift = v->baseline_shift;
-    out->tracking = v->tracking;
-    /* The regular weight is kept as zero (litryn_typography_weight). */
-    out->weight = v->weight ? v->weight : 400;
-    out->leading = (p->specified >> LITRYN_PUBLISHING_LEADING) & 1;
-    memcpy(out->lengths, p->lengths, sizeof(out->lengths));
-    out->start_indent = p->start_indent;
-    out->first_indent = p->first_indent;
-    out->end_indent = p->end_indent;
-    return LITRYN_OK;
-}
-
 litryn_result litryn_live_paragraph_list(litryn_live_session *s, litryn_live_edit_target id,
                                          litryn_source_id *source, litryn_authored_handle *list)
 {
@@ -6100,10 +6051,12 @@ static litryn_result empty_story_edit(litryn_live_session *s, const litryn_forwa
                                       litryn_source_edit *edit,
                                       litryn_authored_edit_post_selection *post)
 {
-    static const char marker[] = "\\blankline{}";
+    /* `\\blankline`, its name ended or not. */
+    static const char marker[] = "\\blankline" LITRYN_EDIT_NAME_END;
+    const size_t bare = sizeof("\\blankline") - 1;
     if (!targets->story_authored || !edit->delete_length ||
-        edit->insert_length != sizeof(marker) - 1 ||
-        memcmp(edit->insert, marker, sizeof(marker) - 1))
+        (edit->insert_length != bare && edit->insert_length != sizeof(marker) - 1) ||
+        memcmp(edit->insert, marker, edit->insert_length))
     {
         return LITRYN_OK;
     }
@@ -7554,7 +7507,7 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
     }
     if (action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK)
     {
-        /* Enter in a table's cell writes a line break, `\newline{}`, as one typed there: a bare
+        /* Enter in a table's cell writes a line break, `\newline`, as one typed there: a bare
          * cell holds no blank line, and a cell's paragraphs are written in Source (LANGUAGE
          * "Tables"). An Enter from a cell's text to another's stays a range's, and refuses. */
         litryn_authored_handle root;
@@ -7869,10 +7822,11 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
     }
     /* Enter on an empty story's caret line makes two real paragraphs and moves to the
      * second, as Enter does on any empty paragraph. The caret line itself is not one. An empty
-     * item's caret line, whose Enter ends its list, replaces bytes and is planned whole. */
-    static const char *const two_paragraphs[] = {"\\blankline{}\n\n\\blankline{}",
-                                                 "\\blankline{}\r\n\r\n\\blankline{}",
-                                                 "\\blankline{}\r\r\\blankline{}"};
+     * item's caret line, whose Enter ends its list, replaces bytes and is planned whole. Each
+     * marker is bare: a line ending or the story's closing brace follows it. */
+    static const char *const two_paragraphs[] = {"\\blankline\n\n\\blankline",
+                                                 "\\blankline\r\n\r\n\\blankline",
+                                                 "\\blankline\r\r\\blankline"};
     if (r == LITRYN_OK && edit_count == 1 && !edits[0].delete_length &&
         action == LITRYN_LIVE_EDIT_PARAGRAPH_BREAK &&
         ((const litryn_forward_target *)targets->targets.data)[proved.target].kind ==
@@ -7885,7 +7839,7 @@ litryn_result litryn_live_edit(litryn_live_session *s, litryn_live_edit_target i
         edits[0] = (litryn_source_edit){.start = edits[0].start,
                                         .insert = story_end,
                                         .insert_length = spelled_length + story_ending};
-        post.start = edits[0].start + spelled_length - (sizeof("\\blankline{}") - 1);
+        post.start = edits[0].start + spelled_length - (sizeof("\\blankline") - 1);
         post.length = 0;
         post.kind = LITRYN_AUTHORED_EDIT_POST_BLANKLINE;
     }

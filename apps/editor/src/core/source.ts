@@ -7,7 +7,7 @@ import { EditorView } from '@codemirror/view';
 import type { Problem, SourceChange } from '../protocol';
 import type { SessionSource } from './session';
 import { installComposition } from './source_composition';
-import { problemName } from './problem_names';
+import { atomsIn, atomsUpdate, type SourceAtoms } from './source_atoms';
 import { problemUpdate } from './source_problems';
 import { type Projection, type SourceDeps, remote } from './source_projection';
 import { makeState, position } from './source_state';
@@ -24,6 +24,9 @@ export interface SourceService extends SessionSource {
     edit(changes: ChangeSpec, caret: number | undefined, userEvent: string): void;
     /** Selects the range and scrolls it into view. */
     show(from: number, to: number): void;
+    /** The text's atoms, three numbers each: unit, then first byte and length in the acknowledged
+     * source (core/source_atoms.ts). */
+    atoms(): number[];
     /** Opens the find bar, with replacing when asked. */
     find(replace: boolean): void;
 }
@@ -63,24 +66,6 @@ function windowAway(element: HTMLElement) {
     return () => away;
 }
 
-/** Draws problems as the source's marks. Each is titled `Problem N` until the problems' texts
- * arrive, then drawn again with them, unless an edit has cleared the marks or others have replaced
- * them meanwhile. */
-function problemMarker(view: () => EditorView) {
-    let marked: Problem[] = [];
-    const mark = (problems: Problem[]): void => {
-        marked = problems;
-        view().dispatch({ effects: problemUpdate.of(problems), annotations: remote.of(true) });
-        const doc = view().state.doc;
-        if (problems.length)
-            problemName(
-                problems[0]!,
-                () => marked === problems && view().state.doc === doc && mark(problems),
-            );
-    };
-    return mark;
-}
-
 /** What the session drives: the worker's changes, never the person's. The problem marks of a
  * source acknowledged while the person types are drawn once typing rests, so none flickers by the
  * caret meanwhile. */
@@ -88,7 +73,9 @@ function sessionSide(p: Projection, view: () => EditorView) {
     let held: Problem[] | null = null;
     // The editor's own focus (Show in Source, a command's) is no caret the person placed.
     let focusing = false;
-    const mark = problemMarker(view);
+    const mark = (problems: Problem[]): void => {
+        view().dispatch({ effects: problemUpdate.of(problems), annotations: remote.of(true) });
+    };
     p.deps.rest.onRest(() => {
         if (held && p.view) mark(held);
         held = null;
@@ -142,6 +129,15 @@ function sessionSide(p: Projection, view: () => EditorView) {
     };
 }
 
+/** The atoms the session gives (core/source_atoms.ts), and those the text holds now. */
+function atomSide(view: () => EditorView) {
+    return {
+        showAtoms: (atoms: SourceAtoms) =>
+            view().dispatch({ effects: atomsUpdate.of(atoms), annotations: remote.of(true) }),
+        atoms: () => atomsIn(view().state, 0, view().state.doc.length),
+    };
+}
+
 /** What the commands do: edits as the person's own input. */
 function commandSide(p: Projection, view: () => EditorView) {
     return {
@@ -183,6 +179,7 @@ export function createSourceService(deps: SourceDeps): SourceService {
     return {
         ...sessionSide(p, view),
         ...commandSide(p, view),
+        ...atomSide(view),
         get ready() {
             return !!p.view;
         },

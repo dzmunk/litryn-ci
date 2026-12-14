@@ -1755,9 +1755,16 @@ static litryn_result space_index(builder *b, size_t first, size_t end)
     TRY(cluster_entries(&b->fast->blocks, &b->fast->block_at, &b->fast->block_used,
                         &b->fast->space_runs, sizeof(space_point), _Alignof(space_point), first,
                         end, (void **)&points));
+    /* Clusters, scalars and glyphs in order: each reader seeks a paragraph's piece once. */
+    litryn_typesetting_reader clusters =
+        litryn_typesetting_read(&b->text, LITRYN_TYPESETTING_CLUSTERS);
+    litryn_typesetting_reader scalars =
+        litryn_typesetting_read(&b->text, LITRYN_TYPESETTING_SCALARS);
+    litryn_typesetting_reader glyphs = litryn_typesetting_read(&b->text, LITRYN_TYPESETTING_GLYPHS);
     for (size_t i = first; i < end; ++i)
     {
-        const litryn_typesetting_cluster c_value = litryn_typesetting_cluster_at(&b->text, i);
+        const litryn_typesetting_cluster c_value =
+            litryn_typesetting_cluster_in(litryn_typesetting_reader_piece(&clusters, i), i);
         const litryn_typesetting_cluster *c = &c_value;
         const litryn_typesetting_run *r = &b->text.runs[c->run];
         bool barrier = r->paragraph != previous_paragraph;
@@ -1773,14 +1780,18 @@ static litryn_result space_index(builder *b, size_t first, size_t end)
             bad = 0;
             unsuppressed = suppressed = 0;
         }
-        while (scalar < b->text.scalar_count &&
-               litryn_typesetting_scalar_at(&b->text, scalar).logical_start < c->logical_start)
+        while (
+            scalar < b->text.scalar_count &&
+            litryn_typesetting_scalar_in(litryn_typesetting_reader_piece(&scalars, scalar), scalar)
+                    .logical_start < c->logical_start)
         {
             ++scalar;
         }
         const litryn_typesetting_scalar s_value =
-            scalar < b->text.scalar_count ? litryn_typesetting_scalar_at(&b->text, scalar)
-                                          : (litryn_typesetting_scalar){0};
+            scalar < b->text.scalar_count
+                ? litryn_typesetting_scalar_in(litryn_typesetting_reader_piece(&scalars, scalar),
+                                               scalar)
+                : (litryn_typesetting_scalar){0};
         const litryn_typesetting_scalar *s = scalar < b->text.scalar_count ? &s_value : NULL;
         /* Every possible L1/L2 boundary is a cluster boundary, without constructing a candidate
          * bidi line, where the cluster is one scalar or several of text at its paragraph's base
@@ -1808,8 +1819,8 @@ static litryn_result space_index(builder *b, size_t first, size_t end)
             if (p.ordinary && i > first && !barrier)
             {
                 const space_point *previous = &points[i - 1 - first];
-                const litryn_typesetting_cluster pc_value =
-                    litryn_typesetting_cluster_at(&b->text, i - 1);
+                const litryn_typesetting_cluster pc_value = litryn_typesetting_cluster_in(
+                    litryn_typesetting_reader_piece(&clusters, i - 1), i - 1);
                 const litryn_typesetting_cluster *pc = &pc_value;
                 if (previous->ordinary &&
                     pc->logical_start + pc->logical_length == c->logical_start)
@@ -1822,7 +1833,11 @@ static litryn_result space_index(builder *b, size_t first, size_t end)
                 int64_t design = 0;
                 for (size_t g = c->first_glyph; g < c->first_glyph + c->glyph_count; ++g)
                 {
-                    TRY(add(design, litryn_typesetting_glyph_at(&b->text, g).x_advance, &design));
+                    TRY(add(
+                        design,
+                        litryn_typesetting_glyph_in(litryn_typesetting_reader_piece(&glyphs, g), g)
+                            .x_advance,
+                        &design));
                 }
                 litryn_spacing_intrinsic_request q = {.linebreak = b->request->linebreak,
                                                       .space = kind,

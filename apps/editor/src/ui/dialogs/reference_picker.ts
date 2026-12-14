@@ -2,17 +2,14 @@
 // target a reference at the caret can name, narrowed by typing in Find, and what the reference
 // shows: the target's label, its number, its title or its page, as its kind allows. Enter, a
 // double click or Insert refers to the chosen one; the command that opened it writes the edit.
-import referencePickerCss from './reference_picker.css?text';
-import { adoptSheet } from '../kit/adopt_sheet';
+import './reference_picker.css';
 import type { ReferencePick, ReferenceRow } from '../../state/events';
 import { button } from '../kit/button';
 import { dialog } from '../kit/dialog';
 import { textField } from '../kit/field';
 import { list } from '../kit/list';
 import { selectField } from '../kit/select_field';
-
-// Only lazily loaded parts use this, so the shell's style.css does not carry its sheet.
-adoptSheet(referencePickerCss);
+import { keepOptions } from '../kit/steady';
 
 const SHOWN: Record<string, string> = {
     label: 'Its label (Figure 2)',
@@ -84,7 +81,10 @@ function offer(p: Picker) {
     insert.disabled = !row;
     shows.setDisabled(!row);
     if (!row) return;
-    shows.setChoices(row.shows.map((s) => ({ value: s, label: SHOWN[s] ?? s })));
+    keepOptions(
+        shows.control,
+        row.shows.map((s) => [s, SHOWN[s] ?? s] as const),
+    );
     shows.control.value = row.shows.includes(p.wanted) ? p.wanted : row.shows[0]!;
 }
 

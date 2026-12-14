@@ -3,7 +3,20 @@
 #include "native_scene_internal.h"
 #include <string.h>
 
-/* Whether two displays draw the same glyphs: every draw's every field, read by value. */
+/* Whether two pages' draws are one chunk's read with the same bases: then every draw is equal
+ * without reading it. */
+static bool same_page_draws(const litryn_text_display_page_records *a,
+                            const litryn_text_display_page_records *b)
+{
+    return a->chunk && a->chunk == b->chunk && a->draws == b->draws && a->pieces == b->pieces &&
+           a->piece_count == b->piece_count && a->first_draw == b->first_draw &&
+           a->draw_count == b->draw_count && a->page == b->page && a->line == b->line &&
+           a->source_glyph == b->source_glyph && a->source_cluster == b->source_cluster &&
+           a->cluster_base == b->cluster_base && a->style_base == b->style_base;
+}
+
+/* Whether two displays draw the same glyphs: every draw's every field, read by value, but for
+ * pages whose draws are one chunk's read alike. */
 static bool draws_same(const litryn_text_display_view *a, const litryn_text_display_view *b)
 {
     size_t pa = 0;
@@ -12,6 +25,12 @@ static bool draws_same(const litryn_text_display_view *a, const litryn_text_disp
     {
         const litryn_text_display_page_records *ra = litryn_text_display_seek(a, &pa, i, 1);
         const litryn_text_display_page_records *rb = litryn_text_display_seek(b, &pb, i, 1);
+        if (i == ra->first_draw && ra->draw_count && ra->draw_count <= a->draw_count - i &&
+            same_page_draws(ra, rb))
+        {
+            i += ra->draw_count - 1;
+            continue;
+        }
         const litryn_text_draw x = litryn_text_display_page_draw(ra, i - ra->first_draw);
         const litryn_text_draw y = litryn_text_display_page_draw(rb, i - rb->first_draw);
         const litryn_glyph_geometry_glyph *p = &x.geometry;

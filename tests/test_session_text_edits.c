@@ -59,22 +59,22 @@ typedef enum edit_class
     CLASS_LINE_ENDING,   /* a new separator takes the document's line ending, its first; the
                             former route took one from its caller */
     CLASS_STORY_EMPTIED, /* deleting a story's last text empties its braces (PUBLISHING
-                            "Continuation"); the former route left `\blankline{}`, as a paragraph
+                            "Continuation"); the former route left `\blankline`, as a paragraph
                             among others still does (the cases with a `Tail` paragraph) */
     CLASS_NO_VACANCY,    /* where the former route left a right vacancy or a caret in an
                             existing gap, the session, which has no vacant-gap caret
-                            (OUTPUT), writes a `\blankline{}` paragraph */
+                            (OUTPUT), writes a `\blankline` paragraph */
     CLASS_GAP_TARGET,    /* the former caret was a paragraph-start gap; the session's caret at
                             that byte is in the text beside it */
     CLASS_NO_STOP,       /* the former caret, before a space that follows a fixed-width
                             space, has no stop of its own: the session's is after that space,
                             which merges into it and stays (LANGUAGE §8) */
     CLASS_VISIBLE_NOOP,  /* typing over a selection what it already shows keeps its bytes
-                            (a space over `\space{}` or a run of spaces) */
+                            (a space over `\space` or a run of spaces) */
     CLASS_ADMITS,        /* the session writes what the former route's narrower profiles
                             refused or left alone: an empty replacement deletes, a line break
                             in a wrapper, Strong inside a `\format`, a soft space kept as
-                            `\space{}` at a paragraph's edge, hyphens joined into `--` (prose),
+                            `\space` at a paragraph's edge, hyphens joined into `--` (prose),
                             text beside `--keep` (prose) or a comment line, an empty
                             paragraph deleted across a comment line (the comment is no
                             barrier, the maintainer's ruling of 4 Dec); a paragraph with a
@@ -92,7 +92,7 @@ typedef enum edit_class
                             staying as written (EDITING "Marker correction"); the former route
                             rewrote the separator */
     /* The former route admitted what the contract refuses: */
-    CLASS_BLANK_ENDPOINT,  /* a range starting or ending at a `\blankline{}` marker: blank
+    CLASS_BLANK_ENDPOINT,  /* a range starting or ending at a `\blankline` marker: blank
                               cells are no cross-target range's endpoints (OUTPUT) */
     CLASS_SEPARATORS_ONLY, /* a range holding only paragraph separators (and blank lines) has
                               no logical extent: its ends are one logical position, no native
@@ -429,20 +429,13 @@ static bool run_case(size_t index, const edit_case *c, bool corrupt)
     if (corrupt)
         expected[prefix + bom] ^= 1;
 
-    /* A source over 4 KiB holds more blocks than the counting allocator tracks at a bearable
-     * cost: its session takes the system allocator (the smaller cases and the allocation sweeps
-     * check what is freed). */
-    static test_allocation tracking[1 << 14];
-    memset(tracking, 0, sizeof(tracking));
-    test_allocator_state memory = {.tracking = tracking,
-                                   .tracking_capacity = sizeof(tracking) / sizeof(*tracking)};
-    const bool counted = source->length <= 4096;
+    test_allocator_state memory = {0};
     litryn_live_policy policy = session_policy();
     litryn_editor_session *s = NULL;
     litryn_live_report report;
-    CHECK(litryn_editor_session_create_with_files(
-              counted ? test_allocator_make(&memory) : litryn_allocator_system(), 1974, &policy,
-              (const char *)document, length, NULL, 0, NULL, &s) == LITRYN_OK);
+    CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1974, &policy,
+                                                  (const char *)document, length, NULL, 0, NULL,
+                                                  &s) == LITRYN_OK);
     if (litryn_editor_session_prepare(s, &report) != LITRYN_OK ||
         report.phase != LITRYN_LIVE_READY || report.status != LITRYN_OK)
         fprintf(stderr, "case %zu: source %u does not compose (%d/%d)\n", index, c->source,
@@ -599,7 +592,7 @@ static bool run_case(size_t index, const edit_case *c, bool corrupt)
             /* Backspace taking the forced break before the caret, the line's first stop: the
              * break's one logical byte goes, the caret moving back by it. */
             if (c->kind == EDIT_BACKSPACE && c->committed && !c->insert_length && source->bytes &&
-                c->removed == 10 && !memcmp(source->bytes + c->start, "\\newline{}", 10) &&
+                c->removed == 10 && !memcmp(source->bytes + c->start, "\\newline()", 10) &&
                 a.logical == b.logical && extent[0] == b.logical && extent[0])
                 --extent[0];
             /* The unit is read within one target: from the caret's stop, or (before an object,
@@ -954,7 +947,7 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && (!strcmp(argv[1], "--stops") || !strcmp(argv[1], "--print-stops")))
     {
-        test_allocator_state fonts = {0};
+        static test_allocator_state fonts;
         CHECK(session_fonts(&fonts));
         return stops(!strcmp(argv[1], "--print-stops")) ? EXIT_SUCCESS : EXIT_FAILURE;
     }
@@ -967,14 +960,14 @@ int main(int argc, char **argv)
          * redistribute the source tree's nodes. */
         const size_t steps = argc == 3 ? strtoul(argv[2], NULL, 10) : 200;
         const size_t third = argc == 3 || !test_size_reduced() ? steps : 130;
-        test_allocator_state fonts = {0};
+        static test_allocator_state fonts;
         CHECK(session_fonts(&fonts) && steps <= 1000);
         return history(0, steps) && history(1, steps) && history(2, third) ? EXIT_SUCCESS
                                                                            : EXIT_FAILURE;
     }
     if (argc >= 2 && !strcmp(argv[1], "--allocation"))
     {
-        test_allocator_state fonts = {0};
+        static test_allocator_state fonts;
         CHECK(session_fonts(&fonts));
         return allocation_sweeps(argc - 2, argv + 2) ? EXIT_SUCCESS : EXIT_FAILURE;
     }
@@ -998,7 +991,7 @@ int main(int argc, char **argv)
     }
     size_t taken = 0;
     size_t failures = 0;
-    test_allocator_state fonts = {0};
+    static test_allocator_state fonts;
     CHECK(session_fonts(&fonts));
     size_t classes[CLASS_COUNT] = {0};
     const size_t count = sizeof(edit_cases) / sizeof(*edit_cases);

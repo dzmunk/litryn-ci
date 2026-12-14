@@ -359,7 +359,8 @@ static bool isolation_and_errors(void)
         {"\\lua(x: 1){return 1}", LITRYN_LUAJIT_INVALID_SITE},
         /* One body: {Extra} is text after the site, not part of it (LANGUAGE §12). */
         {"\\lua{return 1}{Extra}", LITRYN_LUAJIT_EVALUATED},
-        {"\\lua(\n-- options\n){return 42}", LITRYN_LUAJIT_INVALID_SITE}, /* Empty options. */
+        /* Empty options mean nothing (LANGUAGE §12 "Tokens"). */
+        {"\\lua(\n-- options\n){return 42}", LITRYN_LUAJIT_EVALUATED},
         {"\\lua{return 1", LITRYN_LUAJIT_INVALID_SITE},
         {"\\lua", LITRYN_LUAJIT_INVALID_SITE},
         {"\\lua{# }\nreturn 42}", LITRYN_LUAJIT_COMPILE_ERROR},

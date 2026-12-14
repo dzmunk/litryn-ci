@@ -1,4 +1,4 @@
-import { base64Text, base64Decode as decodeBytes, base64Encode } from './project.mjs';
+import { base64Text, base64Decode, base64Encode } from './project.mjs';
 import { writeProjectEntries, encodeProject } from './project.mjs';
 import { compareProjectProfile } from './project.mjs';
 import { projectProfile } from './project_profile.mjs';
@@ -11,12 +11,6 @@ import { shell, verifySections, snapshotVersion } from './sections.mjs';
 import { encodeChanges } from './protocol.mjs';
 import { SOURCE_PIECES, copyReply } from './source_delta.mjs';
 import { compositionWireValue } from './composition_values.mjs';
-// Canonical base64 text's bytes as a Buffer, which the protocol stream frames and copies: a
-// browser's decoder gives a Uint8Array (project.mjs), viewed here without a copy.
-const base64Decode = (text) => {
-    const bytes = decodeBytes(text);
-    return bytes && Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-};
 // The numbered kinds a counter style selects, in protocol order (operation 84).
 const COUNTED = ['heading', 'figure', 'list', 'table', 'footnote', 'endnote', 'equation'];
 const UINT64 = (1n << 64n) - 1n;
@@ -863,11 +857,10 @@ const paragraphChange = (body) => {
 // a cell, its style, and the paragraph fields it writes, each value as written or null and the
 // byte where it starts; the options the list round it writes itself, null when it is in none;
 // and the numbered element round it, its kind, label and the counter options it and its kind's
-// `for:` style write, null when it is in none; and what the paragraph resolves to, each value
-// spelled as Properties shows it by its option's name, null for several paragraphs.
+// `for:` style write, null when it is in none.
 const COUNTED_ELEMENTS = ['heading', 'figure', 'table', 'footnote', 'endnote', 'equation'];
 const paragraphScopes = (json) => {
-    const { scopes, list, counted, effective } = JSON.parse(json);
+    const { scopes, list, counted } = JSON.parse(json);
     const text = (v) => typeof v === 'string';
     const pairs = (fields) =>
         Array.isArray(fields) &&
@@ -898,16 +891,10 @@ const paragraphScopes = (json) => {
                 typeof scope.cell === 'boolean' &&
                 text(scope.style) &&
                 pairs(scope.fields),
-        ) ||
-        !(
-            effective === null ||
-            (typeof effective === 'object' &&
-                !Array.isArray(effective) &&
-                Object.values(effective).every(text))
         )
     )
         throw Error('Invalid paragraph scopes');
-    return { scopes, list, counted, effective };
+    return { scopes, list, counted };
 };
 
 const refuse = (status, message) => {

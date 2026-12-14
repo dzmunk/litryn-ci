@@ -174,8 +174,7 @@ function outputSection(ui: UiContext, commit: Commit) {
     return { section, bound, profile: profile.profile, choose: profile.choose };
 }
 
-/** Writes the document's facts into the fields; a field being edited keeps what is typed. With
- * no reading the fields keep the last one, waiting (one being typed in keeps the focus). */
+/** Writes the document's facts into the fields; a field being edited keeps what is typed. */
 function show(
     bound: Bound[],
     output: ReturnType<typeof outputSection>,
@@ -183,9 +182,9 @@ function show(
 ) {
     for (const { field, fact } of bound) {
         field.setDisabled(!facts);
-        if (facts) showValue(field, facts[fact]);
+        showValue(field, facts?.[fact] ?? '');
     }
-    if (facts) output.profile.textContent = facts.cmykProfile || 'Device CMYK';
+    output.profile.textContent = facts?.cmykProfile || 'Device CMYK';
     output.choose.disabled = !facts;
 }
 

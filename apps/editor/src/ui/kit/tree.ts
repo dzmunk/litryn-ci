@@ -2,14 +2,10 @@
 // Down move, Right expands or enters, Left collapses or goes to the parent, Home and End jump,
 // Enter or a double click opens. Rows keep their key in data-test-key. With `onMove`, rows drag
 // with a before, after or into indicator (tree_drop.ts).
-import treeCss from './tree.css?text';
-import { adoptSheet } from './adopt_sheet';
+import './tree.css';
 import { type Hooked, hooked, make, uid } from './dom';
 import { prependIcon } from './icons';
 import { type DropPosition, dropPosition } from './tree_drop';
-
-// Only lazily loaded parts use this, so the shell's style.css does not carry its sheet.
-adoptSheet(treeCss);
 
 export type TreeNode = {
     key: string;

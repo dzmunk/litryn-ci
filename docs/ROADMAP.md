@@ -336,10 +336,6 @@ returns to it from any document. **Owner:** `apps/editor`. **Acceptance:** a bro
 drags to each target and reads the written source; the starting view by the walkthrough's first
 step.
 
-Pages' thumbnails greek each page's text from the paint the preview holds. A raster thumbnail, the
-page's own pixels at that size, is a possible later choice, not a commitment: it would cost a page's
-paint per row drawn.
-
 ### PSD and AI placement
 
 **Design:** PSD and AI are proprietary; an AI file saved PDF-compatible is placed as a PDF under its
@@ -362,6 +358,15 @@ resolution exceeds the threshold. **Initial use:** a 24-megapixel photo placed 5
 settings.
 **Acceptance:** with the option off PDF bytes are unchanged; with it on the resampler is
 deterministic on every host and checked against an independent reference.
+
+### Reading a run of kept bytes as Latin-1
+
+**Design:** a quick fix at problem 3380 that rewrites one run, or every run in the file, as the
+UTF-8 of the same bytes read as Latin-1 or Windows-1252, one source transaction undone by one Undo;
+bytes outside the run are untouched. **Owner:** the quick-fix planner and `apps/editor`.
+**Until then:** a run is kept exactly, shown as one U+FFFD and a box of its bytes, and is deleted
+whole ([EDITING](EDITING.md#bytes-are-authority)). **Acceptance:** the Kept bytes example mended by the
+fix, its other bytes compared exactly, and Undo restoring the file's bytes.
 
 ### Print check: RGB images in a CMYK document
 

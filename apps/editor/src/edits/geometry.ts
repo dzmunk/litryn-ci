@@ -7,19 +7,6 @@ type Exact = ExactInches & { negative?: boolean };
 // (a group or image has none, a graphic needs none). `#N` is never saved.
 export const objectKey = (object: { id: string; node: number | null }) =>
     object.id || (object.node === null ? '' : `#${object.node}`);
-/** What deleting a selected object deletes: a picture with the group that holds it alone (the one
- * its fit or clip made), else the object itself. */
-export function deletedKey(
-    graph: PublishingState,
-    object: { id: string; node: number | null; digest?: unknown },
-) {
-    const parent =
-        'digest' in object && object.node !== null ? graph.nodes[object.node]?.parent : null;
-    const group = parent === null || parent === undefined ? undefined : graph.nodes[parent];
-    const alone =
-        group?.kind === 'group' && graph.nodes.filter((n) => n.parent === parent).length === 1;
-    return alone ? group.id || `#${parent}` : objectKey(object);
-}
 // The tree's shape: each node's index, kind, parent, owner and id in order. An `#N` key is kept
 // only while this is unchanged; after a structural change it may name another node. The nodes of
 // an instance a use's inputs draw (`@instanceN`) are derived, not written: a use giving other

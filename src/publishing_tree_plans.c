@@ -358,9 +358,9 @@ static litryn_result tree_spell_length(tree_stage *t, litryn_quantity_length val
     return n < 0 || (size_t)n >= size ? LITRYN_ERROR_LIMIT : LITRYN_OK;
 }
 
-/* A node's option and its separator; its list's only option goes with the parentheses, since
- * options are omitted, never written empty (LANGUAGE): `\\group(opacity: 50%){…}` becomes
- * `\\group{…}`. Only blanks may stand between them, so no comment goes with it. */
+/* A node's option and its separator; its list's only option goes with the parentheses, which
+ * nothing needs to end the name: `\\group(opacity: 50%){…}` becomes `\\group{…}`. Only blanks may
+ * stand between them, so no comment goes with it. */
 static litryn_result tree_binding_removal(const tree_stage *t, litryn_authored_origin binding,
                                           litryn_authored_origin *out)
 {

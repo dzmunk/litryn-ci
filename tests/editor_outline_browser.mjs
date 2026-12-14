@@ -10,7 +10,7 @@ import {
     clickExample,
     queriesQuiet,
     sourceTextPoint,
-    chooseValue,
+    commitChoice,
 } from './editor_browser_driver.mjs';
 import { caretAtOffset } from './story_fixture.mjs';
 import { hook, jsHook } from './editor_hooks.mjs';
@@ -44,13 +44,6 @@ try {
         const text = (selector) =>
             b.evaluate(`document.querySelector(${JSON.stringify(selector)})?.textContent??''`);
         const current = () => b.wait(() => app.snapshot().preview === 'current');
-        // Why here? ends Properties' Justification, which is opened first when closed.
-        const whyHere = async () => {
-            await b.evaluate(
-                `(()=>{const w=document.querySelector(${jsHook('structure.why')}),body=w.parentElement.parentElement,head=body.previousElementSibling;if(head&&body.id&&head.getAttribute('aria-controls')===body.id&&head.getAttribute('aria-expanded')==='false')head.click()})()`,
-            );
-            await click(hook('structure.why'));
-        };
         const outline = (label) =>
             b.evaluate(
                 `(()=>{const e=[...document.querySelectorAll(${jsHook('outline.entry')})].find((x)=>x.textContent.includes(${JSON.stringify(label)}));if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2};})()`,
@@ -63,7 +56,11 @@ try {
         const original = app.snapshot().projection;
 
         // The Outline, on the left panel's tab of that name, lists logical headings; a click
-        // reveals the owner's real source.
+        // reveals the owner's real source. Source has the keyboard (the page has it once the
+        // document loaded), so the entry is selected there.
+        const inSource = sourceTextPoint('\\contents');
+        await b.wait(() => b.evaluate(`(${inSource})(false)!==null`));
+        await b.clickAt(inSource);
         await click(hook('left.outline'));
         await b.wait(async () => !!(await outline('1.1 Installing')));
         const entry = await outline('1.1 Installing');
@@ -71,8 +68,10 @@ try {
         await b.wait(async () =>
             (await text(hook('structure.subject'))).includes('Heading level 2'),
         );
+        // Source's selection follows the entry wherever the keyboard is (the page has it once
+        // the document loaded).
         const selected = await b.evaluate(
-            `(()=>{const s=getSelection();return s?s.toString():''})()`,
+            `(()=>{const v=document.querySelector('.cm-content').cmTile.root.view,m=v.state.selection.main;return v.state.doc.sliceString(m.from,m.to)})()`,
         );
         check(selected.includes('Installing'), `Reveal selected the owner: ${selected}`);
         check(app.snapshot().projection === original, 'Navigation changes no source');
@@ -100,7 +99,7 @@ try {
         await current();
 
         // Why here? answers from composition; with nothing moving it says so.
-        await whyHere();
+        await click(hook('structure.why'));
         await b.wait(async () => (await text(hook('structure.why-result'))).length > 0);
 
         // Rename id: declaration and references in one transaction, one Undo step.
@@ -174,7 +173,7 @@ try {
             ),
         );
         await b.wait(async () => {
-            await whyHere();
+            await click(hook('structure.why'));
             return (await text(hook('structure.subject'))).includes('Link to');
         });
         await click(hook('structure.goto'));
@@ -369,14 +368,15 @@ try {
                     `(()=>{const r=[...document.querySelectorAll(${jsHook('reference.target')})];return r.length===1&&r[0].textContent.includes('Harbour notes')&&r[0].getAttribute('aria-selected')==='true'})()`,
                 ),
             );
-            const shows = hook('reference.shows') + ' .kit-dropdown__trigger';
+            const shows = hook('reference.shows') + ' select';
             check(
                 (await b.evaluate(
-                    `document.querySelector(${JSON.stringify(shows)}).choices.map((o)=>o.value).join(' ')`,
+                    `[...document.querySelector(${JSON.stringify(shows)}).options].map((o)=>o.value).join(' ')`,
                 )) === 'label number title label-title page',
                 'A titled heading may show its label, number, title, both, or page',
             );
-            await chooseValue(b, shows, 'title');
+            await b.evaluate(`document.querySelector(${JSON.stringify(shows)}).value='title'`);
+            await commitChoice(b, shows);
             await click(hook('reference.insert'));
             await b.wait(() =>
                 app.snapshot().projection.includes('\\ref(harbour-notes, show: title)'),

@@ -53,9 +53,6 @@ export interface ParagraphFacts {
     /** Its own scope's `indent-after` (LANGUAGE §4) as the publication resolved it; null where it
      * takes none (it is no heading or block). */
     indentAfter: boolean | null;
-    /** What the paragraph resolves to where nothing round it writes a field, by name, as the
-     * field spells it; shown muted in an empty field. */
-    effective: Readonly<Record<string, string>>;
     /** Why the fields cannot be written now, or ''. */
     blocked: string;
     /** The paragraph's settings break a rule; a field written or reset may repair them. */
@@ -88,29 +85,13 @@ function namedStyles(state: EditorState) {
     return read.graph.styles.map((s) => s.id).filter(nameableStyle);
 }
 
-/** Each field written as an expression, by name, with the value it gives. */
-function computedOf(
-    given: ParagraphReading['given'],
-    starts: Readonly<Record<string, number>>,
-    texts: Readonly<Record<string, string>>,
-) {
-    const computed: Record<string, Computed> = {};
-    for (const [name, start] of Object.entries(starts)) {
-        const value = given[start];
-        if (value) computed[name] = { written: texts[name] ?? '', start, ...value };
-    }
-    return computed;
-}
-
 function facts(state: EditorState, reading: ParagraphReading): ParagraphFacts {
     const s = reading.state!;
     const style = styleName(state, reading);
-    // The composer is its story's (LANGUAGE §6), read at the paragraph.
-    const values = {
-        ...compositionValues(s),
-        direction: String(s.direction),
-        composer: s.composer,
-    } as Record<string, string>;
+    const values = { ...compositionValues(s), direction: String(s.direction) } as Record<
+        string,
+        string
+    >;
     const mixed = new Set<ParagraphField>();
     const origins = {} as Record<string, FieldOrigin>;
     const unread = { supplier: 0, mixed: false, mixedSupplier: false };
@@ -130,7 +111,11 @@ function facts(state: EditorState, reading: ParagraphReading): ParagraphFacts {
     const counted = countedFacts(reading.counted);
     const texts = { ...written.written, ...list?.written, ...counted?.written };
     const starts = { ...written.starts, ...list?.starts, ...counted?.starts };
-    const computed = computedOf(reading.given, starts, texts);
+    const computed: Record<string, Computed> = {};
+    for (const [name, start] of Object.entries(starts)) {
+        const given = reading.given[start];
+        if (given) computed[name] = { written: texts[name] ?? '', start, ...given };
+    }
     return {
         key: [reading.document, reading.revision, reading.publication, ...reading.target].join(':'),
         document: reading.document,
@@ -154,7 +139,6 @@ function facts(state: EditorState, reading: ParagraphReading): ParagraphFacts {
         indentAfter: after,
         links: linksOf(state, texts),
         computed,
-        effective: reading.effective,
         blocked: s.paragraphs === 1 ? '' : say('paragraph.select-one'),
         invalid: !!s.outcome,
     };
@@ -182,8 +166,8 @@ export const sameText = (a: TextFacts, b: TextFacts) =>
           a.facts.list?.kind === b.facts.list?.kind &&
           a.facts.counted?.of === b.facts.counted?.of &&
           a.facts.counted?.number === b.facts.counted?.number &&
-          JSON.stringify([a.facts.links, a.facts.computed, a.facts.effective]) ===
-              JSON.stringify([b.facts.links, b.facts.computed, b.facts.effective]) &&
+          JSON.stringify([a.facts.links, a.facts.computed]) ===
+              JSON.stringify([b.facts.links, b.facts.computed]) &&
           JSON.stringify(a.facts.own) === JSON.stringify(b.facts.own) &&
           JSON.stringify([a.facts.values, a.facts.origins]) ===
               JSON.stringify([b.facts.values, b.facts.origins]) &&

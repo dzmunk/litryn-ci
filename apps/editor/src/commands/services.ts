@@ -56,10 +56,7 @@ export interface CommandServices {
     >;
     publication: Pick<PublicationService, 'frame' | 'upToDate'>;
     files: Pick<FilesService, 'save' | 'recovery' | 'replaceDocument'>;
-    queries: Pick<
-        QueriesService,
-        'publishing' | 'composition' | 'paragraph' | 'paragraphPlace' | 'textObjects'
-    >;
+    queries: Pick<QueriesService, 'composition' | 'paragraph' | 'paragraphPlace' | 'textObjects'>;
     source: CommandSource;
     post: SessionDeps['post'];
     /** Whether the page, not the source pane, has the keyboard. */
@@ -70,8 +67,6 @@ export interface CommandServices {
     showSource(focus?: 'source'): void;
     /** Closes the source pane: the page shows. */
     hideSource(): void;
-    /** The next document's first page takes a caret in its story. */
-    caretOnNewDocument(): void;
     sourceOpen(): boolean;
     /** Shows the selected object's declaration in the source, when an object is selected. */
     revealSubject(): boolean;

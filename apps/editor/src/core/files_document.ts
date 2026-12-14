@@ -2,7 +2,7 @@
 // Open, Save and the name field share (core/files.ts).
 import type { Intent } from '../editor_ports';
 import type { Snapshot } from '../protocol';
-import { problemText } from './problem_names';
+import { problemNames } from './problem_names';
 import { type MessageKind, refusal, say, shown } from '../messages/say';
 import { base64Bytes } from '../edits/base64';
 
@@ -40,6 +40,8 @@ export interface FilesDeps {
     };
     /** The source as the person sees it, a composition's draft included. */
     draft(): string;
+    /** Another document begins to load in place of this one (core/load_caret.ts). */
+    loadBegins(): void;
     retire(): void;
     checkpoint(snapshot: Snapshot): void;
     /** Shows a message (messages/say.ts): a refusal unless `kind` says otherwise. */
@@ -68,12 +70,12 @@ export function download(data: Uint8Array, name: string) {
 }
 
 /** Why Open was refused, naming the file that was. */
-async function openRefusal(next: Snapshot) {
+function openRefusal(next: Snapshot) {
     const file = next.refusedFile;
     if (file && next.refusalProblem)
         return say('files.open-refused-because', {
             file,
-            problem: await problemText(next.refusalProblem),
+            problem: problemNames[next.refusalProblem] ?? `problem ${next.refusalProblem}`,
         });
     if (file) return say('files.open-refused-file', { file });
     return say('files.open-refused');
@@ -122,6 +124,7 @@ export async function replaceDocument(
         return null;
     }
     if (!mayReplace(f, current)) return null;
+    deps.loadBegins();
     session.setBusy(true);
     deps.status();
     try {
@@ -133,7 +136,7 @@ export async function replaceDocument(
         });
         if (next.status) {
             session.adopt(next);
-            deps.message(await openRefusal(next));
+            deps.message(openRefusal(next));
             return next;
         }
         deps.retire();

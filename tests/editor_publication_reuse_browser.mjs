@@ -383,6 +383,47 @@ try {
             await b.wait(() => app.snapshot().revision !== revision);
             await ready();
         }
+        // A caret key whose move reaches a pending page waits for it (EDITOR_APP "The caret"):
+        // Ctrl+End with the pages from the third pending places its caret only once every page
+        // is exact, at the story's end on the last page.
+        {
+            await b.evaluate('window.litrynCompletionHeld=true');
+            await b.evaluate(
+                `(()=>{const w=document.querySelector(${frameQuery}).contentWindow,installer=w.litrynPreviewInstallation;w.litrynPreviewInstallation={...installer,stage:(html,url,expected)=>{w.litrynPreviewInstallation=installer;if(typeof html!=='string'&&html.pages)html.pages.states.fill(0,${pendingFrom});return installer.stage(html,url,expected);}};})()`,
+            );
+            const start = await pageAt(0.3, 0.15),
+                revision = app.snapshot().revision;
+            await b.click(start.x, start.y);
+            await b.type('P');
+            await b.wait(() => app.snapshot().revision !== revision);
+            await ready(false);
+            const held = await b.evaluate(
+                `(()=>{const w=document.querySelector(${frameQuery}).contentWindow;return {pending:!!w.litrynPreview.pendingPages(),pages:w.document.querySelectorAll('svg.page').length};})()`,
+            );
+            check(held.pending, 'Pages from the third are pending before Ctrl+End');
+            // Each caret the page places, with whether a page was pending as it did.
+            await b.evaluate(
+                `(()=>{const h=window.litrynEditorFrame,s=h.selection;window.__placed=[];h.selection=(w)=>{window.__placed.push(!!w.litrynPreview?.pendingPages());return s(w);};window.__selection=s;})()`,
+            );
+            await b.key('End', [process.platform === 'darwin' ? 'Meta' : 'Control']);
+            await b.wait(() =>
+                b.evaluate(
+                    `document.querySelector(${frameQuery}).contentWindow.litrynPreview.selectionState().focusPage===${held.pages - 1}`,
+                ),
+            );
+            const placed = await b.evaluate(
+                '(()=>{const p=window.__placed;window.litrynEditorFrame.selection=window.__selection;delete window.__placed;delete window.__selection;return p;})()',
+            );
+            check(
+                placed.length > 0 && !placed.includes(true),
+                'Ctrl+End places its caret only once no page is pending: ' + JSON.stringify(placed),
+            );
+            await b.evaluate('delete window.litrynCompletionHeld');
+            const typed = app.snapshot().revision;
+            await click(hook('edit.undo'));
+            await b.wait(() => app.snapshot().revision !== typed);
+            await ready();
+        }
         url = new URL(app.snapshot().artifact.url, app.url).href;
         // Failed native association and wrong selected revision leave current paint and
         // authority unchanged. Direct staging is read-only and cannot commit source.

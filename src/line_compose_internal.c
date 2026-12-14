@@ -41,6 +41,15 @@ struct litryn_line_compose_result
      * and the results holding them, each with one more chunk reference; else both empty and its
      * own arrays are its records. */
     litryn_vector pieces, held;
+    /* Once built: its counts of clusters and glyphs; whether some runs read theirs from shaping
+     * (litryn_line_compose_run.shape_clusters), its arrays then holding the others'; the shaping
+     * chunks they read, each held once for each time listed; its run index for clusters, then
+     * glyphs (litryn_line_compose_piece.run_index); and the one piece a view of it reads when it
+     * takes no records from another result. */
+    size_t cluster_total, glyph_total;
+    bool shared;
+    litryn_vector shapes, run_index[2];
+    litryn_line_compose_piece whole;
     size_t references;               /* Holders of the result. */
     size_t chunk_references;         /* Pieces of other results in its arrays. */
     litryn_line_compose_patch patch; /* Its stamp, and what its last build kept. */
@@ -49,6 +58,25 @@ struct litryn_line_compose_result
     /* From the result its request's reach stamped (litryn_line_compose_reach_get). */
     litryn_line_compose_patch reach;
 };
+
+/* A built result's records of the piece kinds as one piece numbered as it numbers them. */
+static litryn_line_compose_piece chunk_piece(const litryn_line_compose_result *r)
+{
+    const size_t glyphs = r->shared ? r->glyph_total : r->glyphs.length;
+    const size_t clusters = r->shared ? r->cluster_total : r->clusters.length;
+    return (litryn_line_compose_piece){.bytes = r->bytes.data,
+                                       .mappings = r->mappings.data,
+                                       .runs = r->runs.data,
+                                       .glyphs = r->glyphs.data,
+                                       .clusters = r->clusters.data,
+                                       .visual = r->visual.data,
+                                       .end = {r->bytes.length, r->mappings.length, r->runs.length,
+                                               glyphs, clusters, r->visual.length},
+                                       .chunk = r,
+                                       .paragraph_end = r->paragraphs.length,
+                                       .shared = r->shared,
+                                       .run_index = {r->run_index[0].data, r->run_index[1].data}};
+}
 
 typedef struct patch_state
 {
@@ -556,7 +584,7 @@ static litryn_result run_desired(builder *b, size_t paragraph, litryn_line_compo
 static litryn_result copy_logical(builder *b, const litryn_typesetting_run *state,
                                   const litryn_typesetting_cluster *clusters, size_t count,
                                   const litryn_typesetting_glyph *glyphs, size_t logical,
-                                  size_t start, size_t end, litryn_u32 upem,
+                                  const void *shape, size_t start, size_t end, litryn_u32 upem,
                                   litryn_u32 capabilities, litryn_layout_unit *width)
 {
     if (start == end)
@@ -607,6 +635,13 @@ static litryn_result copy_logical(builder *b, const litryn_typesetting_run *stat
                                    .tab_stops = state->tab_stops,
                                    .object = state->object,
                                    .drop_cap = state->drop_cap};
+    if (shape && glyph_count && !run.tab && !run.object)
+    {
+        /* Read from shaping once built, if its records still equal these (share). */
+        run.shape = shape;
+        run.shape_clusters = clusters;
+        run.shape_glyphs = glyphs + first_glyph;
+    }
     if (run.object)
     {
         if (count != 1)
@@ -700,8 +735,8 @@ static litryn_result copy_initial(builder *b, size_t start, size_t end, litryn_l
         const size_t finish = end_cluster.logical_start + end_cluster.logical_length;
         TRY(copy_logical(b, r,
                          piece->clusters + (first - piece->delta[LITRYN_TYPESETTING_CLUSTERS]),
-                         next - first, piece->glyphs, piece->logical, c.logical_start, finish,
-                         r->units_per_em, r->capabilities, width));
+                         next - first, piece->glyphs, piece->logical, piece->chunk, c.logical_start,
+                         finish, r->units_per_em, r->capabilities, width));
         first = next;
     }
     return LITRYN_OK;
@@ -787,7 +822,7 @@ static litryn_result copy_patch(builder *b, const patch_state *p, size_t side,
             return LITRYN_OK;
         }
         return copy_logical(b, &b->text.runs[x->original_run], p->r.clusters + x->first_cluster,
-                            x->cluster_count, p->r.glyphs, 0, x->logical_start,
+                            x->cluster_count, p->r.glyphs, 0, NULL, x->logical_start,
                             x->logical_start + x->logical_length, x->units_per_em, x->capabilities,
                             width);
     }
@@ -1083,6 +1118,8 @@ static litryn_result final_bidi(builder *b, litryn_line_compose_line *line, size
                 ++next;
             }
             litryn_line_compose_run r = *old;
+            r.shape_clusters =
+                old->shape_clusters ? old->shape_clusters + (at - old->first_cluster) : NULL;
             r.level = level;
             r.direction = (level & 1U) ? LITRYN_TYPESETTING_RTL : LITRYN_TYPESETTING_LTR;
             r.display_start = clusters[at].display_start;
@@ -1101,6 +1138,11 @@ static litryn_result final_bidi(builder *b, litryn_line_compose_line *line, size
                 r.glyph_count += clusters[j].glyph_count;
                 clusters[j].run = narrow(b, b->final_runs.length);
             }
+            r.shape_glyphs = r.shape_clusters && r.glyph_count
+                                 ? old->shape_glyphs + (r.first_glyph - old->first_glyph)
+                                 : NULL;
+            r.shape_clusters = r.shape_glyphs ? r.shape_clusters : NULL;
+            r.shape = r.shape_clusters ? r.shape : NULL;
             TRY(litryn_vector_append(&b->final_runs, &r, 1));
             at = next;
         }
@@ -1118,9 +1160,9 @@ static litryn_line_compose_view building_view(const builder *b)
                                       .display_length = b->result->bytes.length,
                                       .runs = b->result->runs.data,
                                       .run_count = b->result->runs.length,
-                                      .glyphs = b->result->glyphs.data,
+                                      .glyph_array = b->result->glyphs.data,
                                       .glyph_count = b->result->glyphs.length,
-                                      .clusters = b->result->clusters.data,
+                                      .cluster_array = b->result->clusters.data,
                                       .cluster_count = b->result->clusters.length,
                                       .mappings = b->result->mappings.data,
                                       .mapping_count = b->result->mappings.length};
@@ -1929,10 +1971,12 @@ static bool paragraph_in(const litryn_line_compose_result *o, size_t q, paragrap
     const litryn_line_compose_result *c = src->chunk;
     const paragraph_base f = base_sub(from, src->delta);
     const paragraph_base t = base_sub(to, src->delta);
+    const litryn_line_compose_piece whole = chunk_piece(c);
     return f.bytes <= t.bytes && t.bytes <= c->bytes.length && f.mappings <= t.mappings &&
            t.mappings <= c->mappings.length && f.runs <= t.runs && t.runs <= c->runs.length &&
-           f.glyphs <= t.glyphs && t.glyphs <= c->glyphs.length && f.clusters <= t.clusters &&
-           t.clusters <= c->clusters.length && f.visual <= t.visual && t.visual <= c->visual.length;
+           f.glyphs <= t.glyphs && t.glyphs <= whole.end[LITRYN_LINE_COMPOSE_GLYPHS] &&
+           f.clusters <= t.clusters && t.clusters <= whole.end[LITRYN_LINE_COMPOSE_CLUSTERS] &&
+           f.visual <= t.visual && t.visual <= c->visual.length;
 }
 
 /* Earlier paragraph q's lines must be the plan's for input paragraph pi from `at`, relative to
@@ -2062,15 +2106,40 @@ static litryn_result copy_paragraph(builder *b, const litryn_line_plan *plan, si
         b->result->runs.length += fragments;
     }
     litryn_typesetting_glyph *glyphs;
-    SLICE(&b->result->glyphs, c->glyphs.data, cf.glyphs, ct.glyphs, litryn_typesetting_glyph,
-          glyphs);
+    litryn_line_compose_cluster *clusters;
+    if (c->shared)
+    {
+        /* Its records as the chunk numbers them, some read from shaping. */
+        const litryn_line_compose_piece whole = chunk_piece(c);
+        TRY(litryn_vector_reserve(&b->result->glyphs,
+                                  b->result->glyphs.length + ct.glyphs - cf.glyphs));
+        TRY(litryn_vector_reserve(&b->result->clusters,
+                                  b->result->clusters.length + ct.clusters - cf.clusters));
+        glyphs = (litryn_typesetting_glyph *)b->result->glyphs.data + b->result->glyphs.length;
+        clusters =
+            (litryn_line_compose_cluster *)b->result->clusters.data + b->result->clusters.length;
+        for (size_t i = cf.glyphs; i < ct.glyphs; ++i)
+        {
+            glyphs[i - cf.glyphs] = litryn_line_compose_chunk_glyph(&whole, i);
+        }
+        for (size_t i = cf.clusters; i < ct.clusters; ++i)
+        {
+            clusters[i - cf.clusters] = litryn_line_compose_chunk_cluster(&whole, i);
+        }
+        b->result->glyphs.length += ct.glyphs - cf.glyphs;
+        b->result->clusters.length += ct.clusters - cf.clusters;
+    }
+    else
+    {
+        SLICE(&b->result->glyphs, c->glyphs.data, cf.glyphs, ct.glyphs, litryn_typesetting_glyph,
+              glyphs);
+        SLICE(&b->result->clusters, c->clusters.data, cf.clusters, ct.clusters,
+              litryn_line_compose_cluster, clusters);
+    }
     for (size_t i = 0; i < ct.glyphs - cf.glyphs; ++i)
     {
         glyphs[i].cluster = narrow(b, CMOVE((size_t)glyphs[i].cluster, clusters));
     }
-    litryn_line_compose_cluster *clusters;
-    SLICE(&b->result->clusters, c->clusters.data, cf.clusters, ct.clusters,
-          litryn_line_compose_cluster, clusters);
     for (size_t i = 0; i < ct.clusters - cf.clusters; ++i)
     {
         litryn_line_compose_cluster *x = &clusters[i];
@@ -2396,6 +2465,8 @@ static litryn_result assemble(builder *b, const litryn_line_compose_result *o,
                 .glyphs = chunk->glyphs.data,
                 .clusters = chunk->clusters.data,
                 .visual = chunk->visual.data,
+                .shared = chunk->shared,
+                .run_index = {chunk->run_index[0].data, chunk->run_index[1].data},
                 .first = {at.bytes, at.mappings, at.runs, at.glyphs, at.clusters, at.visual},
                 .end = {next.bytes, next.mappings, next.runs, next.glyphs, next.clusters,
                         next.visual},
@@ -2821,11 +2892,199 @@ static litryn_result initialize(builder *b, litryn_allocator allocator)
     return status;
 }
 
+static bool cluster_same(const litryn_line_compose_cluster *a, const litryn_line_compose_cluster *b)
+{
+    return a->display_start == b->display_start && a->logical_start == b->logical_start &&
+           a->run == b->run && a->display_length == b->display_length &&
+           a->first_glyph == b->first_glyph && a->glyph_count == b->glyph_count &&
+           a->first_mapping == b->first_mapping && a->mapping_count == b->mapping_count &&
+           a->logical_length == b->logical_length && a->bidi_run == b->bidi_run &&
+           a->flags == b->flags && a->affinity == b->affinity;
+}
+
+static bool glyph_same(const litryn_typesetting_glyph *a, const litryn_typesetting_glyph *b)
+{
+    return a->glyph == b->glyph && a->x_advance == b->x_advance && a->y_advance == b->y_advance &&
+           a->x_offset == b->x_offset && a->y_offset == b->y_offset && a->flags == b->flags &&
+           a->cluster == b->cluster;
+}
+
+/* Whether run k of a built result can read its records from shaping: every cluster and glyph
+ * equals what the shaping records it was copied from make of them, its numbers taken from its
+ * first cluster and glyph. */
+static bool shares(litryn_line_compose_result *r, size_t k)
+{
+    litryn_line_compose_run *x = (litryn_line_compose_run *)r->runs.data + k;
+    if (!x->shape_clusters)
+    {
+        return false;
+    }
+    const litryn_line_compose_cluster *own =
+        (const litryn_line_compose_cluster *)r->clusters.data + x->first_cluster;
+    const litryn_typesetting_glyph *glyphs =
+        (const litryn_typesetting_glyph *)r->glyphs.data + x->first_glyph;
+    const litryn_typesetting_cluster *s = x->shape_clusters;
+    x->logical_shift = own[0].logical_start - s[0].logical_start;
+    x->display_shift = own[0].display_start - s[0].logical_start;
+    x->glyph_shift = (litryn_u32)(own[0].first_glyph - s[0].first_glyph);
+    x->mapping = own[0].first_mapping;
+    x->mapping_count = own[0].mapping_count;
+    x->bidi = own[0].bidi_run;
+    x->affinity = own[0].affinity;
+    x->cluster_shift = (litryn_u32)(glyphs[0].cluster - x->shape_glyphs[0].cluster);
+    for (size_t i = 0; i < x->cluster_count; ++i)
+    {
+        const litryn_line_compose_cluster c = litryn_line_compose_shaped_cluster(x, k, s[i]);
+        if (!cluster_same(&c, &own[i]))
+        {
+            return false;
+        }
+    }
+    for (size_t i = 0; i < x->glyph_count; ++i)
+    {
+        litryn_typesetting_glyph g = x->shape_glyphs[i];
+        g.cluster = (litryn_u32)(g.cluster + x->cluster_shift);
+        if (!glyph_same(&g, &glyphs[i]))
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* A built result's runs that can read their clusters and glyphs from shaping do (shares), the
+ * shaping chunks they read held; its arrays keep only the others' records, and its run index is
+ * made. A run that cannot keeps its own and forgets the shaping records it was copied from, which
+ * nothing holds for it. Runs must hold their clusters and glyphs in order, one after another,
+ * else none shares. Every allocation is made before anything changes: one that fails fails the
+ * build. */
+static litryn_result share(litryn_line_compose_result *r)
+{
+    litryn_line_compose_run *runs = r->runs.data;
+    const size_t n = r->runs.length;
+    r->cluster_total = r->clusters.length;
+    r->glyph_total = r->glyphs.length;
+    size_t c = 0;
+    size_t g = 0;
+    bool tiles = true;
+    for (size_t k = 0; k < n; ++k)
+    {
+        tiles &= runs[k].first_cluster == c && runs[k].first_glyph == g && runs[k].cluster_count;
+        c += runs[k].cluster_count;
+        g += runs[k].glyph_count;
+    }
+    tiles &= c == r->clusters.length && g == r->glyphs.length;
+    size_t own_clusters = 0;
+    size_t own_glyphs = 0;
+    size_t listed = 0;
+    const void *last = NULL;
+    for (size_t k = 0; k < n; ++k)
+    {
+        if (!tiles || !shares(r, k))
+        {
+            runs[k].shape_clusters = NULL;
+            runs[k].shape_glyphs = NULL;
+            runs[k].shape = NULL;
+            own_clusters += runs[k].cluster_count;
+            own_glyphs += runs[k].glyph_count;
+        }
+        else if (runs[k].shape != last)
+        {
+            last = runs[k].shape;
+            ++listed;
+        }
+    }
+    if (!listed)
+    {
+        return LITRYN_OK;
+    }
+    litryn_vector clusters = {0};
+    litryn_vector glyphs = {0};
+    litryn_vector shapes = {0};
+    litryn_vector index[2] = {{0}};
+    const size_t blocks[2] = {c / LITRYN_LINE_COMPOSE_BLOCK + 1, g / LITRYN_LINE_COMPOSE_BLOCK + 1};
+    litryn_result s =
+        litryn_vector_init(&clusters, r->allocator, sizeof(litryn_line_compose_cluster),
+                           _Alignof(litryn_line_compose_cluster));
+    s = s == LITRYN_OK ? litryn_vector_reserve_exact(&clusters, own_clusters) : s;
+    s = s == LITRYN_OK ? litryn_vector_init(&glyphs, r->allocator, sizeof(litryn_typesetting_glyph),
+                                            _Alignof(litryn_typesetting_glyph))
+                       : s;
+    s = s == LITRYN_OK ? litryn_vector_reserve_exact(&glyphs, own_glyphs) : s;
+    s = s == LITRYN_OK ? litryn_vector_init(&shapes, r->allocator, sizeof(const void *),
+                                            _Alignof(const void *))
+                       : s;
+    s = s == LITRYN_OK ? litryn_vector_reserve_exact(&shapes, listed) : s;
+    for (size_t i = 0; i < 2; ++i)
+    {
+        s = s == LITRYN_OK ? litryn_vector_init(&index[i], r->allocator, sizeof(litryn_u32),
+                                                _Alignof(litryn_u32))
+                           : s;
+        s = s == LITRYN_OK ? litryn_vector_reserve_exact(&index[i], blocks[i]) : s;
+    }
+    if (s != LITRYN_OK)
+    {
+        litryn_vector *made[] = {&clusters, &glyphs, &shapes, &index[0], &index[1]};
+        for (size_t i = 0; i < sizeof(made) / sizeof(*made); ++i)
+        {
+            litryn_vector_destroy(made[i]);
+        }
+        return s;
+    }
+    /* Nothing fails from here. */
+    const litryn_line_compose_cluster *was_clusters = r->clusters.data;
+    const litryn_typesetting_glyph *was_glyphs = r->glyphs.data;
+    last = NULL;
+    for (size_t k = 0; k < n; ++k)
+    {
+        litryn_line_compose_run *x = &runs[k];
+        if (x->shape_clusters)
+        {
+            if (x->shape != last)
+            {
+                last = x->shape;
+                litryn_typesetting_chunk_hold(last);
+                (void)litryn_vector_append(&shapes, &last, 1);
+            }
+            continue;
+        }
+        x->own_cluster = (litryn_u32)clusters.length;
+        x->own_glyph = (litryn_u32)glyphs.length;
+        (void)litryn_vector_append(&clusters, was_clusters + x->first_cluster, x->cluster_count);
+        (void)litryn_vector_append(&glyphs, was_glyphs + x->first_glyph, x->glyph_count);
+    }
+    for (size_t i = 0; i < 2; ++i)
+    {
+        litryn_u32 *to = index[i].data;
+        size_t at = 0;
+        for (size_t j = 0; j < blocks[i]; ++j)
+        {
+            const size_t first = j * LITRYN_LINE_COMPOSE_BLOCK;
+            while (at + 1 < n &&
+                   (i ? runs[at + 1].first_glyph : runs[at + 1].first_cluster) <= first)
+            {
+                ++at;
+            }
+            to[j] = (litryn_u32)at;
+        }
+        index[i].length = blocks[i];
+        r->run_index[i] = index[i];
+    }
+    litryn_vector_destroy(&r->clusters);
+    litryn_vector_destroy(&r->glyphs);
+    r->clusters = clusters;
+    r->glyphs = glyphs;
+    r->shapes = shapes;
+    r->shared = true;
+    return LITRYN_OK;
+}
+
 /* A built result's arrays where growth left them an eighth or more unused (doubling runs of 536
  * bytes each left 44% of them at 400 pages), its own pieces reading them again. A copy that fails
  * fails the build, as any of its allocations does. */
 static litryn_result trim(litryn_line_compose_result *r)
 {
+    TRY_PLAIN(share(r));
     litryn_vector *arrays[] = {&r->bytes,    &r->mappings, &r->runs,  &r->glyphs,
                                &r->clusters, &r->bidi,     &r->visual};
     for (size_t i = 0; i < sizeof(arrays) / sizeof(*arrays); ++i)
@@ -2850,8 +3109,12 @@ static litryn_result trim(litryn_line_compose_result *r)
             p[i].glyphs = r->glyphs.data;
             p[i].clusters = r->clusters.data;
             p[i].visual = r->visual.data;
+            p[i].shared = r->shared;
+            p[i].run_index[0] = r->run_index[0].data;
+            p[i].run_index[1] = r->run_index[1].data;
         }
     }
+    r->whole = chunk_piece(r);
     return LITRYN_OK;
 }
 
@@ -2907,8 +3170,8 @@ static litryn_result build_internal(litryn_allocator allocator,
         }
         b->report.result = b->result;
         b->report.work.runs = b->result->runs.length;
-        b->report.work.glyphs = b->result->glyphs.length;
-        b->report.work.clusters = b->result->clusters.length;
+        b->report.work.glyphs = b->result->glyph_total;
+        b->report.work.clusters = b->result->cluster_total;
         b->report.work.mappings = b->result->mappings.length;
         b->report.work.display_bytes = b->result->bytes.length;
         b->report.work.visual_clusters = b->result->visual.length;
@@ -3090,7 +3353,13 @@ static void chunk_release(litryn_line_compose_result *r)
     {
         return;
     }
-    litryn_vector *v[] = {&r->bytes, &r->mappings, &r->runs, &r->glyphs, &r->clusters, &r->visual};
+    const void *const *shapes = r->shapes.data;
+    for (size_t i = 0; i < r->shapes.length; ++i)
+    {
+        litryn_typesetting_chunk_let_go(shapes[i]);
+    }
+    litryn_vector *v[] = {&r->bytes,  &r->mappings, &r->runs,         &r->glyphs,      &r->clusters,
+                          &r->visual, &r->shapes,   &r->run_index[0], &r->run_index[1]};
     for (size_t i = 0; i < sizeof(v) / sizeof(v[0]); ++i)
     {
         litryn_vector_destroy(v[i]);
@@ -3184,12 +3453,21 @@ litryn_result litryn_line_compose_get(const litryn_line_compose_result *r,
     out->mapping_count = r->mappings.length;
     out->runs = r->runs.data;
     out->run_count = r->runs.length;
-    out->glyphs = r->glyphs.data;
-    out->glyph_count = r->glyphs.length;
-    out->clusters = r->clusters.data;
-    out->cluster_count = r->clusters.length;
     out->visual_clusters = r->visual.data;
     out->visual_cluster_count = r->visual.length;
+    if (r->shared)
+    {
+        /* Clusters and glyphs read through its runs, as its one piece. */
+        out->pieces = &r->whole;
+        out->piece_count = 1;
+        out->glyph_count = r->glyph_total;
+        out->cluster_count = r->cluster_total;
+        return LITRYN_OK;
+    }
+    out->glyph_array = r->glyphs.data;
+    out->glyph_count = r->glyphs.length;
+    out->cluster_array = r->clusters.data;
+    out->cluster_count = r->clusters.length;
     return LITRYN_OK;
 }
 

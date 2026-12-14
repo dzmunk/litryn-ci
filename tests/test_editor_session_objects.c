@@ -1599,7 +1599,7 @@ static bool artwork_use_editing(void)
         AU_SETTLED(AU_HEAD "Lead X\\mark tail.}\n");
         AU_UNDO();
         CHECK(type_at(session, 8, 0, "Y", sequence++));
-        AU_SETTLED(AU_HEAD "Lead \\mark{}Y tail.}\n");
+        AU_SETTLED(AU_HEAD "Lead \\mark()Y tail.}\n");
         AU_UNDO();
         static const char *const steps[][2] = {
             {"width:0.25in,height:0.25in", "width:0.75in,height:0.5in"},
@@ -2393,7 +2393,7 @@ static bool inline_object_editing(void)
     printf("inline objects: %zu of 40 random edits committed\n", commits);
     litryn_editor_session_destroy(session);
     CHECK(!memory.live_count);
-    /* An object alone in its paragraph leaves that paragraph empty, a `\blankline{}`, as deleting
+    /* An object alone in its paragraph leaves that paragraph empty, a `\blankline`, as deleting
      * a whole paragraph's text does; alone in its story it leaves the story's braces empty. */
     static const char alone[] = IO_HEAD "Lead.\n\n" IO_OBJECT "\n\nTail.}\n";
     CHECK(litryn_editor_session_create_with_files(test_allocator_make(&memory), 1982, &policy,
@@ -2402,7 +2402,7 @@ static bool inline_object_editing(void)
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
     CHECK(delete_adjacent(session, 8, true, false, 5, false, sequence++));
-    CHECK(bytes_are(session, IO_HEAD "Lead.\n\n\\blankline{}\n\nTail.}\n"));
+    CHECK(bytes_are(session, IO_HEAD "Lead.\n\n\\blankline\n\nTail.}\n"));
     CHECK(litryn_editor_session_prepare(session, &report) == LITRYN_OK &&
           report.phase == LITRYN_LIVE_READY && equals_cold(session, &report));
     litryn_editor_session_destroy(session);

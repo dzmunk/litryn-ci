@@ -6,6 +6,7 @@ import { createInspectionEngine, discardInspectionEngine } from '../inspection_r
 import { fault, refusal, say, shown as shownText } from '../messages/say';
 import { carried, continueVisual, visualCommand } from './visual_continue';
 import { refreshFormats } from './visual_formats';
+import type { CaretMove } from './visual_continuation';
 import { type PendingKind, pendingInput } from './visual_pending';
 import { type VisualInput, interrupt, preview, shown } from './visual_input_state';
 
@@ -142,46 +143,49 @@ function defer(v: VisualInput, win: Window, action: number) {
     }
 }
 
-/** The shell's editing controls, by what they are rather than by the kit's names: a native field
- * that takes typing, editable text, and the ARIA roles that take keys (a kit dropdown is a
- * combobox). A plain button, a switch or a check box holds no keyboard: after Bold, typing goes
- * on in the document. */
-const EDITING = [
-    'input:not([type=button], [type=submit], [type=reset], [type=checkbox], [type=radio], [type=image], [type=hidden])',
-    'select',
-    'textarea',
-    '[contenteditable]:not([contenteditable=false])',
-    ...['textbox', 'combobox', 'listbox', 'spinbutton', 'slider', 'searchbox'].map(
-        (role) => `[role=${role}]`,
-    ),
-].join(', ');
-
-/** Whether the keyboard stays where the person put it in the shell, outside the page's frame: an
- * editing control, or an open menu. */
-function shellHoldsKeyboard(active: Element | null) {
-    if (!(active instanceof HTMLElement) || active instanceof HTMLIFrameElement) return false;
-    const menu = active.closest('[role=menu]');
-    return active.matches(EDITING) || (menu instanceof HTMLElement && !menu.hidden);
-}
-
 /** The page's selection moved: typing in flight ends, the page takes the keyboard unless the
- * person is in an editing control of the shell, and the format states follow. */
+ * person is in a field of the shell, and the format states follow. */
 function selection(v: VisualInput, win: Window) {
     const { deps } = v;
     if (!shown(v, win)) return true;
     // A move the continuation carries ends the typing run, as the page's own key does, and
     // the continuation goes on.
-    if (!deps.publication.adoptingFrame) deps.session.sourceBoundary++;
+    if (!deps.publication.adoptingFrame) {
+        deps.session.sourceBoundary++;
+        deps.moved();
+    }
     if (!deps.publication.adoptingFrame && !v.state.moving) interrupt(v, 'selection-changed');
     deps.takePage();
     // A selection the page moves by itself (its caret settling after a click, a publication
-    // restoring it) never takes the keyboard from an editing control of the shell the person has
+    // restoring it) never takes the keyboard from a field or list of the shell the person has
     // gone to since: their keys go where they put them.
-    const keyboard = !shellHoldsKeyboard(document.activeElement);
+    const active = document.activeElement,
+        keyboard = !(active instanceof HTMLElement && active.matches('input, select, textarea'));
     if (keyboard) deps.publication.frame.focus({ preventScroll: true });
     deps.status();
     queueMicrotask(() => void refreshFormats(v));
     return keyboard;
+}
+
+/** A caret key whose move reaches a page still pending: every page is completed, then the page
+ * that shows them makes the move, so its caret is placed only on an exact page. A move the person
+ * made meanwhile, or another document, drops it. */
+async function completeFor(v: VisualInput, win: Window, move: CaretMove) {
+    const { deps } = v;
+    if (!shown(v, win)) return;
+    const document = deps.session.current?.document;
+    const boundary = deps.session.sourceBoundary;
+    try {
+        await deps.session.completePages();
+    } catch (error) {
+        deps.message(shownText(error));
+        return;
+    }
+    if (deps.session.current?.document !== document || deps.session.sourceBoundary !== boundary)
+        return;
+    const p = preview(v);
+    if (!p?.moveCaret?.(p.publication, { ...move, completed: true }))
+        deps.message(say('input.move-again'));
 }
 
 export function installFrameBridge(v: VisualInput) {
@@ -224,6 +228,7 @@ export function installFrameBridge(v: VisualInput) {
         pending: (win, kind, value) => {
             if (shown(v, win)) pendingInput(v, kind as PendingKind, value);
         },
+        complete: (win, move) => void completeFor(v, win, move),
         // The page's field left focus: input it held for the continuation ends there.
         blurred: (win) => {
             if (shown(v, win) && !deps.publication.adoptingFrame) interrupt(v, 'focus');

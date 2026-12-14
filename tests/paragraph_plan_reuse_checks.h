@@ -187,7 +187,7 @@ static bool plan_reuse_pipeline(void)
     litryn_text_display_destroy(warm.display);
     litryn_document_destroy(document.result);
     destroy(&f);
-    CHECK(create(&f, "\\blankline{}", 0));
+    CHECK(create(&f, "\\blankline()", 0));
     CHECK(document_success(&f, &document));
     q.items = litryn_content_realization_items(litryn_document_realization(document.result));
     CHECK(litryn_text_layout(test_allocator_make(&a), &q, &warm) == LITRYN_OK && warm.display &&
@@ -352,6 +352,9 @@ static bool generation_layout(const char *text, litryn_paragraph_reuse *store,
     q.verify_reuse = true;
     *out = (litryn_text_layout_report){0};
     CHECK(litryn_text_layout(test_allocator_make(a), &q, out) == LITRYN_OK && out->display);
+    /* Ordinary text packs every record. */
+    litryn_text_display_view packed;
+    CHECK(litryn_text_display_get(out->display, &packed) == LITRYN_OK && !packed.wide_records);
     q.reuse = NULL;
     litryn_text_layout_report cold = {0};
     CHECK(litryn_text_layout(test_allocator_make(a), &q, &cold) == LITRYN_OK && cold.display);
