@@ -754,10 +754,8 @@ static litryn_result fonts(litryn_allocator allocator, char **argv,
                                     &native->fonts);
 }
 
-/* `count` changes, then optionally the Source pane's two places (litryn_editor_command.places). */
 static litryn_result source_changes(litryn_allocator allocator, const unsigned char *data,
-                                    size_t length, size_t count, litryn_vector *out,
-                                    litryn_editor_command *command)
+                                    size_t length, size_t count, litryn_vector *out)
 {
     litryn_vector changes = {0};
     litryn_result r = litryn_vector_init(&changes, allocator, sizeof(litryn_editor_source_change),
@@ -792,16 +790,6 @@ static litryn_result source_changes(litryn_allocator allocator, const unsigned c
         const litryn_editor_source_change c = {(size_t)from, (size_t)to, data + at, (size_t)size};
         r = litryn_vector_append(&changes, &c, 1);
         at += (size_t)size;
-    }
-    if (r == LITRYN_OK && length - at == 32)
-    {
-        command->source_places = true;
-        for (size_t i = 0; r == LITRYN_OK && i < 4; ++i, at += 8)
-        {
-            const litryn_u64 place = decode(data + at, 8);
-            command->places[i / 2][i % 2] = (size_t)place;
-            r = place > SIZE_MAX ? LITRYN_ERROR_INVALID_ARGUMENT : r;
-        }
     }
     if (r == LITRYN_OK && at != length)
     {
@@ -1577,8 +1565,7 @@ static bool step(worker *w, unsigned char *frame, size_t length)
         payload_reader body = payload_of(payload, payload_length, &names);
         if (op == LITRYN_APP_OP_SOURCE_EDIT)
         {
-            r = source_changes(allocator, payload, payload_length, (size_t)count, &changes,
-                               &command);
+            r = source_changes(allocator, payload, payload_length, (size_t)count, &changes);
             command.changes = changes.data;
             command.count = changes.length;
         }
