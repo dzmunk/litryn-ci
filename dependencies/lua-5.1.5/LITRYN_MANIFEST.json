@@ -1,0 +1,312 @@
+{
+  "version": "5.1.5",
+  "archiveSha256": "2640fc56a795f29d28ef15e13c34a47e223960b0240e8cb0a82d9b0738695333",
+  "files": {
+    "COPYRIGHT": {
+      "sha256": "ee5e3e82af1e1b543c4f216e399d7c8cfee797711913f349e385101c4ae60a79"
+    },
+    "HISTORY": {
+      "sha256": "17e10094334619f60ec896eeea6e8fd80ec6879151d52c2ffc13a835672c9f03"
+    },
+    "INSTALL": {
+      "sha256": "e6e85dfb6f6eaa10717dd933a7a6865167e7b51d55eec6d9467291eb4ff77d56"
+    },
+    "Makefile": {
+      "sha256": "df1f19121bb531ab8112b88c55302fd4292116fd33c87d27dbc49e9836731913"
+    },
+    "README": {
+      "sha256": "eaf56b5de891e11632aa36f302e03d27acd1614944904e2b7cf7955bb0474086"
+    },
+    "doc/contents.html": {
+      "sha256": "631eb05c63d803f9d8f98dc5920762b071ae4ada4ad22fab67316fa8f7085e29"
+    },
+    "doc/cover.png": {
+      "sha256": "67f42fceef5c247c6f5fb13dd3bb3879a2deffcced09620c509115434439bfc8"
+    },
+    "doc/logo.gif": {
+      "sha256": "9c3a3208ef05e12110f9b7b491cef676e650e4ebf3d36c4414268666bcc95d8a"
+    },
+    "doc/lua.1": {
+      "sha256": "412c6c2d9728d4e7ed83ecd08a1bf2fb8eeb375da1d9ef1e6df4c3852cae9df4"
+    },
+    "doc/lua.css": {
+      "sha256": "6fa159a2a01ebfe68e0570598ac5225b00aad105779c5b380c3dabd5272b35d2"
+    },
+    "doc/lua.html": {
+      "sha256": "6bc6f4d79bd56e220c637af6a16e429a4d187944c4b15d8f36dbb097eded200b"
+    },
+    "doc/luac.1": {
+      "sha256": "0e5840f54d11a545f07ca4f8bd07e7eba642ee26bf61c0f44b94d0dccb85f255"
+    },
+    "doc/luac.html": {
+      "sha256": "9e9fd008729a8c424e3caed3b8ca813742d64bc14af54efe0a26be31c2e63626"
+    },
+    "doc/manual.css": {
+      "sha256": "8fa28d810a4996f6e4f6af6b95c1098c73ed74c8302dbf5cb11d63d536276ce3"
+    },
+    "doc/manual.html": {
+      "sha256": "cce474a924a6ce3c6435ca08fdfe0991619fb765b478561fb4470f0dadca059a"
+    },
+    "doc/readme.html": {
+      "sha256": "1fc570ba3cff0038533e22bf0f0141fdd7415fd2f56122e08194ecee02df588c"
+    },
+    "etc/Makefile": {
+      "sha256": "c29e7a590b2e8e9f9ba3a282ecbd0d708dde509cac3664570a747a095de2ecbc"
+    },
+    "etc/README": {
+      "sha256": "7139ab4d640f1cb33b4ea9b7479a7d8b7f516fbb17f27660118101449f553c11"
+    },
+    "etc/all.c": {
+      "sha256": "23d470d4e36461a61968798590b42738435089c47c5ab235a2aa45e0815d5a31"
+    },
+    "etc/lua.hpp": {
+      "sha256": "fd83f7e823cfbb03ac2da937ec83f01b4a6ddaac220a4fa1ffd6c6c3842c5890"
+    },
+    "etc/lua.ico": {
+      "sha256": "7a4ecc09ce82d90535591c6d98c1882527803747338b8c698422e56ec45169ee"
+    },
+    "etc/lua.pc": {
+      "sha256": "44f2091ab40adb01e3ab4ba31762a8ff8f76694fec62f61d8ea96fb8e09f2343"
+    },
+    "etc/luavs.bat": {
+      "sha256": "355b61234eb0816dad98e7a6a99728d088e5da698e415352798aecb2ee7c1e9e"
+    },
+    "etc/min.c": {
+      "sha256": "3d70081f8a85991c4128b909aeb647b7c66f54028395364d9f1c7a265cd47d7c"
+    },
+    "etc/noparser.c": {
+      "sha256": "65016f1942a3f4ca29d1f22fc7460f9d3048ed3e037af5ad97c6d6afc0f817a3"
+    },
+    "etc/strict.lua": {
+      "sha256": "09f5ab6efb88d4c0c5dd238ce427cc5bfcba09aeac5be5af6b4d6a34d79eb6cc"
+    },
+    "src/Makefile": {
+      "sha256": "425b5e5db3467533d470d058f79a3c6e8e5e942fb3eb2a6a39f2507989a049c1"
+    },
+    "src/lapi.c": {
+      "sha256": "6aa0d9fdd88b13fe46568ad6722ecf44164fb84476cfdf6480cf05b5704935f8"
+    },
+    "src/lapi.h": {
+      "sha256": "4aea4c1b975d43184f4f1fd1a42c79cf11d74d2801315740cec07fe9abebb56d"
+    },
+    "src/lauxlib.c": {
+      "sha256": "b564650bf4aca2757b9966311d32c8d5fea8803f6f33d72a856448d3b5d6d992"
+    },
+    "src/lauxlib.h": {
+      "sha256": "c741f9c1587f29fd08a79acbe0c46884768a47f89bee4147669f774c5cf50fc0"
+    },
+    "src/lbaselib.c": {
+      "sha256": "b14c49fae6fa4690662185bf842cb05d87756585d2f5bdd8495251fde83ef331"
+    },
+    "src/lcode.c": {
+      "sha256": "027030bbef34115588bd4a64cf4c8c18236a56936835475a154277478767bac5"
+    },
+    "src/lcode.h": {
+      "sha256": "97d5a37f3b1b19eda1ef39607b3358aa0f7e917568ccd27ed0f14bc6a70d4b17"
+    },
+    "src/ldblib.c": {
+      "sha256": "eb8b056711f037e764f746d989f4e40621d8f9ff45add3336790c389849ed0ab"
+    },
+    "src/ldebug.c": {
+      "sha256": "afa5840195befaec55177273c8168748026b38df3243767fc740cc7ced0c4c8f"
+    },
+    "src/ldebug.h": {
+      "sha256": "d036f0dbb996bdecd48d505746f72c31b82fb2fc38f111b780568338d4ed9e9c"
+    },
+    "src/ldo.c": {
+      "sha256": "d5942081ba661286327e30e22af5d11a1f4308d1f029a203c342b5f541cfa9b6"
+    },
+    "src/ldo.h": {
+      "sha256": "591ad9a90098d3fbf06839da3de752d2c2585cbf5801dde4cdaffe12b23a182e"
+    },
+    "src/ldump.c": {
+      "sha256": "30d83d766351bb053b3d20793a6bcd2ef0210e8fad76a7032abbe574bafa0ca3"
+    },
+    "src/lfunc.c": {
+      "sha256": "525681d79098958530e5c937f7cbe94a4dafa679746ffdb16258f82b7ece29ce"
+    },
+    "src/lfunc.h": {
+      "sha256": "3cea0071ffda94eac378adb5f1ecb467ef2ffafff4315459e4ccdf05b5119da4"
+    },
+    "src/lgc.c": {
+      "sha256": "35be212ad0e4d89336f50f11cd0e991c04fe59b023ec03a626bf3f98e69fd1dc"
+    },
+    "src/lgc.h": {
+      "sha256": "fbab2b989515377729d4c029dd58b3b6242877a88a7c4cfa703ea0deeb069a1e"
+    },
+    "src/linit.c": {
+      "sha256": "c0c97c45862f6c978620a9682cd2201f0fc29c2afbcab824ba20d26cc1745e56"
+    },
+    "src/liolib.c": {
+      "sha256": "a40f1d2c4aed9835885264cc6caf81c3bd2d5db93af3d313cc0478db37d93169"
+    },
+    "src/llex.c": {
+      "sha256": "f1ade23f957e69f164ff28e133b201dff5d81726c390b060110b60907831e79b"
+    },
+    "src/llex.h": {
+      "sha256": "0f3715d22b025727ef11debd641600a123b81718d195cd8445ac6378814458e6"
+    },
+    "src/llimits.h": {
+      "sha256": "1910669296681d9d2814ca46c325063724bb634c0428dae4e5ff59be54e0b758"
+    },
+    "src/lmathlib.c": {
+      "sha256": "e2933a56332d567cdd69f0fe514d638a8f82da6878754ff259e77cf2157263c3"
+    },
+    "src/lmem.c": {
+      "sha256": "e63c50cb1c75356bd4123c9ca05f77bd0cd99e05c099cf6d1bf472086761e9c5"
+    },
+    "src/lmem.h": {
+      "sha256": "abd1258418486c69bf5a93ceea3a1b9f8af2c7497a4fa6c27b442ffec2c5bbb1"
+    },
+    "src/loadlib.c": {
+      "sha256": "b01bc465bb2e280fb45d24aea98d5ddd9dfd0999f44422e1151aafa1d7f5385c"
+    },
+    "src/lobject.c": {
+      "sha256": "d704915c79c721556cc5850d741ed3bef1611221356f0e3a2f0ee5cfd5fd3632"
+    },
+    "src/lobject.h": {
+      "sha256": "274c18373fbbad71bfebd534cae4b2d2e49934abf6672f44735edc6646fb6a8b"
+    },
+    "src/lopcodes.c": {
+      "sha256": "63cd74edc75970092a8ce078c4ab970efa1ee18de960d00eb826d49fe98d8a76"
+    },
+    "src/lopcodes.h": {
+      "sha256": "a15fe349da7c1e73b563e8c3249fe7d535eccc844cb30ec80b4e335b0699279b"
+    },
+    "src/loslib.c": {
+      "sha256": "f0d5892f152cf7e1001b086e48774ccb6e567d11f1bf521f27050c15d9a0f040"
+    },
+    "src/lparser.c": {
+      "sha256": "3590f24bab5763af673182e40d33194a7de6f5eabe5432c02a548d44225d2b63"
+    },
+    "src/lparser.h": {
+      "sha256": "84512d6540b83ab599cd8de5a1c8c4deaf71ff353f8e4fbc2e4ca135ba4e9ef0"
+    },
+    "src/lstate.c": {
+      "sha256": "c36d6b9354aaa30b5323b4984f3172783f69e0deb3186c2ef6f16a8281c59c29"
+    },
+    "src/lstate.h": {
+      "sha256": "dc64ea7ec74d7c1efaeaf6a9e2257f0b7856a5c988747948af2e76cf079d20fe"
+    },
+    "src/lstring.c": {
+      "sha256": "aa7e934c435d870b9d937ac2fb03dbfa15d367012d46e7e995a2ad8d440f2f6d"
+    },
+    "src/lstring.h": {
+      "sha256": "c0e8af4eb33e3357be79f906e7e1191ba53a3a790d36ca15b50471d3a339e1f0"
+    },
+    "src/lstrlib.c": {
+      "sha256": "e8048c79ae34be0fd29aa8db1a341cd600f5e09b9133b5810910e07b855a32d5"
+    },
+    "src/ltable.c": {
+      "sha256": "3a853ce89bf5e834ec53f2a0dd2386eb8b84accbe5fdc18dabd7515b819f0f7c"
+    },
+    "src/ltable.h": {
+      "sha256": "219e6ac2bf43aaa93093c6bcd571c012660325e6b87ea3d6c1b40679a0acfd64"
+    },
+    "src/ltablib.c": {
+      "sha256": "e934dc4b2fc117a501c717302a00147f7b44eea978ef87a58a3e40e9bfe45d20"
+    },
+    "src/ltm.c": {
+      "sha256": "9759ae5d1aa3b11e1c7faa6c0f65e05c7126417f7f8f3f989d82fc170b07f891"
+    },
+    "src/ltm.h": {
+      "sha256": "54f4c2fa76b8ed8d48163e31807a19999f5d65b009ae862cb757e0773f2aa485"
+    },
+    "src/lua.c": {
+      "sha256": "eb9ad1894926f0f807934ae52147cf9767ede0fbd01e9a1044dc4847caa9b73d"
+    },
+    "src/lua.h": {
+      "sha256": "470551c185f058360f8d0f9e5c54a29a3950f78af6a93f3fe9e4039a380c7b87"
+    },
+    "src/luac.c": {
+      "sha256": "b22ad97edb37c2a4b117ef81489bfc6eee15d58d4476ea149abbef7aabf8773d"
+    },
+    "src/luaconf.h": {
+      "sha256": "0410ff22f66c275ba8fcee1fa87a0749d26d7952ed30d3bc9161688b39775464"
+    },
+    "src/lualib.h": {
+      "sha256": "13f880e9dd997a0f7fd0b17ccd949c98f33e95bd120f084de66084e888217413"
+    },
+    "src/lundump.c": {
+      "sha256": "55ccb55abde44e94e6c4d0bafc94f5870d2674d1944e9a81f6537d9ac92e8ebc"
+    },
+    "src/lundump.h": {
+      "sha256": "9f3a2924d1585620993a70eea6cf3def34acb8322b2d9c3629bcdacc037edc64"
+    },
+    "src/lvm.c": {
+      "sha256": "b560aad0a1b8bfc4e4b732b2393e8f8ecc68b6c772e6d25763d6ef71c38ab709"
+    },
+    "src/lvm.h": {
+      "sha256": "db4b79dc7f4e7656078aa527350fbf14b2fde5d136ccf1cb4f3dc397def5fb67"
+    },
+    "src/lzio.c": {
+      "sha256": "892bc24d898c19cbedceba419c68f910b99321c0b462be2c2c00b9d763563173"
+    },
+    "src/lzio.h": {
+      "sha256": "0ec77d0179bf29c1ccab97028fed761944d5c21c02808e10cd7b5883b58b2ca6"
+    },
+    "src/print.c": {
+      "sha256": "3c3b1c1dd17896e428b9742614c90ec10776ced65813eb648f02dee649892f2f"
+    },
+    "test/README": {
+      "sha256": "f864357bfe09de7f46c286694e53d9da6bc23774b9398a3078aa27a456f9cc5b"
+    },
+    "test/bisect.lua": {
+      "sha256": "58824d564d6c98818d679cf44f5562db8fd9e0597c13d3cc3b9a957e17b0bc7b"
+    },
+    "test/cf.lua": {
+      "sha256": "9461ee84cb8b6dc118a96f9a7e3255057b6b7c2172dcc61f779071da2c368bba"
+    },
+    "test/echo.lua": {
+      "sha256": "c2e50e4ae0aa2fec36c93a1aa0f7cfd70a837e9f9fd1a0b2afed649cf8681e25"
+    },
+    "test/env.lua": {
+      "sha256": "19f66f94fb1b4d122d4761b2ebc55e386caecb030cb551f7e0c695cfacc9c2d3"
+    },
+    "test/factorial.lua": {
+      "sha256": "0edd4b570544cf35f71fa0f1720e1b3899d23c490ea793f1c157614cfed2c3c3"
+    },
+    "test/fib.lua": {
+      "sha256": "46a8dd3ea30d7740654740264304f8be320b6c9aeaf7c9100c1051e3d1733d67"
+    },
+    "test/fibfor.lua": {
+      "sha256": "34735e769e6dd4f7d2880b9ca4004e8a4fbeba6209e41f3c46141f857830b244"
+    },
+    "test/globals.lua": {
+      "sha256": "9c34edb5464ca88db3060f724885c814fe55d14c21a4835acdb8e47b769c30b2"
+    },
+    "test/hello.lua": {
+      "sha256": "db0488bd676db53bedfeb091e77161a424dcc8b7eab863d4ca9a2df96d9e2c2e"
+    },
+    "test/life.lua": {
+      "sha256": "8b6d100472572d4baf4ff06901077aad24d98336cdf7500871f07a486c7a25d2"
+    },
+    "test/luac.lua": {
+      "sha256": "39b619b7cf1bb64f178a6dc6f8c1faa70ae2c68ef5cc9f1dc28b8f1d9181d714"
+    },
+    "test/printf.lua": {
+      "sha256": "858e9acf049713a17c8d20f1b08d1c18f09c7abc9f1b92488fe59a99527b63f6"
+    },
+    "test/readonly.lua": {
+      "sha256": "56f0bf6aed23d4d1944d7bc2fc4b8d3b0edecb2004469946672601b34d894a5a"
+    },
+    "test/sieve.lua": {
+      "sha256": "b9cb6757740a6672a86ff8336b604a5199998c14a2d43288f41d593c8f068494"
+    },
+    "test/sort.lua": {
+      "sha256": "a359ce831d8fffdb24b96362871cee23691143bdb6da3aab7ca5468a30c3c251"
+    },
+    "test/table.lua": {
+      "sha256": "95cd1d6f6f479e3d751e7e7b9ebbe22f8b93f082a9d8f61641540d93e23a1ce5"
+    },
+    "test/trace-calls.lua": {
+      "sha256": "95309d21b1a7c89bc83d1968d92ae1954039300580eb64b7ec52b32206c14106"
+    },
+    "test/trace-globals.lua": {
+      "sha256": "a17c5d8a5d68d82e91146739c6bae58a095ee47403345a9ee62bc38775a88b2b"
+    },
+    "test/xd.lua": {
+      "sha256": "1aeb372ffd96207781dc830668ff223f86f310c7603486073f9090e11dbeba09"
+    }
+  }
+}

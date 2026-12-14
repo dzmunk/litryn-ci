@@ -1,0 +1,68 @@
+/* The general edit (EDITING "The general edit"): a typed edit over a selection that the
+ * specialised planners do not take, planned by rewriting the affected paragraphs' source so it
+ * stays well formed, and checked by lexing, parsing and lowering those paragraphs alone in their
+ * enclosing scopes. */
+#ifndef LITRYN_EDIT_GENERAL_H
+#define LITRYN_EDIT_GENERAL_H
+
+#include "authored_edit.h"
+#include "litryn/syntax.h"
+
+typedef struct litryn_general_edit litryn_general_edit;
+
+typedef enum litryn_general_edit_kind
+{
+    /* The selection replaced by the typed text (none for Delete, Backspace or Cut): the earlier
+     * end's paragraph keeps its kind and takes the later end's kept text. */
+    LITRYN_GENERAL_EDIT_REPLACE = 0,
+    /* Enter over the selection: what it holds goes, each end keeping its own structure. */
+    LITRYN_GENERAL_EDIT_SPLIT
+} litryn_general_edit_kind;
+
+/* Plans the edit of the source bytes [start, end) of `source` at `revision`, whose current syntax
+ * tree is `syntax`: `text` (displayed text, UTF-8, `length` bytes; NULL and 0 for none) replacing
+ * them, or the split; a caret (start == end) takes typed text or the split. A range from one
+ * table cell to another of one table, or from a cell to text outside its table, clears the cells
+ * instead (EDITING "Clearing cells"); literal text a join moves is written for the body it comes
+ * into. *out is NULL when the source holds no form the general edit rewrites (the selection's ends
+ * in different root declarations, a range into a declaration's header, both ends in one literal
+ * body, maths, typed text holding a carriage return or what its literal body cannot hold, all of
+ * a caption's text deleted); a typed line feed is written `\newline`.
+ * The edits are ascending and disjoint, and the plan owns their bytes; there are none when a
+ * deletion's range, kept to a note's text, holds nothing. */
+litryn_result litryn_general_edit_plan(litryn_allocator, const litryn_source *source,
+                                       litryn_u64 revision, const litryn_syntax_tree *syntax,
+                                       size_t start, size_t end, const void *text, size_t length,
+                                       litryn_general_edit_kind kind,
+                                       litryn_authored_edit_line_ending ending,
+                                       litryn_general_edit **out);
+
+/* Whether `a` and `b` stand in one paragraph: in the same blocks (headings, `\block`s, quotes,
+ * items, notes, cells, …), whatever inline scopes hold either, with no blank line between: *same.
+ * Backspace or Delete reaching from one paragraph's text into another's joins the two rather than
+ * taking a cluster. */
+litryn_result litryn_general_edit_same_paragraph(const litryn_source *source, litryn_u64 revision,
+                                                 const litryn_syntax_tree *syntax, size_t a,
+                                                 size_t b, bool *same);
+
+/* Whether [from, to) holds one call alone, only blank bytes besides: *found, its extent in
+ * [*start, *end). Backspace or Delete beside such a call (an object standing apart) takes it
+ * whole (EDITING "The general edit"). */
+litryn_result litryn_general_edit_lone_call(const litryn_source *source, litryn_u64 revision,
+                                            const litryn_syntax_tree *syntax, size_t from,
+                                            size_t to, size_t *start, size_t *end, bool *found);
+
+size_t litryn_general_edit_count(const litryn_general_edit *);
+const litryn_source_edit *litryn_general_edit_edits(const litryn_general_edit *);
+/* The caret the edit leaves, in the bytes it makes. */
+litryn_authored_edit_post_selection litryn_general_edit_post(const litryn_general_edit *);
+
+/* The paragraph-scoped check: the paragraphs the edit rewrites, before and after it, each lexed,
+ * parsed and lowered alone inside the headers of the scopes holding them. *clean when the
+ * rewritten ones hold no syntax diagnostic or lowering issue more than they held and no retained
+ * `--` moves to or from a line's start. The whole document is never parsed again. */
+litryn_result litryn_general_edit_verify(const litryn_general_edit *, bool *clean);
+
+void litryn_general_edit_destroy(litryn_general_edit *);
+
+#endif

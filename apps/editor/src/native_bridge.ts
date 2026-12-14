@@ -1,0 +1,174 @@
+import type { CaretMove } from './core/visual_continuation';
+import type { TypedKind } from './core/typing_rest';
+import type { FrameTextState } from './edits/geometry';
+import type { ProblemMark } from './protocol';
+// Private native preview bridge. Dynamic Wasm observations stay at this boundary.
+export type NativePreview = {
+    publishing: () => readonly { readonly id: string; readonly overset: boolean }[] | null;
+    storage: () => Record<string, unknown>;
+    planReuse: () => number[] | null;
+    focusStory: (token: string, story: string, frame?: string) => boolean;
+    clearSelection?: () => void;
+    selectionState: () => {
+        story: string | null;
+        nativeSelection: { collapsed: boolean } | null;
+        focusPage: number | null;
+        pages: number;
+    };
+    deletionSelection: (
+        token: string,
+        forward: boolean,
+        count: number,
+    ) => { target: string[]; action: number; consumed: number } | null;
+    positionInput: (token: string) => boolean;
+    /** Moves the caret by a caret key carried while an edit landed, or one that waited for
+     * pending pages (an arrow, Home, End, PageUp, PageDown, or Ctrl+A as `a` with `unit`); false
+     * with no caret. `completed`: every page is exact, so it never waits for them again. */
+    moveCaret?: (token: string, move: CaretMove & { completed?: boolean }) => boolean;
+    inspectionSelection: (token: string) => string[] | null;
+    /** Moves the selection to native stops, in view; the keyboard comes too unless `take` is
+     * false. */
+    revealSelection: (
+        token: string,
+        target: string,
+        anchor: string,
+        focus: string,
+        take?: boolean,
+    ) => boolean;
+    /** Find's matches as [anchor, focus] stops, painted under the selection; [] clears them. */
+    findHighlights?: (token: string, ranges: readonly (readonly [string, string])[]) => number;
+    identity: { revision: string; publication: string; resources: string; generation: string };
+    focusInput: (token: string) => boolean;
+    /** The keyboard to the page's caret, or a caret placed at the first editable text when
+     * there is none; with `take` false the caret shows without the keyboard. */
+    focusOwner: (token: string, take?: boolean) => boolean;
+    /** The text position under client point (x, y) as a collapsed edit target of this
+     * publication, with the drop caret drawn there and the selection left as it is; null (no
+     * point, or no editable text there) takes the drop caret away. */
+    dropAt?: (token: string, x: number | null, y: number | null) => string[] | null;
+    commandSelection: (token: string) => string[] | null;
+    publication: string;
+    isActive: () => boolean;
+    /** The exact pages before the first pending one, of how many; null when every page is exact
+     * (PUBLISHING "Pending pages"). */
+    pendingPages?: () => { exact: number; pages: number } | null;
+    retire: (token: string, keepPaint?: boolean) => boolean;
+    adopted: (token: string, activate?: boolean, restore?: boolean) => boolean;
+    cancelInput: (token: string) => boolean;
+    inputReady?: (token: string) => boolean;
+    setFrameMap?: (
+        token: string,
+        frames: FrameTextState[] | null,
+        refused: (frame: string | null) => void,
+    ) => void;
+    observe: () => any;
+    /** Draws the problem marks (core/problem_marks.ts), with `boxes` the marks of problems no
+     * text stands in for; how many it held at the caret. */
+    problemMarks?: (
+        token: string,
+        typing: boolean,
+        sourceCaret: () => number | null,
+        boxes?: readonly MarkBox[],
+    ) => number;
+};
+/** A problem's box on the page (protocol's ProblemMark), with the UTF-8 range of the source its
+ * problem names, [start, length], which a click on it offers. */
+export type MarkBox = ProblemMark & { invocation: [number, number] };
+declare global {
+    interface Window {
+        litrynGlyphRescale?: (zoom: number) => void;
+        litrynPreviewInstallation?: {
+            version: number;
+            visualMetadata?: number;
+            sections?: number;
+            cancel: () => void;
+            frameRuns?: (
+                publication: string,
+                page: number,
+            ) => { paint: number; glyphs: number; rules: number }[] | null;
+            framePaints?: (
+                publication: string,
+                page: number,
+            ) => { paint: number; source: number }[] | null;
+            hideGlyphs?: (publication: string, page: number, indices: number[]) => boolean;
+            stage: (
+                html: string | import('./publication').PublicationSections,
+                url: string,
+                expected: { document: string; revision: string; publication: string },
+            ) => Promise<null | {
+                preview: NativePreview;
+                stats: {
+                    pages: number;
+                    reusedPages: number;
+                    parsedPages: number;
+                    reusedOutlines: number;
+                };
+                cancel: () => void;
+                commit: () => unknown;
+            }>;
+        };
+        litrynPreview?: NativePreview;
+        litrynPreviewReady?: Promise<void>;
+        litrynPreviewLifecycle?: { retire: () => void };
+        litrynEditorFrame?: {
+            createInspectionEngine: () => Promise<any>;
+            discardInspectionEngine: (engine: unknown) => void;
+            readerVerify: boolean;
+            pointer: (frame: Window) => void;
+            report: (frame: Window, text: string) => void;
+            submit: (
+                frame: Window,
+                target: string[],
+                action: number,
+                text: string,
+                typed?: boolean,
+            ) => Promise<{ committed: boolean; continuing?: boolean }>;
+            clipboard: (frame: Window, target: string[], cut: boolean) => Promise<void>;
+            /** The page's selection moved; false when the page leaves the keyboard where the
+             * person put it (a field of the shell). */
+            selection: (frame: Window) => boolean;
+            history: (frame: Window, redo: boolean) => void;
+            keydown: (frame: Window, event: KeyboardEvent) => boolean;
+            defer: (frame: Window, action: number) => void;
+            /** Whether the continuation holds input typed while an edit lands. */
+            continuing: (frame: Window) => boolean;
+            /** Input typed while an edit lands: text, a paste, an action or a cancel. */
+            pending: (frame: Window, kind: string, value?: unknown) => void;
+            /** A caret key whose move reaches a page still pending: made once every page is. */
+            complete: (frame: Window, move: CaretMove) => void;
+            /** The page's input field left focus. */
+            blurred: (frame: Window) => void;
+            ready: (frame: Window) => void;
+            /** A key typed on the page, for the editor's typing rest (core/typing_rest.ts). */
+            typed: (frame: Window, kind: TypedKind) => void;
+            /** A problem's mark clicked at a client point: its UTF-8 source range. */
+            problem: (frame: Window, invocation: [number, number], x: number, y: number) => void;
+        };
+        showSaveFilePicker?: (options: unknown) => Promise<{
+            name?: string;
+            createWritable: () => Promise<{
+                write: (data: Uint8Array) => Promise<void>;
+                close: () => Promise<void>;
+            }>;
+        }>;
+    }
+}
+
+declare global {
+    interface Window {
+        litrynFullPublication?: boolean;
+        /** Pages left pending stay so until the next turn of the session's queue: no completion
+         * is asked for meanwhile (core/session_queue.ts), so a check can see them. */
+        litrynCompletionHeld?: boolean;
+        /** The last page in the preview's viewport plus one, 0 before a page is shown
+         * (app/evaluated_preview.js). */
+        litrynViewportEnd?: () => number;
+        /** The page's caret layer (app/native_caret.js). */
+        litrynCaret?: {
+            typed(kind: TypedKind): void;
+            /** Typing rested: the caret blinks again from its shown phase. */
+            rested(): void;
+            state(): { x: number; y: number; height: number } | null;
+        };
+    }
+}
