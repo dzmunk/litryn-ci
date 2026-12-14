@@ -17,9 +17,9 @@
 // when chosen), one Undo step each; a refusal shows under the field that failed. A section's
 // count is how many of its fields the paragraph writes itself.
 import { hooked, make } from '../kit/dom';
-import { keepOptions } from '../kit/steady';
 import { type KitSection, panelSection } from '../kit/section';
 import { STYLE_FIELDS, STYLE_SECTIONS } from '../../edits/style_fields';
+import { DOCUMENT_STYLE } from '../../edits/styles';
 import type { UiContext } from '../shell/context';
 import { type Commit, committer, type Marked, type Refusal, refusal } from './field_commit';
 import { listFields, showListKind } from './list_fields';
@@ -37,6 +37,9 @@ import {
 import { type ParagraphFacts, type TextFacts, sameText, textFacts } from './paragraph_facts';
 import { type LinkMark, linkMark } from './shared_links';
 import { styleBar } from './style_bar';
+import { composerField } from './composer_field';
+import { swatchesOf } from './swatches';
+import type { Swatch } from '../kit/colour_well';
 
 interface TextProperties {
     readonly root: HTMLElement;
@@ -175,7 +178,11 @@ interface View {
     dropCap: (facts: ParagraphFacts | null) => void;
 }
 
-function show(view: View, text: TextFacts) {
+/** What the document gives the paragraph: its own values, where the styles leave a field empty,
+ * and the swatches a paint field offers. */
+type Document = { inForce: Readonly<Record<string, string>>; swatches: Swatch[] };
+
+function show(view: View, text: TextFacts, { inForce, swatches }: Document) {
     const facts = text.kind === 'ready' ? text.facts : null;
     view.note.textContent =
         text.kind === 'note'
@@ -193,9 +200,15 @@ function show(view: View, text: TextFacts) {
         const section = sectionFor(bound.name);
         if (origin?.origin === 'overridden') own.set(section, (own.get(section) ?? 0) + 1);
         if (bound.name === 'first-line-style') firstLineChoices(bound, facts);
+        bound.field.setSwatches?.(swatches);
         // Only a heading or a block takes it (LANGUAGE §4).
         if (bound.name === 'indent-after') bound.field.element.hidden = facts.indentAfter === null;
-        showField(bound, facts.values[bound.name] ?? '', facts.mixed.has(bound.name));
+        showField(
+            bound,
+            facts.values[bound.name] ?? '',
+            facts.mixed.has(bound.name),
+            facts.effective[bound.name] ?? inForce[bound.name],
+        );
         view.links.get(bound.name)?.set(facts.links[bound.name], facts.computed[bound.name]);
         // A list's fields have none outside a list.
         if (origin) bound.origin.set(origin.origin, origin.source);
@@ -215,9 +228,10 @@ function show(view: View, text: TextFacts) {
 function firstLineChoices(bound: Bound, facts: ParagraphFacts) {
     const own = facts.values['first-line-style'] ?? '';
     const names = own && !facts.styles.includes(own) ? [...facts.styles, own] : facts.styles;
-    const select = bound.field.control as HTMLSelectElement;
-    keepOptions(select, [['', ''], ...names.map((n) => [n, n] as const)]);
-    select.options[0]!.disabled = true;
+    bound.field.setChoices?.([
+        { value: '', label: '', disabled: true },
+        ...names.map((n) => ({ value: n, label: n })),
+    ]);
 }
 
 /** A section's fields, by its title. */
@@ -264,7 +278,11 @@ function sectionsOf(actions: (lineOf: (name: string) => Refusal) => FieldActions
     return { lines, sections, bound, dropCap };
 }
 
-export function createTextProperties(ui: UiContext): TextProperties {
+/** `why` is Why here? and its answer, which end Justification as the mockup places them. */
+export function createTextProperties(
+    ui: UiContext,
+    why: readonly HTMLElement[] = [],
+): TextProperties {
     const root = make('div', 'properties');
     root.dataset.test = 'properties.text';
     let facts: ParagraphFacts | null = null;
@@ -281,6 +299,13 @@ export function createTextProperties(ui: UiContext): TextProperties {
         actionsFor(ui, shown, lineOf, (name) => links.get(name)),
     );
     links = linkMarks(ui, shown, bound, (name) => lines.get(sectionFor(name))!);
+    // Composer stands above Justification's line penalty.
+    const composer = composerField(ui, shown, () => lines.get('Justification')!);
+    const justification = sections.get('Justification')!.body;
+    justification.querySelector('[data-test-key="scoring.line-penalty"]')?.before(composer.element);
+    const foot = make('div', 'properties__why');
+    foot.append(...why);
+    if (why.length) justification.append(foot);
     root.append(bar.element, styleError.element, note, ...sections.values());
     const view = { bound, links, note, sections, dropCap };
     const unwatch = [
@@ -290,7 +315,12 @@ export function createTextProperties(ui: UiContext): TextProperties {
                 facts = next.kind === 'ready' ? next.facts : null;
                 root.dataset.revision = facts?.key ?? '';
                 bar.show(facts);
-                show(view, next);
+                composer.show(facts);
+                // What the paragraph resolves to stands, muted, for a field nothing round it
+                // writes; what the document writes where the publication gives none.
+                const state = ui.store.get();
+                const written = state.model.publishing?.written?.[DOCUMENT_STYLE];
+                show(view, next, { inForce: written ?? {}, swatches: swatchesOf(state) });
             },
             sameText,
         ),

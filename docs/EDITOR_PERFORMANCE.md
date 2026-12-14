@@ -325,28 +325,23 @@ visit in the same tab, and fails when a number exceeds `apps/editor/load-budget.
 lowers the budgets to the measured numbers with headroom, never raising one). The gate runs it
 on both routes in both browsers: the native route in the acceptance lane, the browser-engine route
 in the browser-engine lane (`tests/journeys.json`). Bytes are the app's
-own assets fetched before the first publication is shown, the same on both routes and browsers:
-the page 117,497, scripts 816,172 (`app.js` and the chunks it imports), stylesheet 46,967 and the
-two preloaded faces 93,556, 1,074,192 in all. Times in ms from the navigation, one run per lane on
-the second machine, 4 December 2026:
+own assets fetched before the first publication is shown, the same in both browsers; the native
+route serves them plain, the browser-engine route in Brotli. Measured on 14 December 2026, with
+their budgets:
 
-The native route's stylesheet budget, 52,224 bytes, carries the workspace rebuild's new controls
-while the controls they replace are still served: each surface rebuilt on the kit deletes the
-styles of the one it replaces, and when the rebuild ends the budget returns to 49,152 bytes or
-lower (the stylesheet measured 50,808 bytes with the kit's colour well, icon group and section
-switch). The browser-engine route's stylesheet budget, 8,704 bytes of Brotli, carries the same
-controls, is as temporary and returns with it to 8,192 bytes or lower.
+| Bytes | Native | Budget | Browser engine | Budget |
+| --- | --- | --- | --- | --- |
+| Page | 62,614 | 64,512 | 7,619 | 8,192 |
+| Scripts | 848,503 | 866,304 | 234,042 | 236,544 |
+| Stylesheet | 45,753 | 47,104 | 8,171 | 8,192 |
+| Preloaded faces | 93,556 | 96,256 | 93,556 | 96,256 |
+| All | 1,050,426 | 1,072,128 | 343,388 | 351,232 |
 
-The browser-engine route's byte budgets went unrun until the gate's browser-engine lane took the
-load journey, which now keeps them honest: they follow the native route's approved raises (script
-892,928 to 960,512 bytes, +7.57 %; stylesheet 49,152 to 52,224, +6.25 %), to a script budget of
-254,448 bytes, a stylesheet of 8,704 and 370,672 in all. On 10 December 2026, with the project
-reader loading only when a project is opened, that route measured 244,993 bytes of script, 8,614 of
-stylesheet and 359,216 in all; the native route's scripts measured 886,766 bytes.
+The scripts are two requests, `app.js` and the first view's one chunk, which the budget holds on
+both routes. A part's styles are in `style.css` only where the first view shows the part: one that
+loads later brings its own ([EDITOR_APP](EDITOR_APP.md)).
 
-The first load's scripts are two requests, `app.js` and the first view's one chunk, which the
-budget holds on both routes; on 9 December 2026 they were 923,713 bytes on the native route in
-Firefox, with Layers and the Outline's tree loading when their tabs first show.
+Times in ms from the navigation, one run per lane on the second machine, 4 December 2026:
 
 | Lane | First paint | First editable | Repeat paint | Repeat editable |
 | --- | --- | --- | --- | --- |

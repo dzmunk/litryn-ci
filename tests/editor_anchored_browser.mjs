@@ -26,6 +26,7 @@ import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import {
+    chooseValue,
     clickExample,
     pdfCheck,
     queriesQuiet,
@@ -102,36 +103,7 @@ try {
         };
         // A select changed with the keyboard, as a person does: the arrows pass over disabled
         // options, so the steps count the enabled ones before it.
-        const choose = async (selector, value) => {
-            await b.reveal(selector);
-            const index = await b.evaluate(
-                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].filter(o=>!o.disabled).findIndex(o=>o.value===${JSON.stringify(value)})})()`,
-            );
-            assert(index >= 0, `${selector} offers ${value}`);
-            await b.key('Home');
-            for (let i = 0; i < index; i++) await b.key('ArrowDown');
-            // Before Tab: whether the keys reached the select (it is focused and holds the value).
-            const keyed = await b.evaluate(
-                `(()=>{const e=document.querySelector(${JSON.stringify(selector)}),a=document.activeElement;return{value:e?.value,focused:a===e,active:a?(a.dataset?.test??a.tagName):null}})()`,
-            );
-            await b.key('Tab');
-            await b
-                .wait(() =>
-                    b.evaluate(
-                        `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
-                    ),
-                )
-                .catch(async (error) => {
-                    // The control as the keys left it: its value, whether it is the one focused
-                    // (or was replaced), and what it offers.
-                    const shown = await b.evaluate(
-                        `(()=>{const e=document.querySelector(${JSON.stringify(selector)}),a=document.activeElement;return{value:e?.value,disabled:e?.disabled,connected:e?.isConnected,active:a?(a.dataset?.test??a.tagName):null,options:[...(e?.options??[])].map((o)=>o.value+(o.disabled?'(off)':''))}})()`,
-                    );
-                    throw Error(
-                        `${error.message}: ${selector} ${JSON.stringify(shown)}, before Tab ${JSON.stringify(keyed)}`,
-                    );
-                });
-        };
+        const choose = (selector, value) => chooseValue(b, selector, value);
         // A click in the page placed a collapsed native caret (diagnosed when it did not).
         const caretPlaced = async () => {
             try {
@@ -447,11 +419,12 @@ try {
         stage = 'Backspace after an object in its line removes its whole command';
         const can = '\\group(alt: "Red can"){\\can} ';
         assert(example.includes(can));
-        // The can: the smallest shape painted in its rust, scrolled into view (the steps before
-        // left the second page in view). A click in its right half puts the caret after it, its
-        // cell's nearer edge.
+        // The can: the smallest shape painted in its rust, not through a group's opacity (the
+        // faded can's), the first in page order of the cans drawn alike (the text's own, before
+        // the table's), scrolled into view (the steps before left the second page in view). A
+        // click in its right half puts the caret after it, its cell's nearer edge.
         const after = await b.evaluate(
-            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(180, 80, 40)')continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{x:o.x+best.right-best.width/4,y:o.y+best.top+best.height/2,width:best.width}})()`,
+            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(180, 80, 40)')continue;let faded=false;for(let n=e;n&&n.tagName!=='svg';n=n.parentElement)faded||=Number(getComputedStyle(n).opacity)<1||Number(n.getAttribute('opacity')??1)<1;if(faded)continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width-0.5)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{x:o.x+best.right-best.width/4,y:o.y+best.top+best.height/2,width:best.width}})()`,
         );
         assert(after, 'the red can is painted');
         await b.click(after.x, after.y);
@@ -534,10 +507,11 @@ try {
         stage = 'Backspace after an artwork use in its line removes the whole use';
         const cone = '\\cone(alt: "Green cone") ';
         assert(example.includes(cone));
-        // The cone: the smallest shape painted in its green (the post is larger), scrolled into
-        // view; a click in its right half puts the caret after it.
+        // The cone: the smallest shape painted in its green (the post is larger), the first in page
+        // order of the cones drawn alike, scrolled into view; a click in its right half puts the
+        // caret after it.
         const coneAfter = await b.evaluate(
-            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(40, 120, 70)')continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{x:o.x+best.right-best.width/4,y:o.y+best.top+best.height/2}})()`,
+            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(40, 120, 70)')continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width-0.5)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{x:o.x+best.right-best.width/4,y:o.y+best.top+best.height/2}})()`,
         );
         assert(coneAfter, 'the green cone is painted');
         await b.click(coneAfter.x, coneAfter.y);
@@ -555,7 +529,7 @@ try {
         // before it, the space before the cone staying where it is written, ending the paragraph
         // before (EDITING "Enter").
         const coneBefore = await b.evaluate(
-            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(40, 120, 70)')continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{x:o.x+best.left+best.width/4,y:o.y+best.top+best.height/2}})()`,
+            `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=f.getBoundingClientRect();let found=null,width=0;for(const e of f.contentDocument.querySelectorAll('svg.page path,svg.page rect')){const c=getComputedStyle(e).fill;if(c!=='rgb(40, 120, 70)')continue;const r=e.getBoundingClientRect();if(r.width>0&&(!found||r.width<width-0.5)){found=e;width=r.width}}if(!found)return null;found.scrollIntoView({block:'center'});const best=found.getBoundingClientRect();return{x:o.x+best.left+best.width/4,y:o.y+best.top+best.height/2}})()`,
         );
         assert(coneBefore, 'the green cone is painted');
         await b.click(coneBefore.x, coneBefore.y);
@@ -782,7 +756,7 @@ try {
         await b
             .wait(async () => {
                 const [toggle, list] = await b.evaluate(problems);
-                return /^Problems \(1\)/.test(toggle) && list.includes('No style has this name');
+                return /^1 problem\b/.test(toggle) && list.includes('No style has this name');
             })
             .catch(async (error) => {
                 const host = await state();
@@ -1029,16 +1003,18 @@ try {
             b.evaluate(
                 `document.querySelector(${JSON.stringify(rowOf(key))})?.getAttribute('aria-pressed')==='true'`,
             );
-        // The can's handle wholly inside the page view.
+        // The can's handle wholly inside the page view, less its scroll bars.
         const canShown = () =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,h=f.contentDocument.querySelector('[data-publishing-free=${JSON.stringify(canKey)}] rect');if(!h)return false;const r=h.getBoundingClientRect();return r.top>=0&&r.left>=0&&r.bottom<=w.innerHeight&&r.right<=w.innerWidth})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow,h=f.contentDocument.querySelector('[data-publishing-free=${JSON.stringify(canKey)}] rect');if(!h)return false;const r=h.getBoundingClientRect(),v=w.document.documentElement;return r.top>=0&&r.left>=0&&r.bottom<=v.clientHeight&&r.right<=v.clientWidth})()`,
             );
         const awayFromCan = async () => {
             await click(rowOf(starKey));
             await b.wait(() => chosen(starKey));
+            // No part of the can in view (a view showing any of it stays where it is): the top,
+            // or, where the window is tall enough to show part of it there, just past it.
             await b.evaluate(
-                `document.querySelector(${jsHook('preview.frame')}).contentWindow.scrollTo(0,0)`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),w=f.contentWindow;w.scrollTo(0,0);const r=f.contentDocument.querySelector('[data-publishing-free=${JSON.stringify(canKey)}] rect')?.getBoundingClientRect();if(r&&r.bottom>0&&r.top<w.document.documentElement.clientHeight)w.scrollBy(0,r.bottom+1)})()`,
             );
             await b.wait(async () => !(await canShown()));
         };

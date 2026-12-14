@@ -5663,6 +5663,55 @@ static bool core_counted(litryn_authored_core_form form)
            form == LITRYN_AUTHORED_CORE_EQUATION;
 }
 
+litryn_result litryn_live_paragraph_resolve(litryn_live_session *s, litryn_live_edit_target id,
+                                            litryn_live_paragraph_values *out)
+{
+    if (!out)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    *out = (litryn_live_paragraph_values){0};
+    native_selection proof;
+    litryn_result r = litryn_live_selection_get(s, id, &proof);
+    if (r != LITRYN_OK)
+    {
+        return r;
+    }
+    const size_t index = litryn_live_selection_paragraph(&proof, proof.first_target);
+    if (index != litryn_live_selection_paragraph(&proof, proof.last_target))
+    {
+        return LITRYN_OK;
+    }
+    const size_t context =
+        index < proof.view.paragraph_count ? proof.view.paragraphs[index].context : SIZE_MAX;
+    if (context >= proof.view.context_count)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    const litryn_typography_context *c = &proof.view.contexts[context];
+    const litryn_typography_values *v = c->values;
+    const litryn_publishing_paragraph *p = c->paragraph_defaults;
+    if (!v || !p || v->font_family.offset > proof.view.context_text_length ||
+        v->font_family.length > proof.view.context_text_length - v->font_family.offset)
+    {
+        return LITRYN_ERROR_INVALID_ARGUMENT;
+    }
+    out->known = true;
+    out->font_family = proof.view.context_text + v->font_family.offset;
+    out->font_family_length = v->font_family.length;
+    out->font_size = v->font_size;
+    out->baseline_shift = v->baseline_shift;
+    out->tracking = v->tracking;
+    /* The regular weight is kept as zero (litryn_typography_weight). */
+    out->weight = v->weight ? v->weight : 400;
+    out->leading = (p->specified >> LITRYN_PUBLISHING_LEADING) & 1;
+    memcpy(out->lengths, p->lengths, sizeof(out->lengths));
+    out->start_indent = p->start_indent;
+    out->first_indent = p->first_indent;
+    out->end_indent = p->end_indent;
+    return LITRYN_OK;
+}
+
 litryn_result litryn_live_paragraph_list(litryn_live_session *s, litryn_live_edit_target id,
                                          litryn_source_id *source, litryn_authored_handle *list)
 {

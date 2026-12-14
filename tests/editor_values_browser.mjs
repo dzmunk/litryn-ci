@@ -9,12 +9,15 @@ import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
 import { launchBrowserEditor } from '../tools/editor_browser.mjs';
 import {
+    chooseValue,
     closeEditStyle,
+    openAdvanced,
     openEditStyle,
+    selectObject,
     setStyleField,
     withEditorBrowser,
 } from './editor_browser_driver.mjs';
-import { hook, hookKey, jsHook } from './editor_hooks.mjs';
+import { fieldControl, hook, hookKey, jsFieldControl, jsHook } from './editor_hooks.mjs';
 import { temporaryDirectory } from './temporary_directory.mjs';
 
 const [worker, browser = 'google-chrome', route = 'native'] = process.argv.slice(2);
@@ -68,7 +71,7 @@ try {
                 .wait(async () => (await source()) === expected)
                 .catch(async (error) => {
                     const seen = await b.evaluate(
-                        `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,action:document.querySelector(${jsHook('properties.action-error')})?.textContent,canvas:document.querySelector(${jsHook('canvas.error')})?.textContent,graphic:document.querySelector(${jsHook('graphic.choice')})?.value,swatches:[...document.querySelectorAll(${jsHook('graphic.swatches', ' button')})].map((s)=>s.dataset.swatch+(s.disabled?':disabled':'')),pressed:[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[aria-pressed=true]')].map((e)=>e.getAttribute('data-publishing-object')),queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
+                        `JSON.stringify({notice:document.querySelector(${jsHook('status.notice')})?.textContent,action:document.querySelector(${jsHook('properties.action-error')})?.textContent,canvas:document.querySelector(${jsHook('canvas.error')})?.textContent,graphic:document.querySelector(${jsHook('properties.graphic')})?.dataset.testKey,fill:document.querySelector(${jsFieldControl('graphic.fill')})?.value,pressed:[...document.querySelector(${jsHook('preview.frame')}).contentDocument.querySelectorAll('[aria-pressed=true]')].map((e)=>e.getAttribute('data-publishing-object')),queue:JSON.parse(document.querySelector(${jsHook('problems.diagnostics')})?.textContent||'{}').queue??null})`,
                     );
                     throw Error(
                         `the source never came: ${seen} source ${JSON.stringify(await source())}`,
@@ -85,10 +88,11 @@ try {
             await b.clickElement(selector);
         };
         // A frame's handle in the page: the rectangle the canvas draws for its selection.
-        // A drawn shape has no id: its handle is found by where it stands, in inches.
+        // A drawn shape has no id: its handle is found by where it stands, in inches, scrolled
+        // into the canvas's view and pressed where it shows, as `handle` below.
         const handleAt = (x, y) =>
             b.evaluate(
-                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=[...f.contentDocument.querySelectorAll('[data-publishing-object] rect')].find(r=>Math.abs(Number(r.getAttribute('x'))-${x})<0.01&&Math.abs(Number(r.getAttribute('y'))-${y})<0.01);if(!o)return null;const a=f.getBoundingClientRect(),r=o.getBoundingClientRect();return {x:a.x+r.x+r.width/2,y:a.y+r.y+r.height/2}})()`,
+                `(()=>{const f=document.querySelector(${jsHook('preview.frame')}),o=[...f.contentDocument.querySelectorAll('[data-publishing-object] rect')].find(r=>Math.abs(Number(r.getAttribute('x'))-${x})<0.01&&Math.abs(Number(r.getAttribute('y'))-${y})<0.01);if(!o)return null;o.scrollIntoView({block:'nearest',inline:'nearest'});const a=f.getBoundingClientRect(),r=o.getBoundingClientRect(),x0=Math.max(r.left,0),x1=Math.min(r.right,f.clientWidth),y0=Math.max(r.top,0),y1=Math.min(r.bottom,f.clientHeight);if(x1<=x0||y1<=y0)return null;return {x:a.x+(x0+x1)/2,y:a.y+(y0+y1)/2}})()`,
             );
         // The centre of the part of it the canvas shows: a frame partly below the canvas's visible
         // area (a short window, a taller status bar) is pressed where it can be seen, never at a
@@ -102,18 +106,7 @@ try {
             await until(expected);
         };
         const choose = async (selector, value) => {
-            await b.reveal(selector);
-            await b.wait(() =>
-                b.evaluate(
-                    `(()=>{const e=document.querySelector(${JSON.stringify(selector)});return !!e&&!e.matches(':disabled')&&[...e.options].some(o=>o.value===${JSON.stringify(value)})})()`,
-                ),
-            );
-            const index = await b.evaluate(
-                `(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.focus();return [...e.options].findIndex(o=>o.value===${JSON.stringify(value)})})()`,
-            );
-            await b.key('Home');
-            for (let i = 0; i < index; i++) await b.key('ArrowDown');
-            await b.key('Tab');
+            await chooseValue(b, selector, value);
             await b.wait(() =>
                 b.evaluate(
                     `document.querySelector(${JSON.stringify(selector)}).value===${JSON.stringify(value)}`,
@@ -281,8 +274,16 @@ try {
         await b.wait(async () => (await handleAt(12 / 25.4, 30 / 25.4)) !== null);
         const marker = await handleAt(12 / 25.4, 30 / 25.4);
         await b.click(marker.x, marker.y);
-        await b.wait(() => shown(`${hook('graphic.swatches')} [data-swatch="sand"]`));
-        await click(`${hook('graphic.swatches')} [data-swatch="sand"]`);
+        // A shape's Colour takes a swatch by its name: one edit of its fill.
+        const colour = async (name) => {
+            const field = fieldControl('graphic.fill');
+            await b.reveal(field);
+            await b.wait(() => shown(field));
+            await b.evaluate(
+                `(()=>{const e=document.querySelector(${JSON.stringify(field)});e.value=${JSON.stringify(name)};e.dispatchEvent(new Event('change',{bubbles:true}))})()`,
+            );
+        };
+        await colour('sand');
         const sanded = swatched.replace(
             'width: 8mm, height: 8mm, fill: rust)',
             'width: 8mm, height: 8mm, fill: sand)',
@@ -290,7 +291,7 @@ try {
         await until(sanded);
         await undo(swatched);
         // A gradient is a swatch too: the marker filled with the sky.
-        await click(`${hook('graphic.swatches')} [data-swatch="sky"]`);
+        await colour('sky');
         await until(
             swatched.replace(
                 'width: 8mm, height: 8mm, fill: rust)',
@@ -311,8 +312,7 @@ try {
         );
         assert(rule, 'the rule has a handle');
         await b.click(rule.x, rule.y);
-        await b.wait(() => shown(`${hook('graphic.swatches')} [data-swatch="dusk"]`));
-        await click(`${hook('graphic.swatches')} [data-swatch="dusk"]`);
+        await colour('dusk');
         await until(
             swatched.replace(
                 'stroke: (paint: \\tint(rust, amount: 50%), width: 0.5pt)',
@@ -386,15 +386,13 @@ try {
         if (!(await b.evaluate(`document.querySelector(${jsHook('properties.panel')}).hidden`)))
             await click(hook('properties.toggle'));
         await click(hook('properties.toggle'));
-        if (!(await b.evaluate(`document.querySelector(${jsHook('properties.advanced')}).open`)))
-            await click(`${hook('properties.advanced')}>summary`);
-        await choose(hook('story.choice'), '@legend');
-        await choose(hook('frame.choice'), 'legend');
-        await choose(hook('frame.edge'), 'top');
-        const edgePaint = hook('frame.edge-paint');
+        await openAdvanced(b);
+        await selectObject(b, 'legend');
+        await choose(fieldControl('frame.edge'), 'top');
+        const edgePaint = fieldControl('frame.edge-paint');
         await b.wait(() =>
             b.evaluate(
-                `(()=>{const e=document.querySelector('${edgePaint}');return !!e&&!e.disabled&&[...e.options].some(o=>o.value==='dusk')})()`,
+                `(()=>{const e=document.querySelector('${edgePaint}');return !!e&&!e.disabled})()`,
             ),
         );
         const edgeStep = (await state()).cursor;
@@ -509,12 +507,12 @@ try {
         await b.click(leafBox.x, leafBox.y);
         await b.wait(() =>
             b.evaluate(
-                `(()=>{const e=document.querySelector(${jsHook('graphic.stroke-paint')});return !!e&&!e.disabled&&e.value==='none'&&document.querySelector(${jsHook('graphic.line-width')}).disabled})()`,
+                `(()=>{const e=document.querySelector(${jsFieldControl('graphic.stroke-paint')});return !!e&&!e.disabled&&e.value==='none'&&document.querySelector(${jsFieldControl('graphic.line-width')}).disabled})()`,
             ),
         );
         // Set at once: an arrow key on a closed select changes it, and each change is an edit.
         await b.evaluate(
-            `(()=>{const e=document.querySelector(${jsHook('graphic.stroke-paint')});e.value='ink';e.dispatchEvent(new Event('change'))})()`,
+            `(()=>{const e=document.querySelector(${jsFieldControl('graphic.stroke-paint')});e.value='ink';e.dispatchEvent(new Event('change'))})()`,
         );
         await until(
             boxes.replace(
@@ -523,7 +521,7 @@ try {
             ),
         );
         await b.wait(() =>
-            b.evaluate(`!document.querySelector(${jsHook('graphic.line-width')}).disabled`),
+            b.evaluate(`!document.querySelector(${jsFieldControl('graphic.line-width')}).disabled`),
         );
         await undo(boxes);
         // One corner from the shape inspector (Boxes step 1): Corners Top right
@@ -534,15 +532,15 @@ try {
         const sandBox = await handleAt(12 / 25.4, 12 / 25.4);
         await b.click(sandBox.x, sandBox.y);
         await b.evaluate(
-            `(()=>{const e=document.querySelector(${jsHook('graphic.corner-which')});e.value='top-right';e.dispatchEvent(new Event('change'))})()`,
+            `(()=>{const e=document.querySelector(${jsFieldControl('graphic.corner-which')});e.value='top-right';e.dispatchEvent(new Event('change'))})()`,
         );
         await b.wait(() =>
             b.evaluate(
-                `(()=>{const e=document.querySelector(${jsHook('graphic.corner')});return !e.disabled&&e.value==='11.3386'})()`,
+                `(()=>{const e=document.querySelector(${jsFieldControl('graphic.corner')});return !e.disabled&&e.value==='11.3386'})()`,
             ),
         );
         await b.evaluate(
-            `(()=>{const e=document.querySelector(${jsHook('graphic.corner')});e.value='0';e.dispatchEvent(new Event('change'))})()`,
+            `(()=>{const e=document.querySelector(${jsFieldControl('graphic.corner')});e.value='0';e.dispatchEvent(new Event('change'))})()`,
         );
         await until(
             boxes.replace(
@@ -552,7 +550,7 @@ try {
         );
         await undo(boxes);
         await b.evaluate(
-            `(()=>{const e=document.querySelector(${jsHook('graphic.corner-which')});e.value='all';e.dispatchEvent(new Event('change'))})()`,
+            `(()=>{const e=document.querySelector(${jsFieldControl('graphic.corner-which')});e.value='all';e.dispatchEvent(new Event('change'))})()`,
         );
         // Duplicate copies the stadium's own bytes a quarter inch on (Boxes step 11): its corner
         // and its whole stroke record are kept, the copy just after it.

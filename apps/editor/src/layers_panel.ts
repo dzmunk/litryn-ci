@@ -1,4 +1,6 @@
 import { $ } from './dom';
+import layersCss from './ui/pages/layers.css?text';
+import { adoptSheet } from './ui/kit/adopt_sheet';
 import { clearDrafts, writeChecked, writeField } from './form_draft';
 import { paintOf } from './edits/paint_values';
 import {
@@ -26,6 +28,10 @@ import { placeForm } from './layers_place';
 import { eyeButton, layerRowMenu, lockButton } from './ui/pages/layer_row';
 import type { Events, ObjectAction } from './state/events';
 import { say, shown } from './messages/say';
+
+// The panel's stylesheet comes with it; the tab shows once it is adopted (style.css).
+adoptSheet(layersCss);
+$('layers').dataset.styled = '';
 
 type Layer = PublishingState['layers'][number];
 type Box = { page: number; left: number; top: number; right: number; bottom: number };

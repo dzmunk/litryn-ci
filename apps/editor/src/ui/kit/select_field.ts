@@ -1,28 +1,55 @@
-// A choice from a list, as a native select; a null value is mixed.
-import { type Hooked, make } from './dom';
+// A choice from a list, as a kit dropdown (dropdown.ts) in a field: the label, then the value and
+// its menu. The control is the dropdown's trigger, which holds the value as a select does; a null
+// value is mixed. `setChoices` replaces the list when it differs.
+import type { Hooked } from './dom';
+import { type DropdownChoice, type KitChoice, dropdown } from './dropdown';
 import { type KitField, fieldShell } from './field';
-import type { Choice } from './segmented';
+
+export type KitSelectField = KitField<KitChoice> & {
+    /** Replaces the choices when they differ; true when they did. */
+    setChoices(choices: readonly DropdownChoice[]): boolean;
+};
 
 export function selectField(
     options: Hooked & {
         label: string;
-        choices: Choice[];
+        choices: readonly DropdownChoice[];
         value?: string | null;
+        /** Shown muted while nothing is chosen: the value in force. */
+        placeholder?: string;
         onChange?: (value: string) => void;
     },
-): KitField<HTMLSelectElement> {
-    const select = make('select', 'kit-field__input kit-field__input--select');
-    for (const choice of options.choices) {
-        const o = make('option', undefined, choice.label);
-        o.value = choice.value;
-        select.append(o);
-    }
-    const field = fieldShell(options.label, select, options.test);
-    if (options.value === null) field.setMixed(true);
-    else if (options.value !== undefined) select.value = options.value;
-    select.addEventListener('change', () => {
-        field.setMixed(false);
-        options.onChange?.(select.value);
+): KitSelectField {
+    let choices = options.choices;
+    const list = dropdown({
+        label: options.label,
+        choices: () => choices,
+        placeholder: options.placeholder,
+        value: options.value === undefined ? (choices[0]?.value ?? '') : options.value,
+        onChange: (value) => {
+            field.element.removeAttribute('data-mixed');
+            options.onChange?.(value);
+        },
     });
-    return field;
+    const field = fieldShell(options.label, list.trigger, options.test);
+    // The shell placed the trigger in its row: it goes back in front of its menu.
+    list.prepend(list.trigger);
+    list.classList.add('kit-field__choice');
+    field.row.prepend(list);
+    const mixed = field.setMixed;
+    if (options.value === null) mixed(true);
+    return Object.assign(field, {
+        setMixed(on: boolean) {
+            mixed(on);
+            if (on) list.value = null;
+        },
+        setChoices(next: readonly DropdownChoice[]) {
+            const key = (c: readonly DropdownChoice[]) =>
+                JSON.stringify(c.map((x) => [x.value, x.label, !!x.disabled, x.reason ?? '']));
+            if (key(next) === key(choices)) return false;
+            choices = next;
+            list.value = list.value;
+            return true;
+        },
+    });
 }

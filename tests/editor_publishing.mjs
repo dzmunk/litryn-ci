@@ -23,6 +23,12 @@ globalThis.ResizeObserver = class {
     observe() {}
     disconnect() {}
 };
+// No page row is ever on screen here: no thumbnail is drawn.
+globalThis.IntersectionObserver = class {
+    observe() {}
+    unobserve() {}
+    disconnect() {}
+};
 const deferred = () => {
     let resolve, reject;
     const promise = new Promise((r, j) => {
@@ -448,6 +454,11 @@ class Element extends EventTarget {
     }
     // The Outline's tree stands before its note.
     before() {}
+    // A page row's icons are markup the DOM would parse: none is read here.
+    insertAdjacentHTML() {}
+    prepend(...children) {
+        this.children.unshift(...children);
+    }
     setAttribute(name, value) {
         this.attributes.set(name, String(value));
     }
@@ -505,8 +516,16 @@ const selections = [],
     composers = [],
     typographyReads = [];
 let outlineReads = 0;
+// The handlers the panel listens with, by event, to call as the root's events would.
+const listeners = new Map();
 const panelPorts = {
-    events: { on: () => () => {}, emit: () => false },
+    events: {
+        on: (name, fn) => {
+            listeners.set(name, fn);
+            return () => {};
+        },
+        emit: () => false,
+    },
     // The root's store and registry, as far as the panels read them.
     store: {
         get: () => ({
@@ -798,41 +817,6 @@ panelPorts.current = state();
 await refresh();
 panelPorts.upToDate = () => false;
 delete panelPorts.frame.contentWindow.litrynPreview;
-// Real frame form captures exact values before the source barrier. Invalid local
-// spellings refuse before dispatch rather than making transport uncertain.
-selectGate = deferred();
-element('publishing-x').value = '1.5';
-element('publishing-width').value = '7/2';
-element('publishing-frame-form').dispatchEvent(new Event('submit', { cancelable: true }));
-assert.deepEqual(composers.at(-1), [
-    {
-        kind: 'frame-geometry',
-        frame: 'f',
-        values: {
-            x: { numerator: '3', denominator: '2' },
-            y: { numerator: '1', denominator: '1' },
-            width: { numerator: '7', denominator: '2' },
-            height: { numerator: '2', denominator: '1' },
-            inset: { numerator: '0', denominator: '1' },
-            gutter: { numerator: '0', denominator: '1' },
-        },
-        unit: 'in',
-    },
-    '1',
-    '1',
-]);
-element('publishing-x').value = '9';
-selectGate.reject(new Refusal('frame source superseded'));
-await drain();
-assert.match(element('publishing-action-error').textContent, /frame source superseded/);
-for (const bad of ['-1', '1/0', '1em', '18446744073709551616', '1.0000000000001']) {
-    const before = composers.length;
-    element('publishing-x').value = bad;
-    element('publishing-frame-form').dispatchEvent(new Event('submit', { cancelable: true }));
-    await drain();
-    assert.equal(composers.length, before);
-    assert(element('publishing-action-error').textContent);
-}
 // An old-document completion cannot write feedback into a newly opened document.
 selectGate = deferred();
 element('publishing-story-form').dispatchEvent(new Event('submit', { cancelable: true }));
@@ -916,6 +900,8 @@ class SvgElement {
         this.listeners = new Map();
         this.captured = null;
     }
+    // Choosing a page in Pages scrolls it into view.
+    scrollIntoView() {}
     setAttribute(name, value) {
         this.attrs[name] = value;
     }
@@ -1563,31 +1549,37 @@ console.log(
     'PASS story capacity panel: current overset, stale results unavailable, recovery and story controls',
 );
 
+// Page › Move Page Earlier or Later on the page chosen in Pages: what it said, '' when it moved.
+const pageMove = (action) => new Promise((done) => listeners.get('page-action')({ action, done }));
+// Each row's button (a run's first row leads with the run's head).
+const pageRows = () =>
+    element('page-list').children.map((li) =>
+        li.children.find((child) => child.dataset?.test === 'pages.select'),
+    );
+const choosePage = (index) => pageRows()[index].dispatchEvent(new Event('click'));
+const chosenPage = () =>
+    pageRows().findIndex((button) => button.getAttribute('aria-current') === 'page');
+
 // Exact page intent is captured by the real panel; queries do not acknowledge it.
 graph.pages.push({ ...graph.pages[0], id: 'q' }, { ...graph.pages[0], id: 'r' });
 panelPorts.current = state('page-order');
 await refresh();
-assert(element('publishing-page-earlier').disabled);
-assert(!element('publishing-page-later').disabled);
-const pageSubmit = (direction) => {
-    const e = new Event('submit', { cancelable: true });
-    Object.defineProperty(e, 'submitter', { value: { getAttribute: () => direction } });
-    element('publishing-page-form').dispatchEvent(e);
-};
+choosePage(0);
+assert.match(await pageMove('earlier'), /neighbour|first|last/);
 selectGate = deferred();
-pageSubmit('later');
+let moved = pageMove('later');
 assert.deepEqual(composers.at(-1), [
     { kind: 'page-order', order: ['q', 'p', 'r'] },
     'page-order',
     '1',
 ]);
-element('publishing-page-order').value = 'r';
 selectGate.reject(new Refusal('Source changed before page move'));
+assert.match(await moved, /Source changed/);
 await drain();
 await refresh();
 assert.match(element('publishing-action-error').textContent, /Source changed/);
-assert(element('publishing-page-later').disabled);
-assert(!element('publishing-page-earlier').disabled);
+choosePage(2);
+assert.match(await pageMove('later'), /neighbour/);
 const beforePages = composers.length;
 for (const kind of ['source', 'native', 'continuation']) {
     panelPorts.sourceComposition = kind === 'source';
@@ -1595,24 +1587,24 @@ for (const kind of ['source', 'native', 'continuation']) {
     panelPorts.frame.contentWindow.litrynPreview.observe = () => ({
         input: { hasIntent: kind === 'native' },
     });
-    pageSubmit('earlier');
+    assert.match(await pageMove('earlier'), /composing|still updating/);
     await drain();
     assert.equal(composers.length, beforePages);
-    assert.match(element('publishing-action-error').textContent, /composing|still updating/);
 }
 panelPorts.sourceComposition = false;
 panelPorts.continuation.active = false;
 panelPorts.frame.contentWindow.litrynPreview.observe = () => ({ input: { hasIntent: false } });
 selectGate = deferred();
-pageSubmit('earlier');
+moved = pageMove('earlier');
 assert.deepEqual(composers.at(-1)[0], { kind: 'page-order', order: ['p', 'r', 'q'] });
 panelPorts.current = state('new-page-document');
 await refresh();
 selectGate.reject(Error('obsolete move'));
+await moved;
 await drain();
 assert.equal(element('publishing-action-error').textContent, '');
 console.log(
-    'PASS page-order panel: stable ID selection, captured complete permutation, boundary controls, preedit/continuation refusal and retired feedback',
+    'PASS page moves: the chosen page by id, a complete permutation, the first and last refused, composition and continuation refusal, retired feedback',
 );
 
 // Pages without ids are `@pageN` in source order: after a move, `@page3` names another page, so
@@ -1622,48 +1614,42 @@ console.log(
     graph.pages.forEach((page, i) => (page.id = `@page${i + 1}`));
     panelPorts.current = state('idless');
     await refresh();
-    element('publishing-page-order').value = '@page3';
+    choosePage(2);
     selectGate = deferred();
-    pageSubmit('earlier');
+    moved = pageMove('earlier');
     assert.deepEqual(composers.at(-1)[0], {
         kind: 'page-order',
         order: ['@page1', '@page3', '@page2'],
     });
     selectGate.resolve();
+    assert.equal(await moved, '');
     await drain();
     panelPorts.current = state('idless', '2');
     await refresh();
-    assert.equal(element('publishing-page-order').value, '@page2', 'the moved page stays chosen');
+    assert.equal(chosenPage(), 1, 'the moved page stays chosen');
     selectGate = deferred();
-    pageSubmit('earlier');
+    moved = pageMove('earlier');
     assert.deepEqual(composers.at(-1)[0], {
         kind: 'page-order',
         order: ['@page2', '@page1', '@page3'],
     });
     selectGate.resolve();
+    await moved;
     await drain();
     graph.pages.forEach((page, i) => (page.id = named[i]));
-    console.log('PASS page-order panel: an id-less page stays chosen after its move');
+    console.log('PASS page moves: an id-less page stays chosen after its move');
 }
 
 // A current canvas does not imply that a just-opened panel has queried its graph.
 panelPorts.current = state('page-query');
 await refresh();
-element('publishing-page-order').value = 'p';
+choosePage(0);
 panelPorts.current = state('page-query', '2');
 queryGate = deferred();
 panel.refreshPublishing();
 await drain();
-assert(element('publishing-page-controls').disabled);
-assert(element('publishing-page-earlier').disabled);
-assert(element('publishing-page-later').disabled);
-assert.deepEqual(
-    element('publishing-page-order').children.map((o) => o.value),
-    ['p', 'q', 'r'],
-    'old options carry no available control',
-);
 const beforeQueryAction = composers.length;
-pageSubmit('later');
+assert.match(await pageMove('later'), /changed/);
 await drain();
 assert.equal(composers.length, beforeQueryAction);
 assert.match(element('publishing-action-error').textContent, /changed/);
@@ -1672,21 +1658,14 @@ queryGate.resolve({
     publishing: { ...graph, pages: [graph.pages[1], graph.pages[0], graph.pages[2]] },
 });
 await drain();
-assert(!element('publishing-page-controls').disabled);
-assert.deepEqual(
-    element('publishing-page-order').children.map((o) => o.value),
-    ['q', 'p', 'r'],
-);
-assert.equal(element('publishing-page-order').value, 'p');
-assert(!element('publishing-page-earlier').disabled);
-assert(!element('publishing-page-later').disabled);
+assert.equal(chosenPage(), 1, 'the page chosen by id, in its new place');
 assert.match(
     element('publishing-action-error').textContent,
     /changed/,
     'query cannot erase the refused action',
 );
 console.log(
-    'PASS page query boundary: pending controls unavailable, stale programmatic submission refused, exact refreshed order and preserved action feedback',
+    'PASS page query boundary: a move before the read is refused, the refreshed order keeps the page chosen and the refusal',
 );
 
 // Decorations use source evidence, not native geometry or synthetic frame IDs: a page owner,
@@ -1710,71 +1689,6 @@ graph.instances = [
 panelPorts.current = state('decorations');
 panelPorts.upToDate = () => false;
 await refresh();
-assert(!element('publishing-decorations-controls').disabled);
-assert.equal(element('publishing-decorations-owner').value, 'p');
-assert.match(element('publishing-decorations-current').textContent, /Paints base/);
-assert.deepEqual(
-    element('publishing-decorations-artwork').children.map((o) => o.value),
-    ['base', 'band'],
-);
-const decorationSubmit = (id) => {
-    const e = new Event('submit', { cancelable: true });
-    Object.defineProperty(e, 'submitter', { value: { id } });
-    element('publishing-decorations-form').dispatchEvent(e);
-};
-selectGate = deferred();
-element('publishing-decorations-artwork').value = 'band';
-decorationSubmit('publishing-decorations-add');
-assert.deepEqual(composers.at(-1), [
-    { kind: 'owner-decorations', owner: 'p', decorations: ['base', 'band'] },
-    'decorations',
-    '1',
-]);
-selectGate.reject(new Refusal('Source changed during decorations action'));
-await drain();
-element('publishing-refresh').dispatchEvent(new Event('click'));
-await refresh();
-assert.match(element('publishing-action-error').textContent, /Source changed/);
-selectGate = deferred();
-decorationSubmit('publishing-decorations-remove');
-assert.deepEqual(composers.at(-1)[0], { kind: 'owner-decorations', owner: 'p', decorations: [] });
-selectGate.resolve();
-await drain();
-assert.equal(element('publishing-action-error').textContent, '');
-const beforeDecorations = composers.length;
-for (const kind of ['source', 'native', 'continuation']) {
-    panelPorts.sourceComposition = kind === 'source';
-    panelPorts.continuation.active = kind === 'continuation';
-    panelPorts.frame.contentWindow.litrynPreview.observe = () => ({
-        input: { hasIntent: kind === 'native' },
-    });
-    decorationSubmit('publishing-decorations-add');
-    await drain();
-    assert.equal(composers.length, beforeDecorations);
-    assert.match(element('publishing-action-error').textContent, /composing|still updating/);
-}
-panelPorts.sourceComposition = false;
-panelPorts.continuation.active = false;
-panelPorts.frame.contentWindow.litrynPreview.observe = () => ({ input: { hasIntent: false } });
-// Decorations by page are edited in source: shown, and no list is written over them.
-graph.nodes = [{ id: '', kind: 'instance', owner: 0, depth: 0, artwork: 1, on: 'rest' }];
-panelPorts.current = state('keyed-decorations');
-await refresh();
-assert.match(element('publishing-decorations-current').textContent, /by page/);
-assert(element('publishing-decorations-add').disabled);
-assert(element('publishing-decorations-remove').disabled);
-decorationSubmit('publishing-decorations-add');
-await drain();
-assert.equal(composers.length, beforeDecorations);
-assert.match(element('publishing-action-error').textContent, /Source/);
-graph.nodes = [{ id: '', kind: 'instance', owner: 0, depth: 0, artwork: 1, on: 'all' }];
-selectGate = deferred();
-decorationSubmit('publishing-decorations-remove');
-panelPorts.current = state('new-decorations-document');
-await refresh();
-selectGate.reject(Error('old decorations refusal'));
-await drain();
-assert.equal(element('publishing-action-error').textContent, '');
 // A publication containing only repeated text still has usable page controls.
 const savedStories = graph.stories,
     savedFrames = graph.frames;
@@ -1782,16 +1696,11 @@ graph.stories = [];
 graph.frames = [];
 panelPorts.current = state('furniture-only');
 await refresh();
-assert(!element('publishing-decorations-controls').disabled);
-assert(!element('publishing-page-controls').disabled);
 assert(!element('publishing-canvas').disabled);
 assert(element('publishing-select').disabled);
-assert(element('publishing-frame-controls').disabled);
 graph.stories = savedStories;
 graph.frames = savedFrames;
-console.log(
-    'PASS decorations panel: source-only admission, captured owner and list, keyed decorations left to source, independent query feedback, composition refusal, document retirement and text-only page controls',
-);
+console.log('PASS repeated text: a publication of repeated text only keeps its canvas');
 
 panelPorts.current = state('decorations-capacity');
 panelPorts.upToDate = () => true;
@@ -1808,240 +1717,7 @@ panelPorts.upToDate = () => true;
     assert.match(last.children[0].textContent, /overset.*Repeated text, read-only/);
 }
 
-// Real graphic panel captures signed exact values; query/document ownership is shared.
-panelPorts.current = state('graphics');
-// A drawn shape has no id: it is `#N`, its node.
-graph.graphics = [
-    {
-        id: '',
-        page: 0,
-        shape: 'line',
-        lengths: [1, 1, 2, 0, 1].map((n, i) => ({
-            numerator: String(n),
-            denominator: i === 4 ? '72' : '1',
-            negative: false,
-        })),
-        rgb: [10, 20, 30],
-        paint: 2,
-        node: 0,
-    },
-];
-await refresh();
-assert.equal(element('publishing-graphic').value, '#0');
-assert(!element('publishing-graphic-apply').disabled);
-const graphicSubmit = (id) => {
-    const e = new Event('submit', { cancelable: true });
-    Object.defineProperty(e, 'submitter', { value: { id } });
-    element('publishing-graphic-form').dispatchEvent(e);
-};
-element('publishing-graphic-width').value = '-1/2';
-selectGate = deferred();
-graphicSubmit('publishing-graphic-apply');
-assert.deepEqual(composers.at(-1), [
-    {
-        kind: 'graphic-edit',
-        operation: 'update',
-        graphicId: '#0',
-        pageId: 'p',
-        shape: 'line',
-        lengths: [
-            { numerator: '1', denominator: '1', negative: false },
-            { numerator: '1', denominator: '1', negative: false },
-            { numerator: '1', denominator: '2', negative: true },
-            { numerator: '0', denominator: '1', negative: false },
-            { numerator: '1', denominator: '72', negative: false },
-        ],
-        rgb: [10, 20, 30],
-    },
-    'graphics',
-    '1',
-]);
-element('publishing-graphic-width').value = '999';
-selectGate.reject(new Refusal('Graphic source superseded'));
-await drain();
-await refresh();
-assert.match(element('publishing-action-error').textContent, /Graphic source superseded/);
-selectGate = deferred();
-graphicSubmit('publishing-graphic-delete');
-assert.deepEqual(composers.at(-1)[0], {
-    kind: 'page-tree',
-    action: 'delete',
-    ids: ['#0'],
-});
-selectGate.resolve();
-await drain();
-assert.equal(element('publishing-action-error').textContent, '');
-// A new shape is written with no id.
-selectGate = deferred();
-graphicSubmit('publishing-graphic-create');
-assert.equal(composers.at(-1)[0].operation, 'create');
-assert.equal(composers.at(-1)[0].graphicId, '');
-selectGate.resolve();
-await drain();
-const beforeGraphic = composers.length;
-for (const kind of ['source', 'native', 'continuation']) {
-    panelPorts.sourceComposition = kind === 'source';
-    panelPorts.continuation.active = kind === 'continuation';
-    panelPorts.frame.contentWindow.litrynPreview.observe = () => ({
-        input: { hasIntent: kind === 'native' },
-    });
-    graphicSubmit('publishing-graphic-delete');
-    await drain();
-    assert.equal(composers.length, beforeGraphic);
-    assert.match(element('publishing-action-error').textContent, /composing|still updating/);
-}
-panelPorts.sourceComposition = false;
-panelPorts.continuation.active = false;
-panelPorts.frame.contentWindow.litrynPreview.observe = () => ({ input: {} });
-selectGate = deferred();
-graphicSubmit('publishing-graphic-delete');
-panelPorts.current = state('after-graphics');
-await refresh();
-selectGate.reject(Error('old graphic refusal'));
-await drain();
-assert.equal(element('publishing-action-error').textContent, '');
-console.log(
-    'PASS graphic panel: exact signed captured intention, create/update/delete, source barrier and feedback ownership, preedit/continuation and old-document refusal',
-);
-
-// A rectangle stroked by edge (LANGUAGE §12): the Edge choice shows that edge, its controls
-// write that edge, and the whole-stroke controls are off; Corner stays on, since an edge runs
-// along a rounded corner's arc, and its Corners choice shows one corner's radius.
-{
-    const nodes = graph.nodes,
-        graphics = graph.graphics;
-    const third = { numerator: '1', denominator: '36', negative: false };
-    graph.graphics = [
-        {
-            ...graphics[0],
-            shape: 'rectangle',
-            stroke: {
-                painted: true,
-                form: 'edges',
-                width: { numerator: '1', denominator: '72', negative: false },
-                cap: 'butt',
-                join: 'miter',
-                align: 'center',
-                start: 'none',
-                end: 'none',
-                dash: 'solid',
-            },
-        },
-    ];
-    graph.nodes = [
-        {
-            id: '',
-            kind: 'graphic',
-            owner: 0,
-            depth: 0,
-            box: {
-                fill: { kind: 'none' },
-                stroke: { kind: 'none' },
-                strokeForm: 'none',
-                strokeWidth: null,
-                corner: 'record',
-                radius: { numerator: '0', denominator: '1', negative: false },
-                radii: [
-                    { numerator: '0', denominator: '1', negative: false },
-                    { numerator: '1', denominator: '12', negative: false },
-                    { numerator: '0', denominator: '1', negative: false },
-                    { numerator: '0', denominator: '1', negative: false },
-                ],
-                styled: { fill: false, stroke: false, corner: false },
-                edges: [
-                    {
-                        edge: 'top',
-                        form: 'record',
-                        paint: { kind: 'named', name: 'black' },
-                        width: third,
-                    },
-                    { edge: 'right', form: 'none', paint: { kind: 'none' }, width: null },
-                    { edge: 'bottom', form: 'none', paint: { kind: 'none' }, width: null },
-                    { edge: 'left', form: 'named', paint: { kind: 'written' }, width: null },
-                ],
-            },
-        },
-    ];
-    panelPorts.current = state('edges');
-    await refresh();
-    assert.equal(element('publishing-graphic-edge').value, 'top');
-    assert.equal(element('publishing-graphic-edge-paint').value, 'black');
-    assert.equal(element('publishing-graphic-edge-width').value, '2');
-    assert(!element('publishing-graphic-edge-width').disabled);
-    // Its corners round with its edges (each edge's line runs along the arcs).
-    assert(!element('publishing-graphic-corner').disabled);
-    assert.equal(element('publishing-graphic-corner').value, '');
-    assert.equal(element('publishing-graphic-corner').placeholder, 'per corner');
-    element('publishing-graphic-corner-which').value = 'top-right';
-    element('publishing-graphic-corner-which').dispatchEvent(new Event('change'));
-    assert.equal(element('publishing-graphic-corner').value, '6');
-    assert.equal(element('publishing-graphic-corner').placeholder, '');
-    assert(element('publishing-graphic-line-width').disabled);
-    assert(element('publishing-graphic-stroke-paint').disabled);
-    element('publishing-graphic-edge').value = 'left';
-    element('publishing-graphic-edge').dispatchEvent(new Event('change'));
-    assert(element('publishing-graphic-edge-paint').disabled);
-    element('publishing-graphic-edge').value = 'bottom';
-    element('publishing-graphic-edge').dispatchEvent(new Event('change'));
-    assert.equal(element('publishing-graphic-edge-paint').value, 'none');
-    assert(element('publishing-graphic-edge-width').disabled);
-    selectGate = deferred();
-    element('publishing-graphic-edge-paint').value = 'white';
-    element('publishing-graphic-edge-paint').dispatchEvent(new Event('change'));
-    assert.deepEqual(composers.at(-1), [
-        { kind: 'box-edit', box: '#0', field: 'edge-paint', value: 'white', edge: 'bottom' },
-        'edges',
-        '1',
-    ]);
-    selectGate.resolve();
-    await drain();
-    // The chosen corner's radius is one edit of that corner.
-    selectGate = deferred();
-    element('publishing-graphic-corner').value = '4';
-    element('publishing-graphic-corner').dispatchEvent(new Event('change'));
-    assert.deepEqual(composers.at(-1), [
-        { kind: 'box-edit', box: '#0', field: 'corner', value: '4', corner: 'top-right' },
-        'edges',
-        '1',
-    ]);
-    selectGate.resolve();
-    await drain();
-    element('publishing-graphic-corner-which').value = 'all';
-    element('publishing-graphic-corner-which').dispatchEvent(new Event('change'));
-    // An ellipse with no stroke: Stroke shows None and writes the whole stroke on its #N; its
-    // width waits for a paint.
-    graph.graphics = [
-        {
-            ...graphics[0],
-            shape: 'ellipse',
-            stroke: { ...graph.graphics[0].stroke, painted: false, form: 'none' },
-        },
-    ];
-    graph.nodes = [{ id: '', kind: 'graphic', owner: 0, depth: 0 }];
-    panelPorts.current = state('ellipse');
-    await refresh();
-    const strokePaint = element('publishing-graphic-stroke-paint');
-    assert(!strokePaint.disabled);
-    assert.equal(strokePaint.value, 'none');
-    assert(element('publishing-graphic-line-width').disabled);
-    selectGate = deferred();
-    strokePaint.value = 'black';
-    strokePaint.dispatchEvent(new Event('change'));
-    assert.deepEqual(composers.at(-1), [
-        { kind: 'box-edit', box: '#0', field: 'stroke', value: 'black' },
-        'ellipse',
-        '1',
-    ]);
-    selectGate.resolve();
-    await drain();
-    graph.nodes = nodes;
-    graph.graphics = graphics;
-}
-console.log(
-    'PASS edge controls: the chosen edge shown and written, whole-stroke controls off, one corner written; an ellipse takes a whole stroke',
-);
-
-// Actual image form, controlled File acquisition, unchanged session barrier.
+// Replace on a picture: its file read once, its digest and bytes written, its place kept.
 const { createHash } = await import('node:crypto');
 const originalCrypto = globalThis.crypto;
 Object.defineProperty(globalThis, 'crypto', {
@@ -2076,165 +1752,59 @@ graph.images = [
 ];
 panelPorts.current = state('images');
 await refresh();
-const imageSubmit = (id) => {
-    const e = new Event('submit', { cancelable: true });
-    Object.defineProperty(e, 'submitter', { value: { id } });
-    element('publishing-image-form').dispatchEvent(e);
-};
-const fileGate = () => {
+const replace = (file, document = 'images') =>
+    listeners.get('image-replace')({ key: '#0', document, file });
+const read = (size = png.length) => ({
+    size,
+    arrayBuffer: async () => Uint8Array.from(png).buffer,
+});
+try {
     const gate = deferred();
     let reads = 0;
-    const file = {
+    selectGate = deferred();
+    replace({
         size: png.length,
         arrayBuffer: () => {
             reads++;
             return gate.promise;
         },
-    };
-    element('publishing-image-file').files = [file];
-    element('publishing-image-file').value = 'selected.png';
-    return {
-        ...gate,
-        file,
-        reads: () => reads,
-        complete: () => gate.resolve(Uint8Array.from(png).buffer),
-    };
-};
-try {
-    assert(!element('publishing-image-controls').disabled);
-    assert.equal(element('publishing-image-digest').value, digest);
-    const expected = {
-        kind: 'image-edit',
-        operation: 'update',
-        imageId: '#0',
-        pageId: 'p',
-        digest: digest,
-        lengths: [...[1, 2, 4].map(whole), null],
-        png: png.toString('base64'),
-    };
-    assert.equal(element('publishing-image-height').value, '');
-    assert.equal(element('publishing-image-fit').value, 'none');
-    assert(element('publishing-image-fit-once').disabled, 'no group fits it');
-    let read = fileGate();
-    selectGate = deferred();
+    });
+    await drain();
+    assert.equal(reads, 1);
     const before = composers.length;
-    imageSubmit('publishing-image-apply');
-    assert.equal(read.reads(), 1);
-    assert.equal(composers.length, before);
-    const shownWidth = element('publishing-image-width').value;
-    element('publishing-image-width').value = '999';
-    const replacement = { size: 3 };
-    element('publishing-image-file').files = [replacement];
-    read.complete();
+    gate.resolve(Uint8Array.from(png).buffer);
     await drain();
-    assert.deepEqual(composers.at(-1), [expected, 'images', '1']);
+    assert.equal(composers.length, before + 1);
+    assert.deepEqual(composers.at(-1), [
+        {
+            kind: 'image-edit',
+            operation: 'update',
+            imageId: '#0',
+            pageId: 'p',
+            digest,
+            lengths: [...[1, 2, 4].map(whole), null],
+            png: png.toString('base64'),
+        },
+        'images',
+        '1',
+    ]);
     selectGate.resolve();
     await drain();
-    assert.equal(
-        element('publishing-image-file').value,
-        'selected.png',
-        'new selection not cleared by earlier successful import',
-    );
-    assert.equal(element('publishing-image-file').files[0], replacement);
-    // Real barrier's explicit refusal is persistent across a successful query.
-    await refresh();
-    read = fileGate();
-    selectGate = deferred();
-    imageSubmit('publishing-image-apply');
-    panelPorts.current = state('images', '2');
-    read.complete();
-    await drain();
-    assert.equal(composers.at(-1)[2], '1', 'original revision passed to real barrier');
-    selectGate.reject(new Refusal('Source changed before the publication action.'));
-    await drain();
-    await refresh();
-    assert.match(element('publishing-action-error').textContent, /Source changed/);
-    assert.equal(element('publishing-image-file').value, 'selected.png');
-    // Superseding explicit action owns the result; old read never reaches dispatch.
-    await refresh();
-    read = fileGate();
-    imageSubmit('publishing-image-apply');
-    const beforeSecond = composers.length;
-    selectGate = deferred();
-    imageSubmit('publishing-image-delete');
-    assert.equal(composers.length, beforeSecond + 1);
-    assert.deepEqual(composers.at(-1)[0], {
-        kind: 'page-tree',
-        action: 'delete',
-        ids: ['#0'],
-    });
-    selectGate.reject(new Refusal('New deletion refused'));
-    await drain();
-    read.complete();
-    await drain();
-    assert.equal(composers.length, beforeSecond + 1);
-    assert.match(element('publishing-action-error').textContent, /New deletion refused/);
-    // New document retires read and its feedback, but does not invent a new operation.
-    read = fileGate();
-    imageSubmit('publishing-image-apply');
-    const beforeOpen = composers.length;
-    panelPorts.current = state('new-image-document');
-    await refresh();
-    read.complete();
-    await drain();
-    assert.equal(composers.length, beforeOpen);
-    assert.equal(element('publishing-action-error').textContent, '');
-    assert.equal(element('publishing-image-file').value, '');
-    element('publishing-image-file').files = [];
-    for (const kind of ['source', 'native', 'continuation']) {
-        panelPorts.sourceComposition = kind === 'source';
-        panelPorts.continuation.active = kind === 'continuation';
-        panelPorts.frame.contentWindow.litrynPreview.observe = () => ({
-            input: { hasIntent: kind === 'native' },
-        });
-        imageSubmit('publishing-image-delete');
+    // A file that changed while it was read, an empty one, or a Replace asked on another
+    // document changes nothing and says why.
+    const settled = composers.length;
+    for (const [file, document, said] of [
+        [read(png.length + 1), 'images', /changed while it was read/],
+        [read(0), 'images', /Choose a PNG/],
+        [read(), 'other', /changed meanwhile/],
+    ]) {
+        replace(file, document);
         await drain();
-        assert.equal(composers.length, beforeOpen);
-        assert.match(element('publishing-action-error').textContent, /composing|still updating/);
+        assert.match(element('publishing-canvas-error').textContent, said);
     }
-    panelPorts.sourceComposition = false;
-    panelPorts.continuation.active = false;
-    panelPorts.frame.contentWindow.litrynPreview.observe = () => ({ input: {} });
-    await refresh();
-    // The 999 typed after that Apply is a draft, which renders keep (form_draft.ts): withdrawn.
-    element('publishing-image-width').value = shownWidth;
-    // A new image is asked for with no key: it has no id.
-    selectGate = deferred();
-    imageSubmit('publishing-image-create');
-    const { png: omitted, ...duplicated } = expected;
-    assert.deepEqual(composers.at(-1)[0], {
-        ...duplicated,
-        operation: 'create',
-        imageId: '',
-    });
-    selectGate.resolve();
-    await drain();
-    // Width and height together refuse: a box is a group's, and nothing is sent.
-    await refresh();
-    const sent = composers.length;
-    element('publishing-image-height').value = '2';
-    imageSubmit('publishing-image-apply');
-    await drain();
-    assert.equal(composers.length, sent);
-    assert.match(element('publishing-action-error').textContent, /width or height, not both/);
-    // Fit is one edit of the group holding the image, or of a new one around it.
-    await refresh();
-    element('publishing-image-fit').value = 'contain';
-    element('publishing-image-content-align').value = 'top';
-    selectGate = deferred();
-    element('publishing-image-fit-apply').dispatchEvent(new Event('click'));
-    await drain();
-    assert.deepEqual(composers.at(-1)[0], {
-        kind: 'image-edit',
-        operation: 'fit',
-        imageId: '#0',
-        fit: 'contain',
-        contentAlign: 'top',
-    });
-    selectGate.resolve();
-    await drain();
+    assert.equal(composers.length, settled);
     console.log(
-        'PASS image form: captured bytes/geometry/revision, no trust, superseded read/action/document, new file retained, explicit source refusal/query feedback, composition and resource-only duplication, one size, fit',
+        'PASS image Replace: one read, the exact digest and bytes on the picture, its place kept; a changed or empty file and another document refused',
     );
 } finally {
     Object.defineProperty(globalThis, 'crypto', { configurable: true, value: originalCrypto });
@@ -2636,12 +2206,7 @@ console.log(
     panelPorts.querying = true;
     panel.refreshPublishing();
     await drain();
-    for (const id of [
-        'publishing-graphic-controls',
-        'publishing-image-controls',
-        'publishing-page-controls',
-        'tool-rectangle',
-    ])
+    for (const id of ['publishing-select', 'tool-rectangle'])
         assert.equal(element(id).disabled, false, `${id} stays offered through a read`);
     panelPorts.querying = false;
     await refresh();
@@ -2924,20 +2489,23 @@ console.log(
     await drain();
     flowGate.resolve({ status: 0, publishing: flowGraph });
     await drain();
-    // Page order offers declaration units only: the cover page and each flow
-    // with all its pages, not every generated page.
-    assert.deepEqual(
-        element('publishing-page-order').children.map((o) => o.value),
-        ['cover', 'body', 'text'],
-    );
+    // Pages move as declaration units: the cover page and each flow with all its pages, not
+    // one generated page. A generated page moves its paginate.
+    choosePage(2);
+    assert.equal(await pageMove('earlier'), '');
+    assert.deepEqual(changes.at(-1), [
+        { kind: 'page-order', order: ['body', 'cover', 'text'] },
+        '41',
+        '1',
+    ]);
     // Generated pages are labelled by flow occurrence; choosing one shows its paginate in
     // Properties (ui/properties/page_properties.ts).
     const items = element('page-list').children;
     assert.equal(items.length, 4);
-    const generated = items[2].children[0];
+    const generated = pageRows()[2];
     assert.equal(generated.dataset.generated, 'true');
     assert.equal(generated.children.at(-1).textContent, 'body · 2');
-    assert.equal(items[0].children[0].dataset.generated, undefined);
+    assert.equal(pageRows()[0].dataset.generated, undefined);
     // Continuation failures are visible in the inspector.
     assert.match(
         element('publishing-flow').textContent,

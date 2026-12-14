@@ -97,23 +97,26 @@ const WATCH_START = `() => {
     requestAnimationFrame(look);
 }`;
 // The page's inline first frame paints the tokens' ground and mark colours (apps/editor/src/index.html).
+// Each colour token is light-dark(light, dark).
 const tokens = fs.readFileSync('apps/editor/src/ui/styles/tokens.css', 'utf8');
-const token = (block, name) =>
-    new RegExp(`${name}: (#[0-9a-f]{6});`).exec(tokens.slice(tokens.indexOf(block)))[1];
+const token = (dark, name) =>
+    new RegExp(`${name}: light-dark\\((#[0-9a-f]{6}), (#[0-9a-f]{6})\\);`).exec(tokens)[
+        dark ? 2 : 1
+    ];
 const page = fs.readFileSync('apps/editor/src/index.html', 'utf8');
 const inline = page.slice(page.indexOf('<style>'), page.indexOf('</style>'));
 const dark = inline.indexOf('prefers-color-scheme: dark');
-for (const [block, from] of [
-    [':root {', 0],
-    [":root[data-theme='dark']", dark],
+for (const [scheme, from] of [
+    [false, 0],
+    [true, dark],
 ])
     for (const [name, property] of [
         ['--c-bar', 'background'],
         ['--c-fg-3', 'color'],
     ])
         assert(
-            inline.slice(from).includes(`${property}: ${token(block, name)};`),
-            `The first frame's ${property} is ${name} of ${block}`,
+            inline.slice(from).includes(`${property}: ${token(scheme, name)};`),
+            `The first frame's ${property} is ${name}, ${scheme ? 'dark' : 'light'}`,
         );
 const rgb = (hex) => `rgb(${[1, 3, 5].map((k) => parseInt(hex.slice(k, k + 2), 16)).join(', ')})`;
 // The bytes of the files a visit loaded before it was editable. The native host serves each file
@@ -172,7 +175,7 @@ async function visit(b) {
     assert.equal(start.shell, null, 'No part of the shell shows before it is complete');
     assert.equal(
         start.ground,
-        rgb(token(start.dark ? ":root[data-theme='dark']" : ':root {', '--c-bar')),
+        rgb(token(start.dark, '--c-bar')),
         "The first frame's ground is the theme's",
     );
     measure.bytes = fileBytes(files);

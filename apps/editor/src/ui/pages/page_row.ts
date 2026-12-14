@@ -6,7 +6,10 @@ import { say } from '../../messages/say';
 import { producerName } from '../../edits/pages';
 import type { PageAction } from '../../state/events';
 import type { ExactInches, PublishingState } from '../../protocol';
+import { make } from '../kit/dom';
+import { prependIcon } from '../kit/icons';
 import { contextMenu } from '../kit/menu';
+import type { PageThumbnails } from './page_thumbnails';
 
 type Page = PublishingState['pages'][number];
 
@@ -22,16 +25,22 @@ function made(text: string) {
     return mark;
 }
 
-/** Page `index`'s miniature: its proportions, and a mark where each object stands. */
+/** Page `index`'s miniature: its proportions, and a mark where each object stands: a frame's
+ * outline, a picture's block, a graphic's box. Its greeked text is drawn under them
+ * (page_thumbnails.ts). */
 function miniatureOf(miniature: HTMLElement, graph: PublishingState, index: number) {
     const page = graph.pages[index]!;
     miniature.className = 'page-miniature';
     miniature.setAttribute('aria-hidden', 'true');
-    miniature.style.height = `${Math.min(90, (52 * decimal(page.height)) / decimal(page.width))}px`;
-    for (const o of [...graph.frames, ...graph.images, ...graph.graphics].filter(
-        (o) => o.page === index,
-    )) {
+    miniature.style.height = `${Math.min(90, (64 * decimal(page.height)) / decimal(page.width))}px`;
+    const objects = [
+        ...graph.frames.map((o) => ['frame', o] as const),
+        ...graph.images.map((o) => ['image', o] as const),
+        ...graph.graphics.map((o) => ['graphic', o] as const),
+    ];
+    for (const [kind, o] of objects.filter(([, o]) => o.page === index)) {
         const mark = document.createElement('i');
+        mark.dataset.kind = kind;
         const [x, y, w, h] = o.lengths.map((q, i, all) =>
             decimal(q ?? all[i === 2 ? 3 : 2] ?? { numerator: '1', denominator: '1' }),
         );
@@ -62,20 +71,24 @@ function groupHead(graph: PublishingState, index: number) {
     const head = document.createElement('span');
     head.className = 'page-group';
     head.dataset.test = 'pages.group';
-    head.textContent =
-        producer === graph.pages[index]!.id
-            ? `${producerName(graph, producer)} · page`
-            : `${producerName(graph, producer)} · paginate · ${count} page${count === 1 ? '' : 's'}`;
+    const page = producer === graph.pages[index]!.id;
+    head.append(
+        make('b', undefined, producerName(graph, producer)),
+        page ? ' · page' : ` · paginate · ${count} page${count === 1 ? '' : 's'}`,
+    );
+    prependIcon(head, page ? 'page' : 'pages');
     head.title = head.textContent;
     return head;
 }
 
 /** Page `index`'s row and its button, read-only where a paginate, a break or a spread made it;
- * `decorationsOf` names the decorations of a page or paginate by id. */
+ * `decorationsOf` names the decorations of a page or paginate by id; `thumbnails` draws its
+ * greeked text. */
 export function pageRow(
     graph: PublishingState,
     index: number,
     decorationsOf: (graph: PublishingState, owner: string) => string[] | null,
+    thumbnails: PageThumbnails,
 ) {
     const page = graph.pages[index]!;
     const li = document.createElement('li'),
@@ -122,6 +135,7 @@ export function pageRow(
     );
     // The blank page before a root spread is no source: it has no actions.
     if (page.opening === 'blank' && page.flow === null) button.disabled = true;
+    thumbnails.add(miniature, index, [decimal(page.width), decimal(page.height)]);
     return { li, button };
 }
 
