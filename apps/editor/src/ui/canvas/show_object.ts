@@ -10,8 +10,8 @@ function show(view: Window, element: Element, block: ScrollLogicalPosition) {
 }
 
 /** Scrolls the page view so that the target shows: its handle when the tool draws one, else what
- * paints it, else its page (`page`, its index). A view already showing any of it stays where it
- * is. */
+ * paints it, else its page (`page`, its index). A view showing none of it centres it; one showing
+ * part of it moves the least that shows it whole (none when it is whole already). */
 export function showRestored(
     { contentDocument: doc }: HTMLIFrameElement,
     target: RestoredTarget,
@@ -31,10 +31,19 @@ export function showRestored(
         (page === null ? null : doc.querySelectorAll('svg.page')[page]);
     const view = doc.defaultView;
     if (!element || !view) return;
+    // The view less its scroll bars, which cover what is under them. The scroll is measured here,
+    // not left to scrollIntoView, which Firefox misplaces for a transformed SVG group.
+    const { clientWidth: width, clientHeight: height } = doc.documentElement;
     const r = element.getBoundingClientRect();
-    const shown =
-        r.bottom > 0 && r.top < view.innerHeight && r.right > 0 && r.left < view.innerWidth;
-    if (!shown) show(view, element, 'center');
+    const shown = r.bottom > 0 && r.top < height && r.right > 0 && r.left < width;
+    const nearest = (start: number, end: number, size: number) =>
+        start < 0 ? start : end > size ? Math.min(end - size, start) : 0;
+    const dx = nearest(r.left, r.right, width);
+    const dy = shown ? nearest(r.top, r.bottom, height) : r.top + r.height / 2 - height / 2;
+    // Unless the person scrolled the view since they asked.
+    if ((!dx && !dy) || view.litrynView?.left()) return;
+    view.scrollBy(dx, dy);
+    view.litrynView?.placed();
 }
 
 /** Adds a page after the others (`add`) and shows it once it is `read`; whether it was added. */

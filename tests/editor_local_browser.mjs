@@ -1,5 +1,5 @@
 import {
-    commitChoice,
+    chooseValue,
     compositionAt,
     compositionReady,
     examplesShown,
@@ -252,8 +252,7 @@ try {
             await compositionAt(b, `${beforeSetting.document}:${beforeSetting.revision}`);
             const hyphenation = fieldControl('typography.hyphenation');
             await compositionReady(b, hyphenation);
-            await b.evaluate(`document.querySelector(${JSON.stringify(hyphenation)}).value="0"`);
-            await commitChoice(b, hyphenation);
+            await chooseValue(b, hyphenation, '0');
             await b.wait(async () => (await state()).revision !== beforeSetting.revision);
             await ready();
             assert.equal((await state()).cursor, beforeSetting.cursor + 1);
