@@ -24,8 +24,11 @@ export type NativePreview = {
     positionInput: (token: string) => boolean;
     /** Moves the caret by a caret key carried while an edit landed, or one that waited for
      * pending pages (an arrow, Home, End, PageUp, PageDown, or Ctrl+A as `a` with `unit`); false
-     * with no caret. */
+     * with no caret. Or takes a carried press in its turn; false when the text it was on has gone. */
     moveCaret?: (token: string, move: CaretMove) => boolean;
+    /** Moves the presses still waiting with the text of the page shown (`CaretMove.press`);
+     * `anywhere` after a command that need not act at the caret. */
+    carryPresses?: (token: string, presses: object[], anywhere?: boolean) => void;
     inspectionSelection: (token: string) => string[] | null;
     /** Moves the selection to native stops, in view; the keyboard comes too unless `take` is
      * false. */
@@ -135,16 +138,14 @@ declare global {
             defer: (frame: Window, action: number, word?: boolean) => void;
             /** Whether the continuation holds input typed while an edit lands. */
             continuing: (frame: Window) => boolean;
-            /** Input typed while an edit lands: text, a paste, an action, a deletion by word or a
-             * cancel. */
+            /** Input given while an edit lands: text, a paste, an action, a deletion by word, a
+             * caret key or press, or a cancel. */
             pending: (frame: Window, kind: string, value?: unknown) => void;
             /** A caret key whose move reaches a page still pending: made once every page is. */
             complete: (frame: Window, move: CaretMove) => void;
             /** Whether the session answers work (a render, a completion of pages) that leaves the
              * text shown as it is: an edit made meanwhile waits for the page it brings. */
             settling: (frame: Window) => boolean;
-            /** The page's input field left focus. */
-            blurred: (frame: Window) => void;
             ready: (frame: Window) => void;
             /** A key typed on the page, for the editor's typing rest (core/typing_rest.ts). */
             typed: (frame: Window, kind: TypedKind) => void;
@@ -170,6 +171,18 @@ declare global {
         /** The last page in the preview's viewport plus one, 0 before a page is shown
          * (app/evaluated_preview.js). */
         litrynViewportEnd?: () => number;
+        /** Whether the view still owes the person their caret: each thing they do asks for it, a
+         * scroll or zoom after that ends it (app/evaluated_preview.js). */
+        litrynView?: {
+            act(): void;
+            leave(): void;
+            /** Whether the person scrolled or zoomed since they last asked for the caret. */
+            left(): boolean;
+            /** The editor itself moved the view. */
+            placed(): void;
+            state(): number[];
+            follow(state: number[]): void;
+        };
         /** The page's caret layer (app/native_caret.js). */
         litrynCaret?: {
             typed(kind: TypedKind): void;

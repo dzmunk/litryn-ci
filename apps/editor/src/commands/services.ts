@@ -15,8 +15,8 @@ interface CommandSource {
     text(): string;
     selection(): { from: number; to: number };
     /** An edit made as the person's own input, one Undo step; the caret goes to `caret` when
-     * given. */
-    edit(changes: ChangeSpec, caret: number | undefined, userEvent: string): void;
+     * given. `here`: it is made at Source's selection, which Undo returns to. */
+    edit(changes: ChangeSpec, caret: number | undefined, userEvent: string, here?: boolean): void;
     /** Selects the range and scrolls it into view. */
     show(from: number, to: number): void;
     focus(): void;
@@ -31,6 +31,7 @@ export interface CommandServices {
         | 'disconnected'
         | 'busy'
         | 'pending'
+        | 'following'
         | 'wantedRender'
         | 'command'
         | 'waitSlot'
@@ -48,6 +49,7 @@ export interface CommandServices {
         | 'continuation'
         | 'interrupt'
         | 'inTurn'
+        | 'asksCaret'
         | 'selectionCommand'
         | 'selectionStory'
         | 'selectionKey'

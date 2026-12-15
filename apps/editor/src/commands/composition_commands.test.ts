@@ -35,6 +35,7 @@ function setup(options: { onPage?: boolean; reading?: CompositionState | null } 
     const session = {
         current: { document: '1', revision: '4', artifact: { publication: 'p' } },
         pending: [] as unknown[],
+        following: [] as unknown[],
         busy: false,
         wantedRender: false,
         disconnected: false,
@@ -85,7 +86,7 @@ function servicesOver(parts: {
             queries,
             input: {
                 get continuation() {
-                    return { active: flags.continuation };
+                    return { active: flags.continuation, pending: Number(flags.continuation) };
                 },
                 interrupt() {},
                 selectionCommand: () => ({ visual: true, target: ['t'], from: 0, to: 0 }),

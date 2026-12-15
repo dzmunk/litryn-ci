@@ -57,10 +57,11 @@ typedef struct litryn_authored_edit_post_selection
     litryn_authored_edit_post_kind kind;
     /* Independently typed endpoints; structural coverage need not have bytes. */
     litryn_authored_selection_role roles[2];
-    /* RESTORED: [start, start + length) is the restored text, with these whitespace bytes
-     * before and after it (EDITING "Undo and Redo"). */
-    size_t space_before, space_after;
-    /* RESTORED: the command whose text stands inside it (`\strong{…}`, `\list{\item{…}}`) directly
+    /* RESTORED, and the place of a `selected` one that has no stop: the restored text
+     * [restored_start, restored_start + restored_length), with these whitespace bytes before and
+     * after it (EDITING "Undo and Redo"). */
+    size_t restored_start, restored_length, space_before, space_after;
+    /* With it: the command whose text stands inside it (`\strong{…}`, `\list{\item{…}}`) directly
      * after it and that whitespace, its end; and the one directly before them, its start. Each is
      * the place itself with none there. */
     size_t command_end, command_start;
@@ -68,6 +69,11 @@ typedef struct litryn_authored_edit_post_selection
      * rather than the next line's start while the wrap stays there (EDITING "Keyboard navigation").
      */
     bool upstream;
+    /* The place Undo or Redo returns to, as it was beside its step (EDITING "Undo and Redo"): the
+     * view follows it, and where it has no stop now the caret is the restored text's. */
+    bool selected;
+    /* A range whose moving end is its start. */
+    bool backward;
 } litryn_authored_edit_post_selection;
 
 #endif

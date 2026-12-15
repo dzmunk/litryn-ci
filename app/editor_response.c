@@ -2200,7 +2200,7 @@ write_response(litryn_editor_session *s, litryn_u64 operation, litryn_u64 docume
     const litryn_u64 sections_generation = snapshot.sections_generation;
     /* Sections go out as the wire's literal units, or whole from the buffer and the retained
      * units it refers to: neither is copied into one buffer first. A packet unit without its bytes
-     * is made as the writer reaches it, a window of pages at a time (piece_ready). */
+     * is made as the writer reaches it (piece_ready). */
     bool wired = false;
     bool pieced = false;
     if (transport && complete.length && section_wire(transport, &complete, &snapshot))

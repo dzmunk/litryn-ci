@@ -5,33 +5,51 @@
 import { say } from '../messages/say';
 import { takeTurn } from './visual_continue';
 import type { Turn } from './visual_continuation';
-import { type VisualInput, interrupt } from './visual_input_state';
+import { type VisualInput, interrupt, keyboardOnPage } from './visual_input_state';
 import { beginHere } from './visual_pending';
 
-/** Whether the keyboard is on the page. */
-const keyboardOnPage = ({ deps }: VisualInput) => document.activeElement === deps.publication.frame;
+/** How long a command waits for its turn before the person is told it waits. */
+const PATIENCE = 10000;
+
+/** A command waiting for its turn: the person is told should that take long, and no longer once
+ * it runs or is dropped. */
+function awaiting(v: VisualInput) {
+    const timer = setTimeout(() => v.deps.message(say('input.command-waits')), PATIENCE);
+    return () => clearTimeout(timer);
+}
 
 /** Runs `run` in its turn; null when what is typed before it did not land, so it was not run. A
- * command pressed elsewhere than on the page, or while input is kept for recovery, runs at
- * once. */
+ * command pressed elsewhere than on the page follows what was typed there only as far as the
+ * session: once nothing typed waits to be sent, it runs at once, not waiting for the pages that
+ * brings. While input is kept for recovery it runs at once. */
 export function inTurn<T>(v: VisualInput, run: () => Promise<T>, joins = false): Promise<T | null> {
     const { state } = v,
         { continuation } = state;
-    const waits = continuation.open;
-    if (!waits && !(keyboardOnPage(v) && beginHere(v))) return run();
+    const onPage = keyboardOnPage(v);
+    const waits = continuation.open && (onPage || continuation.pending > 0);
+    // Pressed in Source after source typed there that still waits: it follows both.
+    if (continuation.open && !onPage && v.deps.session.following.length)
+        return new Promise((resolve, reject) => {
+            const waited = awaiting(v);
+            state.after.push(() => {
+                waited();
+                void run().then(resolve, reject);
+            });
+        });
+    if (!waits && !(onPage && beginHere(v))) return run();
     return new Promise((resolve, reject) => {
+        const waited = awaiting(v);
         const turn: Turn = {
             joins,
-            run: () => run().then(resolve, reject),
-            dropped: () => resolve(null),
+            run: () => (waited(), run().then(resolve, reject)),
+            dropped: () => (waited(), resolve(null)),
         };
         const running = state.running;
         if (running?.joins && joins && !continuation.pending) running.commands.push(turn.run());
         else if (!waits && !running) void takeTurn(v, turn);
         else if (!continuation.appendTurn(turn)) {
             interrupt(v, 'limit');
-            if (!continuation.recovery && !continuation.recoveryActions.length)
-                v.deps.message(say('input.command-again'));
+            if (!continuation.kept) v.deps.message(say('input.command-again'));
             turn.dropped();
         }
     });
