@@ -43,7 +43,7 @@ typedef litryn_result (*litryn_tracking_policy_fn)(void *, const litryn_tracking
 typedef struct litryn_tracking_request
 {
     const litryn_font_expansion_result *expansion;
-    litryn_tracking_policy_fn policy; /* NULL: no pair can move and none is listed. */
+    litryn_tracking_policy_fn policy; /* NULL discovers pairs with zero capacities. */
     void *policy_user;
 } litryn_tracking_request;
 

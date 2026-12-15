@@ -35,7 +35,7 @@ export const documentCommand = (
     id: string,
     label: string,
     run: Run,
-    options: Partial<CommandSpec> & Pick<CommandSpec, 'shows'>,
+    options: Partial<CommandSpec> = {},
 ): CommandSpec => ({ id, label, scope: 'application', run: guarded(run), ...options });
 
 /** Retry Connection, or take the session over from another tab. */

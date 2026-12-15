@@ -1070,16 +1070,7 @@ try {
             await b
                 .wait(async () => (await chosen(canKey)) && (await canShown()))
                 .catch(async (error) => {
-                    const facts = {
-                        chosen: await chosen(canKey),
-                        shown: await canShown(),
-                        keyboard: await b.evaluate(
-                            `(()=>{const a=document.activeElement;return a?.id||a?.className||a?.tagName})()`,
-                        ),
-                        queue: await b.evaluate(
-                            `JSON.parse(document.querySelector(${jsHook('problems.diagnostics')}).textContent).queue`,
-                        ),
-                    };
+                    const facts = { chosen: await chosen(canKey), shown: await canShown() };
                     throw Error(`${error.message}: Ctrl+${keyName} ${JSON.stringify(facts)}`);
                 });
         }

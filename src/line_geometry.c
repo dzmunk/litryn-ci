@@ -87,8 +87,6 @@ static litryn_result line(builder *b, size_t pi, size_t li, litryn_line_geometry
         .right_protrusion = horizontal ? horizontal->right_protrusion : 0,
         .strut_above = strut.above_baseline,
         .strut_below = strut.below_baseline,
-        .content_ascent = strut.ascent,
-        .content_descent = strut.descent,
         .block_start = *cursor,
         .first_fragment = b->result ? b->result->fragments.length : 0};
     size_t previous = 0;

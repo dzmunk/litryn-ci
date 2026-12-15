@@ -10,13 +10,11 @@ session.typing-backlog The document is taking in what you typed: wait a moment, 
 # A change the document did not take.
 
 session.change-refused This change cannot be made here.
-session.change-refused-because This change cannot be made: {problem}.
 session.trust-changed The document changed before Trust took effect. Review it and choose Trust again.
 session.fill-refused Fill {value}: {problem}.
 session.paper-refused Paper refused: {problem}.
 session.style-refused Style {value}: {problem}.
 session.field-refused {field} {value}: {problem}.
-session.field-emptied-refused {field} cannot be left out: {problem}.
 session.bound-refused {field} as {value}: {problem}.
 session.image-refused Image refused: {problem}.
 session.use-refused {artwork} not placed: {problem}.

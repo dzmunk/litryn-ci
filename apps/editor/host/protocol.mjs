@@ -461,8 +461,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
             (i >= FIELD.scope_reserved_3 && v !== 0n) ||
             // A field's supplier: 0 engine, 1 document, 3 paragraph style, 4 local, 5 enclosing.
             (i >= FIELD.scope_field_0 && (v > 5n || v === 2n)) ||
-            // A style's index + 1: styles have no ceiling.
-            (i === FIELD.scope_style && v > BigInt(Number.MAX_SAFE_INTEGER)) ||
+            (i === FIELD.scope_style && v > 128n) ||
             (i === FIELD.scope_style_mixed && v > 1n) ||
             ((i === FIELD.scope_mixed || i === FIELD.scope_supplier_mixed) &&
                 v >= 1n << BigInt(COMPOSITION_FIELDS))
@@ -771,9 +770,7 @@ export function decodeResponse(b, { protocol, op, sections = false, base = null 
     return reply;
 }
 
-/** The changes, then the Source pane's caret before and after them when given: the anchor and the
- * head of each. */
-export function encodeChanges(changes, places) {
+export function encodeChanges(changes) {
     if (!Array.isArray(changes)) throw Error('Invalid source change batch');
     let length = 0;
     const chunks = [];
@@ -794,15 +791,6 @@ export function encodeChanges(changes, places) {
         );
         length += 24 + bytes.length;
         chunks.push(head, bytes);
-    }
-    if (places) {
-        const ends = [places.before, places.after].flatMap((at) => [at?.anchor, at?.head]);
-        if (!ends.every((v) => Number.isSafeInteger(v) && v >= 0))
-            throw Error('Invalid source caret');
-        const tail = Buffer.alloc(32);
-        ends.forEach((v, i) => tail.writeBigUInt64BE(BigInt(v), i * 8));
-        length += 32;
-        chunks.push(tail);
     }
     return Buffer.concat(chunks, length);
 }

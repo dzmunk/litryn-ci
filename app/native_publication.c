@@ -1103,7 +1103,7 @@ static litryn_result reads_add(litryn_vector *all, const litryn_vector *reads, l
 
 /* Where each heading of the index the stories read was set: its text owner's presentation names
  * its rank among the story's entries and its first line, and the graph that line's page. In the
- * index's logical order; headings not read, not printed, not placed or with no text are absent. */
+ * index's logical order; headings not read, not printed or not placed are absent. */
 static litryn_result place_headings(litryn_native_publication *p,
                                     const litryn_native_publication_request *q,
                                     const litryn_publishing_view *graph,
@@ -1126,8 +1126,7 @@ static litryn_result place_headings(litryn_native_publication *p,
         }
         const size_t story = entry->story;
         if (entry->kind != LITRYN_SEMANTIC_HEADING || !entry->reading || entry->non_printing ||
-            !entry->title[0] || story >= graph->source_story_count || !owners[story] ||
-            !owners[story]->frame)
+            story >= graph->source_story_count || !owners[story] || !owners[story]->frame)
         {
             continue;
         }

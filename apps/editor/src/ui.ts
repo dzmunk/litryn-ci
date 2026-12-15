@@ -5,7 +5,7 @@ import { problemName } from './core/problem_names';
 import type { KeyContext } from './commands/keymap';
 import type { ZoomChoice } from './commands/registry';
 import { fitPageScale, zoomBounded } from './ui/canvas/page_scale';
-import { createPinch, keepCaret, keepPoint } from './ui/canvas/pinch';
+import { createPinch, keepPoint } from './ui/canvas/pinch';
 import { problemRow } from './ui/shell/problem_row';
 import { declaredCommands } from './ui/shell/declared_commands';
 import type { Example, Starter } from './ui/dialogs/example_list';
@@ -42,7 +42,7 @@ export interface Ui {
     /** Opens or closes the source pane. The keyboard goes to the pane in use, or to the source
      * (`'source'`), or stays (`false`). */
     showSource(open: boolean, focus?: boolean | 'source'): void;
-    applyZoom(target?: HTMLIFrameElement, anchored?: boolean): void;
+    applyZoom(target?: HTMLIFrameElement, keepCaret?: boolean): void;
     setZoom(value: ZoomChoice): void;
     /** Scrolls the canvas to the page before (-1) or after (1) the one it shows. */
     stepPage(by: -1 | 1): void;
@@ -189,7 +189,11 @@ export function createUi(
                     : '',
         );
         if (!ports.current) return;
-        if (ports.continuation.kept && $('notice').hidden) message(say('input.text-kept'));
+        if (
+            (ports.continuation.recovery || ports.continuation.recoveryActions.length) &&
+            $('notice').hidden
+        )
+            message(say('input.text-kept'));
         writeField(ports.hosts.name, 'document', ports.current.name);
         const title = `${ports.current.name} — Litryn Editor`;
         if (document.title !== title) document.title = title;
@@ -376,11 +380,11 @@ export function createUi(
         if (focus)
             focusEditor(open && (narrow() || activePane === 'source') ? 'source' : 'document');
     }
-    function applyZoom(target = ports.frame, anchored = false) {
+    function applyZoom(target = ports.frame, keepCaret = false) {
         const doc = target.contentDocument;
         if (!doc) return;
         const caret =
-            anchored && activePane === 'document'
+            keepCaret && activePane === 'document'
                 ? doc.querySelector<SVGElement>('[data-native-edit=caret]')
                 : null;
         const before = caret?.getBoundingClientRect();
@@ -405,8 +409,27 @@ export function createUi(
         // Canvas glyph layers draw again at the shown scale.
         target.contentWindow?.litrynGlyphRescale?.(zoom);
         ports.showView({ zoom, fitWidth });
-        // A caret scrolled out of sight stays there: the view is where the person put it.
-        if (caret && before && visible) keepCaret(target, caret, before);
+        if (caret) {
+            if (visible && before) {
+                const after = caret.getBoundingClientRect();
+                target.contentWindow?.scrollBy(after.left - before.left, after.top - before.top);
+            }
+            // A larger caret can extend below its old top even after anchoring.
+            const r = caret.getBoundingClientRect(),
+                pad = 12;
+            target.contentWindow?.scrollBy(
+                r.left < pad
+                    ? r.left - pad
+                    : r.right > target.clientWidth - pad
+                      ? r.right - target.clientWidth + pad
+                      : 0,
+                r.top < pad
+                    ? r.top - pad
+                    : r.bottom > target.clientHeight - pad
+                      ? r.bottom - target.clientHeight + pad
+                      : 0,
+            );
+        }
         const preview = target.contentWindow?.litrynPreview;
         preview?.positionInput(preview.publication);
     }
@@ -558,7 +581,6 @@ export function createUi(
     // widest page once (it stays that scale as the pane resizes). A zoom is the page's, so in a
     // narrow window, where the open source pane hides the page, it shows the page first.
     function setZoom(value: ZoomChoice) {
-        ports.frame.contentWindow?.litrynView?.leave();
         if (sourceOpen && narrow()) showPage();
         fitWidth = value === 'fit';
         if (typeof value === 'number') zoom = zoomBounded(value);

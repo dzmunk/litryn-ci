@@ -11,7 +11,6 @@ const zoomStep = (id: string, label: string, key: string, direction: 1 | -1): Co
     id,
     label,
     scope: application,
-    shows: false,
     keys: [key],
     run: (context) => {
         const now = context.state().workspace.zoom;
@@ -27,7 +26,6 @@ export const canvasViewSpecs: readonly CommandSpec[] = [
         id: 'view.zoom',
         label: 'Zoom',
         scope: application,
-        shows: false,
         run: (context, value) => context.zoom(value as ZoomChoice),
     },
     // The browsers' zoom keys act on the canvas, never on the interface.
@@ -37,7 +35,6 @@ export const canvasViewSpecs: readonly CommandSpec[] = [
         id: 'view.previous-page',
         label: 'Previous Page',
         scope: application,
-        shows: false,
         menuTest: 'menu.previous-page',
         run: (context) => context.stepPage(-1),
     },
@@ -45,7 +42,6 @@ export const canvasViewSpecs: readonly CommandSpec[] = [
         id: 'view.next-page',
         label: 'Next Page',
         scope: application,
-        shows: false,
         menuTest: 'menu.next-page',
         run: (context) => context.stepPage(1),
     },
@@ -53,7 +49,6 @@ export const canvasViewSpecs: readonly CommandSpec[] = [
         id: 'view.fit-page',
         label: 'Fit Page',
         scope: application,
-        shows: false,
         keys: ['Ctrl+0'],
         run: (context) => context.zoom('page'),
     },
@@ -64,6 +59,8 @@ export const canvasViewSpecs: readonly CommandSpec[] = [
             context.zoom('fit');
             context.services.focusEditor();
         },
-        { shows: false, checked: (state) => state.workspace.fitWidth },
+        {
+            checked: (state) => state.workspace.fitWidth,
+        },
     ),
 ];

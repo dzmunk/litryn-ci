@@ -149,25 +149,17 @@ async function showCompositionSource(context: CommandContext): Promise<Outcome> 
 }
 
 export const compositionSpecs: readonly CommandSpec[] = [
-    {
-        id: 'composition.set',
-        label: 'Set Composition',
-        scope: 'application',
-        shows: false,
-        run: setComposition,
-    },
+    { id: 'composition.set', label: 'Set Composition', scope: 'application', run: setComposition },
     {
         id: 'composition.preset',
         label: 'Composition Starting Set',
         scope: 'application',
-        shows: false,
         run: presetComposition,
     },
     {
         id: 'composition.show-source',
         label: 'Show in Source',
         scope: 'application',
-        shows: false,
         run: showCompositionSource,
     },
 ];

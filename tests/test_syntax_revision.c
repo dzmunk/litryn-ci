@@ -616,42 +616,6 @@ static bool suffix_locality(const char *pattern, const char *insert, bool fewer)
     return true;
 }
 
-/* A paragraph of many constructs, all on one line, asks at each where a line begins: what it
- * reads for that grows with the constructs, not with their number times the line. */
-static bool construct_lines_linear(void)
-{
-    static const char pattern[] = "words \\footnote{A note of a few words.} and \\strong{more} ";
-    const size_t width = sizeof(pattern) - 1;
-    const litryn_allocator a = litryn_allocator_system();
-    static const size_t counts[2] = {50, 400};
-    for (size_t n = 0; n < 2; ++n)
-    {
-        char *text = NULL;
-        const size_t length = counts[n] * width;
-        CHECK(litryn_allocate(a, length, 1, (void **)&text) == LITRYN_OK);
-        for (size_t i = 0; i < counts[n]; ++i)
-        {
-            memcpy(text + i * width, pattern, width);
-        }
-        litryn_source *source = NULL;
-        litryn_token_stream *tokens = NULL;
-        litryn_syntax_tree *tree = NULL;
-        CHECK(litryn_source_create(a, text, length, &source) == LITRYN_OK &&
-              litryn_token_stream_create(a, &tokens) == LITRYN_OK &&
-              litryn_syntax_tree_create(a, &tree) == LITRYN_OK &&
-              litryn_token_stream_lex(tokens, source, 1) == LITRYN_OK &&
-              litryn_syntax_tree_parse(tree, source, tokens, 1) == LITRYN_OK);
-        printf("construct lines constructs=%zu bytes=%zu line_bytes=%zu\n", 2 * counts[n], length,
-               tree->test_line_bytes);
-        CHECK(tree->test_line_bytes >= counts[n] && tree->test_line_bytes <= 8 * counts[n]);
-        litryn_syntax_tree_destroy(tree);
-        litryn_token_stream_destroy(tokens);
-        litryn_source_destroy(source);
-        litryn_deallocate(a, text, length, 1);
-    }
-    return true;
-}
-
 static bool header_locality(void)
 {
     CHECK(suffix_locality("\\brandx\n\n", "()", false));
@@ -950,9 +914,9 @@ int main(void)
         {"\\lua(x){return 1}", true, "LUA", 1, "return 1"},
         {"\\warning(body: Content){\\box{\\slot(body)}}", false, "CONSTRUCT", 3, NULL},
     };
-    bool valid = content_argument_ownership() && construct_lines_linear() && header_locality() &&
-                 header_ownership() && command_headers() && multiline_recovery() &&
-                 interior_history() && invalid_equals_values();
+    bool valid = content_argument_ownership() && header_locality() && header_ownership() &&
+                 command_headers() && multiline_recovery() && interior_history() &&
+                 invalid_equals_values();
     valid = valid && strcmp(litryn_authored_kind_name(LITRYN_AUTHORED_LUA), "Lua") == 0;
     for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i)
     {

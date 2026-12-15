@@ -273,20 +273,15 @@ static litryn_result line_body(builder *b, size_t li)
     if (eligible)
     {
         ++b->report.work.eligible_lines;
-        /* Without a policy every capacity is zero: no slice can scale, so none is published. */
-        if (b->request->policy)
+        TRY(litryn_font_expansion_visit_view(
+            &b->composed, &b->spacing, li,
+            b->enabled && !b->enabled[b->composed.lines[li].paragraph] ? NULL : b->request->policy,
+            b->request->policy_user, append_opportunity, b, &line, &b->report));
+        if (b->report.outcome != LITRYN_FONT_EXPANSION_READY)
         {
-            TRY(litryn_font_expansion_visit_view(
-                &b->composed, &b->spacing, li,
-                b->enabled && !b->enabled[b->composed.lines[li].paragraph] ? NULL
-                                                                           : b->request->policy,
-                b->request->policy_user, append_opportunity, b, &line, &b->report));
-            if (b->report.outcome != LITRYN_FONT_EXPANSION_READY)
-            {
-                return LITRYN_OK;
-            }
-            TRY(distribute(b, &line));
+            return LITRYN_OK;
         }
+        TRY(distribute(b, &line));
     }
     TRY(add(line.justified_advance, line.applied_expansion, &line.final_advance));
     int64_t check = line.justified_advance;

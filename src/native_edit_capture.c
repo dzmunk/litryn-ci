@@ -314,6 +314,45 @@ static litryn_result preceding_break(const litryn_evaluated_snapshot *s, size_t 
     return LITRYN_OK;
 }
 
+/* The turn of an empty turned line (a turned table cell's line opened by a break at its text's
+ * end, which holds no cluster): that of the nearest line before it of its paragraph, on its page
+ * and in its frame, that holds a turned cluster. A table cell's lines turn as one block
+ * (glyph_geometry turn_cell: one rigid map, its place the image of its anchor), so that turn
+ * stands the empty line where the block's next line stands. A path's line has none before it in
+ * its frame. False when no such line precedes it. */
+static litryn_result empty_line_turn(const litryn_text_display_view *d, size_t line_id,
+                                     size_t *visits, size_t limit, litryn_glyph_turn *out,
+                                     bool *found)
+{
+    *found = false;
+    const litryn_glyph_geometry_line *empty = &d->lines[line_id];
+    for (size_t k = line_id; k-- > 0;)
+    {
+        const litryn_glyph_geometry_line *l = &d->lines[k];
+        if (l->paragraph != empty->paragraph || l->page != empty->page || !l->turned ||
+            (d->framed && d->line_boxes[k].frame != d->line_boxes[line_id].frame))
+        {
+            return LITRYN_OK;
+        }
+        const litryn_text_display_page_records *shown = &d->page_records[l->page];
+        for (size_t i = l->first_cluster; i < l->first_cluster + l->cluster_count; ++i)
+        {
+            if ((*visits)++ == limit)
+            {
+                return LITRYN_ERROR_LIMIT;
+            }
+            const litryn_text_display_cluster c =
+                litryn_text_display_page_cluster(shown, i - shown->first_cluster);
+            if (litryn_text_display_cluster_turn(shown, &c, out))
+            {
+                *found = true;
+                return LITRYN_OK;
+            }
+        }
+    }
+    return LITRYN_OK;
+}
+
 /* Pair noninteractive break coverage with exactly one following placed cell.
  * Each empty hard line owns its own singleton, so adjacent breaks never overlap. */
 static litryn_result append_break(const litryn_evaluated_snapshot *s,
@@ -1281,74 +1320,6 @@ static litryn_i64 blank_caret(const litryn_text_display_view *d,
                                          : line->inline_origin;
 }
 
-/* Where the first letter typed after a line's number or label stands: its last cluster's end. */
-static litryn_i64 label_end(const litryn_text_display_view *d,
-                            const litryn_glyph_geometry_line *line, size_t id)
-{
-    const litryn_text_display_page_records *shown = &d->page_records[line->page];
-    const litryn_text_display_cluster last = litryn_text_display_page_cluster(
-        shown, line->first_cluster + line->cluster_count - 1 - shown->first_cluster);
-    litryn_glyph_geometry_line ended = *line;
-    ended.inline_origin = last.geometry.inline_end;
-    return blank_caret(d, &ended, id);
-}
-
-/* An empty line's one cell and its sources, upright or bent at a turned line's `end`, where it
- * spans the square the first letter typed goes in rather than its line's box, which is not
- * turned. */
-static litryn_result empty_cell(litryn_native_edit_cell cell, const litryn_text_line_end *end,
-                                const litryn_native_edit_source edges[2], litryn_vector *cells,
-                                litryn_vector *bends, litryn_vector *sources)
-{
-    if (end)
-    {
-        const litryn_glyph_turn *turn = &end->turn;
-        bent_cell kept = {.cell = cells->length,
-                          .bend = {.place = {turn->place[0], turn->place[1]},
-                                   .anchor = {turn->anchor[0], turn->anchor[1]}}};
-        memcpy(kept.bend.axes, turn->axes, sizeof(kept.bend.axes));
-        TRY(litryn_vector_append(bends, &kept, 1));
-        cell.bent = true;
-        cell.left = end->inline_at;
-        cell.right = cell.left + (cell.bottom - cell.top);
-    }
-    TRY(litryn_vector_append(cells, &cell, 1));
-    return litryn_vector_append(sources, edges, 2);
-}
-
-/* The one cell of the line an empty paragraph, or an empty body, holds the caret on. */
-static litryn_result caret_cell(const litryn_text_display_view *d,
-                                const litryn_forward_targets *targets,
-                                const litryn_text_paragraph *p, size_t line_id, litryn_i64 left,
-                                const litryn_text_line_end *end, bool *too_wide,
-                                litryn_vector *cells, litryn_vector *bends, litryn_vector *sources)
-{
-    const litryn_glyph_geometry_line *line = &d->lines[line_id];
-    const size_t target = ((const size_t *)targets->paragraphs.data)[line->paragraph];
-    if (target == SIZE_MAX)
-    {
-        return LITRYN_OK;
-    }
-    const litryn_forward_target *t =
-        &((const litryn_forward_target *)targets->targets.data)[target];
-    const litryn_native_edit_cell cell = {.target = target,
-                                          .page = to32(line->page, too_wide),
-                                          .line = to32(line_id, too_wide),
-                                          .cluster = SIZE_MAX,
-                                          .start = p->logical_start + p->logical_length,
-                                          .left = left,
-                                          .right = d->framed ? d->line_boxes[line_id].right
-                                                             : d->page_boxes[line->page].body_right,
-                                          .top = framed_top(d, line_id, line->block_start),
-                                          .bottom = line->block_end,
-                                          .kind = LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH};
-    /* The odd slot is padding, with no source position or authority. */
-    const litryn_native_edit_source edges[2] = {
-        {t->marker_origin.start, LITRYN_AUTHORED_EDIT_BEFORE_NEXT},
-        {SIZE_MAX, LITRYN_AUTHORED_EDIT_BEFORE_NEXT}};
-    return empty_cell(cell, end, edges, cells, bends, sources);
-}
-
 /* The first region past page p, from *region on: regions are in page order, one inspection
  * segment for each page with regions. A page passed through reads none of its own. */
 static litryn_result regions_after(litryn_inspection_reader *r, size_t region_count, size_t p,
@@ -1869,8 +1840,7 @@ litryn_result litryn_native_edit_capture_create(
     }
     for (size_t i = 0; i < s.paragraph_count; ++i)
     {
-        if (s.paragraphs[i].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
-            s.paragraphs[i].transient)
+        if (s.paragraphs[i].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
         {
             ++cell_bound;
         }
@@ -2104,9 +2074,10 @@ litryn_result litryn_native_edit_capture_create(
             break;
         }
         /* A turned line (on a path, in a turned table cell: LANGUAGE "Text on a path") holds its
-         * clusters' cells unturned, each bent as its glyphs are (litryn_native_edit_bend), and an
-         * empty one its caret's cell bent as a letter typed there would be; it holds no gap cell,
-         * which would stand unturned. */
+         * clusters' cells unturned, each bent as its glyphs are (litryn_native_edit_bend), and no
+         * blank or gap cell: those would stand unturned. An empty one holds a bent hard-line cell
+         * where a turned line of its paragraph precedes it in its frame (empty_line_turn); an
+         * empty line on a path takes no caret. */
         const bool turned = physical->turned;
         while (turned && gaps && gap_cursor < gaps->placements.length &&
                ((const litryn_native_gap_placement *)gaps->placements.data)[gap_cursor].line ==
@@ -2115,17 +2086,52 @@ litryn_result litryn_native_edit_capture_create(
             ++gap_cursor;
         }
         const litryn_text_paragraph *p = &s.paragraphs[physical->paragraph];
-        litryn_text_line_end line_end;
-        const litryn_text_line_end *turned_end =
-            turned && litryn_text_display_line_end(&d, line_id, &line_end) ? &line_end : NULL;
-        const bool stands = !turned || turned_end;
-        if (stands && p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
+        if (!turned && p->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
         {
-            r = caret_cell(&d, targets, p, line_id, blank_caret(&d, physical, line_id), turned_end,
-                           &too_wide, &cells, &bends, &src.staged);
+            const size_t target = ((const size_t *)targets->paragraphs.data)[physical->paragraph];
+            if (target != SIZE_MAX)
+            {
+                const litryn_forward_target *t =
+                    &((const litryn_forward_target *)targets->targets.data)[target];
+                const litryn_native_edit_cell cell = {
+                    .target = target,
+                    .page = to32(physical->page, &too_wide),
+                    .line = to32(line_id, &too_wide),
+                    .cluster = SIZE_MAX,
+                    .start = p->logical_start,
+                    .left = blank_caret(&d, physical, line_id),
+                    .right = (d.framed ? d.line_boxes[line_id].right
+                                       : d.page_boxes[physical->page].body_right),
+                    .top = framed_top(&d, line_id, physical->block_start),
+                    .bottom = physical->block_end,
+                    .kind = LITRYN_NATIVE_EDIT_BLANK_PARAGRAPH};
+                /* The odd slot is padding, with no source position or authority. */
+                const litryn_native_edit_source edges[2] = {
+                    {t->marker_origin.start, LITRYN_AUTHORED_EDIT_BEFORE_NEXT},
+                    {SIZE_MAX, LITRYN_AUTHORED_EDIT_BEFORE_NEXT}};
+                r = litryn_vector_append(&cells, &cell, 1);
+                if (r == LITRYN_OK)
+                {
+                    r = litryn_vector_append(&src.staged, edges, 2);
+                }
+            }
         }
-        if (stands && p->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && p->logical_length &&
+        /* An empty turned line after a turned one of its paragraph (a break at a turned cell's
+         * text end) holds its hard-line cell bent as that line is, so the caret stands there. */
+        litryn_glyph_turn empty_turn = {0};
+        bool empty_bent = false;
+        if (turned && p->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY && p->logical_length &&
             !physical->logical_length && !physical->cluster_count)
+        {
+            r = empty_line_turn(&d, line_id, &visits, limits.construction_visits, &empty_turn,
+                                &empty_bent);
+            if (r != LITRYN_OK)
+            {
+                break;
+            }
+        }
+        if ((!turned || empty_bent) && p->kind != LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY &&
+            p->logical_length && !physical->logical_length && !physical->cluster_count)
         {
             const size_t at = physical->logical_start;
             if (at < p->logical_start || at > p->logical_start + p->logical_length)
@@ -2163,12 +2169,27 @@ litryn_result litryn_native_edit_capture_create(
                                       : d.page_boxes[physical->page].body_right,
                     .top = framed_top(&d, line_id, physical->block_start),
                     .bottom = physical->block_end,
-                    .kind = LITRYN_NATIVE_EDIT_HARDLINE};
+                    .kind = LITRYN_NATIVE_EDIT_HARDLINE,
+                    .bent = empty_bent};
                 r = append_break(&s, targets, &cell, &visits, limits.construction_visits, &cells,
                                  &src.staged);
-                r = r == LITRYN_OK
-                        ? empty_cell(cell, turned_end, edges, &cells, &bends, &src.staged)
-                        : r;
+                if (r == LITRYN_OK && empty_bent)
+                {
+                    bent_cell kept = {
+                        .cell = cells.length,
+                        .bend = {.place = {empty_turn.place[0], empty_turn.place[1]},
+                                 .anchor = {empty_turn.anchor[0], empty_turn.anchor[1]}}};
+                    memcpy(kept.bend.axes, empty_turn.axes, sizeof(kept.bend.axes));
+                    r = litryn_vector_append(&bends, &kept, 1);
+                }
+                if (r == LITRYN_OK)
+                {
+                    r = litryn_vector_append(&cells, &cell, 1);
+                }
+                if (r == LITRYN_OK)
+                {
+                    r = litryn_vector_append(&src.staged, edges, 2);
+                }
             }
         }
         for (size_t i = physical->first_cluster;
@@ -2576,12 +2597,6 @@ litryn_result litryn_native_edit_capture_create(
             {
                 r = litryn_vector_append(&src.staged, edges, 2);
             }
-        }
-        if (r == LITRYN_OK && stands && physical->cluster_count &&
-            litryn_text_paragraph_caret_line(p, physical->logical_start, physical->logical_length))
-        {
-            r = caret_cell(&d, targets, p, line_id, label_end(&d, physical, line_id), turned_end,
-                           &too_wide, &cells, &bends, &src.staged);
         }
         while (r == LITRYN_OK && gaps && gap_cursor < gaps->placements.length &&
                ((const litryn_native_gap_placement *)gaps->placements.data)[gap_cursor].line ==
@@ -3438,8 +3453,7 @@ prove_line(const litryn_text_display_view *d, const litryn_evaluated_snapshot *s
         !top_moved(d, li, o, ml, dy) || line->paragraph >= s->paragraph_count ||
         was->paragraph >= ps->paragraph_count ||
         s->paragraphs[line->paragraph].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
-        ps->paragraphs[was->paragraph].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY ||
-        s->paragraphs[line->paragraph].transient || ps->paragraphs[was->paragraph].transient)
+        ps->paragraphs[was->paragraph].kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY)
     {
         return m;
     }
@@ -3555,63 +3569,6 @@ litryn_result litryn_line_moves_create(litryn_allocator a, const litryn_render_f
         return r;
     }
     *out = v;
-    return LITRYN_OK;
-}
-
-litryn_result litryn_line_moves_add_pages(const litryn_render_frame *frame,
-                                          const litryn_forward_targets *targets,
-                                          const litryn_native_gap_placements *gaps,
-                                          const litryn_render_frame *previous,
-                                          const litryn_forward_targets *previous_targets,
-                                          const size_t *same_pages, litryn_vector *moves)
-{
-    if (!frame || !targets || !previous || !previous_targets || !same_pages || !moves ||
-        (gaps && gaps->frame != frame))
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    litryn_text_display_view d;
-    litryn_text_display_view o;
-    litryn_evaluated_snapshot s;
-    litryn_evaluated_snapshot ps;
-    TRY(litryn_text_display_get(litryn_render_frame_display(frame), &d));
-    TRY(litryn_text_display_get(litryn_render_frame_display(previous), &o));
-    TRY(litryn_evaluated_get(litryn_render_frame_semantics(frame), &s));
-    TRY(litryn_evaluated_get(litryn_render_frame_semantics(previous), &ps));
-    if (targets->view != litryn_render_frame_semantics(frame) ||
-        previous_targets->view != litryn_render_frame_semantics(previous) ||
-        targets->mappings.length != s.mapping_count ||
-        previous_targets->mappings.length != ps.mapping_count || moves->length != d.line_count)
-    {
-        return LITRYN_ERROR_INVALID_ARGUMENT;
-    }
-    const litryn_native_gap_placement *placed = gaps ? gaps->placements.data : NULL;
-    size_t gap = 0;
-    item_walk walks[2] = {{.at = 0, .last = SIZE_MAX}, {.at = 0, .last = SIZE_MAX}};
-    for (size_t p = 0; d.matches && p < d.page_count; ++p)
-    {
-        const size_t q = d.matches[p];
-        if (q == SIZE_MAX || same_pages[p] != SIZE_MAX || q >= o.page_count || p >= d.exact_pages ||
-            q >= o.exact_pages || d.pages[p].line_count != o.pages[q].line_count)
-        {
-            continue;
-        }
-        litryn_line_move *m = moves->data;
-        for (size_t k = 0; k < d.pages[p].line_count; ++k)
-        {
-            const size_t li = d.pages[p].first_line + k;
-            while (gaps && gap < gaps->placements.length && placed[gap].line < li)
-            {
-                ++gap;
-            }
-            const bool gapped = gaps && gap < gaps->placements.length && placed[gap].line == li;
-            if (!gapped && m[li].from == SIZE_MAX)
-            {
-                m[li] = prove_line(&d, &s, targets, li, &o, &ps, previous_targets,
-                                   o.pages[q].first_line + k, walks);
-            }
-        }
-    }
     return LITRYN_OK;
 }
 
@@ -4239,8 +4196,8 @@ static litryn_result sign_semantics(
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         const litryn_text_paragraph *pp = &s->paragraphs[par];
-        sem_put(w, (litryn_u64)pp->kind * 2 + pp->transient);
-        if ((pp->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY || pp->transient) &&
+        sem_put(w, (litryn_u64)pp->kind);
+        if (pp->kind == LITRYN_TEXT_PARAGRAPH_PERSISTENT_EMPTY &&
             pp->identity.occurrence < s->occurrence_count)
         {
             const litryn_evaluated_occurrence *o = &s->occurrences[pp->identity.occurrence];

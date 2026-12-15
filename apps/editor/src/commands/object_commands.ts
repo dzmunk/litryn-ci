@@ -33,7 +33,7 @@ function hand(
 
 /** A verb Layers acts on; its id is its menu item's hook. */
 const objectVerb = (
-    spec: Pick<CommandSpec, 'id' | 'label' | 'menuTest' | 'shows'>,
+    spec: Pick<CommandSpec, 'id' | 'label' | 'menuTest'>,
     action: ObjectAction,
     enabled = objectSelected,
 ): CommandSpec => ({
@@ -44,7 +44,7 @@ const objectVerb = (
 });
 /** A verb Pages acts on; its id is its menu item's hook. */
 const pageVerb = (
-    spec: Pick<CommandSpec, 'id' | 'label' | 'menuTest' | 'shows'>,
+    spec: Pick<CommandSpec, 'id' | 'label' | 'menuTest'>,
     action: PageAction,
 ): CommandSpec => ({
     ...spec,
@@ -54,97 +54,46 @@ const pageVerb = (
 });
 export const objectSpecs: readonly CommandSpec[] = [
     objectVerb(
-        {
-            id: 'object-menu.front',
-            label: 'Bring to Front',
-            menuTest: 'object-menu.front',
-            shows: false,
-        },
+        { id: 'object-menu.front', label: 'Bring to Front', menuTest: 'object-menu.front' },
         'front',
     ),
     objectVerb(
-        {
-            id: 'object-menu.forward',
-            label: 'Bring Forward',
-            menuTest: 'object-menu.forward',
-            shows: false,
-        },
+        { id: 'object-menu.forward', label: 'Bring Forward', menuTest: 'object-menu.forward' },
         'forward',
     ),
     objectVerb(
-        {
-            id: 'object-menu.backward',
-            label: 'Send Backward',
-            menuTest: 'object-menu.backward',
-            shows: false,
-        },
+        { id: 'object-menu.backward', label: 'Send Backward', menuTest: 'object-menu.backward' },
         'backward',
     ),
     objectVerb(
-        {
-            id: 'object-menu.back',
-            label: 'Send to Back',
-            menuTest: 'object-menu.back',
-            shows: false,
-        },
+        { id: 'object-menu.back', label: 'Send to Back', menuTest: 'object-menu.back' },
         'back',
     ),
+    objectVerb({ id: 'object-menu.group', label: 'Group', menuTest: 'object-menu.group' }, 'group'),
     objectVerb(
-        { id: 'object-menu.group', label: 'Group', menuTest: 'object-menu.group', shows: false },
-        'group',
-    ),
-    objectVerb(
-        {
-            id: 'object-menu.ungroup',
-            label: 'Ungroup',
-            menuTest: 'object-menu.ungroup',
-            shows: false,
-        },
+        { id: 'object-menu.ungroup', label: 'Ungroup', menuTest: 'object-menu.ungroup' },
         'ungroup',
     ),
     // Isolate also ends an isolation, with nothing selected.
     objectVerb(
-        {
-            id: 'object-menu.isolate',
-            label: 'Isolate',
-            menuTest: 'object-menu.isolate',
-            shows: false,
-        },
+        { id: 'object-menu.isolate', label: 'Isolate', menuTest: 'object-menu.isolate' },
         'isolate',
         pageChosen,
     ),
 ];
 
 export const pageMenuSpecs: readonly CommandSpec[] = [
+    pageVerb({ id: 'page-menu.add', label: 'Add Page', menuTest: 'page-menu.add' }, 'add'),
     pageVerb(
-        { id: 'page-menu.add', label: 'Add Page', menuTest: 'page-menu.add', shows: true },
-        'add',
-    ),
-    pageVerb(
-        {
-            id: 'page-menu.delete',
-            label: 'Delete Page',
-            menuTest: 'page-menu.delete',
-            shows: false,
-        },
+        { id: 'page-menu.delete', label: 'Delete Page', menuTest: 'page-menu.delete' },
         'delete',
     ),
     pageVerb(
-        {
-            id: 'page-menu.earlier',
-            label: 'Move Page Earlier',
-            menuTest: 'page-menu.earlier',
-            shows: false,
-        },
+        { id: 'page-menu.earlier', label: 'Move Page Earlier', menuTest: 'page-menu.earlier' },
         'earlier',
     ),
     pageVerb(
-        {
-            id: 'page-menu.later',
-            label: 'Move Page Later',
-            menuTest: 'page-menu.later',
-            shows: false,
-        },
+        { id: 'page-menu.later', label: 'Move Page Later', menuTest: 'page-menu.later' },
         'later',
     ),
     pageVerb(
@@ -152,24 +101,17 @@ export const pageMenuSpecs: readonly CommandSpec[] = [
             id: 'page-menu.copy-layout',
             label: 'Copy Layout from Page…',
             menuTest: 'page-menu.copy-layout',
-            shows: false,
         },
         'copy-layout',
     ),
     pageVerb(
-        {
-            id: 'page-menu.decorations',
-            label: 'Decorations…',
-            menuTest: 'page-menu.decorations',
-            shows: false,
-        },
+        { id: 'page-menu.decorations', label: 'Decorations…', menuTest: 'page-menu.decorations' },
         'decorations',
     ),
     {
         id: 'page-menu.settings',
         label: 'Page Settings',
         scope: 'application',
-        shows: false,
         menuTest: 'page-menu.settings',
         enabled: pageChosen,
         run: ({ events }) => void events.emit('show-document'),
