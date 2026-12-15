@@ -106,22 +106,18 @@ assert.deepEqual(compare({ 'a.ts': { lines: 450 } }, base), [
     'a.ts: dom fell from 3 to 0; lower the baseline',
 ]);
 
-// The system's dark preference applies exactly the explicit dark theme.
+// The system's dark preference applies exactly the explicit dark theme: every colour token is
+// written once, for both, and a chosen theme sets the colour scheme alone.
 const tokens = fs.readFileSync(path.join(root, 'apps/editor/src/ui/styles/tokens.css'), 'utf8');
-const block = (selector) => {
-    const start = tokens.indexOf(selector + ' {');
-    assert(start >= 0, selector);
-    return tokens
-        .slice(start + selector.length + 2, tokens.indexOf('}', start))
-        .split('\n')
-        .map((line) => line.trim())
-        .filter(Boolean);
-};
-assert.deepEqual(
-    block(":root:not([data-theme='light'])"),
-    block(":root[data-theme='dark']"),
-    'the system dark theme equals the explicit one',
-);
+const names = [...tokens.matchAll(/^ +(--[ckx]-[\w-]+):/gm)].map(([, name]) => name);
+assert(names.length > 0);
+assert.deepEqual(names, [...new Set(names)], 'each colour token is written once');
+for (const theme of ['light', 'dark'])
+    assert.match(
+        tokens,
+        new RegExp(`:root\\[data-theme='${theme}'\\] \\{\\s*color-scheme: ${theme};\\s*\\}`),
+        `the ${theme} theme sets the colour scheme alone`,
+    );
 
 // The editor's own code equals its baseline.
 execFileSync(process.execPath, [path.join(root, 'tools/editor_architecture.mjs')], {

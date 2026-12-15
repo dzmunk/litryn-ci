@@ -6,7 +6,7 @@
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { launchEditor } from '../tools/editor.mjs';
-import { withEditorBrowser, check, commitChoice } from './editor_browser_driver.mjs';
+import { withEditorBrowser, check, chooseValue } from './editor_browser_driver.mjs';
 import { hook, hookKey, jsHook, jsHookKey } from './editor_hooks.mjs';
 const [worker = 'build-native-edit/litryn_editor_worker', browser = 'google-chrome', shots = ''] =
     process.argv.slice(2);
@@ -181,7 +181,10 @@ try {
             'A mixed number field is empty and says Mixed',
         );
         check(
-            await q(hook('kit.select-mixed'), "e.querySelector('select').selectedIndex===-1"),
+            await q(
+                hook('kit.select-mixed'),
+                "e.querySelector('.kit-dropdown__trigger').textContent==='Mixed'",
+            ),
             'Mixed select',
         );
         check(
@@ -197,10 +200,7 @@ try {
         );
 
         // Select and colour.
-        await b.evaluate(
-            `document.querySelector(${jsHook('kit.select', ' select')}).value='screen'`,
-        );
-        await commitChoice(b, `${hook('kit.select')} select`);
+        await chooseValue(b, `${hook('kit.select')} .kit-dropdown__trigger`, 'screen');
         await log('select: screen');
         await click(`${hook('kit.colour')} input:not([type=color])`);
         await b.key('a', ['Control']);

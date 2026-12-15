@@ -811,9 +811,19 @@ litryn_result litryn_publish_area_geometry(collector *c, litryn_authored_handle 
 litryn_result litryn_publish_frame_id(collector *c, litryn_authored_handle subject,
                                       const char **out);
 
+/* What an object's styles give its fill, stroke and corner (litryn_publish_object_style): a
+ * library's, one more than its row in the frame paints, zero for none; and which of the fill and
+ * stroke the object writes over a style's (LITRYN_PUBLISHING_COVERED_FILL and _STROKE). */
+typedef struct litryn_publishing_style_paint
+{
+    size_t library[3];
+    unsigned char covered;
+} litryn_publishing_style_paint;
+
 litryn_result litryn_publish_frame_paint(collector *c, litryn_authored_handle h,
                                          const litryn_authored_handle given[3],
-                                         const size_t library[3], size_t node, size_t *out);
+                                         const litryn_publishing_style_paint *from, size_t node,
+                                         size_t *out);
 
 litryn_result litryn_publish_column_rule(collector *c, litryn_authored_handle value, size_t node,
                                          size_t *out);
@@ -948,12 +958,12 @@ litryn_result litryn_publish_object_style(collector *c, litryn_authored_handle h
                                           const char *command, const char *const *names,
                                           size_t count, size_t style_slot,
                                           litryn_authored_handle *v, litryn_u64 *styled,
-                                          size_t library[3], size_t *objects);
+                                          litryn_publishing_style_paint *paint, size_t *objects);
 
 litryn_result litryn_publish_unstyle_graphic(collector *c, litryn_publishing_graphic *g);
 
 litryn_result litryn_publish_library_paint(collector *c, litryn_authored_handle h,
-                                           const size_t library[3], bool box,
+                                           const litryn_publishing_style_paint *paint, bool box,
                                            litryn_publishing_graphic *g,
                                            litryn_publishing_parts *parts);
 
