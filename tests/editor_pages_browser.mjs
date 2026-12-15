@@ -632,7 +632,7 @@ try {
                 await click(hook('menu.page-number'));
                 await b.wait(() =>
                     b.evaluate(
-                        `/guide's, already holds the page number/.test(document.querySelector(${jsHook('status.notice')}).textContent)`,
+                        `/already has a page number\\. It's written in the paginate guide/.test(document.querySelector(${jsHook('status.notice')}).textContent)`,
                     ),
                 );
                 assert.equal(await source(), retained);

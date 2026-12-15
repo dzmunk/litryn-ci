@@ -166,7 +166,7 @@ test('on a paginate’s page whose footer holds the number, Insert says so; Head
         },
     ]);
     assert.deepEqual(notices, [
-        "The footer this page shows, guide's, already holds the page number.",
+        "This page's footer already has a page number. It's written in the paginate guide.",
     ]);
     assert.deepEqual(events, [
         ['show-document'],

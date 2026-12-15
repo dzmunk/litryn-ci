@@ -127,3 +127,21 @@ test('a range read before is read again once another one was being read', async 
     await new Promise((resolve) => setTimeout(resolve, 200));
     assert.equal(c.formats.shown, 'ready');
 });
+
+test('Emphasis at a caret pressed while a read holds the session goes with the next text, whatever reads next', async () => {
+    const c = await completing(commandsOver, true);
+    // A panel reads the page; the command waits for it, and behind the command another read waits
+    // (the standing caret's own format states). The other takes the session as the first ends,
+    // before the command reads the states it needs.
+    const first = c.holding();
+    const made = c.commands.run('format.emphasis');
+    c.type('b');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const second = c.holding();
+    first();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    second();
+    assert.deepEqual(await made, { kind: 'ok' });
+    await c.end();
+    assert.deepEqual([c.landed, c.messages], [[`b in formats ${EMPHASIS}`], []]);
+});

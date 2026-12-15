@@ -36,7 +36,9 @@ function shownOwner(context: CommandContext, field: MarginField) {
     const facts = headerFooterFacts(context.state());
     if (!facts) return undefined;
     const owner = facts.owners[marginOwner(facts, field)]!;
-    return { id: owner.id, name: owner.name, value: owner[field] };
+    // Named as Properties lists it: the document, or its kind and name.
+    const name = owner.kind === 'document' ? 'the document' : `the ${owner.kind} ${owner.name}`;
+    return { id: owner.id, name, value: owner[field] };
 }
 
 /** Insert › Page Number: on the footer the current page shows (LANGUAGE "Headers and footers"),

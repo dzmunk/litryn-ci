@@ -278,7 +278,7 @@ export const MESSAGES = Object.freeze({
     "pages.margin-text": "A header or footer is one line of text whose braces pair, written in this file: another file of the book writes its own.",
     "pages.margin-text-none": "Open a document whose pages compose to give it a header or footer.",
     "pages.numbering-format": "A page's numbering format is its text and then {n} (or {n:i}, {n:I}, {n:a}, {n:A}, {n:*}), with {{ or }} for a brace, and Start at is a whole number from 1.",
-    "pages.page-number-shown": "The footer this page shows, {owner}'s, already holds the page number.",
+    "pages.page-number-shown": "This page's footer already has a page number. It's written in {owner}.",
     "pages.paginate-refused": "This paginate cannot take that value here.",
     "paragraph.no-own-style": "The paragraph has no style of its own to update.",
     "paragraph.no-style": "The paragraph takes no style.",
