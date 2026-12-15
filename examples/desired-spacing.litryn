@@ -1,0 +1,21 @@
+-- Desired spacing (LANGUAGE §6): every line is set at the desired word and letter spacing,
+-- justified or not; a justified line then adjusts between min and max, measured from desired.
+\document(font-size: 11pt, leading: 14pt, align: justify,
+  word-spacing: (min: 80%, desired: 90%, max: 133%))
+\style(ragged, align: start)
+\style(airy, align: start, word-spacing: (desired: 130%, max: 150%), letter-spacing: (desired: 2%, max: 3%))
+\style(close, letter-spacing: (min: -1%, desired: -0.5%, max: 1%))
+
+\paginate(notes, size: a6, margin: 14mm){
+The pilots read the channel from the colour of the water before the tide turns. This paragraph is
+justified: its spaces start at 90% of their natural width and stretch to at most 133%.
+
+\block(ragged){A ragged paragraph takes the same desired word spacing, 90%, on every line, and
+leaves the rest of each line open at its end.}
+
+\block(airy){A loose ragged paragraph: its spaces are set at 130% and its letters 2% of a space
+apart, so its lines hold fewer words.}
+
+\block(close){Justified with letters a little closer: half a percent of a space less between
+each pair, which justification may open up again to 1%.}
+}
