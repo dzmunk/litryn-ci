@@ -148,8 +148,6 @@ const facade = (s: ReturnType<typeof createSessionState>, command: unknown) => (
     disconnected: false,
     wantedRender: false,
     pending: s.state.pending,
-    following: s.state.following,
-    follow() {},
     sourceBoundary: 0,
     settled: () => settled(s),
     waitSlot: () => untilSlot(s),
@@ -229,28 +227,6 @@ function shownMessages() {
     return { messages, message };
 }
 
-const keyboardIn = (activeElement: unknown) =>
-    Object.assign(globalThis, { document: { activeElement } });
-
-/** The pages an edit brings, `show`n at once unless held, until shown; and where the keyboard is,
- * on the page's `frame` or in a field of the shell. */
-function heldPages(show: () => void, frame: unknown) {
-    let held = false;
-    const waiting: (() => void)[] = [];
-    keyboardIn(frame);
-    return {
-        adopted: () => void (held ? waiting.push(show) : show()),
-        controls: {
-            holdPages: () => void (held = true),
-            showPages() {
-                held = false;
-                for (const next of waiting.splice(0)) next();
-            },
-            keyboard: (onPage: boolean) => keyboardIn(onPage ? frame : { id: 'field' }),
-        },
-    };
-}
-
 /** The page with its completion in flight, or with `quiet` nothing in flight. */
 export async function completing(commandsOver = noCommands, quiet = false) {
     const landed: string[] = [],
@@ -259,8 +235,11 @@ export async function completing(commandsOver = noCommands, quiet = false) {
     const { shown, target, win } = page;
     shown.pending = !quiet;
     const { s, publication, held, post } = heldSession(page, message);
-    const pages = heldPages(() => void input.continueVisual(), publication.frame);
-    const session = facade(s, answering(page, s, landed, pages.adopted));
+    Object.assign(globalThis, { document: { activeElement: publication.frame } });
+    const session = facade(
+        s,
+        answering(page, s, landed, () => void input.continueVisual()),
+    );
     const shared = { session, publication, onPage: () => true, post },
         chosen = { object: false },
         // The format states the shell shows: none, being read, or read.
@@ -297,7 +276,6 @@ export async function completing(commandsOver = noCommands, quiet = false) {
         bridge: window.litrynEditorFrame!,
         ...sending(page),
         read: () => reading(s, shown.revision),
-        ...pages.controls,
         // Nothing typed waits any longer.
         async rest() {
             for (let i = 0; i < 40 && (i < 4 || input.continuation.open); ++i) await pause(20);

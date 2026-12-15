@@ -1,13 +1,10 @@
 // Commands pressed on the page take their turn among the keys typed there (EDITOR_APP "One keyboard
 // owner"): what is pressed while pages complete, or while another command runs, acts in the order
 // pressed, at the selection the page then shows.
-import { mock, test } from 'node:test';
+import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { clipboard, commandsOver } from '../testing/page_commands';
 import { completing } from '../testing/held_completion';
-import { say } from '../messages/say';
-
-const pause = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 test('Strong over a selection is made before the text typed after it', async () => {
     const c = await completing(commandsOver);
@@ -99,51 +96,4 @@ test('Undo pressed again while the first runs joins it', async () => {
     };
     await Promise.all([c.input.inTurn(step, true), c.input.inTurn(step, true)]);
     assert.equal(most, 2);
-});
-
-test('a command pressed elsewhere while only the page of what was typed is awaited runs at once', async () => {
-    const c = await completing(commandsOver, true);
-    c.holdPages();
-    c.type('a');
-    for (let i = 0; i < 40 && !c.landed.length; i++) await pause(5);
-    assert.equal(c.input.continuation.pending, 0, 'what was typed has been sent');
-    c.keyboard(false);
-    const made = c.commands.run('edit.undo');
-    for (let i = 0; i < 40 && c.landed.length < 2; i++) await pause(5);
-    assert.deepEqual(c.landed, ['a', 'undo'], 'the page of the letter is not waited for');
-    assert.equal((await made).kind, 'ok');
-    c.showPages();
-    await c.rest();
-    assert.deepEqual(c.messages, []);
-});
-
-test('a command pressed elsewhere behind letters still unsent waits for them, and says so', async () => {
-    const c = await completing(commandsOver);
-    c.type('a');
-    c.keyboard(false);
-    // Ten seconds pass, on a clock of the test's own, while the letter cannot be sent.
-    mock.timers.enable({ apis: ['setTimeout'] });
-    const made = c.commands.run('edit.undo');
-    mock.timers.tick(10000);
-    mock.timers.reset();
-    assert.deepEqual(c.messages, [say('input.command-waits')], 'the person is told it waits');
-    await pause(30);
-    assert.deepEqual(c.landed, [], 'it waits for the letter before it');
-    await c.end();
-    assert.equal((await made).kind, 'ok');
-    assert.deepEqual(c.landed, ['a', 'undo']);
-});
-
-test('Undo pressed on the page after a letter whose page is held undoes it at once', async () => {
-    const c = await completing(commandsOver, true);
-    c.holdPages();
-    c.type('a');
-    for (let i = 0; i < 40 && !c.landed.length; i++) await pause(5);
-    const made = c.commands.run('edit.undo');
-    for (let i = 0; i < 40 && c.landed.length < 2; i++) await pause(5);
-    assert.deepEqual(c.landed, ['a', 'undo'], 'the page of the letter is not waited for');
-    assert.equal((await made).kind, 'ok');
-    c.showPages();
-    await c.rest();
-    assert.deepEqual(c.messages, []);
 });

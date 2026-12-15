@@ -24,8 +24,7 @@ import { litrynSyntax } from './source_syntax';
  * (DEVELOPMENT "No artificial limits"). */
 function admitted(p: Projection, transaction: Transaction) {
     if (!transaction.docChanged || transaction.annotation(remote)) return transaction;
-    const { pending, following } = p.deps.session;
-    if (pending.length + following.length < 256) return transaction;
+    if (p.deps.session.pending.length < 256) return transaction;
     p.deps.message(say('session.typing-backlog'));
     return [];
 }
@@ -51,6 +50,7 @@ function moved(p: Projection, update: ViewUpdate) {
         deps.session.sourceBoundary++;
     if (update.focusChanged && p.view?.hasFocus) {
         deps.focused();
+        deps.input.interrupt('source-focus');
     }
     // The person's own caret move or edit in Source, never a reveal (Show in Source).
     if (

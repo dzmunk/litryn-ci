@@ -24,9 +24,6 @@ export interface VisualInputDeps {
         | 'ask'
         | 'settled'
         | 'completePages'
-        | 'following'
-        | 'follow'
-        | 'typedOver'
     >;
     publication: Pick<PublicationService, 'frame' | 'adoptingFrame' | 'upToDate'>;
     source: Pick<SessionSource, 'ready' | 'composing' | 'selection'>;
@@ -63,9 +60,6 @@ interface Running {
 
 interface VisualInputState {
     readonly continuation: VisualContinuation;
-    /** Commands pressed in Source behind source that waits for the continuation: run once it has
-     * ended and that source is queued. */
-    readonly after: (() => void)[];
     /** Why the last continuation ended, a short tag for diagnostics: what the person reads
      * is the one message that typing was kept (`interrupt`). */
     reason: string;
@@ -97,16 +91,10 @@ export interface VisualInput {
 }
 
 export function createVisualInputState(deps: VisualInputDeps): VisualInput {
-    const after: (() => void)[] = [];
-    const ended = () => {
-        deps.session.follow();
-        for (const run of after.splice(0)) run();
-    };
     return {
         deps,
         state: {
-            continuation: new VisualContinuation(ended),
-            after,
+            continuation: new VisualContinuation(),
             reason: '',
             formatKey: '',
             formats: [],
@@ -130,10 +118,6 @@ export const preview = ({ deps }: VisualInput) =>
 /** Whether `win` is the shown preview's window. */
 export const shown = ({ deps }: VisualInput, win: Window) =>
     win === deps.publication.frame.contentWindow;
-
-/** Whether the keyboard is on the page: the person has gone to no field of the shell. */
-export const keyboardOnPage = ({ deps }: VisualInput) =>
-    document.activeElement === deps.publication.frame;
 
 /** Whether the session answers work that leaves the text the page shows as it is (a render of the
  * same revision, pages left pending being completed): an edit made now would name a page about to
@@ -166,10 +150,10 @@ export function notTaken(v: VisualInput, reason: string, text: string, document:
 }
 
 /** What ends a continuation when the person does it, not when a command in its turn does. */
-const OWN = ['selection-changed'];
+const OWN = ['source-input', 'selection-changed'];
 
 /** Ends the continuation, keeping what it had not sent for recovery; `reason` is a tag
- * ('cancelled', 'no-caret'…) kept for diagnostics. */
+ * ('pointer', 'focus'…) kept for diagnostics. */
 export function interrupt(v: VisualInput, reason: string, uncertain = '') {
     const { continuation } = v.state;
     // A command having its turn moves the selection and edits the source itself.

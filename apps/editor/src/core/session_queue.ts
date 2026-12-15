@@ -27,27 +27,24 @@ export function queueSource(
     places?: Places,
 ) {
     const { state, deps } = s;
-    // What was typed on the page before it lands first (core/source_following.ts).
-    const follows = deps.input.active,
-        queue = follows ? state.following : state.pending;
+    deps.input.interrupt('source-input');
     let { items, bytes } = deps.source.changes(changes);
     if (!items.length) return;
     // Past the limit nothing more is sent, but every edit is still kept, for Save.
-    const full = state.pending.length + state.following.length >= PENDING_LIMIT;
+    const full = state.pending.length >= PENDING_LIMIT;
     if (full && !state.disconnected) disconnect(s, say('session.lost-text-kept'));
     let queuedAt = performance.now();
-    const last = queue.at(-1);
+    const last = state.pending.at(-1);
     if (last && last !== state.inFlightSource && (full || (group && last.group === group))) {
         queuedAt = last.queuedAt;
         changes = last.set.compose(changes);
         places = last.places && places && { before: last.places.before, after: places.after };
-        queue.pop();
+        state.pending.pop();
         state.pendingBytes -= last.bytes;
         ({ items, bytes } = deps.source.changes(changes));
     }
-    queue.push({ queuedAt, changes: items, set: changes, bytes, group, typing, places });
+    state.pending.push({ queuedAt, changes: items, set: changes, bytes, group, typing, places });
     state.pendingBytes += bytes;
-    if (follows) return deps.status();
     deps.publication.retire();
     deps.status();
     void pump(s);
