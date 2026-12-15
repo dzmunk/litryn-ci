@@ -8,7 +8,7 @@ import { base64Decode } from '../edits/base64';
 import type { Snapshot } from '../protocol';
 import { bytes, download, renameDocument, type Files } from './files_document';
 import { keptSource } from './kept_source';
-import { problemText } from './problem_names';
+import { problemName } from './problem_names';
 
 /** How long, in milliseconds, Save waits for the session before it writes what the page holds. */
 const PATIENCE = 10000;
@@ -76,10 +76,10 @@ async function copiedBytes(f: Files, copy: Copy, snapshot: Snapshot) {
 }
 
 /** A project's warnings after its saved message: each preview-and-print font it carries (4065). */
-async function warned(message: string, warnings: NonNullable<Snapshot['projectWarnings']>) {
+function warned(message: string, warnings: NonNullable<Snapshot['projectWarnings']>) {
     if (!warnings.length) return message;
     const fonts = warnings.map((w) => (w.family ? `${w.family} (${w.path})` : w.path));
-    return `${message} ${fonts.join(', ')}: ${await problemText(4065)}.`;
+    return `${message} ${fonts.join(', ')}: ${problemName({ code: 4065 })}.`;
 }
 
 async function write(copy: Copy, data: Uint8Array<ArrayBuffer>, name: string) {

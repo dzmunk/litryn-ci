@@ -99,13 +99,12 @@ try {
             );
             if (atBody && seen) break;
             const f = await b.evaluate(
-                `(()=>{const e=document.activeElement;if(!e||e===document.body)return null;return{tag:e.tagName,id:e.id,menu:!!e.closest(${jsHook('menu.file')}+','+${jsHook('menu.edit')}+','+${jsHook('menu.view')}),tool:!!e.closest(${jsHook('tool.palette')}),inspector:!!e.closest(${jsHook('properties.panel')}),pages:!!e.closest(${jsHook('pages.panel')}),frame:e.matches(${jsHook('preview.frame')}),indicator:[e,e.parentElement].some(x=>{const c=getComputedStyle(x);return (x===e||x.matches(':focus-within'))&&(c.outlineStyle!=='none'&&parseFloat(c.outlineWidth)>0||c.boxShadow!=='none')})};})()`,
+                `(()=>{const e=document.activeElement;if(!e||e===document.body)return null;const c=getComputedStyle(e);return{tag:e.tagName,id:e.id,menu:!!e.closest(${jsHook('menu.file')}+','+${jsHook('menu.edit')}+','+${jsHook('menu.view')}),tool:!!e.closest(${jsHook('tool.palette')}),inspector:!!e.closest(${jsHook('properties.panel')}),pages:!!e.closest(${jsHook('pages.panel')}),frame:e.matches(${jsHook('preview.frame')}),indicator:c.outlineStyle!=='none'&&parseFloat(c.outlineWidth)>0||c.boxShadow!=='none'};})()`,
             );
             if (!f) continue;
             seen++;
             for (const k of ['menu', 'tool', 'inspector', 'pages', 'frame'])
                 if (f[k]) reached.add(k);
-            // A field's ring may be its box's (a kit field, Find a property): the parent's.
             if (!f.frame && !f.indicator) unfocused.push(f.id || f.tag);
         }
         console.log(JSON.stringify({ stage, reached: [...reached], unfocused }));

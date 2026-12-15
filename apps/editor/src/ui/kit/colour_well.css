@@ -28,9 +28,6 @@
     background: none;
     box-shadow: inset 0 calc(-1 * var(--kit-paint-bar)) var(--kit-paint);
 }
-.kit-colour-well[data-in-force] .kit-colour-well__paint {
-    opacity: 0.45;
-}
 .kit-colour-well[data-none] .kit-colour-well__paint,
 .kit-colour-well__swatch[data-none]::before {
     background: linear-gradient(45deg, transparent 48%, var(--c-danger) 50%, transparent 52%);
