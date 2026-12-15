@@ -1499,8 +1499,10 @@ that update; wrong versions refuse. The wire is [EDITOR_APP](EDITOR_APP.md)'s.
   A line moved from the last publication is that line's unit there, the rest after it likewise when
   its bytes are; so after an Enter only the moved lines' headers (their new places) travel with the
   changed paragraph, not every later page's paint. The snapshot (version 6) is
-  position-relative, per paragraph chunks with bases bound per unit. A story's bindings (each chunk's
-  bases less the previous chunk's) and the edit targets (each start less the previous target's end)
+  position-relative, per paragraph chunks with bases bound per unit; a chunk's source base is its
+  least source position (authored text or source trivia), and a generated origin, which is none, is
+  written as it is, so an edit before a chunk holding a note's mark leaves its bytes. A story's
+  bindings (each chunk's bases less the previous chunk's) and the edit targets (each start less the previous target's end)
   are lists of units ending with null, cut after a paragraph whose first 16 text bytes hash to one
   value in 32, or after 128 paragraphs: a cut depends on its paragraph alone, so a typed character
   changes the unit holding it and the next binding unit, and a paragraph inserted moves no later cut.

@@ -3211,6 +3211,16 @@ static bool moved(size_t now, size_t was, deltas *d, size_t kind)
     return now - was == d->by[kind];
 }
 
+/* Whether a supplier's origin and the previous one's are alike: a source position (authored, or
+ * source trivia) moved by the line's one source delta; a generated one, which is no source
+ * position and stays 0 wherever the text moves (semantic_flow.h), the same. */
+static bool origin_moved(const litryn_text_supplier *u, size_t now, size_t was, deltas *d)
+{
+    return u->owner.domain == LITRYN_FLOW_AUTHORED || u->owner.domain == LITRYN_FLOW_SOURCE_TRIVIA
+               ? moved(now, was, d, 3)
+               : now == was;
+}
+
 /* Whether mapping target g and the previous one, h, are alike: moved by one delta (edit target),
  * of one kind, their authorities moved by one delta (authority) and of one kind. An inline
  * object's stops are its construct's two ends, so its whole origin moves by the line's source
@@ -3321,7 +3331,8 @@ static bool same_item_records(const litryn_evaluated_snapshot *s, const litryn_f
         const litryn_text_supplier *us = &s->records.suppliers[a->supplier + x->supplier];
         const litryn_text_supplier *vs = &ps->records.suppliers[b->supplier + y->supplier];
         if (!same_supplier(s, us, ps, vs, d) ||
-            !moved(us->origin_base + x->origin_start, vs->origin_base + y->origin_start, d, 3) ||
+            !origin_moved(us, us->origin_base + x->origin_start, vs->origin_base + y->origin_start,
+                          d) ||
             !same_target(t, pt, mx[a->mapping + u->first_mapping + m],
                          my[b->mapping + v->first_mapping + m], d))
         {
@@ -3376,7 +3387,8 @@ static bool same_items(const litryn_evaluated_snapshot *s, const litryn_forward_
         {
             const litryn_text_supplier *u = &x->suppliers[a->supplier + q];
             const litryn_text_supplier *v = &y->suppliers[b->supplier + q];
-            if (!same_supplier(s, u, ps, v, d) || !moved(u->origin_base, v->origin_base, d, 3))
+            if (!same_supplier(s, u, ps, v, d) ||
+                !origin_moved(u, u->origin_base, v->origin_base, d))
             {
                 return false;
             }
@@ -3639,7 +3651,8 @@ litryn_result litryn_line_moves_add_pages(const litryn_render_frame *frame,
  * positions) and the proof's (target, authority). With ranges (an index assembled from chunks),
  * they stand as the range of the last index's segment holding them, joined to the range before
  * when it continues it, unread but for their kinds; else they are copied into cells. Its stops'
- * sources move with it. *passed false: nothing added, the line is built. */
+ * sources move with it; a line it gave no cells passes with none. *passed false: nothing added,
+ * the line is built. */
 static litryn_result pass_line(const litryn_text_display_view *d, const litryn_inspection_reuse *u,
                                size_t li, size_t *visits, size_t limit, litryn_vector *cells,
                                litryn_vector *ranges, source_builder *src, litryn_allocator share,
@@ -3695,7 +3708,18 @@ static litryn_result pass_line(const litryn_text_display_view *d, const litryn_i
             ++count;
         }
     }
-    if (!count || !(m->have & 2u))
+    if (!count)
+    {
+        /* Line ml had no cells in the last index, which built every cell of each exact page's
+         * lines in line order (so the search above finds any): no cluster of it had a stop (its
+         * regions read-only, as a note's number where its body is collected). Its regions are
+         * that line's moved (bit 1) and its clusters, items and targets proved alike, so it has
+         * none now either: passed with nothing to add. A line of a page the last index did not
+         * build (pending there) is built: it has no regions to move, nor is it matched. */
+        *passed = u->passed && (u->passed[li] & 1u) && ml < o.exact_lines;
+        return LITRYN_OK;
+    }
+    if (!(m->have & 2u))
     {
         return LITRYN_OK; /* A line with clusters and no cells is built: nothing to pass. */
     }

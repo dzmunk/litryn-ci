@@ -4727,7 +4727,7 @@ static bool edit_all(session *t, size_t count, const char *from, const char *to,
 }
 
 /* A session that reuses, one that verifies every copy, and one without plan reuse. */
-static bool open_three(session *t, const char *text, size_t n)
+static bool open_three(session *t, const char *text, size_t n, bool worker)
 {
     for (size_t i = 0; i < 3; ++i)
     {
@@ -4738,6 +4738,8 @@ static bool open_three(session *t, const char *text, size_t n)
         t[i].native.publication_reuse =
             i == 1 ? LITRYN_PUBLICATION_REUSE_VERIFY : LITRYN_PUBLICATION_REUSE_ON;
         t[i].native.retention_allocator = litryn_allocator_system();
+        /* The worker's: the host answers queries, the paint is lines of glyph run text. */
+        t[i].native.queries_elsewhere = t[i].native.glyph_runs = worker && i != 2;
         t[i].policy = session_policy();
         t[i].policy.native = &t[i].native;
         CHECK(litryn_editor_session_create_with_files(test_allocator_make(&t[i].memory), 8,
@@ -4756,6 +4758,151 @@ static bool close_three(session *t)
         session_close(&t[i]);
         CHECK(!t[i].memory.live_count && !t[i].memory.metadata_error);
     }
+    return true;
+}
+
+/* Units of kind `kind` in the last publication that it sends rather than refers to. */
+static size_t units_sent(litryn_editor_session *s, unsigned kind)
+{
+    litryn_live_snapshot snap;
+    litryn_vector whole = {0};
+    CHECK(litryn_editor_session_snapshot(s, &snap) == LITRYN_OK && snapshot_whole(&snap, &whole));
+    const unsigned char *b = whole.data;
+    size_t directory = 0;
+    for (size_t j = 0; j < 8; ++j)
+    {
+        directory = directory * 256 + b[40 + j];
+    }
+    size_t sent = 0;
+    for (size_t i = 0; i < snap.unit_reuse_count && i < directory / 16; ++i)
+    {
+        sent += b[whole.length - directory + 16 * i + 7] == kind && !snap.unit_reuse[i];
+    }
+    litryn_vector_destroy(&whole);
+    return sent;
+}
+
+/* A letter leaves the snapshot's later paragraph chunks as they were written, with a note in them
+ * or not: a chunk's source base is its least source position, a note's mark (generated, at no
+ * source position) written as it is. Two documents of 40 paragraphs, the second with a note in
+ * every other one; a letter ending paragraph 1, then one ending paragraph 20: each publication
+ * equal to cold and, reused, to verify's, and of the snapshot's units (kind 3) only those holding
+ * the edit and the binding unit after them sent: as many with the notes as without (5). With a
+ * generated origin taken as a chunk's base, every later chunk holding a note was sent again (28
+ * after the first letter). */
+static bool snapshot_chunks_keep_their_bytes(void)
+{
+    static char text[64 * 1024];
+    size_t plain[2] = {0, 0};
+    for (int notes = 0; notes < 2; ++notes)
+    {
+        size_t n = (size_t)snprintf(text, sizeof(text), "\\paginate(s){");
+        for (int p = 0; p < 40; ++p)
+        {
+            n += (size_t)snprintf(text + n, sizeof(text) - n,
+                                  "Paragraph %d has enough words to wrap across several lines of "
+                                  "the page%s, and then some more words.\n\n",
+                                  p, notes && p % 2 ? "\\footnote{Its note.}" : "");
+        }
+        n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
+        CHECK(n < sizeof(text));
+        session t[3];
+        CHECK(open_three(t, text, n, true));
+        static const char *const ends[] = {"\n\nParagraph 2 ", "\n\nParagraph 21 "};
+        for (size_t e = 0; e < 2; ++e)
+        {
+            char to[32];
+            (void)snprintf(to, sizeof(to), "z%s", ends[e]);
+            CHECK(edit_all(t, 3, ends[e], to, notes ? "a letter, notes" : "a letter"));
+            const size_t sent = units_sent(t[0].s, 3);
+            if (notes ? sent != plain[e] : sent > 8)
+                fprintf(stderr, "%s: a letter sent %zu snapshot units\n", notes ? "notes" : "text",
+                        sent);
+            CHECK(notes ? sent == plain[e] : sent <= 8);
+            plain[e] = sent;
+        }
+        CHECK(close_three(t));
+    }
+    puts("PASS a letter leaves later snapshot chunks as written, with notes or not");
+    return true;
+}
+
+/* Lines a letter moves keep their notes. A note's mark and number are generated text at no source
+ * position, the same wherever the text moves: a line holding one is the last display's moved by the
+ * edit when all else on it moved alike, and passes its editing cells on; a note's number line,
+ * which has none (read-only where the body is collected), passes with none. A letter ending
+ * paragraphs, a letter in a note, a note added and removed: each publication equal to a cold one
+ * and, reused, to verify's; after each letter every line the display took passes its cells (with a
+ * generated origin moved by the source delta 17 of 55 did after the first letter, with a line of no
+ * cells built 41). Then a letter placing pages the last index left pending, under verify. */
+static bool notes_keep_their_lines(void)
+{
+    static char text[64 * 1024];
+    size_t n = (size_t)snprintf(text, sizeof(text), "\\paginate(s){");
+    for (int p = 0; p < 30; ++p)
+    {
+        n += (size_t)snprintf(text + n, sizeof(text) - n,
+                              "Paragraph %d has enough words to wrap across several lines of the "
+                              "page, and then some more words.\\footnote{Note %d says where this "
+                              "came from.} So that it wraps again.\n\n",
+                              p, p);
+    }
+    n += (size_t)snprintf(text + n, sizeof(text) - n, "End.}\n");
+    session t[3];
+    CHECK(open_three(t, text, n, true));
+
+    static const struct
+    {
+        const char *from, *to, *name;
+    } edits[] = {
+        {"\n\nParagraph 2 ", "z\n\nParagraph 2 ", "a letter ending paragraph 1"},
+        {"\n\nParagraph 9 ", "z\n\nParagraph 9 ", "a letter ending paragraph 8"},
+        {"\n\nParagraph 17 ", "z\n\nParagraph 17 ", "a letter ending paragraph 16"},
+        {"\n\nParagraph 26 ", "z\n\nParagraph 26 ", "a letter ending paragraph 25"},
+        {"Note 12 says", "Note 12z says", "a letter in a note"},
+        {"Paragraph 14 has", "Paragraph 14\\footnote{Added.} has", "a note added"},
+        {"\\footnote{Added.}", "", "a note removed"},
+    };
+
+    for (size_t e = 0; e < sizeof(edits) / sizeof(*edits); ++e)
+    {
+        CHECK(edit_all(t, 3, edits[e].from, edits[e].to, edits[e].name));
+        /* Lines taken from the last display, and those whose editing cells were: after a letter
+         * every one (a note's number line, which has none, with none), after a letter in a note
+         * all but that note's line. */
+        size_t pages[6] = {0};
+        CHECK(reuse_tuple(t[0].s, "pageReuse", pages, 6) == 6);
+        if (e < 5 && pages[4] + (e == 4) < pages[3])
+            fprintf(stderr, "%s: %zu of %zu lines passed their cells\n", edits[e].name, pages[4],
+                    pages[3]);
+        CHECK(e >= 5 || pages[4] + (e == 4) >= pages[3]);
+    }
+    /* A line the last index gave no cells because it did not build its page (pending there,
+     * PUBLISHING "Pending pages") is built: the reusing and the verifying sessions leave every
+     * page after the first pending for a letter, then place them all at the next, each line of
+     * the later pages moved from a page the last index did not build. */
+    for (size_t i = 0; i < 2; ++i)
+    {
+        t[i].native.exact_pages = 1;
+        const size_t at = offset_of(t[i].s, "\n\nParagraph 3 ");
+        CHECK(at != SIZE_MAX);
+        const litryn_editor_source_change change = {at, at, "z", 1};
+        litryn_editor_command command = {.sequence = ++t[i].sequence,
+                                         .revision = t[i].report.revision,
+                                         .kind = LITRYN_EDITOR_SOURCE_EDIT,
+                                         .changes = &change,
+                                         .count = 1};
+        litryn_editor_receipt receipt;
+        CHECK(litryn_editor_session_execute(t[i].s, &command, &receipt) == LITRYN_OK &&
+              receipt.status == LITRYN_OK);
+        CHECK(litryn_editor_session_prepare(t[i].s, &t[i].report) == LITRYN_OK &&
+              t[i].report.phase == LITRYN_LIVE_READY && t[i].report.status == LITRYN_OK);
+        t[i].native.exact_pages = 0;
+    }
+    CHECK(edit_all(t, 3, "\n\nParagraph 4 ", "z\n\nParagraph 4 ",
+                   "a letter placing the pending pages"));
+    CHECK(close_three(t));
+    puts("PASS lines a letter moves keep their notes");
     return true;
 }
 
@@ -4782,7 +4929,7 @@ static bool footnoted_pages_follow_edits(void)
     n += (size_t)snprintf(text + n, sizeof(text) - n, "The end.\n}\n");
     CHECK(n < sizeof(text));
     session t[3];
-    CHECK(open_three(t, text, n));
+    CHECK(open_three(t, text, n, false));
 
     /* Paragraphs the reusing session composes (SIZE_MAX: the marks after a note added or
      * deleted are numbered again, their paragraphs composed again), and whether pages after the
@@ -4838,7 +4985,7 @@ static bool footnoted_pages_follow_edits(void)
     }
     n += (size_t)snprintf(text + n, sizeof(text) - n, "The end.\n}\n");
     CHECK(n < sizeof(text));
-    CHECK(open_three(t, text, n));
+    CHECK(open_three(t, text, n, false));
     litryn_u64 seed = 0x2545f4914f6cdd1du;
     size_t made = 0;
     for (size_t step = 0; step < 40; ++step)
@@ -5450,7 +5597,7 @@ static bool indent_after_recomposes_next(void)
     n += (size_t)snprintf(text + n, sizeof(text) - n, "The end.\n}\n");
     CHECK(n < sizeof(text));
     session t[3];
-    CHECK(open_three(t, text, n));
+    CHECK(open_three(t, text, n, false));
 
     /* Paragraphs the reusing session composes: taking an edit back finds the plans it had. */
     static const struct
@@ -5505,7 +5652,7 @@ static bool carried_lines_equal_built(void)
         n += (size_t)snprintf(text + n, sizeof(text) - n, "The end.\n}\n");
         CHECK(n < sizeof(text));
         session t[3];
-        CHECK(open_three(t, text, n));
+        CHECK(open_three(t, text, n, false));
 
         static const struct
         {
@@ -6167,6 +6314,7 @@ int main(int argc, char **argv)
                     value_functions_invalidate() && lua_arguments_read_values() &&
                     resources_invalidate() && cache_off() && retained_story_edits() &&
                     sections_refer_to_retained_units() && moved_lines_keep_their_paint_units() &&
+                    notes_keep_their_lines() && snapshot_chunks_keep_their_bytes() &&
                     inserted_paragraph_keeps_other_context_units() &&
                     pending_pages_keep_their_paint() && pending_pages_copy_no_line() &&
                     pending_pages_keep_their_pictures() &&

@@ -546,13 +546,17 @@ static litryn_result chunk_reaches(litryn_evaluated_view *v, const litryn_text_c
         {
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
-        /* The wrapping sum records makes of an origin's start. */
-        if (r->start != INT64_MAX)
+        /* The wrapping sum records makes of an origin's start: a source position's only. A
+         * generated origin is none (semantic_flow.h): taken as a base, it would make every origin
+         * of the chunk absolute, an edit before it changing its bytes. */
+        const bool positioned =
+            t->owner.domain == LITRYN_FLOW_AUTHORED || t->owner.domain == LITRYN_FLOW_SOURCE_TRIVIA;
+        if (positioned && r->start != INT64_MAX)
         {
             const litryn_u64 start = (litryn_u64)(t->origin_base + (size_t)r->start);
             b->source = start < b->source ? start : b->source;
         }
-        if (r->empty_start != INT64_MAX)
+        if (positioned && r->empty_start != INT64_MAX)
         {
             const litryn_u64 start = (litryn_u64)(t->origin_base + (size_t)r->empty_start);
             b->empty_source = start < b->empty_source ? start : b->empty_source;
@@ -618,7 +622,9 @@ static litryn_result chunk(litryn_evaluated_view *v, const litryn_text_itemizati
             return LITRYN_ERROR_INVALID_ARGUMENT;
         }
         litryn_u64 *source = origin_of.length ? &b.source : &b.empty_source;
-        if (origin_of.source_entry == 0) /* An included file's offsets are not this one's. */
+        /* An included file's offsets are not this one's, nor is a generated origin a position. */
+        if (origin_of.source_entry == 0 && (t->owner.domain == LITRYN_FLOW_AUTHORED ||
+                                            t->owner.domain == LITRYN_FLOW_SOURCE_TRIVIA))
         {
             *source = (litryn_u64)origin_of.start < *source ? (litryn_u64)origin_of.start : *source;
         }
