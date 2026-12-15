@@ -745,7 +745,7 @@ static bool quote_editing(void)
         {"\\@{ab cd}", STRUCTURE_ENTER_RANGE, 1, 2, "\\@{a\n\n\\space()cd}"},
         {"\\@{ab cd}", STRUCTURE_STRONG, 0, 2, "\\@{\\strong{ab} cd}"},
         {"\\@{ab cd}", STRUCTURE_LINE_BREAK, 1, 2, "\\@{a\\newline\\space()cd}"},
-        {"\\@{ab cd}", STRUCTURE_DELETE, 0, 5, "\\blankline"},
+        {"\\@{ab cd}", STRUCTURE_DELETE, 0, 5, "\\@{}"},
         {"\\@{ab cd\n\nef}", STRUCTURE_DELETE, 1, 2, "\\@{a cd\n\nef}"},
         {"\\@{ab cd\n\nef}", STRUCTURE_DELETE, 0, 5, "\\@{\\blankline\n\nef}"},
         {"\\@{ab cd\n\nef}", STRUCTURE_BACKSPACE, 5, 5, "\\@{ab cdef}"},

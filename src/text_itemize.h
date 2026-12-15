@@ -117,8 +117,9 @@ typedef struct litryn_text_paragraph
     /* A caption's (LANGUAGE §8): 1 + where its one line sits when it has one line (start,
      * center, end), its figure's or table's `align`; zero for none. */
     unsigned char lone_placement;
-    unsigned heading_level;               /* Zero for prose; native semantic block levels 1–6. */
-    litryn_authored_origin marker_origin; /* PERSISTENT_EMPTY only; never a Text mapping. */
+    unsigned heading_level; /* Zero for prose; native semantic block levels 1–6. */
+    /* PERSISTENT_EMPTY or transient only; never a Text mapping. */
+    litryn_authored_origin marker_origin;
     bool list_marker; /* Generated marker hanging in the next paragraph's indent; no extent. */
     bool object;      /* Block object: a PERSISTENT_EMPTY record with no caret or text. */
     /* Its text holds a run of bytes no UTF-8 holds (a mapping of role LITRYN_TEXT_ITEM_MALFORMED),
@@ -136,8 +137,10 @@ typedef struct litryn_text_paragraph
      * or the one directly after an element whose `indent-after` is false, figures, notes and
      * anchored objects passed over. */
     bool unindented;
-    /* An empty story's caret line: a PERSISTENT_EMPTY record with a zero-length marker
-     * at the story's interior. No source marker exists, and it paints nothing. */
+    /* The caret's place in a body that shows nothing (LANGUAGE "Empty blocks"), with a
+     * zero-length marker at the body's interior: a PERSISTENT_EMPTY record of one line, or the
+     * generated number or label the caret stands after, at its text's end (whose marker is the
+     * `\\blankline` standing first in the body, when one does). It paints nothing. */
     bool transient;
     litryn_quantity_length object_width, object_height;
     /* With object_artwork an artwork's name (or a drawn picture's key), held in its
@@ -244,6 +247,14 @@ typedef struct litryn_text_itemize_report
     litryn_text_itemization *result; /* NULL on semantic refusal. */
     litryn_text_itemize_work work;
 } litryn_text_itemize_report;
+
+/* Whether a paragraph's line from logical `start` of `length` holds an empty body's caret: the one
+ * line of an empty paragraph, or the last one of the number or label it stands after. */
+static inline bool litryn_text_paragraph_caret_line(const litryn_text_paragraph *p, size_t start,
+                                                    size_t length)
+{
+    return p->transient && start + length == p->logical_start + p->logical_length;
+}
 
 typedef struct litryn_text_boundary
 {
@@ -501,6 +512,13 @@ typedef struct litryn_text_itemization_view
      * held across views beside them are made with. Invalid in a view's records of it. */
     litryn_allocator chunk_allocator;
 } litryn_text_itemization_view;
+
+/* Where byte `at` of the document itself lies in the text: the greatest position a written mapping
+ * starting at or before it gives, its end at most; false when none starts there, or none ends at or
+ * after it. Read from the end, as far as the answer needs; *visited (optional) adds the
+ * mappings read, none of a paragraph whose reach rules it out. */
+bool litryn_text_source_position(const litryn_text_itemization_view *, size_t at, size_t *position,
+                                 size_t *visited);
 
 /* The first inline object at or after logical byte `at` (object_count for none). */
 static inline size_t litryn_text_object_from(const litryn_text_itemization_view *v, size_t at)

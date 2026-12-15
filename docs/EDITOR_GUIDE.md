@@ -232,7 +232,7 @@ Open **Headings**.
    another level changes it. Undo, then drag from `A native heading` into `Source editing` and
    press Ctrl+Alt+3: all three paragraphs are level-3 headings, the heading among them changing
    only its level, one Undo step. In Source the same works from a caret, a selection or a
-   heading's header line, and on an empty line it writes a heading to type over.
+   heading's header line, and on an empty line it writes an empty heading, the caret in it.
 2. Choose **Type → Edit Style…** and pick **for \heading(level: 2)**. Type `20pt` in
    **Character › Size** and press Enter: every level-2 heading grows, and the others do not.
 3. Click in **Recoverable writing**, right-click **aside** in the Styles dock and choose **Apply to
@@ -264,8 +264,15 @@ Open **Bell Street**.
    paragraph before, whose style it takes, as Word does. Press Ctrl+Z, then press Enter at the
    quote's end: an empty paragraph follows inside the quote, in its style. Where an edit cannot be
    made, the status bar says why and nothing changes.
+5. Select all of the heading's text and press Delete: the caret stays on the heading's empty line,
+   as tall as it was, and Source shows `\heading{}`. Type a letter: nothing around it moves.
+   Delete it and press Enter: an empty paragraph follows the empty heading. Press Ctrl+Z, then
+   Delete: the heading goes, and the caret stands at the start of the text after it.
+6. Press Ctrl+Z until the heading's text is back, select all of it and press Enter: the text goes,
+   the heading stays, empty, with its level and style, and a plain empty paragraph after it takes
+   the caret, as Enter at the heading's end gives. One Ctrl+Z brings the text back.
 
-Rules: [Enter](EDITING.md#enter), [joins](EDITING.md#joins),
+Rules: [Enter](EDITING.md#enter), [empty blocks](EDITING.md#empty-blocks), [joins](EDITING.md#joins),
 [refusals](EDITING.md#planners-and-admission).
 
 #### Selections across headings, blocks and cells
